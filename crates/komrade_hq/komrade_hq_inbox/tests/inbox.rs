@@ -4447,6 +4447,55 @@ fn a_session_whose_message_waits_for_me_waits_for_me_whatever_its_agent_does() {
 }
 
 #[test]
+fn a_question_is_said_in_the_palette_and_on_a_collapsed_heading_and_no_display_option_leaves_it_out()
+ {
+    let mut inbox = at_work_in_every_way();
+    let mail = vec![waiting(Some("done"), API, an_hour_ago())];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+    let (_, word) = inbox.stands(&SessionId::from("done"));
+    assert_eq!(word, "waits for you");
+
+    let changed_in = ChangedIn::LastDay;
+    command(&mut inbox, InboxCommand::ChangeIn { changed_in });
+    let show = Show::WithPullRequest;
+    command(&mut inbox, InboxCommand::ShowItems { show });
+    assert!(listed(inbox.view()).contains(&"done"));
+
+    // Nothing but the question needs me now.
+    inbox.handle(InboxInput::SessionsNotServed, morning());
+    command(&mut inbox, toggle(&[]));
+    let has_a_dot = |inbox: &InboxState| {
+        let mut headings = headings(inbox.view());
+        headings.any(|heading| heading.dot.is_some())
+    };
+    assert!(has_a_dot(&inbox));
+    inbox.handle(InboxInput::MailWaits(Vec::new()), morning());
+    assert!(!has_a_dot(&inbox));
+}
+
+#[test]
+fn a_question_of_a_session_whose_directory_is_gone_is_said_on_its_line_too() {
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "widgets",
+        vec![at_work(row("one"))],
+    )]);
+    let gone = Session {
+        state: TerminalState::Gone,
+        ..session("one", "claude", None)
+    };
+    let said = InboxInput::Sessions(sessions(run(), FIRST_REVISION, vec![gone]));
+    inbox.handle(said, morning());
+    let mail = vec![waiting(Some("one"), API, an_hour_ago())];
+    inbox.handle(InboxInput::MailWaits(mail), morning());
+
+    let tile = tiles(inbox.view()).next().expect("a tile");
+    assert_eq!(tile.sign, Some(Sign::Waits));
+    let stands = tile.sessions[0].stands.expect("somebody says it");
+    assert_eq!(stands.says, Some("waits for you"));
+}
+
+#[test]
 fn what_waits_for_me_stays_when_nobody_says_any_more_what_the_agents_do() {
     let mut inbox = at_work_in_every_way();
     let mail = vec![waiting(Some("idle"), API, an_hour_ago())];
@@ -4542,7 +4591,10 @@ fn the_card_has_what_the_switch_of_factories_would_hide() {
     assert_eq!(words::mail(&card), "1 message waits for you");
     let from: Vec<Address> = vec![API.parse().unwrap()];
     assert_eq!(card.from, from);
-    assert_eq!(inbox.view().waiting.everywhere, 2, "each has its own");
+    let waiting = &inbox.view().waiting;
+    assert_eq!(waiting.everywhere, 2, "each has its own");
+    let notes = "notes".parse().unwrap();
+    assert_eq!(waiting.in_projects.get(&notes), Some(&1), "for the dot");
 }
 
 fn holding_links_with_a_session() -> InboxState {
