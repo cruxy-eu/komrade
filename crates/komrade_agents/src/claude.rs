@@ -152,17 +152,17 @@ pub fn read_conversation(input: &str) -> Option<ConversationId> {
 }
 
 /// Claude Code [cuts](https://code.claude.com/docs/en/hooks#json-output) what a hook says to the agent above 10,000
-/// characters, to a preview of 2,000. What it counts as one is not documented, so some of them stay free.
+/// characters, to a preview of 2,000. It counts in UTF-16, which 2.1.358 was seen to do and no page says, so some of them stay free.
 const MOST_HANDED_OVER: usize = 9_000;
 
 /// What komrade says above and below the messages takes no more than this.
-const AROUND_THE_MAIL: usize = 1_300;
+const AROUND_THE_MAIL: usize = 1_600;
 
 /// How much of a text of a hook is for messages.
 pub const MAIL_CHARACTERS: usize = MOST_HANDED_OVER - AROUND_THE_MAIL;
 
-/// Whether the agent sees the whole of `text` when a hook says it. That Claude Code counts in UTF-16 is not documented.
-/// It is more than any other count of characters, and less than one of bytes.
+/// Whether the agent sees the whole of `text` when a hook says it. UTF-16 is more than any other
+/// count of characters, and less than one of bytes.
 pub fn is_seen_whole(text: &str) -> bool {
     text.encode_utf16().count() <= MOST_HANDED_OVER
 }
@@ -178,8 +178,8 @@ const MAIL_HOOKS: [(&str, MailMoment, MailOfHook); 3] = [
     ("Stop", MailMoment::TurnEnd, MailOfHook::Confirm),
 ];
 
-/// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it is
-/// what the page has of every hook, and not of this one.
+/// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it too
+/// was seen with 2.1.358. Without it a subagent would take the mail of its agent.
 pub fn read_mail_moment(input: &str, may: MailOfHook) -> Option<MailMomentOfTurn> {
     let told: Told = serde_json::from_str(input).ok()?;
     if told.is_of_a_subagent() {

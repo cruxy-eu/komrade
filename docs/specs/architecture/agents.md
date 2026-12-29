@@ -349,7 +349,7 @@ For a session, what the recipient is doing decides how and when.
   It gives no orders: how to act on mail is what [the skill `mail`](#the-skills) teaches.
   A message that is too long for one answer of a hook is handed over as its header and its start, with `komrade radio show <id>` to read the rest.
   Claude Code shows the agent the first 2,000 characters alone of an answer above 10,000, so komrade keeps below 9,000.
-- **`(the user)` above a message is no proof**, and the text says so each time, because the agent may not have read the skill.
+- **The text says each time [what a message counts for](../domains/walkie-talkie.md#the-text-around-a-message)**, because the agent may not have read the skill.
 - **A hook answers with a text for the agent, and with nothing else.**
   It allows no tool and stops nothing.
   I see nothing of it on my screen.
@@ -379,6 +379,17 @@ For a session, what the recipient is doing decides how and when.
 - **Only the agent itself is handed its mail.**
   What it runs has the token of its session too, so a hook also says which start of the agent it is from, and the process of that agent.
   A hook that runs in a subagent asks for no mail.
+
+This rests on what Claude Code 2.1.358 was seen to do, on 2026-12-29, where its pages say nothing:
+
+| Seen | So |
+|---|---|
+| `PostToolBatch` runs in a subagent too, with an `agent_id`, and has none in the agent itself. | A subagent is told apart, and gets no mail. |
+| The limit of what a hook says counts UTF-16 units: 9,800 letters arrive whole, and 5,200 emoji are cut. | komrade counts the same. |
+| `Esc` while a hook runs ends the hook, and what it would have printed never comes. `Esc` after it printed leaves the text in the conversation. | What was not printed does not count as read. |
+| `prompt_id` is the same from a prompt to the end of its turn, in `UserPromptSubmit` too, and another one for the next prompt. | It names the turn. |
+| A compaction keeps the `session_id`, and its `SessionStart` has a `prompt_id` of its own. `/clear` gives another `session_id`. | After `/clear` what is not confirmed is void. For a compaction [there is a rule](../domains/walkie-talkie.md#when-a-message-handed-over-counts-as-read). |
+| A hook at every batch of tools takes 3 ms, and Claude Code adds 4 to 5 ms. The time from one tool to the next did not change. | An agent that works can ask at every batch. |
 
 ```mermaid
 sequenceDiagram

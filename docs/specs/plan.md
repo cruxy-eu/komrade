@@ -798,6 +798,8 @@ Delivers:
 - A wait for mail looks at once when a message was kept although its save failed.
   Until then it finds that message at its next look, 20 seconds later at most.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
+- To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
+  With another one, what was printed right before comes a second time.
 
 Not in it: the line that is typed into the terminal of an agent CLI without hooks.
 The one agent CLI that komrade starts, Claude Code, has them, so nothing would use it.
