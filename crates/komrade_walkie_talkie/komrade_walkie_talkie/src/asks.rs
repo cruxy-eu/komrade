@@ -5,7 +5,7 @@
 
 use std::fmt;
 
-use crate::text::{one_line, printed};
+use komrade_text::{one_line, printed_length};
 
 /// What a question says next to its words. Each part of it may be missing.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -126,8 +126,9 @@ impl Asks {
             return 0;
         }
         let choices = self.choices.iter().flat_map(Choices::iter);
-        let choices = choices
-            .map(|it| AROUND_A_PART + printed(it.answer()) + it.leads_to().map_or(0, printed));
+        let choices = choices.map(|it| {
+            AROUND_A_PART + printed_length(it.answer()) + it.leads_to().map_or(0, printed_length)
+        });
         let whys = [
             self.advice.as_ref().map(|it| it.why().as_str()),
             self.holds_up.as_ref().map(HoldsUp::as_str),
@@ -135,7 +136,7 @@ impl Asks {
         ];
         let whys = whys.into_iter().flatten();
         let undoing = self.undoing.map_or(0, |_| AROUND_A_PART);
-        let whys = whys.map(|it| AROUND_A_PART + printed(it));
+        let whys = whys.map(|it| AROUND_A_PART + printed_length(it));
         AROUND_A_PART + choices.sum::<usize>() + whys.sum::<usize>() + undoing
     }
 }

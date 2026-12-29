@@ -334,7 +334,7 @@ fn name(name: impl Display) -> String {
 /// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), those that turn the text
 /// around among them, and the braille blank, which looks like a space and is none.
 ///
-/// `hides_text` in the `text` of `komrade_walkie_talkie` is a copy of this list: change both.
+/// `hides_text` of `komrade_text` is a copy of this list: change both.
 fn is_not_seen(c: char) -> bool {
     matches!(
         c,

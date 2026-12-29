@@ -6992,6 +6992,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_text"
+version = "0.1.0"
+
+[[package]]
 name = "komrade_tmux"
 version = "0.1.0"
 dependencies = [
@@ -7013,6 +7017,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "komrade_kernel",
+ "komrade_text",
  "komrade_walkie_talkie",
  "strsim",
  "thiserror 2.0.17",

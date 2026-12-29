@@ -1,12 +1,13 @@
 # The shared crates
 
 The ground that every group stands on, each directly in `crates/`.
-They were there before [the rules](../crates.md#names), and [step A1b](../../plan.md#a1b-crate-names) renamed them with underscores, but for `komrade_events`.
+They were there before [the rules](../crates.md#names), and [step A1b](../../plan.md#a1b-crate-names) renamed them with underscores, but for `komrade_events` and `komrade_text`.
 Each row says what the crate holds today, and what the plan changes in it.
 
 | Crate | Holds | Depends on |
 |---|---|---|
 | `komrade_kernel` | The names that more than one district uses: `SessionId`, `MachineName`, `Repository`, with the URL of its remote (`RemoteUrl`) and how I named it (`NamedRepository`), its short name (`RepositoryCode`), `BranchName`, `CommitId`, the host of a forge (`ForgeHost`), and, since [step A2](../../plan.md#a2-names), `FactoryName`, `ProjectName`, `WorkspaceName`, `SessionName`, `KomradeName` and the [`Address`](../addresses.md) built from all of them but the first, with `FolderName`, which may hold a `.`, and `WorkspaceAddress`, the project, the folders and the name of a workspace, from [step A4](../../plan.md#a4-workspaces-the-core), and `SessionAddress`, a session in one, each a value object with its own error. A name of a factory, a project, a workspace, a session or a Komrade follows the grammar of addresses, so it holds no `/`, `@`, `.` or `:`. `SessionId` leaves once nothing names it. `ItemReference`, a pull request or an issue as I type it: its number, or a link to it. `JournalId`, which journal, and `EntryId`, an entry with its journal. From [step 23](../../plan.md#23-reviews) also `RequestId`, what a sender calls one request of the Walkie Talkie, because review keeps one too. | — |
+| `komrade_text` | The cleaning of a text that somebody else wrote, with its lines or in one: what is left can move no cursor, colour no terminal and hide nothing that a model reads. It also counts how long a text is where it is printed. The types that hold a text, with their limits, are of each feature. | — |
 | `kibernetika_apimachinery` | Kubernetes-like resources: the `Resource` trait, and the `ObjectMeta` every resource carries, with its deletion time and its finalizers. The resources of the fleet and of workspaces build on it. | — |
 | `kibernetika_controller_runtime` | Kubernetes-like controllers: the `Controller` trait, `run`, a level-triggered reconcile loop, and `Nudge`. The reconcile loop of each machine runs on it. This crate does IO. | — |
 | `komrade_git` | Git behind a contract: `GitBackend`, with gitoxide, and `GitClone` for the bare clones komrade keeps. It is the only crate that reads a repository, and the one that [watches](../../domains/changes.md#what-wakes-the-rows) the git directories of clones for a branch that moves, `HeadWatch`, and for an index that is written, `IndexWatch`. This crate does IO. | — |
