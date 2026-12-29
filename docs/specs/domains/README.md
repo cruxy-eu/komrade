@@ -8,6 +8,7 @@ Each document in this directory describes one district from the [town plan](../t
 | [Sessions](sessions.md) | Session, Free session, Lobby, Main session, Agent, Status, Roll-up, Terminal |
 | [Fleet](fleet.md) | Machine, Mesh, Trust list, Fleet directory, Hub, Placement, Home, Fleet view, Forge |
 | [The Walkie Talkie](walkie-talkie.md) | Message, Mailbox, Safehouse, Question, Delivery |
+| [Questions](questions.md) | Question, Asker, Part, Answered where, Over |
 | [Orchestration](orchestration.md) | Mission, Task, Dispatch, Worker, Coordinator, Gate, Board, Tracker |
 | [Komrades](komrades.md) | Komrade, Home, Memory, Trigger, Wake |
 | [The journal](journal.md) | Entry, Actor, Kind, Fact, Traffic |

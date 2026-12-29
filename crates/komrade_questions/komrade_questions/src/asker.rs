@@ -1,0 +1,90 @@
+use chrono::{DateTime, Utc};
+use komrade_kernel::SessionId;
+
+/// One start of an agent, by an ID that no other start has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentStart(String);
+
+impl AgentStart {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Who asks, and when. It names no address: a free session has none, and asks too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asker {
+    pub session: SessionId,
+    pub start: AgentStart,
+    /// The process of the agent, which tells it from one that it runs itself.
+    pub process: Option<u32>,
+    /// The helper of the agent that asks, which works by itself: what its agent does says nothing of it.
+    pub helper: Option<String>,
+    /// The prompt that its turn began with, by the ID that the agent CLI gives it.
+    pub prompt: Option<String>,
+    /// When it asked, by the clock that the hooks of a machine share, and the same each time that it asks again. What the
+    /// agent did after it is told by this one.
+    pub order: u64,
+}
+
+impl Asker {
+    /// Whether both are said in the same turn of the same agent, or of the same helper of it.
+    pub(crate) fn speaks_as(&self, other: &Self) -> bool {
+        self.session == other.session
+            && self.start == other.start
+            && self.process == other.process
+            && self.helper == other.helper
+            && self.prompt == other.prompt
+    }
+}
+
+/// Whether somebody still waits for the answer to what they asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StillAsks {
+    Asks,
+    /// The same speaker did something after it asked that it cannot do while it waits for me.
+    WentOn,
+    /// The agent runs no more, or its session ended.
+    Gone,
+    /// It closes nothing.
+    NotKnown,
+}
+
+/// What an agent cannot go on without me for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum StandsStillOn {
+    Question,
+    Permission,
+    /// It has to be logged in again.
+    Login,
+}
+
+/// That an agent, or a helper of it, waits for me in its terminal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InTerminal {
+    pub session: SessionId,
+    pub helper: Option<String>,
+    pub on: StandsStillOn,
+    pub since: DateTime<Utc>,
+}
+
+/// Why it is not known who stands still.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("what the agents do is not known: {reason}")]
+pub struct AskersError {
+    pub reason: String,
+}
+
+/// What is known of those who ask. Whoever hosts the questions fills it from the sessions.
+pub trait Askers: Send + Sync + 'static {
+    /// By what that speaker did since the [`order`](Asker::order) of `asker`, and never by what it does now: it may ask
+    /// something else by then.
+    fn still_asks(&self, asker: &Asker) -> impl Future<Output = StillAsks> + Send;
+
+    /// Every agent, and every helper of one, that waits for me now.
+    fn in_terminals(&self) -> impl Future<Output = Result<Vec<InTerminal>, AskersError>> + Send;
+}

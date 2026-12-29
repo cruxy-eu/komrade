@@ -862,6 +862,18 @@ Later:
 
 Depends on: B4, and on B3, because until mail reaches an agent by itself an answer waits until the agent checks.
 
+### Questions
+
+What agents ask of me becomes a feature of its own, [`questions`](domains/questions.md), and leaves the Walkie Talkie.
+
+1. The list: the core, the wire, the server and the client, with `komrade questions` and `komrade answer`.
+2. The hook that waits: a dialog of Claude Code comes to the list, and my answer goes back to it.
+   With it, the daemon looks at who is at the other end of its socket, so that no agent answers itself.
+3. The decision log: every question that I answered is kept for good.
+4. The questions in HQ, and one command to ask with, in the place of `komrade radio ask`.
+
+*Built today*: 1.
+
 ## Phase C: the journal
 
 The design is [the journal](domains/journal.md), from issue 111.

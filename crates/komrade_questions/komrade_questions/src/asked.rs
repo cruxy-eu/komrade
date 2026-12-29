@@ -1,0 +1,275 @@
+//! What is asked. All of it is what an agent says, and is only shown.
+
+use std::fmt;
+
+use komrade_text::{is_blank, one_line, several_lines};
+
+/// What somebody wants of me.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// An answer, chosen or in my own words.
+    Choice(Parts),
+}
+
+/// Where a question can be answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnsweredWhere {
+    /// In komrade, and in the terminal of its agent as well.
+    Here,
+    /// Alone: its answers cannot be told apart, or nobody would take an answer from here.
+    InItsTerminal,
+}
+
+/// A text to be shown, cleaned, and cut when it is longer than there is room for. A question is never refused for the
+/// length of a text: it would be lost.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Line {
+    text: String,
+    is_whole: bool,
+}
+
+impl Line {
+    fn cut(text: String, most: usize) -> Self {
+        match text.char_indices().nth(most) {
+            None => Self {
+                text,
+                is_whole: true,
+            },
+            Some((end, _)) => Self {
+                text: format!("{}…", &text[..end]),
+                is_whole: false,
+            },
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Whether nothing of it was cut off.
+    pub fn is_whole(&self) -> bool {
+        self.is_whole
+    }
+}
+
+impl fmt::Debug for Line {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Line({} bytes)", self.text.len())
+    }
+}
+
+/// One answer to choose from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    pub(crate) answer: Line,
+    pub(crate) leads_to: Option<Line>,
+}
+
+impl Choice {
+    pub const LONGEST: usize = 200;
+    pub const LEADS_TO_LONGEST: usize = 600;
+
+    pub fn new(answer: &str, leads_to: Option<&str>) -> Self {
+        let leads_to = leads_to.map(one_line).filter(|it| !it.is_empty());
+        Self {
+            answer: Line::cut(one_line(answer), Self::LONGEST),
+            leads_to: leads_to.map(|it| Line::cut(it, Self::LEADS_TO_LONGEST)),
+        }
+    }
+
+    pub fn answer(&self) -> &Line {
+        &self.answer
+    }
+
+    /// What happens when it is taken.
+    pub fn leads_to(&self) -> Option<&Line> {
+        self.leads_to.as_ref()
+    }
+}
+
+/// What the asker would do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Advice {
+    Recommends {
+        /// The number of the answer.
+        answer: usize,
+    },
+}
+
+/// How many answers may be taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    One,
+    Several,
+}
+
+/// One thing that is asked. The numbers of its answers count from 1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Part {
+    pub(crate) text: Line,
+    pub(crate) title: Option<Line>,
+    pub(crate) choices: Vec<Choice>,
+    pub(crate) advice: Option<Advice>,
+    pub(crate) pick: Pick,
+}
+
+impl Part {
+    pub const LONGEST: usize = 4_000;
+    pub const TITLE_LONGEST: usize = 100;
+
+    /// Advice for an answer that there is not is none.
+    pub fn new(
+        text: &str,
+        title: Option<&str>,
+        choices: Vec<Choice>,
+        advice: Option<Advice>,
+        pick: Pick,
+    ) -> Self {
+        let title = title.map(one_line).filter(|it| !it.is_empty());
+        let is_there = |it: &Advice| match it {
+            Advice::Recommends { answer } => (1..=choices.len()).contains(answer),
+        };
+        Self {
+            text: Line::cut(several_lines(text).trim().to_owned(), Self::LONGEST),
+            title: title.map(|it| Line::cut(it, Self::TITLE_LONGEST)),
+            advice: advice.filter(is_there),
+            choices,
+            pick,
+        }
+    }
+
+    pub fn text(&self) -> &Line {
+        &self.text
+    }
+
+    /// What it is about, in a word or two.
+    pub fn title(&self) -> Option<&Line> {
+        self.title.as_ref()
+    }
+
+    pub fn choices(&self) -> &[Choice] {
+        &self.choices
+    }
+
+    pub fn advice(&self) -> Option<Advice> {
+        self.advice
+    }
+
+    pub fn pick(&self) -> Pick {
+        self.pick
+    }
+
+    /// Whether nothing of what it says was cut off.
+    pub fn is_whole(&self) -> bool {
+        let choices = self.choices.iter();
+        let choices = choices.flat_map(|it| [Some(&it.answer), it.leads_to.as_ref()]);
+        let lines = [Some(&self.text), self.title.as_ref()];
+        lines
+            .into_iter()
+            .chain(choices)
+            .flatten()
+            .all(Line::is_whole)
+    }
+}
+
+/// The parts of one question, which are answered together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parts(Vec<Part>);
+
+/// Why something is no question.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PartsError {
+    #[error("a question has 1 to {most} parts, and this one has {given}")]
+    Count { most: usize, given: usize },
+    #[error("part {part} gives at most {most} answers to choose from, and has {given}")]
+    Answers {
+        part: usize,
+        most: usize,
+        given: usize,
+    },
+    #[error("part {part} says nothing")]
+    Blank { part: usize },
+}
+
+impl Parts {
+    /// More than the dialog of any agent CLI has, so only something that is none is refused.
+    pub const MOST: usize = 8;
+    pub const MOST_ANSWERS: usize = 20;
+
+    pub fn new(parts: Vec<Part>) -> Result<Self, PartsError> {
+        if !(1..=Self::MOST).contains(&parts.len()) {
+            return Err(PartsError::Count {
+                most: Self::MOST,
+                given: parts.len(),
+            });
+        }
+        for (part, asked) in (1..).zip(&parts) {
+            if is_blank(asked.text.as_str()) {
+                return Err(PartsError::Blank { part });
+            }
+            if asked.choices.len() > Self::MOST_ANSWERS {
+                return Err(PartsError::Answers {
+                    part,
+                    most: Self::MOST_ANSWERS,
+                    given: asked.choices.len(),
+                });
+            }
+        }
+        Ok(Self(parts))
+    }
+
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Part> {
+        self.0.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part(text: &str) -> Part {
+        Part::new(text, None, Vec::new(), None, Pick::One)
+    }
+
+    #[test]
+    fn a_text_that_is_too_long_is_cut_and_never_refused() {
+        let long = "é".repeat(Part::LONGEST + 1);
+        let cut = part(&long);
+        assert_eq!(cut.text().as_str().chars().count(), Part::LONGEST + 1);
+        assert!(cut.text().as_str().ends_with("é…"));
+        assert!(!cut.is_whole());
+        assert!(part("Which base?").is_whole());
+
+        let choice = Choice::new(&"a".repeat(300), Some(" \u{200b}"));
+        assert_eq!(
+            choice.answer().as_str().chars().count(),
+            Choice::LONGEST + 1
+        );
+        assert_eq!(choice.leads_to(), None);
+    }
+
+    #[test]
+    fn a_question_has_parts_that_say_something() {
+        assert!(Parts::new(vec![part("Which base?")]).is_ok());
+        assert_eq!(
+            Parts::new(Vec::new()),
+            Err(PartsError::Count { most: 8, given: 0 })
+        );
+        assert_eq!(
+            Parts::new(vec![part("Which base?"), part(" ")]),
+            Err(PartsError::Blank { part: 2 })
+        );
+    }
+
+    #[test]
+    fn advice_is_for_an_answer_that_there_is() {
+        let advised = |answer| {
+            let choices = vec![Choice::new("red", None), Choice::new("blue", None)];
+            let advice = Some(Advice::Recommends { answer });
+            Part::new("Which?", None, choices, advice, Pick::One).advice()
+        };
+        assert_eq!(advised(2), Some(Advice::Recommends { answer: 2 }));
+        assert_eq!(advised(3), None);
+        assert_eq!(advised(0), None);
+    }
+}

@@ -16,6 +16,7 @@ A row of a crate that does not exist yet is a plan, and [the plan](../plan.md) s
 | [Workspaces](crates/workspaces.md) | The workspaces of each project, their worktrees, and how their tabs are laid out. |
 | [Sessions](crates/sessions.md) | The terminals of one machine, the agents in them, and what each agent does. |
 | [The Walkie Talkie](crates/walkie-talkie.md) | The mail between sessions, workspaces and me. |
+| [Questions](crates/questions.md) | What agents ask of me, and what I answer. |
 | [Orchestration](crates/orchestration.md) | Missions, tasks, dispatches and gates. |
 | [Komrades](crates/komrades.md) | The personas that persist, and what wakes them. |
 | [The journal](crates/journal.md) | What happened, with who did it. |
