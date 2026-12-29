@@ -621,6 +621,44 @@ A place is a screen of its own that is about no workspace.
 - *Assumed*: **a place follows the [switch of factories](#the-switch-of-factories)** where it is about a factory: the Komrades, the board and the safehouses.
 - **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter).
 
+### The safehouses in a list
+
+The place of the Walkie Talkie and the tab of a workspace each have a list of safehouses.
+Its state is built, and no window draws it yet.
+
+| Filter | Has |
+|---|---|
+| `Unread` | The safehouses with a message to me that I did not read, and those that wait for me though I read them. The place opens on it. |
+| `Waits for me` | Those with a question to me that is open, or an escalation that I did not read. |
+| `All` | Every one: of mine the 50 newest, next to those with something left to do. A tab opens on it, because the mail between its sessions is never unread for me. |
+
+- **What is left for me comes first**, and the newest first among those, and among the others.
+- **The one that I am at stays where it is once I read it**, until I go to another one.
+  Opening the search or choosing the same filter again is not going to another one.
+- **What is left for me is what my own mailbox says**, in the tab too.
+  Reading is no new message, so the list of a workspace is not asked for again after it.
+- **The search is for words in any order**, in the subject, the addresses and what is shown of the last message.
+- **The place follows the switch of factories** by the projects of who takes part.
+  What waits for me is listed whatever the switch says.
+- **A list that could not be read again stays as it was, and says why.**
+  A safehouse that the daemon cannot read is named under every filter.
+
+### Reading a safehouse
+
+The selected safehouse of a list is open next to it, with its messages from the first one on.
+
+- **A safehouse is read once I chose it**: with a click, with `⏎`, or because the selection rested where a key brought it.
+  The first one of a list is selected by itself, and is shown and not read.
+- **Nothing is read behind another window**, or in a tab that is not in sight.
+  It is read once I look at it again.
+- **What is read is what was on the screen**, up to the last message that was.
+  One that comes later is read once it was on the screen too.
+  The view says which that is and is not built yet: until then the state goes by the last message that came.
+- **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
+- **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
+- **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
+  When the daemon is back with an archive of before, the safehouse is read from its start.
+
 ## Starting a workspace and a session
 
 One dialog starts a workspace.

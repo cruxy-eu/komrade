@@ -1,0 +1,113 @@
+//! What the window shows of the mail, as plain values. A moment is written by the window, which knows the zone.
+
+use std::sync::Arc;
+
+use komrade_hq_shell::Timestamp;
+use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
+use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
+
+use crate::list::Filter;
+
+/// Where mail is in sight.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shown {
+    /// The place, which has my own mail.
+    Place,
+    /// The tab of a workspace, which has the mail of its sessions, also what I have no part in.
+    Workspace(WorkspaceAddress),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailView {
+    /// Missing while no mail is in sight.
+    pub list: Option<ListView>,
+    /// The selected safehouse of that list.
+    pub open: Option<OpenView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListView {
+    pub shown: Shown,
+    pub filters: [FilterView; 3],
+    /// What the search field holds, while there is one.
+    pub search: Option<String>,
+    pub rows: Vec<RowView>,
+    /// Why there is no row.
+    pub empty: Option<Empty>,
+    /// The safehouses that the daemon cannot read, which no filter hides.
+    pub unreadable: Vec<SafehouseId>,
+    pub older: Older,
+    /// Why the list may not be current, in the words of the daemon.
+    pub trouble: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FilterView {
+    pub filter: Filter,
+    /// How many safehouses it has, whatever the search.
+    pub count: usize,
+    pub is_on: bool,
+}
+
+/// Whether the daemon has older safehouses that are not listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Older {
+    None,
+    NotListed,
+    NotKnown,
+}
+
+/// Why a list has no row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Empty {
+    /// The daemon said nothing yet.
+    NotRead,
+    NoMail,
+    /// Nothing is unread, and nothing waits for me.
+    NothingUnread,
+    NothingWaits,
+    /// The search finds none.
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowView {
+    pub id: SafehouseId,
+    /// In the words of whoever opened it, who is said with it.
+    pub subject: MailText,
+    pub opened_by: Opener,
+    pub with: Vec<Address>,
+    /// How many messages to me I did not read.
+    pub unread: usize,
+    /// Whether a message in it waits for me.
+    pub waits: bool,
+    pub last_at: Timestamp,
+    pub last: Option<LastMessage>,
+    pub is_selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenView {
+    pub id: SafehouseId,
+    /// In the words of whoever opened it, who is said with it.
+    pub subject: MailText,
+    pub opened_by: Opener,
+    pub with: Vec<Address>,
+    /// The oldest first. It is the same value for as long as none came.
+    pub messages: Arc<Vec<KeptMessage>>,
+    /// Those of them that wait for me, the oldest first.
+    pub waits: Vec<MessageId>,
+    pub contact: Contact,
+}
+
+/// How the messages of a safehouse stand. Each safehouse has its own, whatever becomes of the stream of my mailbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Contact {
+    /// None came yet.
+    Connecting,
+    Live,
+    /// Those that are there are all that is known until the daemon is heard again.
+    Lost {
+        reason: String,
+    },
+}
