@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
 use komrade_hq_shell::{Attention, RESTS_AFTER, Timestamp, Within};
-use komrade_kernel::{SafehouseId, WorkspaceAddress};
+use komrade_kernel::{Address, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, Mark, MessagesOf, MyMail,
     MyMailChange, Newest, NewestChange, Scope, Waiting,
@@ -106,6 +106,13 @@ pub enum MailCommand {
     /// Put the keys back in the list, and keep what the search lists.
     KeepSearch,
     CloseSearch,
+    /// The messages of `safehouse` up to the one at `up_to` were on the screen, the last one to its end.
+    InView {
+        safehouse: SafehouseId,
+        up_to: u64,
+    },
+    /// Go to the workspace that the open safehouse is about.
+    GoToWorkspace,
 }
 
 /// What the app has to do, or the rest of it may care about.
@@ -130,6 +137,8 @@ pub enum MailEvent {
     MarkAsked { question: QuestionId, mark: Mark },
     /// This is all that waits for me now, the oldest first, wherever it is shown.
     WaitsForMe(Vec<Waiting>),
+    /// I want to go to this workspace.
+    WorkspaceAsked(WorkspaceAddress),
     /// The keys went into the search field.
     SearchEntered,
     /// The keys left the search field.
@@ -348,6 +357,7 @@ impl MailState {
         }
         self.renew_the_list();
         self.keep_what_is_open();
+        self.open_at_what_is_unread();
         events.extend(self.marks_what_i_look_at());
         self.view.open = self.open_view();
         events.extend(self.says_what_waits());
@@ -373,7 +383,28 @@ impl MailState {
         }
     }
 
+    pub(crate) fn is_searching(&self) -> bool {
+        self.list_in_sight().is_some_and(List::is_searching)
+    }
+
+    /// The workspace that the open safehouse is about: that of whoever opened it, or else the first one that has somebody
+    /// in it.
+    pub(crate) fn workspace_of_the_open(&self) -> Option<&WorkspaceAddress> {
+        let open = self.view.open.as_ref()?;
+        let mut with = [&open.opened_by.from].into_iter().chain(&open.with);
+        with.find_map(|address| match address {
+            Address::Workspace { workspace } | Address::Session { workspace, .. } => {
+                Some(workspace)
+            }
+            Address::Name { .. } => None,
+        })
+    }
+
     fn command(&mut self, command: MailCommand, now: Timestamp) -> Option<MailEvent> {
+        if command == MailCommand::GoToWorkspace {
+            let workspace = self.workspace_of_the_open();
+            return workspace.cloned().map(MailEvent::WorkspaceAsked);
+        }
         let list = self.lists.get_mut(self.in_sight.as_ref()?)?;
         match command {
             MailCommand::Next => list.go(Toward::Next, now + RESTS_AFTER),
@@ -398,6 +429,12 @@ impl MailState {
                     return Some(MailEvent::SearchLeft);
                 }
             }
+            MailCommand::InView { safehouse, up_to } => {
+                if let Some(reading) = self.readings.get_mut(&safehouse) {
+                    reading.was_on_the_screen(up_to);
+                }
+            }
+            MailCommand::GoToWorkspace => {}
         }
         None
     }
@@ -437,6 +474,7 @@ impl MailState {
             self.view = MailView::default();
             return;
         };
+        self.view.me = self.mine.as_ref().map(|it| it.me.clone());
         let of_workspace = self.workspace_in_sight();
         let of_workspace = of_workspace.and_then(|it| self.workspaces.get(it));
         let listed = match &shown {
@@ -494,6 +532,17 @@ impl MailState {
         }
     }
 
+    fn open_at_what_is_unread(&mut self) {
+        let selected = self.list_in_sight().and_then(List::selected);
+        let selected = selected.map(|it| (it.id().clone(), it.unread()));
+        if let Some((id, unread)) = selected
+            && let Some(reading) = self.readings.get_mut(&id)
+            && let Some(mine) = &self.mine
+        {
+            reading.opens(unread, &mine.me);
+        }
+    }
+
     /// Only what I chose, in a window that I look at, is read.
     fn marks_what_i_look_at(&mut self) -> Option<MailEvent> {
         if self.window == Attention::Behind {
@@ -515,6 +564,7 @@ impl MailState {
             opened_by: safehouse.opened_by.clone(),
             with: safehouse.with.clone(),
             messages: reading.map(|it| it.messages().clone()).unwrap_or_default(),
+            opens_at: reading.and_then(Reading::opens_at),
             waits: waits.map(|it| it.message.clone()).collect(),
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
         })

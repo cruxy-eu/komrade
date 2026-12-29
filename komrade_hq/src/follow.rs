@@ -6,7 +6,7 @@
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
 //! window runs on gpui. Two channels join the two: effects go in, and inputs come out, each with its moment.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -25,6 +25,7 @@ use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
+use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
@@ -35,7 +36,7 @@ use komrade_review_client::{
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
-use komrade_walkie_talkie_client::WalkieTalkieClient;
+use komrade_walkie_talkie_client::{MarkError, MessagesError, Scope, WalkieTalkieClient};
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError,
     FilesIn, RemoveWorkspace, UnfinishedEnd, WorkspaceAddress, WorkspacesClient,
@@ -232,6 +233,7 @@ async fn serve(
     let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
+    let mut listening: BTreeMap<Scope, JoinHandle<()>> = BTreeMap::new();
     let mut attached = Attached::new(sessions.clone(), configuration.clone(), arrived.clone());
     while let Some(effect) = asked.recv().await {
         match effect {
@@ -326,6 +328,63 @@ async fn serve(
                     configuration.clone(),
                     arrived.clone(),
                 )));
+            }
+            Effect::FollowMessages { scopes } => {
+                listening.retain(|scope, stream| {
+                    let stays = scopes.contains(scope);
+                    if !stays {
+                        stream.abort();
+                    }
+                    stays
+                });
+                for scope in scopes {
+                    listening.entry(scope).or_insert_with_key(|scope| {
+                        tokio::spawn(follow_messages(
+                            mail.clone(),
+                            configuration.clone(),
+                            scope.clone(),
+                            arrived.clone(),
+                        ))
+                    });
+                }
+            }
+            // Nothing stops these two: the mail asks nothing more of a safehouse until each is answered.
+            Effect::AskMessages {
+                question,
+                safehouse,
+                list,
+            } => {
+                let (mail, arrived) = (mail.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let answer = match mail.messages(&list).await {
+                        Ok(answer) => answer.map_err(|error| not_listed(&error)),
+                        Err(unsent) => Err(unsent_to_the_mail(&unsent)),
+                    };
+                    // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Messages(
+                        MailInput::Messages {
+                            question,
+                            safehouse,
+                            answer,
+                        },
+                    )));
+                });
+            }
+            Effect::MarkMail { question, mark } => {
+                let (mail, arrived) = (mail.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let answer = match mail.mark(&mark).await {
+                        Ok(answer) => answer.map_err(|error| not_marked(&error)),
+                        Err(unsent) => Err(unsent_to_the_mail(&unsent)),
+                    };
+                    // A window that is gone needs no input.
+                    let _ =
+                        arrived.unbounded_send(Arrived::now(Input::Messages(MailInput::Marked {
+                            question,
+                            safehouse: mark.safehouse,
+                            answer,
+                        })));
+                });
             }
             Effect::FollowMail => {
                 if let Some(stream) = following_mail.take() {
@@ -1003,6 +1062,91 @@ async fn follow_files(
         }
         // One that ends as soon as it is open is not opened over and over.
         tokio::time::sleep(configuration.first_wait).await;
+    }
+}
+
+/// Follows where the newest message of `scope` is, and opens that stream again each time it ends.
+async fn follow_messages(
+    mail: WalkieTalkieClient,
+    configuration: FollowConfiguration,
+    scope: Scope,
+    arrived: to_the_window::UnboundedSender<Arrived>,
+) {
+    let say = |said: ScopeSaid| {
+        let scope = scope.clone();
+        let input = Input::Messages(MailInput::Scope { scope, said });
+        // A window that is gone needs no input.
+        let _ = arrived.unbounded_send(Arrived::now(input));
+    };
+    let ended = |error: &SubjectStreamError| ScopeSaid::Ended {
+        reason: error.to_string(),
+    };
+    let open = || async {
+        let mut stream = mail.follow_messages(&scope).await?;
+        let first = stream.next().await.map_err(|error| (*error).clone())?;
+        Ok((stream, first))
+    };
+    loop {
+        let opened = open
+            .retry(configuration.waits())
+            .notify(|error: &SubjectStreamError, _| {
+                tracing::debug!("the messages of a safehouse are not followed: {error}");
+                say(ended(error));
+            })
+            .await;
+        let Ok((mut stream, first)) = opened else {
+            return;
+        };
+        say(ScopeSaid::Message(first));
+        loop {
+            match stream.next().await {
+                Ok(message) => say(ScopeSaid::Message(message)),
+                Err(error) => {
+                    say(ended(&error));
+                    break;
+                }
+            }
+        }
+        // One that ends as soon as it is open is not opened over and over.
+        tokio::time::sleep(configuration.first_wait).await;
+    }
+}
+
+/// Why the daemon gave no answer of its own. One that is too old for the question has none the next time either.
+fn unsent_to_the_mail(unsent: &SendError) -> NoAnswer {
+    let reason = unsent.to_string();
+    match unsent {
+        SendError::NotServed { .. } => NoAnswer::Refused { reason },
+        SendError::Unreachable
+        | SendError::Unanswered { .. }
+        | SendError::NotRead { .. }
+        | SendError::NotProven { .. }
+        | SendError::Unreadable
+        | SendError::Unavailable { .. } => NoAnswer::NotNow { reason },
+    }
+}
+
+fn not_listed(error: &MessagesError) -> NoAnswer {
+    let reason = error.to_string();
+    match error {
+        MessagesError::AddressesNotKnown { .. } | MessagesError::NotRead { .. } => {
+            NoAnswer::NotNow { reason }
+        }
+        MessagesError::NotYours
+        | MessagesError::UnknownAddress { .. }
+        | MessagesError::AmbiguousAddress { .. }
+        | MessagesError::WorkspaceGone { .. }
+        | MessagesError::NoSuchSafehouse { .. } => NoAnswer::Refused { reason },
+    }
+}
+
+fn not_marked(error: &MarkError) -> NoAnswer {
+    let reason = error.to_string();
+    match error {
+        MarkError::AddressesNotKnown { .. } | MarkError::NotMarked { .. } => {
+            NoAnswer::NotNow { reason }
+        }
+        MarkError::NotYours | MarkError::NotRead { .. } => NoAnswer::Refused { reason },
     }
 }
 

@@ -14,16 +14,24 @@
 //! | [`ScopeSaid`], [`NoAnswer`] | What the stream of some messages said, and why a question has no answer. |
 //! | [`QuestionId`] | Which question an answer is for. |
 //! | [`MailView`], [`ListView`], [`RowView`], [`OpenView`] | What the window shows, as plain values. |
+//! | [`COMMANDS`], [`FIELD_KEYS`] | The commands of the mail by their names, with their keys and when each can be done, and the keys that leave its search field. |
+//! | [`OpensAt`] | Where the messages of a safehouse are scrolled to when it opens. |
+//! | [`words`] | What the view says in words. |
 //! | [`fixtures`] | Mail to show without a daemon. |
 //! | [`Contact`] | Whether the messages of the open safehouse are as the daemon has them. |
 
+mod commands;
 pub mod fixtures;
 mod list;
 mod reading;
 mod state;
 mod view;
+pub mod words;
 
+pub use commands::{COMMANDS, FIELD_KEYS};
 pub use list::Filter;
 pub use reading::QuestionId;
 pub use state::{MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid};
-pub use view::{Contact, Empty, FilterView, ListView, MailView, Older, OpenView, RowView, Shown};
+pub use view::{
+    Contact, Empty, FilterView, ListView, MailView, Older, OpenView, OpensAt, RowView, Shown,
+};

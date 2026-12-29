@@ -982,6 +982,30 @@ impl AllTabs {
         });
     }
 
+    /// Says what is in sight once nothing covers the main area any more. `by` is who took away what did.
+    pub fn uncovered(&self, by: SelectedBy) -> TabsEvent {
+        let (row, tabs, at) = self.in_sight();
+        TabsEvent::InSight {
+            row,
+            tabs,
+            opened: match by {
+                SelectedBy::Me => at.iter().cloned().collect(),
+                SelectedBy::Itself => Vec::new(),
+            },
+            at,
+        }
+    }
+
+    /// Says that a place covers the main area, so no tab is in sight.
+    pub fn covered(&self) -> TabsEvent {
+        TabsEvent::InSight {
+            row: self.in_sight().0,
+            tabs: Vec::new(),
+            at: None,
+            opened: Vec::new(),
+        }
+    }
+
     fn in_sight(&self) -> InSight {
         let row = self.open.as_ref().map(|open| open.row.clone());
         let tabs = self

@@ -47,6 +47,8 @@ pub enum Symbol {
     PullRequest,
     Draft,
     File,
+    /// Messages.
+    WalkieTalkie,
     Search,
     /// List fewer things.
     Filter,

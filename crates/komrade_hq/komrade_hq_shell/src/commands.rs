@@ -10,15 +10,17 @@ pub enum Group {
     Workspace,
     Tabs,
     Changes,
+    WalkieTalkie,
     Window,
 }
 
 impl Group {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::GoTo,
         Self::Workspace,
         Self::Tabs,
         Self::Changes,
+        Self::WalkieTalkie,
         Self::Window,
     ];
 
@@ -28,6 +30,7 @@ impl Group {
             Self::Workspace => "Workspace",
             Self::Tabs => "Tabs and panes",
             Self::Changes => "Changes",
+            Self::WalkieTalkie => "Walkie Talkie",
             Self::Window => "Window",
         }
     }
@@ -156,7 +159,7 @@ impl<C, S> Named<C, S> {
             Focus::Commands | Focus::Tab => true,
             // The others are the session's.
             Focus::Session => key.contains("cmd-"),
-            Focus::Text => self.reach == Reach::Fields,
+            Focus::Text | Focus::TextInPlace => self.reach == Reach::Fields,
             Focus::Menu => false,
         }
     }

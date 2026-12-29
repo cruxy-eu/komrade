@@ -8,10 +8,12 @@ use common::{
     API, DOCS, Mail, ended, id, in_safehouse, listed, mine, newest, of_workspace, opened,
     safehouse, waiting, workspace,
 };
-use komrade_hq_mail::{Contact, MailCommand, MailEvent, MailInput, NoAnswer, Shown};
+use komrade_hq_mail::{
+    Contact, MailCommand, MailEvent, MailInput, NoAnswer, OpensAt, Shown, fixtures,
+};
 use komrade_hq_shell::Attention;
 use komrade_walkie_talkie_api::{
-    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Since,
+    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, Scope, Since,
 };
 
 /// Two unread safehouses, of which the newer one is selected by itself.
@@ -186,7 +188,7 @@ fn a_safehouse_whose_messages_are_there_is_not_read_when_i_only_pass_it() {
 }
 
 #[test]
-fn what_i_chose_is_read_up_to_the_last_message_that_is_shown() {
+fn what_i_chose_is_read_up_to_the_last_message_that_is_there() {
     let mut mail = open();
 
     assert_eq!(mail.does(choose(3)), [marks(&mail, 5)]);
@@ -201,6 +203,56 @@ fn what_i_chose_is_read_up_to_the_last_message_that_is_shown() {
         &[waiting(3)],
     ));
     assert_eq!(mail.does(MailCommand::OpenSelected), []);
+}
+
+#[test]
+fn what_was_not_on_the_screen_is_not_read() {
+    let mut mail = two();
+    mail.has_room_up_to = 3;
+    mail.said(in_safehouse(3), opened(Some(5)));
+    mail.takes(answers(&mail, 0, &[3, 5], 5));
+    assert_eq!(mail.does(choose(3)), [marks(&mail, 3)]);
+    mail.takes(marked(&mail, Ok(())));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 1)], &[]));
+
+    mail.has_room_up_to = 5;
+    let scrolled = mail.does(MailCommand::OpenSelected);
+
+    assert_eq!(scrolled, [marks(&mail, 5)]);
+}
+
+/// Its unread message is the third of four.
+#[test]
+fn a_safehouse_opens_at_the_first_message_that_i_did_not_read_and_stays_there() {
+    let now = fixtures::as_of();
+    let mut mail = Mail::with(mine(&[], &[]));
+    mail.takes(MailInput::Mine(fixtures::mine_at(now)));
+    mail.shows(Shown::Place);
+    let id = mail.open().id.clone();
+    let scope = Scope::Safehouse { id: id.clone() };
+    mail.said(scope, opened(Some(821)));
+    assert_eq!(mail.open().opens_at, None, "nothing came");
+
+    mail.takes(MailInput::Messages {
+        question: mail.last_asked(),
+        safehouse: id.clone(),
+        answer: Ok(fixtures::messages_at(&id, now).unwrap()),
+    });
+
+    assert_eq!(mail.open().opens_at, Some(OpensAt::Unread(2)));
+    assert_eq!(
+        open().open().opens_at,
+        Some(OpensAt::End),
+        "they cannot be read"
+    );
+}
+
+#[test]
+fn g_w_goes_to_the_workspace_of_whoever_opened_the_safehouse() {
+    let mut mail = open();
+    let asked = mail.does(MailCommand::GoToWorkspace);
+    let workspace = "gmq/docs".parse().unwrap();
+    assert_eq!(asked, [MailEvent::WorkspaceAsked(workspace)]);
 }
 
 #[test]

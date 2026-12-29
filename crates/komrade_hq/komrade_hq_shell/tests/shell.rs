@@ -38,7 +38,7 @@ fn a_window_that_opens_follows_each_of_its_streams_and_heard_nothing_yet() {
     assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
     assert_eq!(shell.heard_at(&Stream::Inbox), None);
-    assert_eq!(shell.front(), Screen::Review);
+    assert_eq!(shell.front(), Screen::Workspace);
     assert_eq!(shell.focus(), Focus::Commands);
 }
 

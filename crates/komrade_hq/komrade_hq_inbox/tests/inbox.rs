@@ -5150,3 +5150,24 @@ fn a_row_that_is_no_workspace_is_not_offered_to_end() {
     assert!(!is_offered(&inbox));
     assert_eq!(ask_to(&mut inbox, WorkspaceEnd::Remove), []);
 }
+
+#[test]
+fn the_mail_of_a_workspace_goes_to_its_tile_and_says_so_when_there_is_none() {
+    let mut inbox = InboxState::new();
+    let now = fixtures::as_of();
+    inbox.handle(InboxInput::Review(fixtures::snapshot_at(now)), now);
+    let go = |workspace: &str| InboxInput::GoToWorkspace {
+        workspace: workspace.parse().unwrap(),
+    };
+
+    let events = inbox.handle(go("platform/0.19/spike"), now);
+    assert!(events.contains(&InboxEvent::WentToTheWorkspace));
+    let selected = tiles(inbox.view()).find(|it| it.selected);
+    assert_eq!(selected.expect("a tile").title, "spike");
+
+    let events = inbox.handle(go("platform/gone"), now);
+    assert!(
+        matches!(events.as_slice(), [InboxEvent::Say(toast)] if toast.title.contains("platform/gone")),
+        "{events:?}"
+    );
+}

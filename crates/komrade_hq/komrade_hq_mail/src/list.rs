@@ -132,6 +132,10 @@ impl Selected {
         &self.row.safehouse
     }
 
+    pub(crate) fn unread(&self) -> usize {
+        self.row.left.unread
+    }
+
     /// How many messages in it I read by looking at them: none before I chose it.
     pub(crate) fn unread_that_i_look_at(&self) -> usize {
         match self.chosen {

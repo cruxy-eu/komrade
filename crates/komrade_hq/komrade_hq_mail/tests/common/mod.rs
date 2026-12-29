@@ -128,6 +128,8 @@ pub struct Mail {
     asked: Option<QuestionId>,
     marked: Option<QuestionId>,
     revision: u64,
+    /// The position of the last message that the screen has room for.
+    pub has_room_up_to: u64,
 }
 
 impl Mail {
@@ -141,13 +143,34 @@ impl Mail {
             asked: None,
             marked: None,
             revision: 1,
+            has_room_up_to: u64::MAX,
         };
         mail.takes(MailInput::Mine(StreamMessage::Snapshot(snapshot(mine))));
         mail
     }
 
-    /// What comes of `input`, but for what it follows now.
+    /// What comes of `input`, and of the screen that shows the messages then, but for what it follows now.
     pub fn takes(&mut self, input: MailInput) -> Vec<MailEvent> {
+        let mut others = self.takes_alone(input);
+        others.extend(self.draws());
+        others
+    }
+
+    fn draws(&mut self) -> Vec<MailEvent> {
+        let Some(open) = &self.state.view().open else {
+            return Vec::new();
+        };
+        let mut positions = open.messages.iter().map(|it| it.position);
+        let last = positions.rfind(|it| *it <= self.has_room_up_to);
+        let Some(up_to) = last else {
+            return Vec::new();
+        };
+        let safehouse = open.id.clone();
+        let in_view = MailCommand::InView { safehouse, up_to };
+        self.takes_alone(MailInput::Command(in_view))
+    }
+
+    fn takes_alone(&mut self, input: MailInput) -> Vec<MailEvent> {
         let mut others = Vec::new();
         for event in self.state.handle(input, self.now) {
             match &event {

@@ -6,8 +6,8 @@ use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
     ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, ShownWorktree,
-    Symbol, Timestamp, Toast, ToastSubject, UnreadCounts, Within, WorkspaceLayout, bound_to,
-    offered,
+    Symbol, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts, Within, WorkspaceLayout,
+    bound_to, offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
@@ -75,6 +75,8 @@ pub enum InboxInput {
     /// `workspace` is made, or was chosen elsewhere. The selection goes to it as soon as it is in the inbox, unless I
     /// select something else, search or type in a session before.
     WorkspaceMade { workspace: WorkspaceAddress },
+    /// Go to `workspace`, which the mail that I was at is about.
+    GoToWorkspace { workspace: WorkspaceAddress },
     /// I typed in a session: the selection stays at its workspace, whatever I asked for before.
     TypedInASession,
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
@@ -166,6 +168,8 @@ pub enum InboxCommand {
     StartWorkBesideTheOpen,
     /// Start work under `heading`.
     StartWorkUnder { heading: HeadingId },
+    /// Open the messages that wait for me and are on no card.
+    OpenMail,
 }
 
 impl InboxCommand {
@@ -207,6 +211,10 @@ pub enum InboxEvent {
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
+    /// I want to see the messages that wait for me.
+    MailAsked,
+    /// The selection went to the workspace that [`InboxInput::GoToWorkspace`] named.
+    WentToTheWorkspace,
     /// I chose this session of the selected tile.
     SessionChosen(SessionId),
     /// I chose what the selected row changes.
@@ -477,6 +485,20 @@ impl InboxState {
                 self.search
                     .take_if(|query| arrange::words(query).is_empty());
             }
+            InboxInput::GoToWorkspace { workspace } => match self.row_of(&workspace) {
+                Some(row) => {
+                    self.go_there(&row, &mut events);
+                    events.push(InboxEvent::WentToTheWorkspace);
+                }
+                None => events.push(InboxEvent::Say(Toast {
+                    about: ToastSubject::new(format!("workspace:{workspace}")),
+                    tone: ToastTone::Warning,
+                    title: format!("`{workspace}` is not in the list"),
+                    reason: "It was archived or removed, or the daemon has not said it yet."
+                        .to_owned(),
+                    button: None,
+                })),
+            },
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
             InboxInput::TypedInASession => self.stay_where_i_go(),
             InboxInput::Command(command) => self.run(command, &mut events),
@@ -506,13 +528,7 @@ impl InboxState {
         if let Some(adopted) = settled.select {
             self.select_the_chosen(adopted, &mut events);
         }
-        let made = self.awaited.as_ref().and_then(|workspace| {
-            let title = workspace.to_string();
-            let mut rows = arrange::every_row(&self.inbox);
-            let is_it =
-                |row: &&Row| row.adoption.is_none() && row.full_title.as_deref() == Some(&title);
-            rows.find(is_it).map(|row| row.id.clone())
-        });
+        let made = self.awaited.as_ref().and_then(|it| self.row_of(it));
         if let Some(row) = made {
             self.awaited = None;
             self.go_there(&row, &mut events);
@@ -546,6 +562,14 @@ impl InboxState {
             events.push(InboxEvent::Selected(selected));
         }
         events
+    }
+
+    fn row_of(&self, workspace: &WorkspaceAddress) -> Option<String> {
+        let title = workspace.to_string();
+        let mut rows = arrange::every_row(&self.inbox);
+        let is_it =
+            |row: &&Row| row.adoption.is_none() && row.full_title.as_deref() == Some(&title);
+        rows.find(is_it).map(|row| row.id.clone())
     }
 
     /// What the main area is about, when the selected tile is `selected`. While the one that I was on is not gone, it is
@@ -1057,6 +1081,7 @@ impl InboxState {
             }
             InboxCommand::StartWorkUnder { heading } => Self::start_work(Some(heading), events),
             InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(&group, events),
+            InboxCommand::OpenMail => events.push(InboxEvent::MailAsked),
             InboxCommand::OpenNotAdoptedHere => {
                 if let Some(group) = view::group_of_the_key(&self.view.groups) {
                     self.open_not_adopted(&group.id.clone(), events);

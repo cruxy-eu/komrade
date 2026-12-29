@@ -1,8 +1,8 @@
 //! The tabs of the main area, and who has the keys as I go through them.
 
 use komrade_hq_shell::{
-    Area, Focus, OpenWorkspace, RowId, SelectedBy, SessionName, Shell, ShellCommand, ShellEffect,
-    ShellInput, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    Area, Focus, OpenWorkspace, RowId, Screen, SelectedBy, SessionName, Shell, ShellCommand,
+    ShellEffect, ShellInput, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -248,5 +248,63 @@ fn what_is_open_over_a_session_gives_the_keys_back_to_it() {
     );
     shell.handle(ShellInput::DialogOpened, now());
     shell.handle(ShellInput::DialogClosed, now());
+    assert_eq!(shell.focus(), Focus::Session);
+}
+
+fn show(shell: &mut Shell, screen: Screen) -> Vec<ShellEffect> {
+    shell.handle(ShellInput::Command(ShellCommand::Show(screen)), now())
+}
+
+#[test]
+fn a_place_covers_the_tabs_and_gives_them_back_with_the_keys_where_they_were() {
+    let mut shell = Shell::new();
+    open(&mut shell, workspace("one", &["a"]));
+    press(&mut shell, "t");
+    assert_eq!(shell.focus(), Focus::Session);
+    let nothing_in_sight = TabsEvent::InSight {
+        row: Some(RowId::new("one")),
+        tabs: Vec::new(),
+        at: None,
+        opened: Vec::new(),
+    };
+
+    let effects = show(&mut shell, Screen::WalkieTalkie);
+    let covered = [
+        ShellEffect::CameToTheFront(Screen::WalkieTalkie),
+        ShellEffect::Tell(nothing_in_sight.clone()),
+    ];
+    assert_eq!(effects, covered);
+    assert_eq!(shell.focus(), Focus::Tab);
+
+    let events = open(&mut shell, workspace("one", &["a", "b"]));
+    let shows_a_tab =
+        |it: &TabsEvent| matches!(it, TabsEvent::InSight { tabs, .. } if !tabs.is_empty());
+    assert!(!events.iter().any(shows_a_tab), "{events:?}");
+    assert_eq!(shell.focus(), Focus::Tab, "a session takes no keys from it");
+
+    let effects = show(&mut shell, Screen::Workspace);
+    let back = ShellEffect::Tell(in_front("one", Some(session("a")), SelectedBy::Itself));
+    assert_eq!(
+        effects,
+        [ShellEffect::CameToTheFront(Screen::Workspace), back]
+    );
+    assert_eq!(shell.focus(), Focus::Session);
+}
+
+#[test]
+fn a_tab_that_i_go_to_leaves_the_place_and_one_that_i_would_close_stays() {
+    let mut shell = Shell::new();
+    open(&mut shell, workspace("one", &["a"]));
+    show(&mut shell, Screen::WalkieTalkie);
+
+    let close = ShellInput::Command(ShellCommand::Tabs(TabCommand::CloseFront));
+    assert_eq!(shell.handle(close, now()), []);
+    assert_eq!(shell.command_for("cmd-w"), None);
+    assert_eq!(shell.front(), Screen::WalkieTalkie);
+
+    let go = ShellCommand::Tabs(TabCommand::GoTo(session("a")));
+    shell.handle(ShellInput::Command(go), now());
+    assert_eq!(shell.front(), Screen::Workspace);
+    assert_eq!(tabs(&shell), "[the a]");
     assert_eq!(shell.focus(), Focus::Session);
 }

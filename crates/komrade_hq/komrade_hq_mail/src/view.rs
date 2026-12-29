@@ -19,6 +19,8 @@ pub enum Shown {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MailView {
+    /// What I am called, once the daemon said it.
+    pub me: Option<Address>,
     /// Missing while no mail is in sight.
     pub list: Option<ListView>,
     /// The selected safehouse of that list.
@@ -95,9 +97,19 @@ pub struct OpenView {
     pub with: Vec<Address>,
     /// The oldest first. It is the same value for as long as none came.
     pub messages: Arc<Vec<KeptMessage>>,
+    /// Where they are scrolled to as they come in sight. Missing until all of them are there, and the same from then on.
+    pub opens_at: Option<OpensAt>,
     /// Those of them that wait for me, the oldest first.
     pub waits: Vec<MessageId>,
     pub contact: Contact,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpensAt {
+    /// The first one that I did not read is at the top: the one at this place among the messages.
+    Unread(usize),
+    /// I read every one, and the last is in sight.
+    End,
 }
 
 /// How the messages of a safehouse stand. Each safehouse has its own, whatever becomes of the stream of my mailbox.

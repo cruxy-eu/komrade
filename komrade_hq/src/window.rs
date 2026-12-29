@@ -537,7 +537,7 @@ impl HqWindow {
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
                     None => {
-                        for answer in self.made_up.answers(effect) {
+                        for answer in self.made_up.answers(effect, at) {
                             self.take_in(answer, at, cx);
                         }
                     }
@@ -617,7 +617,12 @@ impl HqWindow {
             Focus::Menu | Focus::Commands | Focus::Tab if !self.focus.is_focused(window) => {
                 window.focus(&self.focus, cx);
             }
-            Focus::Text | Focus::Menu | Focus::Commands | Focus::Tab | Focus::Session => {}
+            Focus::Text
+            | Focus::TextInPlace
+            | Focus::Menu
+            | Focus::Commands
+            | Focus::Tab
+            | Focus::Session => {}
         }
     }
 

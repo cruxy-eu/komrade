@@ -1,0 +1,125 @@
+//! What the window says of the mail, in words.
+
+use chrono::FixedOffset;
+use komrade_hq_shell::{Connection, Timestamp};
+use komrade_walkie_talkie_api::Kind;
+
+use crate::list::Filter;
+use crate::view::{Empty, Older};
+
+pub fn filter(filter: Filter) -> &'static str {
+    match filter {
+        Filter::Unread => "Unread",
+        Filter::WaitsForMe => "Waits for me",
+        Filter::All => "All",
+    }
+}
+
+/// Why a list has no row, and what helps, or nothing when nothing does.
+pub fn empty(empty: Empty) -> (&'static str, &'static str) {
+    match empty {
+        Empty::NotRead => ("Reading the mail…", ""),
+        Empty::NoMail => ("No mail, Komrade.", ""),
+        Empty::NothingUnread => ("Nothing is unread, and nothing waits for you.", ""),
+        Empty::NothingWaits => ("Nothing waits for you.", ""),
+        Empty::NotFound => ("No safehouse has these words.", "esc ends the search"),
+    }
+}
+
+pub fn kind(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Note => "note",
+        Kind::Question => "question",
+        Kind::Answer => "answer",
+        Kind::Escalation => "escalation",
+        // The daemon is newer than this window, and its text is there all the same.
+        Kind::Unknown => "message",
+    }
+}
+
+/// What the last line of a list says of the safehouses that it does not have.
+pub fn older(older: Older) -> Option<&'static str> {
+    match older {
+        Older::None => None,
+        Older::NotListed => Some("There are older safehouses, which are not listed."),
+        Older::NotKnown => Some("These are the newest. Older safehouses may not be listed."),
+    }
+}
+
+/// What the place says while the stream of my mailbox is not live, and how old the mail is, or nothing while it is. A
+/// daemon that has no mail at all is said by the list itself.
+pub fn notice(connection: Connection, as_of: Option<&str>) -> Option<String> {
+    let why = match connection {
+        Connection::Live | Connection::NotServed | Connection::NotKnown => return None,
+        Connection::Connecting => "Connecting to the daemon.",
+        Connection::NoDaemon => {
+            "The daemon cannot be asked for your mail now. What came or was answered since is not shown."
+        }
+    };
+    Some(match as_of {
+        Some(as_of) => format!("{why} Your mail is as of {as_of}."),
+        None => why.to_owned(),
+    })
+}
+
+/// A moment in a list at `now`: its time today, its day of the week in the last six days, and its date before that.
+pub fn when(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+    let format = match days_ago(at, now, zone) {
+        ..=0 => "%H:%M",
+        1..=6 => "%a",
+        _ => "%-d %b",
+    };
+    at.with_timezone(&zone).format(format).to_string()
+}
+
+/// The day of a message, which stands over the first one of it.
+pub fn day(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+    match days_ago(at, now, zone) {
+        ..=0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        _ => at.with_timezone(&zone).format("%a %-d %b").to_string(),
+    }
+}
+
+pub fn time(at: Timestamp, zone: FixedOffset) -> String {
+    at.with_timezone(&zone).format("%H:%M").to_string()
+}
+
+fn days_ago(at: Timestamp, now: Timestamp, zone: FixedOffset) -> i64 {
+    let day = |moment: Timestamp| moment.with_timezone(&zone).date_naive();
+    (day(now) - day(at)).num_days()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(moment: &str) -> Timestamp {
+        moment.parse().unwrap()
+    }
+
+    #[test]
+    fn a_moment_is_written_by_how_many_days_ago_it_was_in_the_zone_of_the_window() {
+        let now = at("2026-12-10T09:00:00Z");
+        let utc = FixedOffset::east_opt(0).unwrap();
+        let of = |moment| (when(at(moment), now, utc), day(at(moment), now, utc));
+        let said = |when: &str, day: &str| (when.to_owned(), day.to_owned());
+
+        assert_eq!(of("2026-12-10T08:04:00Z"), said("08:04", "Today"));
+        assert_eq!(of("2026-12-09T23:59:00Z"), said("Wed", "Yesterday"));
+        assert_eq!(of("2026-12-04T08:00:00Z"), said("Fri", "Fri 4 Dec"));
+        assert_eq!(of("2026-12-03T08:00:00Z"), said("3 Dec", "Thu 3 Dec"));
+
+        let two_hours_east = FixedOffset::east_opt(2 * 60 * 60).unwrap();
+        let late = at("2026-12-09T23:00:00Z");
+        assert_eq!(when(late, now, two_hours_east), "01:00");
+    }
+
+    #[test]
+    fn mail_that_may_be_old_says_so_and_since_when() {
+        assert_eq!(notice(Connection::Live, Some("09:00")), None);
+        let old = notice(Connection::NoDaemon, Some("09:00")).unwrap();
+        assert!(old.ends_with("Your mail is as of 09:00."), "{old}");
+        assert!(notice(Connection::Connecting, None).is_some());
+    }
+}
