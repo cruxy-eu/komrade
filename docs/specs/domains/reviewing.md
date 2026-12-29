@@ -225,8 +225,8 @@ A stamp is a comment whose words are ready: I press one key, and the agent reads
 It is a comment of my [draft](#draft-review) like any other, on a thread of its own, so it is kept, placed and sent as every comment is.
 How I set one is in [HQ](hq.md#stamps).
 
-Tom chose the eight and their names.
-*Assumed*: the sentences.
+Tom chose the nine and their names, and what Test asks.
+*Assumed*: the other sentences, and with them that Prove it asks for evidence and not for a test.
 
 | Stamp | Asks for | What the agent reads |
 |---|---|---|
@@ -235,8 +235,9 @@ Tom chose the eight and their names.
 | **Bad** | A change | This is not good enough. Find out what is wrong with it, write it again, and say in one sentence what was wrong. |
 | **Overdone** | A change | This is more than the task needs. Do the same with less: fewer lines, no extra layer, no case that cannot happen. |
 | **Rename** | A change | The name here is wrong or unclear. Choose one that says what it is, and use it everywhere. |
-| **Prove it** | A change | Nothing shows that this works. Add a test that fails without it. If there is one already, name it. |
+| **Test** | A change | Is this tested? If it is, name the test. If not, write one that fails without it. |
 | **Why?** | An answer | Why is this here, and why in this way? Answer in a few sentences. Do not change it. |
+| **Prove it** | An answer | Show that this works. Run it, and answer with what you ran and what came out. Change nothing. |
 | **Keep** | Nothing | This is right. Leave it as it is while you change the rest. |
 
 - **A stamp can have words of mine too**, typed or spoken.
@@ -543,7 +544,7 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the eight, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in with its request, and when each was written. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in with its request, and when each was written. |
 | **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
@@ -592,7 +593,7 @@ Decided:
 - Each mark has an event for setting it and one for taking it back, and a finished review is one event, `ChangeReviewed`.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and orchestration act on komrade's reviews, not on a forge's.
-- Eight [stamps](#stamps) say the most frequent things with one key: Delete, Move, Bad, Overdone, Rename, Prove it, Why? and Keep.
+- Nine [stamps](#stamps) say the most frequent things with one key: Delete, Move, Bad, Overdone, Rename, Test, Why?, Prove it and Keep.
   They are gathered, and sent together.
 - A stamp is on exactly what I selected, also a single word.
 - Reviews are kept durably, in the archive: SQLite for now, behind contracts that one context defines for all stores.

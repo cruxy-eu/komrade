@@ -1168,7 +1168,7 @@ While code is selected, `W` is [Why?](#the-keys-of-the-stamps), and the `@@` row
 
 ## Stamps
 
-A [stamp](reviewing.md#stamps) says one of eight things about code with one key.
+A [stamp](reviewing.md#stamps) says one of nine things about code with one key.
 This section is how I set one in [Changes](#changes); what each says, and what the agent gets, is in [reviewing](reviewing.md#sending-stamps).
 
 Tom chose the look of the ring and the keys on 2026-12-29.
@@ -1178,7 +1178,7 @@ The sizes and the times are those of the page he chose it from.
 
 - **It is on exactly what I selected**: a word, a part of a line, or lines.
   A double click selects a word, and a name with `_` in it is one word.
-- **Without a selection it is on the line I point at**, and the [ring](#the-ring) sets it.
+- **Without a selection it is on the line I point at**, and the [ring](#the-ring) sets it: the right button, then the letter.
 - *Assumed*: **the ring on the `@@` row of a hunk is about the hunk, and on the head of a file about the file.**
 - **Blanks at the ends of a selection do not count**, and a selection of the whole text of a line is that line.
 - **In one column a selection can hold old and new lines**, and the stamp is on both.
@@ -1193,13 +1193,14 @@ The sizes and the times are those of the page he chose it from.
 | Key | Does | Way on the ring |
 |---|---|---|
 | `W` | Why? | Up |
-| `P` | Prove it | Up and right |
+| `T` | Test | Up and right |
 | `K` | Keep | Right |
 | `R` | Rename | Down and right |
 | `B` | Bad | Down |
 | `O` | Overdone | Down and left |
 | `D` | Delete | Left |
 | `M` | Move | Up and left |
+| `P` | Prove it | None |
 | `U` or `⌫` | Undo: takes the stamp off this place | None |
 | `C` | Words of my own, with the stamp or without one | None |
 | `V` | [Voice](#voice) | None |
@@ -1218,21 +1219,21 @@ The sizes and the times are those of the page he chose it from.
 
 ### The ring
 
-The ring opens on the code with the right button or with `Z`.
+The ring opens on the code with the right button.
+With code selected the letters work without it.
 It is one thin band with eight icons and their keys, and the word is there only for the one I go to.
 
 - **I hold, move towards a stamp, and let go.**
   Only the way I go counts, and not how far.
 - **It is drawn after 0.17 seconds.**
   When I let go before that, the stamp is set and no ring was seen.
-- **A letter works as soon as `Z` or the button is down**, also before the ring is drawn.
+- **A letter works as soon as the button is down**, also before the ring is drawn.
 - **Back in the middle, letting go sets nothing.**
 - **A short press leaves it open**, for a click or a letter.
   `esc`, a click beside it and scrolling close it.
 - **Each stamp always lies in the same place.**
 - **It is about the selection when there is one**, wherever on the code I press.
   Otherwise it is about the stamp on the word I point at, or about the line.
-- *Assumed*: **`Z` opens it at the mouse**, or at the end of the selection when the mouse is not on the code.
 - **It opens in 0.1 seconds and is gone in less**, and with "Reduce motion" of macOS nothing moves.
 
 | Part | Size, in points |
@@ -1242,13 +1243,13 @@ It is one thin band with eight icons and their keys, and the word is there only 
 | The word of the chosen one | 24 high with corners of 7, its near end at 94 from the middle |
 | The circle where I pressed | 15 from the middle, with a bit of it lit on the side I go to |
 | A way counts from | 14 from where I pressed |
-| `U`, `C` and `V` | A row of three under the ring, 26 high with corners of 8, its middle at 133 below |
+| `P`, `U`, `C` and `V` | A row of four under the ring and as wide as it, each an icon and its key, 26 high with corners of 8, the middle of the row at 133 below |
 
-- **The chosen one has the colour of what it asks**: `orange` for a change, `blue` for an answer, `green` for Keep.
+- **The chosen one has the colour of what it asks**: `orange` for a change, `blue` for an answer, as Why? and Prove it do, and `green` for Keep.
 - **It covers little of the code**: the middle is open, and the band covers about 15,500 square points.
   Its word and the row under it come on top of that.
-- *Assumed*: **`U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
-  They are for a click or their key.
+- *Assumed*: **`P`, `U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
+  They are for a click or their key, and the word of one is there only while I point at it.
 - **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
   The circle stays where I pressed, and the way counts from there, so left is still Delete.
 
@@ -1271,7 +1272,7 @@ It holds those that were not sent, those with the agent, and those with an answe
 - **A row names the stamp, the part it is on, my words and the place.**
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, `C` changes my words, and `esc` closes it.
 - *Assumed*: **the letters of the stamps do nothing in it.**
-  The right button and `Z` open the ring on a row, and that changes its stamp.
+  The right button opens the ring on a row, and that changes its stamp.
 - **`⇧T` sends all that were not sent**, from the list and from Changes, and so does the button "Send" in the list.
   With nothing but Keep there is nothing to send yet.
 - *Assumed*: **the card and the file in the tree say how many were not sent.**
@@ -1468,7 +1469,6 @@ The bindings are fixed in the first version.
   "Open in my terminal" is a command of the palette and of the [menu of a session](#the-tabs-of-a-workspace), and has no key.
 - **"Show the terminal again" is a command of the palette without a key**, for a [terminal that ended](#terminal-panes).
 - **A key comes with what it is about.**
-- **`Z` is the one key whose release counts**, because it holds [the ring](#the-ring) open.
 - **`⇧⌘` and an arrow select text in a text field**, and move no tab there.
 - **`⌘C`, `⌘A`, `⌘+`, `⌘−` and `⌘0` are about the tab I am at**, the code or the terminal.
   The keys of the code alone, such as `X`, work while Changes is in sight in any pane and the keys are not in a session.
@@ -1484,8 +1484,8 @@ These come with what they are about, and are not on the main screen yet:
 | `S` | Go to the stack, in the overview |
 | `V` | Mark the file as viewed |
 | `R` | I have seen this: set the seen mark. Later, finish the review |
-| `Z`, held, or the right button on the code | [The ring](#the-ring) of the stamps |
-| `W` `P` `K` `R` `B` `O` `D` `M` | [A stamp](#the-keys-of-the-stamps), while the ring is open or code is selected |
+| The right button on the code | [The ring](#the-ring) of the stamps |
+| `W` `T` `K` `R` `B` `O` `D` `M` `P` | [A stamp](#the-keys-of-the-stamps), while the ring is open or code is selected |
 | `U` or `⌫` | Take the stamp off this place. `U` only while the ring is open or code is selected |
 | `V` | [Voice](#voice), while the ring is open or code is selected. Otherwise the row above |
 | `C` | Words of my own, on the selection or on the line I point at |
@@ -1495,12 +1495,13 @@ These come with what they are about, and are not on the main screen yet:
 | `M` | Write a message |
 | `G` `H` / `G` `B` | [The Hotline and the Briefing](#the-hotline-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
 
-Nine letters mean something else while the ring is open or code is selected:
+Ten letters mean something else while the ring is open or code is selected:
 
 | Key | With the ring or a selection | Otherwise |
 |---|---|---|
 | `W` | Why? | The whole of the file |
 | `K` | Keep | The previous card |
+| `T` | Test | The session of the workspace |
 | `U` | Undo | The worktrees that are not adopted |
 | `R` | Rename | I have seen this |
 | `V` | Voice | The file is viewed |
@@ -1509,7 +1510,7 @@ Nine letters mean something else while the ring is open or code is selected:
 
 - **`J` has lost its partner there**: while code is selected `J` goes to the next card and `K` is Keep.
   `↑` and `↓` go both ways.
-- **`O` and `Z` are used nowhere else**, and `C` means the same everywhere.
+- **`O` is used nowhere else**, and `C` means the same everywhere.
 
 ### The menu bar
 
@@ -1772,7 +1773,7 @@ Decided:
 - The palette and the keys stay, and keys are named nowhere else on the screen.
 - `N` starts a workspace, and no key goes to the next or the previous file.
 - Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
-- [Stamps](#stamps) are set with one letter while code is selected, or from a ring, which opens with the right button or `Z` and is one thin band.
+- [Stamps](#stamps) are set with one letter while code is selected, or from a ring, which opens with the right button and is one thin band.
 - Words on a stamp can be spoken, and what I say stays on the Mac.
 - Settings decide the defaults, and keys override them.
 - Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
@@ -1792,6 +1793,7 @@ Open:
 - [Answers as rules.](../open-questions.md#answers-as-rules)
 - [An agent that goes on by itself.](../open-questions.md#an-agent-that-goes-on-by-itself)
 - [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)
+- [A key for the ring.](../open-questions.md#a-key-for-the-ring)
 - [Which language I speak.](../open-questions.md#which-language-i-speak)
 - [What is assumed of projects.](../open-questions.md#what-is-assumed-of-projects)
 - [How a place is reached.](../open-questions.md#how-a-place-is-reached)

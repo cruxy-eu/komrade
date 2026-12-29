@@ -1203,13 +1203,13 @@ Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
 What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a question with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
-Not there: an anchor, a draft, the release of a key, and anything about the mouse over the code while no button is down.
+Not there: an anchor, a draft, and anything about the mouse over the code while no button is down.
 
 It is built as these pull requests, in this order, and each leaves komrade working:
 
 1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one on another diff.
    Plain functions over text.
-2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the eight stamps, what resolves itself, and the text for the agent.
+2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what resolves itself, and the text for the agent.
    Also `ReviewStore`, in memory.
 3. **Kept and served**: the table and its migration in `komrade_archive_sqlite`, the operations, and the stamps in the live state of a change.
    Also seeded stamps in `komrade-dev`.
@@ -1217,8 +1217,7 @@ It is built as these pull requests, in this order, and each leaves komrade worki
    A selection keeps what it does today.
 5. **The list and `⇧T`**: the button with the number, the list, sending, and the number on the card and in the tree.
    From here on stamps can be used, on selected code.
-6. **The ring**: the right button, `Z` with its release, the line I point at, and the eight icons in `komrade_hq_theme`.
-   Try first whether macOS opens its menu of accents, or repeats the key, while `Z` is held.
+6. **The ring**: the right button, the line I point at, and its icons in `komrade_hq_theme`.
 7. **An answer for each stamp**: [how an agent gives it](open-questions.md#how-an-agent-answers-a-stamp), what the skill says of it, the answer under the code, and resolving.
 8. **The rest of reviews**: replies, suggestions, `KeptDiff`, finishing with a verdict, `ChangeReviewed`, and outdated threads in the overview.
 9. **Voice, tried**: a small program that is not merged, and that finds out [what has to be known first](domains/hq.md#voice).
