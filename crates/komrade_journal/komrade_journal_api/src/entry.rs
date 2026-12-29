@@ -110,7 +110,8 @@ pub enum Kind {
     SessionStatusChanged {
         from: AgentStatus,
         to: AgentStatus,
-        /// When, as the agent said it. The daemon may hear of it later.
+        /// When, as the agent said it, which the daemon may hear later. Of one that went without a word it is when the
+        /// daemon saw that.
         at: Timestamp,
     },
     MessageSent {

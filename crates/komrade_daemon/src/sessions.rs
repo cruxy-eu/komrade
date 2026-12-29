@@ -308,7 +308,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
             runtime.block_on(async move {
                 let done = work(Arc::clone(&client)).await;
                 if let Err(error) = agents.tell_changes(&client).await {
-                    tracing::warn!(%error, "what an agent does now is told to nobody");
+                    tracing::warn!(%error, "what an agent became is told with the next work on the sessions");
                 }
                 done
             })
