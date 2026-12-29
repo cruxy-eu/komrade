@@ -1202,11 +1202,12 @@ fn requests() -> String {
 fn reply_unsent(unsent: &SendError) -> Outcome {
     let reason = unsent.to_string();
     match unsent {
-        SendError::Unreachable | SendError::NotServed { .. } | SendError::NotProven { .. } => {
-            Outcome::NotAsked { reason }
-        }
+        SendError::Unreachable
+        | SendError::NotServed { .. }
+        | SendError::NotProven { .. }
+        // The daemon did nothing with it, as with a field that it does not know.
+        | SendError::NotRead { .. } => Outcome::NotAsked { reason },
         SendError::Unanswered { .. }
-        | SendError::NotRead { .. }
         | SendError::Unreadable
         | SendError::Unavailable { .. } => Outcome::NotKnown { reason },
     }
@@ -1426,6 +1427,13 @@ fn mail_refusal(error: &StreamError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reply_that_the_daemon_could_not_read_was_not_sent() {
+        let reason = "unknown field `instead_of`".to_owned();
+        let outcome = reply_unsent(&SendError::NotRead { reason });
+        assert!(matches!(outcome, Outcome::NotAsked { .. }), "{outcome:?}");
+    }
 
     #[test]
     fn a_daemon_that_cannot_read_my_mail_now_serves_it_all_the_same() {

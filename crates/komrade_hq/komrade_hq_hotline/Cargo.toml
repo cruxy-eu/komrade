@@ -1,0 +1,16 @@
+[package]
+name = "komrade_hq_hotline"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What waits for my answer in komrade HQ, in the order in which I answer it, and which of it can be decided on its row"
+
+[dependencies]
+chrono.workspace = true
+komrade_control_api.workspace = true
+komrade_hq_shell.workspace = true
+komrade_kernel.workspace = true
+komrade_sessions_api.workspace = true
+komrade_walkie_talkie_api.workspace = true

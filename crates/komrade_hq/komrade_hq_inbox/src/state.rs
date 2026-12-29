@@ -54,6 +54,8 @@ pub enum InboxInput {
     SessionsNotServed,
     /// These messages wait for me, and no other.
     MailWaits(Vec<WaitingMail>),
+    /// This many wait for my answer, one by one.
+    HotlineWaits(usize),
     /// Something I did, by a key or a click.
     Command(InboxCommand),
     /// What came of adopting the worktree of `row`, which [`InboxEvent::WorktreeChosen`] said I chose.
@@ -170,6 +172,8 @@ pub enum InboxCommand {
     StartWorkUnder { heading: HeadingId },
     /// Open the messages that wait for me and are on no card.
     OpenMail,
+    /// Go to where I answer what waits for me.
+    OpenHotline,
 }
 
 impl InboxCommand {
@@ -213,6 +217,8 @@ pub enum InboxEvent {
     RefreshAnswered,
     /// I want to see the messages that wait for me.
     MailAsked,
+    /// I want to answer what waits for me.
+    HotlineAsked,
     /// The selection went to the workspace that [`InboxInput::GoToWorkspace`] named.
     WentToTheWorkspace,
     /// I chose this session of the selected tile.
@@ -331,6 +337,8 @@ pub struct InboxState {
     sessions: Sessions,
     /// The messages that wait for me.
     mail: Vec<WaitingMail>,
+    /// How many wait for my answer.
+    hotline: usize,
     /// Which state of the sessions that is, while their stream is open.
     held_sessions: Option<Held>,
     /// When what their agents did is dropped, unless their stream is back before.
@@ -390,6 +398,7 @@ impl InboxState {
             held: None,
             sessions: Sessions::default(),
             mail: Vec::new(),
+            hotline: 0,
             held_sessions: None,
             agents_hold_until: None,
             roll_ups: RollUps::default(),
@@ -453,6 +462,7 @@ impl InboxState {
                 inbox.mail = mail;
                 inbox.follow_the_roll_ups();
             }),
+            InboxInput::HotlineWaits(waits) => self.hotline = waits,
             InboxInput::SessionsEnded => {
                 if self.held_sessions.take().is_some() {
                     self.agents_hold_until = Some(now + SESSIONS_HOLD_FOR);
@@ -685,6 +695,10 @@ impl InboxState {
 
     pub(crate) fn filter(&self) -> Filter {
         self.filter
+    }
+
+    pub(crate) fn hotline(&self) -> usize {
+        self.hotline
     }
 
     /// Display options, as they are now.
@@ -1082,6 +1096,7 @@ impl InboxState {
             InboxCommand::StartWorkUnder { heading } => Self::start_work(Some(heading), events),
             InboxCommand::OpenNotAdopted { group } => self.open_not_adopted(&group, events),
             InboxCommand::OpenMail => events.push(InboxEvent::MailAsked),
+            InboxCommand::OpenHotline => events.push(InboxEvent::HotlineAsked),
             InboxCommand::OpenNotAdoptedHere => {
                 if let Some(group) = view::group_of_the_key(&self.view.groups) {
                     self.open_not_adopted(&group.id.clone(), events);

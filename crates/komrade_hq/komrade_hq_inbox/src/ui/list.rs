@@ -94,7 +94,8 @@ pub(super) fn list(
         .children(last_lines(inbox, sessions_missing, around, theme))
 }
 
-/// The two views of the list, every workspace and what needs me.
+/// The two views of the list, every workspace and what needs me, and next to them the word that leads to what waits for my
+/// answer.
 fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
     let bright = theme.text;
     let view = |id: &'static str, name: &'static str, filter: Filter| {
@@ -110,7 +111,25 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
             .on_click(show(filter, run))
             .child(name)
     };
-    let waiting = inbox.need_me;
+    let number = |of: usize| {
+        (of > 0).then(|| {
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme.accent_text)
+                .child(of.to_string())
+        })
+    };
+    let run_hotline = Rc::clone(run);
+    // It is no view of the list, so it is never the one that is on.
+    let hotline = div()
+        .id("show-hotline")
+        .flex()
+        .gap(px(5.))
+        .cursor_pointer()
+        .hover(move |style| style.text_color(bright))
+        .on_click(move |_, window, cx| run_hotline(InboxCommand::OpenHotline, window, cx))
+        .child("Hotline")
+        .children(number(inbox.hotline));
     div()
         .h(px(VIEWS_HEIGHT))
         .flex_none()
@@ -122,14 +141,8 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .pr(px(10.))
         .text_color(theme.muted)
         .child(view("show-all", "Workspaces", Filter::All))
-        .child(
-            view("show-inbox", "Inbox", Filter::Inbox).children((waiting > 0).then(|| {
-                div()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(theme.accent_text)
-                    .child(waiting.to_string())
-            })),
-        )
+        .child(view("show-inbox", "Inbox", Filter::Inbox).children(number(inbox.need_me)))
+        .child(hotline)
         .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).ml_auto())
 }
 

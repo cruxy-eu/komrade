@@ -41,6 +41,8 @@ pub struct InboxView {
     /// How many items need me, with the search and Display options as they are. `Inbox` lists them, and the selected
     /// one.
     pub need_me: usize,
+    /// How many wait for my answer in every project, whatever the list keeps. It is the number of the word `Hotline`.
+    pub hotline: usize,
     /// How many need me in every project, also in those that the list is not about.
     pub waiting: Waiting,
     /// How many items `All` lists, with the search and Display options as they are.
@@ -423,6 +425,7 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
         repositories: selected.as_ref().map_or(0, |it| it.tile.repositories.len()),
         filter: inbox.filter(),
         need_me,
+        hotline: inbox.hotline(),
         waiting,
         all: arranged.all,
         display,

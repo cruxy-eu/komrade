@@ -175,7 +175,7 @@ The card that I am on keeps its place in the list when I looked at what failed o
 ### The inbox is a filter
 
 `Workspaces` and `Inbox` above the list are two views of the same list, and `G` `I` goes from one to the other.
-`Hotline` next to them is no view of it: it leads to [the screens on which I answer](#the-hotline-and-the-briefing), and is not built yet.
+`Hotline` next to them is no view of it: it leads to [the screens on which I answer](#the-hotline-and-the-briefing).
 
 - **`Inbox` keeps what needs me**, and its number counts it.
   What that is grows with what komrade knows:
@@ -777,8 +777,8 @@ What waits for my answer is on two screens, and both show the same questions.
 | **The Briefing** | What needs a closer look. One question fills the window, and after my answer the next one does. |
 
 The design is [`hotline-and-briefing.html`](../hotline-and-briefing.html): open it in a browser and answer.
-None of it is built: it comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
-Until then I see what waits for me in [`Inbox`](#the-inbox-is-a-filter).
+Built of it are the word [`Hotline`](#reaching-them) with its number, and [the order](#the-order): the rest comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
+Until then the word opens the [Walkie Talkie](#places) on `Waits for me`, and what waits is in [`Inbox`](#the-inbox-is-a-filter) too.
 
 Both hold every [question to me](walkie-talkie.md#a-question-and-its-answer) that is open, every escalation that I neither read nor answered, every [gate](orchestration.md#gate) that waits for me, and every session that is blocked on a permission.
 A session that is blocked on a login, or on a question in its own terminal, stays on its card and in `Inbox` alone.
@@ -839,7 +839,10 @@ Such a row takes no answer: it says why, and `⏎` or `B` opens it in the Briefi
 | Has nothing to choose from | It takes words, and often all of its text. | The whole text, and my own words. |
 | Is an escalation | It wants me to act, and not to choose. | The same, and `⏎` says that I read it. |
 | Is a command to allow | It is answered in the terminal of its session. | The command, and `T` goes to that terminal. |
+| Says something that only a later komrade knows | That may be a reason to look closer. | The whole text, and that it says more than is shown. |
 
+- *Assumed*: **a question that does not say whether it can be turned round is decided on the row**, as one that can be.
+  Its agent is told to [say neither](walkie-talkie.md#a-question-to-me) only when nothing would have to be, and that it is final when in doubt.
 - **komrade does not guess that the code is needed.**
   Most questions are about code, and few need it, so the agent says so.
 - **A question that recommends nothing and says why is decided on the row**, by its number.
@@ -900,7 +903,12 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 *Assumed*: both have one order.
 First comes what can be decided on the row, under "Decide here".
 Then comes what needs a closer look, and last what went on without me.
-In each, who stands still is before who works on, then comes the one that more waits for, and then the one that waited longest.
+In each, who stands still is before who works on, then comes the one that something else waits for, and then the one that waited longest.
+
+- *Assumed*: **what else waits is not weighed.**
+  An agent says it in one text, so a question that holds something up comes before one that does not, and no further.
+- *Assumed*: **when nobody says whether the one who asks stands still, it comes after who works on.**
+  That is so for a plain shell, and for a session whose terminal is gone.
 
 - **It is sorted when I come in from the workspaces**, and not while I go between the two.
 - The cost: a release that holds up much stands below a small question.
@@ -910,6 +918,8 @@ In each, who stands still is before who works on, then comes the one that more w
 Both screens are two views of one state: an answer on one is there on the other.
 
 - **What I typed and did not send stays with its question**, on both screens and when I leave.
+- **A question that is told again is no new one.**
+  My mailbox leaves the text of the newest out [while it is full](walkie-talkie.md#the-live-state), so HQ keeps the longest text that it had of each.
 - **Coming back is to the same question.**
   One line says what came and what went since I left.
 - **An answer from elsewhere counts here at once**, as one in the [safehouse](#reading-a-safehouse) or by `komrade radio reply`.
