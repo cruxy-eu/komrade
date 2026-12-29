@@ -164,13 +164,15 @@ pub fn recommended(question: &Question) -> Option<String> {
     Some(in_a_row(choice.answer.as_str()))
 }
 
-/// What waits for the answer, on its row: the number of the pull request when it names one, and all the words otherwise.
+/// What waits for the answer, on its row: the number of the pull request when it begins with that and names no other, and
+/// all the words otherwise.
 pub fn holds_up(question: &Question) -> Option<String> {
     let says = question.facts.holds_up.as_ref()?.as_str();
-    let mut numbers: Vec<_> = says.split_whitespace().filter_map(pull_request).collect();
-    numbers.dedup();
-    Some(match numbers[..] {
-        [number] => number.to_owned(),
+    let mut words = says.split_whitespace();
+    let number = words.next().and_then(pull_request);
+    let names_another = words.filter_map(pull_request).any(|it| Some(it) != number);
+    Some(match number {
+        Some(number) if !names_another => number.to_owned(),
         _ => in_a_row(says),
     })
 }
