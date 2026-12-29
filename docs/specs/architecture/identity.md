@@ -228,6 +228,7 @@ A message, a mission, a task, a dispatch and a gate each have an ID that the mac
 
 An entry is named by its machine and its number.
 A daemon numbers its own entries one after the other, from 1, and never gives a number twice.
+Until [step C3](../plan.md#c3-kept) keeps the entries, the numbers begin at 1 again with each start of the daemon, so a number means something only in the [run](control-plane.md#revisions) that gave it.
 Within one machine the order is the number, and across machines it is the time.
 
 ### Numbers within a review log

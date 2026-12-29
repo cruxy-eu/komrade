@@ -1,0 +1,226 @@
+//! One entry: what happened, to what, and who did it.
+
+use std::fmt;
+use std::num::NonZeroU64;
+
+use chrono::TimeDelta;
+use komrade_kernel::{
+    Address, BranchName, CommitId, ForgeHost, ItemNumber, MessageId, Repository, SafehouseId,
+    SessionAddress, SessionId, WorkspaceAddress,
+};
+
+use crate::Timestamp;
+
+/// One thing that happened. It never changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry {
+    pub number: EntryNumber,
+    /// When the daemon heard of it, by its own clock. The number says the order, because a clock can be set back.
+    pub at: Timestamp,
+    pub happened: Happened,
+}
+
+/// The place of an entry in its journal: one more than that of the entry before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct EntryNumber(NonZeroU64);
+
+impl EntryNumber {
+    pub const FIRST: Self = Self(NonZeroU64::MIN);
+
+    pub const fn get(self) -> NonZeroU64 {
+        self.0
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+}
+
+impl fmt::Display for EntryNumber {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+/// What happened, as the host says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Happened {
+    /// `None` when it is not known who did it.
+    pub actor: Option<Actor>,
+    /// `None` when it happened to nothing that has a name.
+    pub subject: Option<Subject>,
+    pub kind: Kind,
+}
+
+/// Who did it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Actor {
+    Me,
+    /// The daemon did it by itself.
+    Daemon,
+    Session {
+        address: SessionAddress,
+    },
+}
+
+/// What it happened to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Subject {
+    Forge {
+        host: ForgeHost,
+    },
+    Change {
+        repository: Repository,
+        branch: BranchName,
+    },
+    Workspace {
+        address: WorkspaceAddress,
+    },
+    Session {
+        id: SessionId,
+        /// `None` for a session in no workspace.
+        address: Option<SessionAddress>,
+    },
+    Message {
+        id: MessageId,
+        /// `None` when whoever says what happened does not say which safehouse the message is in.
+        safehouse: Option<SafehouseId>,
+    },
+}
+
+/// What happened, with what there is to say of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kind {
+    ForgeAsked {
+        question: ForgeQuestion,
+        because: AskedBecause,
+        took: TimeDelta,
+        outcome: AskOutcome,
+    },
+    ChangeAppeared,
+    ChangeMoved {
+        head: Head,
+        from: CommitId,
+        to: CommitId,
+    },
+    ChangeLeft,
+    PullRequestChanged {
+        number: ItemNumber,
+        became: PullRequestBecame,
+    },
+    WorkspacePlaced,
+    WorkspaceAdopted,
+    WorkspaceArchived,
+    WorkspaceRemoved,
+    /// Its worktrees were not made, so it is as if it never was.
+    WorkspaceWithdrawn,
+    SessionStarted,
+    SessionEnded,
+    MessageSent {
+        to: Address,
+        of: MessageKind,
+    },
+    MessageHandedOver {
+        to: Address,
+    },
+    /// The host did not hear of so many events, which have no entry.
+    EventsMissed {
+        events: u64,
+    },
+}
+
+/// What a forge was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ForgeQuestion {
+    /// The open pull requests that concern me.
+    PullRequests,
+    /// What was merged from so many branches.
+    Merges { branches: usize },
+    /// What has a number, in so many repositories.
+    Number {
+        number: ItemNumber,
+        repositories: usize,
+    },
+    /// What has some words in its title, in so many repositories. The words are not said.
+    Titles { repositories: usize },
+    /// The text of one pull request or issue.
+    Text {
+        number: ItemNumber,
+        repository: Repository,
+    },
+}
+
+/// Why a forge was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskedBecause {
+    /// Somebody began to look at what review shows.
+    SomebodyLooks,
+    /// Somebody opened a pull request to look at it.
+    PullRequestOpened,
+    /// Somebody, or the daemon, asked for a refresh.
+    ToldToAsk,
+    /// Somebody waits for this answer.
+    SomebodyWaits,
+}
+
+/// How a question to a forge ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskOutcome {
+    Answered {
+        /// `None` when the forge does not say what it cost.
+        points: Option<Points>,
+    },
+    NotSignedIn,
+    MustWait {
+        until: Timestamp,
+    },
+    Unreachable,
+}
+
+/// What a question cost, and what is left of the budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Points {
+    pub cost: u32,
+    pub remaining: u32,
+    pub limit: u32,
+    pub resets_at: Timestamp,
+}
+
+/// Which head of a change moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Head {
+    /// That of the branch in a clone on this machine.
+    Local,
+    /// That of its pull request, on the forge.
+    Pushed,
+}
+
+/// What became of a pull request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PullRequestBecame {
+    /// It is open and concerns me, which was not so before.
+    Came,
+    /// It is not open any more, or concerns me no more.
+    Went,
+    Merged {
+        head: CommitId,
+        /// When, as the forge says it.
+        at: Timestamp,
+    },
+    /// Every check of its head ended, or one failed.
+    ChecksEnded {
+        passed: u32,
+        failed: u32,
+        running: u32,
+    },
+}
+
+/// What a message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MessageKind {
+    Note,
+    Question,
+    Answer,
+    Escalation,
+}

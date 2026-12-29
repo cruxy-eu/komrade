@@ -1,0 +1,27 @@
+[package]
+name = "komrade_journal_server"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The journal in a daemon, and its feature on komrade's control plane"
+
+# The module that maps an entry to the wire, and never waits: `cargo xtask sans-io` holds it to that.
+[package.metadata.komrade]
+sans_io_modules = ["wire"]
+
+[dependencies]
+chrono.workspace = true
+komrade_control_api.workspace = true
+komrade_control_server.workspace = true
+komrade_journal.workspace = true
+komrade_journal_api.workspace = true
+
+[dev-dependencies]
+# Every test speaks to the journal through its client, as the CLI does.
+komrade_control_client.workspace = true
+komrade_journal_client.workspace = true
+komrade_kernel.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "net", "time"] }

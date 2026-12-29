@@ -1,0 +1,260 @@
+//! The journal as the wire has it.
+
+use komrade_journal as core;
+use komrade_journal_api as api;
+
+pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
+    api::Tail {
+        most: journal.config().tail.get(),
+        entries: journal.tail().map(entry).collect(),
+    }
+}
+
+pub(crate) fn entry(entry: &core::Entry) -> api::Entry {
+    let core::Entry {
+        number,
+        at,
+        happened,
+    } = entry;
+    api::Entry {
+        number: number.get(),
+        at: *at,
+        actor: happened.actor.as_ref().map(actor),
+        subject: happened.subject.as_ref().map(subject),
+        kind: kind(&happened.kind),
+    }
+}
+
+fn actor(actor: &core::Actor) -> api::Actor {
+    match actor {
+        core::Actor::Me => api::Actor::Me,
+        core::Actor::Daemon => api::Actor::Daemon,
+        core::Actor::Session { address } => api::Actor::Session {
+            address: address.clone(),
+        },
+    }
+}
+
+fn subject(subject: &core::Subject) -> api::Subject {
+    match subject {
+        core::Subject::Forge { host } => api::Subject::Forge { host: host.clone() },
+        core::Subject::Change { repository, branch } => api::Subject::Change {
+            repository: repository.clone(),
+            branch: branch.clone(),
+        },
+        core::Subject::Workspace { address } => api::Subject::Workspace {
+            address: address.clone(),
+        },
+        core::Subject::Session { id, address } => api::Subject::Session {
+            id: id.clone(),
+            address: address.clone(),
+        },
+        core::Subject::Message { id, safehouse } => api::Subject::Message {
+            id: id.clone(),
+            safehouse: safehouse.clone(),
+        },
+    }
+}
+
+fn kind(kind: &core::Kind) -> api::Kind {
+    match kind {
+        core::Kind::ForgeAsked {
+            question: asked,
+            because,
+            took,
+            outcome: ended,
+        } => api::Kind::ForgeAsked {
+            question: question(asked),
+            because: reason(*because),
+            // A question takes no time at all when the clock was set back meanwhile.
+            took_ms: took.num_milliseconds().try_into().unwrap_or(0),
+            outcome: outcome(*ended),
+        },
+        core::Kind::ChangeAppeared => api::Kind::ChangeAppeared,
+        core::Kind::ChangeMoved { head, from, to } => api::Kind::ChangeMoved {
+            head: match head {
+                core::Head::Local => api::Head::Local,
+                core::Head::Pushed => api::Head::Pushed,
+            },
+            from: from.clone(),
+            to: to.clone(),
+        },
+        core::Kind::ChangeLeft => api::Kind::ChangeLeft,
+        core::Kind::PullRequestChanged { number, became } => api::Kind::PullRequestChanged {
+            pull_request: *number,
+            became: pull_request(became),
+        },
+        core::Kind::WorkspacePlaced => api::Kind::WorkspacePlaced,
+        core::Kind::WorkspaceAdopted => api::Kind::WorkspaceAdopted,
+        core::Kind::WorkspaceArchived => api::Kind::WorkspaceArchived,
+        core::Kind::WorkspaceRemoved => api::Kind::WorkspaceRemoved,
+        core::Kind::WorkspaceWithdrawn => api::Kind::WorkspaceWithdrawn,
+        core::Kind::SessionStarted => api::Kind::SessionStarted,
+        core::Kind::SessionEnded => api::Kind::SessionEnded,
+        core::Kind::MessageSent { to, of } => api::Kind::MessageSent {
+            to: to.clone(),
+            of: match of {
+                core::MessageKind::Note => api::MessageKind::Note,
+                core::MessageKind::Question => api::MessageKind::Question,
+                core::MessageKind::Answer => api::MessageKind::Answer,
+                core::MessageKind::Escalation => api::MessageKind::Escalation,
+            },
+        },
+        core::Kind::MessageHandedOver { to } => api::Kind::MessageHandedOver { to: to.clone() },
+        core::Kind::EventsMissed { events } => api::Kind::EventsMissed { events: *events },
+    }
+}
+
+fn question(question: &core::ForgeQuestion) -> api::ForgeQuestion {
+    match question {
+        core::ForgeQuestion::PullRequests => api::ForgeQuestion::PullRequests,
+        core::ForgeQuestion::Merges { branches } => api::ForgeQuestion::Merges {
+            branches: *branches,
+        },
+        core::ForgeQuestion::Number {
+            number,
+            repositories,
+        } => api::ForgeQuestion::Number {
+            number: *number,
+            repositories: *repositories,
+        },
+        core::ForgeQuestion::Titles { repositories } => api::ForgeQuestion::Titles {
+            repositories: *repositories,
+        },
+        core::ForgeQuestion::Text { number, repository } => api::ForgeQuestion::Text {
+            number: *number,
+            repository: repository.clone(),
+        },
+    }
+}
+
+fn reason(because: core::AskedBecause) -> api::AskedBecause {
+    match because {
+        core::AskedBecause::SomebodyLooks => api::AskedBecause::SomebodyLooks,
+        core::AskedBecause::PullRequestOpened => api::AskedBecause::PullRequestOpened,
+        core::AskedBecause::ToldToAsk => api::AskedBecause::ToldToAsk,
+        core::AskedBecause::SomebodyWaits => api::AskedBecause::SomebodyWaits,
+    }
+}
+
+fn outcome(outcome: core::AskOutcome) -> api::AskOutcome {
+    match outcome {
+        core::AskOutcome::Answered { points } => api::AskOutcome::Answered {
+            points: points.map(|points| api::Points {
+                cost: points.cost,
+                remaining: points.remaining,
+                limit: points.limit,
+                resets_at: points.resets_at,
+            }),
+        },
+        core::AskOutcome::NotSignedIn => api::AskOutcome::NotSignedIn,
+        core::AskOutcome::MustWait { until } => api::AskOutcome::MustWait { until },
+        core::AskOutcome::Unreachable => api::AskOutcome::Unreachable,
+    }
+}
+
+fn pull_request(became: &core::PullRequestBecame) -> api::PullRequestBecame {
+    match became {
+        core::PullRequestBecame::Came => api::PullRequestBecame::Came,
+        core::PullRequestBecame::Went => api::PullRequestBecame::Went,
+        core::PullRequestBecame::Merged { head, at } => api::PullRequestBecame::Merged {
+            head: head.clone(),
+            at: *at,
+        },
+        core::PullRequestBecame::ChecksEnded {
+            passed,
+            failed,
+            running,
+        } => api::PullRequestBecame::ChecksEnded {
+            passed: *passed,
+            failed: *failed,
+            running: *running,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{TimeDelta, TimeZone, Utc};
+    use komrade_kernel::{CommitId, ItemNumber};
+
+    use super::*;
+
+    fn noon() -> api::Timestamp {
+        Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap()
+    }
+
+    fn commit(digit: &str) -> CommitId {
+        CommitId::new(&digit.repeat(40)).unwrap()
+    }
+
+    #[test]
+    fn a_question_to_a_forge_keeps_all_that_is_said_of_it() {
+        let asked = |took| core::Kind::ForgeAsked {
+            question: core::ForgeQuestion::Merges { branches: 23 },
+            because: core::AskedBecause::ToldToAsk,
+            took,
+            outcome: core::AskOutcome::Answered {
+                points: Some(core::Points {
+                    cost: 1,
+                    remaining: 4942,
+                    limit: 5000,
+                    resets_at: noon(),
+                }),
+            },
+        };
+        let expected = |took_ms| api::Kind::ForgeAsked {
+            question: api::ForgeQuestion::Merges { branches: 23 },
+            because: api::AskedBecause::ToldToAsk,
+            took_ms,
+            outcome: api::AskOutcome::Answered {
+                points: Some(api::Points {
+                    cost: 1,
+                    remaining: 4942,
+                    limit: 5000,
+                    resets_at: noon(),
+                }),
+            },
+        };
+
+        assert_eq!(kind(&asked(TimeDelta::milliseconds(230))), expected(230));
+        assert_eq!(kind(&asked(TimeDelta::milliseconds(-5))), expected(0));
+    }
+
+    #[test]
+    fn what_is_easily_mixed_up_stays_in_its_place() {
+        let moved = core::Kind::ChangeMoved {
+            head: core::Head::Pushed,
+            from: commit("a"),
+            to: commit("b"),
+        };
+        let ended = core::Kind::PullRequestChanged {
+            number: ItemNumber::new(13).unwrap(),
+            became: core::PullRequestBecame::ChecksEnded {
+                passed: 12,
+                failed: 2,
+                running: 1,
+            },
+        };
+
+        assert_eq!(
+            kind(&moved),
+            api::Kind::ChangeMoved {
+                head: api::Head::Pushed,
+                from: commit("a"),
+                to: commit("b"),
+            }
+        );
+        assert_eq!(
+            kind(&ended),
+            api::Kind::PullRequestChanged {
+                pull_request: ItemNumber::new(13).unwrap(),
+                became: api::PullRequestBecame::ChecksEnded {
+                    passed: 12,
+                    failed: 2,
+                    running: 1,
+                },
+            }
+        );
+    }
+}

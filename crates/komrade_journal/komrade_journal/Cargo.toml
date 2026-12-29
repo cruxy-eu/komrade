@@ -1,0 +1,13 @@
+[package]
+name = "komrade_journal"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What happened on a machine, numbered, sans-IO: the entries of the journal and its tail"
+
+[dependencies]
+chrono.workspace = true
+komrade_kernel.workspace = true
+thiserror.workspace = true

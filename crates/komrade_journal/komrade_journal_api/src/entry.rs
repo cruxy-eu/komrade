@@ -1,0 +1,243 @@
+//! One entry, as it travels.
+
+use std::num::NonZeroU64;
+
+use komrade_kernel::{
+    Address, BranchName, CommitId, ForgeHost, ItemNumber, MessageId, Repository, SafehouseId,
+    SessionAddress, SessionId, WorkspaceAddress,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::Timestamp;
+
+/// One thing that happened. Its kind and the keys of that kind stand directly on it.
+///
+/// `{ "number": 816, "at": "2026-12-28T13:59:12Z", "subject": { … }, "kind": "change-moved", "head": "local", … }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    /// One more than that of the entry before it. It means something only in the run of the daemon that gave it.
+    pub number: NonZeroU64,
+    /// When the daemon heard of it, by its own clock.
+    pub at: Timestamp,
+    /// Missing when it is not known who did it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor: Option<Actor>,
+    /// Missing when it happened to nothing that has a name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<Subject>,
+    #[serde(flatten)]
+    pub kind: Kind,
+}
+
+/// Who did it.
+///
+/// `{ "who": "session", "address": "claude@kp/api" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "who", rename_all = "kebab-case")]
+pub enum Actor {
+    Me,
+    /// The daemon did it by itself.
+    Daemon,
+    Session {
+        address: SessionAddress,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What it happened to.
+///
+/// `{ "is": "change", "repository": "github.com/acme/widgets", "branch": "feat/sign-in" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum Subject {
+    Forge {
+        host: ForgeHost,
+    },
+    Change {
+        repository: Repository,
+        branch: BranchName,
+    },
+    Workspace {
+        address: WorkspaceAddress,
+    },
+    Session {
+        id: SessionId,
+        /// Missing for a session in no workspace.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        address: Option<SessionAddress>,
+    },
+    Message {
+        id: MessageId,
+        /// Missing when it is not known.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        safehouse: Option<SafehouseId>,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What happened, with what there is to say of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum Kind {
+    ForgeAsked {
+        question: ForgeQuestion,
+        because: AskedBecause,
+        took_ms: u64,
+        outcome: AskOutcome,
+    },
+    ChangeAppeared,
+    ChangeMoved {
+        head: Head,
+        from: CommitId,
+        to: CommitId,
+    },
+    ChangeLeft,
+    PullRequestChanged {
+        pull_request: ItemNumber,
+        became: PullRequestBecame,
+    },
+    WorkspacePlaced,
+    WorkspaceAdopted,
+    WorkspaceArchived,
+    WorkspaceRemoved,
+    /// Its worktrees were not made, so it is as if it never was.
+    WorkspaceWithdrawn,
+    SessionStarted,
+    SessionEnded,
+    MessageSent {
+        to: Address,
+        #[serde(rename = "type")]
+        of: MessageKind,
+    },
+    MessageHandedOver {
+        to: Address,
+    },
+    /// The daemon did not hear of so many events, which have no entry.
+    EventsMissed {
+        events: u64,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a forge was asked.
+///
+/// `{ "about": "merges", "branches": 23 }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "about", rename_all = "kebab-case")]
+pub enum ForgeQuestion {
+    /// The open pull requests that concern me.
+    PullRequests,
+    /// What was merged from so many branches.
+    Merges { branches: usize },
+    /// What has a number, in so many repositories.
+    Number {
+        number: ItemNumber,
+        repositories: usize,
+    },
+    /// What has some words in its title, in so many repositories. The words are not said.
+    Titles { repositories: usize },
+    /// The text of one pull request or issue.
+    Text {
+        number: ItemNumber,
+        repository: Repository,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// Why a forge was asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AskedBecause {
+    /// Somebody began to look at what review shows.
+    SomebodyLooks,
+    /// Somebody opened a pull request to look at it.
+    PullRequestOpened,
+    /// Somebody, or the daemon, asked for a refresh.
+    ToldToAsk,
+    /// Somebody waits for this answer.
+    SomebodyWaits,
+    #[serde(other)]
+    Unknown,
+}
+
+/// How a question to a forge ended.
+///
+/// `{ "is": "must-wait", "until": "2026-12-28T14:00:00Z" }`
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum AskOutcome {
+    Answered {
+        /// Missing when the forge does not say what it cost.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        points: Option<Points>,
+    },
+    NotSignedIn,
+    MustWait {
+        until: Timestamp,
+    },
+    Unreachable,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a question cost, and what is left of the budget.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Points {
+    pub cost: u32,
+    pub remaining: u32,
+    pub limit: u32,
+    pub resets_at: Timestamp,
+}
+
+/// Which head of a change moved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Head {
+    /// That of the branch in a clone on the machine of the daemon.
+    Local,
+    /// That of its pull request, on the forge.
+    Pushed,
+    #[serde(other)]
+    Unknown,
+}
+
+/// What became of a pull request.
+///
+/// `{ "is": "checks-ended", "passed": 12, "failed": 2, "running": 0 }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum PullRequestBecame {
+    /// It is open and concerns me, which was not so before.
+    Came,
+    /// It is not open any more, or concerns me no more.
+    Went,
+    Merged {
+        head: CommitId,
+        /// When, as the forge says it.
+        at: Timestamp,
+    },
+    /// Every check of its head ended, or one failed.
+    ChecksEnded {
+        passed: u32,
+        failed: u32,
+        running: u32,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What a message is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MessageKind {
+    Note,
+    Question,
+    Answer,
+    Escalation,
+    #[serde(other)]
+    Unknown,
+}

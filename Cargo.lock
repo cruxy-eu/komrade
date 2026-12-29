@@ -6608,6 +6608,51 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_journal"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "thiserror 2.0.17",
+]
+
+[[package]]
+name = "komrade_journal_api"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_kernel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "komrade_journal_client"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_client",
+ "komrade_journal_api",
+]
+
+[[package]]
+name = "komrade_journal_server"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_control_api",
+ "komrade_control_client",
+ "komrade_control_server",
+ "komrade_journal",
+ "komrade_journal_api",
+ "komrade_journal_client",
+ "komrade_kernel",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_kernel"
 version = "0.1.0"
 dependencies = [
