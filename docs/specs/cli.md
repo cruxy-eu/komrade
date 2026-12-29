@@ -233,6 +233,24 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **`listen -o json` prints one document on each line**: a message with its `position`, or a `notice`, which is `listening`, `lost`, `back`, `older` or `renamed`.
 - Ctrl-C ends `listen` as it ends any command. It ends with 0 when whatever reads its lines is gone, and with 1 when no daemon runs as it starts.
 
+## What agents ask me
+
+| Command | Does |
+|---|---|
+| `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. |
+| `komrade answer <question> <answer>...` | Answers a question, with one answer for each part of it. |
+
+Both are for me alone: they ask as the session they run in, so an agent that runs one is refused and told why.
+Both are built.
+
+- **An answer is a number, `1,3` for several, own words, or both, as `2: but not today`.**
+  For a part with nothing to choose from, all of it is own words.
+- **`komrade answer` waits five seconds for the agent to take it.**
+  When it does not, the answer is there all the same, the command says that it was not taken yet, and its exit code is 3.
+  One that came too late, because the question ended with something else, is a failure, and says how it ended.
+- **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
+- **It says what is not in it**: what agents ask with `komrade radio ask` is in `komrade radio list --waits-for-me` until they are one list.
+
 ## Orchestration
 
 | Command | Does |
