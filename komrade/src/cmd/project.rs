@@ -6,16 +6,16 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
+use komrade_control_client::{SendError, StreamError};
 use komrade_fleet_client::{
-    ChangeProject, DeclareProject, Directory, FleetClient, NamedRepository, Project, ProjectName,
-    RemoveProject, Repository, RepositoryCode,
+    ChangeProject, DeclareProject, Directory, NamedRepository, Project, ProjectName, RemoveProject,
+    Repository, RepositoryCode,
 };
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
 use crate::cmd::factory::factory_name;
-use crate::local_daemon::{daemon_socket, no_daemon, silent, unanswered};
+use crate::local_daemon::ControlPlane;
 
 /// Arguments every `komrade project` command takes.
 #[derive(Args)]
@@ -121,20 +121,17 @@ pub struct ProjectRmArgs {
     pub daemon: ProjectArgs,
 }
 
-/// The fleet of the daemon on `socket`, or on the default socket.
-fn fleet(socket: Option<PathBuf>) -> Result<(FleetClient, PathBuf), CmdError> {
-    let socket = daemon_socket(socket)?;
-    let control = ControlClient::new(ControlClientConfiguration::new(socket.clone()))
-        .or_raise(|| CmdError::failed("Failed to create the client of the daemon"))?;
-    Ok((FleetClient::new(control), socket))
-}
-
-/// What a failure to reach the daemon on `socket` is, in words.
-fn unsent(socket: &std::path::Path, error: &SendError) -> CmdError {
-    match error {
-        SendError::Unreachable => no_daemon(socket),
-        SendError::Unanswered { .. } => unanswered(socket),
-        error => CmdError::failed(error.to_string()),
+/// What an operation on projects came to. An older daemon, and one whose fleet does not run, is said in the words of the
+/// client.
+fn answered<T, E: std::error::Error>(
+    daemon: &ControlPlane,
+    sent: std::result::Result<std::result::Result<T, E>, SendError>,
+) -> Result<T, CmdError> {
+    match sent {
+        Err(error @ (SendError::NotServed { .. } | SendError::Unavailable { .. })) => {
+            bail!(CmdError::failed(error.to_string()))
+        }
+        sent => daemon.answered(sent),
     }
 }
 
@@ -341,40 +338,30 @@ fn change(args: &ProjectSetArgs) -> Result<ChangeProject, CmdError> {
 /// Declare a project.
 pub async fn project_add(args: ProjectAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
-    let (fleet, socket) = fleet(args.daemon.socket)?;
-    let declared = fleet
-        .declare_project(declare)
-        .await
-        .map_err(|error| unsent(&socket, &error))?;
-    match declared {
-        Ok(project) => println!("Declared {}  factory {}", line(&project), project.factory),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
-    }
+    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let project = answered(&daemon, daemon.fleet().declare_project(declare).await)?;
+    println!("Declared {}  factory {}", line(&project), project.factory);
     Ok(())
 }
 
 /// Change a project's factory, directory, repositories, default set, codes or aliases.
 pub async fn project_set(args: ProjectSetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
-    let (fleet, socket) = fleet(args.daemon.socket)?;
-    let changed = fleet
-        .change_project(change)
-        .await
-        .map_err(|error| unsent(&socket, &error))?;
-    match changed {
-        Ok(project) => println!("Changed {}  factory {}", line(&project), project.factory),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
-    }
+    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let project = answered(&daemon, daemon.fleet().change_project(change).await)?;
+    println!("Changed {}  factory {}", line(&project), project.factory);
     Ok(())
 }
 
 /// Print the projects of the fleet, under their factories.
 pub async fn project_list(args: ProjectArgs) -> Result<(), CmdError> {
-    let (fleet, socket) = fleet(args.socket)?;
-    let directory = fleet.directory().await.map_err(|error| match error {
-        StreamError::Unreachable => no_daemon(&socket),
-        StreamError::Unanswered => silent(&socket),
-        error => CmdError::failed(error.to_string()),
+    let daemon = ControlPlane::at(args.socket.into())?;
+    let directory = daemon.fleet().directory().await;
+    let directory = directory.map_err(|error| match error {
+        StreamError::NotServed { .. } | StreamError::Unreadable => {
+            CmdError::failed(error.to_string())
+        }
+        error => daemon.unread(&error),
     })?;
     if directory.projects.is_empty() {
         println!("{}", none_yet(&directory));
@@ -391,15 +378,9 @@ pub async fn project_rm(args: ProjectRmArgs) -> Result<(), CmdError> {
     let remove = RemoveProject {
         project: project_name(&args.project)?,
     };
-    let (fleet, socket) = fleet(args.daemon.socket)?;
-    let removed = fleet
-        .remove_project(remove)
-        .await
-        .map_err(|error| unsent(&socket, &error))?;
-    match removed {
-        Ok(project) => println!("Removed {}", project.name),
-        Err(refused) => bail!(CmdError::failed(refused.to_string())),
-    }
+    let daemon = ControlPlane::at(args.daemon.socket.into())?;
+    let project = answered(&daemon, daemon.fleet().remove_project(remove).await)?;
+    println!("Removed {}", project.name);
     Ok(())
 }
 
@@ -621,6 +602,22 @@ mod tests {
         assert_eq!(declared(&["kp", "--factory", "acme"]).factory, acme);
         let moved = change(&parsed(&["kp", "--factory", "acme"]).unwrap()).unwrap();
         assert_eq!(moved.factory, acme);
+    }
+
+    #[test]
+    fn an_older_daemon_is_said_in_the_words_of_the_client() {
+        let daemon =
+            ControlPlane::at(Some(PathBuf::from("/run/komrade/daemon.sock")).into()).unwrap();
+        let sent: std::result::Result<std::result::Result<(), CmdError>, _> =
+            Err(SendError::NotServed {
+                feature: "fleet",
+                operation: "declare-project",
+            });
+
+        let said = answered(&daemon, sent).unwrap_err().to_string();
+
+        let words = "the daemon does not serve the operation `declare-project` of `fleet` yet";
+        assert_eq!(said, words);
     }
 
     #[tokio::test]

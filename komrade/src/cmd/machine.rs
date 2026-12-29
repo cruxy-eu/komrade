@@ -6,7 +6,6 @@
 use std::path::PathBuf;
 
 use clap::Args;
-use komrade_control_client::SendError;
 use komrade_fleet_client::{
     AddMachine, ListedMachine, MachineName, PairingTicket, Reach, RemoveMachine,
 };
@@ -47,23 +46,10 @@ pub struct MachineRmArgs {
     pub machine: MachineArgs,
 }
 
-/// What the daemon answered, or why the command failed, in the daemon's
-/// own words when it gave any.
-pub(super) fn answer<T, E: std::error::Error>(
-    daemon: &ControlPlane,
-    answer: std::result::Result<std::result::Result<T, E>, SendError>,
-) -> Result<T, CmdError> {
-    match answer {
-        Ok(Ok(answer)) => Ok(answer),
-        Ok(Err(refused)) => bail!(CmdError::failed(refused.to_string())),
-        Err(unsent) => bail!(daemon.unsent(&unsent)),
-    }
-}
-
 /// Have the daemon hand out a ticket, and print it.
 pub async fn machine_pair(args: MachineArgs) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.socket.into())?;
-    let invitation = answer(&daemon, daemon.fleet().pair_machine().await)?;
+    let invitation = daemon.answered(daemon.fleet().pair_machine().await)?;
 
     eprintln!(
         "On the machine that is to reach this one, within {} minutes, run:",
@@ -84,7 +70,7 @@ pub async fn machine_add(args: MachineAddArgs) -> Result<(), CmdError> {
             .map_err(|_| CmdError::failed(NetError::InvalidName(args.name).to_string()))?,
         ticket: PairingTicket::new(args.ticket),
     };
-    let machine = answer(&daemon, daemon.fleet().add_machine(add).await)?;
+    let machine = daemon.answered(daemon.fleet().add_machine(add).await)?;
 
     println!("Added {} ({})", machine.name, machine.id);
     if !machine.inbound {
@@ -149,7 +135,7 @@ pub async fn machine_rm(args: MachineRmArgs) -> Result<(), CmdError> {
     let name = MachineName::new(&args.name)
         .map_err(|_| CmdError::failed(NetError::UnknownMachine(args.name).to_string()))?;
     let remove = RemoveMachine { name };
-    let removed = answer(&daemon, daemon.fleet().remove_machine(remove).await)?;
+    let removed = daemon.answered(daemon.fleet().remove_machine(remove).await)?;
 
     println!(
         "Removed {}. It may not connect here any longer; if this machine added it, it lets this machine in until this machine is removed there too.",

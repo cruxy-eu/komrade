@@ -32,7 +32,7 @@ pub fn daemon_socket(socket: Option<PathBuf>) -> Result<PathBuf, CmdError> {
 }
 
 /// That no daemon listens on `socket`, in words.
-pub fn no_daemon(socket: &Path) -> CmdError {
+fn no_daemon(socket: &Path) -> CmdError {
     CmdError::failed(format!(
         "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
         socket.display()
@@ -40,7 +40,7 @@ pub fn no_daemon(socket: &Path) -> CmdError {
 }
 
 /// That the daemon on `socket` was asked to do something and gave no answer, in words.
-pub fn unanswered(socket: &Path) -> CmdError {
+fn unanswered(socket: &Path) -> CmdError {
     CmdError::failed(format!(
         "The daemon on {} gave no answer in time, or stopped before it did. What you asked may have been done, or may \
          still be: look before you ask again.",
@@ -49,7 +49,7 @@ pub fn unanswered(socket: &Path) -> CmdError {
 }
 
 /// That the daemon on `socket` does not say how things stand, in words. Nothing was asked of it.
-pub fn silent(socket: &Path) -> CmdError {
+fn silent(socket: &Path) -> CmdError {
     CmdError::failed(format!(
         "The daemon on {} listens, and does not answer. Nothing was done. Its log may say why.",
         socket.display()
@@ -191,6 +191,18 @@ impl ControlPlane {
     pub async fn inbox(&self) -> Result<Inbox, CmdError> {
         let inbox = self.control.snapshot::<Review>().await;
         inbox.map_err(|error| self.unread(&error).into())
+    }
+
+    /// What the daemon answered to an operation, or why there is none: in its own words when it gave any.
+    pub fn answered<T, E: std::error::Error>(
+        &self,
+        sent: std::result::Result<std::result::Result<T, E>, SendError>,
+    ) -> Result<T, CmdError> {
+        match sent {
+            Ok(Ok(answer)) => Ok(answer),
+            Ok(Err(refused)) => bail!(CmdError::failed(refused.to_string())),
+            Err(unsent) => bail!(self.unsent(&unsent)),
+        }
     }
 
     /// Why the daemon gave no answer of its own, in words.
