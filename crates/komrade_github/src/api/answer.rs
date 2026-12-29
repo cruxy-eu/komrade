@@ -6,7 +6,9 @@ use chrono::{DateTime, TimeDelta, Utc};
 use exn::{Exn, ResultExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
+use super::spent::{Answer, Spent};
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, OpenPullRequest, Pages,
     RepositoryName, StackPlace,
@@ -47,10 +49,18 @@ const RATE_LIMITED: &str = "RATE_LIMITED";
 
 /// The body of an answer to a GraphQL query.
 #[derive(Deserialize)]
-struct Body<T> {
-    data: Option<T>,
+struct Body {
+    data: Option<Value>,
     #[serde(default)]
     errors: Vec<GraphError>,
+}
+
+/// What an answer says that is no refusal.
+pub(super) struct Said<T> {
+    pub(super) data: T,
+    /// What went wrong with a part of it.
+    pub(super) errors: Vec<GraphError>,
+    pub(super) spent: Spent,
 }
 
 /// What GitHub says went wrong with a part of an answer.
@@ -167,44 +177,36 @@ impl Response {
         pages: &Pages,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
-    ) -> exn::Result<FoundPullRequests, AskError> {
-        let (data, messages) = self.data::<Data>(now, wait_when_unsaid)?;
+    ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+        let said = self.said::<Data>(now, wait_when_unsaid)?;
         let page = |asked: bool, list: Option<List>| match (asked, list) {
             (false, _) => Ok(None),
             (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
             (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
-                messages: messages.join("; "),
+                messages: messages(&said.errors),
             })
             .raise(unreadable())),
         };
-        Ok(FoundPullRequests {
-            opened: page(pages.opened.is_some(), data.opened)?,
-            asking_review: page(pages.asking_review.is_some(), data.asking)?,
+        Ok(Answer {
+            found: FoundPullRequests {
+                opened: page(pages.opened.is_some(), said.data.opened)?,
+                asking_review: page(pages.asking_review.is_some(), said.data.asking)?,
+            },
+            spent: said.spent,
         })
     }
 
-    /// The data of this answer, read at `now`, and what GitHub said went wrong next to it, in its words, as
-    /// [`data_and_errors`](Self::data_and_errors) reads them.
-    pub(crate) fn data<T: DeserializeOwned>(
-        &self,
-        now: DateTime<Utc>,
-        wait_when_unsaid: Duration,
-    ) -> exn::Result<(T, Vec<String>), AskError> {
-        let (data, errors) = self.data_and_errors(now, wait_when_unsaid)?;
-        Ok((data, errors.into_iter().map(|it| it.message).collect()))
-    }
-
-    /// The data of this answer, read at `now`, and what GitHub said went wrong next to it.
+    /// The data of this answer, read at `now`, what GitHub said went wrong next to it, and what the question cost.
     ///
     /// GitHub says how long to wait in one of three ways, and they are read in its order:
     /// a `Retry-After`, a rate limit that ran out with the moment it is reset,
     /// and a refusal that names a rate limit and no time, which asks for `wait_when_unsaid`.
     /// It refuses with a status, and also with the status `200` and an error in place of the data.
-    pub(super) fn data_and_errors<T: DeserializeOwned>(
+    pub(super) fn said<T: DeserializeOwned>(
         &self,
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
-    ) -> exn::Result<(T, Vec<GraphError>), AskError> {
+    ) -> exn::Result<Said<T>, AskError> {
         match self.status {
             status if (200..300).contains(&status) => {}
             UNAUTHORIZED => return Err(Exn::new(AskError::NotSignedIn)),
@@ -219,23 +221,29 @@ impl Response {
             }
             status => return Err(Exn::new(answered(status))),
         }
-        let body: Body<T> = serde_json::from_slice(&self.body)
+        let body: Body = serde_json::from_slice(&self.body)
             .or_raise(|| UnreadableBody::NotTheJson)
             .or_raise(unreadable)?;
-        let Some(data) = body.data else {
+        let Some(mut data) = body.data else {
             let refused_for_a_limit = body.errors.iter().any(GraphError::names_a_rate_limit);
             if let Some(wait) = self.wait(now, wait_when_unsaid, refused_for_a_limit) {
                 return Err(Exn::new(wait));
             }
-            let messages: Vec<String> = body.errors.into_iter().map(|it| it.message).collect();
             return Err(Exn::new(UnreadableBody::Refused {
-                messages: messages.join("; "),
+                messages: messages(&body.errors),
             })
             .raise(AskError::Unreachable {
                 reason: "GitHub refused the question".into(),
             }));
         };
-        Ok((data, body.errors))
+        let spent = Spent::take_from(&mut data);
+        Ok(Said {
+            data: serde_json::from_value(data)
+                .or_raise(|| UnreadableBody::NotTheJson)
+                .or_raise(unreadable)?,
+            errors: body.errors,
+            spent,
+        })
     }
 
     /// Until when GitHub asks to wait, when it does.
@@ -259,6 +267,12 @@ impl Response {
             until: now + wait_when_unsaid,
         })
     }
+}
+
+/// What `errors` say, in the words of GitHub.
+fn messages(errors: &[GraphError]) -> String {
+    let messages: Vec<&str> = errors.iter().map(|it| it.message.as_str()).collect();
+    messages.join("; ")
 }
 
 fn unreadable() -> AskError {
@@ -358,7 +372,7 @@ fn checks(rollup: Rollup) -> CommitChecks {
 mod tests {
     use chrono::TimeZone;
 
-    use super::super::Page;
+    use super::super::{Budget, Page};
     use super::*;
 
     const WAIT_WHEN_UNSAID: Duration = Duration::from_secs(60);
@@ -462,7 +476,52 @@ mod tests {
     fn read(response: &Response, pages: &Pages) -> Result<FoundPullRequests, AskError> {
         response
             .read(pages, now(), WAIT_WHEN_UNSAID)
+            .map(|answer| answer.found)
             .map_err(|error| (*error).clone())
+    }
+
+    #[test]
+    fn an_answer_is_read_whether_it_says_what_the_question_cost_or_not() {
+        let answered = |rate_limit: &str| {
+            let list = list(&[node("OPEN", "null")], None);
+            let body =
+                format!(r#"{{ "data": {{ {rate_limit} "opened": {list}, "asking": {list} }} }}"#);
+            let read = answer(OK, &body).read(&both_lists(), now(), WAIT_WHEN_UNSAID);
+            read.expect("the lists are there")
+        };
+
+        let said = answered(
+            r#""rateLimit": { "cost": 1, "limit": 5000, "remaining": 4943, "resetAt": "2026-11-30T09:51:53Z" },"#,
+        );
+        let cost_alone = answered(r#""rateLimit": { "cost": 1 },"#);
+        let not_said = answered("");
+
+        let left = Budget {
+            limit: 5000,
+            remaining: 4943,
+            resets_at: Utc.with_ymd_and_hms(2026, 11, 30, 9, 51, 53).unwrap(),
+        };
+        assert_eq!(said.spent, Spent::Points { cost: 1, left });
+        assert_eq!(
+            [cost_alone.spent, not_said.spent],
+            [Spent::NotSaid, Spent::NotSaid]
+        );
+        assert_eq!(
+            said.found.opened,
+            the_page_of(pull_request()),
+            "the pull requests are read next to it"
+        );
+        assert_eq!(
+            [&cost_alone.found, &not_said.found],
+            [&said.found, &said.found]
+        );
+    }
+
+    fn the_page_of(pull_request: OpenPullRequest) -> Option<ListPage> {
+        Some(ListPage {
+            pull_requests: vec![pull_request],
+            next: None,
+        })
     }
 
     #[test]

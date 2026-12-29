@@ -9,6 +9,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+use super::spent::RATE_LIMIT;
 use super::{HeadBranch, MergedBranch, MergedPullRequest, UnmergedPullRequest};
 
 /// The question for `branches`: a query with one field for each, and the variables that name them.
@@ -35,7 +36,7 @@ pub(super) fn question(branches: &[HeadBranch]) -> Value {
         variables.insert(format!("b{at}"), json!(branch.branch));
     }
     json!({
-        "query": format!("query ({parameters}) {{\n{fields}}}\n{MERGED}\n{OTHER}"),
+        "query": format!("query ({parameters}) {{\n  {RATE_LIMIT}\n{fields}}}\n{MERGED}\n{OTHER}"),
         "variables": variables,
     })
 }
@@ -263,6 +264,7 @@ mod tests {
         };
         let body = json!({
             "data": {
+                "rateLimit": { "cost": 1, "limit": 5000, "remaining": 4942, "resetAt": "2026-11-30T09:51:53Z" },
                 "branch0": { "pullRequests": { "nodes": [
                     node(7, "MERGED", false), node(6, "MERGED", true), node(5, "CLOSED", false), null,
                 ] }, "open": { "nodes": [other(9, true), other(8, false)] }, "closed": { "nodes": [
@@ -282,12 +284,12 @@ mod tests {
             body: body.to_string().into_bytes(),
             ..Response::default()
         };
-        let (data, messages) = answer
-            .data::<Data>(Utc::now(), std::time::Duration::from_secs(60))
+        let said = answer
+            .said::<Data>(Utc::now(), std::time::Duration::from_secs(60))
             .expect("one repository that is not there does not fail the others");
-        assert_eq!(messages.len(), 1);
+        assert_eq!(said.errors.len(), 1);
 
-        let found = merged(&[branch("one"), branch("gone"), branch("two")], data);
+        let found = merged(&[branch("one"), branch("gone"), branch("two")], said.data);
 
         assert_eq!(
             found,

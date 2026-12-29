@@ -11,6 +11,7 @@ use super::{RepositoryName, Titled, TitlesPage};
 
 /// `ISSUE` finds pull requests too.
 const QUERY: &str = "query ($search: String!, $first: Int!) {
+  rateLimit { cost limit remaining resetAt }
   search(type: ISSUE, query: $search, first: $first) {
     pageInfo {
       hasNextPage

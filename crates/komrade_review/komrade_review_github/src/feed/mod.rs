@@ -7,6 +7,7 @@
 //! for merges of and that have no open pull request, many in one question.
 //! Nothing here waits or reads a clock: the adapter hands in what happened and when, and asks what it is told to.
 
+pub(crate) mod asked;
 pub(crate) mod items;
 pub(crate) mod merges;
 mod summary;
@@ -18,7 +19,8 @@ use komrade_github::{
     OpenPullRequest, PAGE_SIZE, Page, Pages,
 };
 use komrade_review::{
-    ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId, Timestamp,
+    AskedBecause, ChangeId, Concern, Delivery, FeedError, ForgeHost, MergesFound, PullRequestId,
+    Timestamp,
 };
 
 /// How GitHub's feed is set up.
@@ -48,6 +50,7 @@ impl GitHubFeedConfig {
 pub(crate) struct Question {
     pub(crate) number: u64,
     pub(crate) pages: Pages,
+    pub(crate) because: AskedBecause,
 }
 
 /// Something that happened, which the feed takes.
@@ -84,6 +87,7 @@ pub(crate) enum Effect {
     AskForMerges {
         question: u64,
         branches: Vec<HeadBranch>,
+        because: AskedBecause,
     },
     /// Hand review the whole set.
     Deliver(Delivery),
@@ -118,6 +122,7 @@ pub(crate) struct Feed {
 struct Look {
     asked: u64,
     rest: VecDeque<ChangeId>,
+    because: AskedBecause,
 }
 
 /// What a round asks once it delivered.
@@ -134,6 +139,8 @@ enum AfterDelivery {
 struct Round {
     asked: u64,
     after: AfterDelivery,
+    /// What began it. What would have begun another one meanwhile changes nothing of that.
+    because: AskedBecause,
     opened: Vec<OpenPullRequest>,
     asking_review: Vec<OpenPullRequest>,
 }
@@ -160,7 +167,7 @@ impl Feed {
                 if std::mem::replace(&mut self.working, true) {
                     return Vec::new();
                 }
-                self.begin(AfterDelivery::WhatWasMerged, now)
+                self.begin(AfterDelivery::WhatWasMerged, AskedBecause::BeganToWork, now)
             }
             Event::Rest => {
                 self.working = false;
@@ -174,7 +181,7 @@ impl Feed {
                 let joined = !pull_requests.is_subset(&self.looked_at);
                 self.looked_at = pull_requests;
                 if joined {
-                    self.begin(AfterDelivery::Nothing, now)
+                    self.begin(AfterDelivery::Nothing, AskedBecause::PullRequestOpened, now)
                 } else {
                     Vec::new()
                 }
@@ -184,7 +191,7 @@ impl Feed {
                 self.looked_for = branches;
                 self.joined(joined, now)
             }
-            Event::AskNow => self.begin(AfterDelivery::WhatWasMerged, now),
+            Event::AskNow => self.begin(AfterDelivery::WhatWasMerged, AskedBecause::ToldToAsk, now),
             Event::Answered { question, answer } => self.answered(question, answer, now),
             Event::MergesAnswered { question, answer } => {
                 self.merges_answered(question, answer, now)
@@ -199,7 +206,12 @@ impl Feed {
 
     /// Starts a round, unless one is asking already or GitHub asked to wait.
     /// A round that is asking takes over what the new one would have asked after its delivery.
-    fn begin(&mut self, after: AfterDelivery, now: Timestamp) -> Vec<Effect> {
+    fn begin(
+        &mut self,
+        after: AfterDelivery,
+        because: AskedBecause,
+        now: Timestamp,
+    ) -> Vec<Effect> {
         if let Some(round) = &mut self.round {
             if after == AfterDelivery::WhatWasMerged {
                 round.after = after;
@@ -209,6 +221,7 @@ impl Feed {
         let round = Round {
             asked: 0,
             after,
+            because,
             opened: Vec::new(),
             asking_review: Vec::new(),
         };
@@ -261,7 +274,7 @@ impl Feed {
         now: Timestamp,
     ) -> Vec<Effect> {
         if opened.is_none() && asking_review.is_none() {
-            let after = round.after;
+            let (after, because) = (round.after, round.because);
             let delivery = self.delivery(round);
             if after == AfterDelivery::Nothing {
                 return vec![Effect::Deliver(delivery)];
@@ -278,8 +291,8 @@ impl Feed {
             let mut effects = vec![Effect::Deliver(delivery)];
             // A look that is asking is given up for this one, which asks after its branches too.
             self.look = None;
-            effects
-                .extend(self.look_for(self.looked_for.difference(&open).cloned().collect(), now));
+            let branches = self.looked_for.difference(&open).cloned().collect();
+            effects.extend(self.look_for(branches, because, now));
             return effects;
         }
         if let Some(error) = self.asked_to_wait(now) {
@@ -287,6 +300,7 @@ impl Feed {
         }
         self.questions += 1;
         round.asked = self.questions;
+        let because = round.because;
         self.round = Some(round);
         vec![Effect::Ask(Question {
             number: self.questions,
@@ -294,6 +308,7 @@ impl Feed {
                 opened,
                 asking_review,
             },
+            because,
         })]
     }
 
@@ -311,12 +326,19 @@ impl Feed {
             look.rest.extend(branches);
             return Vec::new();
         }
-        self.look_for(branches, now).into_iter().collect()
+        self.look_for(branches, AskedBecause::BranchesJoined, now)
+            .into_iter()
+            .collect()
     }
 
     /// Asks after the first of `branches`, as many as one question takes. `None` when there is none, and
     /// while GitHub asked to wait: the next round asks after them.
-    fn look_for(&mut self, mut branches: VecDeque<ChangeId>, now: Timestamp) -> Option<Effect> {
+    fn look_for(
+        &mut self,
+        mut branches: VecDeque<ChangeId>,
+        because: AskedBecause,
+        now: Timestamp,
+    ) -> Option<Effect> {
         if self.asked_to_wait(now).is_some() {
             return None;
         }
@@ -331,10 +353,12 @@ impl Feed {
         self.look = Some(Look {
             asked: self.questions,
             rest: branches,
+            because,
         });
         Some(Effect::AskForMerges {
             question: self.questions,
             branches: asked,
+            because,
         })
     }
 
@@ -366,7 +390,7 @@ impl Feed {
                 .collect(),
         };
         let mut effects = vec![Effect::DeliverMerges(found)];
-        effects.extend(self.look_for(look.rest, now));
+        effects.extend(self.look_for(look.rest, look.because, now));
         effects
     }
 

@@ -3,25 +3,28 @@
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Instant;
 
+use chrono::TimeDelta;
 use exn::Exn;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use komrade_github::{
-    AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn, TitlesPage,
+    Answer, AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn, TitlesPage,
 };
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    ChangeId, FeedError, FeedNews, ForgeItem, FoundTitles, ItemText, MergedBranch, PullRequestFeed,
-    PullRequestId, TitleWords,
+    AskedBecause, ChangeId, FeedError, FeedNews, ForgeAsked, ForgeHost, ForgeItem, ForgeQuestion,
+    FoundTitles, ItemText, MergedBranch, PullRequestFeed, PullRequestId, TitleWords,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, items, merges};
+use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, asked, items, merges};
 
 /// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
 ///
-/// Next to them, it brings what was merged from the branches that review looks for merges of.
+/// Next to them, it brings what was merged from the branches that review looks for merges of, and each question that it
+/// asked, with what that cost.
 ///
 /// It asks GitHub when it is told to work after a rest, when someone starts to look at a pull request and when it
 /// is asked to, and at no other moment: it has no timer. Each time, it hands review the whole set, or why GitHub could not be asked.
@@ -37,7 +40,12 @@ impl GitHubFeed {
     pub fn start<G: GitHubApi + 'static>(github: G, config: GitHubFeedConfig) -> Self {
         let (tell, told) = mpsc::unbounded_channel();
         let (deliver, delivered) = mpsc::unbounded_channel();
-        tokio::spawn(run(Arc::new(github), Feed::new(config), told, deliver));
+        let asker = Asker {
+            github,
+            host: config.host.clone(),
+            deliver,
+        };
+        tokio::spawn(run(Arc::new(asker), Feed::new(config), told));
         Self {
             told: tell,
             delivered: Mutex::new(delivered),
@@ -191,13 +199,49 @@ enum Answered {
 /// A question that is with GitHub.
 type Asked = Pin<Box<dyn Future<Output = Answered> + Send>>;
 
+/// Asks GitHub, and says each question to review.
+struct Asker<G> {
+    github: G,
+    host: ForgeHost,
+    deliver: mpsc::UnboundedSender<Result<FeedNews, FeedError>>,
+}
+
+impl<G> Asker<G> {
+    /// Hands review `news`. Nobody takes it once the feed is dropped.
+    fn say(&self, news: Result<FeedNews, FeedError>) {
+        let _ = self.deliver.send(news);
+    }
+
+    /// What `answer` brings, once GitHub gave it. Review is told of the question before anybody has the answer, also
+    /// when the feed has no use for it any more: it cost the same.
+    async fn answer_to<T>(
+        &self,
+        question: ForgeQuestion,
+        because: AskedBecause,
+        answer: impl Future<Output = exn::Result<Answer<T>, AskError>>,
+    ) -> exn::Result<T, AskError> {
+        let asked_at = Instant::now();
+        let answer = answer.await;
+        let took = TimeDelta::from_std(asked_at.elapsed()).unwrap_or(TimeDelta::MAX);
+        if let Some(outcome) = asked::outcome(&answer) {
+            self.say(Ok(FeedNews::Asked(ForgeAsked {
+                host: self.host.clone(),
+                question,
+                because,
+                took,
+                outcome,
+            })));
+        }
+        answer.map(|answer| answer.found)
+    }
+}
+
 /// Hands the feed what it is told and what GitHub answers, and carries out what the feed returns, until the feed
 /// is dropped.
 async fn run<G: GitHubApi + 'static>(
-    github: Arc<G>,
+    asker: Arc<Asker<G>>,
     mut feed: Feed,
     mut told: mpsc::UnboundedReceiver<Told>,
-    deliver: mpsc::UnboundedSender<Result<FeedNews, FeedError>>,
 ) {
     let mut asked: FuturesUnordered<Asked> = FuturesUnordered::new();
     loop {
@@ -210,7 +254,7 @@ async fn run<G: GitHubApi + 'static>(
                             let _ = answer.send(Err(error));
                         }
                         None => asked.push(Box::pin(ask_merged_from(
-                            Arc::clone(&github),
+                            Arc::clone(&asker),
                             branches,
                             answer,
                         ))),
@@ -223,7 +267,7 @@ async fn run<G: GitHubApi + 'static>(
                             let _ = answer.send(Err(error));
                         }
                         None => asked.push(Box::pin(ask_items(
-                            Arc::clone(&github),
+                            Arc::clone(&asker),
                             number,
                             repositories,
                             answer,
@@ -237,7 +281,7 @@ async fn run<G: GitHubApi + 'static>(
                             let _ = answer.send(Err(error));
                         }
                         None => asked.push(Box::pin(ask_titles(
-                            Arc::clone(&github),
+                            Arc::clone(&asker),
                             words,
                             repositories,
                             answer,
@@ -251,7 +295,7 @@ async fn run<G: GitHubApi + 'static>(
                             let _ = answer.send(Err(error));
                         }
                         None => asked.push(Box::pin(ask_item_text(
-                            Arc::clone(&github),
+                            Arc::clone(&asker),
                             number,
                             repository,
                             answer,
@@ -306,23 +350,22 @@ async fn run<G: GitHubApi + 'static>(
         };
         for effect in feed.handle(event, chrono::Utc::now()) {
             match effect {
-                Effect::Ask(question) => asked.push(Box::pin(ask(Arc::clone(&github), question))),
-                Effect::AskForMerges { question, branches } => {
+                Effect::Ask(question) => asked.push(Box::pin(ask(Arc::clone(&asker), question))),
+                Effect::AskForMerges {
+                    question,
+                    branches,
+                    because,
+                } => {
                     asked.push(Box::pin(ask_for_merges(
-                        Arc::clone(&github),
+                        Arc::clone(&asker),
                         question,
                         branches,
+                        because,
                     )));
                 }
-                Effect::Deliver(delivery) => {
-                    let _ = deliver.send(Ok(FeedNews::PullRequests(delivery)));
-                }
-                Effect::DeliverMerges(found) => {
-                    let _ = deliver.send(Ok(FeedNews::Merges(found)));
-                }
-                Effect::Fail(error) => {
-                    let _ = deliver.send(Err(error));
-                }
+                Effect::Deliver(delivery) => asker.say(Ok(FeedNews::PullRequests(delivery))),
+                Effect::DeliverMerges(found) => asker.say(Ok(FeedNews::Merges(found))),
+                Effect::Fail(error) => asker.say(Err(error)),
             }
         }
     }
@@ -331,8 +374,11 @@ async fn run<G: GitHubApi + 'static>(
 /// Asks GitHub one question, and returns its answer as the event that the feed takes.
 ///
 /// The feed decides on the error on top. What caused it is logged here, where it stops.
-async fn ask<G: GitHubApi>(github: Arc<G>, question: Question) -> Answered {
-    let answer = github.pull_requests(&question.pages).await;
+async fn ask<G: GitHubApi>(asker: Arc<Asker<G>>, question: Question) -> Answered {
+    let answer = asker.github.pull_requests(&question.pages);
+    let answer = asker
+        .answer_to(ForgeQuestion::PullRequests, question.because, answer)
+        .await;
     Answered::ToTheFeed(Event::Answered {
         question: question.number,
         answer: answer.map_err(|error| {
@@ -344,11 +390,12 @@ async fn ask<G: GitHubApi>(github: Arc<G>, question: Question) -> Answered {
 
 /// Asks GitHub what was merged from `branches`, and returns its answer as the event that the feed takes.
 async fn ask_for_merges<G: GitHubApi>(
-    github: Arc<G>,
+    asker: Arc<Asker<G>>,
     question: u64,
     branches: Vec<HeadBranch>,
+    because: AskedBecause,
 ) -> Answered {
-    let answer = github.merged_from(&branches).await;
+    let answer = merged_from(&asker, &branches, because).await;
     Answered::ToTheFeed(Event::MergesAnswered {
         question,
         answer: answer.map_err(|error| {
@@ -358,17 +405,30 @@ async fn ask_for_merges<G: GitHubApi>(
     })
 }
 
+/// What was merged from `branches`, as many as one question takes.
+async fn merged_from<G: GitHubApi>(
+    asker: &Asker<G>,
+    branches: &[HeadBranch],
+    because: AskedBecause,
+) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+    let question = ForgeQuestion::Merges {
+        branches: branches.len(),
+    };
+    let answer = asker.github.merged_from(branches);
+    asker.answer_to(question, because, answer).await
+}
+
 /// Asks GitHub what was merged from `branches`, for the one who waits for `reply`: as many questions as they take, one
 /// after the other, and none after one that fails.
 async fn ask_merged_from<G: GitHubApi>(
-    github: Arc<G>,
+    asker: Arc<Asker<G>>,
     branches: Vec<ChangeId>,
     reply: MergedReply,
 ) -> Answered {
     let branches: Vec<HeadBranch> = branches.iter().map(merges::head_branch).collect();
     let mut found = Vec::new();
     for asked in branches.chunks(BRANCHES_PER_QUESTION) {
-        match github.merged_from(asked).await {
+        match merged_from(&asker, asked, AskedBecause::SomebodyWaits).await {
             Ok(answer) => found.extend(answer),
             Err(error) => {
                 tracing::warn!(error = ?error, "GitHub did not say what was merged");
@@ -385,13 +445,20 @@ async fn ask_merged_from<G: GitHubApi>(
 
 /// Asks GitHub what has `number` in `repositories`, for the one who waits for `reply`.
 async fn ask_items<G: GitHubApi>(
-    github: Arc<G>,
+    asker: Arc<Asker<G>>,
     number: ItemNumber,
     repositories: Vec<Repository>,
     reply: ItemsReply,
 ) -> Answered {
     let repositories: Vec<_> = repositories.iter().map(items::name_of).collect();
-    let answer = github.items(number.get(), &repositories).await;
+    let question = ForgeQuestion::Number {
+        number,
+        repositories: repositories.len(),
+    };
+    let answer = asker.github.items(number.get(), &repositories);
+    let answer = asker
+        .answer_to(question, AskedBecause::SomebodyWaits, answer)
+        .await;
     let answer = answer.map_err(|error| {
         tracing::warn!(error = ?error, "GitHub did not say what has a number");
         (*error).clone()
@@ -405,13 +472,19 @@ async fn ask_items<G: GitHubApi>(
 
 /// Asks GitHub which titles in `repositories` have `words`, for the one who waits for `reply`.
 async fn ask_titles<G: GitHubApi>(
-    github: Arc<G>,
+    asker: Arc<Asker<G>>,
     words: TitleWords,
     repositories: Vec<Repository>,
     reply: TitlesReply,
 ) -> Answered {
     let repositories: Vec<_> = repositories.iter().map(items::name_of).collect();
-    let answer = github.titles(words.as_slice(), &repositories).await;
+    let question = ForgeQuestion::Titles {
+        repositories: repositories.len(),
+    };
+    let answer = asker.github.titles(words.as_slice(), &repositories);
+    let answer = asker
+        .answer_to(question, AskedBecause::SomebodyWaits, answer)
+        .await;
     let answer = answer.map_err(|error| {
         tracing::warn!(error = ?error, "GitHub did not say which titles have some words");
         (*error).clone()
@@ -421,13 +494,17 @@ async fn ask_titles<G: GitHubApi>(
 
 /// Asks GitHub for the text of what has `number` in `repository`, for the one who waits for `reply`.
 async fn ask_item_text<G: GitHubApi>(
-    github: Arc<G>,
+    asker: Arc<Asker<G>>,
     number: ItemNumber,
     repository: Repository,
     reply: TextReply,
 ) -> Answered {
-    let repository = items::name_of(&repository);
-    let answer = github.item_text(number.get(), &repository).await;
+    let name = items::name_of(&repository);
+    let question = ForgeQuestion::Text { number, repository };
+    let answer = asker.github.item_text(number.get(), &name);
+    let answer = asker
+        .answer_to(question, AskedBecause::SomebodyWaits, answer)
+        .await;
     let answer = answer.map_err(|error| {
         tracing::warn!(error = ?error, "GitHub did not say the text of a number");
         (*error).clone()
@@ -441,9 +518,11 @@ mod tests {
 
     use chrono::TimeZone;
     use komrade_github::{
-        CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
+        Budget, CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
+        Spent,
     };
-    use komrade_review::{BranchName, CommitId, Concern, ForgeHost};
+    use komrade_review::{AskOutcome, BranchName, CommitId, Concern, Points, Timestamp};
+    use tokio::sync::Notify;
 
     use super::*;
 
@@ -453,12 +532,42 @@ mod tests {
         GitHubFeedConfig::new(ForgeHost::new("github.com").unwrap())
     }
 
+    fn at_ten() -> Timestamp {
+        chrono::Utc
+            .with_ymd_and_hms(2026, 11, 30, 10, 0, 0)
+            .unwrap()
+    }
+
+    /// An answer that does not say what it cost.
+    fn of_unknown_cost<T>(found: T) -> Answer<T> {
+        Answer {
+            found,
+            spent: Spent::NotSaid,
+        }
+    }
+
+    /// The question that the feed says next, with why and how it ended.
+    async fn asked_next(feed: &GitHubFeed) -> (ForgeQuestion, AskedBecause, AskOutcome) {
+        let news = feed.next().await;
+        let Ok(FeedNews::Asked(asked)) = news else {
+            panic!("a question comes next: {news:?}");
+        };
+        assert_eq!(asked.host, config().host);
+        assert!(asked.took >= TimeDelta::zero(), "{asked:?}");
+        (asked.question, asked.because, asked.outcome)
+    }
+
+    const ANSWERED: AskOutcome = AskOutcome::Answered { points: None };
+
     /// GitHub with one open pull request, [`NUMBER`] of `acme/widgets`, which its login opened,
     /// and one check that passed on its head.
     struct OnePullRequest;
 
     impl GitHubApi for OnePullRequest {
-        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+        async fn pull_requests(
+            &self,
+            _pages: &Pages,
+        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
             let opened = OpenPullRequest {
                 repository: RepositoryName {
                     owner: "acme".into(),
@@ -482,7 +591,7 @@ mod tests {
                 },
                 stack: None,
             };
-            Ok(FoundPullRequests {
+            let found = FoundPullRequests {
                 opened: Some(ListPage {
                     pull_requests: vec![opened],
                     next: None,
@@ -491,38 +600,47 @@ mod tests {
                     pull_requests: Vec::new(),
                     next: None,
                 }),
+            };
+            let left = Budget {
+                limit: 5000,
+                remaining: 4943,
+                resets_at: at_ten(),
+            };
+            Ok(Answer {
+                found,
+                spent: Spent::Points { cost: 1, left },
             })
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
-            Ok(Vec::new())
+        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
+            Ok(of_unknown_cost(Vec::new()))
         }
 
         async fn items(
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Vec<NumberIn>, AskError> {
-            Ok(Vec::new())
+        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
+            Ok(of_unknown_cost(Vec::new()))
         }
 
         async fn titles(
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<TitlesPage, AskError> {
-            Ok(TitlesPage::default())
+        ) -> exn::Result<Answer<TitlesPage>, AskError> {
+            Ok(of_unknown_cost(TitlesPage::default()))
         }
 
         async fn item_text(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
-            Ok(None)
+        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
+            Ok(of_unknown_cost(None))
         }
     }
 
@@ -530,14 +648,17 @@ mod tests {
     struct SignedOut;
 
     impl GitHubApi for SignedOut {
-        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+        async fn pull_requests(
+            &self,
+            _pages: &Pages,
+        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
 
@@ -545,7 +666,7 @@ mod tests {
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Vec<NumberIn>, AskError> {
+        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
 
@@ -553,7 +674,7 @@ mod tests {
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<TitlesPage, AskError> {
+        ) -> exn::Result<Answer<TitlesPage>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
 
@@ -561,7 +682,7 @@ mod tests {
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
+        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
             Err(Exn::new(AskError::NotSignedIn))
         }
     }
@@ -571,8 +692,25 @@ mod tests {
         let feed = GitHubFeed::start(OnePullRequest, config());
 
         feed.work().await;
+        let points = Points {
+            cost: 1,
+            remaining: 4943,
+            limit: 5000,
+            resets_at: at_ten(),
+        };
+        assert_eq!(
+            asked_next(&feed).await,
+            (
+                ForgeQuestion::PullRequests,
+                AskedBecause::BeganToWork,
+                AskOutcome::Answered {
+                    points: Some(points)
+                }
+            ),
+            "the question comes before what it brought"
+        );
         let FeedNews::PullRequests(delivery) = feed.next().await.unwrap() else {
-            panic!("the open pull requests come first");
+            panic!("the open pull requests come next");
         };
 
         assert_eq!(delivery.host, config().host);
@@ -603,13 +741,18 @@ mod tests {
     async fn a_feed_that_is_asked_now_delivers_again_and_one_that_is_not_signed_in_says_so() {
         let feed = GitHubFeed::start(OnePullRequest, config());
         feed.work().await;
+        asked_next(&feed).await;
         let first = feed.next().await.unwrap();
 
         feed.ask_now().await;
+        let (_, because, _) = asked_next(&feed).await;
+        assert_eq!(because, AskedBecause::ToldToAsk);
         assert_eq!(feed.next().await.unwrap(), first);
 
         let signed_out = GitHubFeed::start(SignedOut, config());
         signed_out.ask_now().await;
+        let (_, _, outcome) = asked_next(&signed_out).await;
+        assert_eq!(outcome, AskOutcome::NotSignedIn);
         assert_eq!(
             *signed_out.next().await.unwrap_err(),
             FeedError::NotSignedIn
@@ -654,36 +797,42 @@ mod tests {
     }
 
     impl GitHubApi for Merges {
-        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+        async fn pull_requests(
+            &self,
+            _pages: &Pages,
+        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
             panic!("no list is asked for");
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            self.answer.clone().map_err(Exn::new)
+            self.answer.clone().map(of_unknown_cost).map_err(Exn::new)
         }
 
         async fn items(
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Vec<NumberIn>, AskError> {
+        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            self.answer.clone().map(|_| Vec::new()).map_err(Exn::new)
+            self.answer
+                .clone()
+                .map(|_| of_unknown_cost(Vec::new()))
+                .map_err(Exn::new)
         }
 
         async fn titles(
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<TitlesPage, AskError> {
+        ) -> exn::Result<Answer<TitlesPage>, AskError> {
             self.asked.fetch_add(1, Ordering::SeqCst);
             self.answer
                 .clone()
-                .map(|_| TitlesPage::default())
+                .map(|_| of_unknown_cost(TitlesPage::default()))
                 .map_err(Exn::new)
         }
 
@@ -691,7 +840,7 @@ mod tests {
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
+        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
             panic!("no text is asked for");
         }
     }
@@ -700,14 +849,17 @@ mod tests {
     struct OneIssue;
 
     impl GitHubApi for OneIssue {
-        async fn pull_requests(&self, _pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
+        async fn pull_requests(
+            &self,
+            _pages: &Pages,
+        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
             panic!("no list is asked for");
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Vec<komrade_github::MergedBranch>, AskError> {
+        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
             panic!("no merge is asked for");
         }
 
@@ -715,7 +867,7 @@ mod tests {
             &self,
             number: u64,
             repositories: &[RepositoryName],
-        ) -> exn::Result<Vec<NumberIn>, AskError> {
+        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
             assert_eq!(number, NUMBER);
             let of = |repository: &RepositoryName| match repository.name.as_str() {
                 "widgets" => NumberIn::Item {
@@ -731,14 +883,14 @@ mod tests {
                     repository: repository.clone(),
                 },
             };
-            Ok(repositories.iter().map(of).collect())
+            Ok(of_unknown_cost(repositories.iter().map(of).collect()))
         }
 
         async fn titles(
             &self,
             words: &[String],
             repositories: &[RepositoryName],
-        ) -> exn::Result<TitlesPage, AskError> {
+        ) -> exn::Result<Answer<TitlesPage>, AskError> {
             assert_eq!(words, ["tail"]);
             let of = |repository: &RepositoryName| komrade_github::Titled {
                 repository: repository.clone(),
@@ -750,18 +902,19 @@ mod tests {
                     kind: komrade_github::ItemKind::Issue,
                 },
             };
-            Ok(TitlesPage {
+            Ok(of_unknown_cost(TitlesPage {
                 titled: repositories.iter().map(of).collect(),
                 has_more: true,
-            })
+            }))
         }
 
         async fn item_text(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Option<komrade_github::ItemText>, AskError> {
-            Ok(Some(komrade_github::ItemText("It stops.".into())))
+        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
+            let text = komrade_github::ItemText("It stops.".into());
+            Ok(of_unknown_cost(Some(text)))
         }
     }
 
@@ -862,6 +1015,16 @@ mod tests {
         feed.merged_from(branches.collect()).await.unwrap();
 
         assert_eq!(asked.load(Ordering::SeqCst), 2);
+        for branches in [BRANCHES_PER_QUESTION, 1] {
+            assert_eq!(
+                asked_next(&feed).await,
+                (
+                    ForgeQuestion::Merges { branches },
+                    AskedBecause::SomebodyWaits,
+                    ANSWERED
+                )
+            );
+        }
     }
 
     #[tokio::test]
@@ -885,8 +1048,103 @@ mod tests {
         let titles = feed.titles(words, vec![login_form().repository]).await;
         assert_eq!(*titles.unwrap_err(), wait);
         feed.work().await;
-        assert_eq!(*feed.next().await.unwrap_err(), wait);
 
+        let (_, _, outcome) = asked_next(&feed).await;
+        assert_eq!(outcome, AskOutcome::MustWait { until });
+        assert_eq!(
+            *feed.next().await.unwrap_err(),
+            wait,
+            "what was not asked is no question"
+        );
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_question_of_someone_who_waits_is_said_and_no_word_that_they_search_with() {
+        let feed = GitHubFeed::start(OneIssue, config());
+        let widgets = login_form().repository;
+        let number = ItemNumber::new(NUMBER).unwrap();
+        let words = TitleWords::of("tail").unwrap();
+
+        feed.items(number, vec![widgets.clone()]).await.unwrap();
+        feed.titles(words, vec![widgets.clone()]).await.unwrap();
+        feed.item_text(number, widgets.clone()).await.unwrap();
+
+        let questions = [
+            ForgeQuestion::Number {
+                number,
+                repositories: 1,
+            },
+            ForgeQuestion::Titles { repositories: 1 },
+            ForgeQuestion::Text {
+                number,
+                repository: widgets,
+            },
+        ];
+        for question in questions {
+            let said = asked_next(&feed).await;
+            assert!(!format!("{said:?}").contains("tail"), "{said:?}");
+            assert_eq!(said, (question, AskedBecause::SomebodyWaits, ANSWERED));
+        }
+    }
+
+    /// GitHub that answers the question for the lists once it is told to.
+    struct Slow(Arc<Notify>);
+
+    impl GitHubApi for Slow {
+        async fn pull_requests(
+            &self,
+            pages: &Pages,
+        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+            self.0.notified().await;
+            OnePullRequest.pull_requests(pages).await
+        }
+
+        async fn merged_from(
+            &self,
+            _branches: &[HeadBranch],
+        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
+            panic!("no merge is asked for");
+        }
+
+        async fn items(
+            &self,
+            _number: u64,
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
+            panic!("no number is asked for");
+        }
+
+        async fn titles(
+            &self,
+            _words: &[String],
+            _repositories: &[RepositoryName],
+        ) -> exn::Result<Answer<TitlesPage>, AskError> {
+            panic!("no title is asked for");
+        }
+
+        async fn item_text(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
+            panic!("no text is asked for");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_whose_answer_comes_when_the_feed_rests_again_is_said_all_the_same() {
+        let answers = Arc::new(Notify::new());
+        let feed = GitHubFeed::start(Slow(Arc::clone(&answers)), config());
+
+        feed.work().await;
+        feed.rest().await;
+        answers.notify_one();
+
+        let (question, because, _) = asked_next(&feed).await;
+        assert_eq!(
+            (question, because),
+            (ForgeQuestion::PullRequests, AskedBecause::BeganToWork)
+        );
     }
 }
