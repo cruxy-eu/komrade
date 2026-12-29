@@ -691,7 +691,7 @@ A session that is blocked on a login, or on a question in its own terminal, stay
 
 ### Reaching them
 
-- *Assumed*: **`Hotline` is one more word above the list, next to `Workspaces` and `Inbox`, and it leads to both.**
+- **`Hotline` is one more word above the list, next to `Workspaces` and `Inbox`, and it leads to both.**
   It is the one thing that changes on the [main screen](#the-window).
   The Briefing has no word there, because it is one key further.
 - **`Hotline` is no view of the list**, as the two words before it are.
@@ -742,7 +742,7 @@ Such a row takes no answer: it says why, and `⏎` or `B` opens it in the Briefi
 |---|---|---|
 | Cannot be turned round, such as a release | A quick key must not do what nothing takes back. | Its number takes it, and `⏎` never does. |
 | Needs a look at the code, as its agent says | The row has the size of the change, and not the code. | The lines it is about, and the rest of the change. |
-| Has nothing to choose from, or is an escalation | The row says what is missing. | The whole text, and my own words. |
+| Has nothing to choose from, or is an escalation | The row says what is missing, and why its agent [could not say more](walkie-talkie.md#a-question-that-goes-back). | The whole text, and my own words. |
 | Is a command to allow | It is answered in the terminal of its session. | The command, and `T` goes to that terminal. |
 
 - **komrade does not guess that the code is needed.**
@@ -1574,6 +1574,7 @@ Decided:
 - The list is headings and cards: one heading for each project and folder, each with a "+", and a card for each workspace.
 - `Inbox` is a filter on the list, and no screen.
 - What waits for my answer has two screens: the Hotline, a list for quick decisions, and the Briefing, one question at a time.
+  The word `Hotline` next to `Inbox` leads to both.
 - Machines are hidden in the sidebar unless I group by them, and appear where they are the subject.
 - HQ has the terminals of my sessions, so I work in one with no terminal window of its own.
 - Changes is a tab next to them, and tabs can be dragged into panes.

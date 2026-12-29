@@ -151,12 +151,10 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 
 | Assumed | Spec |
 |---|---|
-| `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | [Reaching them](domains/hq.md#reaching-them) |
 | What can be decided on the row comes first, then what needs a closer look, then what went on without me. In each, who stands still is first, and then what more waits for. | [The order](domains/hq.md#the-order) |
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An answer that could not be sent puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An agent goes on by itself only where it can be turned round. | [When its agent does not wait](domains/hq.md#when-its-agent-does-not-wait) |
-| A question to me that is hard to answer goes back to its asker once, and always reaches me when it is sent again. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
 
 #### What is assumed of projects
 
@@ -274,7 +272,7 @@ A rule that komrade keeps would be a second place for the same.
 An agent may [name a time](domains/walkie-talkie.md#what-a-question-can-say) and say what it does then when I did not answer.
 
 **Recommendation: yes, for what can be turned round.**
-Never for a permission, a gate or something final.
+Never for a permission, a gate or something final: that an agent went on with a question that it called final is refused.
 It is then shown as something that went on without me, and I can turn it round.
 What is open is who holds the agent to it: komrade knows only what the agent says of its own question.
 
@@ -427,6 +425,8 @@ These were decided over [the page of the two screens](hotline-and-briefing.html)
 | Decision | Reason | Spec |
 |---|---|---|
 | What waits for my answer has two screens: the Hotline is a list for quick decisions, and the Briefing shows one question at a time. | Tom named both. | [The Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing) |
+| `Hotline` is one more word above the list, next to `Inbox`, and leads to both screens. Nothing else changes on the main screen. | Tom approved it with the page. | [Reaching them](domains/hq.md#reaching-them) |
+| A question to me that is hard to answer goes back to its asker once, before I see it. | Tom approved it with the page. | [A question that goes back](domains/walkie-talkie.md#a-question-that-goes-back) |
 
 ### By Tom, on 2026-12-28
 

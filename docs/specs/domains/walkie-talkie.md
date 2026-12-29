@@ -228,7 +228,7 @@ And after it was asked, its asker can say:
 
 | The asker can say | Because |
 |---|---|
-| That it takes the question back, or went on, and with what. | Today such a question waits until its session ends, and I decide something that is settled. |
+| That it takes the question back, or went on, and with what. That it went on is refused for a question that it called final. | Today such a question waits until its session ends, and I decide something that is settled. |
 | That a question takes the place of an earlier one. | One that was asked again and better leaves the first open today. |
 
 - **That it stands still is not said.**
@@ -243,19 +243,22 @@ And after it was asked, its asker can say:
   It is delivered and wakes the asker as it is, by the rule for a [later answer](#a-question-and-its-answer), and the asker has to know that it does not come next to the first.
 - **My reply to an escalation has to wake whoever sent it.**
   Today it is a note, which wakes nobody, so "it is done, go on" would reach no agent that sleeps.
-- **The skill teaches how to ask**: one question, in one sentence, with answers to choose from, what each leads to, and which one the agent would take.
+- **The skill for asking teaches it**: one question, in one sentence, with answers to choose from, what each leads to, and which one the agent would take.
 
 #### A question that goes back
 
-*Assumed*: a question to me that is hard to answer goes back to its asker once, before I see it.
+A question to me that is hard to answer goes back to its asker once, before I see it.
 
-- **It goes back when it holds several questions, has nothing to choose from, recommends nothing and does not say why, or is too long.**
-  komrade counts, and judges nothing of what the question means.
+- **It goes back when it does not say what its answers lead to, or neither recommends one nor says why not.**
+  komrade sees whether that was said, and judges nothing of what the question means.
 - **It is refused as it is sent**, with what is missing, as a [limit](#limits) is.
   Nothing was kept, and the asker asks again in the same turn.
-- **Sent again it always reaches me**, also when nothing changed in it: after one that went back, the next question of that session passes.
-  An agent that cannot ask better must still reach me.
+- **An agent that cannot say more sends it again with the reason why.**
+  Then it always reaches me, and I see the reason with the question.
+  So the daemon remembers nothing of a question that went back.
 - **Only a question of an agent to me goes back**, and never an escalation.
+- **Several questions in one cannot be counted**, so the skill for asking says to ask one.
+  How long a question may be is a limit already.
 - **It is for my time.**
   The Hotline is as quick as its questions are clear.
 
@@ -645,10 +648,11 @@ Decided:
 - Nothing is typed into my own shell, and mail to a session with no agent waits until one starts there.
 - I am an address, and what waits for me shows in HQ.
 - What waits for my answer is on the Hotline and in the Briefing, and a question says what those need.
+- A question to me that is hard to answer goes back to its asker once.
 
 Open:
 
-- [What is assumed of the Hotline and the Briefing](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing), that a question goes back once among it.
+- [What is assumed of the Hotline and the Briefing](../open-questions.md#what-is-assumed-of-the-hotline-and-the-briefing).
 - [Whether an answer becomes a rule](../open-questions.md#answers-as-rules).
 - [Whether an agent may go on by itself](../open-questions.md#an-agent-that-goes-on-by-itself) at a time that it named.
 - Proposed: the agent's own send-message tool is caught by a hook, which hands the message to the Walkie Talkie: [the agent's own send-message tool](../open-questions.md#the-agents-own-send-message-tool).

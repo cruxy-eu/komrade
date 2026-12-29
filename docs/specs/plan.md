@@ -824,8 +824,9 @@ It lands as several pull requests, in this order.
 Delivers:
 
 1. A question [says more](domains/walkie-talkie.md#what-a-question-can-say): what each answer leads to, what is recommended and why, what it is about, whether it can be turned round, and what waits for it.
+   One to me that lacks the first two [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
    My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
-   It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill.
+   It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill for asking.
    It is first, because without it every row of the Hotline would send me to the Briefing.
 2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
    `komrade_hq_shell` gets the two places with the way back and their keys, `komrade_hq_inbox` the word above the list with its number and the click on "waits for you", and `komrade_hq` routes between them and sends the answers.
@@ -833,7 +834,6 @@ Delivers:
 3. The Briefing, as a second view of the same crate, without code at first.
 4. [Code in the Briefing](open-questions.md#code-in-the-briefing), at the commit that the question names.
 5. An asker takes a question back, says that it went on, or replaces it by another one.
-6. A question that is hard to answer [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
 
 Later:
 
