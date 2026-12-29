@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use komrade_machine::prelude::*;
+use komrade_session::Seat;
 use komrade_workspaces_client::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, ForgetWorkspace,
     RenameWorkspace, Tree, Workspace, WorkspaceAddress, WorkspaceName,
@@ -13,9 +14,9 @@ use komrade_workspaces_client::{
 
 use crate::cmd::CmdError;
 use crate::cmd::end_workspace::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::here;
-use crate::cmd::tmux::Here;
 use crate::cmd::workspace_list::{Named, line, named, repository_named, workspaces_of};
 use crate::prompt::{self, Agree};
 
@@ -182,10 +183,14 @@ fn not_added(refused: &AddRepositoryError) -> String {
 }
 
 /// Archive a workspace.
-pub async fn workspace_archive(args: WorkspaceArchiveArgs) -> Result<(), CmdError> {
-    let here = Here::find();
+pub async fn workspace_archive(
+    args: WorkspaceArchiveArgs,
+    seat: &impl Seat,
+) -> Result<(), CmdError> {
+    let here = Here::at(seat).await;
     archive_from(
         args,
+        seat,
         here.as_ref(),
         asked_from(prompt::in_terminal(), here.as_ref()),
     )
@@ -193,37 +198,42 @@ pub async fn workspace_archive(args: WorkspaceArchiveArgs) -> Result<(), CmdErro
 }
 
 /// Remove a workspace.
-pub async fn workspace_rm(args: WorkspaceRmArgs) -> Result<(), CmdError> {
-    let here = Here::find();
+pub async fn workspace_rm(args: WorkspaceRmArgs, seat: &impl Seat) -> Result<(), CmdError> {
+    let here = Here::at(seat).await;
     remove_from(
         args,
+        seat,
         here.as_ref(),
         asked_from(prompt::in_terminal(), here.as_ref()),
     )
     .await
 }
 
-/// How whoever runs this is asked: in their terminal when they can `agree` there, and otherwise over the tmux session that
-/// they are in, `here`.
+/// How whoever runs this is asked: in their terminal when they can `agree` there, and otherwise over the terminal that they
+/// are in, `here`.
 fn asked_from<'a>(agree: Option<Agree<'a>>, here: Option<&Here>) -> HowIAmAsked<'a> {
     match (agree, here) {
         (Some(agree), _) => HowIAmAsked::InTerminal { agree },
-        (None, Some(here)) => HowIAmAsked::InPopup { here: here.clone() },
+        (None, Some(here)) => HowIAmAsked::InPopup {
+            over: here.terminal.clone(),
+        },
         (None, None) => HowIAmAsked::NobodyIsThere,
     }
 }
 
 async fn archive_from(
     args: WorkspaceArchiveArgs,
+    seat: &impl Seat,
     here: Option<&Here>,
     asked: HowIAmAsked<'_>,
 ) -> Result<(), CmdError> {
     let caller = here.map(Here::of_workspaces);
-    end(args.workspace, How::Archive { caller }, asked).await
+    end(args.workspace, seat, How::Archive { caller }, asked).await
 }
 
 async fn remove_from(
     args: WorkspaceRmArgs,
+    seat: &impl Seat,
     here: Option<&Here>,
     asked: HowIAmAsked<'_>,
 ) -> Result<(), CmdError> {
@@ -233,11 +243,16 @@ async fn remove_from(
     } else {
         asked
     };
-    end(args.workspace, How::Remove { caller }, asked).await
+    end(args.workspace, seat, How::Remove { caller }, asked).await
 }
 
 /// Ends the workspace that `of` names.
-async fn end(of: WorkspaceArg, how: How, asked: HowIAmAsked<'_>) -> Result<(), CmdError> {
+async fn end(
+    of: WorkspaceArg,
+    seat: &impl Seat,
+    how: How,
+    asked: HowIAmAsked<'_>,
+) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(of.daemon)?;
     let words = of.workspace.join(" ");
     let named = named(&daemon.tree().await?, &words, &here()?)?;
@@ -257,7 +272,7 @@ async fn end(of: WorkspaceArg, how: How, asked: HowIAmAsked<'_>) -> Result<(), C
             workspace
         }
     };
-    match end_workspace(&daemon, &workspace, &how, asked).await? {
+    match end_workspace(&daemon, seat, &workspace, &how, asked).await? {
         Outcome::Ended(ended) => {
             println!("The workspace `{workspace}` is {}.", how.done());
             for merged in &ended.merged {
@@ -410,6 +425,7 @@ mod tests {
     use std::cell::RefCell;
     use std::fs;
 
+    use komrade_session::MemorySeat;
     use komrade_workspaces_client::{EndWorkspaceError, Ended, SessionThere, ToGiveUp, WorkToLose};
 
     use super::*;
@@ -524,7 +540,7 @@ mod tests {
         }
         assert!(matches!(
             asked_from(None, Some(&here)),
-            HowIAmAsked::InPopup { here: asked } if asked == here
+            HowIAmAsked::InPopup { over } if over == here.terminal
         ));
         assert!(matches!(asked_from(None, None), HowIAmAsked::NobodyIsThere));
     }
@@ -583,10 +599,11 @@ mod tests {
             Some(_) => HowIAmAsked::InTerminal { agree: &agree },
             None => HowIAmAsked::NobodyIsThere,
         };
+        let seat = MemorySeat::outside();
         let came = match does {
             Command::Archive => {
                 let args = WorkspaceArchiveArgs { workspace: of };
-                soon(archive_from(args, None, asked)).await
+                soon(archive_from(args, &seat, None, asked)).await
             }
             Command::Remove | Command::ForceRemove => {
                 let force = does == Command::ForceRemove;
@@ -594,7 +611,7 @@ mod tests {
                     workspace: of,
                     force,
                 };
-                soon(remove_from(args, None, asked)).await
+                soon(remove_from(args, &seat, None, asked)).await
             }
         };
         (came, daemon.asked(), questions.into_inner())

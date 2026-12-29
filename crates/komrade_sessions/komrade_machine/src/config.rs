@@ -8,9 +8,6 @@ use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_git::GitRepoUrl;
 use thiserror::Error;
 
-// Re-export TmuxConfig from komrade_tmux
-pub use komrade_tmux::TmuxConfig;
-
 #[derive(Error, Debug)]
 pub enum ConfigError {
     #[error("Failed to read config file: {0}")]
@@ -173,6 +170,14 @@ impl GitConfig {
             .flat_map(|(k, v)| vec!["-c".to_string(), format!("{}={}", k, v)])
             .collect()
     }
+}
+
+/// `[tmux]`, which nothing acts on. A configuration that has it loads as before, and `komrade config view` shows it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TmuxConfig {
+    /// Scrollback buffer size in lines.
+    #[serde(default)]
+    pub scrollback: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -510,10 +515,6 @@ impl Config {
             },
         }
     }
-
-    pub fn tmux(&self) -> &TmuxConfig {
-        &self.tmux
-    }
 }
 
 impl TryFrom<PathBuf> for Config {
@@ -559,6 +560,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(config.tmux.scrollback, Some(500));
+        let shown = toml::to_string_pretty(&config).unwrap();
+        assert!(shown.contains("[tmux]\nscrollback = 500\n"), "{shown}");
     }
 
     #[test]

@@ -15,6 +15,7 @@ use clap::Args;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::prelude::*;
 use komrade_picker::{Choice, Picker, PickerConfiguration, PickerRecent, RunsIn};
+use komrade_session::{Seat, Sits};
 use komrade_sessions_client::{
     OpenTerminal, Session, SessionId, StartSessionInWorktree, StartShell, StartTerminal,
     TerminalName, TerminalOf,
@@ -22,9 +23,9 @@ use komrade_sessions_client::{
 
 use crate::cmd::CmdError;
 use crate::cmd::global::GlobalArgs;
+use crate::cmd::here::name_of;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::open::attach;
-use crate::cmd::tmux;
 use recent::RecentlyOpened;
 use screen::Screen;
 
@@ -42,19 +43,19 @@ pub struct PickArgs {
     pub new: bool,
 }
 
-/// Opens the picker, and what I choose in it.
-pub async fn pick(args: PickArgs) -> Result<(), CmdError> {
-    pick_in(args, RunsIn::Command).await
+/// Opens the picker, and what I choose in it at `seat`.
+pub async fn pick(args: PickArgs, seat: &impl Seat) -> Result<(), CmdError> {
+    pick_in(args, seat, RunsIn::Command).await
 }
 
 /// Opens the picker in the lobby, which may be the last tmux session in my terminal.
-pub async fn pick_in_lobby(args: PickArgs) -> Result<(), CmdError> {
-    pick_in(args, RunsIn::Lobby).await
+pub async fn pick_in_lobby(args: PickArgs, seat: &impl Seat) -> Result<(), CmdError> {
+    pick_in(args, seat, RunsIn::Lobby).await
 }
 
 /// When what I chose fails, the picker is there again as it was, and says why: a worktree that it listed may be gone.
-async fn pick_in(args: PickArgs, runs_in: RunsIn) -> Result<(), CmdError> {
-    let picking = Picking::new(args)?;
+async fn pick_in(args: PickArgs, seat: &impl Seat, runs_in: RunsIn) -> Result<(), CmdError> {
+    let picking = Picking::new(args, seat)?;
     let mut screen = Screen::new(picking.picker(runs_in), Arc::clone(&picking.daemon));
     loop {
         let choice = screen
@@ -92,7 +93,8 @@ impl NotDone {
 }
 
 /// What the picker is opened with, and what a choice is carried out through.
-struct Picking {
+struct Picking<'a, S: Seat> {
+    seat: &'a S,
     daemon: Arc<ControlPlane>,
     recent: RecentlyOpened,
     recent_count: usize,
@@ -100,8 +102,8 @@ struct Picking {
     new_session_in: Option<PathBuf>,
 }
 
-impl Picking {
-    fn new(args: PickArgs) -> Result<Self, CmdError> {
+impl<'a, S: Seat> Picking<'a, S> {
+    fn new(args: PickArgs, seat: &'a S) -> Result<Self, CmdError> {
         let dirs = KomradeDirs::from_env()
             .or_raise(|| CmdError::failed("Failed to locate komrade's directories"))?;
         let config = args
@@ -112,6 +114,7 @@ impl Picking {
         let current_worktree = here.as_deref().and_then(checkout_around);
         let new_session_in = args.new.then(|| current_worktree.clone().or(here));
         Ok(Self {
+            seat,
             daemon: Arc::new(ControlPlane::at(args.daemon)?),
             recent: RecentlyOpened::new(dirs.recent()),
             recent_count: config.picker.recent,
@@ -162,8 +165,8 @@ impl Picking {
 
     /// Shows the tmux session `name`, which is no session of komrade's, where I am.
     async fn open_terminal(&self, name: String) -> Result<(), CmdError> {
-        if !in_tmux() {
-            return attach(&name).await;
+        if self.seat.sits() == Sits::Outside {
+            return attach(self.seat, &name).await;
         }
         let name = TerminalName::new(name)
             .or_raise(|| CmdError::failed("tmux has no session of that name"))?;
@@ -191,9 +194,9 @@ impl Picking {
         }
     }
 
-    /// Shows the session `id` where I am: in this tmux client, or attached to this terminal.
+    /// Shows the session `id` where I am: in place of the terminal I am in, or right here when I am in none.
     async fn open_session(&self, id: SessionId) -> Result<(), CmdError> {
-        if in_tmux() {
+        if self.seat.sits() == Sits::InTerminal {
             return self.show(TerminalOf::Session { id }).await;
         }
         let started = self
@@ -203,14 +206,14 @@ impl Picking {
             .await
             .map_err(|error| self.daemon.unsent(&error))?;
         match started {
-            Ok(started) => attach(&started.session.terminal).await,
+            Ok(started) => attach(self.seat, &started.session.terminal).await,
             Err(refused) => bail!(CmdError::failed(refused.to_string())),
         }
     }
 
     /// Shows my shell in `directory` where I am, which is no session.
     async fn open_shell(&self, directory: PathBuf) -> Result<(), CmdError> {
-        if in_tmux() {
+        if self.seat.sits() == Sits::InTerminal {
             return self.show(TerminalOf::Shell { directory }).await;
         }
         let started = self
@@ -220,13 +223,13 @@ impl Picking {
             .await
             .map_err(|error| self.daemon.unsent(&error))?;
         match started {
-            Ok(shell) => attach(&shell.terminal).await,
+            Ok(shell) => attach(self.seat, &shell.terminal).await,
             Err(refused) => bail!(CmdError::failed(refused.to_string())),
         }
     }
 
     async fn show(&self, of: TerminalOf) -> Result<(), CmdError> {
-        let client = tmux::client();
+        let client = name_of(self.seat).await;
         let opened = self
             .daemon
             .sessions()
@@ -247,10 +250,6 @@ impl Picking {
     }
 }
 
-fn in_tmux() -> bool {
-    std::env::var_os("TMUX").is_some()
-}
-
 /// The checkout that `directory` is in. A bare clone is none, and neither is the directory around one.
 fn checkout_around(directory: &Path) -> Option<PathBuf> {
     let around = komrade_git::repository_around(directory)?;
@@ -268,4 +267,71 @@ fn become_shell() -> CmdError {
     }
     let error = command.exec();
     CmdError::failed(format!("{} did not start: {error}", shell.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_session::{MemorySeat, SeatCall, Show};
+    use komrade_sessions_client::Place;
+
+    use super::*;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+
+    /// Carries out `choice` for whoever sits at `seat`, and says what the daemon was asked for it.
+    async fn chosen(seat: &MemorySeat, choice: Choice) -> Vec<String> {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let kept = tempfile::tempdir().unwrap();
+        let picking = Picking {
+            seat,
+            daemon: Arc::new(daemon.plane.clone()),
+            recent: RecentlyOpened::new(kept.path().join("recent.toml")),
+            recent_count: 5,
+            current_worktree: None,
+            new_session_in: None,
+        };
+        let done = soon(picking.carry_out(choice)).await;
+        assert!(done.is_ok(), "{:?}", daemon.asked());
+        daemon.asked()
+    }
+
+    fn session() -> Choice {
+        Choice::Open(Box::new(session_in(Place::Free)))
+    }
+
+    #[tokio::test]
+    async fn from_inside_a_terminal_the_daemon_shows_what_i_chose_at_my_seat() {
+        let seat = MemorySeat::in_terminal("komrade-lobby").called("/dev/ttys004");
+
+        for (choice, asked) in [
+            (session(), "show the session `a1b2c3d4` at `/dev/ttys004`"),
+            (
+                Choice::OpenTmux("notes".to_owned()),
+                "show the terminal `notes` at `/dev/ttys004`",
+            ),
+            (
+                Choice::OpenWorktree("/git/fix".into()),
+                "show the shell in `/git/fix` at `/dev/ttys004`",
+            ),
+        ] {
+            assert_eq!(chosen(&seat, choice).await, [asked]);
+        }
+        assert!(seat.calls().is_empty(), "{:?}", seat.calls());
+    }
+
+    #[tokio::test]
+    async fn from_outside_i_attach_here_and_the_daemon_only_starts_a_session() {
+        let here = |terminal: &str| {
+            let terminal = komrade_session::TerminalName::new(terminal);
+            SeatCall::Show(terminal, Show::Here)
+        };
+        let seat = MemorySeat::outside();
+
+        let started = chosen(&seat, session()).await;
+        let attached = chosen(&seat, Choice::OpenTmux("notes".to_owned())).await;
+
+        assert_eq!(started, ["start the terminal of `a1b2c3d4`"]);
+        assert!(attached.is_empty(), "{attached:?}");
+        assert_eq!(seat.calls(), [here("login"), here("notes")]);
+    }
 }

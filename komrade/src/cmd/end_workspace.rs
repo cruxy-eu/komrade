@@ -4,7 +4,7 @@
 use komrade_control_client::SendError;
 use komrade_kernel::SessionId;
 use komrade_machine::prelude::*;
-use komrade_session::QuestionAnswer;
+use komrade_session::{QuestionAnswer, Seat, TerminalName};
 use komrade_workspaces_client::{
     ArchiveWorkspace, Caller, Consent, EndWorkspaceError, Ended, LeftBehind, NestedWork,
     RemoveWorkspace, SessionThere, ToGiveUp, WorkspaceAddress,
@@ -13,7 +13,6 @@ use komrade_workspaces_client::{
 use crate::cmd::CmdError;
 use crate::cmd::local_daemon::ControlPlane;
 use crate::cmd::stop_ask::{Begun, Held, NOT_ANSWERED, ask_in_popup};
-use crate::cmd::tmux::Here;
 use crate::prompt::Agree;
 
 /// That the directory of a workspace which ended stays, and why.
@@ -58,8 +57,8 @@ impl How {
 pub enum HowIAmAsked<'a> {
     /// In the terminal that this runs in.
     InTerminal { agree: Agree<'a> },
-    /// In a tmux popup over the session that this runs in.
-    InPopup { here: Here },
+    /// In a popup over the terminal that this runs in.
+    InPopup { over: TerminalName },
     /// Nobody can be asked, so it is refused.
     NobodyIsThere,
     /// I am not: I agree to whatever the daemon just said.
@@ -81,9 +80,10 @@ pub enum Outcome {
 }
 
 /// Ends `workspace`, and asks as `asked` says before anything is lost or cut off: again when it holds more by the time I
-/// agreed.
+/// agreed. A popup is one at `seat`.
 pub async fn end_workspace(
     daemon: &ControlPlane,
+    seat: &impl Seat,
     workspace: &WorkspaceAddress,
     how: &How,
     asked: HowIAmAsked<'_>,
@@ -95,7 +95,7 @@ pub async fn end_workspace(
     };
     if !matches!(asked, HowIAmAsked::NotAtAll) {
         loop {
-            if !is_agreed(workspace, how, &asked, &held(&to_give_up, begun))? {
+            if !is_agreed(seat, workspace, how, &asked, &held(&to_give_up, begun)).await? {
                 return Ok(Outcome::Spared);
             }
             // Consent names paths and not what is there, so what came while I read the question is looked for first.
@@ -123,7 +123,8 @@ pub async fn end_workspace(
 }
 
 /// Whether I agree that what the workspace `holds` goes with it.
-fn is_agreed(
+async fn is_agreed(
+    seat: &impl Seat,
     workspace: &WorkspaceAddress,
     how: &How,
     asked: &HowIAmAsked<'_>,
@@ -139,9 +140,9 @@ fn is_agreed(
                 how.done()
             )));
         }
-        HowIAmAsked::InPopup { here } => {
+        HowIAmAsked::InPopup { over } => {
             let what = format!("the workspace `{workspace}`");
-            match ask_in_popup(&here.terminal, &what, holds) {
+            match ask_in_popup(seat, over, &what, holds).await {
                 Ok(QuestionAnswer::Yes) => return Ok(true),
                 Ok(QuestionAnswer::No) => return Ok(false),
                 Ok(QuestionAnswer::NobodyToAsk) => "nobody is looking to answer".to_owned(),
@@ -327,10 +328,12 @@ fn held(to_give_up: &ToGiveUp, begun: Option<Begun>) -> Held {
 mod tests {
     use std::cell::RefCell;
 
+    use komrade_session::MemorySeat;
     use komrade_sessions_client::Place;
     use komrade_workspaces_client::{NestedRepository, UnfinishedEnd, Unknown, WorkToLose};
 
     use super::*;
+    use crate::cmd::here::Here;
     use crate::cmd::local_daemon::tests::{OlderDaemon, at, soon};
     use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
     use crate::cmd::workspace_list::tests::workspace;
@@ -382,6 +385,15 @@ mod tests {
         how_asked: HowIAmAsked<'_>,
         needs: ToGiveUp,
     ) -> (Result<Outcome, CmdError>, Vec<String>) {
+        ending_at(&MemorySeat::outside(), how, how_asked, needs).await
+    }
+
+    async fn ending_at(
+        seat: &MemorySeat,
+        how: How,
+        how_asked: HowIAmAsked<'_>,
+        needs: ToGiveUp,
+    ) -> (Result<Outcome, CmdError>, Vec<String>) {
         let needed = EndWorkspaceError::ConsentNeeded {
             workspace: "kp/authz".parse().unwrap(),
             to_give_up: Box::new(needs),
@@ -396,7 +408,7 @@ mod tests {
         let answers = [Err(needed), Ok(ended)];
         let daemon = ScriptedDaemon::start(session_in(Place::Free), [], answers);
         let authz = "kp/authz".parse().unwrap();
-        let ended = soon(end_workspace(&daemon.plane, &authz, &how, how_asked)).await;
+        let ended = soon(end_workspace(&daemon.plane, seat, &authz, &how, how_asked)).await;
         (ended, daemon.asked())
     }
 
@@ -405,9 +417,49 @@ mod tests {
         let daemon = ScriptedDaemon::start(session_in(Place::Free), [], [Err(refused)]);
         let authz = "kp/authz".parse().unwrap();
         let how = How::Archive { caller: None };
-        match soon(end_workspace(&daemon.plane, &authz, &how, asked)).await {
+        let seat = MemorySeat::outside();
+        match soon(end_workspace(&daemon.plane, &seat, &authz, &how, asked)).await {
             Err(error) => error.to_string(),
             Ok(outcome) => format!("{outcome:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn whoever_is_asked_in_a_popup_ends_the_workspace_only_with_a_yes() {
+        let once = vec!["archive `kp/authz`"];
+        for (answer, said) in [
+            (QuestionAnswer::Yes, "Ended"),
+            (QuestionAnswer::No, "Spared"),
+            (
+                QuestionAnswer::NobodyToAsk,
+                "and nobody is looking to answer. Run `komrade workspace archive kp/authz` in a terminal, where you are \
+                 asked.",
+            ),
+            (
+                QuestionAnswer::NotAnswered,
+                "and the question in the tmux popup got no answer: another popup may be open. Run `komrade workspace \
+                 archive kp/authz` in a terminal, where you are asked.",
+            ),
+        ] {
+            let over = TerminalName::new("kp/login/claude");
+            let seat = MemorySeat::in_terminal(over.clone()).answering(answer);
+            let popup = HowIAmAsked::InPopup { over };
+
+            let how = How::Archive { caller: None };
+            let (outcome, asked) = ending_at(&seat, how, popup, holding(2, 0)).await;
+
+            let outcome = match outcome {
+                Ok(outcome) => format!("{outcome:?}"),
+                Err(error) => error.to_string(),
+            };
+            match answer {
+                QuestionAnswer::Yes => assert!(outcome.starts_with(said), "{outcome}"),
+                _ => {
+                    assert!(outcome.ends_with(said), "{answer:?}: {outcome}");
+                    assert_eq!(asked, once, "{answer:?}");
+                }
+            }
+            assert_eq!(seat.calls().len(), 1);
         }
     }
 
@@ -534,7 +586,8 @@ mod tests {
         let workspace = "kp/authz".parse().unwrap();
 
         let how = How::Remove { caller: None };
-        let ending = end_workspace(&daemon, &workspace, &how, HowIAmAsked::NotAtAll);
+        let seat = MemorySeat::outside();
+        let ending = end_workspace(&daemon, &seat, &workspace, &how, HowIAmAsked::NotAtAll);
         let ended = soon(ending).await;
 
         assert!(matches!(ended, Ok(Outcome::NotKnown { .. })), "{ended:?}");

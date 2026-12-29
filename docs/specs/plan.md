@@ -262,7 +262,7 @@ Delivers:
   It declares its contracts `SessionStore`, `Terminals` and `Seat`, with their errors, and all three in memory behind its feature `memory`.
 - `komrade_session_files`: `SessionStore` over files, one for each session, in the data directory.
   It is today's registry, moved out of the core, and it reads today's registry files as they are, so no session of mine is lost.
-- `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
+- `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass, and for the `Seat` the one in memory and the one of `komrade_tmux`.
 - `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it, and `komrade_tmux` as the `Seat`, where I look at a terminal.
   Its git parts stay next to that until [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them.
 - The CLI and `komrade_daemon` carry on over the new core: `komrade session` and `open-terminal` behave as before.

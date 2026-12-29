@@ -1,11 +1,12 @@
 use crate::cmd::CmdError;
 use crate::cmd::end_session::{Outcome, WhenWorkIsLost, end_with_worktree};
+use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{dir_name, find, short_id};
-use crate::cmd::tmux::Here;
 use crate::prompt;
 use clap::Args;
 use komrade_machine::prelude::*;
+use komrade_session::Seat;
 use komrade_sessions_client::{EndSession, Place, Session};
 
 /// Arguments for the rm command.
@@ -28,7 +29,7 @@ pub struct RmArgs {
 }
 
 /// Ends a session. The worktree that was made for it goes with it, unless somebody adopted that.
-pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
+pub async fn rm(args: RmArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon.clone())?;
     let list = daemon.session_list().await?;
     let session = find(&list.sessions, &args.query.join(" "))?;
@@ -37,7 +38,8 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
         println!("Aborted.");
         return Ok(());
     }
-    let caller = Here::find().map(|here| here.of_sessions()).transpose()?;
+    let here = Here::at(seat).await;
+    let caller = here.map(|here| here.of_sessions()).transpose()?;
     let mut worktree_stays = None;
     if matches!(session.place, Place::Free) && session.branch.is_some() {
         let when = if args.force {
@@ -45,7 +47,7 @@ pub async fn rm(args: RmArgs) -> Result<(), CmdError> {
         } else {
             WhenWorkIsLost::Refuse
         };
-        match end_with_worktree(&daemon, session, caller, when).await? {
+        match end_with_worktree(&daemon, seat, session, caller, when).await? {
             Outcome::Ended => {}
             Outcome::WorktreeStays { reason } => worktree_stays = Some(reason),
             Outcome::Spared => {

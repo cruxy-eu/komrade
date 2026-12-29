@@ -1,11 +1,12 @@
 use crate::cmd::CmdError;
 use crate::cmd::end_session::{self, WhenWorkIsLost, end_with_worktree};
 use crate::cmd::end_workspace::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
+use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::short_id;
-use crate::cmd::tmux::Here;
 use clap::Args;
 use komrade_machine::prelude::*;
+use komrade_session::Seat;
 use komrade_sessions_client::{EndSession, Place, Session};
 
 /// Arguments for the stop command.
@@ -21,18 +22,23 @@ pub struct StopArgs {
 }
 
 /// Stops the session I am in, with the workspace it is in, or the worktree that was made for it.
-pub async fn stop(args: StopArgs) -> Result<(), CmdError> {
-    let here = Here::find().ok_or_raise(|| {
+pub async fn stop(args: StopArgs, seat: &impl Seat) -> Result<(), CmdError> {
+    let here = Here::at(seat).await.ok_or_raise(|| {
         CmdError::failed(
             "Komrade, you are in no tmux session. `komrade stop` stops the session you are in; \
              `komrade session rm` removes any other.",
         )
     })?;
-    stop_as(&here, &ControlPlane::at(args.daemon)?, args.force).await
+    stop_as(&here, seat, &ControlPlane::at(args.daemon)?, args.force).await
 }
 
 /// Stops the session that `here` is in.
-async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), CmdError> {
+async fn stop_as(
+    here: &Here,
+    seat: &impl Seat,
+    daemon: &ControlPlane,
+    force: bool,
+) -> Result<(), CmdError> {
     let list = daemon.session_list().await?;
     let session = list
         .sessions
@@ -53,9 +59,11 @@ async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), 
         let asked = if force {
             HowIAmAsked::NotAtAll
         } else {
-            HowIAmAsked::InPopup { here: here.clone() }
+            HowIAmAsked::InPopup {
+                over: here.terminal.clone(),
+            }
         };
-        match end_workspace(daemon, workspace, &how, asked).await? {
+        match end_workspace(daemon, seat, workspace, &how, asked).await? {
             Outcome::Ended(ended) => {
                 stopped_as(&session.terminal);
                 if let Some(left) = &ended.left {
@@ -82,7 +90,7 @@ async fn stop_as(here: &Here, daemon: &ControlPlane, force: bool) -> Result<(), 
             }
         };
         let caller = Some(here.of_sessions()?);
-        match end_with_worktree(daemon, &session, caller, when).await? {
+        match end_with_worktree(daemon, seat, &session, caller, when).await? {
             end_session::Outcome::Ended => stopped_as(&session.terminal),
             end_session::Outcome::WorktreeStays { reason } => {
                 stopped_as(&session.terminal);
@@ -127,11 +135,12 @@ fn spared() {
 
 #[cfg(test)]
 mod tests {
+    use komrade_session::{MemorySeat, QuestionAnswer, SeatCall, TerminalName};
     use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
 
     use super::*;
     use crate::cmd::local_daemon::tests::soon;
-    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, holding, session_in};
 
     #[test]
     fn when_the_workspace_is_not_known_the_way_to_end_the_session_alone_is_named() {
@@ -147,7 +156,50 @@ mod tests {
     }
     /// Stopping the session of the daemon, from inside it.
     async fn stopped(daemon: &ScriptedDaemon) -> Result<(), CmdError> {
-        soon(stop_as(&Here::in_terminal("login"), &daemon.plane, true)).await
+        let (here, seat) = (Here::in_terminal("login"), MemorySeat::in_terminal("login"));
+        soon(stop_as(&here, &seat, &daemon.plane, true)).await
+    }
+
+    #[tokio::test]
+    async fn outside_of_a_terminal_there_is_nothing_to_stop_and_the_daemon_is_not_asked() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let args = StopArgs {
+            force: false,
+            daemon: daemon.socket(),
+        };
+
+        let said = stop(args, &MemorySeat::outside()).await.unwrap_err();
+
+        let said = said.to_string();
+        assert!(
+            said.starts_with("Komrade, you are in no tmux session."),
+            "{said}"
+        );
+        assert!(daemon.asked().is_empty());
+    }
+
+    #[tokio::test]
+    async fn work_that_would_be_lost_is_asked_about_over_the_terminal_that_stops() {
+        let answers = [Err(holding(2))];
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+        let seat = MemorySeat::in_terminal("login").answering(QuestionAnswer::No);
+        let args = StopArgs {
+            force: false,
+            daemon: daemon.socket(),
+        };
+
+        soon(stop(args, &seat)).await.unwrap();
+
+        let over = TerminalName::new("login");
+        assert!(
+            matches!(&seat.calls()[..], [SeatCall::Ask(at, _)] if *at == over),
+            "{:?}",
+            seat.calls()
+        );
+        assert_eq!(
+            daemon.asked(),
+            ["end `a1b2c3d4` and its worktree, losing 0"]
+        );
     }
 
     fn in_a_workspace() -> Session {

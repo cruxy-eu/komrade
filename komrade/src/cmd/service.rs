@@ -8,6 +8,7 @@ use komrade_daemon::ServiceManager;
 use komrade_machine::prelude::*;
 
 use crate::cmd::CmdError;
+use crate::runtime::WHERE_TERMINALS_ARE;
 
 /// The services of the current user.
 pub struct UserServices;
@@ -16,18 +17,18 @@ impl UserServices {
     /// The variables a service takes over from the shell that installs it.
     /// A service does not inherit the shell's environment, so without `PATH`
     /// the daemon would not find `tmux` and `git`.
-    const ENV: [&str; 5] = [
+    const ENV: [&str; 4] = [
         "PATH",
         "XDG_CONFIG_HOME",
         "XDG_DATA_HOME",
         "XDG_RUNTIME_DIR",
-        "TMUX_TMPDIR",
     ];
 
     /// The environment a service installed from this shell runs in.
     pub fn env() -> Vec<(String, String)> {
         Self::ENV
             .iter()
+            .chain(&WHERE_TERMINALS_ARE)
             .filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?)))
             .collect()
     }

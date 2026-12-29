@@ -1,5 +1,4 @@
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use komrade_pty::{PtyName, StartedBy};
 use komrade_session::{Question, QuestionAnswer};
@@ -7,7 +6,7 @@ use komrade_session::{Question, QuestionAnswer};
 use crate::client::{Execute, Operations};
 use crate::{Context, TmuxError};
 
-use super::{TmuxPty, TmuxPtyBackend, clients, exact};
+use super::{TmuxPtyBackend, clients, exact};
 
 /// A tmux session on the default server, whoever started it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -121,10 +120,10 @@ impl TmuxSession {
 
 impl<C: Context> TmuxPtyBackend<C> {
     /// How wide the popup of [`ask_in_popup`](Self::ask_in_popup) is.
-    pub const POPUP_WIDTH: u16 = Question::COLUMNS + 2;
+    const POPUP_WIDTH: u16 = Question::COLUMNS + 2;
 
     /// Every session on the tmux server, by name, with its windows.
-    pub fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
+    pub(super) fn sessions(&self) -> Result<Vec<TmuxSession>, TmuxError> {
         let output = self
             .client()
             .list_windows()
@@ -136,7 +135,7 @@ impl<C: Context> TmuxPtyBackend<C> {
 
     /// The session that the pane `pane` (as `$TMUX_PANE` names it, `%3`)
     /// is in.
-    pub fn session_of_pane(&self, pane: &str) -> Result<PtyName, TmuxError> {
+    pub(super) fn session_of_pane(&self, pane: &str) -> Result<PtyName, TmuxError> {
         let name = self
             .client()
             .display_message("#{session_name}")
@@ -148,13 +147,13 @@ impl<C: Context> TmuxPtyBackend<C> {
     /// The client that a command run from here acts on, as `switch-client` takes it: the one that shows the pane it runs
     /// in, or the one that was used last. It is never one that draws a [`TmuxStream`](super::TmuxStream), whoever has
     /// that open. `None` when no other client is attached.
-    pub fn current_client(&self) -> Result<Option<String>, TmuxError> {
+    pub(super) fn current_client(&self) -> Result<Option<String>, TmuxError> {
         clients::of_the_user(&self.client())
     }
 
     /// Show `line` on the border above the pane `pane`, as `$TMUX_PANE` names it, in place of what it showed, or no
     /// border when there is none.
-    pub fn show_above(&self, pane: &str, line: Option<&str>) -> Result<(), TmuxError> {
+    pub(super) fn show_above(&self, pane: &str, line: Option<&str>) -> Result<(), TmuxError> {
         let set = |option: &str, value: &str| {
             self.client()
                 .set_option(option)
@@ -175,7 +174,7 @@ impl<C: Context> TmuxPtyBackend<C> {
     /// Run `command` in a popup of `height` lines over the client that was used last of those that show the session called
     /// `session`, and wait for its answer: it exits with [`QuestionAnswer::YES`] or
     /// [`QuestionAnswer::NO`].
-    pub fn ask_in_popup(
+    pub(super) fn ask_in_popup(
         &self,
         session: &PtyName,
         title: &str,
@@ -196,15 +195,12 @@ impl<C: Context> TmuxPtyBackend<C> {
             .execute()?;
         Ok(QuestionAnswer::from_exit(exit))
     }
-
-    /// What the active pane of the session called `name` shows.
-    pub fn preview(&self, name: &PtyName) -> Result<String, TmuxError> {
-        TmuxPty::called(name.clone(), Arc::clone(&self.ctx)).capture()
-    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::MockContext;
     use crate::client::test_helpers::MockBackend;

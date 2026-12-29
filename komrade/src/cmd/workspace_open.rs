@@ -2,6 +2,7 @@
 
 use clap::Args;
 use komrade_machine::prelude::*;
+use komrade_session::Seat;
 use komrade_sessions_client::{AgentToStart, Place, Session, SessionName, TerminalState};
 use komrade_workspaces_client::{Workspace, WorkspaceAddress};
 
@@ -19,7 +20,7 @@ pub struct WorkspaceOpenArgs {
 }
 
 /// Open the last session of a workspace, or a new terminal in it when it has none.
-pub async fn workspace_open(args: WorkspaceOpenArgs) -> Result<(), CmdError> {
+pub async fn workspace_open(args: WorkspaceOpenArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.workspace.daemon.clone())?;
     let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
     let sessions = daemon.session_list().await?.sessions;
@@ -27,7 +28,7 @@ pub async fn workspace_open(args: WorkspaceOpenArgs) -> Result<(), CmdError> {
         Some(session) => session.clone(),
         None => started_in(&daemon, workspace, None, None).await?,
     };
-    show(&daemon, &session).await
+    show(&daemon, seat, &session).await
 }
 
 /// The session of `workspace` that was started last, one that runs before one that does not. Nothing says which one I

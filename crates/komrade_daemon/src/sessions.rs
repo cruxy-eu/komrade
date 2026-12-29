@@ -1443,17 +1443,31 @@ pub(crate) mod tests {
     const SESSION: &str = "a1b2c3d4";
     const TMUX: &str = "widgets/one";
 
-    /// The sessions of a registry in a directory of the test's own, run as tmux sessions in memory, with no
-    /// `[terminal] focus`.
-    pub(crate) struct Sessions {
+    /// The sessions of a registry, which is in a directory of the test's own unless it says another one, run as
+    /// terminals in memory, with no `[terminal] focus`.
+    pub(crate) struct Sessions<S = SessionFiles> {
         pub(crate) config: Config,
-        pub(crate) registry: SessionFiles,
+        pub(crate) registry: S,
         pub(crate) pty: MockPtyBackend,
         pub(crate) seat: MemorySeat,
         /// The repository that worktrees are made in.
         pub(crate) git: Option<GitoxideBackend>,
         /// Who is told what happened to a session.
         pub(crate) told: Option<tokio::sync::mpsc::UnboundedSender<komrade_session::SessionsEvent>>,
+    }
+
+    impl<S> Sessions<S> {
+        /// Those that `registry` keeps, with no terminal that is alive, no repository, and nobody who is told or looks.
+        pub(crate) fn kept_in(registry: S) -> Self {
+            Self {
+                config: Config::default(),
+                registry,
+                pty: MockPtyBackend::default(),
+                seat: MemorySeat::outside(),
+                git: None,
+                told: None,
+            }
+        }
     }
 
     /// There is no repository to make a worktree in.
@@ -1465,9 +1479,9 @@ pub(crate) mod tests {
         api::EndSession { id, caller }
     }
 
-    impl Context for Sessions {
+    impl<S: SessionStore> Context for Sessions<S> {
         type Git = GitoxideBackend;
-        type Sessions = SessionFiles;
+        type Sessions = S;
         type Pty = MockPtyBackend;
         type Seat = MemorySeat;
 
@@ -1479,7 +1493,7 @@ pub(crate) mod tests {
             self.git.as_ref().ok_or_else(|| GitUnavailable.into())
         }
 
-        fn sessions(&self) -> &SessionFiles {
+        fn sessions(&self) -> &S {
             &self.registry
         }
 

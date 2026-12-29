@@ -39,10 +39,6 @@ mod token_key;
 mod upkeep;
 mod workspaces;
 
-/// The machine layer as a daemon has it: the records of its sessions are in its archive.
-pub type MachineContext =
-    komrade_machine::DefaultContext<komrade_archive_sqlite::SqliteSessionStore>;
-
 pub use agents::AgentDirs;
 pub use checkouts::{CheckoutReporter, WorkspaceRows};
 pub use control::{Control, ControlError};

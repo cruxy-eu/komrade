@@ -331,10 +331,10 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use komrade_machine::prelude::Config;
     use komrade_session::{MemorySessionStore, Place, SessionName, SessionStore, SessionsEvent};
 
     use super::*;
+    use crate::sessions::tests::Sessions;
 
     fn id() -> SessionId {
         SessionId::from("a1b2c3d4")
@@ -596,7 +596,10 @@ mod tests {
             fails: Arc::clone(&fails),
         };
         let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
-        let client = Client::from_config(Config::default(), records).telling(told);
+        let client = Client::new(Sessions {
+            told: Some(told),
+            ..Sessions::kept_in(records)
+        });
         let agents = AgentsSeen::default();
         // The record of the second one is gone, and holds up nothing.
         for session in ["one", "ended", "two"] {

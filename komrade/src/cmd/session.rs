@@ -4,14 +4,15 @@ use std::path::Path;
 
 use clap::Args;
 use komrade_machine::prelude::*;
+use komrade_session::Seat;
 use komrade_sessions_client::{
     EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, TerminalName,
 };
 
 use crate::cmd::CmdError;
+use crate::cmd::here::Here;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{Named, address, here, named};
-use crate::cmd::tmux::Here;
 use crate::prompt::{self, Agree};
 
 /// Which session a command is about.
@@ -54,10 +55,11 @@ pub struct SessionReadArgs {
 }
 
 /// End a session, and leave its directory.
-pub async fn session_end(args: SessionEndArgs) -> Result<(), CmdError> {
+pub async fn session_end(args: SessionEndArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.session.daemon)?;
     end(
         &daemon,
+        seat,
         &args.session.session,
         &here()?,
         prompt::in_terminal(),
@@ -68,6 +70,7 @@ pub async fn session_end(args: SessionEndArgs) -> Result<(), CmdError> {
 /// Ends the session that `query` means in `here`. There is no `agree` where nobody can be asked.
 async fn end(
     daemon: &ControlPlane,
+    seat: &impl Seat,
     query: &str,
     here: &Path,
     agree: Option<Agree<'_>>,
@@ -83,7 +86,8 @@ async fn end(
             session
         }
     };
-    let caller = Here::find().map(|here| here.of_sessions()).transpose()?;
+    let caller = Here::at(seat).await;
+    let caller = caller.map(|here| here.of_sessions()).transpose()?;
     let ended = daemon
         .sessions()
         .end_session(EndSession {
@@ -195,6 +199,7 @@ mod tests {
     use std::cell::RefCell;
 
     use komrade_fleet_client::{Directory, Project};
+    use komrade_session::MemorySeat;
     use komrade_sessions_client::{Place, Session};
 
     use super::*;
@@ -216,10 +221,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_ends_alone_and_its_worktree_stays() {
+        let seat = MemorySeat::outside();
         let daemon = daemon();
         let session = of(&daemon, "login@kp/login");
 
-        let ended = soon(session_end(SessionEndArgs { session })).await;
+        let ended = soon(session_end(SessionEndArgs { session }, &seat)).await;
 
         assert!(ended.is_ok(), "{ended:?}");
         assert_eq!(daemon.asked(), ["end `a1b2c3d4`"]);
@@ -265,6 +271,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_session_that_ends_is_the_one_that_was_named_and_nobody_is_asked() {
+        let seat = MemorySeat::outside();
         let never = |question: &str| -> bool { panic!("asked: {question}") };
         for (query, here, ended) in [
             ("a", "/", "end `d1b2c3d4`"),
@@ -275,7 +282,14 @@ mod tests {
         ] {
             let daemon = daemon_with_several();
 
-            let done = soon(end(&daemon.plane, query, Path::new(here), Some(&never))).await;
+            let done = soon(end(
+                &daemon.plane,
+                &seat,
+                query,
+                Path::new(here),
+                Some(&never),
+            ))
+            .await;
 
             assert!(done.is_ok(), "{query}: {done:?}");
             assert_eq!(daemon.asked(), [ended], "{query}");
@@ -284,6 +298,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_that_was_named_loosely_ends_only_when_i_agree() {
+        let seat = MemorySeat::outside();
         for (query, here, meant, ended) in [
             ("a1b2", "/", "claude@kp/main", "end `a1b2c3d4`"),
             (
@@ -304,10 +319,17 @@ mod tests {
                 }
             };
 
-            let nobody = soon(end(&daemon.plane, query, here, None)).await;
-            let refused = soon(end(&daemon.plane, query, here, Some(&answers(false)))).await;
+            let nobody = soon(end(&daemon.plane, &seat, query, here, None)).await;
+            let refused = soon(end(
+                &daemon.plane,
+                &seat,
+                query,
+                here,
+                Some(&answers(false)),
+            ))
+            .await;
             let before = daemon.asked();
-            let agreed = soon(end(&daemon.plane, query, here, Some(&answers(true)))).await;
+            let agreed = soon(end(&daemon.plane, &seat, query, here, Some(&answers(true)))).await;
 
             let said = nobody.unwrap_err().to_string();
             assert!(said.contains(&format!("means `{meant}`")), "{said}");
@@ -344,11 +366,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_short_address_of_several_is_refused_outside_their_projects() {
+        let seat = MemorySeat::outside();
         let daemon = daemon_with_several();
         let agree = |_: &str| true;
 
         let done = soon(end(
             &daemon.plane,
+            &seat,
             "claude@main",
             Path::new("/"),
             Some(&agree),

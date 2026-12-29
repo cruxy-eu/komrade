@@ -1,17 +1,15 @@
 //! The question whether something may end though work is lost with it, or an agent cut off. `komrade stop` and
-//! `komrade workspace archive` and `rm` ask it in a tmux popup when they have no terminal of their own: `! komrade stop`
-//! in an agent has none.
+//! `komrade workspace archive` and `rm` ask it in a popup when they have no terminal of their own: `! komrade stop` in an
+//! agent has none.
 
 use std::io::{BufRead, Write};
 use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
-use komrade_pty::PtyName;
-use komrade_session::QuestionAnswer;
-use komrade_tmux::{TmuxContext, TmuxError, TmuxPtyBackend};
+use komrade_session::{Question, QuestionAnswer, Seat, SeatError, TerminalName};
 use komrade_workspaces_client::UnfinishedEnd;
 
-use crate::cmd::tmux::{quoted, quoted_text, server};
+use crate::shell::{quoted, quoted_text};
 
 /// What becomes of the work, once it is ended. The branch of a worktree stays in its clone.
 const WORK_GOES: &str = "What is not committed is lost, and so is every repository inside.\n\
@@ -111,15 +109,22 @@ pub struct StopAskArgs {
     pub begun: Option<Begun>,
 }
 
-/// Asks in a popup over the tmux session `over` whether `what` may end, though what is `held` goes with it.
-pub fn ask_in_popup(
-    over: &PtyName,
+/// Asks in a popup over the terminal `over` whether `what` may end, though what is `held` goes with it.
+pub async fn ask_in_popup(
+    seat: &impl Seat,
+    over: &TerminalName,
     what: &str,
     held: &Held,
-) -> std::result::Result<QuestionAnswer, TmuxError> {
-    let komrade = std::env::current_exe()?;
-    let command = format!("{} {}", quoted(&komrade), arguments(what, held));
-    server().ask_in_popup(over, " ☭ KOMRADE ", &command, height(held))
+) -> std::result::Result<QuestionAnswer, SeatError> {
+    let komrade = std::env::current_exe().map_err(|error| SeatError::Failed {
+        reason: error.to_string(),
+    })?;
+    let question = Question {
+        title: " ☭ KOMRADE ".to_owned(),
+        program: format!("{} {}", quoted(&komrade), arguments(what, held)),
+        rows: rows(held),
+    };
+    seat.ask(over, &question).await
 }
 
 /// The arguments that have komrade ask it, as a shell reads them.
@@ -137,12 +142,12 @@ fn arguments(what: &str, held: &Held) -> String {
     arguments
 }
 
-/// How many lines the question takes with its frame. tmux makes a popup that is higher than its client smaller.
-fn height(held: &Held) -> u16 {
-    let width = usize::from(TmuxPtyBackend::<TmuxContext>::POPUP_WIDTH) - 2;
+/// How many lines the question takes. A popup that is higher than the terminal it is over is made smaller.
+fn rows(held: &Held) -> u16 {
+    let width = usize::from(Question::COLUMNS);
     let listed = held.agents.iter().chain(&held.work);
     let lines = listed.map(|line| (line.chars().count() + 4).div_ceil(width));
-    let around = held.what_goes().lines().count() + 9;
+    let around = held.what_goes().lines().count() + 7;
     u16::try_from(lines.sum::<usize>() + around).unwrap_or(u16::MAX)
 }
 
@@ -174,6 +179,8 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
 
 #[cfg(test)]
 mod tests {
+    use komrade_session::{MemorySeat, SeatCall};
+
     use super::*;
 
     fn work(lines: &[&str]) -> Held {
@@ -190,9 +197,32 @@ mod tests {
             ..work(&["uncommitted changes"])
         };
 
-        assert_eq!(height(&work(&["uncommitted changes"])), 12);
-        assert_eq!(height(&work(&[&"x".repeat(71), "y"])), 14);
-        assert_eq!(height(&of_both), 14);
+        assert_eq!(rows(&work(&["uncommitted changes"])), 10);
+        assert_eq!(rows(&work(&[&"x".repeat(71), "y"])), 12);
+        assert_eq!(rows(&of_both), 12);
+    }
+
+    #[tokio::test]
+    async fn the_question_is_asked_over_the_terminal_with_the_program_that_answers_it() {
+        let seat = MemorySeat::in_terminal("kp/authz/claude").answering(QuestionAnswer::Yes);
+        let held = work(&["uncommitted changes"]);
+        let over = TerminalName::new("kp/authz/claude");
+
+        let answer = ask_in_popup(&seat, &over, "the workspace `kp/authz`", &held).await;
+
+        assert_eq!(answer, Ok(QuestionAnswer::Yes));
+        let calls = seat.calls();
+        let [SeatCall::Ask(at, question)] = &calls[..] else {
+            panic!("one question: {calls:?}");
+        };
+        assert_eq!(*at, over);
+        assert_eq!(question.title, " ☭ KOMRADE ");
+        assert_eq!(question.rows, 10);
+        let asks = arguments("the workspace `kp/authz`", &held);
+        assert!(
+            question.program.ends_with(&format!(" {asks}")),
+            "{question:?}"
+        );
     }
 
     #[test]
@@ -238,7 +268,7 @@ mod tests {
 
     #[test]
     fn an_end_that_goes_on_after_a_no_is_said_and_fits_in_the_popup() {
-        let width = usize::from(TmuxPtyBackend::<TmuxContext>::POPUP_WIDTH) - 2;
+        let width = usize::from(Question::COLUMNS);
         for (begun, done) in [(Begun::Archiving, "archived"), (Begun::Removing, "removed")] {
             let held = Held {
                 begun: Some(begun),
@@ -254,7 +284,7 @@ mod tests {
             );
             assert!(said.contains("also when you say no now"), "{said}");
             assert!(said.lines().all(|line| line.len() < width), "{said}");
-            assert_eq!(height(&held), height(&work(&["a file"])) + 3);
+            assert_eq!(rows(&held), rows(&work(&["a file"])) + 3);
         }
     }
 }

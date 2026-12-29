@@ -12,11 +12,12 @@ use backon::{BlockingRetryable, ConstantBuilder};
 use komrade_pty::{
     Pty, PtyBackend, PtyName, PtySize, PtyStream, Sizing, StreamEnd, Streamed, TypeError,
 };
-use komrade_session::{QuestionAnswer, Seat as _, SeatError, Show, Sits, TerminalName};
-use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
-use komrade_tmux::{
-    Context, TmuxConfig, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream,
+use komrade_session::{
+    Question, QuestionAnswer, Seat as _, SeatError, SeatName, Show, Sits, TerminalName,
 };
+use komrade_session_conformance::{SeatUnderTest, check_seat};
+use komrade_tmux::client::{Args, Backend, Client, CmdBuilder, Execute, Operations, RawBackend};
+use komrade_tmux::{Context, TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
 use tempfile::TempDir;
 
 const SIZE: PtySize = PtySize {
@@ -44,14 +45,12 @@ impl Backend for WithoutEnvironment {
 
 struct Tmux {
     backend: WithoutEnvironment,
-    config: TmuxConfig,
 }
 
 impl Tmux {
     fn on(socket: &Path) -> Arc<Self> {
         Arc::new(Self {
             backend: WithoutEnvironment(RawBackend::on_socket(socket)),
-            config: TmuxConfig::default(),
         })
     }
 }
@@ -61,10 +60,6 @@ impl Context for Tmux {
 
     fn backend(&self) -> &WithoutEnvironment {
         &self.backend
-    }
-
-    fn config(&self) -> &TmuxConfig {
-        &self.config
     }
 }
 
@@ -310,6 +305,57 @@ fn a_stream_that_gives_way_leaves_a_session_as_it_is_next_to_a_client_of_another
     assert_eq!(after, before);
 }
 
+/// The seat of tmux, with a window of the user on `notes`.
+struct WithWindow {
+    seat: TmuxSeat<Tmux>,
+    window: Window,
+    server: Server,
+}
+
+impl WithWindow {
+    /// What tmux says of the window, for `format`.
+    fn says(&self, format: &str) -> String {
+        let listed = Client::with_backend(self.server.tmux.backend())
+            .list_clients()
+            .format(&format!("#{{client_pid}} {format}"))
+            .execute()
+            .unwrap();
+        let process = format!("{} ", self.window.0.id());
+        let said = listed.iter().find_map(|line| line.strip_prefix(&process));
+        said.unwrap().to_owned()
+    }
+}
+
+impl SeatUnderTest for WithWindow {
+    type Seat = TmuxSeat<Tmux>;
+
+    async fn new() -> Self {
+        let server = Server::with(&["notes", "main"]);
+        Self {
+            seat: server.seat(),
+            window: server.window("notes"),
+            server,
+        }
+    }
+
+    fn seat(&self) -> &TmuxSeat<Tmux> {
+        &self.seat
+    }
+
+    fn mine(&self) -> SeatName {
+        SeatName::new(self.says("#{client_name}"))
+    }
+
+    fn shows(&self) -> TerminalName {
+        TerminalName::new(self.says("#{client_session}"))
+    }
+}
+
+#[tokio::test]
+async fn the_seat_of_tmux_keeps_the_contract() {
+    check_seat::<WithWindow>().await;
+}
+
 #[tokio::test]
 async fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
     let server = Server::with(&["fix", "notes", "main"]);
@@ -333,7 +379,7 @@ async fn a_session_is_shown_in_the_window_of_the_user_and_never_in_a_stream() {
     });
     let shown = server.seat().show(&main, Show::LastUsed).await;
     assert_eq!(shown, Err(SeatError::NobodyThere));
-    assert_eq!(server.sessions().current_client().unwrap(), None);
+    assert_eq!(server.seat().name().await, Ok(None));
 }
 
 #[tokio::test]
@@ -646,9 +692,15 @@ fn a_question_over_a_client_that_shows_another_popup_has_no_answer() {
     until("the client is there", || {
         !server.clients_of("fix").is_empty()
     });
-    let ask = |command: &str| {
-        let sessions = server.sessions();
-        sessions.ask_in_popup(&PtyName::new("fix"), "ask", command, 12)
+    let ask = |program: &str| {
+        let question = Question {
+            title: "ask".to_owned(),
+            program: program.to_owned(),
+            rows: 10,
+        };
+        let runtime = tokio::runtime::Builder::new_current_thread().build();
+        let (seat, fix) = (server.seat(), TerminalName::new("fix"));
+        runtime.unwrap().block_on(seat.ask(&fix, &question))
     };
     let (open, asked) = (
         server.dir.path().join("open"),

@@ -1,6 +1,6 @@
 //! What every [`SessionStore`] does, as one check: the store in memory, the one in the archive and the files of
 //! before it pass it, so a test over memory says something about a machine. [`check_token_key`] is the same for every
-//! [`TokenKeyStore`](komrade_session::TokenKeyStore).
+//! [`TokenKeyStore`](komrade_session::TokenKeyStore), and [`check_seat`] for every [`Seat`](komrade_session::Seat).
 //!
 //! ```ignore
 //! komrade_session_conformance::check::<MyStoreUnderTest>().await;
@@ -9,8 +9,10 @@
 use chrono::DateTime;
 use komrade_session::{Place, Session, SessionName, SessionStore, TerminalName};
 
+mod seat;
 mod token_key;
 
+pub use seat::{SeatUnderTest, check_seat};
 pub use token_key::{TokenKeyStoreUnderTest, check_token_key};
 
 /// A store to check, made empty for each part of the check.
@@ -225,7 +227,7 @@ async fn removing_a_session_that_is_not_kept_changes_nothing<T: StoreUnderTest>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use komrade_session::{MemorySessionStore, MemoryTokenKeyStore};
+    use komrade_session::{MemorySeat, MemorySessionStore, MemoryTokenKeyStore, SeatName, Show};
 
     struct Memory(MemorySessionStore);
 
@@ -263,5 +265,34 @@ mod tests {
     #[tokio::test]
     async fn the_key_in_memory_keeps_the_contract() {
         check_token_key::<KeyInMemory>().await;
+    }
+
+    struct SeatInMemory(MemorySeat);
+
+    impl SeatUnderTest for SeatInMemory {
+        type Seat = MemorySeat;
+
+        async fn new() -> Self {
+            Self(MemorySeat::outside().with_seat("mine"))
+        }
+
+        fn seat(&self) -> &MemorySeat {
+            &self.0
+        }
+
+        fn mine(&self) -> SeatName {
+            SeatName::new("mine")
+        }
+
+        fn shows(&self) -> TerminalName {
+            let here = Show::At { seat: self.mine() };
+            let shown = self.0.shown().into_iter().rfind(|(_, how)| *how == here);
+            shown.map_or_else(|| TerminalName::new("notes"), |(terminal, _)| terminal)
+        }
+    }
+
+    #[tokio::test]
+    async fn the_seat_in_memory_keeps_the_contract() {
+        check_seat::<SeatInMemory>().await;
     }
 }

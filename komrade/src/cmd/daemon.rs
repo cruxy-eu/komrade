@@ -5,8 +5,8 @@ use std::sync::Arc;
 use clap::Args;
 use komrade_archive_sqlite::{FormerFiles, OpenArchiveError, SqliteArchive, SqliteSessionStore};
 use komrade_daemon::{
-    AgentDirs, ClientIn, Control, CoreServer, MachineContext, MeshPairing, MeshPlace,
-    RepoCodesFile, ServeOpts, Service, ServiceKind, read_former_polling,
+    AgentDirs, ClientIn, Control, CoreServer, MeshPairing, MeshPlace, RepoCodesFile, ServeOpts,
+    Service, ServiceKind, read_former_polling,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
@@ -28,8 +28,9 @@ use crate::cmd::journal::journal_config;
 use crate::cmd::mail::MailParts;
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
-use crate::cmd::tmux::quoted;
 use crate::cmd::workspaces::WorkspacesParts;
+use crate::runtime::Machine;
+use crate::shell::quoted;
 
 /// Arguments for the daemon command.
 #[derive(Args)]
@@ -215,7 +216,8 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     )
     .await?;
     let (told, session_events) = mpsc::unbounded_channel();
-    let client = Client::from_config(config, archive.sessions().clone()).telling(told.clone());
+    let machine = Machine::new(config, archive.sessions().clone(), told.clone(), None);
+    let client = Client::new(machine);
     // The repository's agents override the user's.
     let mut agent_dirs = vec![dirs.agents()];
     if let Ok(root) = client
@@ -406,12 +408,10 @@ fn another_daemon_has(database: &Path) -> CmdError {
 fn client_in(
     sessions: SqliteSessionStore,
     told: mpsc::UnboundedSender<SessionsEvent>,
-) -> ClientIn<MachineContext> {
+) -> ClientIn<Machine> {
     Arc::new(move |repository| {
-        let client = GlobalArgs::default().client_in(sessions.clone(), repository);
-        client
-            .map(|client| client.telling(told.clone()))
-            .map_err(|error| error.to_string())
+        let client = GlobalArgs::default().client_in(sessions.clone(), told.clone(), repository);
+        client.map_err(|error| error.to_string())
     })
 }
 

@@ -8,12 +8,8 @@
 //! - What draws a [`TmuxStream`] is a client of tmux too, and no window of mine: `pty::clients` tells them apart.
 //! - No test talks to my server: it has a mock, or a server of its own, [`client::RawBackend::on_socket`].
 
-pub mod config;
-pub use crate::config::TmuxConfig;
 pub mod pty;
-pub use pty::{
-    TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxSession, TmuxSessionWindow, TmuxStream,
-};
+pub use pty::{TmuxEnvironment, TmuxPty, TmuxPtyBackend, TmuxSeat, TmuxStream};
 pub mod window;
 pub use window::{
     Context, MockCall, MockContext, MockWindow, MockWindows, TmuxContext, TmuxWindow, TmuxWindows,
@@ -29,8 +25,6 @@ pub enum TmuxError {
     CommandError(String),
     #[error("tmux is not available")]
     NotAvailable,
-    #[error("Not inside a tmux session")]
-    NotInsideTmux,
     #[error("Invalid window ID: {0}")]
     InvalidWindowId(String),
     #[error("{0}")]

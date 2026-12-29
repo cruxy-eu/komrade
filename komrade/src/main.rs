@@ -11,8 +11,11 @@ mod cmd;
 mod fmt;
 mod log;
 mod prompt;
+mod runtime;
+mod shell;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
@@ -479,27 +482,29 @@ async fn carry_out(cli: Cli) -> ExitCode {
         _ => log::init(),
     }
 
+    let seat = Arc::new(runtime::seat());
+    let here = &*seat;
     match cli.command {
         Commands::Init { args } => run(cmd::init(args)),
         Commands::Start { args } => run(cmd::workspace_start(args).await),
-        Commands::Attach { args } => run(cmd::open(args).await),
-        Commands::Pick { args } => run(cmd::pick(args).await),
-        Commands::Stop { args } => run(cmd::stop(args).await),
+        Commands::Attach { args } => run(cmd::open(args, here).await),
+        Commands::Pick { args } => run(cmd::pick(args, here).await),
+        Commands::Stop { args } => run(cmd::stop(args, here).await),
         Commands::StopAsk { args } => cmd::stop_ask(args),
-        Commands::Lobby { args } => run(cmd::lobby(args).await),
+        Commands::Lobby { args } => run(cmd::lobby(args, seat).await),
         Commands::Session { command } => match command {
-            SessionCommands::Start { args } => run(cmd::session_start(args).await),
+            SessionCommands::Start { args } => run(cmd::session_start(args, here).await),
             SessionCommands::List { args } => run(cmd::list(args).await),
-            SessionCommands::End { args } => run(cmd::session_end(args).await),
+            SessionCommands::End { args } => run(cmd::session_end(args, here).await),
             SessionCommands::Rename { args } => run(cmd::session_rename(args).await),
             SessionCommands::Read { args } => run(cmd::session_read(args).await),
             SessionCommands::Prune { args } => run(cmd::prune(args).await),
-            SessionCommands::Rm { args } => run(cmd::rm(args).await),
-            SessionCommands::Open { args } => run(cmd::open(args).await),
-            SessionCommands::Pick { args } => run(cmd::pick(args).await),
+            SessionCommands::Rm { args } => run(cmd::rm(args, here).await),
+            SessionCommands::Open { args } => run(cmd::open(args, here).await),
+            SessionCommands::Pick { args } => run(cmd::pick(args, here).await),
         },
         Commands::Agent { command } => match command {
-            AgentCommands::Claude { args } => run(cmd::agent_claude(args).await),
+            AgentCommands::Claude { args } => run(cmd::agent_claude(args, here).await),
         },
         Commands::Whoami { args } => run(cmd::whoami(args).await),
         Commands::Radio { command } => match command {
@@ -540,10 +545,10 @@ async fn carry_out(cli: Cli) -> ExitCode {
             WorkspaceCommands::AddRepo { args } => run(cmd::workspace_add_repo(args).await),
             WorkspaceCommands::List { args } => run(cmd::workspace_list(args).await),
             WorkspaceCommands::Show { args } => run(cmd::workspace_show(args).await),
-            WorkspaceCommands::Open { args } => run(cmd::workspace_open(args).await),
+            WorkspaceCommands::Open { args } => run(cmd::workspace_open(args, here).await),
             WorkspaceCommands::Rename { args } => run(cmd::workspace_rename(args).await),
-            WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args).await),
-            WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args).await),
+            WorkspaceCommands::Archive { args } => run(cmd::workspace_archive(args, here).await),
+            WorkspaceCommands::Rm { args } => run(cmd::workspace_rm(args, here).await),
             WorkspaceCommands::Forget { args } => run(cmd::workspace_forget(args).await),
         },
         Commands::Machine { command } => match command {
