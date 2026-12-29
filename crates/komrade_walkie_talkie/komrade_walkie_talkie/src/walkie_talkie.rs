@@ -142,7 +142,8 @@ pub enum Output {
         position: u64,
         filed: Box<Filed>,
     },
-    /// A message was kept. Those of them who wait for mail look again, and nobody else has to.
+    /// A message was kept, or may have been although its save failed. Those of them who wait for mail look again, and
+    /// nobody else has to.
     LookAgain {
         who: Vec<Writer>,
     },
@@ -630,6 +631,13 @@ impl WalkieTalkie {
         now: DateTime<Utc>,
     ) -> Step {
         let mine = stage.mine();
+        let look_again = if let Stage::KeepSent { filed, .. } = &stage {
+            let [_, to] = &filed.ends;
+            let who = self.who_reads(to);
+            Some(Output::LookAgain { who })
+        } else {
+            None
+        };
         let step = match (stage, saved) {
             (
                 Stage::KeepSent {
@@ -645,10 +653,7 @@ impl WalkieTalkie {
                 if let Writer::Session { id } = by {
                     self.sends.entry(id).or_default().push_back(now);
                 }
-                let [_, to] = &filed.ends;
-                let who = self.who_reads(to);
                 let said = vec![
-                    Output::LookAgain { who },
                     Output::Event(WalkieTalkieEvent::MessageSent(moved.clone())),
                     Output::Event(WalkieTalkieEvent::MessageArrived(moved)),
                     Output::Filed { position, filed },
@@ -707,13 +712,16 @@ impl WalkieTalkie {
                 reason: "something was kept that nobody asked to keep".to_owned(),
             })),
         };
-        match (step, mine) {
+        match step {
             // Also when the save failed: it may have been kept all the same, and the next try then finds nothing to change.
-            (Step::Done(answer, mut said), Mine::Changed) => {
-                said.push(Output::MyMailChanged);
+            Step::Done(answer, mut said) => {
+                said.extend(look_again);
+                if mine == Mine::Changed {
+                    said.push(Output::MyMailChanged);
+                }
                 Step::Done(answer, said)
             }
-            (step, _) => step,
+            step => step,
         }
     }
 }
