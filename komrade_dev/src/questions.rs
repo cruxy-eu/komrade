@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use chrono::Utc;
 use komrade_kernel::QuestionId;
 use komrade_questions::{
     Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Part, Parts, Pick,
@@ -91,6 +92,7 @@ fn ask(
         address: address.map(|it| it.parse().expect("an address")),
         asked: Asked::Choice(Parts::new(parts).expect("a question")),
         dialog: None,
+        asked_at: Utc::now(),
         answered,
     }
 }

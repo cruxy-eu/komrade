@@ -5,7 +5,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 
 use crate::asked::{AnsweredWhere, Asked, Parts};
-use crate::asker::{Asker, DialogId, InTerminal, StandsStillOn, StillAsks};
+use crate::asker::{Asker, DialogId, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
 use crate::given::{Given, NotGivenError, PartGiven};
 
 /// The moment at which something happens.
@@ -79,7 +79,7 @@ pub struct QuestionsConfig {
     /// How often it is looked what those who ask do.
     pub look_every: Duration,
     /// How long an agent stands still before it is said that it does: its question may be about to come.
-    pub stands_still_for: TimeDelta,
+    pub stands_still_for: Duration,
     /// For how long somebody who was away is told how a question ended.
     pub told_for: TimeDelta,
     /// How many of those that ended are known, so that one that is asked again late does not come back.
@@ -95,7 +95,7 @@ impl Default for QuestionsConfig {
         Self {
             silent_for: Duration::from_secs(45),
             look_every: Duration::from_secs(2),
-            stands_still_for: TimeDelta::seconds(3),
+            stands_still_for: Duration::from_secs(3),
             told_for: TimeDelta::minutes(10),
             over_known: 1_000,
             open_in_a_session: 20,
@@ -113,6 +113,8 @@ pub struct Ask {
     pub asked: Asked,
     /// The dialog that asks it, when whoever asks was told it before.
     pub dialog: Option<DialogId>,
+    /// When it asked first, which is before now when the daemon started since then.
+    pub asked_at: DateTime<Utc>,
     pub answered: AnsweredWhere,
 }
 
@@ -144,6 +146,21 @@ pub enum EndedWith {
     NotKnown,
 }
 
+/// Who stands still in a terminal, and has no question on the list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandStill {
+    pub all: Vec<InTerminal>,
+    pub terminals: Terminals,
+}
+
+/// Whether it is known of every agent if it stands still.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Terminals {
+    Known,
+    /// There may be more that do.
+    NotKnown,
+}
+
 /// Whether somebody looks at the list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Watched {
@@ -155,6 +172,11 @@ pub enum Watched {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     Ask(Box<Ask>),
+    /// `asker` asked something that is no question here, so it asks in its terminal alone.
+    NotTaken {
+        id: QuestionId,
+        asker: Asker,
+    },
     /// `session` waits for the answer to a question of its own.
     Wait {
         session: SessionId,
@@ -171,7 +193,7 @@ pub enum Input {
     Looked {
         askers: Vec<(QuestionId, StillAsks)>,
         /// `None` when that is not known: those that were known stay.
-        in_terminals: Option<Vec<InTerminal>>,
+        in_terminals: Option<SeenInTerminals>,
     },
     Watched(Watched),
     /// What [`Output::WakeIn`] asked for.
@@ -184,8 +206,8 @@ pub enum Output {
     Changed(Box<OpenQuestion>),
     /// This one ended, or how it did is known better now.
     Left(Box<Over>),
-    /// These are all that stand still in their terminals now, and of which no question is on the list.
-    InTerminals(Vec<InTerminal>),
+    /// This is who stands still now.
+    StandStill(StandStill),
     Happened(QuestionsEvent),
     /// Ask whether each of these still asks, and who stands still.
     Look(Vec<(QuestionId, Asker)>),
@@ -265,17 +287,28 @@ pub enum QuestionsEvent {
 #[derive(Debug, Clone)]
 pub struct Questions {
     config: QuestionsConfig,
-    /// In the order in which they came.
+    /// The first that was asked comes first.
     held: Vec<Held>,
+    /// Those who asked what was not taken, for as long as they may still ask it in their terminals.
+    not_taken: Vec<(QuestionId, Asker)>,
     /// The first that was heard of comes first.
     dialogs: VecDeque<Dialog>,
     over: OverOnes,
     /// All that stand still, whether a question of theirs is on the list or not.
-    in_terminals: Vec<InTerminal>,
-    /// Those that were said last.
-    shown: Vec<InTerminal>,
+    in_terminals: Vec<Seen>,
+    /// What was said last.
+    shown: StandStill,
+    terminals: Terminals,
     watched: Watched,
     wakes: Wakes,
+}
+
+/// Somebody who stands still.
+#[derive(Debug, Clone)]
+struct Seen {
+    who: InTerminal,
+    /// When that was seen first, by [`Now::awake`]. The clock on the wall may be set back since they began to.
+    since: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -329,8 +362,13 @@ impl Questions {
             held: Vec::new(),
             dialogs: VecDeque::new(),
             over: OverOnes::default(),
+            not_taken: Vec::new(),
             in_terminals: Vec::new(),
-            shown: Vec::new(),
+            shown: StandStill {
+                all: Vec::new(),
+                terminals: Terminals::NotKnown,
+            },
+            terminals: Terminals::NotKnown,
             watched: Watched::ByNobody,
             wakes: Wakes::Not,
         }
@@ -342,7 +380,7 @@ impl Questions {
     }
 
     /// Who stands still in a terminal, and has no question on the list.
-    pub fn stand_still(&self) -> &[InTerminal] {
+    pub fn stand_still(&self) -> &StandStill {
         &self.shown
     }
 
@@ -358,7 +396,7 @@ impl Questions {
     pub fn to_look_at(&self) -> Vec<(QuestionId, Asker)> {
         let all = self.open().map(|it| &it.question);
         let all = all.map(|it| (it.id.clone(), it.asker.clone()));
-        all.collect()
+        all.chain(self.not_taken.iter().cloned()).collect()
     }
 
     pub fn handle(&mut self, input: Input, now: Now) -> Vec<Output> {
@@ -368,6 +406,7 @@ impl Questions {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
             }
+            Input::NotTaken { id, asker } => self.not_taken(id, asker, &mut out),
             Input::Wait { session, id } => {
                 let waited = self.wait(&session, &id, now, &mut out);
                 out.push(Output::Reply(Replied::Waited(waited)));
@@ -391,9 +430,7 @@ impl Questions {
                 for (id, asker) in askers {
                     self.looked(&id, asker, now, &mut out);
                 }
-                if let Some(in_terminals) = in_terminals {
-                    self.in_terminals = in_terminals;
-                }
+                self.seen(in_terminals, now);
             }
             Input::Watched(watched) => {
                 self.watched = watched;
@@ -415,7 +452,48 @@ impl Questions {
     }
 
     fn is_at_work(&self) -> bool {
-        !self.held.is_empty() || self.watched == Watched::BySomebody
+        !self.held.is_empty() || !self.not_taken.is_empty() || self.watched == Watched::BySomebody
+    }
+
+    fn not_taken(&mut self, id: QuestionId, asker: Asker, out: &mut Vec<Output>) {
+        self.not_taken.retain(|(it, _)| *it != id);
+        let is_of_it = |it: &(QuestionId, Asker)| it.1.session == asker.session;
+        if self.not_taken.iter().filter(|it| is_of_it(it)).count() >= self.config.open_in_a_session
+            && let Some(first) = self.not_taken.iter().position(is_of_it)
+        {
+            self.not_taken.remove(first);
+        }
+        self.not_taken.push((id, asker));
+        out.push(Output::Look(self.to_look_at()));
+    }
+
+    /// Takes who stands still, and keeps those of whom that is not known.
+    fn seen(&mut self, seen: Option<SeenInTerminals>, now: Now) {
+        let Some(SeenInTerminals { all, not_read }) = seen else {
+            self.terminals = Terminals::NotKnown;
+            return;
+        };
+        self.terminals = match not_read.is_empty() {
+            true => Terminals::Known,
+            false => Terminals::NotKnown,
+        };
+        let before = std::mem::take(&mut self.in_terminals);
+        let since = |who: &InTerminal| {
+            let is_it = |it: &&Seen| {
+                (&it.who.session, &it.who.helper, it.who.on, it.who.since)
+                    == (&who.session, &who.helper, who.on, who.since)
+            };
+            before.iter().find(is_it).map_or(now.awake, |it| it.since)
+        };
+        let read = all.into_iter().filter(|it| !not_read.contains(&it.session));
+        let read = read.map(|who| Seen {
+            since: since(&who),
+            who,
+        });
+        let kept = before
+            .iter()
+            .filter(|it| not_read.contains(&it.who.session));
+        self.in_terminals = kept.cloned().chain(read).collect();
     }
 
     fn ask(
@@ -430,6 +508,7 @@ impl Questions {
             address,
             asked,
             dialog,
+            asked_at,
             answered,
         } = ask;
         let is_the_same = |known: &Question| known.asker == asker && known.asked == asked;
@@ -453,6 +532,7 @@ impl Questions {
             .open()
             .filter(|it| it.question.asker.session == asker.session);
         if of_it.count() >= most {
+            self.not_taken(id, asker, out);
             return Err(AskError::TooMany { most });
         }
         let question = Question {
@@ -461,7 +541,8 @@ impl Questions {
             address,
             asked,
             dialog: dialog.clone(),
-            asked_at: now.at,
+            // A clock that was set back since then makes none that is still to come.
+            asked_at: asked_at.min(now.at),
         };
         let open = OpenQuestion {
             question,
@@ -475,12 +556,18 @@ impl Questions {
         }));
         // One that a hook asks again after the daemon was away may be over by now.
         out.push(Output::Look(vec![(id, asker)]));
-        self.held.push(Held {
-            open,
-            answered,
-            hand_over: HandOver::NotYet,
-            heard: now.awake,
-        });
+        let asked_at = open.question.asked_at;
+        let later = |it: &Held| it.open.question.asked_at > asked_at;
+        let position = self.held.iter().position(later).unwrap_or(self.held.len());
+        self.held.insert(
+            position,
+            Held {
+                open,
+                answered,
+                hand_over: HandOver::NotYet,
+                heard: now.awake,
+            },
+        );
         Ok(dialog)
     }
 
@@ -640,6 +727,7 @@ impl Questions {
             StillAsks::WentOn => How::WentOn,
             StillAsks::Gone => How::AskerGone,
         };
+        self.not_taken.retain(|(it, _)| it != id);
         self.end(id, how, now, out);
     }
 
@@ -674,22 +762,38 @@ impl Questions {
     }
 
     /// Says who stands still when that is not what was said last. One of which a question is on the list is there with
-    /// that, and a helper of an agent hides nothing of the agent itself.
+    /// that, unless it asked another one that is not, and a helper of an agent hides nothing of the agent itself.
     fn show_in_terminals(&mut self, now: Now, out: &mut Vec<Output>) {
-        let has_a_question = |it: &InTerminal| {
+        let is_of =
+            |it: &InTerminal, of: &Asker| of.session == it.session && of.helper == it.helper;
+        let has_its_question = |it: &InTerminal| {
             let mut open = self.held.iter().map(|it| &it.open.question.asker);
-            let is_of_it = |of: &Asker| of.session == it.session && of.helper == it.helper;
-            it.on == StandsStillOn::Question && open.any(is_of_it)
+            let mut not_taken = self.not_taken.iter().map(|(_, asker)| asker);
+            it.on == StandsStillOn::Question
+                && open.any(|of| is_of(it, of))
+                && !not_taken.any(|of| is_of(it, of))
         };
-        let stands_still_for = self.config.stands_still_for;
-        let is_shown = |it: &&InTerminal| {
-            now.at.signed_duration_since(it.since) >= stands_still_for && !has_a_question(it)
+        let seen = self.in_terminals.iter();
+        let shown = seen.filter(|it| it.stands_for(now) >= self.config.stands_still_for);
+        let shown = shown.map(|it| &it.who).filter(|it| !has_its_question(it));
+        let shown = StandStill {
+            all: shown.cloned().collect(),
+            terminals: self.terminals,
         };
-        let shown: Vec<_> = self.in_terminals.iter().filter(is_shown).cloned().collect();
         if shown != self.shown {
             self.shown.clone_from(&shown);
-            out.push(Output::InTerminals(shown));
+            out.push(Output::StandStill(shown));
         }
+    }
+}
+
+impl Seen {
+    /// By whichever clock says more: they may have stood still before this daemon started, and the one on the wall may
+    /// have been set back.
+    fn stands_for(&self, now: Now) -> Duration {
+        let said = now.at.signed_duration_since(self.who.since);
+        let said = said.to_std().unwrap_or_default();
+        said.max(now.awake.saturating_sub(self.since))
     }
 }
 
@@ -740,6 +844,8 @@ impl OverOnes {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::asked::{Choice, Part, Pick};
     use crate::asker::AgentStart;
@@ -791,6 +897,7 @@ mod tests {
             address: None,
             asked: Asked::Choice(parts("Which secret?")),
             dialog: None,
+            asked_at: at(0).at,
             answered: AnsweredWhere::Here,
         }))
     }
@@ -1220,36 +1327,140 @@ mod tests {
         }
     }
 
-    #[test]
-    fn who_stands_still_without_a_question_on_the_list_is_on_it() {
-        let stands = |helper: Option<&str>, on| InTerminal {
+    fn stands(helper: Option<&str>, on: StandsStillOn, since: DateTime<Utc>) -> InTerminal {
+        InTerminal {
             session: api(),
             address: None,
             helper: helper.map(str::to_owned),
             on,
-            since: at(0).at,
-        };
-        let question = stands(None, StandsStillOn::Question);
-        let permission = stands(None, StandsStillOn::Permission);
-        let of_helper = stands(Some("a7"), StandsStillOn::Question);
-        let all = vec![question.clone(), permission.clone(), of_helper.clone()];
-        let looks = |in_terminals| Input::Looked {
-            askers: Vec::new(),
-            in_terminals,
-        };
+            since,
+        }
+    }
 
-        let (mut questions, _) = after(vec![(2, looks(Some(all)))]);
-        assert_eq!(questions.stand_still(), [], "its question may come yet");
+    fn sees(all: &[InTerminal]) -> Input {
+        Input::Looked {
+            askers: Vec::new(),
+            in_terminals: Some(SeenInTerminals {
+                all: all.to_vec(),
+                not_read: BTreeSet::new(),
+            }),
+        }
+    }
+
+    const NOTHING_SEEN: Input = Input::Looked {
+        askers: Vec::new(),
+        in_terminals: None,
+    };
+
+    #[test]
+    fn who_stands_still_without_a_question_on_the_list_is_on_it() {
+        let since = at(0).at;
+        let question = stands(None, StandsStillOn::Question, since);
+        let permission = stands(None, StandsStillOn::Permission, since);
+        let of_helper = stands(Some("a7"), StandsStillOn::Question, since);
+        let all = [question.clone(), permission.clone(), of_helper.clone()];
+
+        let (mut questions, _) = after(vec![(2, sees(&all))]);
+        assert_eq!(questions.stand_still().all, [], "its question may come yet");
         // That of the agent itself is on the list as `a`.
         questions.handle(Input::TimePassed, at(3));
         let without = [permission.clone(), of_helper.clone()];
-        assert_eq!(questions.stand_still(), without);
-        questions.handle(looks(None), at(4));
-        assert_eq!(questions.stand_still(), without, "not known is not gone");
+        assert_eq!(questions.stand_still().all, without);
+        assert_eq!(questions.stand_still().terminals, Terminals::Known);
+        questions.handle(NOTHING_SEEN, at(4));
+        assert_eq!(
+            questions.stand_still().all,
+            without,
+            "not known is not gone"
+        );
+        assert_eq!(questions.stand_still().terminals, Terminals::NotKnown);
         questions.handle(looked(StillAsks::WentOn), at(5));
-        assert_eq!(questions.stand_still(), [question, permission, of_helper]);
-        let out = questions.handle(looks(Some(Vec::new())), at(6));
-        assert!(out.contains(&Output::InTerminals(Vec::new())));
+        assert_eq!(questions.stand_still().all, all);
+        questions.handle(sees(&[]), at(6));
+        assert_eq!(questions.stand_still().all, []);
+    }
+
+    #[test]
+    fn who_stands_still_is_on_the_list_also_after_the_clock_was_set_back() {
+        let permission = [stands(None, StandsStillOn::Permission, at(3_600).at)];
+        let mut questions = Questions::new(QuestionsConfig::default());
+        for second in [0, 3] {
+            assert_eq!(questions.stand_still().all, []);
+            questions.handle(sees(&permission), at(second));
+        }
+        assert_eq!(questions.stand_still().all, permission);
+    }
+
+    #[test]
+    fn who_stood_still_in_a_session_that_cannot_be_read_stays_on_the_list() {
+        let permission = [stands(None, StandsStillOn::Permission, at(0).at)];
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(sees(&permission), at(9));
+        let not_read = Input::Looked {
+            askers: Vec::new(),
+            in_terminals: Some(SeenInTerminals {
+                all: Vec::new(),
+                not_read: [api()].into(),
+            }),
+        };
+        questions.handle(not_read, at(10));
+        assert_eq!(questions.stand_still().all, permission);
+        assert_eq!(questions.stand_still().terminals, Terminals::NotKnown);
+    }
+
+    #[test]
+    fn what_was_not_taken_is_on_the_list_as_who_stands_still_until_its_agent_went_on() {
+        let config = QuestionsConfig {
+            open_in_a_session: 1,
+            ..QuestionsConfig::default()
+        };
+        let asks_there = [stands(None, StandsStillOn::Question, at(0).at)];
+        let too_many = ask('b');
+        // One that is no question at all, as with nine parts.
+        let not_valid = Input::NotTaken {
+            id: id('b'),
+            asker: asker(10),
+        };
+        for not_taken in [too_many, not_valid] {
+            let mut questions = Questions::new(config);
+            questions.handle(ask('a'), at(0));
+            questions.handle(sees(&asks_there), at(4));
+            assert_eq!(questions.stand_still().all, []);
+            let out = questions.handle(not_taken, at(5));
+            let both = vec![(id('a'), asker(10)), (id('b'), asker(10))];
+            assert!(out.contains(&Output::Look(both)));
+            assert_eq!(questions.stand_still().all, asks_there);
+
+            let went_on = Input::Looked {
+                askers: vec![(id('b'), StillAsks::WentOn)],
+                in_terminals: None,
+            };
+            questions.handle(went_on, at(6));
+            assert_eq!(questions.stand_still().all, []);
+        }
+    }
+
+    #[test]
+    fn one_that_is_asked_again_after_a_restart_has_its_age_and_its_place() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let asked = |name, second: u32| {
+            let Input::Ask(mut ask) = ask(name) else {
+                panic!("it asks")
+            };
+            ask.asked_at = at(second).at;
+            Input::Ask(ask)
+        };
+        questions.handle(asked('b', 7_000), at(7_200));
+        questions.handle(asked('a', 0), at(7_201));
+        // The clock was set back.
+        questions.handle(asked('c', 9_000), at(7_202));
+        let open = questions.open().map(|it| &it.question);
+        let open: Vec<_> = open.map(|it| (it.id.clone(), it.asked_at)).collect();
+        let expected = [('a', 0), ('b', 7_000), ('c', 7_202)];
+        assert_eq!(
+            open,
+            expected.map(|(name, second)| (id(name), at(second).at))
+        );
     }
 
     #[test]

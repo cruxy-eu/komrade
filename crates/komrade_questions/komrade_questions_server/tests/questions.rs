@@ -7,17 +7,17 @@ use std::time::Duration;
 use komrade_control_api::{Actor, RunId, StreamMessage, Token};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, NotProven, Proofs,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
 };
 use komrade_kernel::QuestionId;
 use komrade_questions::{
-    Asker, Askers, AskersError, InTerminal, QuestionsConfig, QuestionsEvent, StandsStillOn,
-    StillAsks,
+    Asker, Askers, AskersError, InTerminal, QuestionsConfig, QuestionsEvent, SeenInTerminals,
+    StandsStillOn, StillAsks,
 };
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogBegan, DialogEnded, EndedWith,
-    How, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange, QuestionsClient,
-    Speaker, Waited,
+    How, Part, PartGiven, Pick, QuestionText, QuestionsChange, QuestionsClient, Speaker, Terminals,
+    Waited,
 };
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -59,8 +59,11 @@ impl Askers for Said {
         self.0.lock().expect("not poisoned").0
     }
 
-    async fn in_terminals(&self) -> Result<Vec<InTerminal>, AskersError> {
-        Ok(self.0.lock().expect("not poisoned").1.clone())
+    async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
+        Ok(SeenInTerminals {
+            all: self.0.lock().expect("not poisoned").1.clone(),
+            ..SeenInTerminals::default()
+        })
     }
 }
 
@@ -110,27 +113,6 @@ impl Served {
         };
         QuestionsClient::new(ControlClient::new(configuration).expect("a client"))
     }
-
-    /// The list once `is_so`, as a follower has it.
-    async fn list_once(&self, is_so: impl Fn(&OpenQuestions) -> bool) -> OpenQuestions {
-        let mut stream = self.me().follow().await.expect("followed");
-        let mut list = OpenQuestions::default();
-        let follows = async {
-            loop {
-                match stream.next().await.expect("the stream goes on") {
-                    StreamMessage::Snapshot(snapshot) => list = snapshot.state,
-                    StreamMessage::Change(change) => list.apply(change.change),
-                    _ => continue,
-                }
-                if is_so(&list) {
-                    return list;
-                }
-            }
-        };
-        let limit = Duration::from_secs(10);
-        let list = tokio::time::timeout(limit, follows).await;
-        list.expect("it is so in time")
-    }
 }
 
 fn id() -> QuestionId {
@@ -168,6 +150,7 @@ fn ask() -> Ask {
         speaker: speaker(10),
         asked: Asked::Choice { parts: parts() },
         dialog: None,
+        asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
         answered: AnsweredWhere::Here,
     }
 }
@@ -300,17 +283,51 @@ async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_kn
     assert_eq!(waited, Ok(Waited::Over));
 }
 
-#[tokio::test]
-async fn who_stands_still_in_a_terminal_is_on_the_list_with_no_question() {
-    let served = Served::start();
-    served.said.0.lock().unwrap().1 = vec![InTerminal {
+fn waits_for_a_permission() -> InTerminal {
+    InTerminal {
         session: "b2c3d4e5".into(),
         address: None,
         helper: None,
         on: StandsStillOn::Permission,
         since: "2026-06-25T13:58:02Z".parse().unwrap(),
-    }];
-    let list = served.list_once(|it| !it.in_terminals.is_empty()).await;
+    }
+}
+
+#[tokio::test]
+async fn whoever_asks_once_is_told_who_stands_still_now() {
+    let served = Served::start();
+    served.said.0.lock().unwrap().1 = vec![waits_for_a_permission()];
+    // The first request there is, and it waits for no change.
+    let list = served.me().list().await.unwrap();
     assert_eq!(list.in_terminals[0].asker.session, "b2c3d4e5".into());
+    assert_eq!(list.terminals, Terminals::Known);
     assert_eq!(list.questions, []);
+
+    served.said.0.lock().unwrap().1.clear();
+    assert_eq!(served.me().list().await.unwrap().in_terminals, []);
+}
+
+/// Nobody can say what the agents do.
+struct NotKnown;
+
+impl Askers for NotKnown {
+    async fn still_asks(&self, _: &Asker) -> StillAsks {
+        StillAsks::NotKnown
+    }
+
+    async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
+        Err(AskersError {
+            reason: "the disk is away".to_owned(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn that_nobody_stands_still_is_not_said_when_it_is_not_known() {
+    let (questions, _events) = QuestionsServer::start(NotKnown, QuestionsConfig::default(), RUN);
+    let list = questions.snapshot().await.unwrap().state;
+    assert_eq!(
+        (list.in_terminals, list.terminals),
+        (vec![], Terminals::NotKnown)
+    );
 }

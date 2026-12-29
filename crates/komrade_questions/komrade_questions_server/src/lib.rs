@@ -62,9 +62,17 @@ struct Shared {
     /// Changes when somebody who waits for an answer has to look again.
     news: watch::Sender<()>,
     looks: Notify,
+    /// How many looks were through.
+    looked: watch::Sender<u64>,
     started: Instant,
     /// To be told that time passed.
     myself: Weak<Shared>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Looked {
+    Yes,
+    NotInTime,
 }
 
 struct Held {
@@ -73,6 +81,8 @@ struct Held {
     revision: Revision,
     /// Of whom it has to be asked whether they still ask.
     to_look_at: BTreeMap<QuestionId, Asker>,
+    /// How many looks began.
+    looks_begun: u64,
 }
 
 impl QuestionsServer {
@@ -89,11 +99,13 @@ impl QuestionsServer {
                 questions: Questions::new(config),
                 revision: Revision::INITIAL,
                 to_look_at: BTreeMap::new(),
+                looks_begun: 0,
             }),
             publisher: Publisher::new(),
             emitted,
             news: watch::Sender::new(()),
             looks: Notify::new(),
+            looked: watch::Sender::new(0),
             started: Instant::now(),
             myself: myself.clone(),
         });
@@ -145,8 +157,13 @@ impl QuestionsServer {
         address: Option<SessionAddress>,
         ask: api::Ask,
     ) -> Result<api::AskTaken, api::AskError> {
-        let ask = wire::ask(session, address, ask);
-        let dialog = self.take(ask.map_err(|reason| api::AskError::NotValid { reason })?)?;
+        let id = ask.id.clone();
+        let asker = wire::asker(session.clone(), ask.speaker.clone());
+        let ask = wire::ask(session, address, ask).map_err(|reason| {
+            self.shared.tell(Input::NotTaken { id, asker });
+            api::AskError::NotValid { reason }
+        })?;
+        let dialog = self.take(ask)?;
         Ok(api::AskTaken {
             dialog: dialog.map(|it| it.as_str().to_owned()),
         })
@@ -212,9 +229,11 @@ impl Shared {
                     self.publish(&mut held, QuestionsChange::QuestionLeft { over });
                     self.news.send_replace(());
                 }
-                Output::InTerminals(all) => {
-                    let in_terminals = wire::in_terminals(&all);
-                    let change = QuestionsChange::InTerminalsChanged { in_terminals };
+                Output::StandStill(stand_still) => {
+                    let change = QuestionsChange::InTerminalsChanged {
+                        in_terminals: wire::in_terminals(&stand_still.all),
+                        terminals: wire::terminals(stand_still.terminals),
+                    };
                     self.publish(&mut held, change);
                 }
                 Output::Happened(event) => {
@@ -251,7 +270,11 @@ impl Shared {
     async fn look(&self, askers: impl Askers) {
         loop {
             self.looks.notified().await;
-            let to_look_at = std::mem::take(&mut self.held().to_look_at);
+            let to_look_at = {
+                let mut held = self.held();
+                held.looks_begun += 1;
+                std::mem::take(&mut held.to_look_at)
+            };
             let until = Instant::now() + LOOKS_WITHIN;
             // It is asked first: who stands still has a question on the list by the time that the others are known.
             let in_terminals = tokio::time::timeout_at(until, askers.in_terminals()).await;
@@ -264,6 +287,24 @@ impl Shared {
                 askers: known,
                 in_terminals: in_terminals.ok().and_then(Result::ok),
             });
+            self.looked.send_modify(|looks| *looks += 1);
+        }
+    }
+
+    /// Waits for a look that begins now or later, for as long as one has.
+    async fn looked_since_now(&self) -> Looked {
+        let mut looked = self.looked.subscribe();
+        let begun = {
+            let mut held = self.held();
+            let to_look_at = held.questions.to_look_at();
+            held.to_look_at.extend(to_look_at);
+            held.looks_begun
+        };
+        self.looks.notify_one();
+        let through = looked.wait_for(|looks| *looks > begun);
+        match tokio::time::timeout(LOOKS_WITHIN, through).await {
+            Ok(Ok(_)) => Looked::Yes,
+            Ok(Err(_)) | Err(_) => Looked::NotInTime,
         }
     }
 }
@@ -315,12 +356,19 @@ impl FeatureServer for QuestionsServer {
         }
     }
 
+    /// While no question is open and nobody follows, nobody looks who stands still. So one that asks once is answered
+    /// after a look of its own.
     async fn snapshot(&self) -> SnapshotResult<OpenQuestions> {
+        let looked = self.shared.looked_since_now().await;
         let held = self.shared.held();
+        let mut state = wire::list(&held.questions, self.shared.now());
+        if looked == Looked::NotInTime {
+            state.terminals = api::Terminals::NotKnown;
+        }
         Ok(Snapshot {
             run: self.run,
             revision: held.revision,
-            state: wire::list(&held.questions, self.shared.now()),
+            state,
         })
     }
 

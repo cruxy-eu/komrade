@@ -142,6 +142,14 @@ pub enum WaitsSince {
     NotKnown,
 }
 
+/// Who waits for me now, as far as that could be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Waiting {
+    pub all: Vec<WaitsForMe>,
+    /// Whether anybody waits in these is not known.
+    pub not_read: BTreeSet<SessionId>,
+}
+
 /// That an agent, or a helper of it, waits for me now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WaitsForMe {
@@ -345,8 +353,8 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`ListSessionsError`] when the sessions that are kept cannot be read.
-    fn waiting(&self) -> impl Future<Output = Result<Vec<WaitsForMe>, ListSessionsError>> + Send {
-        std::future::ready(Ok(Vec::new()))
+    fn waiting(&self) -> impl Future<Output = Result<Waiting, ListSessionsError>> + Send {
+        std::future::ready(Ok(Waiting::default()))
     }
 
     /// Hands out, once, what the agent of a new session is started with. A context that starts none has nothing to hand
@@ -630,7 +638,7 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     /// # Errors
     ///
     /// As [`SessionsContext::waiting`] says.
-    pub async fn waiting(&self) -> Result<Vec<WaitsForMe>, ListSessionsError> {
+    pub async fn waiting(&self) -> Result<Waiting, ListSessionsError> {
         self.shared.context.waiting().await
     }
 

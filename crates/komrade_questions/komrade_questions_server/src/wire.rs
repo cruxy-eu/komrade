@@ -7,8 +7,16 @@ use komrade_questions_api as api;
 pub(crate) fn list(questions: &core::Questions, now: core::Now) -> api::OpenQuestions {
     api::OpenQuestions {
         questions: questions.open().map(open_question).collect(),
-        in_terminals: in_terminals(questions.stand_still()),
+        in_terminals: in_terminals(&questions.stand_still().all),
+        terminals: terminals(questions.stand_still().terminals),
         over: questions.just_over(now).map(over).collect(),
+    }
+}
+
+pub(crate) fn terminals(terminals: core::Terminals) -> api::Terminals {
+    match terminals {
+        core::Terminals::Known => api::Terminals::Known,
+        core::Terminals::NotKnown => api::Terminals::NotKnown,
     }
 }
 
@@ -130,6 +138,7 @@ pub(crate) fn ask(
         address,
         asked: core::Asked::Choice(parts),
         dialog: ask.dialog.map(core::DialogId::new),
+        asked_at: ask.asked_at,
         answered: match ask.answered {
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,
             api::AnsweredWhere::InItsTerminal => core::AnsweredWhere::InItsTerminal,
@@ -176,7 +185,7 @@ pub(crate) fn core_given(given: &[api::PartGiven]) -> Result<Vec<core::PartGiven
     (1..).zip(given).map(part).collect()
 }
 
-fn asker(session: SessionId, speaker: api::Speaker) -> core::Asker {
+pub(crate) fn asker(session: SessionId, speaker: api::Speaker) -> core::Asker {
     core::Asker {
         session,
         start: core::AgentStart::new(speaker.run),

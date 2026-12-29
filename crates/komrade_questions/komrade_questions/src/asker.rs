@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use chrono::{DateTime, Utc};
 use komrade_kernel::{SessionAddress, SessionId};
 
@@ -91,6 +93,14 @@ pub struct InTerminal {
     pub since: DateTime<Utc>,
 }
 
+/// Who stands still, as far as that could be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SeenInTerminals {
+    pub all: Vec<InTerminal>,
+    /// Of the agents of these it is not known. Whoever stood still there may do so still.
+    pub not_read: BTreeSet<SessionId>,
+}
+
 /// Why it is not known who stands still.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("what the agents do is not known: {reason}")]
@@ -105,5 +115,5 @@ pub trait Askers: Send + Sync + 'static {
     fn still_asks(&self, asker: &Asker) -> impl Future<Output = StillAsks> + Send;
 
     /// Every agent, and every helper of one, that waits for me now.
-    fn in_terminals(&self) -> impl Future<Output = Result<Vec<InTerminal>, AskersError>> + Send;
+    fn in_terminals(&self) -> impl Future<Output = Result<SeenInTerminals, AskersError>> + Send;
 }

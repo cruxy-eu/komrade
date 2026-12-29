@@ -13,7 +13,7 @@ pub use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, AskTaken, Asked, Asker, Choice, DialogBegan,
     DialogEnded, DialogError, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part,
     PartGiven, Pick, Question, QuestionText, Questions, QuestionsChange, Sent, Speaker,
-    StandsStillOn, Timestamp, WaitForAnswer, WaitForAnswerError, Waited,
+    StandsStillOn, Terminals, Timestamp, WaitForAnswer, WaitForAnswerError, Waited,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.

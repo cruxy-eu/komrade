@@ -3,7 +3,9 @@
 
 use std::sync::Arc;
 
-use komrade_questions::{Asker, Askers, AskersError, InTerminal, StandsStillOn, StillAsks};
+use komrade_questions::{
+    Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
+};
 use komrade_sessions_api::BlockedOn;
 use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
 
@@ -34,7 +36,7 @@ impl Askers for AskersHere {
         }
     }
 
-    async fn in_terminals(&self) -> Result<Vec<InTerminal>, AskersError> {
+    async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
         let sessions = self.mounted.served_sessions.get();
         let sessions = sessions.ok_or_else(|| AskersError {
             reason: "the feature `sessions` of this daemon does not run".to_owned(),
@@ -42,7 +44,10 @@ impl Askers for AskersHere {
         let waiting = sessions.waiting().await.map_err(|error| AskersError {
             reason: error.to_string(),
         })?;
-        Ok(waiting.into_iter().map(in_terminal).collect())
+        Ok(SeenInTerminals {
+            all: waiting.all.into_iter().map(in_terminal).collect(),
+            not_read: waiting.not_read,
+        })
     }
 }
 

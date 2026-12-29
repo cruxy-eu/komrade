@@ -15,7 +15,7 @@ use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{
     AskedAt, EndAllError, ListSessionsError, SessionAddresses, SessionOfWorkspace, SessionsContext,
-    SessionsServer, Speaks, WaitsForMe, WaitsSince,
+    SessionsServer, Speaks, Waiting, WaitsSince,
 };
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
@@ -262,7 +262,7 @@ pub(crate) trait ServedSessions: Send + Sync {
     fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince>;
 
     /// Every agent, and every helper of one, that waits for me now.
-    fn waiting(&self) -> Answered<'_, Result<Vec<WaitsForMe>, ListSessionsError>>;
+    fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>>;
 
     /// Ends the session `id`, of the daemon's own accord. Its directory stays.
     fn end(&self, id: SessionId) -> Answered<'_, ()>;
@@ -293,7 +293,7 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
         Box::pin(self.waits_since(asked))
     }
 
-    fn waiting(&self) -> Answered<'_, Result<Vec<WaitsForMe>, ListSessionsError>> {
+    fn waiting(&self) -> Answered<'_, Result<Waiting, ListSessionsError>> {
         Box::pin(self.waiting())
     }
 

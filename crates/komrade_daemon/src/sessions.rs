@@ -26,12 +26,12 @@ use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
     AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
     SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, Speaks, TerminalsSeen,
-    WaitsForMe, WaitsSince, WhileWorking,
+    Waiting, WaitsSince, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
 
-use crate::agents_seen::{AgentsSeen, cli_from, conversation_to, report_from};
+use crate::agents_seen::{AgentsSeen, NotRead, cli_from, conversation_to, report_from};
 use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
@@ -591,13 +591,23 @@ where
         known.await.unwrap_or(WaitsSince::NotKnown)
     }
 
-    async fn waiting(&self) -> Result<Vec<WaitsForMe>, ListSessionsError> {
+    async fn waiting(&self) -> Result<Waiting, ListSessionsError> {
         let agents = Arc::clone(&self.agents);
         let waiting = self.carry_out(move |client| async move {
             let kept = client.addresses_kept().await?;
-            let of = kept.of.iter();
-            let waiting = of.flat_map(|(id, address)| agents.waiting(id, address.as_ref(), now()));
-            Ok(waiting.collect())
+            let mut waiting = Waiting {
+                all: Vec::new(),
+                not_read: kept.not_read,
+            };
+            for (id, address) in kept.of {
+                match agents.waiting(&id, address.as_ref(), now()) {
+                    Ok(of_it) => waiting.all.extend(of_it),
+                    Err(NotRead) => {
+                        waiting.not_read.insert(id);
+                    }
+                }
+            }
+            Ok(waiting)
         });
         let waiting = waiting
             .await

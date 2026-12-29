@@ -6,7 +6,7 @@ use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, AskTaken, Asked, Asker, Choice, DialogBegan,
     DialogEnded, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Over, Part, PartGiven,
     Pick, Question, QuestionText, QuestionsChange, QuestionsOperation, Sent, Speaker,
-    StandsStillOn, Timestamp, WaitForAnswer, Waited,
+    StandsStillOn, Terminals, Timestamp, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -143,6 +143,7 @@ fn what_a_session_asks_for() {
             parts: vec![part()],
         },
         dialog: Some("toolu_a".to_owned()),
+        asked_at: at(),
         answered: AnsweredWhere::Here,
     };
     let json = json!({
@@ -151,6 +152,7 @@ fn what_a_session_asks_for() {
         "speaker": speaker_as_json(),
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "dialog": "toolu_a",
+        "asked_at": AT,
         "answered": "here",
     });
     is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
@@ -307,6 +309,7 @@ fn the_live_state_is_the_whole_list() {
             on: StandsStillOn::Permission,
             since: at(),
         }],
+        terminals: Terminals::Known,
         over: vec![Over {
             question: question(),
             sent: Some(sent),
@@ -326,6 +329,7 @@ fn the_live_state_is_the_whole_list() {
                 "on": "permission",
                 "since": AT,
             }],
+            "terminals": "known",
             "over": [with(&json!({ "sent": sent_as_json, "how": { "is": "answered" }, "at": AT }))],
         }),
     );
@@ -374,6 +378,26 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     assert_eq!(list.questions, []);
     assert_eq!(list.over(&id()).map(|it| &it.how), Some(&ended));
     assert_eq!(list.over.len(), 1);
+}
+
+#[test]
+fn a_question_that_is_older_than_the_others_has_its_place_before_them() {
+    let asked = |id: &str, asked_at: &str| QuestionsChange::QuestionChanged {
+        question: Box::new(OpenQuestion {
+            question: Question {
+                id: id.parse().expect("an ID"),
+                asked_at: asked_at.parse().expect("a moment"),
+                ..question()
+            },
+            sent: None,
+            answered: AnsweredWhere::Here,
+        }),
+    };
+    let mut list = OpenQuestions::default();
+    list.apply(asked("q-4k2m9x7a", "2026-12-29T13:00:00Z"));
+    list.apply(asked("q-8f2k1q9z", "2026-12-29T10:00:00Z"));
+    let first = list.questions.first().map(|it| it.question.id.to_string());
+    assert_eq!(first.as_deref(), Some("q-8f2k1q9z"));
 }
 
 #[test]

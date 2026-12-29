@@ -25,11 +25,12 @@ mod questions;
 
 pub use asked::{Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick};
 pub use asker::{
-    AgentStart, Asker, Askers, AskersError, DialogId, InTerminal, StandsStillOn, StillAsks,
+    AgentStart, Asker, Askers, AskersError, DialogId, InTerminal, SeenInTerminals, StandsStillOn,
+    StillAsks,
 };
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use questions::{
     AnswerError, Ask, AskError, DialogBegan, DialogEnded, EndedWith, How, Input, Now, OpenQuestion,
-    Output, Over, Question, Questions, QuestionsConfig, QuestionsEvent, Replied, Sent, Waited,
-    Watched,
+    Output, Over, Question, Questions, QuestionsConfig, QuestionsEvent, Replied, Sent, StandStill,
+    Terminals, Waited, Watched,
 };

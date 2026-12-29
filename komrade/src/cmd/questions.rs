@@ -14,7 +14,7 @@ use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, How, InTerminal, OpenQuestion, OpenQuestions,
     Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText, Questions, QuestionsChange,
-    StandsStillOn, Timestamp,
+    StandsStillOn, Terminals, Timestamp,
 };
 use tokio::time::Instant;
 
@@ -282,7 +282,10 @@ fn counted(count: usize, what: &str) -> String {
 fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
     let mut lines = Vec::new();
     if list.questions.is_empty() && list.in_terminals.is_empty() {
-        lines.push("No agent waits for you.".to_owned());
+        lines.push(match list.terminals {
+            Terminals::Known => "No agent waits for you.".to_owned(),
+            Terminals::NotKnown => "No agent is known to wait for you.".to_owned(),
+        });
     }
     for question in &list.questions {
         question_lines(question, now, &mut lines);
@@ -298,6 +301,12 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
     if !list.in_terminals.is_empty() {
         lines.push("These ask in their terminals:".to_owned());
         lines.extend(list.in_terminals.iter().map(|it| in_terminal(it, now)));
+    }
+    if list.terminals == Terminals::NotKnown {
+        lines.push(
+            "What every agent does is not known, so more of them may ask in their terminals."
+                .to_owned(),
+        );
     }
     if !list.over.is_empty() {
         lines.push("These ended a moment ago:".to_owned());
@@ -435,14 +444,18 @@ mod tests {
 
         async fn in_terminals(
             &self,
-        ) -> std::result::Result<Vec<core::InTerminal>, core::AskersError> {
-            Ok(vec![core::InTerminal {
+        ) -> std::result::Result<core::SeenInTerminals, core::AskersError> {
+            let all = vec![core::InTerminal {
                 session: "b2c3d4e5".into(),
                 address: None,
                 helper: Some("a7".to_owned()),
                 on: core::StandsStillOn::Permission,
                 since: "2026-06-25T13:58:02Z".parse().unwrap(),
-            }])
+            }];
+            Ok(core::SeenInTerminals {
+                all,
+                ..core::SeenInTerminals::default()
+            })
         }
     }
 
@@ -506,6 +519,7 @@ mod tests {
             address: Some("claude@kp/api".parse().unwrap()),
             asked: core::Asked::Choice(asked()),
             dialog: Some(core::DialogId::new("toolu_a")),
+            asked_at: Utc::now(),
             answered: core::AnsweredWhere::Here,
         };
         questions.take(ask).unwrap();
@@ -686,6 +700,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                 on: StandsStillOn::Permission,
                 since: at,
             }],
+            terminals: Terminals::Known,
             ..OpenQuestions::default()
         };
         let printed = list_text(&list, at + chrono::TimeDelta::minutes(3));
@@ -693,6 +708,16 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             "  a helper of session b2c3d4e5  a permission  3m ago  `komrade session open b2c3d4e5`";
         assert!(printed.contains(line), "{printed}");
         assert!(!printed.contains("No agent waits"), "{printed}");
-        assert!(list_text(&OpenQuestions::default(), at).starts_with("No agent waits for you."));
+        let nobody = |terminals| {
+            let list = OpenQuestions {
+                terminals,
+                ..OpenQuestions::default()
+            };
+            list_text(&list, at)
+        };
+        assert!(nobody(Terminals::Known).starts_with("No agent waits for you."));
+        let not_known = nobody(Terminals::NotKnown);
+        assert!(!not_known.contains("No agent waits"), "{not_known}");
+        assert!(not_known.contains("more of them may ask"), "{not_known}");
     }
 }

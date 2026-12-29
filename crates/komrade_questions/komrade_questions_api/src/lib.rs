@@ -15,7 +15,7 @@ mod list;
 mod operation;
 mod question;
 
-pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn};
+pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
 pub use operation::{
     Answer, AnswerError, Ask, AskError, AskTaken, DialogBegan, DialogEnded, DialogError, EndedWith,
     QuestionsOperation, Speaker, WaitForAnswer, WaitForAnswerError, Waited,

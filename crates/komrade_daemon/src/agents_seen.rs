@@ -29,6 +29,10 @@ pub(crate) struct AgentsSeen {
     telling: tokio::sync::Mutex<()>,
 }
 
+/// What the hooks of an agent left cannot be read, and this daemon heard nothing of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NotRead;
+
 impl AgentsSeen {
     /// Reads what the hooks left in `files` before, of which nothing is a change. It waits for the disk.
     pub(crate) fn over(files: AgentFiles) -> Self {
@@ -202,9 +206,13 @@ impl AgentsSeen {
         session: &SessionId,
         address: Option<&SessionAddress>,
         now: Moment,
-    ) -> Vec<WaitsForMe> {
+    ) -> Result<Vec<WaitsForMe>, NotRead> {
         let Some(standing) = self.standing(session, now) else {
-            return Vec::new();
+            let files = self.files.as_ref();
+            return match files.is_some_and(|files| files.read(session).is_err()) {
+                true => Err(NotRead),
+                false => Ok(Vec::new()),
+            };
         };
         let waiting = standing.waiting().into_iter();
         let waiting = waiting.map(|(helper, on, since)| WaitsForMe {
@@ -214,7 +222,7 @@ impl AgentsSeen {
             on: on.map(on_to),
             since,
         });
-        waiting.collect()
+        Ok(waiting.collect())
     }
 
     /// Whether an agent works in `session` at `now`. It waits for the disk.

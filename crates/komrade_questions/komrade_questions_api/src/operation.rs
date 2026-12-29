@@ -2,7 +2,7 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions};
+use crate::{AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions, Timestamp};
 
 /// Any operation of the questions, as one value: what a server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -59,6 +59,8 @@ pub struct Ask {
     /// The dialog that asks it, as [`AskTaken`] said the first time. It is for a daemon that started since then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dialog: Option<String>,
+    /// When it asked first, which is the same each time that it asks again.
+    pub asked_at: Timestamp,
     pub answered: AnsweredWhere,
 }
 
