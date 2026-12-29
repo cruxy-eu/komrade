@@ -172,15 +172,15 @@ fn chip(theme: &Theme) -> Div {
         .text_color(theme.text_2)
 }
 
-/// That something waits for me.
+/// That something waits for me, in the colour that it has in the list of the workspaces.
 fn waits(says: impl Into<SharedString>, theme: &Theme) -> Div {
     chip(theme)
         .px(px(6.))
         .py(px(0.))
-        .border_color(theme.orange.opacity(0.5))
-        .bg(theme.orange_soft)
+        .border_color(theme.accent.opacity(0.5))
+        .bg(theme.accent_soft)
         .text_size(px(11.))
-        .text_color(theme.orange)
+        .text_color(theme.accent_text)
         .child(says.into())
 }
 
@@ -203,15 +203,18 @@ fn kind(kind: Kind, theme: &Theme) -> Div {
         .child(words::kind(kind))
 }
 
-/// An address, mine in another colour.
+/// An address, mine in another colour. Mine is short, so where there is no room for both of a message, the other one is cut.
 fn address(address: &Address, me: Option<&Address>, theme: &Theme) -> Div {
-    let colour = match me == Some(address) {
+    let is_me = me == Some(address);
+    let colour = match is_me {
         true => theme.accent,
         false => theme.text_2,
     };
     div()
-        .min_w_0()
-        .truncate()
+        .map(|it| match is_me {
+            true => it.flex_none(),
+            false => it.min_w_0().truncate(),
+        })
         .font_family(theme.mono.clone())
         .text_size(px(12.))
         .text_color(colour)

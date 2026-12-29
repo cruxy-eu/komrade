@@ -44,7 +44,8 @@ pub(super) fn list(
         .size_full()
         .flex()
         .flex_col()
-        .child(head(before, list, theme, run))
+        .child(head(before, theme, run))
+        .child(filters(list, theme, run))
         .children(
             list.search
                 .is_some()
@@ -82,7 +83,7 @@ pub(super) fn list(
         )
 }
 
-fn head(before: Option<AnyElement>, list: &ListView, theme: &Theme, run: &Run) -> Div {
+fn head(before: Option<AnyElement>, theme: &Theme, run: &Run) -> Div {
     let run_search = Rc::clone(run);
     div()
         .h(px(HEAD_HEIGHT))
@@ -92,23 +93,34 @@ fn head(before: Option<AnyElement>, list: &ListView, theme: &Theme, run: &Run) -
         .gap(px(6.))
         .pl(px(if before.is_some() { 0. } else { 14. }))
         .pr(px(10.))
-        .border_b_1()
-        .border_color(theme.line)
         .children(before)
         .child(
             div()
+                .flex_1()
                 .min_w_0()
                 .truncate()
-                .mr(px(4.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Walkie Talkie"),
         )
-        .children(list.filters.iter().map(|it| filter(it, theme, run)))
-        .child(div().flex_1())
         .child(
             icon_button("search-the-mail", Icon::Search, "Search the mail  /", theme)
                 .on_click(move |_, window, cx| run_search(MailCommand::OpenSearch, window, cx)),
         )
+}
+
+/// The filters, on a line of their own: next to the name of the place they leave it no room.
+fn filters(list: &ListView, theme: &Theme, run: &Run) -> Div {
+    div()
+        .flex_none()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .px(px(14.))
+        .pb(px(10.))
+        .border_b_1()
+        .border_color(theme.line)
+        .children(list.filters.iter().map(|it| filter(it, theme, run)))
 }
 
 fn filter(view: &FilterView, theme: &Theme, run: &Run) -> Stateful<Div> {

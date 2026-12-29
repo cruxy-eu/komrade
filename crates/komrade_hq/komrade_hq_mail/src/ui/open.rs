@@ -12,7 +12,7 @@ use komrade_hq_shell::Attention;
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::{Address, MessageId, SafehouseId};
-use komrade_walkie_talkie_api::{KeptMessage, Message, Opener, Writer};
+use komrade_walkie_talkie_api::{KeptMessage, MailText, Message, Opener, Writer};
 
 use super::{Around, Run, address, chip, kind, on_one_line, waits};
 use crate::state::MailCommand;
@@ -58,6 +58,7 @@ impl Messages {
         self.take_in(open);
         let drawing = Drawing {
             messages: Arc::clone(&open.messages),
+            subject: open.subject.clone(),
             waits: open.waits.clone(),
             me: me.cloned(),
             around,
@@ -245,6 +246,8 @@ fn icon_at(address: &Address) -> Option<Icon> {
 /// What each message is drawn with, for as long as the frame is there.
 struct Drawing {
     messages: Arc<Vec<KeptMessage>>,
+    /// That of the safehouse, which its head says.
+    subject: MailText,
     waits: Vec<MessageId>,
     me: Option<Address>,
     around: Around,
@@ -313,7 +316,7 @@ impl Drawing {
             .border_1()
             .border_color(theme.line_2)
             .bg(theme.panel)
-            .when(does_wait, |it| it.border_color(theme.orange.opacity(0.45)))
+            .when(does_wait, |it| it.border_color(theme.accent.opacity(0.45)))
             .child(self.head(message, does_wait))
             .child(self.body(message));
         // The ring around it is as wide as the gap to the others allows.
@@ -322,7 +325,7 @@ impl Drawing {
                 .mx(px(-3.))
                 .p(px(3.))
                 .rounded(px(11.))
-                .bg(theme.orange_soft)
+                .bg(theme.accent_soft)
                 .child(card),
             false => card,
         }
@@ -333,29 +336,27 @@ impl Drawing {
         let me = self.me.as_ref();
         let sent_at = words::time(message.sent_at, self.around.zone);
         let icon = icon_of(message.written_by);
-        div()
+        let since =
+            komrade_hq_shell::words::moment(message.sent_at, self.around.now, self.around.zone);
+        let kind = kind(message.kind, theme);
+        // Who asks has the first line for itself, also in a small window.
+        let (beside, below) = match does_wait {
+            true => {
+                let says = waits(format!("waits for you since {since}"), theme);
+                let below = div().flex().flex_wrap().gap(px(8.)).child(kind).child(says);
+                (None, Some(below.items_center()))
+            }
+            false => (Some(kind), None),
+        };
+        let first = div()
             .flex()
             .items_center()
             .gap(px(8.))
-            .px(px(12.))
-            .py(px(7.))
-            .border_b_1()
-            .border_color(theme.line)
-            .text_size(px(12.5))
-            .whitespace_nowrap()
             .children(icon.map(|it| it.in_colour(theme.muted).size(px(12.))))
             .child(address(&message.from, me, theme))
             .child(div().flex_none().text_color(theme.faint).child("→"))
             .child(address(&message.to, me, theme))
-            .child(kind(message.kind, theme))
-            .children(does_wait.then(|| {
-                let since = komrade_hq_shell::words::moment(
-                    message.sent_at,
-                    self.around.now,
-                    self.around.zone,
-                );
-                waits(format!("waits for you since {since}"), theme)
-            }))
+            .children(beside)
             .child(div().flex_1())
             .child(
                 div()
@@ -363,19 +364,39 @@ impl Drawing {
                     .text_size(theme.small_size)
                     .text_color(theme.faint)
                     .child(sent_at),
-            )
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(5.))
+            .px(px(12.))
+            .py(px(7.))
+            .border_b_1()
+            .border_color(theme.line)
+            .text_size(px(12.5))
+            .whitespace_nowrap()
+            .child(first)
+            .children(below)
     }
 
     fn body(&self, message: &Message) -> Div {
         let theme = &self.theme;
         let options = message.options.iter().zip(1..);
         let text = message.body.as_str();
+        let subject = words::subject_over(message, &self.subject);
         div()
             .pt(px(9.))
             .pb(px(10.))
             .px(px(12.))
             .text_color(theme.text_2)
             .line_height(relative(1.5))
+            .children(subject.map(|says| {
+                div()
+                    .mb(px(4.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text)
+                    .child(on_one_line(says))
+            }))
             .children((!text.is_empty()).then(|| text.to_owned()))
             .children(message.cut.map(|cut| {
                 div()
@@ -388,7 +409,7 @@ impl Drawing {
                     ))
             }))
             .children((!message.options.is_empty()).then(|| {
-                let option = |(option, number): (&komrade_walkie_talkie_api::MailText, usize)| {
+                let option = |(option, number): (&MailText, usize)| {
                     div()
                         .flex()
                         .items_start()

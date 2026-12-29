@@ -2,7 +2,7 @@
 
 use chrono::FixedOffset;
 use komrade_hq_shell::{Connection, Timestamp};
-use komrade_walkie_talkie_api::Kind;
+use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
 use crate::view::{Empty, Older};
@@ -35,6 +35,24 @@ pub fn kind(kind: Kind) -> &'static str {
         // The daemon is newer than this window, and its text is there all the same.
         Kind::Unknown => "message",
     }
+}
+
+/// The subject to show over the body of `message`, in which an agent asks its question. Nothing when it says no more than
+/// that of the `safehouse`, which is over all of its messages.
+pub fn subject_over<'m>(message: &'m Message, safehouse: &MailText) -> Option<&'m str> {
+    let subject = message.subject.as_ref()?.as_str().trim();
+    let is_new = !subject.is_empty() && without_re(subject) != without_re(safehouse.as_str());
+    is_new.then_some(subject)
+}
+
+fn without_re(subject: &str) -> &str {
+    let mut subject = subject.trim();
+    while let Some((re, rest)) = subject.split_once(':')
+        && re.eq_ignore_ascii_case("re")
+    {
+        subject = rest.trim_start();
+    }
+    subject
 }
 
 /// What the last line of a list says of the safehouses that it does not have.
@@ -113,6 +131,25 @@ mod tests {
         let two_hours_east = FixedOffset::east_opt(2 * 60 * 60).unwrap();
         let late = at("2026-12-09T23:00:00Z");
         assert_eq!(when(late, now, two_hours_east), "01:00");
+    }
+
+    #[test]
+    fn a_message_says_its_subject_unless_the_safehouse_does() {
+        let now = at("2026-12-10T09:00:00Z");
+        let safehouse = "sh-7f3a9c-813".parse().unwrap();
+        let listed = crate::fixtures::messages_at(&safehouse, now).unwrap();
+        let mut message = listed.messages[0].message.clone().unwrap();
+        let mut over = |subject: Option<&str>| {
+            message.subject = subject.map(MailText::new);
+            let says = subject_over(&message, &MailText::new("Offsets: which order?"));
+            says.map(str::to_owned)
+        };
+
+        assert_eq!(over(Some("Which one?")).as_deref(), Some("Which one?"));
+        assert_eq!(over(Some("Offsets: which order?")), None);
+        assert_eq!(over(Some("Re: RE: Offsets: which order?")), None);
+        assert_eq!(over(Some(" ")), None);
+        assert_eq!(over(None), None);
     }
 
     #[test]

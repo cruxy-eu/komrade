@@ -680,6 +680,7 @@ It opens at the first one that I did not read, and at its end when I read them a
 - **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
   Its message says so, and since when.
   *Assumed*: its options are shown and cannot be chosen until I can answer in the window.
+- **A message has its own subject over its text**, unless that is the subject of the safehouse, or the "Re:" of it: an agent asks its question there.
 - **A message is shown as plain text**, whole, as it was written, and one that the daemon cannot read has a card that says so.
 - **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
 - **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
