@@ -78,7 +78,12 @@ async fn marking_twice_is_the_same_as_once() {
 async fn a_question_that_i_read_waits_for_my_answer_and_an_escalation_does_not() {
     let mut mail = Mail::new();
     for (request, says) in [
-        ("1", Says::Question { options: None }),
+        (
+            "1",
+            Says::Question {
+                asks: Box::default(),
+            },
+        ),
         ("2", Says::Escalation),
     ] {
         let message = SendMessage {
@@ -92,7 +97,7 @@ async fn a_question_that_i_read_waits_for_my_answer_and_an_escalation_does_not()
     mail.mark(Actor::Me, up_to(2, 2)).await.unwrap();
 
     let mine = mail.mine().await.unwrap();
-    let waits: Vec<_> = mine.waits.iter().map(|it| it.id.clone()).collect();
+    let waits: Vec<_> = mine.waits.iter().map(|it| it.message.id.clone()).collect();
     assert_eq!((mine.unread, waits), (0, vec![message_id(1)]));
     mail.reply(Actor::Me, replying("a", 1, "Main."))
         .await
@@ -117,7 +122,9 @@ async fn a_damaged_message_that_i_was_shown_is_read_too() {
 async fn a_damaged_question_that_i_was_shown_is_read_and_still_waits() {
     let mut mail = Mail::new();
     let question = SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note("1", "tom", "Which base?")
     };
     mail.send(agent(API), question).await.unwrap();
@@ -154,7 +161,9 @@ async fn a_position_after_the_last_message_marks_that_safehouse_alone_and_none_t
 async fn my_mail_is_another_one_also_when_a_save_only_seemed_to_fail() {
     let mut mail = Mail::new();
     let question = SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note("1", "tom", "Which base?")
     };
     mail.send(agent(API), question).await.unwrap();

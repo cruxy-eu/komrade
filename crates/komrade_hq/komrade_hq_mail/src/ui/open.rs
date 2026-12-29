@@ -12,7 +12,7 @@ use komrade_hq_shell::Attention;
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::{Address, MessageId, SafehouseId};
-use komrade_walkie_talkie_api::{KeptMessage, MailText, Message, Opener, Writer};
+use komrade_walkie_talkie_api::{Choice, KeptMessage, MailText, Message, Opener, Writer};
 
 use super::{Around, Run, address, chip, kind, on_one_line, waits};
 use crate::state::MailCommand;
@@ -391,7 +391,7 @@ impl Drawing {
 
     fn body(&self, message: &Message) -> Div {
         let theme = &self.theme;
-        let options = message.options.iter().zip(1..);
+        let options = message.asks.as_ref().map_or(&[][..], |it| &it.options);
         let text = message.body.as_str();
         let subject = words::subject_over(message, &self.subject);
         div()
@@ -418,8 +418,8 @@ impl Drawing {
                         cut.of
                     ))
             }))
-            .children((!message.options.is_empty()).then(|| {
-                let option = |(option, number): (&MailText, usize)| {
+            .children((!options.is_empty()).then(|| {
+                let option = |(option, number): (&Choice, usize)| {
                     div()
                         .flex()
                         .items_start()
@@ -436,7 +436,7 @@ impl Drawing {
                                 .min_w_0()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text)
-                                .child(option.as_str().to_owned()),
+                                .child(option.answer.as_str().to_owned()),
                         )
                 };
                 div()
@@ -444,7 +444,7 @@ impl Drawing {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .children(options.map(option))
+                    .children(options.iter().zip(1..).map(option))
             }))
     }
 }

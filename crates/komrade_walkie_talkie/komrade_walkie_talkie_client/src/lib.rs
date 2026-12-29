@@ -14,14 +14,14 @@ use komrade_control_client::{
 };
 
 pub use komrade_walkie_talkie_api::{
-    Address, Ask, Check, CheckError, Checked, Cut, Ended, Field, KeptMessage, Kind, LastMessage,
-    ListError, ListMessages, ListSafehouses, ListedMessages, ListedSafehouse, ListedSafehouses,
-    MailReference, MailReferenceError, MailText, Mark, MarkAs, MarkError, Message, MessageId,
-    MessageReference, MessageReferenceError, Messages, MessagesError, MessagesOf, MyMail,
-    MyMailChange, Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError,
-    ReadSafehouse, Reply, SafehouseId, Scope, Send, SendError, SendKind, Sent, SessionAddress,
-    SessionId, Since, Then, Timestamp, WaitForMail, Waited, Waiting, WaitsForMain, WalkieTalkie,
-    WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Address, Advice, Ask, Asks, Check, CheckError, Checked, Choice, Cut, Ended, Field, KeptMessage,
+    Kind, Lacking, LastMessage, ListError, ListMessages, ListSafehouses, ListedMessages,
+    ListedSafehouse, ListedSafehouses, MailReference, MailReferenceError, MailText, Mark, MarkAs,
+    MarkError, Message, MessageId, MessageReference, MessageReferenceError, Messages,
+    MessagesError, MessagesOf, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only, Opener,
+    Reaches, Read, ReadError, ReadSafehouse, Reply, SafehouseId, Scope, Send, SendError, SendKind,
+    Sent, SessionAddress, SessionId, Since, Then, Timestamp, Undoing, WaitForMail, Waited, Waiting,
+    WaitsForMain, WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.

@@ -5,6 +5,7 @@
 //! in a `Debug`.
 
 mod addresses;
+mod asks;
 mod contracts;
 mod delivery;
 mod events;
@@ -21,6 +22,10 @@ pub use addresses::{
     AddressBook, Addresses, AddressesError, Ended, FindAddressError, KnownProject, KnownWorkspace,
     KnownWorkspaces, Placed, Stands,
 };
+pub use asks::{
+    Advice, Asks, AsksError, Choice, Choices, ChoicesError, HoldsUp, HoldsUpError, Lacking,
+    Undoing, Why, WhyError,
+};
 pub use contracts::{
     Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
     MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage, ScopePage, Since,
@@ -29,13 +34,13 @@ pub use delivery::{
     AgentProcess, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted, Moment, Rest,
     Speaks, TakeDelivery, Turn,
 };
-pub use events::{Moved, MovedKind, WalkieTalkieEvent};
+pub use events::{Moved, WalkieTalkieEvent};
 pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, Reader, Safehouse,
-    SafehouseError, Says, Writer,
+    BareKind, Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, Reader,
+    Safehouse, SafehouseError, Says, Writer,
 };
 pub use requests::{
     Actor, Answer, Arrived, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage,
@@ -46,10 +51,10 @@ pub use requests::{
 };
 pub use scope::{Filed, Scope};
 pub use text::{
-    Body, BodyError, Options, OptionsError, Question, QuestionError, ReplyBody, ReplyBodyError,
-    RequestId, RequestIdError, Subject, SubjectError,
+    Body, BodyError, Question, QuestionError, ReplyBody, ReplyBodyError, RequestId, RequestIdError,
+    Subject, SubjectError,
 };
 pub use walkie_talkie::{
-    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, LoadedSummary,
-    MailConfig, Output, Ticket, ToSend, WalkieTalkie, Wanted,
+    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,
+    Ticket, ToSend, WalkieTalkie, Wanted,
 };

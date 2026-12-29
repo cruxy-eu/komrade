@@ -5,8 +5,12 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
+use crate::asks::{as_asked, missing};
 use crate::messages::{ListMessages, MessagesOf};
-use crate::{MailReference, MailText, MessageReference, Timestamp, WalkieTalkie};
+use crate::{
+    Advice, Asks, Choice, Lacking, MailReference, MailText, MessageReference, Timestamp, Undoing,
+    WalkieTalkie,
+};
 
 /// Every operation of the Walkie Talkie, as one value: what a server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -40,7 +44,10 @@ impl AnyOperation for WalkieTalkieOperation {
 /// `send`: sends a message.
 ///
 /// `{ "operation": "send", "request": "r-8f2k1q9z", "to": "claude@api", "type": "note", "subject": "…", "body": "…" }`
+///
+/// A field that the daemon does not know is refused, and never dropped: what somebody meant to say would be missing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Send {
     /// Made by the client for one message. The same one again has the first answer, and sends nothing more.
     pub request: String,
@@ -51,9 +58,13 @@ pub struct Send {
     pub subject: MailText,
     #[serde(default, skip_serializing_if = "MailText::is_empty")]
     pub body: MailText,
-    /// The answers that a question gives to choose from.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<MailText>,
+    /// The answers that a question gives to choose from. The rest of what a question can say is for [`Ask`].
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "as_asked::options"
+    )]
+    pub options: Vec<Choice>,
     /// The workspace that my own short forms start from. That of a session is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub near: Option<WorkspaceAddress>,
@@ -78,20 +89,48 @@ pub enum SendKind {
     Escalation,
 }
 
-/// `ask`: sends a question, which opens a safehouse. Only a session asks: I send a question.
+/// `ask`: sends a question. Only a session asks: I send a question. One to me with answers to choose from has to say what
+/// they lead to and what the asker would do ([`SendError::GoesBack`]).
 ///
-/// `{ "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "…", "options": ["yes", "no"] }`
+/// `{ "operation": "ask", "request": "r-1c77x0ab", "to": "tom", "question": "…", "options": [{ "answer": "main",
+/// "leads_to": "…" }, …], "advice": { "advises": "recommends", "answer": 1, "why": "…" }, "undoing": "can-be-undone",
+/// "holds_up": "…" }`
+///
+/// A field that the daemon does not know is refused, as in [`Send`], and so is one inside an answer or the advice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Ask {
     /// As in [`Send`].
     pub request: String,
     /// The address as it was typed, a short form too.
     pub to: String,
-    /// Its first line is the subject, and all of it is the body when it says more than that.
+    /// The subject, in one line, when there is a body. Without one its first line is the subject, and all of it is the body
+    /// when it says more than that.
     pub question: MailText,
-    /// The answers to choose from.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<MailText>,
+    #[serde(default, skip_serializing_if = "MailText::is_empty")]
+    pub body: MailText,
+    /// As in [`Send`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub r#in: Option<SafehouseId>,
+    /// These five as in [`Asks`].
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "as_asked::options"
+    )]
+    pub options: Vec<Choice>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "as_asked::advice"
+    )]
+    pub advice: Option<Advice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undoing: Option<Undoing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub holds_up: Option<MailText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub as_it_is: Option<MailText>,
 }
 
 impl Operation for Ask {
@@ -215,6 +254,9 @@ pub enum SendError {
         workspace: WorkspaceAddress,
         how: Ended,
     },
+    /// A question of a session to me, which I cannot decide on from what it says. The daemon remembers nothing of it.
+    #[error("the question does not say {}", missing(lacks))]
+    GoesBack { lacks: Vec<Lacking> },
     #[error("that is your own address")]
     ToYourself,
     /// Also when the sender neither sent nor received it, so nobody learns what is there.
@@ -264,6 +306,10 @@ pub enum Field {
     Question,
     Body,
     Options,
+    Advice,
+    Undoing,
+    HoldsUp,
+    AsItIs,
 }
 
 impl fmt::Display for Field {
@@ -274,6 +320,10 @@ impl fmt::Display for Field {
             Self::Question => "question",
             Self::Body => "body",
             Self::Options => "answers to choose from",
+            Self::Advice => "advice",
+            Self::Undoing => "word on undoing it",
+            Self::HoldsUp => "text of what waits",
+            Self::AsItIs => "reason why it goes as it is",
         })
     }
 }
@@ -384,8 +434,9 @@ pub struct Message {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<MailText>,
     pub body: MailText,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<MailText>,
+    /// What a question says next to its words. Missing when that is nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Box<Asks>>,
     pub sent_at: Timestamp,
     /// Missing when the body is whole.
     #[serde(default, skip_serializing_if = "Option::is_none")]

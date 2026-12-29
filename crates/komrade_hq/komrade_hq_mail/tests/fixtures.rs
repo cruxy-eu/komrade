@@ -39,7 +39,7 @@ fn every_safehouse_of_the_fixtures_can_be_opened() {
         .messages
         .iter()
         .filter_map(|it| it.message.as_ref());
-    let question = question.filter(|it| !it.options.is_empty());
+    let question = question.filter(|it| it.asks.as_ref().is_some_and(|it| !it.options.is_empty()));
     let asked: Vec<_> = question.map(|it| it.id.clone()).collect();
     assert_eq!(
         asked, open.waits,

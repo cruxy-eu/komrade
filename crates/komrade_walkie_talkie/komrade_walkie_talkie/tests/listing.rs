@@ -81,7 +81,9 @@ async fn a_damaged_last_message_hides_no_safehouse_of_mine() {
 async fn a_workspace_has_the_safehouses_of_all_its_sessions_with_what_is_left_for_me() {
     let mut mail = Mail::new();
     let ask = SendMessage {
-        says: Says::Question { options: None },
+        says: Says::Question {
+            asks: Box::default(),
+        },
         ..note("1", "tom", "Which base?")
     };
     mail.send(agent(REVIEWER), ask).await.unwrap();

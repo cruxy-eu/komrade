@@ -1,7 +1,7 @@
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
 use serde::{Deserialize, Serialize};
 
-use crate::{Kind, ListedSafehouse, MailText, Timestamp};
+use crate::{Asks, Cut, Kind, ListedSafehouse, MailText, Timestamp};
 
 /// The live state: my own mailbox.
 ///
@@ -12,7 +12,7 @@ pub struct MyMail {
     pub me: Address,
     /// How many messages to me I did not read.
     pub unread: usize,
-    /// What wants an answer or an action of me, the oldest first.
+    /// What wants an answer or an action of me, by ID, which is the oldest first.
     pub waits: Vec<Waiting>,
     /// Those with something unread or a question to me, and the 50 newest of the others, by ID.
     pub safehouses: Vec<ListedSafehouse>,
@@ -21,7 +21,7 @@ pub struct MyMail {
     pub unreadable: Vec<SafehouseId>,
 }
 
-/// A message that somebody waits for me to answer, or to act on.
+/// A message that somebody waits for me to answer, or to act on, with all that it says. It never changes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Waiting {
     pub message: MessageId,
@@ -36,18 +36,31 @@ pub struct Waiting {
     /// In the words of whoever it is from.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject: Option<MailText>,
+    /// As in a [`Message`](crate::Message), and what follows too.
+    pub body: MailText,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asks: Option<Box<Asks>>,
     pub sent_at: Timestamp,
+    /// Missing when the body is whole. `read` has all of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cut: Option<Cut>,
 }
 
 /// What one part of my mailbox is now.
 ///
-/// `{ "change": "waits-changed", "unread": 0, "waits": [] }`
+/// `{ "change": "waiting-left", "message": "msg-7f3a9c-815" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "change", rename_all = "kebab-case")]
 pub enum MyMailChange {
-    WaitsChanged {
+    UnreadChanged {
         unread: usize,
-        waits: Vec<Waiting>,
+    },
+    WaitingChanged {
+        waiting: Box<Waiting>,
+    },
+    /// Nobody waits for me to do something about it any more.
+    WaitingLeft {
+        message: MessageId,
     },
     SafehouseChanged {
         safehouse: Box<ListedSafehouse>,
@@ -69,12 +82,20 @@ impl MyMail {
     /// What to apply to this one to have `later`, which is the same person's.
     pub fn changes_to(&self, later: &Self) -> Vec<MyMailChange> {
         let mut changes = Vec::new();
-        if (self.unread, &self.waits) != (later.unread, &later.waits) {
-            changes.push(MyMailChange::WaitsChanged {
+        if self.unread != later.unread {
+            changes.push(MyMailChange::UnreadChanged {
                 unread: later.unread,
-                waits: later.waits.clone(),
             });
         }
+        let changed = later.waits.iter().filter(|it| !self.waits.contains(it));
+        changes.extend(changed.map(|it| MyMailChange::WaitingChanged {
+            waiting: Box::new(it.clone()),
+        }));
+        let waits = |id: &MessageId| later.waits.iter().any(|it| it.message == *id);
+        let left = self.waits.iter().filter(|it| !waits(&it.message));
+        changes.extend(left.map(|it| MyMailChange::WaitingLeft {
+            message: it.message.clone(),
+        }));
         let changed = later.safehouses.iter();
         let changed = changed.filter(|it| !self.safehouses.contains(it));
         changes.extend(changed.map(|it| MyMailChange::SafehouseChanged {
@@ -94,10 +115,17 @@ impl MyMail {
     /// Takes in `change`, and nothing of one that is [`Unknown`](MyMailChange::Unknown).
     pub fn apply(&mut self, change: MyMailChange) {
         match change {
-            MyMailChange::WaitsChanged { unread, waits } => {
-                self.unread = unread;
-                self.waits = waits;
+            MyMailChange::UnreadChanged { unread } => self.unread = unread,
+            MyMailChange::WaitingChanged { waiting } => {
+                let at = self
+                    .waits
+                    .binary_search_by(|it| it.message.cmp(&waiting.message));
+                match at {
+                    Ok(at) => self.waits[at] = *waiting,
+                    Err(at) => self.waits.insert(at, *waiting),
+                }
             }
+            MyMailChange::WaitingLeft { message } => self.waits.retain(|it| it.message != message),
             MyMailChange::SafehouseChanged { safehouse } => {
                 match self
                     .safehouses

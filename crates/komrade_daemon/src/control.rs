@@ -2309,6 +2309,12 @@ pub(crate) mod tests {
             to: Fleet::default().me().to_string(),
             question: MailText::new("Which base?"),
             options: vec![],
+            body: MailText::default(),
+            r#in: None,
+            advice: None,
+            undoing: None,
+            holds_up: None,
+            as_it_is: None,
         };
         let asked = WalkieTalkieClient::new(agent.unwrap()).ask(&ask).await;
         asked.unwrap().unwrap();
@@ -2324,16 +2330,15 @@ pub(crate) mod tests {
                 let StreamMessage::Change(change) = followed.next().await.unwrap() else {
                     panic!("only changes come after the snapshot");
                 };
-                if let MyMailChange::WaitsChanged { waits, unread } = change.change {
-                    return (waits, unread);
+                if let MyMailChange::WaitingLeft { message } = change.change {
+                    return message;
                 }
             }
         };
         let in_time = tokio::time::timeout(LONG_ENOUGH, waits_no_more).await;
 
-        assert_eq!(before.state.waits.len(), 1);
-        let (waits, unread) = in_time.expect("it is told in time");
-        assert_eq!((waits.len(), unread), (0, 1));
+        let waited: Vec<_> = before.state.waits.iter().map(|it| &it.message).collect();
+        assert_eq!(waited, [&in_time.expect("it is told in time")]);
     }
 
     /// Ending the session `by-hand` with its worktree, agreeing to `lose` that.

@@ -8,7 +8,8 @@ use std::fmt;
 use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie::{
-    Body, Comes, Holder, Kind, Message, MessageSummary, Options, RequestId, Subject, Writer,
+    Advice, Asks, BareKind, Body, Choices, Comes, Holder, HoldsUp, Kind, Message, MessageSummary,
+    RequestId, Subject, Undoing, Why, Writer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -56,18 +57,58 @@ impl fmt::Debug for SummaryRow {
     }
 }
 
+/// A field that this build does not know makes the document one that it cannot read: a question without a part that its asker
+/// said, such as that it is final, would be another question.
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct KeptMessage {
     kind: KeptKind,
-    /// The answers that a question gives to choose from, when it gives any.
+    /// The answers that a question gives to choose from, when it gives any. This and what follows up to `subject` is said of
+    /// a question alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    options: Option<Vec<String>>,
+    options: Option<Vec<KeptChoice>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    advice: Option<KeptAdvice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    undoing: Option<KeptUndoing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    holds_up: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    as_it_is: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     typed_to: Option<String>,
     in_reply_to: Option<MessageId>,
     sent_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptChoice {
+    answer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    leads_to: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+enum KeptAdvice {
+    /// The number of the answer.
+    Recommends {
+        answer: usize,
+        why: String,
+    },
+    NoPreference {
+        why: String,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptUndoing {
+    CanBeUndone,
+    Final,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -139,20 +180,42 @@ pub(crate) fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
 
 /// The row of `message`.
 pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
-    let (kind, options) = match &message.kind {
-        Kind::Note => (KeptKind::Note, None),
-        Kind::Question { options } => (KeptKind::Question, options.as_ref()),
+    let nothing = Asks::default();
+    let (kind, asks) = match &message.kind {
+        Kind::Note => (KeptKind::Note, &nothing),
+        Kind::Question { asks } => (KeptKind::Question, &**asks),
         Kind::Answer {
             comes: Comes::First,
-        } => (KeptKind::Answer, None),
+        } => (KeptKind::Answer, &nothing),
         Kind::Answer {
             comes: Comes::Later,
-        } => (KeptKind::LaterAnswer, None),
-        Kind::Escalation => (KeptKind::Escalation, None),
+        } => (KeptKind::LaterAnswer, &nothing),
+        Kind::Escalation => (KeptKind::Escalation, &nothing),
     };
     let document = KeptMessage {
         kind,
-        options: options.map(|options| options.iter().map(str::to_owned).collect()),
+        options: asks.choices().map(|choices| {
+            let choices = choices.iter().map(|it| KeptChoice {
+                answer: it.answer().to_owned(),
+                leads_to: it.leads_to().map(str::to_owned),
+            });
+            choices.collect()
+        }),
+        advice: asks.advice().map(|advice| match advice {
+            Advice::Recommends { answer, why } => KeptAdvice::Recommends {
+                answer: *answer,
+                why: why.as_str().to_owned(),
+            },
+            Advice::NoPreference { why } => KeptAdvice::NoPreference {
+                why: why.as_str().to_owned(),
+            },
+        }),
+        undoing: asks.undoing().map(|undoing| match undoing {
+            Undoing::CanBeUndone => KeptUndoing::CanBeUndone,
+            Undoing::Final => KeptUndoing::Final,
+        }),
+        holds_up: asks.holds_up().map(|it| it.as_str().to_owned()),
+        as_it_is: asks.as_it_is().map(|it| it.as_str().to_owned()),
         subject: (message.subject.as_ref()).map(|it| it.as_str().to_owned()),
         typed_to: message.typed_to.clone(),
         in_reply_to: message.in_reply_to.clone(),
@@ -179,7 +242,8 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
 
 /// The message that `row` is.
 pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
-    let document = parsed(&row.summary)?;
+    let mut document = parsed(&row.summary)?;
+    let kind = kind_of(&mut document)?;
     let (typed_to, in_reply_to) = (document.typed_to.clone(), document.in_reply_to.clone());
     let summary = summary_of(&row.summary, document)?;
     Ok(Message {
@@ -191,7 +255,7 @@ pub(crate) fn read(row: &MessageRow) -> Result<Message, KeptMessageError> {
         holder: read_holder(&row.holder)
             .ok_or_else(|| not_a_message("nobody that this build knows holds it"))?,
         typed_to,
-        kind: summary.kind,
+        kind,
         subject: summary.subject,
         body: Body::new(&row.body).map_err(not_a_message)?,
         in_reply_to,
@@ -205,17 +269,68 @@ pub(crate) fn read_summary(row: &SummaryRow) -> Result<MessageSummary, KeptMessa
     summary_of(row, parsed(row)?)
 }
 
+/// The kind of a message with what a question says, which it takes out of `document`.
+fn kind_of(document: &mut KeptMessage) -> Result<Kind, KeptMessageError> {
+    let asks = asks_of(document)?;
+    Ok(match document.kind {
+        KeptKind::Question => Kind::Question {
+            asks: Box::new(asks),
+        },
+        _ if asks != Asks::default() => {
+            return Err(not_a_message("it is no question, and says what one does"));
+        }
+        KeptKind::Note => Kind::Note,
+        KeptKind::Answer => Kind::Answer {
+            comes: Comes::First,
+        },
+        KeptKind::LaterAnswer => Kind::Answer {
+            comes: Comes::Later,
+        },
+        KeptKind::Escalation => Kind::Escalation,
+    })
+}
+
+fn asks_of(document: &mut KeptMessage) -> Result<Asks, KeptMessageError> {
+    let options = document.options.take().map(|options| {
+        let options = options.into_iter().map(|it| (it.answer, it.leads_to));
+        Choices::new(&options.collect::<Vec<_>>())
+    });
+    let why = |why: String| Why::new(&why).map_err(not_a_message);
+    let advice = document.advice.take().map(|advice| {
+        Ok(match advice {
+            KeptAdvice::Recommends { answer, why: said } => Advice::Recommends {
+                answer,
+                why: why(said)?,
+            },
+            KeptAdvice::NoPreference { why: said } => Advice::NoPreference { why: why(said)? },
+        })
+    });
+    let undoing = document.undoing.take().map(|undoing| match undoing {
+        KeptUndoing::CanBeUndone => Undoing::CanBeUndone,
+        KeptUndoing::Final => Undoing::Final,
+    });
+    let holds_up = document.holds_up.take().map(|it| HoldsUp::new(&it));
+    let asks = Asks::new(
+        options.transpose().map_err(not_a_message)?,
+        advice.transpose()?,
+        undoing,
+        holds_up.transpose().map_err(not_a_message)?,
+        document.as_it_is.take().map(why).transpose()?,
+    );
+    asks.map_err(not_a_message)
+}
+
 fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
     serde_json::from_str(&row.message).map_err(|error| not_a_message(place_of(&error)))
 }
 
+/// What a list says of it. What a question says next to its words is not looked at: one whose parts are damaged is listed, and
+/// is damaged once it is read.
 fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary, KeptMessageError> {
     let is_answer = matches!(document.kind, KeptKind::Answer | KeptKind::LaterAnswer);
     if is_answer && document.subject.is_some() {
         return Err(not_a_message("it is an answer, and has a subject"));
     }
-    let options = document.options.map(|options| Options::new(&options));
-    let options = options.transpose().map_err(not_a_message)?;
     Ok(MessageSummary {
         id: row.id.parse().map_err(not_a_message)?,
         safehouse: row
@@ -225,15 +340,10 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
         from: row.sender.parse::<Address>().map_err(not_a_message)?,
         by: read_writer(&row.writer)?,
         kind: match document.kind {
-            KeptKind::Note => Kind::Note,
-            KeptKind::Question => Kind::Question { options },
-            KeptKind::Answer => Kind::Answer {
-                comes: Comes::First,
-            },
-            KeptKind::LaterAnswer => Kind::Answer {
-                comes: Comes::Later,
-            },
-            KeptKind::Escalation => Kind::Escalation,
+            KeptKind::Note => BareKind::Note,
+            KeptKind::Question => BareKind::Question,
+            KeptKind::Answer | KeptKind::LaterAnswer => BareKind::Answer,
+            KeptKind::Escalation => BareKind::Escalation,
         },
         subject: match document.subject {
             Some(subject) => Some(Subject::new(&subject).map_err(not_a_message)?),
@@ -264,6 +374,22 @@ fn place_of(error: &serde_json::Error) -> String {
 mod tests {
     use super::*;
 
+    fn asks() -> Asks {
+        let choices = [("release/0.19", Some("ships on Friday")), ("main", None)];
+        let why = |why| Why::new(why).unwrap();
+        Asks::new(
+            Some(Choices::new(&choices).unwrap()),
+            Some(Advice::Recommends {
+                answer: 1,
+                why: why("two customers wait"),
+            }),
+            Some(Undoing::CanBeUndone),
+            Some(HoldsUp::new("the release").unwrap()),
+            Some(why("nobody knows")),
+        )
+        .unwrap()
+    }
+
     fn question() -> Message {
         Message {
             id: "msg-7f3a9c-815".parse().unwrap(),
@@ -276,7 +402,7 @@ mod tests {
             holder: Holder::Me,
             typed_to: Some("tom".to_owned()),
             kind: Kind::Question {
-                options: Some(Options::new(&["release/0.19", "main"]).unwrap()),
+                asks: Box::new(asks()),
             },
             subject: Some(Subject::new("Which base?").unwrap()),
             body: Body::new("Release\nor main?").unwrap(),
@@ -299,7 +425,10 @@ mod tests {
                     sender: "claude@kp/0.19/api".to_owned(),
                     writer: "session:a1b2c3d4".to_owned(),
                     message: concat!(
-                        r#"{"kind":"question","options":["release/0.19","main"],"#,
+                        r#"{"kind":"question","options":["#,
+                        r#"{"answer":"release/0.19","leads_to":"ships on Friday"},{"answer":"main"}],"#,
+                        r#""advice":{"recommends":{"answer":1,"why":"two customers wait"}},"#,
+                        r#""undoing":"can-be-undone","holds_up":"the release","as_it_is":"nobody knows","#,
                         r#""subject":"Which base?","typed_to":"tom","#,
                         r#""in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}"#
                     )
@@ -336,6 +465,24 @@ mod tests {
 
             assert_eq!(row.holder, column);
             assert_eq!(read(&row), Ok(message));
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_question_that_this_build_does_not_know_is_never_left_out_in_silence() {
+        let row = write(&question()).unwrap();
+        for (known, unknown) in [
+            (r#""undoing":"can-be-undone""#, r#""undoing":"in-an-hour""#),
+            (r#""holds_up":"#, r#""goes_on_at":"#),
+            (r#"{"answer":"main"}"#, r#"{"answer":"main","final":true}"#),
+            (r#""recommends":{"#, r#""prefers":{"#),
+            (r#""recommends":{"#, r#""recommends":{"sure":true,"#),
+            (r#""kind":"question""#, r#""kind":"note""#),
+        ] {
+            let mut later = row.clone();
+            later.summary.message = row.summary.message.replace(known, unknown);
+            assert_ne!(later, row, "`{known}` is in it");
+            assert!(read(&later).is_err(), "`{unknown}`");
         }
     }
 

@@ -131,11 +131,6 @@ impl MailStore for MemoryMailStore {
         message.map(|it| mail.read(it)).transpose()
     }
 
-    async fn summary(&self, id: &MessageId) -> Result<Option<MessageSummary>, MailStoreError> {
-        let message = self.message(id).await?;
-        Ok(message.as_ref().map(MessageSummary::from))
-    }
-
     async fn safehouse_of(
         &self,
         id: &MessageId,

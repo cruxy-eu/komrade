@@ -3,6 +3,7 @@
 //! What I read is in the theme of the Walkie Talkie, and what an agent reads is plain. The facts come first in both.
 
 mod listen;
+mod question;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -13,14 +14,17 @@ use std::time::Duration;
 use backon::{ConstantBuilder, Retryable};
 use clap::{Args, ValueEnum};
 use humantime_serde::re::humantime;
-use komrade_agents::{LineWidth, MailToRead, MailWriter, mail_text, quoted_cell};
+use komrade_agents::{
+    AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,
+    mail_text, quoted_cell,
+};
 use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
-    Address, Ask, Check, CheckError, Checked, ListSafehouses, ListedSafehouse, ListedSafehouses,
-    MailReference, MailText, Message, MessageReference, MessagesOf, Only, Opener, Reaches, Read,
-    Reply, SafehouseId, Send, SendError, SendKind, Sent, Then, Timestamp, WaitForMail, Waited,
-    WaitsForMain, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    Address, Advice, Ask, Check, CheckError, Checked, Field, ListSafehouses, ListedSafehouse,
+    ListedSafehouses, MailReference, MailText, Message, MessageReference, MessagesOf, Only, Opener,
+    Reaches, Read, Reply, SafehouseId, Send, SendError, SendKind, Sent, Then, Timestamp, Undoing,
+    WaitForMail, Waited, WaitsForMain, WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -46,6 +50,7 @@ const TRIES: usize = 3;
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
 pub use listen::{RadioListenArgs, radio_listen};
+use question::AsksArgs;
 
 /// What everything of `komrade radio` takes.
 #[derive(Args)]
@@ -81,8 +86,9 @@ pub struct RadioSendArgs {
     #[arg(long = "type", value_enum, default_value = "note")]
     pub kind: SentKind,
 
-    /// The answers that a question gives to choose from, as `release/0.19,main`
-    #[arg(long, value_delimiter = ',')]
+    /// An answer that a question gives to choose from, and what it leads to, as `main: 0.19 ships with the bug`. Once for
+    /// each, 2 to 8
+    #[arg(long = "option", value_name = "ANSWER: LEADS TO", allow_hyphen_values = true, value_parser = question::text)]
     pub options: Vec<String>,
 
     /// The safehouse that it goes on in, as `sh-7f3a9c-813`. A new one when it is left out
@@ -166,13 +172,24 @@ pub struct RadioAskArgs {
     #[arg(long)]
     pub to: String,
 
-    /// The question. Its first line is what a list shows of it
+    /// The question, in one line. Without a body it may have more, and a list shows the first one
     #[arg(required = true)]
     pub question: Vec<String>,
 
-    /// The answers to choose from, as `release/0.19,main`
-    #[arg(long, value_delimiter = ',')]
-    pub options: Vec<String>,
+    /// What else there is to say
+    #[arg(long, conflicts_with = "body_file")]
+    pub body: Option<String>,
+
+    /// The file that holds the body, or `-` for the standard input
+    #[arg(long)]
+    pub body_file: Option<PathBuf>,
+
+    /// The safehouse that it goes on in, as `sh-7f3a9c-813`. A new one when it is left out
+    #[arg(long = "in")]
+    pub within: Option<SafehouseId>,
+
+    #[command(flatten)]
+    pub asks: AsksArgs,
 
     /// The ID that an earlier try printed, so that the question is not sent twice
     #[arg(long)]
@@ -374,6 +391,16 @@ impl Radio {
                     "A message was sent with the request {request} before, and the daemon cannot read it any more: \
                      {reason}. Nothing more was sent."
                 )),
+                refused @ SendError::NotValid {
+                    field: Field::Options,
+                    ..
+                } => CmdError::failed(format!(
+                    "Nothing was sent: {refused}. In `--option` the answer ends at the first `: `, and what it leads to \
+                     follows. One that is part of the answer is written `\\: `."
+                )),
+                SendError::GoesBack { lacks } => {
+                    CmdError::failed(format!("Nothing was sent: {}.", question::goes_back(&lacks)))
+                }
                 refused => CmdError::failed(format!("Nothing was sent: {refused}.")),
             }
             .into()
@@ -633,6 +660,12 @@ fn request_id() -> String {
 pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
     let body = body(args.body, args.body_file)?;
     let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
+    if radio.reader == Reader::Agent && args.kind == SentKind::Question {
+        bail!(CmdError::failed(
+            "Nothing was sent: an agent asks with `komrade radio ask --to <address> '<question>'`, which takes a body and \
+             `--in` too."
+        ));
+    }
     let (tried, request) = Tried::with(args.request);
     let send = Send {
         request,
@@ -645,7 +678,7 @@ pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
         },
         subject: MailText::new(args.subject),
         body: MailText::new(body),
-        options: args.options.into_iter().map(MailText::new).collect(),
+        options: args.options.iter().map(|it| question::choice(it)).collect(),
         r#in: args.within,
     };
     let sent = radio.send(&send, tried).await?;
@@ -654,13 +687,26 @@ pub async fn radio_send(args: RadioSendArgs) -> Result<(), CmdError> {
 
 /// Ask a question, and wait for the answer when that is asked for.
 pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
+    let unclear = |error| CmdError::failed(format!("Nothing was sent: {error}."));
+    let question = question::question(args.question).map_err(unclear)?;
+    let options: Vec<_> = (args.asks.options.iter())
+        .map(|it| question::choice(it))
+        .collect();
+    let advice = question::advice(&args.asks, &options).map_err(unclear)?;
+    let body = body(args.body, args.body_file)?;
     let radio = Radio::tuned(args.radio.daemon, Asks::from_env()?).await?;
     let (tried, request) = Tried::with(args.request);
     let ask = Ask {
         request,
         to: args.to,
-        question: MailText::new(args.question.join(" ")),
-        options: args.options.into_iter().map(MailText::new).collect(),
+        question: MailText::new(question),
+        body: MailText::new(body),
+        r#in: args.within,
+        options,
+        advice,
+        undoing: question::undoing(&args.asks),
+        holds_up: args.asks.holds_up.map(MailText::new),
+        as_it_is: args.asks.as_it_is.map(MailText::new),
     };
     let sent = radio.ask(&ask, tried).await?;
     if !args.waits.wait {
@@ -1071,10 +1117,38 @@ fn to_read(messages: &[Message]) -> Vec<MailToRead<'_>> {
             .to_string(),
         subject: message.subject.as_ref().map(MailText::as_str),
         body: message.body.as_str(),
-        options: message.options.iter().map(MailText::as_str).collect(),
+        asks: asks_to_read(message),
         cut_of: message.cut.map(|cut| cut.of),
     });
     to_read.collect()
+}
+
+fn asks_to_read(message: &Message) -> AsksToRead<'_> {
+    let Some(asks) = &message.asks else {
+        return AsksToRead::default();
+    };
+    let options = asks.options.iter().map(|it| ChoiceToRead {
+        answer: it.answer.as_str(),
+        leads_to: it.leads_to.as_ref().map(MailText::as_str),
+    });
+    AsksToRead {
+        options: options.collect(),
+        advice: asks.advice.as_ref().map(|advice| match advice {
+            Advice::Recommends { answer, why } => AdviceToRead::Recommends {
+                answer: *answer,
+                why: why.as_str(),
+            },
+            Advice::NoPreference { why } => AdviceToRead::NoPreference { why: why.as_str() },
+            Advice::Unknown => AdviceToRead::Unknown,
+        }),
+        undoing: asks.undoing.map(|undoing| match undoing {
+            Undoing::CanBeUndone => UndoingToRead::CanBeUndone,
+            Undoing::Final => UndoingToRead::Final,
+            Undoing::Unknown => UndoingToRead::Unknown,
+        }),
+        holds_up: asks.holds_up.as_ref().map(MailText::as_str),
+        as_it_is: asks.as_it_is.as_ref().map(MailText::as_str),
+    }
 }
 
 fn mail_writer(written_by: Writer) -> MailWriter {
@@ -1181,7 +1255,7 @@ mod tests {
         KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked};
+    use komrade_walkie_talkie_client::{Choice, Kind, Lacking, ListError, NotMarked};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
@@ -1206,7 +1280,7 @@ mod tests {
             asked_by: None,
             subject: Some(text("The port is 7001")),
             body: MailText::default(),
-            options: vec![],
+            asks: None,
             sent_at: Timestamp::UNIX_EPOCH,
             cut: None,
         }
@@ -1353,7 +1427,7 @@ mod tests {
             request: "r-8f2k1q9z".to_owned(),
             to: "tom".to_owned(),
             question: text("Which base?"),
-            options: vec![text("release/0.19"), text("main")],
+            ..question()
         };
         let reply = Reply {
             request: "r-8f2k1q9z".to_owned(),
@@ -1371,6 +1445,35 @@ mod tests {
         assert!(sent[0].starts_with("login@kp/main: {"), "{sent:?}");
         assert!(sent[0].contains(r#""question":"Which base?""#), "{sent:?}");
         assert!(sent[1].contains(r#""message":"813""#), "{sent:?}");
+    }
+
+    #[tokio::test]
+    async fn a_question_that_goes_back_says_that_nothing_was_sent_and_what_to_say() {
+        let lacks = vec![Lacking::Advice];
+        let options = (Field::Options, "answers 1 and 2 are the same".to_owned());
+        for (refused, says) in [
+            (
+                SendError::GoesBack { lacks },
+                "`--recommend '<answer>: <why>'`",
+            ),
+            (
+                SendError::NotValid {
+                    field: options.0,
+                    reason: options.1,
+                },
+                r"is written `\: `",
+            ),
+        ] {
+            let daemon = daemon(Mail {
+                sent: Err(refused),
+                ..Mail::default()
+            });
+            let radio = tuned(&daemon, as_session()).await;
+            let said = soon(radio.ask(&question(), Tried::Never)).await;
+            let said = said.unwrap_err().to_string();
+            assert!(said.starts_with("Nothing was sent: "), "{said}");
+            assert!(said.contains(says), "{said}");
+        }
     }
 
     #[test]
@@ -1901,16 +2004,25 @@ mod tests {
         let agent = agent.daemon;
         let bodies = ["\n", "\t", "\"\\", "👩", "a\n"];
         for (number, body) in (0..15).zip(bodies.iter().cycle()) {
-            let send = Send {
+            // Each answer is another one.
+            let options = (0..8).map(|answer| Choice {
+                answer: text(&format!("{answer}{}", "\"".repeat(79))),
+                leads_to: Some(text(&"\"".repeat(200))),
+            });
+            let ask = Ask {
                 request: format!("request-{number}"),
-                to: "tom".to_owned(),
-                kind: SendKind::Question,
-                subject: text(&"\"".repeat(200)),
+                question: text(&"\"".repeat(200)),
                 body: MailText::new(body.repeat(10_000)),
-                options: vec![text(&"\"".repeat(80)); 8],
-                ..note()
+                options: options.collect(),
+                advice: Some(Advice::Recommends {
+                    answer: 8,
+                    why: text(&"\"".repeat(300)),
+                }),
+                undoing: Some(Undoing::CanBeUndone),
+                holds_up: Some(text(&"\"".repeat(200))),
+                ..question()
             };
-            let sent = soon(agent.walkie_talkie().send(&send)).await.unwrap();
+            let sent = soon(agent.walkie_talkie().ask(&ask)).await.unwrap();
             assert!(sent.is_ok(), "{sent:?}");
         }
 
@@ -1975,7 +2087,13 @@ mod tests {
             request: "r-8f2k1q9z".to_owned(),
             to: "tom".to_owned(),
             question: text("Which base?"),
+            body: MailText::default(),
+            r#in: None,
             options: vec![],
+            advice: None,
+            undoing: None,
+            holds_up: None,
+            as_it_is: None,
         }
     }
 

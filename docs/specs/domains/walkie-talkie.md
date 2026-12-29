@@ -209,22 +209,32 @@ A question is open until it has an answer.
 A question to me is answered quickly when it says all that I need, and most of that is for its asker to say.
 The [Hotline and the Briefing](hq.md#the-hotline-and-the-briefing) show it, and an agent that is asked is helped by the same.
 
-Today a question has a subject, a body and the answers to choose from.
-What follows is needed next to those, and none of it is built: it comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), which gives each its field.
+A question has a subject and a body, and says what follows next to them.
 All of it is optional, but for what makes a question to me [go back](#a-question-that-goes-back).
+What has no field yet comes with a later part of [step B5](../plan.md#b5-the-hotline-and-the-briefing).
 
-| A question can say | Because |
-|---|---|
-| What each answer leads to. | A choice between names decides nothing. This is what makes a question one that I answer on its row. |
-| Which answer it recommends, and why. | It is the one key I press most, and the reason lets me trust it or not. |
-| That it recommends nothing, and why. | An honest question is told from a careless one, and no answer is taken by the quick key. |
-| What it is about: the files at a commit, and the lines. | The code is shown where I decide, and the commit says which code, also when the agent commits again. |
-| That the code has to be looked at first. | Most questions are about code, and few need it. komrade cannot tell which. |
-| Whether what I decide can be turned round. | What is final is never taken by the quick key. |
-| What else waits for the answer, such as a pull request or another session. | It says what a delay costs. |
-| *Open*: [a time](../open-questions.md#an-agent-that-goes-on-by-itself), and what the asker does then. | The asker need not stand still for something small. |
+| A question can say | Because | Its field, and on the command line |
+|---|---|---|
+| The answers to choose from, and what each leads to. | A choice between names decides nothing. This is what makes a question one that I answer on its row. | `options`, each an `answer` and what it `leads_to`: `--option 'main: 0.19 ships with the bug'`, once for each |
+| Which answer it recommends, and why. | It is the one key I press most, and the reason lets me trust it or not. | `advice`, `recommends` with the number of the answer and `why`: `--recommend 'main: nothing needs a port'` |
+| That it recommends nothing, and why. | An honest question is told from a careless one, and no answer is taken by the quick key. | `advice`, `no-preference` with `why`: `--no-recommendation '…'` |
+| What it is about: the files at a commit, and the lines. | The code is shown where I decide, and the commit says which code, also when the agent commits again. | |
+| That the code has to be looked at first. | Most questions are about code, and few need it. komrade cannot tell which. | |
+| Whether what I decide can be turned round. | What is final is never taken by the quick key. | `undoing`, `can-be-undone` or `final`: `--can-undo`, `--final` |
+| What else waits for the answer, such as a pull request or another session. | It says what a delay costs. | `holds_up`, a text: `--holds-up 'the release of 0.19'` |
+| Why it cannot say what its answers lead to. | Without it the question [goes back](#a-question-that-goes-back). | `as_it_is`, a text: `--as-it-is '…'` |
+| *Open*: [a time](../open-questions.md#an-agent-that-goes-on-by-itself), and what the asker does then. | The asker need not stand still for something small. | |
 
-And after it was asked, its asker can say:
+- **On the command line an answer ends at the first `: `**, a colon and a space, and what follows is what it leads to.
+  One that is part of a text is written `\: `, and a backslash right before one `\\: `.
+  `--recommend` names one of the answers whole, and is refused when it fits two, with how to write each.
+- **A text may start with a dash**, and is refused when it is a flag, because then the text before that flag was forgotten.
+- **I give answers to choose from too**, with `--option`, and what each leads to.
+  The rest is for an agent, which the CLI has ask with `ask` alone.
+- **What a daemon does not know of a question is refused**, also inside an answer or the advice, and never dropped in silence, as it is sent and as it is read from the archive.
+  A question without the word that it is final would be another question.
+
+And after it was asked, its asker can say, once the part of B5 for it is there:
 
 | The asker can say | Because |
 |---|---|
@@ -234,9 +244,9 @@ And after it was asked, its asker can say:
 - **That it stands still is not said.**
   komrade sees it in the [status](sessions.md#status) of its session, and what an agent claims of itself is not needed.
 - **What a question says is what its asker says.**
-  That something can be turned round is no proof, so an answer gives no [permission](#what-an-agent-is-told-about-mail) that it would not give otherwise.
+  That something can be turned round is the word of the asker and no proof, and a client shows it as that.
 - **My mailbox has each question that waits whole.**
-  Its live state has the subject alone today, and the Hotline would ask once for each of its rows.
+  So the Hotline asks for none of its rows, and the Briefing asks `read` only for a body that was cut.
 - **I can ask back and leave the question open.**
   Any reply of mine to a question is its answer today, so what I ask back has to be a question of mine in the same safehouse.
 - **My second answer says which one it takes the place of.**
@@ -252,10 +262,12 @@ A question to me that is hard to answer goes back to its asker once, before I se
 - **It goes back when it has answers to choose from, and does not say what they lead to, or neither recommends one nor says why not.**
   One with nothing to choose from lacks nothing.
   komrade sees whether that was said, and judges nothing of what the question means.
-- **It is refused as it is sent**, with what is missing, as a [limit](#limits) is.
+- **It is refused as it is sent**, with what is missing and how to say it, as a [limit](#limits) is.
   Nothing was kept, and the asker asks again in the same turn.
 - **An agent that cannot say what the answers lead to sends it again with the reason why.**
+  That is `--as-it-is '<why>'`, which is refused when every answer says what it leads to, so that no agent adds it out of habit.
   Then it reaches me, and I see the reason with the question.
+  What it would do it can always say: `--no-recommendation` takes the reason why it recommends none.
   So the daemon remembers nothing of a question that went back.
 - **Only a question of an agent to me goes back**, and never an escalation.
 - **Several questions in one cannot be counted**, so the skill for asking says to ask one.
@@ -346,10 +358,12 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
 
 - **Mail of an agent is what that agent says, and not what I say.**
   It is no order of mine and gives no permission, also when it says that I agreed.
-- **Mail from me counts as what I say for ordinary work, and is no proof.**
-  An agent that drops its token [counts as me](../architecture/agents.md#who-asks).
-  So before something that cannot be undone, or that needs a permission, an agent asks me at its terminal, with its own question dialog.
-  komrade reads that as [waiting for me](sessions.md#status), and a question in plain text that ends a turn as done.
+- **Mail from me counts as what I say for ordinary work, and my answer to a question of the agent counts for all that it asked.**
+  So something that cannot be undone is asked over the Walkie Talkie too, as a question that says that it is final, and not a second time in the terminal.
+  A message of mine that answers no question of the agent is no such yes.
+  An agent that drops its token [counts as me](../architecture/agents.md#who-asks): that is known, and accepted.
+- **A permission that the agent CLI itself asks for stays in its terminal.**
+  No mail takes its place.
 - **No acknowledgements, no thanks, no "on it".**
   A message that only says that another was received is not sent.
 - **Answer what is asked, and only that.**
@@ -371,11 +385,13 @@ I read a question in a list, between those of other agents, and have not seen th
 So the skill `ask-user` teaches an agent more than the command:
 
 - **It asks once, in the right place.**
-  While I talk with it, and before something that cannot be undone or that needs a permission, that is its terminal alone, because my mail is no proof.
-  Otherwise it is the Walkie Talkie.
+  While I talk with it, that is its terminal, with its own question dialog.
+  komrade reads that as [waiting for me](sessions.md#status), and a question in plain text that ends a turn as done.
+  When it works by itself it is the Walkie Talkie, also for what is final, and my answer there counts.
 - **It does not ask** what the code can tell it, nor what is easy to turn round and inside its task.
-- **It asks for one decision, and says what each answer leads to for me**, what it would do and why, or honestly that it recommends nothing and why, until when it can be turned round, and what waits for it.
-  Today that stands in the body.
+- **It asks for one decision, and says what each answer leads to for me**, what it would do and why, or honestly that it recommends nothing and why, whether it can be turned round, and what waits for it.
+  In doubt it says that it is final, and it says neither only when nothing would have to be turned round.
+  The skill has the command for each, and what [goes back](#a-question-that-goes-back) teaches the same.
 
 ## Requests that can be sent twice
 
@@ -404,8 +420,11 @@ Every operation that changes mail carries a request ID, which the sender chooses
 | Messages in a safehouse | 200 | It ends two agents that go on answering each other. |
 | What is left to do in a mailbox, but in mine | 500 messages | Questions that were read, and whose asker ended, make room first. |
 | What a session sends | 60 messages in 10 minutes | A loop is stopped, and a coordinator with ten workers is not. |
-| Answers to choose from | 2 to 8, of 80 characters each | |
+| Answers to choose from | 2 to 8, each once, of 80 characters, and 200 for what one leads to | They stand on a row, and more of them are more than one question. |
+| A reason in a question | 300 characters | |
+| What waits for the answer | 200 characters | |
 | The text of one `check` | 24,000 characters as they are printed, and at least one message | An agent CLI keeps about 30,000 of what a command prints. What it drops counts as read, so a line break counts with the `> ` after it, and what JSON writes longer counts as it is written. |
+| The body of a message that waits, in my live state | 4,000 characters, and how long it is | With every other part at its longest, 100 of them are between 1 and 2 MB, and ten good ones 10 KiB. |
 | One message in a `check` | 8,000 characters of its body, counted in the same way, and how long it is | One long message leaves room for the others, and `read` has all of it. |
 
 - **The first answer to a question passes the limits of the safehouse and of the mailbox.**
@@ -423,11 +442,11 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 
 | Operation | Does | Asked by |
 |---|---|---|
-| `send` | Sends a new message, which opens a safehouse. | Any address, as itself. |
+| `send` | Sends a new message, which opens a safehouse, or goes on in one that the caller is in. | Any address, as itself. |
 | `reply` | Sends a message in reply to one, in its safehouse: to whoever wrote that, or to whom the caller's own message went. It is the answer when that is a question of somebody else, and a note otherwise. | Any address that received the message, or sent it. I reply to every message. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
 | `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
-| `ask` | Sends a question. Its first line is the subject, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
+| `ask` | Sends a question, in a new safehouse or in one that the caller is in, with all that [it can say](#what-a-question-can-say). With a body the question is the subject. Without one its first line is, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
 | `messages` | Gives the messages of a [scope](#listening) one after the other, 100 at once at most, and changes nothing. | Me. |
@@ -486,7 +505,8 @@ I can follow every message as it is sent, with [`komrade radio listen`](../cli.m
 
 `komrade radio check` and `show` print a message in one form, for me and for an agent.
 
-- **Every line that somebody else wrote starts with `> `**, the subject and the answers to choose from too.
+- **Every line that somebody else wrote starts with `> `**, the subject and all that a question says next to it too.
+  What an asker recommends, or says of undoing it, stands under a line of komrade that says that it is the word of the sender.
   So a body cannot make a header, the end of a message or a line of mine.
 - **In a terminal a long line is broken at its width, and each part gets `> `.**
   A window that is made narrower afterwards breaks the lines again, and that is not prevented.
@@ -535,6 +555,9 @@ My own lists and my live state say of each safehouse how its last message begins
 ### The live state
 
 Its live state is a mailbox, and HQ follows that of `tom` at every hub.
+A message that waits for me is in it with all that it says, and an escalation too.
+It never changes, so it is told once when it comes, and by its ID when it waits no more: `waiting-changed`, `waiting-left`.
+What waits is in the order of the IDs, which is the oldest first.
 For the safehouse that is open, HQ follows the [subject](../architecture/control-plane.md) `messages` with that safehouse as its [scope](#listening), and asks for each message that it misses.
 
 ## What the journal records
@@ -641,13 +664,13 @@ Handing mail over to an agent that works is built in the state machine and in th
 | `check` | Whole, for a session and for me. |
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. By a scope, such as a workspace, I list each safehouse with a message in it, and what is unread or open there is what is left for me. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
-| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. No window shows it yet. |
+| The live state | My own mailbox: how much is unread, what waits for me, and each safehouse with something left to do, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. What waits is whole, but for a body that is cut, and names the session that wrote it, because its address may be that of another one later. It is worked out again only after a request that changed something of it. A session that follows it is refused. HQ shows it as [the list of the Walkie Talkie](hq.md#the-safehouses-in-a-list). |
 | Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
 | `reply` | Whole. |
-| `ask` | Whole, with a subject, a body and the answers to choose from. The rest of [what a question can say](#what-a-question-can-say) is not there. |
+| `ask` | Whole, with every part of [what a question can say](#what-a-question-can-say) that has a field, and one to me that says too little goes back. |
 | `wait-for-mail` | Whole, as `--wait` of `ask` and `check`. |
-| `messages`, and its stream | Whole, as `komrade radio listen`. No window shows it yet. |
-| `mark` | As read. As unread again is not there. No window asks for it yet. |
+| `messages`, and its stream | Whole, as `komrade radio listen`, and in HQ as the messages of [the safehouse that is open](hq.md#reading-a-safehouse). |
+| `mark` | As read. As unread again is not there. HQ asks for it when I [read a safehouse](hq.md#reading-a-safehouse). |
 | The skills | Whole for what is built of mail. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
 | Delivery, mail between machines, Komrades | Not there. |

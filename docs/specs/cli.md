@@ -188,8 +188,8 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--options <a,b,c>] [--in <safehouse>]` | Sends a message. `--body-file -` reads the standard input. |
-| `komrade radio ask --to <address> <question>... [--options <a,b,c>] [--wait [--timeout <t>]]` | Asks, and with `--wait` blocks until the answer is there, prints it and marks it read. |
+| `komrade radio send --to <address> --subject <s> [--body <text> \| --body-file <f>] [--type note\|question\|escalation] [--option '<answer>: <what it leads to>']... [--in <safehouse>]` | Sends a message. A question of an agent goes with `ask`. `--body-file -` reads the standard input. |
+| `komrade radio ask --to <address> '<question>' [--body <text> \| --body-file <f>] [--in <safehouse>] [--option '<answer>: <what it leads to>']... [--recommend '<answer>: <why>' \| --no-recommendation <why>] [--can-undo \| --final] [--holds-up <what>] [--as-it-is <why>] [--wait [--timeout <t>]]` | Asks with all that [a question can say](domains/walkie-talkie.md#what-a-question-can-say), and with `--wait` blocks until the answer is there, prints it and marks it read. |
 | `komrade radio reply <message> [--body <text> \| --body-file <f>]` | Replies to a message, in its safehouse. The first answer to a question closes it. `--body-file -` reads the standard input. |
 | `komrade radio check [--wait [--timeout <t>]] [--peek]` | Prints the unread mail of this address and marks it read. `--peek` leaves it unread. `--wait` blocks until there is some. |
 | `komrade radio list [--address <a>] [--unread] [--waits-for-me]` | Lists safehouses, and marks nothing. `--address` is for me alone. |
@@ -247,7 +247,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 | `komrade dispatch read <dispatch> [--lines <n>]` | Prints what its worker's terminal shows. |
 | `komrade dispatch stop <dispatch>` | Stops its worker. The task goes back to ready. |
 | `komrade done [--failed] <summary>...` | A worker's one report on its dispatch: done, or that it could not finish. |
-| `komrade gate open <task> <question>... [--options <a,b,c>]` | Asks a human to decide. |
+| `komrade gate open <task> '<question>' [--option '<answer>: <what it leads to>']...` | Asks a human to decide. |
 | `komrade gate list [<factory>]`, `komrade gate resolve <gate> <resolution>...` | Lists the gates that wait, and settles one. |
 | `komrade board <factory> [--mission <m>]` | Prints the board: the tasks in their columns. |
 

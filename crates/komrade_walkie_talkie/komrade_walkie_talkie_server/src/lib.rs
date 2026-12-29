@@ -41,9 +41,9 @@ use komrade_kernel::{MailMark, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, Loaded, LoadedMailbox,
-    LoadedMessage, LoadedSummary, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, Output, Reference, Request, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear,
-    ToSend, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MailStores, Output,
+    Reference, Request, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WalkieTalkie,
+    WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -727,24 +727,6 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
                 });
             }
             Loaded::Messages(messages)
-        }
-        Wanted::Summaries { ids } => {
-            let mut summaries = Vec::with_capacity(ids.len());
-            for id in ids {
-                summaries.push(match store.summary(&id).await {
-                    Ok(Some(summary)) => LoadedSummary::Read(Box::new(summary)),
-                    Ok(None) => {
-                        tracing::warn!(message = %id, "a message in a mailbox is not there");
-                        LoadedSummary::Unreadable { id }
-                    }
-                    Err(error @ MailStoreError::Unreadable { .. }) => {
-                        tracing::warn!(message = %id, %error, "a message in a mailbox cannot be read");
-                        LoadedSummary::Unreadable { id }
-                    }
-                    Err(error @ MailStoreError::Unavailable { .. }) => return Err(error),
-                });
-            }
-            Loaded::Summaries(summaries)
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Safehouse { named, reader } => {

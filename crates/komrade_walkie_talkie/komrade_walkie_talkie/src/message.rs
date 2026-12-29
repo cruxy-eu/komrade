@@ -6,19 +6,40 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId, WorkspaceAddress};
 
-use crate::text::{Body, Options, RequestId, Subject};
+use crate::asks::Asks;
+use crate::text::{Body, RequestId, Subject};
 
 /// What kind of message it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Kind {
     /// Something the recipient should know.
     Note,
-    /// Something the sender needs answered, with the answers to choose from when it gives any.
-    Question { options: Option<Options> },
+    /// Something the sender needs answered.
+    Question { asks: Box<Asks> },
     /// The answer to a question of somebody else.
     Answer { comes: Comes },
     /// Something is wrong, and the recipient must act.
     Escalation,
+}
+
+/// The kind of a message, without what a question says next to its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BareKind {
+    Note,
+    Question,
+    Answer,
+    Escalation,
+}
+
+impl From<&Kind> for BareKind {
+    fn from(kind: &Kind) -> Self {
+        match kind {
+            Kind::Note => Self::Note,
+            Kind::Question { .. } => Self::Question,
+            Kind::Answer { .. } => Self::Answer,
+            Kind::Escalation => Self::Escalation,
+        }
+    }
 }
 
 /// Where an answer stands among those to its question.
@@ -33,7 +54,7 @@ pub enum Comes {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     Note,
-    Question { options: Option<Options> },
+    Question { asks: Box<Asks> },
     Escalation,
 }
 
@@ -41,7 +62,7 @@ impl From<Says> for Kind {
     fn from(says: Says) -> Self {
         match says {
             Says::Note => Self::Note,
-            Says::Question { options } => Self::Question { options },
+            Says::Question { asks } => Self::Question { asks },
             Says::Escalation => Self::Escalation,
         }
     }
@@ -164,7 +185,7 @@ pub struct MessageSummary {
     pub safehouse: SafehouseId,
     pub from: Address,
     pub by: Writer,
-    pub kind: Kind,
+    pub kind: BareKind,
     /// As in a [`Message`].
     pub subject: Option<Subject>,
     pub sent_at: DateTime<Utc>,
@@ -177,7 +198,7 @@ impl From<&Message> for MessageSummary {
             safehouse: message.safehouse.clone(),
             from: message.from.clone(),
             by: message.by.clone(),
-            kind: message.kind.clone(),
+            kind: BareKind::from(&message.kind),
             subject: message.subject.clone(),
             sent_at: message.sent_at,
         }
@@ -475,7 +496,9 @@ mod tests {
             id: "a1b2c3d4".into(),
         };
         let subject = |text: &str| Subject::new(text).unwrap();
-        let question = Says::Question { options: None };
+        let question = Says::Question {
+            asks: Box::default(),
+        };
         let id = |number: u64| message(number, None).id;
 
         let first = Safehouse::open(draft(1, Writer::Me), question, subject("Which base?"));
@@ -540,7 +563,9 @@ mod tests {
             id: "a1b2c3d4".into(),
         };
         let question = |number, answers| Message {
-            kind: Kind::Question { options: None },
+            kind: Kind::Question {
+                asks: Box::default(),
+            },
             ..message(number, answers)
         };
         let answer = |number, to, comes| Message {

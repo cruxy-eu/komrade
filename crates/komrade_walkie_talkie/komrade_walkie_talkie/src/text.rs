@@ -154,7 +154,7 @@ fn printed_character(c: char) -> usize {
 }
 
 /// `text` cleaned, in one line, with nothing around it. It is empty when there is nothing to see in it.
-fn one_line(text: &str) -> String {
+pub(crate) fn one_line(text: &str) -> String {
     let line = cleaned(text).replace(['\n', '\t'], " ");
     if is_blank(&line) {
         return String::new();
@@ -236,11 +236,11 @@ impl Subject {
     }
 }
 
-/// A question as it was typed: what stands in its first line is the subject, and all of it is the body when it says more.
+/// A question as it was typed, as the subject and the body of its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
-    pub subject: Subject,
-    pub body: Body,
+    pub(crate) subject: Subject,
+    pub(crate) body: Body,
 }
 
 /// Why a text is no [`Question`].
@@ -250,9 +250,25 @@ pub enum QuestionError {
     Empty,
     #[error("{error}")]
     TooLong { error: BodyError },
+    /// It has a body, and is no subject.
+    #[error("{error}")]
+    NotASubject { error: SubjectError },
+    #[error("{error}")]
+    BodyTooLong { error: BodyError },
 }
 
 impl Question {
+    /// `text` as the subject of `body`, or `text` [alone](Self::new) when that says nothing.
+    pub fn with_body(text: &str, body: &str) -> Result<Self, QuestionError> {
+        let body = Body::new(body).map_err(|error| QuestionError::BodyTooLong { error })?;
+        if one_line(body.as_str()).is_empty() {
+            return Self::new(text);
+        }
+        let subject = Subject::new(text).map_err(|error| QuestionError::NotASubject { error })?;
+        Ok(Self { subject, body })
+    }
+
+    /// The first line of `text` is the subject, and all of it is the body when it says more.
     pub fn new(text: &str) -> Result<Self, QuestionError> {
         let body = Body::new(text.trim()).map_err(|error| QuestionError::TooLong { error })?;
         let mut lines = body.as_str().lines().map(one_line);
@@ -363,60 +379,6 @@ impl From<ReplyBody> for Body {
     }
 }
 
-/// The answers that a question gives to choose from.
-#[derive(Clone, PartialEq, Eq)]
-pub struct Options(Vec<String>);
-
-/// Why some texts are no [`Options`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum OptionsError {
-    #[error("a question has 2 to {most} answers to choose from, and this one has {given}")]
-    Count { most: usize, given: usize },
-    #[error("an answer to choose from is not empty")]
-    Empty,
-    #[error("an answer to choose from is at most {most} characters, and one has {given}")]
-    TooLong { most: usize, given: usize },
-}
-
-impl Options {
-    /// As many answers as there are to choose from at most.
-    pub const MOST: usize = 8;
-
-    /// As many characters as one of them has at most.
-    pub const LONGEST: usize = 80;
-
-    pub fn new<T: AsRef<str>>(options: &[T]) -> Result<Self, OptionsError> {
-        if !(2..=Self::MOST).contains(&options.len()) {
-            return Err(OptionsError::Count {
-                most: Self::MOST,
-                given: options.len(),
-            });
-        }
-        let options = options.iter().map(|option| {
-            let line = one_line(option.as_ref());
-            match line.chars().count() {
-                0 => Err(OptionsError::Empty),
-                given if given > Self::LONGEST => Err(OptionsError::TooLong {
-                    most: Self::LONGEST,
-                    given,
-                }),
-                _ => Ok(line),
-            }
-        });
-        options.collect::<Result<_, _>>().map(Self)
-    }
-
-    pub fn iter(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(String::as_str)
-    }
-}
-
-impl fmt::Debug for Options {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Options({})", self.0.len())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,8 +402,6 @@ mod tests {
 
         assert_eq!(Body::new(&text).unwrap().as_str(), "ab");
         assert_eq!(Subject::new(&text).unwrap().as_str(), "ab");
-        let options = Options::new(&[&text, "no"]).unwrap();
-        assert_eq!(options.iter().next(), Some("ab"));
         let family = "👩\u{200d}👧 ❤\u{fe0f}";
         assert_eq!(
             Body::new(family).unwrap().as_str(),
@@ -466,7 +426,6 @@ mod tests {
         }
         for blank in ["\u{200d}", " \u{200c}\u{fe0f} ", "\u{fe0e}\n\u{200d}"] {
             assert_eq!(Subject::new(blank), Err(SubjectError::Empty));
-            assert_eq!(Options::new(&["yes", blank]), Err(OptionsError::Empty));
             assert_eq!(ReplyBody::new(blank), Err(ReplyBodyError::Empty));
         }
         assert!(ReplyBody::new("👩\u{200d}👧").is_ok());
@@ -615,6 +574,32 @@ mod tests {
     }
 
     #[test]
+    fn a_question_with_a_body_is_its_subject_and_a_body_that_says_nothing_is_none() {
+        let long = "é".repeat(201);
+        let asked = Question::with_body("Which\nbase?", "Release\nor main?").unwrap();
+
+        assert_eq!(asked.subject.0, "Which base?");
+        assert_eq!(asked.body.0, "Release\nor main?");
+        for nothing in ["", " \n", "\u{202e}"] {
+            assert_eq!(
+                Question::with_body(&long, nothing),
+                Question::new(&long),
+                "{nothing:?}"
+            );
+        }
+        assert!(matches!(
+            Question::with_body(&long, "more"),
+            Err(QuestionError::NotASubject {
+                error: SubjectError::TooLong { .. }
+            })
+        ));
+        assert!(matches!(
+            Question::with_body("Which base?", &"a".repeat(65_537)),
+            Err(QuestionError::BodyTooLong { .. })
+        ));
+    }
+
+    #[test]
     fn a_body_may_be_empty_and_has_a_largest_size() {
         assert_eq!(Body::new(""), Ok(Body::default()));
         assert!(Body::new(&"a".repeat(65_536)).is_ok());
@@ -626,27 +611,6 @@ mod tests {
             })
         );
         assert_eq!(Body::new("één").unwrap().beginning(2).as_str(), "éé");
-    }
-
-    #[test]
-    fn a_question_has_two_to_eight_answers_to_choose_from() {
-        let options = Options::new(&["release/0.19", " main\n"]).unwrap();
-        assert_eq!(options.iter().collect::<Vec<_>>(), ["release/0.19", "main"]);
-
-        for given in [0, 1, 9] {
-            assert_eq!(
-                Options::new(&vec!["yes"; given]),
-                Err(OptionsError::Count { most: 8, given })
-            );
-        }
-        assert_eq!(Options::new(&["yes", " "]), Err(OptionsError::Empty));
-        assert_eq!(
-            Options::new(&["yes".to_owned(), "n".repeat(81)]),
-            Err(OptionsError::TooLong {
-                most: 80,
-                given: 81
-            })
-        );
     }
 
     #[test]
@@ -666,12 +630,11 @@ mod tests {
     #[test]
     fn no_debug_says_what_was_written() {
         let texts = format!(
-            "{:?} {:?} {:?}",
+            "{:?} {:?}",
             Subject::new("secret").unwrap(),
-            Body::new("secret").unwrap(),
-            Options::new(&["secret", "secret"]).unwrap()
+            Body::new("secret").unwrap()
         );
 
-        assert_eq!(texts, "Subject(6 characters) Body(6 characters) Options(2)");
+        assert_eq!(texts, "Subject(6 characters) Body(6 characters)");
     }
 }

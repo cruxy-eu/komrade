@@ -8,8 +8,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
-    KeptMessage, Kind, LastMessage, ListedMessages, ListedSafehouse, ListedSafehouses, MailText,
-    Message, MyMail, Opener, Scope, Waiting, Writer,
+    Advice, Asks, Choice, KeptMessage, Kind, LastMessage, ListedMessages, ListedSafehouse,
+    ListedSafehouses, MailText, Message, MyMail, Opener, Scope, Undoing, Waiting, Writer,
 };
 
 use crate::MailMessage;
@@ -25,11 +25,32 @@ const FAIL_FETCH_ID: &str = "e5f6a7b8";
 /// The question to me.
 const ASKS: &str = "How do we number the records?";
 
-/// What the question to me gives to choose from.
-const TWO_WAYS: [&str; 2] = [
-    "A counter for each partition",
-    "The leader hands out the numbers",
-];
+/// What the question to me says next to its words.
+fn two_ways() -> Asks {
+    let options = [
+        (
+            "A counter for each partition",
+            "The numbers have gaps when a leader changes",
+        ),
+        (
+            "The leader hands out the numbers",
+            "No gaps, and one more request for each batch",
+        ),
+    ];
+    let options = options.map(|(answer, leads_to)| Choice {
+        answer: MailText::new(answer),
+        leads_to: Some(MailText::new(leads_to)),
+    });
+    Asks {
+        options: options.into(),
+        advice: Some(Advice::Recommends {
+            answer: 1,
+            why: MailText::new("Nothing reads the numbers as a count."),
+        }),
+        undoing: Some(Undoing::CanBeUndone),
+        ..Asks::default()
+    }
+}
 
 const HOUR: i64 = 60;
 const DAY: i64 = 24 * HOUR;
@@ -322,11 +343,7 @@ impl Talk {
             in_reply_to: answered.map(|it| message_id(it.number)),
             subject: asks.or(is_first.then_some(self.subject)).map(MailText::new),
             body: MailText::new(said.body),
-            options: if asks.is_some() {
-                TWO_WAYS.map(MailText::new).to_vec()
-            } else {
-                Vec::new()
-            },
+            asks: asks.is_some().then(|| Box::new(two_ways())),
             sent_at: said.sent_at(now),
             cut: None,
         }
@@ -366,7 +383,10 @@ impl Talk {
             from: address(question.from),
             session: Some(FAIL_FETCH_ID.into()),
             subject: Some(MailText::new(asks)),
+            body: MailText::new(question.body),
+            asks: Some(Box::new(two_ways())),
             sent_at: question.sent_at(now),
+            cut: None,
         })
     }
 }

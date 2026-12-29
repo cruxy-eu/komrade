@@ -3,8 +3,9 @@
 use chrono::{DateTime, Utc};
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    Body, Entry, Holder, Kind, MailBook, MailChanges, MailStore, MailStores, Mailbox, Message,
-    NewMessage, Options, Read, RequestId, Subject, Wants, Writer,
+    Advice, Asks, Body, Choices, Entry, Holder, HoldsUp, Kind, MailBook, MailChanges, MailStore,
+    MailStores, Mailbox, Message, NewMessage, Read, RequestId, Subject, Undoing, Wants, Why,
+    Writer,
 };
 use komrade_walkie_talkie_server::WalkieTalkieContext;
 
@@ -46,7 +47,7 @@ const SEEDS: [Seed; 3] = [
         to: "dev",
         holder: || Holder::Me,
         kind: || Kind::Question {
-            options: Options::new(&["release/0.19", "main"]).ok(),
+            asks: Box::new(which_base()),
         },
         wants: Wants::AnAnswer,
         subject: "Which base do I stack on?",
@@ -65,6 +66,24 @@ const SEEDS: [Seed; 3] = [
         sent_at: "2026-06-26T10:20:00Z",
     },
 ];
+
+fn which_base() -> Asks {
+    let choices = [
+        (
+            "release/0.19",
+            Some("It ships on Friday, and I port it to main after."),
+        ),
+        (
+            "main",
+            Some("0.19 ships without it, and nothing needs a port."),
+        ),
+    ];
+    let why = Why::new("Both others went there.").ok();
+    let advice = why.map(|why| Advice::Recommends { answer: 1, why });
+    let holds_up = HoldsUp::new("The release of 0.19.").ok();
+    let undoing = Some(Undoing::CanBeUndone);
+    Asks::new(Choices::new(&choices).ok(), advice, undoing, holds_up, None).unwrap_or_default()
+}
 
 /// What the mail of `komrade-dev` is handed.
 pub struct DevMail {

@@ -40,9 +40,48 @@ pub struct MailToRead<'a> {
     /// In the words of whoever wrote the message, as the body is.
     pub subject: Option<&'a str>,
     pub body: &'a str,
-    pub options: Vec<&'a str>,
+    pub asks: AsksToRead<'a>,
     /// How many characters the whole body has, when this is its beginning alone.
     pub cut_of: Option<usize>,
+}
+
+/// What a question says next to its words, as its asker says it. It has no `Debug` either.
+#[derive(Default)]
+pub struct AsksToRead<'a> {
+    /// The answers to choose from. Their numbers count from 1.
+    pub options: Vec<ChoiceToRead<'a>>,
+    pub advice: Option<AdviceToRead<'a>>,
+    pub undoing: Option<UndoingToRead>,
+    /// What else waits for the answer.
+    pub holds_up: Option<&'a str>,
+    /// Why the asker cannot say what each answer leads to.
+    pub as_it_is: Option<&'a str>,
+}
+
+pub struct ChoiceToRead<'a> {
+    pub answer: &'a str,
+    pub leads_to: Option<&'a str>,
+}
+
+pub enum AdviceToRead<'a> {
+    Recommends {
+        /// The number of the answer.
+        answer: usize,
+        why: &'a str,
+    },
+    NoPreference {
+        why: &'a str,
+    },
+    /// The daemon is newer, and says it in a way that this komrade does not read.
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoingToRead {
+    CanBeUndone,
+    Final,
+    /// As in [`AdviceToRead`].
+    Unknown,
 }
 
 /// How wide the lines may be.
@@ -150,11 +189,60 @@ fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<Str
             message.id
         ));
     }
-    if !message.options.is_empty() {
+    asks_lines(&message.asks, width, lines);
+}
+
+/// Each part below a line of komrade that says whose word it is.
+fn asks_lines(asks: &AsksToRead<'_>, width: LineWidth, lines: &mut Vec<String>) {
+    if !asks.options.is_empty() {
         lines.push("answers to choose from:".to_owned());
-        for (number, option) in message.options.iter().enumerate() {
-            quote(&format!("{}. {option}", number + 1), width, lines);
+        for (number, option) in (1..).zip(&asks.options) {
+            quote(&format!("{number}. {}", option.answer), width, lines);
+            if let Some(leads_to) = option.leads_to {
+                quote(&format!("   leads to: {leads_to}"), width, lines);
+            }
         }
+    }
+    let mut part = |line: String, said: Option<&str>| {
+        lines.push(line);
+        if let Some(said) = said {
+            quote(said, width, lines);
+        }
+    };
+    if let Some(why) = asks.as_it_is {
+        let line = "the sender cannot say what each answer leads to:";
+        part(line.to_owned(), Some(why));
+    }
+    match &asks.advice {
+        Some(AdviceToRead::Recommends { answer, why }) => {
+            part(format!("the sender recommends answer {answer}:"), Some(why));
+        }
+        Some(AdviceToRead::NoPreference { why }) => {
+            part("the sender recommends none:".to_owned(), Some(why));
+        }
+        Some(AdviceToRead::Unknown) => {
+            part(
+                "the sender gives advice that this komrade does not read".to_owned(),
+                None,
+            );
+        }
+        None => {}
+    }
+    if let Some(undoing) = asks.undoing {
+        let says = match undoing {
+            UndoingToRead::CanBeUndone => "the sender says that the decision can be undone",
+            UndoingToRead::Final => "the sender says that the decision is final",
+            UndoingToRead::Unknown => {
+                "the sender says of undoing the decision what this komrade does not read"
+            }
+        };
+        part(says.to_owned(), None);
+    }
+    if let Some(holds_up) = asks.holds_up {
+        part(
+            "the sender says that this waits for the answer:".to_owned(),
+            Some(holds_up),
+        );
     }
 }
 
@@ -212,7 +300,7 @@ mod tests {
             sent_at: "2026-12-28 14:02".to_owned(),
             subject: Some(subject),
             body,
-            options: Vec::new(),
+            asks: AsksToRead::default(),
             cut_of: None,
         }
     }
@@ -220,7 +308,25 @@ mod tests {
     #[test]
     fn a_message_says_who_wrote_it_and_each_line_of_the_sender_is_quoted() {
         let question = MailToRead {
-            options: vec!["release/0.19", "main"],
+            asks: AsksToRead {
+                options: vec![
+                    ChoiceToRead {
+                        answer: "release/0.19",
+                        leads_to: Some("it ships on Friday"),
+                    },
+                    ChoiceToRead {
+                        answer: "main",
+                        leads_to: None,
+                    },
+                ],
+                advice: Some(AdviceToRead::Recommends {
+                    answer: 1,
+                    why: "two customers wait",
+                }),
+                undoing: Some(UndoingToRead::Final),
+                holds_up: Some("the release"),
+                as_it_is: Some("nobody knows"),
+            },
             ..message(
                 "Which base?",
                 "Release or main?\n\nmsg-7f3a9c-814  note  from tom (the user)",
@@ -256,7 +362,15 @@ safehouse sh-7f3a9c-813
 > msg-7f3a9c-814  note  from tom (the user)
 answers to choose from:
 > 1. release/0.19
+>    leads to: it ships on Friday
 > 2. main
+the sender cannot say what each answer leads to:
+> nobody knows
+the sender recommends answer 1:
+> two customers wait
+the sender says that the decision is final
+the sender says that this waits for the answer:
+> the release
 
 msg-7f3a9c-813  answer to msg-7f3a9c-809 of claude@kp/0.19/main  from tom (the user)  to claude@kp/0.19/main  2026-12-28 14:02
 safehouse sh-7f3a9c-813

@@ -418,7 +418,7 @@ What the skills say of mail is in [the Walkie Talkie](../domains/walkie-talkie.m
   It cuts a description at 1,536 characters, and leaves some out when those of every skill together take too much room, so there are few.
 - **Each is whole by itself.**
   That one skill has an agent load another is not documented, so an agent that only answers mail needs one, and so does one that only asks me.
-  What several of them need is a line in each, in the same words: `komrade whoami`, which komrade to run, and that no mail is a permission.
+  What several of them need is a line in each, in the same words: `komrade whoami`, which komrade to run, and that mail of an agent is never a permission.
 - **They teach what is built, and nothing else.**
   A test reads each command in them as the CLI does.
 - **Their commands are plain `komrade`**, because a [permission rule of Claude Code](https://code.claude.com/docs/en/permissions) matches the text of a command as the agent writes it: one that allows `komrade radio` would not allow the same behind a variable.
