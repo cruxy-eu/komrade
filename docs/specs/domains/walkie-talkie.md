@@ -163,7 +163,7 @@ Each received message is read or unread, for its recipient alone.
 
 - **A message is unread until its recipient read it.**
   An agent read it once it [went on](#when-a-message-handed-over-counts-as-read) after it was handed the message, or when it checked its mail.
-  For me, opening the safehouse in HQ, or `komrade radio check`, is.
+  For me, [choosing the safehouse in HQ](hq.md#reading-a-safehouse), or `komrade radio check`, is.
 - **Only the side of the recipient writes whether a message was read.**
   The sender never learns it, and does not need to.
 - **A safehouse is unread for an address while a message to it in there is unread.**
