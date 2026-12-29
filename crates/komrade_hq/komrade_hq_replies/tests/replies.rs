@@ -1,15 +1,13 @@
 //! What I chose and wrote for a message, and that it is sent once.
 
-use std::collections::BTreeSet;
-
 use chrono::TimeDelta;
 use komrade_hq_replies::{
-    ASKS_AGAIN_AFTER, Came, ChosenOption, Draft, Outcome, Replies, RepliesEvent, RepliesInput,
-    ReplyCommand, RequestNumber, Standing,
+    ASKS_AGAIN_AFTER, Became, Came, ChosenOption, Draft, Holds, LEAVES_AFTER, Leaves, Outcome,
+    Questions, Replies, RepliesEvent, RepliesInput, ReplyCommand, RequestNumber, Standing, words,
 };
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
-use komrade_walkie_talkie_api::MailText;
+use komrade_walkie_talkie_api::{Kind, MailText, Waiting, WentOnWithoutMe};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::seconds(seconds)
@@ -26,13 +24,25 @@ fn asked() -> Replies {
     replies
 }
 
+fn waiting(number: u64) -> Waiting {
+    Waiting {
+        message: message(number),
+        safehouse: "sh-7f3a9c-1".parse().unwrap(),
+        kind: Kind::Question,
+        from: "claude@gadgets/api".parse().unwrap(),
+        session: None,
+        subject: None,
+        body: MailText::new(""),
+        asks: None,
+        instead_of: None,
+        sent_at: at(0),
+        cut: None,
+    }
+}
+
 fn waits(numbers: &[u64]) -> RepliesInput {
-    RepliesInput::Waits(
-        numbers
-            .iter()
-            .map(|it| message(*it))
-            .collect::<BTreeSet<_>>(),
-    )
+    let waits: Vec<_> = numbers.iter().map(|it| waiting(*it)).collect();
+    RepliesInput::Questions(Questions::new(&waits, &[]))
 }
 
 fn option(says: &str) -> ChosenOption {
@@ -56,7 +66,10 @@ fn write(number: u64, words: &str) -> RepliesInput {
 
 fn send(number: u64) -> RepliesInput {
     let message = message(number);
-    RepliesInput::Command(ReplyCommand::Send { message })
+    RepliesInput::Command(ReplyCommand::Send {
+        message,
+        leaves: Leaves::AtOnce,
+    })
 }
 
 fn let_go(number: u64) -> RepliesInput {
@@ -345,4 +358,322 @@ fn what_i_write_after_i_let_go_is_not_touched_by_the_try_of_before() {
     replies.handle(write(1, "No"), at(3));
     replies.handle(answered(request, sent(None)), at(4));
     assert_eq!(draft(&replies).words.as_str(), "No");
+}
+
+fn does(replies: &mut Replies, command: ReplyCommand, now: Timestamp) -> Vec<RepliesEvent> {
+    replies.handle(RepliesInput::Command(command), now)
+}
+
+/// I give this option as the answer to `number`, which leaves after a while.
+fn answers(replies: &mut Replies, number: u64, now: Timestamp) {
+    let choose = ReplyCommand::Choose {
+        message: message(number),
+        option: Some(option("The second way")),
+    };
+    does(replies, choose, now);
+    let send = ReplyCommand::Send {
+        message: message(number),
+        leaves: Leaves::AfterAWhile,
+    };
+    assert!(!has_a_reply(&does(replies, send, now)));
+}
+
+/// With the questions 1 and 2, a mailbox that is live, and an answer to 1 that is held since the second 0.
+fn held() -> Replies {
+    let mut replies = Replies::default();
+    replies.handle(waits(&[1, 2]), at(0));
+    replies.handle(RepliesInput::MailboxHeard, at(0));
+    answers(&mut replies, 1, at(0));
+    replies
+}
+
+/// Lets each moment come that the replies want to be woken at, until `until`, and gives all that they say.
+fn passes(replies: &mut Replies, until: Timestamp) -> Vec<RepliesEvent> {
+    let mut events = Vec::new();
+    while let Some(wakes_at) = replies.wakes_at().filter(|it| *it <= until) {
+        events.extend(replies.handle(RepliesInput::TimePassed, wakes_at));
+    }
+    events
+}
+
+fn became(became: Became) -> RepliesInput {
+    let message = message(1);
+    RepliesInput::Became { message, became }
+}
+
+fn went_on(took: Option<usize>) -> RepliesInput {
+    let went_on = WentOnWithoutMe {
+        message: message(9),
+        with: MailText::new("The second way"),
+        took,
+        sent_at: at(1),
+        question: waiting(1),
+    };
+    RepliesInput::Questions(Questions::new(&[waiting(2)], &[went_on]))
+}
+
+fn send_all_the_same(number: u64) -> ReplyCommand {
+    let message = message(number);
+    ReplyCommand::SendAllTheSame { message }
+}
+
+fn dropped(events: &[RepliesEvent]) -> Option<&Became> {
+    events.iter().find_map(|it| match it {
+        RepliesEvent::Dropped { became, .. } => Some(became),
+        _ => None,
+    })
+}
+
+fn is_held(replies: &Replies, number: u64) -> bool {
+    let draft = replies.drafts().of(&message(number));
+    draft.is_some_and(|it| matches!(it.standing, Standing::Held(_)))
+}
+
+#[test]
+fn an_answer_that_is_held_counts_the_seconds_and_leaves_once() {
+    let mut replies = held();
+    let says = |replies: &Replies, now| words::standing(&draft(replies).standing, now).unwrap();
+    assert_eq!(says(&replies, at(0)), "Leaves in 8 s");
+    assert_eq!(replies.wakes_at(), Some(at(1)));
+    assert_eq!(replies.handle(write(1, "Something else"), at(1)), []);
+
+    let half = at(1) + TimeDelta::milliseconds(500);
+    replies.handle(RepliesInput::TimePassed, half);
+    assert_eq!(says(&replies, half), "Leaves in 7 s");
+    assert_eq!(replies.wakes_at(), Some(at(2)));
+
+    assert!(!has_a_reply(&passes(&mut replies, at(7))));
+    let events = passes(&mut replies, at(0) + LEAVES_AFTER);
+    assert_eq!(reply(&events).1, "The second way");
+    assert_eq!(draft(&replies).standing, Standing::Sending);
+    assert_eq!(replies.wakes_at(), None);
+}
+
+#[test]
+fn what_i_take_back_is_as_it_was_and_does_not_leave() {
+    let mut replies = held();
+    let message = message(1);
+    let events = does(
+        &mut replies,
+        ReplyCommand::TakeBack {
+            message: message.clone(),
+        },
+        at(7),
+    );
+    assert!(events.contains(&RepliesEvent::TookBack { message }));
+    assert_eq!(draft(&replies).standing, Standing::Writing);
+    assert_eq!(draft(&replies).option, Some(option("The second way")));
+    assert_eq!(replies.wakes_at(), None);
+    assert!(!has_a_reply(
+        &replies.handle(RepliesInput::TimePassed, at(60))
+    ));
+}
+
+#[test]
+fn the_last_two_answers_are_taken_back_one_after_the_other() {
+    let mut replies = held();
+    answers(&mut replies, 2, at(1));
+    for number in [2, 1] {
+        let events = does(&mut replies, ReplyCommand::TakeBackTheLast, at(2));
+        let message = message(number);
+        assert!(events.contains(&RepliesEvent::TookBack { message }));
+    }
+    let events = does(&mut replies, ReplyCommand::TakeBackTheLast, at(2));
+    assert_eq!(events, [], "I sent nothing");
+}
+
+#[test]
+fn nothing_older_is_taken_back_once_the_last_answer_left() {
+    let mut replies = held();
+    answers(&mut replies, 2, at(1));
+    let now = send_all_the_same(2);
+    assert!(has_a_reply(&does(&mut replies, now, at(2))));
+
+    for _ in 0..2 {
+        let events = does(&mut replies, ReplyCommand::TakeBackTheLast, at(3));
+        let message = message(2);
+        assert_eq!(events, [RepliesEvent::TooLate { message }]);
+    }
+    assert!(is_held(&replies, 1));
+}
+
+#[test]
+fn a_reply_that_i_sent_at_once_is_the_last_one_too() {
+    let mut replies = held();
+    replies.handle(write(2, "Yes"), at(1));
+    replies.handle(send(2), at(1));
+    let events = does(&mut replies, ReplyCommand::TakeBackTheLast, at(2));
+    let message = message(2);
+    assert_eq!(events, [RepliesEvent::TooLate { message }]);
+    assert!(is_held(&replies, 1));
+}
+
+#[test]
+fn an_answer_stays_while_my_mailbox_is_away_and_leaves_once_it_is_back() {
+    let mut replies = held();
+    replies.handle(RepliesInput::MailboxAway, at(3));
+    assert!(!has_a_reply(&passes(&mut replies, at(60))));
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::MailIsAway));
+    assert_eq!(replies.wakes_at(), None);
+
+    replies.handle(waits(&[1, 2]), at(70));
+    let events = replies.handle(RepliesInput::MailboxHeard, at(70));
+    assert!(has_a_reply(&events));
+}
+
+#[test]
+fn an_answer_does_not_leave_for_a_question_that_was_answered_while_my_mailbox_was_away() {
+    let mut replies = held();
+    replies.handle(RepliesInput::MailboxAway, at(3));
+    passes(&mut replies, at(8));
+    replies.handle(waits(&[2]), at(70));
+    assert!(!has_a_reply(
+        &replies.handle(RepliesInput::MailboxHeard, at(70))
+    ));
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotKnown));
+
+    let events = replies.handle(became(Became::AnsweredByMe), at(71));
+    assert_eq!(dropped(&events), Some(&Became::AnsweredByMe));
+}
+
+/// The machine slept, and nobody noticed yet that the stream is dead.
+#[test]
+fn an_answer_whose_moment_is_long_over_waits_for_a_word_of_the_daemon() {
+    let mut replies = held();
+    assert!(!has_a_reply(
+        &replies.handle(RepliesInput::TimePassed, at(3600))
+    ));
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotKnown));
+
+    let mut told = replies.clone();
+    assert!(has_a_reply(
+        &told.handle(became(Became::StillWaits), at(3601))
+    ));
+    assert!(has_a_reply(
+        &replies.handle(RepliesInput::MailboxHeard, at(3601))
+    ));
+}
+
+#[test]
+fn what_became_of_the_question_decides_what_becomes_of_its_answer() {
+    for ends in [
+        Became::AnsweredByMe,
+        Became::TakenBack,
+        Became::SessionEnded,
+        Became::WentOn { took: Some(2) },
+    ] {
+        let mut replies = held();
+        replies.handle(waits(&[2]), at(1));
+        assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotKnown));
+        let events = replies.handle(became(ends.clone()), at(2));
+        assert_eq!(dropped(&events), Some(&ends));
+        assert_eq!(replies.drafts().of(&message(1)), None);
+        assert!(!has_a_reply(&passes(&mut replies, at(60))));
+    }
+    for goes_on in [
+        Became::AnsweredByAnother,
+        Became::WentOn { took: Some(1) },
+        Became::WentOn { took: None },
+    ] {
+        let mut replies = held();
+        replies.handle(waits(&[2]), at(1));
+        replies.handle(became(goes_on), at(2));
+        assert!(is_held(&replies, 1), "I can still take it back");
+        assert!(has_a_reply(&passes(&mut replies, at(8))));
+    }
+}
+
+#[test]
+fn an_answer_is_dropped_when_its_agent_took_the_same_one_and_i_wrote_nothing_with_it() {
+    let mut replies = held();
+    let events = replies.handle(went_on(Some(2)), at(1));
+    let same = Became::WentOn { took: Some(2) };
+    assert_eq!(dropped(&events), Some(&same));
+
+    let mut replies = Replies::default();
+    replies.handle(waits(&[1, 2]), at(0));
+    replies.handle(RepliesInput::MailboxHeard, at(0));
+    replies.handle(write(1, "But only for 0.18"), at(0));
+    answers(&mut replies, 1, at(0));
+    replies.handle(went_on(Some(2)), at(1));
+    assert!(has_a_reply(&passes(&mut replies, at(8))));
+}
+
+#[test]
+fn what_its_agent_took_is_known_also_after_i_read_it() {
+    let mut replies = Replies::default();
+    replies.handle(went_on(Some(1)), at(0));
+    replies.handle(RepliesInput::MailboxHeard, at(0));
+    answers(&mut replies, 1, at(0));
+    assert!(is_held(&replies, 1), "it turns round what the agent did");
+
+    replies.handle(waits(&[2]), at(1));
+    assert_eq!(draft(&replies).standing, Standing::Held(Holds::NotKnown));
+    replies.handle(became(Became::WentOn { took: None }), at(2));
+    assert!(has_a_reply(&passes(&mut replies, at(8))));
+}
+
+#[test]
+fn an_answer_to_a_question_that_was_asked_anew_is_a_hint_at_the_new_one() {
+    let mut replies = held();
+    let anew = Waiting {
+        instead_of: Some(message(1)),
+        ..waiting(3)
+    };
+    let asked = |waits: &[Waiting]| RepliesInput::Questions(Questions::new(waits, &[]));
+    // Both are there for a moment.
+    let events = replies.handle(asked(&[waiting(1), anew.clone()]), at(1));
+    let by = message(3);
+    assert_eq!(dropped(&events), Some(&Became::Replaced { by }));
+
+    let hint = replies.drafts().of(&message(3)).expect("a hint").clone();
+    assert_eq!(hint.before, Some(MailText::new("The second way")));
+    assert!(hint.is_empty(), "nothing of it is sent");
+    let send = ReplyCommand::Send {
+        message: message(3),
+        leaves: Leaves::AfterAWhile,
+    };
+    assert_eq!(does(&mut replies, send, at(2)), []);
+
+    replies.handle(asked(&[]), at(3));
+    assert_eq!(replies.drafts().of(&message(3)), None);
+}
+
+#[test]
+fn what_is_held_because_nobody_knows_can_be_sent_all_the_same() {
+    let mut replies = held();
+    replies.handle(waits(&[2]), at(1));
+    assert!(!has_a_reply(&passes(&mut replies, at(60))));
+    let events = does(&mut replies, send_all_the_same(1), at(61));
+    assert_eq!(reply(&events).1, "The second way");
+}
+
+#[test]
+fn an_answer_that_left_by_itself_and_was_refused_is_said_with_why_and_is_there_again() {
+    for outcome in [
+        Outcome::Refused { reason: why() },
+        Outcome::NotAsked { reason: why() },
+    ] {
+        let mut replies = held();
+        let (request, _) = reply(&passes(&mut replies, at(8)));
+        let events = replies.handle(answered(request, outcome), at(9));
+        let (message, reason) = (message(1), why());
+        assert!(events.contains(&RepliesEvent::NotSent { message, reason }));
+        assert_eq!(draft(&replies).option, Some(option("The second way")));
+        assert!(!draft(&replies).is_closed());
+    }
+}
+
+#[test]
+fn an_older_answer_that_leaves_does_not_hide_a_newer_one() {
+    let mut replies = held();
+    replies.handle(waits(&[1, 2, 3]), at(0));
+    replies.handle(write(2, "Yes"), at(1));
+    replies.handle(send(2), at(1));
+    answers(&mut replies, 3, at(5));
+    assert!(has_a_reply(&passes(&mut replies, at(8))));
+
+    let events = does(&mut replies, ReplyCommand::TakeBackTheLast, at(9));
+    let message = message(3);
+    assert!(events.contains(&RepliesEvent::TookBack { message }));
 }

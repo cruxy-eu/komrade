@@ -845,6 +845,8 @@ Delivers:
    Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
 2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
    Built of it: that state with its order and why a question needs a closer look, the word above the list with its number, and the place with its rows to read, from which I go to the safehouse or to the session of a question.
+   An answer can be held for its 8 seconds in `komrade_hq_replies`, and nothing sends one that way yet.
+   The first key that does comes with a word on the screen for an answer that was dropped, with what I wrote in it.
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.

@@ -9,7 +9,7 @@ use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
 use komrade_kernel::{Address, MessageId, ProjectName, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
-    MyMail, MyMailChange, Newest, NewestChange, Scope, Waiting,
+    MyMail, MyMailChange, Newest, NewestChange, Scope, Waiting, WentOnWithoutMe,
 };
 
 use crate::answering::{Answering, Brings, ReplyTo};
@@ -192,8 +192,12 @@ pub enum MailEvent {
         safehouse: SafehouseId,
         mark: Mark,
     },
-    /// This is all that waits for me now, the oldest first, wherever it is shown.
-    WaitsForMe(Vec<Waiting>),
+    /// This is all that waits for me now, the oldest first, wherever it is shown, and the questions whose agent went on
+    /// without me.
+    WaitsForMe {
+        waits: Vec<Waiting>,
+        went_on: Vec<WentOnWithoutMe>,
+    },
     /// What waits for me is not known any more: the daemon that answers does not serve mail.
     WaitsNotKnown,
     /// The safehouse of [`MailInput::OpenAt`] is chosen: bring the place to the front.
@@ -344,7 +348,7 @@ pub struct MailState {
     opened: u64,
     follows: BTreeSet<Scope>,
     /// What was last said to wait for me, or none while that is not known.
-    waits: Option<Vec<Waiting>>,
+    waits: Option<(Vec<Waiting>, Vec<WentOnWithoutMe>)>,
     pub(crate) drafts: Drafts,
     /// The reply that I am at.
     pub(crate) answering: Option<Answering>,
@@ -881,12 +885,16 @@ impl MailState {
     }
 
     fn says_what_waits(&mut self) -> Option<MailEvent> {
-        let waits = self.mine.as_ref().map(|it| it.waits.clone());
+        let mine = self.mine.as_ref();
+        let waits = mine.map(|it| (it.waits.clone(), it.went_on.clone()));
         if waits == self.waits {
             return None;
         }
         self.waits.clone_from(&waits);
-        Some(waits.map_or(MailEvent::WaitsNotKnown, MailEvent::WaitsForMe))
+        Some(match waits {
+            Some((waits, went_on)) => MailEvent::WaitsForMe { waits, went_on },
+            None => MailEvent::WaitsNotKnown,
+        })
     }
 
     fn follows_what_is_in_sight(&mut self) -> Option<MailEvent> {

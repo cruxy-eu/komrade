@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
-use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::factories::{FactoriesCommand, FactoriesEvent};
 use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
@@ -19,7 +19,8 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_replies::{
-    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
+    LEAVES_AFTER, Leaves, Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber,
+    Standing,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
@@ -33,7 +34,7 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_review_client::{Attachment, Row, SourceStatus};
-use komrade_walkie_talkie_client::MailText;
+use komrade_walkie_talkie_client::{MailText, MyMailChange};
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
@@ -2821,7 +2822,10 @@ fn sends_an_answer(hq: &mut Hq) -> Vec<Effect> {
         words: MailText::new("Yes"),
     };
     hq.handle(Input::Replies(RepliesInput::Command(write)), morning());
-    let send = ReplyCommand::Send { message };
+    let send = ReplyCommand::Send {
+        message,
+        leaves: Leaves::AtOnce,
+    };
     hq.handle(Input::Replies(RepliesInput::Command(send)), morning())
 }
 
@@ -2992,4 +2996,75 @@ fn a_question_in_a_factory_that_is_not_listed_is_on_the_switch_alone() {
     assert!(!groups(&hq).contains(&"project:platform"));
     assert_eq!(hq.view().inbox.mail, None);
     assert!(hq.view().switch.expect("two factories").another_needs_me);
+}
+
+/// On the Hotline, with an answer to the question 830 that is held since the morning.
+fn with_an_answer_that_is_held() -> Hq {
+    let mut hq = at_the_hotline(&mut fixtures::MadeUp::default());
+    let message: MessageId = "msg-7f3a9c-830".parse().unwrap();
+    let write = ReplyCommand::Write {
+        message: message.clone(),
+        words: MailText::new("Yes"),
+    };
+    let send = ReplyCommand::Send {
+        message,
+        leaves: Leaves::AfterAWhile,
+    };
+    for command in [write, send] {
+        let effects = hq.handle(Input::Replies(RepliesInput::Command(command)), morning());
+        assert_eq!(effects, []);
+    }
+    hq
+}
+
+/// The question 830 does not wait any more.
+fn it_left() -> Input {
+    let message = "msg-7f3a9c-830".parse().unwrap();
+    Input::Mail(StreamMessage::Change(Change {
+        revision: Revision::new(1_000),
+        change: MyMailChange::WaitingLeft { message },
+    }))
+}
+
+#[test]
+fn an_answer_that_is_held_leaves_by_itself_and_a_toast_says_when_it_was_refused() {
+    let mut hq = with_an_answer_that_is_held();
+    let at = morning() + LEAVES_AFTER;
+    assert!(hq.wakes_at().is_some_and(|it| it < at), "it counts");
+    let effects = hq.handle(Input::TimePassed, at);
+    let (request, body) = reply_of(&effects);
+    assert_eq!(body, "Yes");
+
+    let reason = "nobody listens".to_owned();
+    comes_of(&mut hq, request, AnswerOutcome::Refused { reason });
+    assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn an_answer_that_is_held_stays_until_my_mailbox_is_heard_again() {
+    let mut hq = with_an_answer_that_is_held();
+    hq.handle(Input::MailEnded, morning());
+    let replies = |effects: &[Effect]| {
+        let mut effects = effects.iter();
+        effects.any(|it| matches!(it, Effect::Reply { .. }))
+    };
+    assert!(!replies(&hq.handle(Input::TimePassed, noon())));
+
+    let mail = fixtures::mail_with_questions_at(morning());
+    assert!(replies(&hq.handle(Input::Mail(mail), noon())));
+}
+
+#[test]
+fn an_answer_that_is_held_stays_when_its_question_left_and_nobody_says_why() {
+    let mut hq = with_an_answer_that_is_held();
+    hq.handle(it_left(), morning());
+    let effects = hq.handle(Input::TimePassed, morning() + LEAVES_AFTER);
+    assert!(!effects.iter().any(|it| matches!(it, Effect::Reply { .. })));
+
+    let message = "msg-7f3a9c-830".parse().unwrap();
+    let send = Input::Replies(RepliesInput::Command(ReplyCommand::SendAllTheSame {
+        message,
+    }));
+    let effects = hq.handle(send, morning() + LEAVES_AFTER);
+    assert_eq!(reply_of(&effects).1, "Yes");
 }

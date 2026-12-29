@@ -1,7 +1,7 @@
 //! What I send to a message of the open safehouse: which message it is, and where the keys are meanwhile. What I have for
 //! it is held by the app, for every feature.
 
-use komrade_hq_replies::{ChosenOption, Draft, ReplyCommand};
+use komrade_hq_replies::{ChosenOption, Draft, Leaves, ReplyCommand};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie_api::{Kind, MailText, Message, Writer};
 
@@ -196,7 +196,10 @@ impl MailState {
     fn sends(&mut self, message: MessageId) -> Vec<MailEvent> {
         self.has_sent_for(&message);
         let left = self.leaves_the_reply();
-        let sends = MailEvent::Reply(ReplyCommand::Send { message });
+        let sends = MailEvent::Reply(ReplyCommand::Send {
+            message,
+            leaves: Leaves::AtOnce,
+        });
         left.into_iter().chain([sends]).collect()
     }
 

@@ -28,7 +28,7 @@ use komrade_hq_mail::{
     MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
     Shown as MailShown,
 };
-use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
+use komrade_hq_replies::{Came, Questions, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
@@ -750,6 +750,28 @@ pub fn route(event: Event) -> Vec<Routed> {
                 button: None,
             })),
         ],
+        Event::Replies(RepliesEvent::NotSent { message, reason }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{message}")),
+                tone: ToastTone::Warning,
+                title: "Your answer was not sent".to_owned(),
+                reason,
+                button: None,
+            }))]
+        }
+        Event::Replies(RepliesEvent::TooLate { message }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("answer:{message}")),
+                tone: ToastTone::Warning,
+                title: "Too late to take it back".to_owned(),
+                reason: "What you sent last is not held any more. Nothing older was taken back."
+                    .to_owned(),
+                button: None,
+            }))]
+        }
+        // Nothing sends an answer that is held yet. The first key that does has to come with a way for these to the screen,
+        // and for the words in what is dropped, which are nowhere else.
+        Event::Replies(RepliesEvent::Dropped { .. } | RepliesEvent::TookBack { .. }) => Vec::new(),
         Event::Replies(RepliesEvent::Damaged { message, reason }) => {
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("answer:{message}")),
@@ -759,8 +781,8 @@ pub fn route(event: Event) -> Vec<Routed> {
                 button: None,
             }))]
         }
-        Event::Mail(MailEvent::WaitsForMe(waits)) => {
-            let messages = waits.iter().map(|it| it.message.clone()).collect();
+        Event::Mail(MailEvent::WaitsForMe { waits, went_on }) => {
+            let questions = Questions::new(&waits, &went_on);
             let waits = waits.into_iter().map(|it| WaitingMail {
                 session: it.session,
                 from: it.from,
@@ -768,7 +790,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             });
             vec![
                 Routed::Inbox(InboxInput::MailWaits(waits.collect())),
-                Routed::Replies(RepliesInput::Waits(messages)),
+                Routed::Replies(RepliesInput::Questions(questions)),
             ]
         }
         Event::Mail(MailEvent::Follow(scopes)) => {
@@ -1224,26 +1246,33 @@ impl Hq {
                     Routed::Hotline(HotlineInput::Mine(message.clone())),
                     Routed::Mail(MailInput::Mine(message)),
                 ];
-                mine.into_iter().chain(heard).collect()
+                // What it says of the questions is taken in before, so no answer leaves for one that is over.
+                let live = [Routed::Replies(RepliesInput::MailboxHeard)];
+                mine.into_iter().chain(live).chain(heard).collect()
             }
             Input::MailRefused(refusal) => {
                 let refused = Routed::Shell(ShellInput::Refused {
                     stream: Stream::Mail,
                     refusal,
                 });
+                let away = Routed::Replies(RepliesInput::MailboxAway);
                 match refusal {
                     Refusal::NotServed | Refusal::NotKnown => {
                         vec![
                             refused,
+                            away,
                             Routed::Mail(MailInput::NotServed),
                             Routed::Hotline(HotlineInput::MailNotServed),
                         ]
                     }
                     // What waited for me does so still, as far as anybody knows.
-                    Refusal::Unreachable => vec![refused],
+                    Refusal::Unreachable => vec![refused, away],
                 }
             }
-            Input::MailEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Mail))],
+            Input::MailEnded => vec![
+                Routed::Shell(ShellInput::Ended(Stream::Mail)),
+                Routed::Replies(RepliesInput::MailboxAway),
+            ],
             Input::Layouts(message) => vec![Routed::Shell(ShellInput::Layouts(message))],
             Input::LayoutsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
                 stream: Stream::Layouts,

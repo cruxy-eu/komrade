@@ -8,7 +8,7 @@ use komrade_hq_mail::{
     ANSWERS_REST_FOR, MailCommand, MailEvent, MailInput, Over, ReplyAt, ReplyIs, ReplyTo,
     ReplyView, Shown, fixtures,
 };
-use komrade_hq_replies::{ChosenOption, Outcome, RepliesInput, ReplyCommand, Standing};
+use komrade_hq_replies::{ChosenOption, Leaves, Outcome, RepliesInput, ReplyCommand, Standing};
 use komrade_hq_shell::{Focus, Within};
 use komrade_kernel::{MessageId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
@@ -105,7 +105,10 @@ fn write(mail: &mut Mail, words: &str) {
 
 fn sends(number: u64) -> MailEvent {
     let message = message(number);
-    MailEvent::Reply(ReplyCommand::Send { message })
+    MailEvent::Reply(ReplyCommand::Send {
+        message,
+        leaves: Leaves::AtOnce,
+    })
 }
 
 /// What a click on the button of the field does while it is for `number`.

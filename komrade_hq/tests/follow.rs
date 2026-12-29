@@ -22,7 +22,7 @@ use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
 use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_replies::{RepliesInput, ReplyCommand};
+use komrade_hq_replies::{Leaves, RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
@@ -2503,6 +2503,7 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
     app.take(Input::Replies(RepliesInput::Command(write)), nine());
     let send = ReplyCommand::Send {
         message: message.clone(),
+        leaves: Leaves::AtOnce,
     };
     app.take(Input::Replies(RepliesInput::Command(send)), nine());
 

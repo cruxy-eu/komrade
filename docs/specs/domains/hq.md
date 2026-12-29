@@ -957,14 +957,32 @@ Both screens are two views of one state: an answer on one is there on the other.
 | Its agent went on, because it found the answer | What it went on with. The answers keep their numbers, and the question goes to "Went on without you". | `⏎` leaves it so. Another number turns it round: it is a reply to the question itself, because one to what says that its agent went on is [a note and no answer](walkie-talkie.md#a-question-that-its-asker-closes). |
 
 - **When that happens to the question I am at, keys do nothing for 0.7 seconds**, so a key that was on its way does not land on something else.
-- **An answer that did not leave yet then leaves as any [later answer](walkie-talkie.md#a-question-and-its-answer) does**, or is dropped where nobody is left to read it.
-- **The first of my answers that leaves counts**: when I answered elsewhere, as in the window of another HQ, this one drops its own.
+- **What became of the question decides about an answer that did not leave yet**:
+
+| The question | My answer |
+|---|---|
+| I answered it elsewhere, as in the window of another HQ | It is dropped: the first of my answers that leaves counts. |
+| Somebody else answered it | It leaves as any [later answer](walkie-talkie.md#a-question-and-its-answer). |
+| Its agent went on | It is dropped when the agent took the same option and I wrote nothing with it. Otherwise it leaves, to the question itself. |
+| It was replaced by another question | It is not sent, because the numbers of the new one may mean something else. I see it as a hint at the new one. |
+| It was taken back, or its session ended | It is dropped. |
+| Nobody knows | It stays, and says so. I can take it back, or send it all the same. |
+
+- **This table is for the questions of the radio alone**, for as long as there are any.
+  My mailbox says of them that the agent went on, or that another question came in the place of this one.
+  For every other reason nobody knows, and the answer stays.
 
 ### Taking an answer back
 
 - *Assumed*: **an answer leaves after 8 seconds**, also when I left the screen.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
   A line at the bottom of the window says what is about to leave.
+  The safehouse of the question says how many seconds are left.
+- **It leaves only while my mailbox is live, and only when it is known that its question still waits**, or that the table above lets it leave.
+  Until then it stays, and says why.
+  *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
+- **`⌘Z` takes back the last thing that I sent, and pressed again the one before.**
+  Once the last one left it takes back nothing older, and a [toast](#toasts) says so.
 - **After that it can be changed, and not taken back.**
   "Change" opens the question again, and what I say now is sent as a second answer that says which one it takes the place of.
   `esc` leaves the first as it was, and the same answer again sends nothing.
