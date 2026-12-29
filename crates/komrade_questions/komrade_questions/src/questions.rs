@@ -464,7 +464,8 @@ impl Questions {
         self.unreadable.iter()
     }
 
-    /// The questions of `session` that whoever typed this may mean, also those that are over.
+    /// The questions of `session` that whoever typed this may mean, also those that are over. One of a dialog is none of
+    /// them: only its hook waits for that.
     pub fn asked_by<'a>(
         &'a self,
         session: &'a SessionId,
@@ -473,6 +474,7 @@ impl Questions {
         let open = self.held.iter().map(|it| &it.open.question);
         let over = self.over.by_id.values().map(|it| &it.question);
         open.chain(over)
+            .filter(|it| it.asker.standing == Standing::WorksOn)
             .filter(move |it| it.asker.session == *session && it.id.begins_with(typed))
     }
 
@@ -1642,6 +1644,12 @@ mod tests {
         assert_eq!(found(&questions, api().as_str(), "q-aaa"), 1);
         assert_eq!(found(&questions, api().as_str(), "b"), 0);
         assert_eq!(found(&questions, "another", "q-aaa"), 0);
+        questions.handle(ask('c'), at(2));
+        assert_eq!(
+            found(&questions, api().as_str(), "q-ccc"),
+            0,
+            "a dialog has a hook"
+        );
         questions.handle(wait(), at(2));
         questions.handle(took(), at(2));
         assert_eq!(found(&questions, api().as_str(), "q-aaa"), 1);

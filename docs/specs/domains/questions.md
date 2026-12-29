@@ -202,7 +202,7 @@ When a session cannot be read, or no look was through in time, there may be more
 | `ask` | A session | Puts a question on the list. |
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
 | `took-answer` | The session that asked | Says that the answer arrived, which ends the question of one that works on. Said twice it does nothing. |
-| `find-question` | A session | Finds its own questions by the beginning of their ID, also those that are over. |
+| `find-question` | A session | Finds the questions that it asked with a command, by the beginning of their ID, also those that are over. One of a dialog is none of them. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, and returns once the answer is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
