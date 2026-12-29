@@ -673,10 +673,12 @@ It opens at the first one that I did not read, and at its end when I read them a
   The first one of a list is selected by itself, and is shown and not read.
 - **Nothing is read behind another window**, or in a tab that is not in sight.
   It is read once I look at it again.
-  What came meanwhile stays below what I saw last, and counts once it was on the screen in front.
 - **What is read is what was on the screen**, up to the last message that was.
   A message was on the screen once its end was, so a long one is read when I scrolled through it.
   One that comes later is read once it was on the screen too: the messages go on to it by themselves only while I am at their end.
+- **What came while I was at the end starts at the first new message**: after I looked elsewhere, was behind another window, or lost the daemon.
+  When the new ones fit, the end is at the bottom.
+  When they do not, the first one is at the top, and those below are read as I scroll to them.
 - **A question that I read still waits for me**, until it is answered, and stays under `Unread` until then.
   Its message says so, and since when.
   *Assumed*: its options are shown and cannot be chosen until I can answer in the window.

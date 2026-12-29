@@ -34,8 +34,10 @@ struct Drawn {
     messages: Arc<Vec<KeptMessage>>,
     /// Whether it was scrolled to where the safehouse opens.
     is_placed: bool,
-    /// The position up to which the state was told that the messages were on the screen, since I look at the window.
-    told: Option<u64>,
+    /// Where they went on to last.
+    goes_on_at: Option<usize>,
+    /// What the state was told last to be on the screen, since I look at the window.
+    told: Option<Option<u64>>,
     window: Attention,
 }
 
@@ -98,8 +100,8 @@ impl Messages {
             )
     }
 
-    /// Makes the list one of the messages of `open`. It stays where I scrolled it while others come, and goes on to those
-    /// when I was at its end.
+    /// Makes the list one of the messages of `open`. It stays where I scrolled it while others come, unless the state has it
+    /// go on to those.
     fn take_in(&self, open: &OpenView) {
         let mut drawn = self.drawn.borrow_mut();
         let goes_on = drawn.as_ref().is_some_and(|drawn| {
@@ -115,19 +117,14 @@ impl Messages {
             safehouse: open.id.clone(),
             messages: Arc::clone(&open.messages),
             is_placed: false,
+            goes_on_at: None,
             told: None,
             window: open.window,
         });
         let before = drawn.messages.len();
         if before < open.messages.len() {
-            // Messages that do not fill the room are never scrolled. What comes while I look elsewhere waits below.
-            let follows =
-                open.window == Attention::InFront && self.state.is_scrolled_to_end() == Some(true);
             self.state
                 .splice(before..before, open.messages.len() - before);
-            if follows {
-                self.state.scroll_to_end();
-            }
         }
         drawn.messages = Arc::clone(&open.messages);
         drawn.window = open.window;
@@ -146,9 +143,20 @@ impl Messages {
                 OpensAt::End => self.state.scroll_to_end(),
             }
         }
+        if drawn.is_placed && drawn.goes_on_at != open.goes_on_at {
+            drawn.goes_on_at = open.goes_on_at;
+            // With less under it than there is room for, the list has its end at the bottom.
+            if let Some(item_ix) = open.goes_on_at {
+                self.state.scroll_to(ListOffset {
+                    item_ix,
+                    offset_in_item: px(0.),
+                });
+            }
+        }
     }
 
-    /// Tells the state each time the end of a later message is on the screen, once they are where the safehouse opens.
+    /// Tells the state each time the end of another message is the last one on the screen, once they are where the
+    /// safehouse opens.
     fn what_is_seen(&self, run: &Run) -> impl IntoElement + use<> {
         let (state, drawn, run) = (self.state.clone(), Rc::clone(&self.drawn), Rc::clone(run));
         let paint = move |_, (), window: &mut gpui::Window, cx: &mut gpui::App| {
@@ -169,10 +177,8 @@ impl Messages {
             let last = seen.last().map(|(_, message)| message.position);
             // What is above the first one in sight was scrolled past.
             let above = from.checked_sub(1).and_then(|at| drawn.messages.get(at));
-            let Some(up_to) = last.or(above.map(|it| it.position)) else {
-                return;
-            };
-            if drawn.told.is_none_or(|told| told < up_to) {
+            let up_to = last.or(above.map(|it| it.position));
+            if drawn.told != Some(up_to) {
                 drawn.told = Some(up_to);
                 let safehouse = drawn.safehouse.clone();
                 let run = Rc::clone(&run);

@@ -99,10 +99,13 @@ pub struct OpenView {
     pub messages: Arc<Vec<KeptMessage>>,
     /// Where they are scrolled to as they come in sight. Missing until all of them are there, and the same from then on.
     pub opens_at: Option<OpensAt>,
+    /// Where they went on to since: the place of the first of those that came while I was at the end. That one is at the
+    /// top, or the last one at the bottom when they fit. It is another place each time that they do.
+    pub goes_on_at: Option<usize>,
     /// Those of them that wait for me, the oldest first.
     pub waits: Vec<MessageId>,
     pub contact: Contact,
-    /// Behind another window nothing is read, and the messages do not go on to a new one by themselves.
+    /// Behind another window nothing is read, so what the view said to be on the screen is said again in front.
     pub window: Attention,
 }
 

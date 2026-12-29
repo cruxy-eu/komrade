@@ -2400,7 +2400,7 @@ async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere
     });
     assert!(is_not_now(answer.await.as_ref().err()));
 
-    let up_to = messages.newest.expect("it has messages");
+    let up_to = messages.newest;
     asks(&mut app, show(Screen::WalkieTalkie));
     // They came after all.
     asks(

@@ -106,11 +106,12 @@ pub enum MailCommand {
     /// Put the keys back in the list, and keep what the search lists.
     KeepSearch,
     CloseSearch,
-    /// The messages of `safehouse` up to the one at `up_to` were on the screen, the last one to its end. It counts only
-    /// while I look at the window, so the view says it again once I do.
+    /// The messages of `safehouse` are on the screen, or were scrolled past, up to the one at `up_to`, whose end is or was
+    /// there too, and none while the first one goes on below. It counts only while I look at the window, so the view says
+    /// it again once I do.
     InView {
         safehouse: SafehouseId,
-        up_to: u64,
+        up_to: Option<u64>,
     },
     /// Go to the workspace that the open safehouse is about.
     GoToWorkspace,
@@ -359,6 +360,7 @@ impl MailState {
         self.renew_the_list();
         self.keep_what_is_open();
         self.open_at_what_is_unread();
+        self.go_on_to_what_came();
         events.extend(self.marks_what_i_look_at());
         self.view.open = self.open_view();
         events.extend(self.says_what_waits());
@@ -546,6 +548,17 @@ impl MailState {
         }
     }
 
+    /// What came while I was at the end of the messages and looked elsewhere waits until I look again.
+    fn go_on_to_what_came(&mut self) {
+        let selected = self.list_in_sight().and_then(List::selected);
+        let selected = selected.map(|it| it.id().clone());
+        if self.window == Attention::InFront
+            && let Some(reading) = selected.and_then(|it| self.readings.get_mut(&it))
+        {
+            reading.goes_on();
+        }
+    }
+
     /// Only what I chose, in a window that I look at, is read.
     fn marks_what_i_look_at(&mut self) -> Option<MailEvent> {
         if self.window == Attention::Behind {
@@ -568,6 +581,7 @@ impl MailState {
             with: safehouse.with.clone(),
             messages: reading.map(|it| it.messages().clone()).unwrap_or_default(),
             opens_at: reading.and_then(Reading::opens_at),
+            goes_on_at: reading.and_then(Reading::goes_on_at),
             waits: waits.map(|it| it.message.clone()).collect(),
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
             window: self.window,

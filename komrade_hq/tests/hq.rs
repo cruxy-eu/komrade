@@ -2415,7 +2415,7 @@ fn sees_the_last_message(hq: &mut Hq) -> Vec<Effect> {
     let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
     let seen = MailCommand::InView {
         safehouse: open.id.clone(),
-        up_to: open.messages.last().expect("it has messages").position,
+        up_to: open.messages.last().map(|it| it.position),
     };
     in_the_mail(hq, seen)
 }

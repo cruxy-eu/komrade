@@ -6,7 +6,8 @@ use komrade_control_api::StreamMessage;
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::{Address, SafehouseId};
 use komrade_walkie_talkie_api::{
-    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, MessagesOf, NewestChange, Scope, Since,
+    KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, Message, MessagesOf, NewestChange,
+    Scope, Since,
 };
 use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 
@@ -40,7 +41,10 @@ pub(crate) struct Reading {
     asks_again_at: Option<Timestamp>,
     /// The position of the last message whose end was on the screen.
     seen: u64,
+    /// The position of the last message, while I am at its end.
+    at_the_end: Option<u64>,
     opens_at: Option<OpensAt>,
+    goes_on_at: Option<usize>,
     marked: Marked,
 }
 
@@ -77,7 +81,9 @@ impl Reading {
             newest: None,
             asks_again_at: None,
             seen: 0,
+            at_the_end: None,
             opens_at: None,
+            goes_on_at: None,
             marked: Marked::default(),
         }
     }
@@ -90,23 +96,51 @@ impl Reading {
         self.opens_at
     }
 
-    /// Has it open at the first of the `unread` messages to `me`, once all of them are there.
+    pub(crate) fn goes_on_at(&self) -> Option<usize> {
+        self.goes_on_at
+    }
+
+    /// Goes on to the first message that came since I was at the end. What does not fit under it is for me to scroll to.
+    pub(crate) fn goes_on(&mut self) {
+        let Some(end) = self.at_the_end else {
+            return;
+        };
+        if self.last().is_some_and(|last| last > end) {
+            self.at_the_end = None;
+            self.goes_on_at = self.messages.iter().position(|it| it.position > end);
+        }
+    }
+
+    fn last(&self) -> Option<u64> {
+        self.messages.last().map(|it| it.position)
+    }
+
+    /// Has it open at the first of the `unread` messages to `me`, once all of them are there. When some of those cannot be
+    /// found, one that cannot be read may be to me too.
     pub(crate) fn opens(&mut self, unread: usize, me: &Address) {
         let is_there = self.listening.is_some() && self.asked.is_none();
         if self.opens_at.is_some() || !is_there {
             return;
         }
-        let to_me = self.messages.iter().enumerate().rev().filter(|(_, it)| {
-            let message = it.message.as_ref();
-            message.is_some_and(|it| it.to == *me)
-        });
-        let first = to_me.take(unread).last();
-        self.opens_at = Some(first.map_or(OpensAt::End, |(at, _)| OpensAt::Unread(at)));
+        let messages = self.messages.iter().map(|it| it.message.as_ref());
+        let to_me = |message: &Message| message.to == *me;
+        let places = |is_one: &dyn Fn(Option<&Message>) -> bool| -> Vec<usize> {
+            let messages = messages.clone().enumerate();
+            let ones = messages.filter(|(_, message)| is_one(*message));
+            ones.map(|(at, _)| at).collect()
+        };
+        let of_mine = places(&|it| it.is_some_and(to_me));
+        let first = match of_mine.len().checked_sub(unread) {
+            Some(read) => of_mine.get(read).copied(),
+            None => places(&|it| it.is_none_or(to_me)).first().copied(),
+        };
+        self.opens_at = Some(first.map_or(OpensAt::End, OpensAt::Unread));
     }
 
-    /// The messages up to the one at `up_to` were on the screen.
-    pub(crate) fn was_on_the_screen(&mut self, up_to: u64) {
-        self.seen = self.seen.max(up_to);
+    /// The messages up to the one at `up_to` were on the screen, and the end of none after it is there now.
+    pub(crate) fn was_on_the_screen(&mut self, up_to: Option<u64>) {
+        self.seen = self.seen.max(up_to.unwrap_or_default());
+        self.at_the_end = up_to.filter(|it| Some(*it) == self.last());
     }
 
     pub(crate) fn contact(&self) -> &Contact {
