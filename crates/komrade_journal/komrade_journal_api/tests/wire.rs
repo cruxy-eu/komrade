@@ -229,10 +229,29 @@ fn a_question_to_a_forge() {
             json!({ "is": "not-signed-in" }),
         ),
         (
-            asked(text, AskedBecause::SomebodyWaits, AskOutcome::Unreachable),
+            asked(
+                text,
+                AskedBecause::SomebodyWaits,
+                AskOutcome::Unreachable { points: None },
+            ),
             json!({ "about": "text", "number": 1234, "repository": "github.com/acme/widgets" }),
             "somebody-waits",
             json!({ "is": "unreachable" }),
+        ),
+        (
+            asked(
+                ForgeQuestion::Titles { repositories: 1 },
+                AskedBecause::SomebodyWaits,
+                AskOutcome::Unreachable {
+                    points: Some(points),
+                },
+            ),
+            json!({ "about": "titles", "repositories": 1 }),
+            "somebody-waits",
+            json!({
+                "is": "unreachable",
+                "points": { "cost": 1, "remaining": 4942, "limit": 5000, "resets_at": LATER },
+            }),
         ),
     ] {
         kind_is_written_as(

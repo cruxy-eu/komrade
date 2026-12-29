@@ -294,7 +294,8 @@ impl Body {
     pub const LARGEST: usize = 64 * 1024;
 
     pub fn new(text: &str) -> Result<Self, BodyError> {
-        let text = cleaned(text);
+        // The braille blank keeps the columns of a chart apart, as a space does that hides nothing.
+        let text = cleaned(&text.replace('\u{2800}', " "));
         if text.len() > Self::LARGEST {
             return Err(BodyError {
                 most: Self::LARGEST,
@@ -453,7 +454,7 @@ mod tests {
     fn no_character_that_shows_as_nothing_spells_a_text() {
         for hidden in [
             '\u{ad}', '\u{34f}', '\u{115f}', '\u{1160}', '\u{3164}', '\u{206a}', '\u{206f}',
-            '\u{fff9}', '\u{fffb}', '\u{2800}',
+            '\u{fff9}', '\u{fffb}',
         ] {
             let body = Body::new(&format!("a{hidden}b")).unwrap();
             assert_eq!(body.as_str(), "ab", "{hidden:?}");
@@ -469,6 +470,15 @@ mod tests {
             assert_eq!(ReplyBody::new(blank), Err(ReplyBodyError::Empty));
         }
         assert!(ReplyBody::new("👩\u{200d}👧").is_ok());
+    }
+
+    #[test]
+    fn a_braille_blank_is_a_space_in_a_body_and_nothing_in_a_line() {
+        let chart = "⣿\u{2800}\u{2800}⣀\n\u{2800}⣿";
+        assert_eq!(Body::new(chart).unwrap().as_str(), "⣿  ⣀\n ⣿");
+        assert_eq!(Subject::new("a\u{2800}b").unwrap().as_str(), "ab");
+        assert_eq!(Subject::new("\u{2800}"), Err(SubjectError::Empty));
+        assert_eq!(ReplyBody::new("\u{2800}"), Err(ReplyBodyError::Empty));
     }
 
     #[test]

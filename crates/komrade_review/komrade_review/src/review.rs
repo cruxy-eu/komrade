@@ -362,6 +362,10 @@ pub struct Review {
     /// The changes whose forge said in this run what was merged from their branch, as long as nothing says that it may
     /// be another answer now.
     answered: BTreeSet<ChangeId>,
+    /// Every pull request that a forge named as open, in this run or in what was kept of it: the merge of one is news.
+    seen_open: BTreeSet<PullRequestId>,
+    /// Since when each known change is known in this run: what was merged from its branch before is no news.
+    known_from: BTreeMap<ChangeId, Timestamp>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
     ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
     /// Who waits for the forges to say how the pull requests of some branches stand.
@@ -501,6 +505,8 @@ impl Review {
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
+            seen_open: BTreeSet::new(),
+            known_from: BTreeMap::new(),
             answered: BTreeSet::new(),
             ask_merged: BTreeMap::new(),
             checks: BTreeMap::new(),
@@ -529,6 +535,7 @@ impl Review {
                         if kept.was_delivered() {
                             self.delivered.insert(kept.host().clone());
                         }
+                        self.seen_open.extend(kept.pull_requests().map(id_of));
                         *held = kept;
                     }
                 }
@@ -549,6 +556,7 @@ impl Review {
                         branch: open.head.clone(),
                     });
                 }
+                self.seen_open.extend(pull_requests.iter().map(id_of));
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
@@ -1018,6 +1026,13 @@ impl Review {
             self.stated.values().flat_map(StatedBranches::iter),
         );
         let before = std::mem::replace(&mut self.changes, changes);
+        self.known_from
+            .retain(|change, _| self.changes.get(change).is_some());
+        for (change, _) in self.changes.iter() {
+            if !self.known_from.contains_key(change) {
+                self.known_from.insert(change.clone(), now);
+            }
+        }
         self.follow_up_changes(outputs);
         self.follow_up_looks(outputs);
         self.follow_up_merges(now, outputs);
@@ -1314,6 +1329,7 @@ impl Review {
             }
             outputs.extend(learned.merged.into_iter().map(|merged| {
                 Output::Emit(ReviewEvent::PullRequestMerged {
+                    known: self.merge_known_since(&change, &merged),
                     change: change.clone(),
                     pull_request: merged.number,
                     head: merged.head,
@@ -1326,6 +1342,20 @@ impl Review {
                     pull_request,
                 })
             }));
+        }
+    }
+
+    /// Whether `merged`, a pull request of `change` that was not known as merged, is news.
+    fn merge_known_since(&self, change: &ChangeId, merged: &MergedPullRequest) -> KnownSince {
+        let id = PullRequestId {
+            repository: change.repository.clone(),
+            number: merged.number,
+        };
+        let known_from = self.known_from.get(change);
+        if self.seen_open.contains(&id) || known_from.is_some_and(|from| merged.at >= *from) {
+            KnownSince::ThisRun
+        } else {
+            KnownSince::BeforeTheStart
         }
     }
 
@@ -1886,6 +1916,13 @@ fn head_to_fetch(change: &ChangeId, summary: &ChangeSummary) -> Option<HeadToFet
         head: pull_request.head_commit.clone(),
         base: pull_request.base.clone(),
     })
+}
+
+fn id_of(pull_request: &PullRequestSummary) -> PullRequestId {
+    PullRequestId {
+        repository: pull_request.repository.clone(),
+        number: pull_request.number,
+    }
 }
 
 /// What happened to the change `id`, which `was` known, and is `now`. A pull request that came is `known` since then.

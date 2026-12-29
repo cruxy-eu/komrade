@@ -9,7 +9,7 @@ use chrono::TimeZone;
 use komrade_kernel::CommitId;
 
 use crate::{
-    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
+    Actor, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind, Points,
     PullRequestBecame, Subject, Timestamp,
 };
 
@@ -130,6 +130,21 @@ where
     }
 }
 
+/// `json`, the JSON of an entry on one line, in which what is not seen in a name is written as its escape. It reads as
+/// the same entry.
+pub fn escaped_json(json: &str) -> String {
+    let mut written = String::with_capacity(json.len());
+    for c in json.chars() {
+        if c.is_control() || is_not_seen(c) {
+            let units = c.encode_utf16(&mut [0; 2]).to_vec();
+            written.extend(units.iter().map(|unit| format!("\\u{unit:04x}")));
+        } else {
+            written.push(c);
+        }
+    }
+    written
+}
+
 /// What an entry is about, or `None` when this version does not know it.
 fn named(subject: &Subject) -> Option<String> {
     Some(match subject {
@@ -183,23 +198,37 @@ where
     Z::Offset: Display,
 {
     let time = |at: &Timestamp| at.with_timezone(zone).format("%H:%M").to_string();
-    match outcome {
-        AskOutcome::Answered {
-            points: Some(points),
-        } => format!(
-            "{} {}, {took_ms} ms, {} of {} left in the window that ends at {}",
-            points.cost,
-            if points.cost == 1 { "point" } else { "points" },
+    let cost = |points: &Points| match points.cost {
+        1 => "1 point".to_owned(),
+        cost => format!("{cost} points"),
+    };
+    let left = |points: &Points| {
+        format!(
+            "{} of {} left in the window that ends at {}",
             points.remaining,
             points.limit,
             time(&points.resets_at)
-        ),
+        )
+    };
+    match outcome {
+        AskOutcome::Answered {
+            points: Some(points),
+        } => format!("{}, {took_ms} ms, {}", cost(points), left(points)),
         AskOutcome::Answered { points: None } => {
             format!("{took_ms} ms, and what it cost is not known")
         }
         AskOutcome::NotSignedIn => "not signed in".to_owned(),
         AskOutcome::MustWait { until } => format!("must wait until {}", time(until)),
-        AskOutcome::Unreachable => format!("no answer, after {took_ms} ms"),
+        AskOutcome::Unreachable { points: None } => {
+            format!("no answer of use, after {took_ms} ms")
+        }
+        AskOutcome::Unreachable {
+            points: Some(points),
+        } => format!(
+            "no answer of use, for {}, after {took_ms} ms, {}",
+            cost(points),
+            left(points)
+        ),
         AskOutcome::Unknown => {
             format!("{took_ms} ms, and this komrade does not know how it ended")
         }
@@ -308,7 +337,6 @@ mod tests {
     use komrade_kernel::{BranchName, ItemNumber};
 
     use super::*;
-    use crate::Points;
 
     const DAY: &str = "2026-12-28";
 
@@ -383,12 +411,16 @@ mod tests {
 
     fn cost(cost: u32) -> AskOutcome {
         AskOutcome::Answered {
-            points: Some(Points {
-                cost,
-                remaining: 4943,
-                limit: 5000,
-                resets_at: at("14:51:53"),
-            }),
+            points: Some(points(cost)),
+        }
+    }
+
+    fn points(cost: u32) -> Points {
+        Points {
+            cost,
+            remaining: 4943,
+            limit: 5000,
+            resets_at: at("14:51:53"),
         }
     }
 
@@ -400,6 +432,17 @@ mod tests {
                 became,
             },
         )
+    }
+
+    #[test]
+    fn what_is_not_seen_is_an_escape_in_json_that_reads_as_the_same_text() {
+        let name = "a\u{202e}b\u{e0041}c\u{9b}d é";
+        let json = serde_json::to_string(name).unwrap();
+
+        let escaped = escaped_json(&json);
+
+        assert_eq!(escaped, r#""a\u202eb\udb40\udc41c\u009bd é""#);
+        assert_eq!(serde_json::from_str::<String>(&escaped).unwrap(), name);
     }
 
     #[test]
@@ -481,9 +524,20 @@ mod tests {
                 asking(
                     ForgeQuestion::Titles { repositories: 1 },
                     SomebodyWaits,
-                    AskOutcome::Unreachable,
+                    AskOutcome::Unreachable { points: None },
                 ),
-                "asked github.com for titles in 1 repository: no answer, after 412 ms (somebody waits for it)",
+                "asked github.com for titles in 1 repository: no answer of use, after 412 ms (somebody waits for it)",
+            ),
+            (
+                asking(
+                    ForgeQuestion::Titles { repositories: 1 },
+                    SomebodyWaits,
+                    AskOutcome::Unreachable {
+                        points: Some(points(1)),
+                    },
+                ),
+                "asked github.com for titles in 1 repository: no answer of use, for 1 point, after 412 ms, \
+                 4943 of 5000 left in the window that ends at 14:51 (somebody waits for it)",
             ),
             (
                 asking(

@@ -5,8 +5,8 @@ use std::sync::Arc;
 use clap::Args;
 use komrade_archive_sqlite::{FormerFiles, OpenArchiveError, SqliteArchive, SqliteSessionStore};
 use komrade_daemon::{
-    AgentDirs, ClientIn, CoreServer, MachineContext, MeshPairing, MeshPlace, RepoCodesFile,
-    ServeOpts, Service, ServiceKind, read_former_polling,
+    AgentDirs, ClientIn, Control, CoreServer, MachineContext, MeshPairing, MeshPlace,
+    RepoCodesFile, ServeOpts, Service, ServiceKind, read_former_polling,
 };
 use komrade_dirs::{KomradeDirs, RepoDir};
 use komrade_events::MemoryBus;
@@ -24,6 +24,7 @@ use tokio::sync::mpsc;
 use crate::cmd::CmdError;
 use crate::cmd::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::global::{GlobalArgs, current_repo};
+use crate::cmd::journal::journal_config;
 use crate::cmd::mail::MailParts;
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
@@ -171,6 +172,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let projects = config.projects.clone();
     let daemon_config = config.daemon.clone();
     let branch_config = config.branch.clone();
+    let journal = journal_config(&dirs.config_file())?;
     let store = open_store(&dirs.database()).await?;
     // Without a relay the daemon is local: it has no key, joins no mesh
     // and does not look at the machines it would trust.
@@ -251,7 +253,11 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let mail = MailParts::new(archive.clone());
     let bus = MemoryBus::default();
     let workspace_rows = checkouts.workspaces();
-    let mut control = review::control(
+    let control = Control::default()
+        .with_journal(journal)
+        .or_raise(|| CmdError::failed("Failed to mount the journal"))?;
+    let mut control = review::mounted_on(
+        control,
         &dirs.config_file(),
         dirs.review_clones(),
         archive,

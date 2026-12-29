@@ -748,6 +748,7 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
             pull_request: merged.number,
             head: merged.head.clone(),
             at: merged.at,
+            known: KnownSince::BeforeTheStart,
         }
     );
     assert_eq!(served.review.merges().await.as_deref(), Some(&known[..]));

@@ -3,10 +3,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use clap::Parser;
-use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{Control, CoreIssues, Nudge, ServeOpts};
 use komrade_dirs::KomradeDirs;
 use komrade_events::MemoryBus;
+use komrade_journal::JournalConfig;
 use komrade_session::SessionStores;
 
 mod archive;
@@ -74,18 +74,16 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
     let bus = MemoryBus::default();
     let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let mail = DevMail::seeded(archive.clone()).await;
-    let control = Control::with_review(
-        ControlServerConfiguration::default(),
-        DevReview::seeded(archive.clone()),
-        bus.clone(),
-    )
-    .await?
-    .with_fleet(DevFleet::seeded(archive), bus.clone())
-    .await?
-    .with_sessions(DevSessions::seeded(token_key))?
-    .with_workspaces_and(workspaces, outside, bus.clone())
-    .await?
-    .with_walkie_talkie(mail, bus)?;
+    let control = Control::default()
+        .with_journal(JournalConfig::default())?
+        .with_review(DevReview::seeded(archive.clone()), bus.clone())
+        .await?
+        .with_fleet(DevFleet::seeded(archive), bus.clone())
+        .await?
+        .with_sessions(DevSessions::seeded(token_key))?
+        .with_workspaces_and(workspaces, outside, bus.clone())
+        .await?
+        .with_walkie_talkie(mail, bus)?;
     Ok(control)
 }
 

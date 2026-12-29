@@ -11,6 +11,8 @@ use komrade_control_server::{ControlPlane, ControlServerConfiguration, ControlSt
 use komrade_events::{Bus, ReceiveError, Subscription};
 use komrade_fleet::{FleetDirectory, FleetEvent};
 use komrade_fleet_server::{FleetContext, FleetEvents, FleetServer};
+use komrade_journal::{Happened, JournalConfig};
+use komrade_journal_server::JournalServer;
 use komrade_kernel::{MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
@@ -30,7 +32,9 @@ use tokio::sync::{mpsc, watch};
 
 use crate::checkouts::{Attention, WorkspaceRows};
 use crate::configured_projects::InConfiguredProjectsAndSessions;
+use crate::event::FeatureEvent;
 use crate::health::PollingHealth;
+use crate::journal::Entries;
 use crate::mail_addresses::AddressesHere;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
@@ -39,20 +43,6 @@ use crate::workspaces::{
     ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, first_session,
     hub_projects, places,
 };
-
-/// Every event that the daemon's bus carries: what each feature states, under the feature's name.
-///
-/// Review, the fleet, the workspaces, the sessions and the Walkie Talkie state events today.
-/// What review knows comes to it through contracts, a source of rows and the feeds of forges, and not over the bus.
-/// The inbox hears review's events before they are put on the bus, in review's own task: the bus may drop one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FeatureEvent {
-    Review(ReviewEvent),
-    Fleet(FleetEvent),
-    Workspaces(Box<WorkspacesEvent>),
-    Sessions(Box<SessionsEvent>),
-    WalkieTalkie(Box<WalkieTalkieEvent>),
-}
 
 /// Why the control plane was not made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -63,6 +53,9 @@ pub enum ControlError {
     /// A feature, or the streams of its subjects, could not be mounted on the control plane.
     #[error("the feature `{feature}` could not be mounted")]
     NotMounted { feature: &'static str },
+    /// Events are routed from when review is mounted, so the journal would miss the first ones.
+    #[error("the journal is mounted before review, and review is mounted already")]
+    JournalAfterReview,
 }
 
 /// The control plane of a daemon: the features it mounts, which it serves on its Unix socket alone.
@@ -96,6 +89,8 @@ pub(crate) struct Mounted {
     pub(crate) served_sessions: OnceLock<Box<dyn ServedSessions>>,
     /// The mail, in which nobody waits for me any more from a workspace that ended.
     mail: OnceLock<WalkieTalkieServer<AddressesHere>>,
+    /// What happened, in which every event that is kept has an entry.
+    journal: OnceLock<JournalServer>,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -116,8 +111,29 @@ impl Control {
         }
     }
 
-    /// A control plane that mounts review over `context`, with the stream of the inbox for each head that counts
-    /// and of each of its changes, and with its events routed over `bus`.
+    /// The same control plane, which also mounts the journal, and records in it what the events of every feature say.
+    ///
+    /// Without a journal nothing is recorded.
+    ///
+    /// # Errors
+    ///
+    /// [`ControlError::JournalAfterReview`] when review is mounted already, and [`ControlError::NotMounted`] when the
+    /// journal is.
+    pub fn with_journal(mut self, config: JournalConfig) -> exn::Result<Self, ControlError> {
+        if self.mounted.review.get().is_some() {
+            exn::bail!(ControlError::JournalAfterReview);
+        }
+        let journal = JournalServer::new(config, self.run);
+        let not_mounted = || ControlError::NotMounted {
+            feature: <komrade_journal_api::Journal as komrade_control_api::Feature>::NAME,
+        };
+        self.plane.mount(journal.clone()).or_raise(not_mounted)?;
+        self.mounted.journal.get_or_init(|| journal);
+        Ok(self)
+    }
+
+    /// The same control plane, which also mounts review over `context`, with the stream of the inbox for each head that
+    /// counts and of each of its changes, and with its events routed over `bus`.
     ///
     /// Review's events go on the bus, and every event of the bus is [routed](route) from the moment this returns.
     ///
@@ -125,11 +141,7 @@ impl Control {
     ///
     /// [`ControlError::BusUnreachable`] when the bus gives no subscription,
     /// and [`ControlError::NotMounted`] when review cannot be mounted.
-    pub async fn with_review<C, B>(
-        configuration: ControlServerConfiguration,
-        context: C,
-        bus: B,
-    ) -> exn::Result<Self, ControlError>
+    pub async fn with_review<C, B>(mut self, context: C, bus: B) -> exn::Result<Self, ControlError>
     where
         C: ReviewContext,
         B: Bus<Event = FeatureEvent>,
@@ -139,19 +151,18 @@ impl Control {
             .subscribe()
             .await
             .or_raise(|| ControlError::BusUnreachable)?;
-        let mut control = Self::new(configuration);
-        let plane = &mut control.plane;
-        let (review, events) = ReviewServer::start(context, control.run);
+        let plane = &mut self.plane;
+        let (review, events) = ReviewServer::start(context, self.run);
         let not_mounted = || ControlError::NotMounted { feature: "review" };
         plane.mount(review.clone()).or_raise(not_mounted)?;
         plane
             .mount_subject(review.inboxes())
             .or_raise(not_mounted)?;
         plane.mount_subject(review.clone()).or_raise(not_mounted)?;
-        control.mounted.review.get_or_init(|| review);
+        self.mounted.review.get_or_init(|| review);
         tokio::spawn(put_on_bus(events, Arc::clone(&bus)));
-        tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
-        Ok(control)
+        tokio::spawn(follow_bus(subscription, Arc::clone(&self.mounted)));
+        Ok(self)
     }
 
     /// The same control plane, which also mounts the fleet over `context`, with its events put on `bus`: the bus
@@ -450,6 +461,12 @@ impl Mounted {
         }
     }
 
+    fn record(&self, happened: Option<Happened>) {
+        if let (Some(happened), Some(journal)) = (happened, self.journal.get()) {
+            journal.record(happened);
+        }
+    }
+
     /// Tells whoever shows a repository by its code which codes the projects of `directory` give.
     fn state_codes(&self, directory: &FleetDirectory) {
         if let Some(review) = self.review.get() {
@@ -527,7 +544,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 }
             }
         },
-        // For whoever comes: the journal, and who hands an agent its mail.
+        // For whoever comes: who hands an agent its mail.
         FeatureEvent::WalkieTalkie(event) => match *event {
             WalkieTalkieEvent::MessageSent(_)
             | WalkieTalkieEvent::MessageArrived(_)
@@ -663,17 +680,22 @@ async fn tell_who_looks(mut attention: watch::Receiver<Attention>, mounted: Weak
     }
 }
 
-/// Routes every event of the bus to the features that are `mounted`, until the bus is gone.
+/// Records every event of the bus that is kept, and routes it to the features that are `mounted`, until the bus is gone.
 async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
     mut subscription: S,
     mounted: Arc<Mounted>,
 ) {
+    let mut entries = Entries::default();
     loop {
         match subscription.next().await {
-            Ok(event) => route(event, &mounted),
+            Ok(event) => {
+                mounted.record(entries.of(&event, mounted.recorded_sessions.get()));
+                route(event, &mounted);
+            }
             Err(error) => match &*error {
-                ReceiveError::Missed { .. } => {
+                ReceiveError::Missed { events } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
+                    mounted.record(Some(entries.missed(*events)));
                 }
                 ReceiveError::Ended => return,
             },
@@ -691,6 +713,7 @@ pub(crate) mod tests {
     use komrade_control_api::StreamMessage;
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
     use komrade_events::MemoryBus;
+    use komrade_journal_client::{self as journal_wire, JournalChange, JournalClient};
     use komrade_review::{
         BranchName, ChangeId, Checks, CommitId, FetchSource, ForgeHost, KnownSince, Looked,
         PullRequestNumber, PullRequestSummary, ReviewStores, SourceId, Timestamp,
@@ -848,9 +871,13 @@ pub(crate) mod tests {
         bus: MemoryBus<FeatureEvent>,
         socket: &Path,
     ) -> Served {
-        let control = Control::with_review(ControlServerConfiguration::default(), memory, bus)
-            .await
-            .unwrap();
+        serve(
+            Control::default().with_review(memory, bus).await.unwrap(),
+            socket,
+        )
+    }
+
+    fn serve(control: Control, socket: &Path) -> Served {
         let (router, streams) = control.into_router();
         let listener = UnixListener::bind(socket).unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -891,6 +918,29 @@ pub(crate) mod tests {
         &inbox.sources[1]
     }
 
+    /// The kinds of the entries that `journal` has once there are `count`.
+    async fn kinds_in(journal: &JournalClient, count: usize) -> Vec<journal_wire::Kind> {
+        let mut stream = journal.follow().await.unwrap();
+        let mut kinds = Vec::new();
+        while kinds.len() < count {
+            match stream.next().await.unwrap() {
+                StreamMessage::Snapshot(now) | StreamMessage::Resync(now) => {
+                    kinds = now.state.entries.into_iter().map(|it| it.kind).collect();
+                }
+                StreamMessage::Change(change) => match change.change {
+                    JournalChange::EntryAdded { entry } => kinds.push(entry.kind),
+                    JournalChange::Unknown => panic!("this build knows every change"),
+                },
+            }
+        }
+        kinds
+    }
+
+    fn journal_at(socket: &Path) -> JournalClient {
+        let client = ControlClientConfiguration::new(socket.to_path_buf());
+        JournalClient::new(ControlClient::new(client).unwrap())
+    }
+
     /// Declares the factory `acme`, the only one, to which a project belongs that names none.
     async fn declare_acme(fleet: &komrade_fleet_client::FleetClient) {
         let declare = komrade_fleet_client::DeclareFactory {
@@ -899,6 +949,113 @@ pub(crate) mod tests {
             hub: None,
         };
         fleet.declare_factory(declare).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn no_journal_is_mounted_after_review_whose_first_events_it_would_miss() {
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let control = Control::default().with_review(memory, MemoryBus::default());
+
+        let after = control
+            .await
+            .unwrap()
+            .with_journal(JournalConfig::default());
+
+        let Err(error) = after else {
+            panic!("the journal has no first events")
+        };
+        assert_eq!(*error, ControlError::JournalAfterReview);
+    }
+
+    #[tokio::test]
+    async fn the_journal_has_what_happens_and_not_what_was_there_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let bus = MemoryBus::default();
+        let control = Control::default()
+            .with_journal(JournalConfig::default())
+            .unwrap();
+        let mut heard = bus.subscribe().await.unwrap();
+        let control = control.with_review(memory, bus.clone()).await.unwrap();
+        let served = serve(control, &socket);
+        inbox_once(&served.client, |inbox| !inbox.groups.is_empty()).await;
+        let before = FeatureEvent::Review(ReviewEvent::ChangeAppeared {
+            change: change(),
+            known: KnownSince::BeforeTheStart,
+        });
+        while heard.next().await.unwrap() != before {}
+        let left = ReviewEvent::ChangeLeft { change: change() };
+        bus.publish(FeatureEvent::Review(left)).await.unwrap();
+
+        let kinds = kinds_in(&journal_at(&socket), 1).await;
+
+        assert_eq!(kinds, [journal_wire::Kind::ChangeLeft]);
+    }
+
+    #[tokio::test]
+    async fn an_end_is_an_entry_when_the_session_had_a_record_as_the_daemon_started() {
+        use journal_wire::Kind::{ChangeLeft, SessionEnded};
+
+        let ended = komrade_session::Session::builder()
+            .id("a1b2c3d4")
+            .path("/work/widgets/one")
+            .branch("one")
+            .created_at(nine())
+            .build();
+        for (recorded, expected) in [
+            (
+                BTreeSet::from([ended.id.clone()]),
+                vec![SessionEnded, ChangeLeft],
+            ),
+            (BTreeSet::new(), vec![ChangeLeft]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("daemon.sock");
+            let bus = MemoryBus::default();
+            let control = Control::default()
+                .with_journal(JournalConfig::default())
+                .unwrap()
+                .with_recorded_sessions(recorded);
+            let subscription = bus.subscribe().await.unwrap();
+            tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
+            let _served = serve(control, &socket);
+
+            let end = SessionsEvent::SessionEnded {
+                session: ended.clone(),
+                address: None,
+            };
+            let left = ReviewEvent::ChangeLeft { change: change() };
+            bus.publish(FeatureEvent::Sessions(Box::new(end)))
+                .await
+                .unwrap();
+            bus.publish(FeatureEvent::Review(left)).await.unwrap();
+
+            let kinds = kinds_in(&journal_at(&socket), expected.len()).await;
+            assert_eq!(kinds, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn events_that_went_by_are_an_entry_with_their_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let bus = MemoryBus::new(std::num::NonZeroUsize::MIN);
+        let control = Control::default()
+            .with_journal(JournalConfig::default())
+            .unwrap();
+        let subscription = bus.subscribe().await.unwrap();
+        for _ in 0..3 {
+            let left = ReviewEvent::ChangeLeft { change: change() };
+            bus.publish(FeatureEvent::Review(left)).await.unwrap();
+        }
+        tokio::spawn(follow_bus(subscription, Arc::clone(&control.mounted)));
+        let _served = serve(control, &socket);
+
+        let kinds = kinds_in(&journal_at(&socket), 2).await;
+
+        let missed = journal_wire::Kind::EventsMissed { events: 2 };
+        assert_eq!(kinds, [missed, journal_wire::Kind::ChangeLeft]);
     }
 
     #[tokio::test]
@@ -1322,16 +1479,16 @@ pub(crate) mod tests {
         let socket = dir.path().join("daemon.sock");
         let bus = MemoryBus::default();
         let memory = Memory::with_the_worktree([], MemoryStores::new());
-        let control =
-            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
-                .await
-                .unwrap()
-                .with_fleet(Fleet::default(), bus.clone())
-                .await
-                .unwrap()
-                .with_workspaces(InMemory::default(), bus)
-                .await
-                .unwrap();
+        let control = Control::default()
+            .with_review(memory, bus.clone())
+            .await
+            .unwrap()
+            .with_fleet(Fleet::default(), bus.clone())
+            .await
+            .unwrap()
+            .with_workspaces(InMemory::default(), bus)
+            .await
+            .unwrap();
         let (router, _streams) = control.into_router();
         let listener = UnixListener::bind(&socket).unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });
@@ -1413,13 +1570,13 @@ pub(crate) mod tests {
                 [MemoryFeed::new(forge(), [pull_request()])],
                 MemoryStores::new(),
             );
-            let control =
-                Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
-                    .await
-                    .unwrap()
-                    .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
-                    .await
-                    .unwrap();
+            let control = Control::default()
+                .with_review(memory, bus.clone())
+                .await
+                .unwrap()
+                .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
+                .await
+                .unwrap();
             let (router, streams) = control.into_router();
             let listener = UnixListener::bind(&socket).unwrap();
             tokio::spawn(async move { axum::serve(listener, router).await });
@@ -1465,14 +1622,14 @@ pub(crate) mod tests {
             let bus = MemoryBus::default();
             let memory = Memory::with_the_worktree([], MemoryStores::new());
             let file = RepoCodesFile::start(dir.path().join(run), vec![]);
-            let control =
-                Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
-                    .await
-                    .unwrap()
-                    .with_repo_codes(file)
-                    .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
-                    .await
-                    .unwrap();
+            let control = Control::default()
+                .with_review(memory, bus.clone())
+                .await
+                .unwrap()
+                .with_repo_codes(file)
+                .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
+                .await
+                .unwrap();
             let (router, streams) = control.into_router();
             let listener = UnixListener::bind(&socket).unwrap();
             tokio::spawn(async move { axum::serve(listener, router).await });
@@ -1697,21 +1854,21 @@ pub(crate) mod tests {
             .with_token_key(Some(komrade_session::TokenKey::from_bytes([7; 32])));
             let bus = MemoryBus::default();
             let review = Memory::with_the_worktree(forges, MemoryStores::new());
-            let control =
-                Control::with_review(ControlServerConfiguration::default(), review, bus.clone())
-                    .await
-                    .unwrap()
-                    .with_fleet(Fleet::default(), bus.clone())
-                    .await
-                    .unwrap()
-                    .with_machine_sessions(sessions)
-                    .unwrap()
-                    .with_session_events(events, bus.clone())
-                    .with_workspaces(in_memory, bus.clone())
-                    .await
-                    .unwrap()
-                    .with_walkie_talkie(MailInMemory::default(), bus)
-                    .unwrap();
+            let control = Control::default()
+                .with_review(review, bus.clone())
+                .await
+                .unwrap()
+                .with_fleet(Fleet::default(), bus.clone())
+                .await
+                .unwrap()
+                .with_machine_sessions(sessions)
+                .unwrap()
+                .with_session_events(events, bus.clone())
+                .with_workspaces(in_memory, bus.clone())
+                .await
+                .unwrap()
+                .with_walkie_talkie(MailInMemory::default(), bus)
+                .unwrap();
             let mounted = Arc::clone(&control.mounted);
             let (router, streams) = control.into_router();
             let socket = dir.path().join("daemon.sock");
@@ -2684,13 +2841,13 @@ pub(crate) mod tests {
         let bus = MemoryBus::default();
         let mut heard = bus.subscribe().await.unwrap();
         let memory = Memory::with_the_worktree([], MemoryStores::new());
-        let control =
-            Control::with_review(ControlServerConfiguration::default(), memory, bus.clone())
-                .await
-                .unwrap()
-                .with_fleet(Fleet::default(), bus)
-                .await
-                .unwrap();
+        let control = Control::default()
+            .with_review(memory, bus.clone())
+            .await
+            .unwrap()
+            .with_fleet(Fleet::default(), bus)
+            .await
+            .unwrap();
         let (router, _streams) = control.into_router();
         let listener = UnixListener::bind(&socket).unwrap();
         tokio::spawn(async move { axum::serve(listener, router).await });

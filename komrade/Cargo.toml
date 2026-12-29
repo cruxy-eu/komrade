@@ -21,6 +21,8 @@ komrade_fleet_client.workspace = true
 komrade_fleet_server.workspace = true
 komrade_control_api.workspace = true
 komrade_control_client.workspace = true
+komrade_journal.workspace = true
+komrade_journal_client.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_client.workspace = true
@@ -62,6 +64,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 exn.workspace = true
+komrade_journal_server.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_review_api.workspace = true
 komrade_sessions_api.workspace = true

@@ -141,16 +141,22 @@ fn reason(because: core::AskedBecause) -> api::AskedBecause {
 fn outcome(outcome: core::AskOutcome) -> api::AskOutcome {
     match outcome {
         core::AskOutcome::Answered { points } => api::AskOutcome::Answered {
-            points: points.map(|points| api::Points {
-                cost: points.cost,
-                remaining: points.remaining,
-                limit: points.limit,
-                resets_at: points.resets_at,
-            }),
+            points: points.map(self::points),
         },
         core::AskOutcome::NotSignedIn => api::AskOutcome::NotSignedIn,
         core::AskOutcome::MustWait { until } => api::AskOutcome::MustWait { until },
-        core::AskOutcome::Unreachable => api::AskOutcome::Unreachable,
+        core::AskOutcome::Unreachable { points } => api::AskOutcome::Unreachable {
+            points: points.map(self::points),
+        },
+    }
+}
+
+fn points(points: core::Points) -> api::Points {
+    api::Points {
+        cost: points.cost,
+        remaining: points.remaining,
+        limit: points.limit,
+        resets_at: points.resets_at,
     }
 }
 
@@ -269,7 +275,10 @@ mod tests {
         }
         for (said, expected) in [
             (core::AskOutcome::NotSignedIn, api::AskOutcome::NotSignedIn),
-            (core::AskOutcome::Unreachable, api::AskOutcome::Unreachable),
+            (
+                core::AskOutcome::Unreachable { points: None },
+                api::AskOutcome::Unreachable { points: None },
+            ),
         ] {
             assert_eq!(outcome(said), expected);
         }

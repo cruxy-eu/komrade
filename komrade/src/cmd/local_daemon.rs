@@ -7,6 +7,7 @@ use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
+use komrade_journal_client::JournalClient;
 use komrade_machine::prelude::*;
 use komrade_review_client::{Inbox, Review, ReviewClient};
 use komrade_sessions_client::{SessionList, SessionsClient, Token};
@@ -142,6 +143,10 @@ impl ControlPlane {
         ReviewClient::new(self.control.clone())
     }
 
+    pub fn journal(&self) -> JournalClient {
+        JournalClient::new(self.control.clone())
+    }
+
     pub fn walkie_talkie(&self) -> WalkieTalkieClient {
         WalkieTalkieClient::new(self.impatient.clone())
     }
@@ -237,6 +242,7 @@ fn not_running(feature: &str) -> CmdError {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::io::{self, Write};
     use std::sync::{Arc, Mutex};
 
     use komrade_control_api::{Actor, AnyOperation, Feature, Revision, RunId, Snapshot};
@@ -246,8 +252,41 @@ pub(crate) mod tests {
     };
     use serde::{Deserialize, Serialize};
     use tokio::net::UnixListener;
+    use tokio::sync::Notify;
 
     use super::*;
+
+    /// What was printed, for a test that waits for more of it.
+    #[derive(Clone, Default)]
+    pub(crate) struct Paper {
+        text: Arc<Mutex<Vec<u8>>>,
+        written: Arc<Notify>,
+    }
+
+    impl Write for Paper {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.text.lock().unwrap().extend(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.written.notify_one();
+            Ok(())
+        }
+    }
+
+    impl Paper {
+        pub(crate) fn text(&self) -> String {
+            String::from_utf8(self.text.lock().unwrap().clone()).unwrap()
+        }
+
+        pub(crate) async fn until(&self, there: &str) -> String {
+            while !self.text().contains(there) {
+                self.written.notified().await;
+            }
+            self.text()
+        }
+    }
 
     /// What `work` comes to, which a daemon of a test does at once. A command waits an hour for an operation on
     /// worktrees, and a test does not.

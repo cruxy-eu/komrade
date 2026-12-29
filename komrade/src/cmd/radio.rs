@@ -27,6 +27,7 @@ use tokio::time::Instant;
 
 use crate::cmd::CmdError;
 use crate::cmd::asking::{Asks, as_who_asks, not_reached_by_an_agent};
+use crate::cmd::live::TextOrJson;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::here;
 use crate::cmd::workspace_list::{Named, named};
@@ -46,19 +47,12 @@ const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
 pub use listen::{RadioListenArgs, radio_listen};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum RadioOutput {
-    Text,
-    /// The answer of the daemon, as one document
-    Json,
-}
-
 /// What everything of `komrade radio` takes.
 #[derive(Args)]
 pub struct RadioArgs {
     /// Output format
     #[arg(short, long, value_enum, default_value = "text")]
-    pub output: RadioOutput,
+    pub output: TextOrJson,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -675,8 +669,8 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
     }
     // It is said before the wait, which may be stopped: the question is there whatever comes of it.
     match args.radio.output {
-        RadioOutput::Text => println!("{}", sent_line(&sent)),
-        RadioOutput::Json => eprintln!("{}", sent_line(&sent)),
+        TextOrJson::Text => println!("{}", sent_line(&sent)),
+        TextOrJson::Json => eprintln!("{}", sent_line(&sent)),
     }
     let check = Check {
         request: request_id(),
@@ -692,9 +686,9 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
     let checked = match checked {
         Ok(checked) => checked,
         Err(error) => {
-            if args.radio.output == RadioOutput::Json {
+            if args.radio.output == TextOrJson::Json {
                 let checked = None;
-                print(RadioOutput::Json, &Asked { sent, checked }, String::new)?;
+                print(TextOrJson::Json, &Asked { sent, checked }, String::new)?;
             }
             return Err(error);
         }
@@ -790,8 +784,8 @@ fn say_how_to_have_again(check: &Check) {
 pub async fn radio_list(args: RadioListArgs) -> Result<(), CmdError> {
     let radio = Radio::tuned(args.radio.daemon.clone(), Asks::from_env()?).await?;
     let listed = radio.list(&args).await?;
-    if args.radio.output == RadioOutput::Json {
-        return print(RadioOutput::Json, &listed, String::new);
+    if args.radio.output == TextOrJson::Json {
+        return print(TextOrJson::Json, &listed, String::new);
     }
     if listed.safehouses.is_empty()
         && listed.unreadable.is_empty()
@@ -865,13 +859,13 @@ pub async fn radio_show(args: RadioShowArgs) -> Result<(), CmdError> {
 }
 
 fn print<T: Serialize>(
-    output: RadioOutput,
+    output: TextOrJson,
     answer: &T,
     text: impl FnOnce() -> String,
 ) -> Result<(), CmdError> {
     let printed = match output {
-        RadioOutput::Text => text(),
-        RadioOutput::Json => serde_json::to_string_pretty(answer)
+        TextOrJson::Text => text(),
+        TextOrJson::Json => serde_json::to_string_pretty(answer)
             .or_raise(|| CmdError::failed("Failed to print the answer"))?,
     };
     println!("{printed}");
@@ -2179,7 +2173,7 @@ mod tests {
             unread: true,
             waits_for_me: false,
             radio: RadioArgs {
-                output: RadioOutput::Text,
+                output: TextOrJson::Text,
                 daemon: SocketArgs::default(),
             },
         }))

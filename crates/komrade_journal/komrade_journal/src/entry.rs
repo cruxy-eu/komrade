@@ -177,7 +177,10 @@ pub enum AskOutcome {
     MustWait {
         until: Timestamp,
     },
-    Unreachable,
+    /// It gave no answer, or one that is of no use, which may have cost points all the same.
+    Unreachable {
+        points: Option<Points>,
+    },
 }
 
 /// What a question cost, and what is left of the budget that the forge counted it in.

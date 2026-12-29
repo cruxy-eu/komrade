@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use komrade_archive_sqlite::SqliteArchive;
-use komrade_control_server::ControlServerConfiguration;
 use komrade_daemon::{CheckoutReporter, Control, FeatureEvent};
 use komrade_events::MemoryBus;
 use komrade_git::GitoxideBackend;
@@ -18,6 +17,7 @@ use komrade_review_server::{ReviewContext, Titled};
 use serde::Deserialize;
 
 use crate::cmd::CmdError;
+use crate::cmd::config::user_config_text;
 
 /// What the inbox calls the worktrees and sessions of this machine, and the name that source has in it.
 const SESSIONS: (&str, &str) = ("sessions", "Sessions");
@@ -97,22 +97,13 @@ impl ReviewSettings {
             #[serde(default)]
             review: ReviewSettings,
         }
-        let text = match std::fs::read_to_string(config_file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
-            Err(error) => {
-                return Err(error).or_raise(|| CmdError::failed("Failed to read the config"));
-            }
-        };
-        let config: UserConfig = toml::from_str(&text)
+        let config: UserConfig = toml::from_str(&user_config_text(config_file)?)
             .or_raise(|| CmdError::failed("`[review]` in the config cannot be read"))?;
         Ok(config.review)
     }
 }
 
-/// The control plane of the daemon, with review mounted over the worktrees and sessions of this machine,
+/// The same `control` plane, with review mounted over the worktrees and sessions of this machine,
 /// which `checkouts` states, over GitHub's feed, over review's own clones in the directory `clones`,
 /// and over the daemon's `archive`, with its events put on `bus`.
 ///
@@ -123,7 +114,8 @@ impl ReviewSettings {
 /// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
 /// no setting says otherwise yet.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
-pub async fn control(
+pub async fn mounted_on(
+    control: Control,
     config_file: &Path,
     clones: PathBuf,
     archive: SqliteArchive,
@@ -161,7 +153,8 @@ pub async fn control(
         archive,
         keep_marks,
     };
-    Control::with_review(ControlServerConfiguration::default(), sources, bus)
+    control
+        .with_review(sources, bus)
         .await
         .or_raise(|| CmdError::failed("Failed to mount review"))
 }
