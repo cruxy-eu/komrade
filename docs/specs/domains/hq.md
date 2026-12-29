@@ -902,6 +902,9 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `esc` | Leaves the field. Without one, goes back |
 
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
+- **A blue frame is around the answer that `⏎` takes**, and around none where `⏎` takes none: on what nothing takes back, on what is answered in its terminal, and while there is a draft.
+  "Recommended" stands there all the same.
+  Under the answers of what nothing takes back it says "Cannot be undone: press its number".
 - **"1, but …" takes the first answer with the words after the comma**, and `1` alone in the field takes it too.
   Any other number is a part of what I say, as in "2:30" and "1,000 is enough".
 - **Words that I left with `esc` are a draft**: they stay in the field, which says so, and go out only by `⏎` in the field.

@@ -245,6 +245,30 @@ fn a_key_is_a_letter_in_the_field_and_escape_leaves_it_with_my_words() {
 }
 
 #[test]
+fn the_answer_that_is_framed_is_the_one_that_enter_takes() {
+    let framed = |desk: &Desk| {
+        let view = desk.questions.view();
+        let question = &desk.questions.selected()?.question;
+        view.writing.as_ref()?.enter_takes(question)
+    };
+    let mut desk = Desk::new(Shown::List);
+    let first = framed(&desk).expect("the first one recommends an answer");
+    desk.does(QuestionsCommand::Write(QuestionText::new("But")), 0);
+    assert_eq!(framed(&desk), None, "there is a draft");
+    desk.does(QuestionsCommand::Write(QuestionText::new("")), 0);
+    assert_eq!(framed(&desk), Some(first));
+    assert_eq!(desk.key("enter", 0), Some(number(first)));
+
+    desk.goes_to(|it| it.question.kind() == Kind::Final, 1_000);
+    let question = &desk.questions.selected().expect("I am at it").question;
+    let part = &question.parts()[0];
+    assert!(part.recommends().is_some());
+    let says = komrade_hq_questions::words::by_its_number(question, part);
+    assert_eq!(says, Some("Cannot be undone: press its number"));
+    assert_eq!(framed(&desk), None);
+}
+
+#[test]
 fn a_draft_goes_out_by_enter_in_the_field_alone() {
     let with_a_draft = |is_it: fn(&komrade_hq_questions::RowView) -> bool| {
         let mut desk = Desk::new(Shown::List);

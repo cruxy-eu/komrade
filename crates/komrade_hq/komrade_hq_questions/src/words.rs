@@ -5,7 +5,7 @@ use chrono::{DateTime, FixedOffset};
 use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
 
-use crate::question::{Asked, Asker, How, Question, Reference, Standing, Undoing};
+use crate::question::{Asked, Asker, How, Part, Question, Reference, Standing, Undoing};
 use crate::state::{NotKnown, RowView, address_of};
 
 pub const SILENCE: &str = "Radio silence";
@@ -27,6 +27,18 @@ pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
 pub const NOT_TAKEN: &str =
     "You answered, and its agent did not take it. It can be answered in its terminal alone now.";
 pub const LEFT: &str = "It waits no more.";
+/// Under the answers of a question that `⏎` never answers, how it goes.
+pub fn by_its_number(question: &Question, part: &Part) -> Option<&'static str> {
+    if part.choices.is_empty() {
+        return None;
+    }
+    match question.facts.undoing? {
+        Undoing::Final => Some("Cannot be undone: press its number"),
+        Undoing::Unknown => Some("Not known whether it can be undone: press its number"),
+        Undoing::CanBeUndone => None,
+    }
+}
+
 /// Next to words that I typed and left.
 pub const DRAFT: &str = "Draft, not sent. M goes on with it.";
 /// Under the field that I type in still.

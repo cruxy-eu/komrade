@@ -149,20 +149,25 @@ impl Writing {
         }
     }
 
-    /// Goes on with what I have for this part, or else with what is recommended. What nothing takes back is never taken
-    /// so, and while there is a draft it does nothing: only I know whether that belongs to the answer.
-    pub(crate) fn go_on(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
+    /// The number that `⏎` takes for the part that I am at, by itself. What nothing takes back is never taken so.
+    pub fn enter_takes(&self, question: &Question) -> Option<usize> {
         let part = question.parts().get(self.part)?;
+        let here = self.here()?;
+        let is_open = here.is_empty() && !here.has_a_draft() && question.kind() != Kind::Final;
+        let (number, _) = part.recommends()?;
+        is_open.then_some(number)
+    }
+
+    /// Goes on with what I have for this part, or else with what is recommended. While there is a draft it does nothing:
+    /// only I know whether that belongs to the answer.
+    pub(crate) fn go_on(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
+        let recommended = self.enter_takes(question);
         let here = self.here_mut()?;
         if here.has_a_draft() {
             return None;
         }
         if here.is_empty() {
-            let (number, _) = part.recommends()?;
-            if question.kind() == Kind::Final {
-                return None;
-            }
-            here.answers = BTreeSet::from([number]);
+            here.answers = BTreeSet::from([recommended?]);
         }
         self.goes_on()
     }
