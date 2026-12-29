@@ -231,7 +231,7 @@ pub enum AnswerError {
     NoSuchQuestion { id: QuestionId },
     #[error("`{id}` can only be answered in its terminal")]
     InItsTerminal { id: QuestionId },
-    /// The first answer counts.
+    /// Whoever asked was given an answer already, and may be at work with it.
     #[error("`{id}` was answered already")]
     Answered { id: QuestionId, given: Given },
     #[error("`{id}` is over")]
@@ -283,8 +283,16 @@ struct Held {
     open: OpenQuestion,
     /// Where it can be answered while whoever asked is heard.
     answered: AnsweredWhere,
+    hand_over: HandOver,
     /// When whoever asked was heard last, by [`Now::awake`].
     heard: Duration,
+}
+
+/// Whether whoever asked was given what I answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HandOver {
+    NotYet,
+    Done,
 }
 
 /// A dialog that began.
@@ -470,6 +478,7 @@ impl Questions {
         self.held.push(Held {
             open,
             answered,
+            hand_over: HandOver::NotYet,
             heard: now.awake,
         });
         Ok(dialog)
@@ -539,10 +548,11 @@ impl Questions {
         let held = held.find(|it| is_it(&it.open.question));
         if let Some(held) = held {
             held.hear(now, out);
-            return match &held.open.sent {
-                None => Waited::Open,
-                Some(sent) => Waited::Answered(sent.given.clone()),
+            let Some(sent) = &held.open.sent else {
+                return Waited::Open;
             };
+            held.hand_over = HandOver::Done;
+            return Waited::Answered(sent.given.clone());
         }
         match self.over.by_id.get(id) {
             Some(over) if is_it(&over.question) => Waited::Over,
@@ -598,12 +608,16 @@ impl Questions {
             });
         };
         let open = &mut held.open;
-        if let Some(sent) = &open.sent {
-            let given = sent.given.clone();
-            return Err(AnswerError::Answered { id, given });
-        }
-        if open.answered == AnsweredWhere::InItsTerminal {
-            return Err(AnswerError::InItsTerminal { id });
+        match (&open.sent, held.hand_over, open.answered) {
+            (Some(sent), HandOver::Done, _) => {
+                let given = sent.given.clone();
+                return Err(AnswerError::Answered { id, given });
+            }
+            (None, _, AnsweredWhere::InItsTerminal) => {
+                return Err(AnswerError::InItsTerminal { id });
+            }
+            // Nobody has the one before, so this one takes its place, also while whoever asked is silent.
+            (Some(_), HandOver::NotYet, _) | (None, _, AnsweredWhere::Here) => {}
         }
         let Asked::Choice(parts) = &open.question.asked;
         let given = match Given::to(parts, given) {
@@ -898,8 +912,8 @@ mod tests {
     }
 
     #[test]
-    fn the_first_answer_counts_and_a_second_is_told_which() {
-        let (mut questions, out) = after(vec![(1, answer(2)), (2, answer(1))]);
+    fn an_answer_that_was_handed_over_counts_and_a_second_is_told_which() {
+        let (mut questions, out) = after(vec![(1, answer(2)), (1, wait()), (2, answer(1))]);
         let refused = AnswerError::Answered {
             id: id('a'),
             given: given(2),
@@ -914,6 +928,20 @@ mod tests {
             how: How::Answered,
         };
         assert_eq!(replied(&out), &Replied::Answered(Err(refused)));
+    }
+
+    #[test]
+    fn an_answer_that_nobody_was_given_is_replaced_by_the_next_one() {
+        // Whoever asked may be silent meanwhile, as an agent that I stopped.
+        for before in [
+            vec![(1, answer(2)), (2, answer(1))],
+            vec![(1, answer(2)), (60, Input::TimePassed), (61, answer(1))],
+        ] {
+            let (mut questions, out) = after(before);
+            assert!(matches!(replied(&out), Replied::Answered(Ok(_))));
+            let out = questions.handle(wait(), at(62));
+            assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(1))));
+        }
     }
 
     #[test]
@@ -1167,13 +1195,6 @@ mod tests {
         let (mut questions, _) = after(vec![(1, answer(2)), (60, Input::TimePassed)]);
         let kept = (Some(given(2)), AnsweredWhere::InItsTerminal);
         assert_eq!(states(&questions), [(id('a'), kept)], "and it is said");
-
-        let refused = AnswerError::Answered {
-            id: id('a'),
-            given: given(2),
-        };
-        let out = questions.handle(answer(1), at(61));
-        assert_eq!(replied(&out), &Replied::Answered(Err(refused)));
 
         let out = questions.handle(wait(), at(62));
         assert_eq!(replied(&out), &Replied::Waited(Waited::Answered(given(2))));

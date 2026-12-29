@@ -48,7 +48,7 @@ These are all the steps:
 | The same is asked again | Stays | Open, here. Answered when I had answered before. | Stays | Stays over |
 | Another is asked with its ID | Refused | Refused | Refused | Refused |
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
-| I answer | Answered | Refused: go to its terminal | Refused: the first answer counts | Refused, with how it ended |
+| I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that | Refused, with how it ended |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
 | Its [dialog ended](#the-dialog-that-ended) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | One whose agent went on is told with what |
 | Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | One whose agent went on is told so |
@@ -59,6 +59,8 @@ These are all the steps:
 
 - **Only `dialog-ended` says that an answer arrived.**
   That a hook took it says nothing of what the agent CLI did with it.
+- **I can correct an answer that nobody was told.**
+  Once its asker was told, it may be in the dialog already, and another one would come too late.
 - **45 seconds are of the time that the machine is awake.**
   A machine that slept silenced nobody.
 - **That an agent went on is told by what it did since it asked**, and never by what it does now: it may ask something else by then.
@@ -132,6 +134,6 @@ A permission is never kept, nor that somebody stood still in a terminal.
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `Question` | `QuestionId` | The asker, the parts, the state, and what I answered. | The first answer counts. Only what its agent did ends it. One that is over stays over. |
+| Question | `Question` | `QuestionId` | The asker, the parts, the state, and what I answered. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
 
 No store keeps it yet.

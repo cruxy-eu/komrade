@@ -203,7 +203,8 @@ pub enum DialogError {
     Unknown,
 }
 
-/// `answer`: answers a question. It is refused to a session, and the first answer counts.
+/// `answer`: answers a question. It is refused to a session. It takes the place of an earlier one that the agent
+/// was not given yet, and is refused after that.
 ///
 /// `{ "operation": "answer", "id": "q-4k2m9x7a", "given": [{ "answers": [2] }] }`
 ///

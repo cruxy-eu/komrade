@@ -109,10 +109,11 @@ async fn answered(
         SendError::NotProven { .. } => for_the_user_alone(),
         error => daemon.unsent(error),
     })?;
-    answered.map_err(|refused| not_answered(&refused))?;
+    let answered = answered.map_err(|refused| not_answered(&refused))?;
+    let sent = sent_text(&answered);
     match left(&mut stream, &id, Instant::now() + within).await {
         Some(over) => match over.how {
-            How::Answered => Ok(("The agent has your answer.".to_owned(), Heard::Done)),
+            How::Answered => Ok((format!("{sent}\nThe agent has your answer."), Heard::Done)),
             how => bail!(CmdError::failed(format!(
                 "Your answer came too late: {}.",
                 ended(&how)
@@ -120,13 +121,32 @@ async fn answered(
         },
         None => Ok((
             format!(
-                "Your answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. It \
+                "{sent}\nYour answer is there, and the agent has not taken it yet. `komrade questions` says whether it does. It \
                  may still ask in its terminal: {}",
                 question.map_or_else(String::new, |it| opened_by(&it.question.asker))
             ),
             Heard::NothingInTime,
         )),
     }
+}
+
+/// What was sent to each part, as the agent wrote the answers: a number that was mistyped is seen here.
+fn sent_text(open: &OpenQuestion) -> String {
+    let (Asked::Choice { parts }, Some(sent)) = (&open.question.asked, &open.sent) else {
+        return "You answered.".to_owned();
+    };
+    let mut lines = vec!["You answered:".to_owned()];
+    for (part, given) in parts.iter().zip(&sent.given) {
+        let chosen = (1..).zip(&part.choices);
+        let chosen = chosen.filter(|(number, _)| given.answers.contains(number));
+        lines
+            .extend(chosen.map(|(number, choice)| {
+                quoted(&format!("  {number:>2} "), choice.answer.as_str())
+            }));
+        let words = given.words.iter().flat_map(|it| it.as_str().lines());
+        lines.extend(words.map(|line| quoted("     ", line)));
+    }
+    lines.join("\n")
 }
 
 /// How the question `id` ended, when it does `until` then.
@@ -169,7 +189,7 @@ fn given(parts: &[Part], answers: &[String]) -> Result<Vec<PartGiven>, CmdError>
         .collect())
 }
 
-/// Numbers, own words, or numbers with own words behind a colon. Where there is nothing to choose from, all of it is words.
+/// Numbers, own words, or numbers with own words behind a colon and a space: `2:30` is a time, and no answer 2. Where there is nothing to choose from, all of it is words.
 fn part_given(part: &Part, answer: &str) -> PartGiven {
     let only_words = |words: &str| PartGiven {
         answers: BTreeSet::new(),
@@ -178,7 +198,7 @@ fn part_given(part: &Part, answer: &str) -> PartGiven {
     if part.choices.is_empty() {
         return only_words(answer);
     }
-    let (numbers, words) = match answer.split_once(':') {
+    let (numbers, words) = match answer.split_once(": ") {
         Some((numbers, words)) => (numbers, Some(words.trim())),
         None => (answer, None),
     };
@@ -197,7 +217,7 @@ fn not_answered(refused: &AnswerError) -> CmdError {
         AnswerError::NotYours => return for_the_user_alone(),
         AnswerError::Answered { given, .. } => {
             format!(
-                "Nothing was sent: you answered it already, with {}.",
+                "Nothing was sent: you answered it already, with {}, and its agent was told.",
                 in_numbers(given)
             )
         }
@@ -395,7 +415,7 @@ mod tests {
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
     use komrade_questions as core;
-    use komrade_questions_client::{DialogEnded, EndedWith, Speaker};
+    use komrade_questions_client::{DialogEnded, EndedWith, Speaker, Waited};
     use komrade_questions_server::QuestionsServer;
     use tokio::net::UnixListener;
 
@@ -553,11 +573,20 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let (said, heard) = answers(&["2: for now", "Kit"]).await.unwrap();
         assert_eq!(heard, Heard::NothingInTime);
         assert!(said.contains("not taken it yet"), "{said}");
+        let what = "You answered:\n   2 > With a password\n     > for now\n     > Kit\n";
+        assert!(said.starts_with(what), "{said}");
         let printed = text(&daemon).await;
         let waits = "You answered 2 and own words; own words, and its agent does not have it yet.";
         assert!(printed.contains(waits), "{printed}");
 
-        let again = answers(&["1", "Kit"]).await.unwrap_err().to_string();
+        // Nobody was told, so it can be corrected.
+        let (said, _) = answers(&["1", "Kit"]).await.unwrap();
+        assert!(said.contains("1 > With a passkey"), "{said}");
+        let token = Token::new("a1b2c3d4.5f0c").unwrap();
+        let agent = ControlPlane::showing(at(&socket), token).unwrap();
+        let told = agent.questions().wait_for_answer(id()).await.unwrap();
+        assert!(matches!(told, Ok(Waited::Answered { .. })));
+        let again = answers(&["2", "Kit"]).await.unwrap_err().to_string();
         assert!(again.contains("you answered it already"), "{again}");
     }
 
@@ -635,6 +664,9 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                 given(&[], Some("As long as it takes")),
             ),
             ("Not this: that", given(&[], Some("Not this: that"))),
+            ("2:30", given(&[], Some("2:30"))),
+            ("1:1", given(&[], Some("1:1"))),
+            ("3:00 pm", given(&[], Some("3:00 pm"))),
         ] {
             assert_eq!(part_given(&part(3), typed), expected);
         }
