@@ -98,6 +98,13 @@ pub(crate) const STEPS: &[Step] = &[
         version: 10,
         statements: &[JOURNAL_BOOK, JOURNAL_ENTRIES],
     },
+    Step {
+        version: 11,
+        statements: &[
+            QUESTIONS,
+            "CREATE INDEX questions_by_end ON questions (over_at, id)",
+        ],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -237,6 +244,13 @@ const JOURNAL_ENTRIES: &str = "CREATE TABLE journal_entries (
     number INTEGER PRIMARY KEY,
     at TEXT NOT NULL,
     entry TEXT NOT NULL
+)";
+
+/// The document of each question under its ID, from the moment it is asked, with when it was over once it is.
+const QUESTIONS: &str = "CREATE TABLE questions (
+    id TEXT PRIMARY KEY,
+    over_at TEXT,
+    question TEXT NOT NULL
 )";
 
 #[cfg(test)]

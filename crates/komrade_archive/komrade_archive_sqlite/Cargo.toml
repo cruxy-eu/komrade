@@ -9,7 +9,7 @@ description = "The archive of a daemon: the stores of every feature in one SQLit
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["kept", "kept_marks", "kept_directory", "kept_polling", "kept_workspace", "kept_layout", "kept_session", "kept_message", "kept_mailbox", "kept_entry", "document", "schema"]
+sans_io_modules = ["kept", "kept_marks", "kept_directory", "kept_polling", "kept_workspace", "kept_layout", "kept_session", "kept_message", "kept_mailbox", "kept_entry", "kept_question", "document", "schema"]
 
 [dependencies]
 chrono.workspace = true
@@ -18,6 +18,7 @@ komrade_agents.workspace = true
 komrade_fleet.workspace = true
 komrade_journal.workspace = true
 komrade_kernel.workspace = true
+komrade_questions.workspace = true
 komrade_review.workspace = true
 komrade_session.workspace = true
 komrade_archive.workspace = true
@@ -34,6 +35,7 @@ turso.workspace = true
 [dev-dependencies]
 komrade_fleet_conformance.workspace = true
 komrade_journal_conformance.workspace = true
+komrade_questions_conformance.workspace = true
 komrade_session_conformance.workspace = true
 # The files that the sessions were kept in before, to be taken over.
 komrade_session_files.workspace = true

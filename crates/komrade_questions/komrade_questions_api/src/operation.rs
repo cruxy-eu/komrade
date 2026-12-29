@@ -2,7 +2,9 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions, Timestamp};
+use crate::{
+    AnsweredWhere, Asked, How, OpenQuestion, Part, PartGiven, Questions, ReadLog, Timestamp,
+};
 
 /// Any operation of the questions, as one value: what a server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -13,6 +15,7 @@ pub enum QuestionsOperation {
     DialogOpened(DialogOpened),
     DialogEnded(DialogEnded),
     Answer(Answer),
+    ReadLog(ReadLog),
 }
 
 impl AnyOperation for QuestionsOperation {
@@ -22,6 +25,7 @@ impl AnyOperation for QuestionsOperation {
         DialogOpened::NAME,
         DialogEnded::NAME,
         Answer::NAME,
+        ReadLog::NAME,
     ];
 }
 

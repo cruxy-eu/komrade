@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use komrade_archive::ArchiveContext;
 use komrade_fleet::FleetStores;
 use komrade_journal::JournalStores;
+use komrade_questions::QuestionStores;
 use komrade_review::ReviewStores;
 use komrade_session::SessionStores;
 use komrade_walkie_talkie::MailStores;
@@ -22,6 +23,7 @@ use crate::layouts::SqliteLayoutStore;
 use crate::mail::SqliteMailStore;
 use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
+use crate::questions::SqliteQuestionStore;
 use crate::schema;
 use crate::sessions::SqliteSessionStore;
 use crate::token_key::SqliteTokenKeyStore;
@@ -31,7 +33,8 @@ use crate::workspaces::SqliteWorkspaceStore;
 ///
 /// It is an [`ArchiveContext`], so it has a store for everything a komrade keeps, and a feature takes it as
 /// its own stores: review as [`ReviewStores`], the fleet as [`FleetStores`], workspaces as [`WorkspaceStores`], the
-/// sessions as [`SessionStores`], the Walkie Talkie as [`MailStores`], and the journal as [`JournalStores`].
+/// sessions as [`SessionStores`], the Walkie Talkie as [`MailStores`], the journal as [`JournalStores`], and the questions
+/// as [`QuestionStores`].
 /// The tables of one feature know nothing of another's: each store has its own, named after its feature.
 ///
 /// One process has the file open at a time. A clone is the same archive.
@@ -47,6 +50,7 @@ pub struct SqliteArchive {
     token_key: SqliteTokenKeyStore,
     mail: SqliteMailStore,
     journal: SqliteJournalStore,
+    questions: SqliteQuestionStore,
 }
 
 /// Why the database of an archive was not opened.
@@ -190,7 +194,8 @@ impl SqliteArchive {
             sessions: SqliteSessionStore::new(opened.clone()),
             token_key: SqliteTokenKeyStore::new(opened.clone()),
             mail: SqliteMailStore::new(opened.clone()),
-            journal: SqliteJournalStore::new(opened),
+            journal: SqliteJournalStore::new(opened.clone()),
+            questions: SqliteQuestionStore::new(opened),
         }
     }
 }
@@ -270,6 +275,14 @@ impl JournalStores for SqliteArchive {
 
     fn journal(&self) -> &SqliteJournalStore {
         &self.journal
+    }
+}
+
+impl QuestionStores for SqliteArchive {
+    type QuestionStore = SqliteQuestionStore;
+
+    fn questions(&self) -> &SqliteQuestionStore {
+        &self.questions
     }
 }
 

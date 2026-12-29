@@ -9,15 +9,16 @@ use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_control_server::{
     ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
 };
-use komrade_kernel::QuestionId;
+use komrade_kernel::{ItemNumber, QuestionId, SessionAddress};
 use komrade_questions::{
-    Asker, Askers, AskersError, InTerminal, QuestionsConfig, QuestionsEvent, SeenInTerminals,
-    StandsStillOn, StillAsks,
+    AgentStart, Asker, Askers, AskersError, InTerminal, KeptQuestion, MemoryQuestionStore, Parts,
+    QuestionRef, QuestionStore, QuestionsConfig, QuestionsEvent, SeenInTerminals, StandsStillOn,
+    StillAsks,
 };
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
-    How, Part, PartGiven, Pick, QuestionText, QuestionsChange, QuestionsClient, Speaker, Terminals,
-    Waited,
+    How, Keeping, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange,
+    QuestionsClient, ReadLog, ReadLogError, Speaker, Terminals, Waited,
 };
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -94,6 +95,14 @@ impl Askers for Said {
         self.0.lock().expect("not poisoned").0
     }
 
+    async fn refs(&self, address: Option<&SessionAddress>) -> Vec<QuestionRef> {
+        let pull_request = QuestionRef::PullRequest {
+            repository: "github.com/acme/widgets".parse().unwrap(),
+            number: ItemNumber::new(13).unwrap(),
+        };
+        address.map(|_| pull_request).into_iter().collect()
+    }
+
     async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
         Ok(SeenInTerminals {
             all: self.0.lock().expect("not poisoned").1.clone(),
@@ -112,22 +121,35 @@ struct Served {
 }
 
 impl Served {
-    fn start() -> Self {
-        Self::proven_by(TwoSessions)
+    async fn start() -> Self {
+        Self::over(MemoryQuestionStore::new()).await
     }
 
-    fn proven_by(proofs: impl Proofs) -> Self {
-        let config = QuestionsConfig {
+    /// With what `store` keeps.
+    async fn over(store: MemoryQuestionStore) -> Self {
+        Self::with(TwoSessions, Self::config(), store).await
+    }
+
+    async fn proven_by(proofs: impl Proofs) -> Self {
+        Self::with(proofs, Self::config(), MemoryQuestionStore::new()).await
+    }
+
+    fn config() -> QuestionsConfig {
+        QuestionsConfig {
             look_while_open: Duration::from_millis(20),
             look_every: Duration::from_millis(20),
             ..QuestionsConfig::default()
-        };
-        Self::with(proofs, config)
+        }
     }
 
-    fn with(proofs: impl Proofs, config: QuestionsConfig) -> Self {
+    async fn with(
+        proofs: impl Proofs,
+        config: QuestionsConfig,
+        store: MemoryQuestionStore,
+    ) -> Self {
         let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
-        let (questions, events) = QuestionsServer::start(said.clone(), config, RUN);
+        let started = QuestionsServer::start(said.clone(), store, config, RUN).await;
+        let (questions, events) = started.expect("the questions start");
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
@@ -146,6 +168,30 @@ impl Served {
 
     fn me(&self) -> QuestionsClient {
         self.client(None)
+    }
+
+    /// My list, once `is_so` of it.
+    async fn list_once(&self, is_so: impl Fn(&OpenQuestions) -> bool) -> OpenQuestions {
+        let wait = async {
+            loop {
+                let list = self.me().list().await.expect("a list");
+                if is_so(&list) {
+                    return list;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let list = tokio::time::timeout(Duration::from_secs(20), wait).await;
+        list.expect("it never was so")
+    }
+
+    /// An agent that asked, and whose dialog waits.
+    async fn asked(&self) -> QuestionsClient {
+        let agent = self.session(API);
+        agent.ask(ask()).await.unwrap().unwrap();
+        let has = agent.dialog_opened(opened()).await.unwrap().unwrap();
+        assert_eq!(has.question, Some(id()));
+        agent
     }
 
     fn session(&self, token: &str) -> QuestionsClient {
@@ -224,7 +270,7 @@ fn answer(number_of_it: usize) -> Answer {
 
 #[tokio::test]
 async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() {
-    let mut served = Served::start();
+    let mut served = Served::start().await;
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
     let opened = agent.dialog_opened(opened()).await.unwrap().unwrap();
@@ -234,6 +280,12 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     let asker = &list.questions[0].question.asker;
     let address = asker.address.as_ref().map(ToString::to_string);
     assert_eq!(address.as_deref(), Some("claude@kp/api"));
+    let pull_request = komrade_questions_client::QuestionRef::PullRequest {
+        repository: "github.com/acme/widgets".parse().unwrap(),
+        number: ItemNumber::new(13).unwrap(),
+    };
+    let refers = |it: &OpenQuestions| it.questions[0].question.refs == [pull_request.clone()];
+    served.list_once(refers).await;
 
     let waits = tokio::spawn(async move { agent.wait_for_answer(id()).await });
     let answered = served.me().answer(answer(2)).await.unwrap().unwrap();
@@ -273,7 +325,7 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
 
 #[tokio::test]
 async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known() {
-    let served = Served::start();
+    let served = Served::start().await;
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
     let long = PartGiven {
@@ -295,7 +347,7 @@ async fn words_in_its_terminal_that_are_too_long_are_an_answer_that_is_not_known
 
 #[tokio::test]
 async fn an_agent_neither_answers_nor_sees_what_another_asks() {
-    let served = Served::start();
+    let served = Served::start().await;
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
 
@@ -310,7 +362,7 @@ async fn an_agent_neither_answers_nor_sees_what_another_asks() {
 
 #[tokio::test]
 async fn an_agent_that_leaves_its_token_out_is_not_me() {
-    let served = Served::proven_by(RunByAnAgent);
+    let served = Served::proven_by(RunByAnAgent).await;
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
     agent.dialog_opened(opened()).await.unwrap().unwrap();
@@ -318,7 +370,7 @@ async fn an_agent_that_leaves_its_token_out_is_not_me() {
     assert_eq!(refused, Err(AnswerError::NotYours));
     assert!(served.me().list().await.is_err());
 
-    let served = Served::proven_by(RunByNobodyKnown);
+    let served = Served::proven_by(RunByNobodyKnown).await;
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
     assert!(served.me().answer(answer(1)).await.is_err());
@@ -326,7 +378,7 @@ async fn an_agent_that_leaves_its_token_out_is_not_me() {
 
 #[tokio::test]
 async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_known() {
-    let served = Served::start();
+    let served = Served::start().await;
     let agent = served.session(API);
     agent.ask(ask()).await.unwrap().unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
@@ -341,7 +393,7 @@ async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_kn
             break over;
         }
     };
-    assert_eq!(over.how, How::WentOn);
+    assert_eq!(over.how, How::NotKnown);
     let waited = agent.wait_for_answer(id()).await.unwrap();
     assert_eq!(waited, Ok(Waited::Over));
 }
@@ -358,7 +410,7 @@ fn waits_for_a_permission() -> InTerminal {
 
 #[tokio::test]
 async fn whoever_asks_once_is_told_who_stands_still_now() {
-    let served = Served::start();
+    let served = Served::start().await;
     served.said.0.lock().unwrap().1 = vec![waits_for_a_permission()];
     // The first request there is, and it waits for no change.
     let list = served.me().list().await.unwrap();
@@ -378,7 +430,9 @@ async fn a_follower_is_told_who_stands_still_once_the_host_says_that_the_agents_
             look_every: Duration::from_secs(3_600),
             ..QuestionsConfig::default()
         },
-    );
+        MemoryQuestionStore::new(),
+    )
+    .await;
     let mut stream = served.me().follow().await.unwrap();
     let limit = Duration::from_secs(10);
     let first = tokio::time::timeout(limit, stream.next()).await;
@@ -412,6 +466,10 @@ impl Askers for NotKnown {
         StillAsks::NotKnown
     }
 
+    async fn refs(&self, _: Option<&SessionAddress>) -> Vec<QuestionRef> {
+        Vec::new()
+    }
+
     async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
         Err(AskersError {
             reason: "the disk is away".to_owned(),
@@ -421,10 +479,180 @@ impl Askers for NotKnown {
 
 #[tokio::test]
 async fn that_nobody_stands_still_is_not_said_when_it_is_not_known() {
-    let (questions, _events) = QuestionsServer::start(NotKnown, QuestionsConfig::default(), RUN);
+    let store = MemoryQuestionStore::new();
+    let started = QuestionsServer::start(NotKnown, store, QuestionsConfig::default(), RUN).await;
+    let (questions, _events) = started.expect("the questions start");
     let list = questions.snapshot().await.unwrap().state;
     assert_eq!(
         (list.in_terminals, list.terminals),
         (vec![], Terminals::NotKnown)
     );
+}
+
+#[tokio::test]
+async fn a_question_that_nobody_answered_is_there_after_a_restart_and_its_hook_waits_on() {
+    let store = MemoryQuestionStore::new();
+    let before = Served::over(store.clone()).await;
+    before.session(API).ask(ask()).await.unwrap().unwrap();
+    let list = before.me().list().await.unwrap();
+    before.questions.stop(Duration::from_secs(10)).await;
+    drop(before);
+
+    let served = Served::over(store).await;
+
+    let again = served.me().list().await.unwrap();
+    assert_eq!(again.questions[0].question, list.questions[0].question);
+    let agent = served.session(API);
+    let waits = tokio::spawn(async move { agent.wait_for_answer(id()).await });
+    let waited_for = |it: &OpenQuestions| it.questions[0].answered == AnsweredWhere::Here;
+    served.list_once(waited_for).await;
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+    let waited = waits.await.unwrap().unwrap();
+    assert_eq!(waited, Ok(Waited::Answered { given: number(2) }));
+}
+
+#[tokio::test]
+async fn what_i_answered_is_there_for_the_hook_that_waits_on_after_a_restart() {
+    let store = MemoryQuestionStore::new();
+    let before = Served::over(store.clone()).await;
+    before.asked().await;
+    before.me().answer(answer(2)).await.unwrap().unwrap();
+    drop(before);
+
+    let served = Served::over(store).await;
+
+    let list = served.me().list().await.unwrap();
+    let sent = list.questions[0].sent.as_ref();
+    assert_eq!(sent.map(|it| &it.given), Some(&number(2)));
+    let agent = served.session(API);
+    agent.ask(ask()).await.unwrap().unwrap();
+    let waited = agent.wait_for_answer(id()).await.unwrap();
+    assert_eq!(waited, Ok(Waited::Answered { given: number(2) }));
+}
+
+/// Whether nothing is in `kept` but one question with my answer.
+fn is_answered(kept: &[KeptQuestion]) -> bool {
+    matches!(kept, [KeptQuestion::Open { sent: Some(_), .. }])
+}
+
+#[tokio::test]
+async fn a_store_that_fails_keeps_no_answer_from_its_agent_and_that_is_seen_until_it_works_again() {
+    let store = MemoryQuestionStore::new();
+    let served = Served::over(store.clone()).await;
+    let agent = served.asked().await;
+    store.fails("the disk is full");
+
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+
+    let waited = agent.wait_for_answer(id()).await.unwrap();
+    assert_eq!(waited, Ok(Waited::Answered { given: number(2) }));
+    let list = served.me().list().await.unwrap();
+    let reason = "the disk is full".to_owned();
+    assert_eq!(list.keeping, Keeping::NotKept { reason });
+    let unread = served.me().read_log(ReadLog::default()).await.unwrap();
+    assert!(matches!(unread, Err(ReadLogError::NotRead { .. })));
+
+    store.works_again();
+    served.list_once(|it| it.keeping == Keeping::Kept).await;
+    assert!(is_answered(&store.load(10).await.unwrap().questions));
+}
+
+#[tokio::test]
+async fn what_waits_is_saved_as_the_daemon_stops() {
+    let store = MemoryQuestionStore::new();
+    let served = Served::over(store.clone()).await;
+    served.asked().await;
+    store.fails("the disk is full");
+    served.me().answer(answer(2)).await.unwrap().unwrap();
+    store.works_again();
+
+    served.questions.stop(Duration::from_secs(10)).await;
+
+    assert!(is_answered(&store.load(10).await.unwrap().questions));
+}
+
+#[tokio::test]
+async fn an_open_question_that_cannot_be_read_is_on_the_list_as_that() {
+    let store = MemoryQuestionStore::new();
+    let before = Served::over(store.clone()).await;
+    before.asked().await;
+    before.questions.stop(Duration::from_secs(10)).await;
+    drop(before);
+    store.make_unreadable(id());
+
+    let served = Served::over(store).await;
+
+    let list = served.me().list().await.unwrap();
+    assert_eq!((list.questions, list.unreadable), (vec![], vec![id()]));
+}
+
+#[tokio::test]
+async fn questions_that_cannot_be_loaded_do_not_start() {
+    let store = MemoryQuestionStore::new();
+    store.fails("the disk is gone");
+    let said = Said(Arc::new(Mutex::new((StillAsks::NotKnown, Vec::new()))));
+    let started = QuestionsServer::start(said, store, QuestionsConfig::default(), RUN).await;
+    let error = started.err().expect("it does not start");
+    assert_eq!(error.reason, "the disk is gone");
+}
+
+fn id_of(second: u8) -> QuestionId {
+    format!("q-{second:032}").parse().expect("an ID")
+}
+
+/// A question that ended without an answer, `second` seconds after the first. I am shown all of them as the same.
+fn over(second: u8) -> KeptQuestion {
+    let part = komrade_questions::Part::new(
+        "Shall I?",
+        None,
+        Vec::new(),
+        None,
+        komrade_questions::Pick::One,
+    );
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(second.into());
+    let question = komrade_questions::Question {
+        id: id_of(second),
+        asker: Asker {
+            session: "a1b2c3d4".into(),
+            start: AgentStart::new("one"),
+            process: None,
+            helper: None,
+            prompt: None,
+            order: 1,
+        },
+        address: None,
+        refs: Vec::new(),
+        asked: komrade_questions::Asked::Choice(Parts::new(vec![part]).expect("a question")),
+        asked_at: at.into(),
+    };
+    let ended = Some((komrade_questions::How::WentOn, at.into()));
+    KeptQuestion::new(question, None, ended).expect("a question to keep")
+}
+
+#[tokio::test]
+async fn the_log_is_read_in_parts_the_last_first_and_by_me_alone() {
+    let store = MemoryQuestionStore::new();
+    for second in 0..60 {
+        store.save(&over(second)).await.unwrap();
+    }
+    let served = Served::over(store).await;
+    let me = served.me();
+
+    let first = me.read_log(ReadLog::default()).await.unwrap().unwrap();
+    let ids = |page: &[komrade_questions_client::Over]| {
+        let ids = page.iter().map(|it| it.question.id.clone());
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(first.questions.len(), 50);
+    assert_eq!(ids(&first.questions[..2]), [id_of(59), id_of(58)]);
+    let before = first.older;
+    let last = me.read_log(ReadLog { before }).await.unwrap().unwrap();
+    assert_eq!((last.questions.len(), last.older), (10, None));
+    assert_eq!(ids(&last.questions[9..]), [id_of(0)]);
+
+    let before = Some(id());
+    let refused = me.read_log(ReadLog { before }).await.unwrap();
+    assert_eq!(refused, Err(ReadLogError::NotInIt { id: id() }));
+    let refused = served.session(API).read_log(ReadLog::default()).await;
+    assert_eq!(refused.unwrap(), Err(ReadLogError::NotYours));
 }

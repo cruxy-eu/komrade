@@ -1,4 +1,5 @@
-//! A typed client of what agents ask of me on the control plane: the list, an answer, and what a hook says and waits for.
+//! A typed client of what agents ask of me on the control plane: the list, an answer, the decision log, and what a hook says
+//! and waits for.
 //!
 //! It re-exports the types of `komrade_questions_api` that its methods name, so its callers depend on it alone.
 //!
@@ -11,9 +12,10 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogError, DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened,
-    Over, Part, PartGiven, Pick, Question, QuestionText, Questions, QuestionsChange, Sent, Speaker,
-    StandsStillOn, Terminals, Timestamp, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
+    DialogError, DialogOpened, EndedWith, How, InTerminal, Keeping, LogPage, OpenQuestion,
+    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
+    Questions, QuestionsChange, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals,
+    Timestamp, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
     question_of_dialog,
 };
 
@@ -61,6 +63,20 @@ impl QuestionsClient {
     ) -> Result<Result<OpenQuestion, AnswerError>, SendError> {
         let answered = self.control.send(answer).await;
         answered.map_err(|error| (*error).clone())
+    }
+
+    /// The questions of the decision log, the one that ended last first: the last ones, or those before the one that `read`
+    /// names. What the answer names as [older](LogPage::older) is where the next ones are.
+    ///
+    /// # Errors
+    ///
+    /// The inner error when the log was not read.
+    pub async fn read_log(
+        &self,
+        read: ReadLog,
+    ) -> Result<Result<LogPage, ReadLogError>, SendError> {
+        let page = self.control.send(read).await;
+        page.map_err(|error| (*error).clone())
     }
 
     /// Asks as the session whose token the client has.

@@ -4,7 +4,9 @@
 //! IO: whether an agent still asks, and which ones stand still in their terminals, is a contract, [`Askers`], that whoever
 //! hosts it fills and asks.
 //!
-//! No question is lost: what is not known closes none, and neither does a hook that says nothing any more.
+//! No question is lost: what is not known closes none, and neither does a hook that says nothing any more. What I answered
+//! is kept before its agent is given it, and every question that is over is kept for good. Where, is a contract too,
+//! [`QuestionStore`], which the feature `memory` fills in memory.
 //!
 //! | Type | Is |
 //! |---|---|
@@ -13,6 +15,7 @@
 //! | [`Parts`], [`Part`] | What is asked, each part with its answers to choose from. |
 //! | [`Given`], [`PartGiven`] | An answer: numbers, own words or both, for each part. |
 //! | [`Over`], [`How`] | A question that ended, and how. |
+//! | [`KeptQuestion`], [`LogPage`] | A question as it is kept, and a part of the decision log. |
 //! | [`InTerminal`] | An agent that stands still in its terminal, and of which no question is on the list. |
 //! | [`QuestionsEvent`] | What the other features are told, which never says a text. |
 //!
@@ -21,13 +24,26 @@
 mod asked;
 mod asker;
 mod given;
+mod keeping;
+mod kept;
+#[cfg(feature = "memory")]
+mod memory;
 mod questions;
 
-pub use asked::{Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick};
+pub use asked::{
+    Advice, AnsweredWhere, Asked, Choice, Line, Part, Parts, PartsError, Pick, QuestionRef,
+};
 pub use asker::{
     AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
 };
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
+pub use keeping::Keeping;
+pub use kept::{
+    KeptQuestion, KeptQuestionError, LoadedQuestions, LogPage, LogRow, QuestionStore,
+    QuestionStoreError, QuestionStores,
+};
+#[cfg(feature = "memory")]
+pub use memory::MemoryQuestionStore;
 pub use questions::{
     AnswerError, Ask, AskError, DialogEnded, DialogOpened, EndedWith, How, Input, Now,
     OpenQuestion, Output, Over, Question, Questions, QuestionsConfig, QuestionsEvent, Replied,

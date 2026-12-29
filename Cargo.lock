@@ -6191,6 +6191,7 @@ version = "0.1.0"
 dependencies = [
  "komrade_fleet",
  "komrade_journal",
+ "komrade_questions",
  "komrade_review",
  "komrade_session",
  "komrade_walkie_talkie",
@@ -6210,6 +6211,8 @@ dependencies = [
  "komrade_journal",
  "komrade_journal_conformance",
  "komrade_kernel",
+ "komrade_questions",
+ "komrade_questions_conformance",
  "komrade_review",
  "komrade_session",
  "komrade_session_conformance",
@@ -6844,6 +6847,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_questions_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_questions",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_questions_server"
 version = "0.1.0"
 dependencies = [
@@ -6856,7 +6869,9 @@ dependencies = [
  "komrade_questions_api",
  "komrade_questions_client",
  "tempfile",
+ "thiserror 2.0.17",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

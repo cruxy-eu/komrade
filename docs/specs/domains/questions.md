@@ -4,7 +4,7 @@ A question is something that an agent wants of me.
 One that it asks in a dialog it does not go on without.
 All of them are in one list, which the daemon of their machine makes, and I answer from there without a look for the terminal.
 
-*Built today*: the list, `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
+*Built today*: the list, the [decision log](#the-decision-log), `komrade questions` and `komrade answer`, and [the hooks](../architecture/agents.md#komrade-hook) that bring the dialog in which Claude Code lets its agent ask to the list, and my answer back into it.
 What agents ask over the Walkie Talkie, with `komrade radio ask`, is still [a question of the Walkie Talkie](walkie-talkie.md), and is not in this list yet.
 
 **No question is lost.**
@@ -19,6 +19,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
 | **Parts** | 1 to 8, each with a text, a title, the answers to choose from with what each leads to, the one that the agent recommends, and whether I pick one or several. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
+| **Refs** | What it is about besides its workspace, all of it optional: pull requests, and *next* a ticket. |
 | **Answered where** | Here, or in its terminal alone. |
 
 - **A dialog is taken as it comes.**
@@ -29,6 +30,20 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 - What an agent wrote is cleaned before it is kept, and is only ever shown.
 - No log, no event and no `Debug` says what was asked or answered.
 
+### What it refers to
+
+- **Its project is that of its workspace**, which the address of its asker names, so it is no ref.
+- **The daemon fills in the pull requests** at the moment that the question is asked, and nobody types them: the one of each branch that is checked out in the workspace, as review shows it, merged and closed ones too.
+- **Nothing hangs on a ref.**
+  A question with none is asked, answered and kept like any other.
+  It is on the list at once, and what it refers to follows a moment later, without a look at a forge.
+  A free session has no workspace, so its questions refer to nothing.
+- **They are values, as they were then.**
+  The same question that is asked again keeps its first ones, and they are still there when the workspace is gone.
+- *Next*: an agent that asks with a command of komrade names its ticket, by the key that its tracker uses, as `SHOP-41` or `#12`.
+  Nothing in komrade links a workspace to one, so a question of a dialog has none.
+- A client shows nothing for a kind that it does not know.
+
 ## The states
 
 | State | Means |
@@ -36,7 +51,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Open, here** | I can answer it from the list. |
 | **Open, in its terminal** | It asks in its terminal alone: nobody would take an answer from here now. |
 | **Answered** | I answered from here, and its agent does not have it yet. |
-| **Over** | It ended, with how: answered from here, in its terminal, its agent went on, or its agent is gone. |
+| **Over** | It ended, with how: answered from here, in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
 
 What I answered and where the question can be answered are two facts, and the list says both.
 So one that I answered and whose asker is silent says my answer, and that it asks in its terminal.
@@ -46,13 +61,13 @@ These are all the steps:
 | What happens | Open, here | Open, in its terminal | Answered | Over |
 |---|---|---|---|---|
 | The same is asked again | Stays | Open, here. Answered when I had answered before. | Stays | Stays over |
-| Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer | Is told that it is over |
+| Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer, once that is [kept](#what-is-kept) | Is told that it is over |
 | I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that | Refused, with how it ended |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
-| Its [dialog ended](#the-dialog-of-a-question) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | One whose agent went on is told with what |
-| Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | One whose agent went on is told so |
-| Its dialog ended with none | Over: went on | Over: went on | Over: went on | |
-| Its agent went on | Over: went on | Over: went on | Over: went on | |
+| Its [dialog ended](#the-dialog-of-a-question) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | Said with what, where that was not known |
+| Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | Said so, where not even that was known |
+| Its dialog ended with none | Over: went on without an answer | The same | The same | Said so, where that was not known |
+| Its agent went on, and its dialog said nothing | Over: whether I answered is not known | The same | The same | |
 | Its agent, or the session, is gone | Over: gone | Over: gone | Over: gone | |
 | It is not known what its agent does | Stays | Stays | Stays | |
 
@@ -68,7 +83,13 @@ These are all the steps:
   Nor does what its agent does: after `Esc` or `/clear` a helper in the background may ask still, so its question stays.
   The hook that says that its turn is over may start late, so one within two seconds after a question proves nothing either.
 - **No answer is no decision.**
-  After `Esc`, or once the time that an agent CLI gives a dialog is over, its agent went on without me, and that is what the list says.
+  Once the time that an agent CLI gives a dialog is over, the dialog ends with no answer, and the list says that its agent went on without one.
+- **That I did not answer is said only when the dialog says so.**
+  I may answer in the terminal while the daemon is away, or too slow to hear it.
+  Nor does a dialog that I leave with `Esc` say how it ended: Claude Code reports no more than that I interrupted its agent.
+  When it is only seen that an agent went on, the list says that it is not known whether I answered.
+- **An end that says more replaces one that says less, and never the other way round**, also after the daemon started again.
+  That its agent went on, or is gone, says least, then that I answered, and what its dialog ended with is all there is to say.
 - One that is over never comes back.
   The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
@@ -96,7 +117,7 @@ A CLI may number its dialogs anew in each start, and they are other questions al
   When another dialog waits for that one already, when it asks something else, when it is over, or when an earlier one of that speaker has no dialog yet either, the dialog gets none, and is answered in its terminal.
   So the text can only say no, and no answer goes to a dialog that may be another one.
 - **A question can be answered here once a dialog waits for it**, and is open in its terminal until then.
-- Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started since then.
+- Whoever waits asks its question again, with its ID, when the daemon does not know it: it may have started again before the question was [kept](#what-is-kept).
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.
 - **An answer goes into the dialog as text**: the answers that I chose in their order, and then my own words, with `, ` between them.
@@ -140,25 +161,67 @@ When a session cannot be read, or no look was through in time, there may be more
 | `wait-for-answer` | The session that asked | Waits 20 seconds at most, and changes nothing. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
-| `answer` | Me | Answers. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
+| `answer` | Me | Answers, and returns once the answer is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
+| `read-log` | Me | Reads 50 questions of the [decision log](#the-decision-log): the last ones, or those that ended before a question that it names. It is refused as `answer` is. |
 
-The live state is the list: the questions that are not over, who stands still in a terminal, and how the last ones ended.
+The live state is the list: the questions that are not over, who stands still in a terminal, how the last ones ended, and whether what is asked and decided now is kept.
 It is for me alone, and a session that follows it is refused.
 
 A question is told to other features by its ID and its session: that it was asked, that I answered it, and that it is over.
 
 ## What is kept
 
-A question that is open is in memory alone: its hook holds it, and asks it again when the daemon was away.
+| What | Kept |
+|---|---|
+| A question that is open | As soon as it is asked, and with my answer once I gave one. |
+| One that is over | In the same place, for good: that is the decision log. |
+| A permission, and that somebody stood still in a terminal | Never. Neither is a question here. |
 
-*Target*: every question that I answered is kept for good in the decision log, with its answers, what each leads to, what I chose, when, who asked and in which workspace.
-An answer that its agent does not have yet survives a restart there too.
-A permission is never kept, nor that somebody stood still in a terminal.
+- **Each has one place under its ID**, from the moment it is asked until long after it is decided.
+  So no new question ever writes over an old decision, also when I am shown both as the same.
+- **After a restart those that are open are back, with their age.**
+  The hook that waits for one waits on, and when it asks again that changes nothing.
+  Until it is heard, which is a moment later, the question asks in its terminal.
+  One whose agent went on or is gone by then ends as that, and is in the log, which says with what once that is heard.
+  Where I had answered, its agent may be at work with that, so no other answer takes its place.
+- **An answer is kept before its agent is given it.**
+  Otherwise an agent could act on a decision that nobody finds again.
+- **It never waits long for that, and nothing else waits at all**, neither whoever asks nor a dialog.
+  When the archive fails, or takes longer than two seconds, the answer goes to its agent all the same.
+- **That something is not kept is said**: in the live state, by `komrade questions` and `komrade answer`, and in the log of the daemon.
+  What was missed is tried again, after a second at first and once a minute at most, and is lost when the daemon stops before that.
+- **An open one that cannot be read is said in the list**, as "1 question cannot be read by this komrade", until it is asked again.
+- One that is [refused](#the-states) for its size, or because its session has too many open, was never on the list and is not kept.
+- A daemon that cannot load what is kept does not start: it would ask me again what I answered, and write over it.
+
+### The decision log
+
+It has every question that is over, the one that ended last first, whoever decided it:
+
+| It ended | The log says |
+|---|---|
+| With my answer from here | What I chose or wrote, and when. |
+| In its terminal | "Answered in its terminal", and with what. It never counts as a decision of mine. |
+| In its terminal, and with what cannot be read | Just that: answered, and not known with what. |
+| With no answer, as its dialog says | That its agent went on without one. |
+| Its agent went on, and its dialog said nothing | Just that, and that it is not known whether I answered in its terminal. |
+| Its agent is gone, and its dialog said nothing | Just that. |
+
+- Each has the question with all its answers and what each leads to, what was answered, when, who asked, the address of that session, which names the workspace, and [what it refers to](#what-it-refers-to).
+  Whoever shows a row needs nothing else for it.
+- Of one that ended in another way than with my answer, what I had answered from here is in it too.
+  When its dialog said nothing, it says that it is not known whether its agent took that.
+- **What is known later is put right**, also when the daemon started again meanwhile: the log then says with what the dialog ended, and still when the question ended.
+- **A question whose dialog showed more than is kept says so there too**, as one with a text that was cut.
+- Order and day are those of the end.
+- It is no part of the live state, and is asked for in parts.
+- One that is kept and cannot be read is said to be there, with why, and hides no other.
+- The log hangs on no event: an event may be lost, and says neither the question nor the answer.
 
 ## Aggregates
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `Question` | `QuestionId` | The asker, the parts, the state, and what I answered. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
+| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, and how it ended. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
 
-No store keeps it yet.
+`QuestionStore` keeps it, in the table `questions` of the archive.

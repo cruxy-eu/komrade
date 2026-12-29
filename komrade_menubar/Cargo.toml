@@ -56,7 +56,7 @@ komrade_control_server.workspace = true
 komrade_fleet = { workspace = true, features = ["memory"] }
 komrade_fleet_server.workspace = true
 komrade_kernel.workspace = true
-komrade_questions.workspace = true
+komrade_questions = { workspace = true, features = ["memory"] }
 komrade_questions_server.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net"] }

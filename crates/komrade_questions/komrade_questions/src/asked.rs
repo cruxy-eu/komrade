@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use komrade_kernel::{ItemNumber, Repository};
 use komrade_text::{is_blank, one_line, several_lines};
 
 /// What somebody wants of me.
@@ -9,6 +10,16 @@ use komrade_text::{is_blank, one_line, several_lines};
 pub enum Asked {
     /// An answer, chosen or in my own words.
     Choice(Parts),
+}
+
+/// Something that a question refers to. It is kept with the question as a value, so it is still there when its workspace is
+/// gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuestionRef {
+    PullRequest {
+        repository: Repository,
+        number: ItemNumber,
+    },
 }
 
 /// Where a question can be answered.
@@ -167,6 +178,11 @@ impl Part {
 
     pub fn pick(&self) -> Pick {
         self.pick
+    }
+
+    /// Whether its dialog shows more than was said here.
+    pub fn has_more_in_its_dialog(&self) -> bool {
+        self.has_more
     }
 
     /// Whether all that its dialog shows is here.

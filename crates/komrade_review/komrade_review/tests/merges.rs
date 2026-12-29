@@ -441,6 +441,42 @@ fn an_open_or_a_newer_closed_pull_request_says_more_of_a_branch_than_a_merged_on
 }
 
 #[test]
+fn the_pull_request_of_a_branch_is_the_one_that_its_row_shows() {
+    let scene = Scene::new();
+    let mut review = run(&scene);
+    let number = |review: &Review| {
+        let number = review.changes().pull_request(&one(&scene));
+        number.map(PullRequestNumber::get)
+    };
+    assert_eq!(number(&review), None);
+    for (merges, not_merged, expected) in [
+        (vec![5], None, 5),
+        (vec![5], Some((4, UnmergedState::Closed)), 5),
+        (vec![5], Some((6, UnmergedState::Closed)), 6),
+        (vec![], Some((3, UnmergedState::Open)), 3),
+    ] {
+        let merges = merges.into_iter().map(|it| merged(&scene, it, HEAD));
+        let known = Input::MergesFound(MergesFound {
+            host: Scene::host(),
+            branches: vec![MergedBranch {
+                change: one(&scene),
+                pull_requests: merges.collect(),
+                unmerged: not_merged.map(|(number, state)| unmerged(number, state)),
+            }],
+        });
+        review.handle(known, scene.at(4));
+        assert_eq!(number(&review), Some(expected));
+    }
+
+    let concerns_me = scene.pull_request(&scene.widgets(), 2, BRANCH, DEFAULT_BRANCH);
+    review.handle(
+        Input::Delivered(scene.delivery(vec![concerns_me])),
+        scene.at(5),
+    );
+    assert_eq!(number(&review), Some(2));
+}
+
+#[test]
 fn a_merged_branch_that_i_open_a_pull_request_from_again_is_asked_after_once_that_is_gone() {
     let scene = Scene::new();
     let mut review = run(&scene);

@@ -752,6 +752,8 @@ async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run()
         }
     );
     assert_eq!(served.review.merges().await.as_deref(), Some(&known[..]));
+    let of_it = served.review.pull_request(known[0].change.clone()).await;
+    assert_eq!(of_it, Some(merged.number));
     served.server.stop().await;
 
     let silent = MemoryFeed::silent(forge());

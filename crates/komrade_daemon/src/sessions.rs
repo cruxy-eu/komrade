@@ -1707,6 +1707,13 @@ pub(crate) mod tests {
             komrade_questions::StillAsks::NotKnown
         }
 
+        async fn refs(
+            &self,
+            _: Option<&komrade_kernel::SessionAddress>,
+        ) -> Vec<komrade_questions::QuestionRef> {
+            Vec::new()
+        }
+
         async fn in_terminals(
             &self,
         ) -> Result<komrade_questions::SeenInTerminals, komrade_questions::AskersError> {
@@ -1725,8 +1732,10 @@ pub(crate) mod tests {
             ..komrade_questions::QuestionsConfig::default()
         };
         let run = komrade_control_api::RunId::from_random_bits(7);
-        let (questions, _events) =
-            komrade_questions_server::QuestionsServer::start(Looks(looks), config, run);
+        let store = komrade_questions::MemoryQuestionStore::new();
+        let started =
+            komrade_questions_server::QuestionsServer::start(Looks(looks), store, config, run);
+        let (questions, _events) = started.await.unwrap();
         let mounted = Arc::new(Mounted::default());
         mounted.questions.get_or_init(|| questions.clone());
         let dir = tempfile::tempdir().unwrap();

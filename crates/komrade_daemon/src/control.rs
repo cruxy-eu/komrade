@@ -16,7 +16,7 @@ use komrade_journal_server::JournalServer;
 use komrade_kernel::{JournalId, MailMark, SessionId};
 use komrade_machine::Context;
 use komrade_machine::config::ProjectsConfig;
-use komrade_questions::{QuestionsConfig, QuestionsEvent};
+use komrade_questions::{QuestionStores, QuestionsConfig, QuestionsEvent};
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use komrade_review::ReviewEvent;
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
@@ -62,6 +62,9 @@ pub enum ControlError {
     /// A daemon does not run on without what it keeps there.
     #[error("the journal cannot be loaded")]
     JournalNotLoaded,
+    /// A daemon that does not know what I answered would write over it.
+    #[error("what is kept of the questions cannot be loaded")]
+    QuestionsNotLoaded,
 }
 
 /// The control plane of a daemon: the features it mounts, which it serves on its Unix socket alone.
@@ -398,26 +401,31 @@ impl Control {
         Ok(self)
     }
 
-    /// The same control plane, which also mounts the questions that agents ask me, with their events put on `bus`: the bus
-    /// that the events of the others go on.
+    /// The same control plane, which also mounts the questions that agents ask me, with what is kept of them in `stores` and
+    /// their events put on `bus`: the bus that the events of the others go on.
     ///
     /// Whether those who asked still do, the sessions say. Without them that is not known, and closes no question.
     ///
     /// # Errors
     ///
+    /// [`ControlError::QuestionsNotLoaded`] when what is kept is not there after two seconds, and
     /// [`ControlError::NotMounted`] when they are mounted already.
-    pub fn with_questions<B>(
+    pub async fn with_questions<S, B>(
         mut self,
+        stores: S,
         config: QuestionsConfig,
         bus: B,
     ) -> exn::Result<Self, ControlError>
     where
+        S: QuestionStores + 'static,
         B: Bus<Event = FeatureEvent>,
     {
         let askers = AskersHere {
             mounted: Arc::clone(&self.mounted),
         };
-        let (questions, events) = QuestionsServer::start(askers, config, self.run);
+        let (questions, events) = QuestionsServer::start(askers, stores, config, self.run)
+            .await
+            .or_raise(|| ControlError::QuestionsNotLoaded)?;
         let not_mounted = || ControlError::NotMounted {
             feature: <komrade_questions_api::Questions as komrade_control_api::Feature>::NAME,
         };
@@ -427,7 +435,7 @@ impl Control {
         Ok(self)
     }
 
-    /// The questions, once they are mounted.
+    /// The questions, once they are mounted: whoever stops the daemon has them [save](QuestionsServer::stop) what waits.
     pub fn questions(&self) -> Option<&QuestionsServer> {
         self.mounted.questions.get()
     }
@@ -608,7 +616,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | WalkieTalkieEvent::MessageArrived(_)
             | WalkieTalkieEvent::MessageHandedOver { .. } => {}
         },
-        // For whoever comes: a notification.
+        // For whoever comes: a notification. The decision log hangs on no event, which may be lost: the questions keep it.
         FeatureEvent::Questions(
             QuestionsEvent::QuestionAsked { .. }
             | QuestionsEvent::QuestionAnswered { .. }

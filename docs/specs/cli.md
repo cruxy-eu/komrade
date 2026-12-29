@@ -238,10 +238,11 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 | Command | Does |
 |---|---|
 | `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. When it is not known of every agent, it says so, and never that nobody waits. |
+| `komrade questions --over [--before <question>] [-o text\|json]` | Prints [the decision log](domains/questions.md#the-decision-log) by day: the last 50 questions that are over, each with what was answered or that nothing was, or the 50 that ended before one of them, by its whole ID as the command prints it. |
 | `komrade answer <question> <answer>...` | Answers a question, with one answer for each part of it. |
 
-Both are for me alone: they ask as the session they run in, so an agent that runs one is refused and told why.
-Both are built.
+All are for me alone: they ask as the session they run in, so an agent that runs one is refused and told why.
+All are built.
 
 - **An answer is a number, `1,3` for several, own words, or both, as `2: but not today`.**
   For a part with nothing to choose from, all of it is own words.
@@ -251,6 +252,7 @@ Both are built.
 - **`komrade answer` waits five seconds for the agent to take it.**
   When it does not, the answer is there all the same, the command says that it was not taken yet, and its exit code is 3.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
+- **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
 - **It says what is not in it**: what agents ask with `komrade radio ask` is in `komrade radio list --waits-for-me` until they are one list.
 

@@ -13,6 +13,7 @@ use komrade_daemon::{Control, CoreIssues, Nudge, ServeOpts};
 use komrade_dirs::KomradeDirs;
 use komrade_events::MemoryBus;
 use komrade_journal::JournalConfig;
+use komrade_questions::QuestionStores;
 use komrade_session::SessionStores;
 
 mod archive;
@@ -81,6 +82,8 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
     let bus = MemoryBus::default();
     let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let mail = DevMail::seeded(archive.clone()).await;
+    questions::seed_log(QuestionStores::questions(&archive)).await?;
+    let questions_in = archive.clone();
     let control = Control::default()
         .with_journal(archive.clone(), JournalConfig::default())
         .await?
@@ -92,7 +95,8 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
         .with_workspaces_and(workspaces, outside, bus.clone())
         .await?
         .with_walkie_talkie(mail, bus.clone())?
-        .with_questions(questions::config(), bus)?;
+        .with_questions(questions_in, questions::config(), bus)
+        .await?;
     if let Some(asked) = control.questions() {
         for ask in questions::seeds() {
             asked.take(ask)?;

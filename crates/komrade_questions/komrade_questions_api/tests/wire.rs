@@ -1,12 +1,13 @@
 //! The JSON of the questions on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
-use komrade_kernel::QuestionId;
+use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions_api::{
     Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogOpened, EndedWith, How, InTerminal, OpenQuestion, OpenQuestions, Opened, Over, Part,
-    PartGiven, Pick, Question, QuestionText, QuestionsChange, QuestionsOperation, Sent, Speaker,
-    StandsStillOn, Terminals, Timestamp, WaitForAnswer, Waited,
+    DialogOpened, EndedWith, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
+    Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange,
+    QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals, Timestamp,
+    UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -22,6 +23,12 @@ const ID: &str = "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8";
 
 fn id() -> QuestionId {
     ID.parse().expect("an ID")
+}
+
+const LATER_ID: &str = "q-5m3n0y8bc9d2e6f1g4h7j3k0m5n8p2q9";
+
+fn later_id() -> QuestionId {
+    LATER_ID.parse().expect("an ID")
 }
 
 fn text(text: &str) -> QuestionText {
@@ -111,6 +118,7 @@ fn question() -> Question {
             address: Some("claude@kp/api".parse().expect("an address")),
             helper: None,
         },
+        refs: vec![],
         asked: Asked::Choice {
             parts: vec![part()],
         },
@@ -236,6 +244,7 @@ fn every_operation_is_one_that_a_server_reads() {
         "dialog-opened",
         "dialog-ended",
         "answer",
+        "read-log",
     ];
     assert_eq!(QuestionsOperation::NAMES, names);
 }
@@ -300,6 +309,7 @@ fn the_live_state_is_the_whole_list() {
                 answered: AnsweredWhere::InItsTerminal,
             },
         ],
+        unreadable: vec![later_id()],
         in_terminals: vec![InTerminal {
             asker: Asker {
                 session: "b2c3d4e5".into(),
@@ -316,6 +326,7 @@ fn the_live_state_is_the_whole_list() {
             how: How::Answered,
             at: at(),
         }],
+        keeping: Keeping::Kept,
     };
     is_written_as(
         &list,
@@ -324,6 +335,7 @@ fn the_live_state_is_the_whole_list() {
                 with(&json!({ "answered": "here" })),
                 with(&json!({ "sent": sent_as_json, "answered": "in-its-terminal" })),
             ],
+            "unreadable": [LATER_ID],
             "in_terminals": [{
                 "asker": { "session": "b2c3d4e5", "helper": "a7" },
                 "on": "permission",
@@ -331,8 +343,113 @@ fn the_live_state_is_the_whole_list() {
             }],
             "terminals": "known",
             "over": [with(&json!({ "sent": sent_as_json, "how": { "is": "answered" }, "at": AT }))],
+            "keeping": { "is": "kept" },
         }),
     );
+}
+
+#[test]
+fn a_question_that_could_not_be_read_can_be_once_it_is_asked_again() {
+    let mut list = OpenQuestions {
+        unreadable: vec![id(), later_id()],
+        ..OpenQuestions::default()
+    };
+    let question = Box::new(OpenQuestion {
+        question: question(),
+        sent: None,
+        answered: AnsweredWhere::Here,
+    });
+    list.apply(QuestionsChange::QuestionChanged { question });
+    assert_eq!(list.unreadable, [later_id()]);
+}
+
+#[test]
+fn that_nothing_is_kept_any_more_reaches_whoever_follows() {
+    let keeping = Keeping::NotKept {
+        reason: "the disk is full".to_owned(),
+    };
+    let change = QuestionsChange::KeepingChanged {
+        keeping: keeping.clone(),
+    };
+    let json = json!({
+        "change": "keeping-changed",
+        "keeping": { "is": "not-kept", "reason": "the disk is full" },
+    });
+    is_written_as(&change, &json);
+    let mut list = OpenQuestions::default();
+    list.apply(change);
+    assert_eq!(list.keeping, keeping);
+}
+
+#[test]
+fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
+    let first = ReadLog::default();
+    let next = ReadLog { before: Some(id()) };
+    let operation = |read: &ReadLog| QuestionsOperation::ReadLog(read.clone());
+    is_asked_as(
+        &first,
+        &operation(&first),
+        &json!({ "operation": "read-log" }),
+    );
+    let json = json!({ "operation": "read-log", "before": ID });
+    is_asked_as(&next, &operation(&next), &json);
+
+    let sent = Sent {
+        given: blue(),
+        at: at(),
+    };
+    let page = LogPage {
+        questions: vec![Over {
+            question: question(),
+            sent: Some(sent),
+            how: How::Answered,
+            at: at(),
+        }],
+        unreadable: vec![UnreadableQuestion {
+            id: id(),
+            reason: "it is kept as no text".to_owned(),
+        }],
+        older: Some(id()),
+        keeping: Keeping::NotKept {
+            reason: "the disk is full".to_owned(),
+        },
+    };
+    let row = with(&json!({
+        "sent": { "given": [{ "answers": [2] }], "at": AT },
+        "how": { "is": "answered" },
+        "at": AT,
+    }));
+    let json = json!({
+        "questions": [row],
+        "unreadable": [{ "id": ID, "reason": "it is kept as no text" }],
+        "older": ID,
+        "keeping": { "is": "not-kept", "reason": "the disk is full" },
+    });
+    is_written_as(&page, &json);
+    let empty = json!({ "questions": [], "unreadable": [], "keeping": { "is": "kept" } });
+    is_written_as(&LogPage::default(), &empty);
+
+    let not_in_it = ReadLogError::NotInIt { id: id() };
+    is_written_as(&not_in_it, &json!({ "error": "not-in-it", "id": ID }));
+    is_written_as(&ReadLogError::NotYours, &json!({ "error": "not-yours" }));
+}
+
+#[test]
+fn a_question_says_what_it_refers_to_and_a_kind_that_is_not_known_costs_nothing() {
+    let asked = Question {
+        refs: vec![QuestionRef::PullRequest {
+            repository: "github.com/acme/widgets".parse().expect("a repository"),
+            number: ItemNumber::new(13).expect("a number"),
+        }],
+        ..question()
+    };
+    let refs = json!([
+        { "kind": "pull-request", "repository": "github.com/acme/widgets", "number": 13 },
+    ]);
+    is_written_as(&asked, &with(&json!({ "refs": refs })));
+    let later = with(&json!({ "refs": [{ "kind": "milestone", "name": "0.19" }] }));
+    let read: Question = serde_json::from_value(later).expect("read");
+    assert_eq!(read.refs, [QuestionRef::Unknown]);
 }
 
 #[test]
@@ -374,6 +491,9 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     );
     let not_known = How::InItsTerminal { given: None };
     is_written_as(&not_known, &json!({ "is": "in-its-terminal" }));
+    is_written_as(&How::WentOn, &json!({ "is": "went-on" }));
+    is_written_as(&How::NotKnown, &json!({ "is": "not-known" }));
+    is_written_as(&How::AskerGone, &json!({ "is": "asker-gone" }));
     list.apply(left(ended.clone()));
     assert_eq!(list.questions, []);
     assert_eq!(list.over(&id()).map(|it| &it.how), Some(&ended));

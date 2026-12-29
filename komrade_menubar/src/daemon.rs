@@ -321,10 +321,10 @@ mod tests {
         MemoryProjectWorkspaces, ProjectDir,
     };
     use komrade_fleet_server::{FleetContext, FleetServer};
-    use komrade_kernel::MachineName;
+    use komrade_kernel::{MachineName, SessionAddress};
     use komrade_questions::{
-        Asker, Askers, AskersError, InTerminal, QuestionsConfig, SeenInTerminals, StandsStillOn,
-        StillAsks,
+        Asker, Askers, AskersError, InTerminal, MemoryQuestionStore, QuestionRef, QuestionsConfig,
+        SeenInTerminals, StandsStillOn, StillAsks,
     };
     use komrade_questions_server::QuestionsServer;
 
@@ -381,6 +381,10 @@ mod tests {
             StillAsks::NotKnown
         }
 
+        async fn refs(&self, _: Option<&SessionAddress>) -> Vec<QuestionRef> {
+            Vec::new()
+        }
+
         async fn in_terminals(&self) -> Result<SeenInTerminals, AskersError> {
             let waits = InTerminal {
                 session: "a1b2c3d4".into(),
@@ -430,11 +434,13 @@ mod tests {
         let health = fleet.health.clone();
         let workspaces = MemoryProjectWorkspaces::default();
         let (fleet, _events) = FleetServer::start(fleet, workspaces, RunId::from_random_bits(7));
-        let (questions, _events) = QuestionsServer::start(
+        let started = runtime.block_on(QuestionsServer::start(
             OneWaits,
+            MemoryQuestionStore::new(),
             QuestionsConfig::default(),
             RunId::from_random_bits(7),
-        );
+        ));
+        let (questions, _events) = started.unwrap();
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.prove_with(NoAgentAsks);
         plane.mount(questions).unwrap();
