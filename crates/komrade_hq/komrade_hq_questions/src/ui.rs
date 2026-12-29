@@ -145,6 +145,7 @@ impl QuestionsPane {
         Some(question::Answering {
             writing,
             field: &self.field,
+            keys: view.field,
         })
     }
 

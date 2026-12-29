@@ -238,7 +238,66 @@ fn a_key_is_a_letter_in_the_field_and_escape_leaves_it_with_my_words() {
     let writing = desk.questions.view().writing.clone();
     let writing = writing.expect("I can answer it");
     assert_eq!(writing.parts[0].words.as_str(), "Not yet");
-    assert_eq!(desk.key("enter", 2_000), Some(words("Not yet")));
+    assert!(writing.parts[0].has_a_draft());
+    assert_eq!(desk.key("enter", 2_000), None, "I left it as a draft");
+    desk.key("m", 3_000);
+    assert_eq!(desk.key("enter", 3_000), Some(words("Not yet")));
+}
+
+#[test]
+fn a_draft_goes_out_by_enter_in_the_field_alone() {
+    let with_a_draft = |is_it: fn(&komrade_hq_questions::RowView) -> bool| {
+        let mut desk = Desk::new(Shown::List);
+        desk.goes_to(is_it, 0);
+        desk.key("m", 1_000);
+        desk.does(QuestionsCommand::Write(QuestionText::new("1, but")), 1_000);
+        desk.key("escape", 1_000);
+        desk
+    };
+    let is_final = |it: &komrade_hq_questions::RowView| it.question.kind() == Kind::Final;
+    assert_eq!(with_a_draft(is_final).key("enter", 5_000), None);
+    assert_eq!(with_a_draft(is_final).key("1", 5_000), Some(number(1)));
+    let is_first = |_: &komrade_hq_questions::RowView| true;
+    assert_eq!(with_a_draft(is_first).key("enter", 5_000), None);
+    let none = Some(words("None of these."));
+    assert_eq!(with_a_draft(is_first).key("0", 5_000), none);
+
+    // It is no answer to its part either.
+    let mut desk = with_a_draft(has_several_parts);
+    desk.does(QuestionsCommand::GoToPart(1), 5_000);
+    desk.key("1", 5_000);
+    desk.key("enter", 5_000);
+    desk.key("1", 5_000);
+    let writing = desk.questions.view().writing.clone();
+    let writing = writing.expect("the first part has no answer yet");
+    assert!(writing.part == 0 && writing.parts[0].is_empty());
+}
+
+#[test]
+fn undo_brings_back_all_that_i_typed_and_sending_it_says_the_same() {
+    let mut desk = Desk::new(Shown::List);
+    let given = desk.writes("1, but not on Friday", 0);
+    assert!(given.is_some());
+    desk.key("cmd-z", 1_000);
+    let here = |desk: &Desk| {
+        let writing = desk.questions.view().writing.clone();
+        let writing = writing.expect("I can answer it again");
+        writing.parts[writing.part].clone()
+    };
+    assert_eq!(here(&desk).words.as_str(), "1, but not on Friday");
+    assert!(here(&desk).taken().is_empty());
+    assert_eq!(desk.key("enter", 2_000), None, "it is a draft again");
+    desk.key("m", 3_000);
+    assert_eq!(desk.key("enter", 3_000), given);
+
+    // The same for a part.
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    assert_eq!(desk.writes("2, for now", 1_000), None);
+    desk.key("escape", 1_000);
+    desk.key("cmd-z", 2_000);
+    assert_eq!(here(&desk).words.as_str(), "2, for now");
+    assert!(here(&desk).is_empty() && here(&desk).has_a_draft());
 }
 
 #[test]

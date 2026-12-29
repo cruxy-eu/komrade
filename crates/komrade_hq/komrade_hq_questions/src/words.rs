@@ -27,6 +27,8 @@ pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
 pub const NOT_TAKEN: &str =
     "You answered, and its agent did not take it. It can be answered in its terminal alone now.";
 pub const LEFT: &str = "It waits no more.";
+/// Next to words that I typed and left.
+pub const DRAFT: &str = "Draft, not sent. M goes on with it.";
 /// Under the field that I type in still.
 pub const NOTHING_IS_SENT: &str =
     "Nothing that you type here is sent any more. esc leaves the field.";

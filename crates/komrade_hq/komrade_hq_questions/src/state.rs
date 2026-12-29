@@ -1019,7 +1019,7 @@ impl QuestionsState {
                     let mut rows = self.open.rows().iter();
                     let can = rows.any(|it| it.question.id == id && it.takes_an_answer());
                     if can && let Some(writing) = self.writing.get_mut(&question) {
-                        writing.go_to(part);
+                        writing.takes_back(part);
                         self.filter = Filter::Open;
                         self.open.select(&id);
                         return true;

@@ -887,9 +887,9 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 
 | Key | Does |
 |---|---|
-| `⏎` | Takes what is recommended. With words in the field it sends those, and where I can choose several it says that this is all |
+| `⏎` | Takes what is recommended, and where I can choose several it says that this is all. In the field it sends my words |
 | `1` … `8` | Takes that answer. Where I can choose several, the same key again leaves it out |
-| `0` | "None of these", with my words when I have them |
+| `0` | "None of these" |
 | `D` | "You decide" |
 | `P` | "Explain it, and ask me again", or "What do you recommend?" where nothing is recommended |
 | `M` | My own words, which `⏎` sends |
@@ -904,6 +904,8 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
 - **"1, but …" takes the first answer with the words after the comma**, and `1` alone in the field takes it too.
   Any other number is a part of what I say, as in "2:30" and "1,000 is enough".
+- **Words that I left with `esc` are a draft**: they stay in the field, which says so, and go out only by `⏎` in the field.
+  `⏎` outside of it does nothing then, and any other key answers without them.
 - **`D`, `P` and `0` are answers in words**, because its agent waits for one: it asks again when I ask it to explain.
 - **After an answer comes the next open question**, and after the last one the first that is still open.
   In the list the one that I answered stays in its row.
@@ -962,7 +964,7 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
-  I am at its question again then, with what I wrote.
+  I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
   Once the last one left it takes back nothing older, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
 - **After that it can be changed, and not taken back.**

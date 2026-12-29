@@ -19,8 +19,18 @@ pub struct Writing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Began {
     pub answers: BTreeSet<usize>,
-    /// What is in the field.
+    /// What is in the field, as I typed it.
     pub words: QuestionText,
+    /// What those words say, once I sent them. Before that they are a draft, which no other key sends.
+    submitted: Option<Submitted>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Submitted {
+    /// The answer that they take, as in "1, but …".
+    answer: Option<usize>,
+    /// The rest of them.
+    words: QuestionText,
 }
 
 /// What I say with one key, and without a word of my own.
@@ -37,20 +47,33 @@ impl Default for Began {
         Self {
             answers: BTreeSet::new(),
             words: QuestionText::new(""),
+            submitted: None,
         }
     }
 }
 
 impl Began {
+    /// Whether I have no answer for it. A draft is none.
     pub fn is_empty(&self) -> bool {
-        self.answers.is_empty() && self.words.as_str().trim().is_empty()
+        self.answers.is_empty() && self.submitted.is_none()
+    }
+
+    /// Whether I typed something that I did not send.
+    pub fn has_a_draft(&self) -> bool {
+        self.submitted.is_none() && !self.words.as_str().trim().is_empty()
+    }
+
+    /// The answers that I took, by a key or in my words.
+    pub fn taken(&self) -> BTreeSet<usize> {
+        let in_words = self.submitted.as_ref().and_then(|it| it.answer);
+        self.answers.iter().copied().chain(in_words).collect()
     }
 
     fn given(&self) -> PartGiven {
-        let words = self.words.as_str().trim();
+        let words = self.submitted.as_ref().map(|it| it.words.as_str().trim());
         PartGiven {
-            answers: self.answers.clone(),
-            words: (!words.is_empty()).then(|| QuestionText::new(words)),
+            answers: self.taken(),
+            words: words.filter(|it| !it.is_empty()).map(QuestionText::new),
         }
     }
 }
@@ -91,6 +114,15 @@ impl Writing {
     pub(crate) fn write(&mut self, words: QuestionText) {
         if let Some(here) = self.here_mut() {
             here.words = words;
+            here.submitted = None;
+        }
+    }
+
+    /// Goes back to `part`, whose words are a draft again.
+    pub(crate) fn takes_back(&mut self, part: usize) {
+        self.go_to(part);
+        if let Some(here) = self.here_mut() {
+            here.submitted = None;
         }
     }
 
@@ -103,10 +135,13 @@ impl Writing {
         match part.pick {
             Pick::One => {
                 here.answers = BTreeSet::from([number]);
+                here.submitted = None;
                 self.goes_on()
             }
             Pick::Several => {
-                if !here.answers.remove(&number) {
+                let in_words = here.submitted.as_mut();
+                let in_words = in_words.and_then(|it| it.answer.take_if(|it| *it == number));
+                if !here.answers.remove(&number) && in_words.is_none() {
                     here.answers.insert(number);
                 }
                 None
@@ -115,10 +150,13 @@ impl Writing {
     }
 
     /// Goes on with what I have for this part, or else with what is recommended. What nothing takes back is never taken
-    /// so.
+    /// so, and while there is a draft it does nothing: only I know whether that belongs to the answer.
     pub(crate) fn go_on(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
         let part = question.parts().get(self.part)?;
         let here = self.here_mut()?;
+        if here.has_a_draft() {
+            return None;
+        }
         if here.is_empty() {
             let (number, _) = part.recommends()?;
             if question.kind() == Kind::Final {
@@ -136,20 +174,24 @@ impl Writing {
         if here.words.as_str().trim().is_empty() {
             return None;
         }
-        if let Some((number, words)) = number_in(here.words.as_str(), part) {
-            match part.pick {
-                Pick::One => here.answers = BTreeSet::from([number]),
-                Pick::Several => {
-                    here.answers.insert(number);
-                }
-            }
-            here.words = QuestionText::new(words);
+        let submitted = match number_in(here.words.as_str(), part) {
+            Some((number, words)) => Submitted {
+                answer: Some(number),
+                words: QuestionText::new(words),
+            },
+            None => Submitted {
+                answer: None,
+                words: here.words.clone(),
+            },
+        };
+        if submitted.answer.is_some() && part.pick == Pick::One {
+            here.answers.clear();
         }
+        here.submitted = Some(submitted);
         self.goes_on()
     }
 
-    /// Says one of the things that need no words of mine, with those that I have in the field. It is for a question of one
-    /// part.
+    /// Says one of the things that need no words of mine. It is for a question of one part.
     pub(crate) fn say(&self, question: &Question, saying: Saying) -> Option<Vec<PartGiven>> {
         let [part] = question.parts() else {
             return None;
@@ -157,15 +199,9 @@ impl Writing {
         if saying == Saying::YouDecide && question.kind() == Kind::Final {
             return None;
         }
-        let says = says(saying, part);
-        let words = self.here()?.words.as_str().trim();
-        let words = match words.is_empty() {
-            true => says.to_owned(),
-            false => format!("{says} {words}"),
-        };
         Some(vec![PartGiven {
             answers: BTreeSet::new(),
-            words: Some(QuestionText::new(words)),
+            words: Some(QuestionText::new(says(saying, part))),
         }])
     }
 
@@ -182,8 +218,10 @@ impl Writing {
         }
     }
 
-    /// I took back what I answered: what I chose in the only part would be sent by the next `⏎`.
+    /// I took back what I answered. My words are a draft again, whole, and what I chose in the only part would be sent by
+    /// the next `⏎`.
     pub(crate) fn is_back(&mut self) {
+        self.takes_back(self.part);
         if let [only] = self.parts.as_mut_slice() {
             only.answers.clear();
         }

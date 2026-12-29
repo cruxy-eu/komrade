@@ -13,7 +13,7 @@ use super::{Around, DIMMED, Run};
 use crate::question::{
     Advice, AnsweredWhere, Asked, Choice, How, Kind, Part, Pick, Reference, Undoing,
 };
-use crate::state::{QuestionsCommand, RowIs, RowView};
+use crate::state::{Field, QuestionsCommand, RowIs, RowView};
 use crate::words;
 use crate::writing::{Began, Saying, Writing, says};
 
@@ -29,6 +29,8 @@ const MARGIN: f32 = 24.;
 pub(super) struct Answering<'a> {
     pub writing: &'a Writing,
     pub field: &'a Entity<TextareaState>,
+    /// Whether I am typing in it.
+    pub keys: Field,
 }
 
 /// The question of `row`, in the middle of so much `width`. Where the facts have no room next to it they are under it.
@@ -244,7 +246,7 @@ fn to_answer(
         return div();
     };
     let began = answering.and_then(|it| it.writing.here());
-    let is_taken = began.is_some_and(|it| !it.answers.is_empty());
+    let is_taken = began.is_some_and(|it| !it.taken().is_empty());
     let several = parts.len() > 1;
     let steps = several.then(|| steps(parts, at, answering.map(|it| it.writing), theme, run));
     let that_is_all = (part.pick == Pick::Several).then(|| {
@@ -261,6 +263,15 @@ fn to_answer(
     let you_decide = (!several && !is_final).then(|| say("you-decide", Saying::YouDecide));
     let explain = (!several).then(|| say("explain", Saying::Explain));
     let none = (!several).then(|| say("none-of-these", Saying::NoneOfThese));
+    let is_left = answering.is_some_and(|it| it.keys == Field::HasNot);
+    let is_a_draft = is_left && row.takes_an_answer() && began.is_some_and(Began::has_a_draft);
+    let draft = is_a_draft.then(|| {
+        div()
+            .flex_none()
+            .text_size(theme.small_size)
+            .text_color(theme.orange)
+            .child(words::DRAFT)
+    });
     let later = button("later", QuestionsCommand::Later, theme, run).child("Later");
     let field = match answering {
         Some(it) => div()
@@ -296,7 +307,9 @@ fn to_answer(
                 .py(px(4.))
                 .rounded(px(9.))
                 .bg(theme.raised)
-                .child(field),
+                .gap(px(12.))
+                .child(field)
+                .children(draft),
         )
 }
 
@@ -427,7 +440,7 @@ fn choice_of(
     let is_mine = given
         .flatten()
         .is_some_and(|it| it.answers.contains(&number));
-    let is_taken = began.is_some_and(|it| it.answers.contains(&number));
+    let is_taken = began.is_some_and(|it| it.taken().contains(&number));
     let run = Rc::clone(run);
     let bright = theme.accent;
     // Once it is answered, what I took is what counts.
