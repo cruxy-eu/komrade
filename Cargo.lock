@@ -6908,10 +6908,12 @@ dependencies = [
 name = "komrade_review"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "exn",
  "komrade_kernel",
  "komrade_review_diff",
+ "komrade_text",
  "thiserror 2.0.17",
 ]
 

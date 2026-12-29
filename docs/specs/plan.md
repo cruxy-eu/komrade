@@ -1252,6 +1252,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    Also `ReviewStore`, in memory.
    `RequestId` moves from `komrade_walkie_talkie` to `komrade_kernel` here.
    `komrade_review` has a type of that name already, the number of what a client asks, which is called `Ticket` from then on, as in `komrade_session`.
+   The review log is built by itself, with the text for the agent and the name of the request. What asks for the files, and the store, are not.
 3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
 4. **Served**: the operations, `end-sending` also for a message that was sent and is damaged, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.

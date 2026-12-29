@@ -31,7 +31,9 @@ mod marks;
 mod pull_request;
 mod request;
 mod review;
+mod review_log;
 mod source;
+mod stamp;
 mod stores;
 mod vocabulary;
 mod whole_file;
@@ -60,7 +62,13 @@ pub use pull_request::{
 };
 pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
+pub use review_log::{
+    Changed, Comment, CommentError, CommentId, FileHash, NewComment, NoSuchRequest, OldLines,
+    Places, Resolved, ResolvedBy, ReviewLog, Sending, SendingEnded, Sent, Sits, Stands, TakeError,
+    Thread, ThreadId, ToSend,
+};
 pub use source::{Source, SourceStatus};
+pub use stamp::{Given, Says, Stamp, StampKind, Words, WordsError};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
     ReviewStores,

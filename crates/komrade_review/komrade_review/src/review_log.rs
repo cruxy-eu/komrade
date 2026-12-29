@@ -1,0 +1,803 @@
+//! Everything I wrote about one change: my draft, with its threads and their comments.
+//!
+//! `docs/specs/domains/reviewing.md` has the rules, under "Stamps" and "Review log".
+
+mod for_agent;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use komrade_kernel::{Address, MessageId, RequestId, SessionId};
+use komrade_review_diff::{Anchor, FilePatch, FileSides, Patch, Placed, Sided, Span};
+
+use crate::change::ChangeId;
+use crate::commits::CommitRange;
+use crate::stamp::{Says, Stamp, StampKind};
+use crate::vocabulary::{CommitId, Timestamp};
+
+/// The number of a thread in the log of its change, from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ThreadId(pub u32);
+
+/// The number of a comment in the log of its change, from 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CommentId(pub u32);
+
+/// Everything I wrote about one change. It is an aggregate root, named by its change.
+///
+/// Where a thread [sits](Sits) now is worked out from the files, and is no part of what is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewLog {
+    change: ChangeId,
+    last_thread: u32,
+    last_comment: u32,
+    threads: BTreeMap<ThreadId, Thread>,
+    sending: Option<Sending>,
+    /// How the last sending ended, so that whoever asks again hears the same.
+    ended: Option<Ended>,
+}
+
+/// One place of a change, with what I said there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
+    pub id: ThreadId,
+    pub anchor: Anchor,
+    /// The commits whose diff it was written on.
+    pub written_on: CommitRange,
+    pub written_in: FileSides<FileHash>,
+    pub comment: Comment,
+    /// The comment that this one asks for again: it was resolved, and not done.
+    pub again: Option<CommentId>,
+    pub resolved: Option<Resolved>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Comment {
+    pub id: CommentId,
+    pub says: Says,
+    pub written_at: Timestamp,
+    /// None while it was not sent, also while it is on its way.
+    pub sent: Option<Sent>,
+}
+
+/// What a comment was sent in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sent {
+    pub request: RequestId,
+    /// None when the mail says that it was sent, and not in which message.
+    pub message: Option<MessageId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resolved {
+    pub by: ResolvedBy,
+    pub at: Timestamp,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolvedBy {
+    Me,
+    Session(SessionId),
+    /// Nothing is left to do for it.
+    Itself,
+}
+
+/// Comments that are on their way to a session. None of it changes until it ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sending {
+    pub request: RequestId,
+    pub to: Address,
+    pub text: String,
+    pub comments: BTreeSet<CommentId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Ended {
+    request: RequestId,
+    comments: BTreeSet<CommentId>,
+}
+
+/// How the sending of a request ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SendingEnded {
+    /// With the message, unless the mail cannot read which one it was.
+    Sent {
+        message: Option<MessageId>,
+    },
+    Refused,
+}
+
+/// How a comment of my draft stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    NotSent,
+    OnItsWay,
+    Sent,
+    Resolved,
+}
+
+/// Where a thread sits now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sits {
+    /// The path of its file on the side that it is on.
+    pub path: String,
+    pub placed: Placed,
+    /// The line that it is on a part of, when that is another one than it was written on.
+    pub line: Option<String>,
+    pub old_lines: OldLines,
+}
+
+/// What the change does with the old lines that a thread is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OldLines {
+    TakenOut,
+    /// It takes some of them out.
+    SomeTakenOut,
+    /// It leaves them as they were. Also when it is on none, or on none that are there.
+    Stay,
+}
+
+/// What a file held, to tell whether it is the same one again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileHash(pub [u8; 32]);
+
+impl FileHash {
+    /// The hash of the file of `anchor` on each side that it is on.
+    pub fn of(anchor: &Anchor, texts: FileSides<&str>) -> FileSides<Self> {
+        let hash =
+            |text: Option<&str>| text.map(|it| Self(*blake3::hash(it.as_bytes()).as_bytes()));
+        match anchor.place() {
+            Sided::Old(_) => FileSides {
+                old: hash(texts.old),
+                new: None,
+            },
+            Sided::New(_) => FileSides {
+                old: None,
+                new: hash(texts.new),
+            },
+            Sided::Both { .. } => FileSides {
+                old: hash(texts.old),
+                new: hash(texts.new),
+            },
+        }
+    }
+}
+
+impl Sits {
+    /// Where `anchor`, which was written on a file with the hashes `written_in`, is in `texts`: its file at the base
+    /// and at the head of the change of `patch`, under [its paths](Anchor::paths_in).
+    ///
+    /// In the file that it was written on it is where it was written, also when the lines alone do not tell its place
+    /// from a copy of it. It goes by that file and by no head in between, so it comes out the same after a restart.
+    pub fn of(
+        anchor: &Anchor,
+        written_in: FileSides<FileHash>,
+        patch: &Patch,
+        texts: FileSides<&str>,
+    ) -> Self {
+        let paths = anchor.paths_in(patch);
+        let placed = match FileHash::of(anchor, texts) == written_in {
+            true => Placed::At(anchor.place()),
+            false => anchor.placed_in(patch, texts),
+        };
+        let path = match anchor.place() {
+            Sided::Old(_) => paths.old.or(paths.new),
+            Sided::New(_) | Sided::Both { .. } => paths.new.or(paths.old),
+        };
+        let line = match placed {
+            Placed::At(Sided::New(span)) => line_of(anchor, span, texts.new),
+            Placed::At(Sided::Old(span)) => line_of(anchor, span, texts.old),
+            Placed::At(Sided::Both { .. }) | Placed::Outdated | Placed::Gone => None,
+        };
+        let old_lines = match placed {
+            Placed::At(Sided::Old(span)) => {
+                let file = patch
+                    .files()
+                    .iter()
+                    .find(|file| Some(file.path()) == paths.new || Some(file.path()) == paths.old);
+                match file.map_or(0, |file| file.removed_in(span.lines)) {
+                    // It has no lines any more, and its patch does not say which it had.
+                    _ if file.is_some_and(FilePatch::is_binary) => OldLines::TakenOut,
+                    0 => OldLines::Stay,
+                    out if out == span.lines.count => OldLines::TakenOut,
+                    _ => OldLines::SomeTakenOut,
+                }
+            }
+            Placed::At(_) | Placed::Outdated | Placed::Gone => OldLines::Stay,
+        };
+        Self {
+            path: path.unwrap_or(&anchor.parts().path).to_owned(),
+            placed,
+            line,
+            old_lines,
+        }
+    }
+}
+
+/// The line of `text` that `span` is a part of, when `anchor` was written on another one.
+fn line_of(anchor: &Anchor, span: Span, text: Option<&str>) -> Option<String> {
+    span.columns?;
+    let (Sided::Old(on) | Sided::New(on)) = &anchor.parts().on else {
+        return None;
+    };
+    let [was] = on.text.as_slice() else {
+        return None;
+    };
+    let at = (span.lines.start as usize).checked_sub(1)?;
+    let line = text?.lines().nth(at)?;
+    let line = line.strip_suffix('\r').unwrap_or(line);
+    (line != was).then(|| line.to_owned())
+}
+
+/// Where each thread sits in the files as they are now. Of one that is not in it that is not known, so it is on no
+/// place: nothing takes it out, it resolves nothing, and it is not sent.
+pub type Places = BTreeMap<ThreadId, Sits>;
+
+/// A comment for a place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewComment {
+    pub anchor: Anchor,
+    pub written_on: CommitRange,
+    pub written_in: FileSides<FileHash>,
+    /// Where the anchor is now, which was made of the files as they are.
+    pub sits: Sits,
+    pub says: Says,
+}
+
+/// A thread that an operation was about, and the one of its place as it was before.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    pub thread: Thread,
+    pub before: Option<Thread>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CommentError {
+    #[error("there is no comment {} on this change", comment.0)]
+    NoSuchComment { comment: CommentId },
+    #[error("comment {} is on its way to an agent, so it does not change now", comment.0)]
+    OnItsWay { comment: CommentId },
+    #[error("comment {} was sent, so it does not change any more", comment.0)]
+    WasSent { comment: CommentId },
+    #[error("comment {} was not sent, so there is nothing to resolve", comment.0)]
+    NotSent { comment: CommentId },
+    #[error("comment {} is not resolved", comment.0)]
+    NotResolved { comment: CommentId },
+    #[error("comment {} did not go from this change, so it cannot come back", comment.0)]
+    NeverWent { comment: CommentId },
+    #[error(
+        "the file of comment {} could not be read, so it is not known where it is now",
+        comment.0
+    )]
+    NotPlaced { comment: CommentId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TakeError {
+    #[error("there is nothing to send")]
+    NothingToSend,
+    /// It asks for nothing, and goes along with the others.
+    #[error("only Keep was set, which asks for nothing by itself")]
+    OnlyKeep,
+    #[error("one message has at most {most} bytes, and this one would have {given}")]
+    TooLong { most: usize, given: usize },
+    #[error(
+        "nothing was sent: the file of comment {} could not be read, so it is not known where it is now",
+        comment.0
+    )]
+    NotPlaced { comment: CommentId },
+    /// The mail takes each request once.
+    #[error("the request `{request}` was used already")]
+    RequestUsed { request: RequestId },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("nothing of this change is on its way with the request `{request}`")]
+pub struct NoSuchRequest {
+    pub request: RequestId,
+}
+
+/// What comments are sent about, and to whom.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToSend {
+    pub request: RequestId,
+    pub to: Address,
+    /// What the change is called: `komrade#104`, or its branch.
+    pub title: String,
+    pub head: CommitId,
+    /// How many bytes one message has at most.
+    pub most: usize,
+}
+
+impl ReviewLog {
+    pub fn new(change: ChangeId) -> Self {
+        Self {
+            change,
+            last_thread: 0,
+            last_comment: 0,
+            threads: BTreeMap::new(),
+            sending: None,
+            ended: None,
+        }
+    }
+
+    /// The change that it is about: what names the root.
+    pub fn change(&self) -> &ChangeId {
+        &self.change
+    }
+
+    /// Every thread, in the order they were made.
+    pub fn threads(&self) -> impl Iterator<Item = &Thread> {
+        self.threads.values()
+    }
+
+    pub fn thread_of(&self, comment: CommentId) -> Option<&Thread> {
+        self.threads.values().find(|it| it.comment.id == comment)
+    }
+
+    pub fn sending(&self) -> Option<&Sending> {
+        self.sending.as_ref()
+    }
+
+    pub fn stands(&self, thread: &Thread) -> Stands {
+        let is_on_its_way = |sending: &Sending| sending.comments.contains(&thread.comment.id);
+        if thread.resolved.is_some() {
+            Stands::Resolved
+        } else if thread.comment.sent.is_some() {
+            Stands::Sent
+        } else if self.sending.as_ref().is_some_and(is_on_its_way) {
+            Stands::OnItsWay
+        } else {
+            Stands::NotSent
+        }
+    }
+
+    /// Adds a comment. One of mine on the same place that was not sent says that then too, or goes when the text there
+    /// is another one than it was written on.
+    pub fn add(&mut self, new: NewComment, places: &mut Places, now: Timestamp) -> Changed {
+        let NewComment {
+            anchor,
+            written_on,
+            written_in,
+            sits,
+            says,
+        } = new;
+        let before = self.not_sent_at(&sits, places, None).cloned();
+        let says = match &before {
+            Some(before) => says.or_else(&before.comment.says),
+            None => says,
+        };
+        if let Some(before) = &before
+            && is_same_text(&before.anchor, &anchor)
+        {
+            let thread = Thread {
+                comment: Comment {
+                    says: on_these_lines(says, &sits),
+                    ..before.comment.clone()
+                },
+                ..before.clone()
+            };
+            self.threads.insert(thread.id, thread.clone());
+            return Changed {
+                thread,
+                before: Some(before.clone()),
+            };
+        }
+        if let Some(before) = &before {
+            self.take_out(before.id, places);
+        }
+        let says = on_these_lines(says, &sits);
+        let thread = self.write((anchor, written_on, written_in), says, None, now);
+        places.insert(thread.id, sits);
+        Changed { thread, before }
+    }
+
+    /// Has a comment that was not sent say something else, and returns its thread with what it was before.
+    pub fn change_comment(
+        &mut self,
+        comment: CommentId,
+        says: Says,
+        places: &Places,
+    ) -> Result<Changed, CommentError> {
+        let before = self.not_sent(comment)?.clone();
+        let says = match (places.get(&before.id), says.kind()) {
+            (Some(sits), _) => on_these_lines(says, sits),
+            (None, Some(StampKind::Delete | StampKind::PutBack)) => {
+                return Err(CommentError::NotPlaced { comment });
+            }
+            (None, _) => says,
+        };
+        let mut thread = before.clone();
+        thread.comment.says = says;
+        self.threads.insert(thread.id, thread.clone());
+        Ok(Changed {
+            thread,
+            before: Some(before),
+        })
+    }
+
+    /// Takes off a comment that was not sent.
+    pub fn delete(
+        &mut self,
+        comment: CommentId,
+        places: &mut Places,
+    ) -> Result<Thread, CommentError> {
+        let thread = self.not_sent(comment)?.clone();
+        self.take_out(thread.id, places);
+        Ok(thread)
+    }
+
+    /// Puts back a thread that went, under its own numbers. The one on its place that was not sent goes.
+    pub fn restore(
+        &mut self,
+        thread: Thread,
+        sits: Sits,
+        places: &mut Places,
+    ) -> Result<Changed, CommentError> {
+        let comment = thread.comment.id;
+        let went = (1..=self.last_thread).contains(&thread.id.0)
+            && (1..=self.last_comment).contains(&comment.0)
+            && !self.threads.contains_key(&thread.id)
+            && self.thread_of(comment).is_none()
+            // What was sent or resolved never went.
+            && thread.comment.sent.is_none()
+            && thread.resolved.is_none();
+        if !went {
+            return Err(CommentError::NeverWent { comment });
+        }
+        let before = self.not_sent_at(&sits, places, None).cloned();
+        if let Some(before) = &before {
+            self.take_out(before.id, places);
+        }
+        places.insert(thread.id, sits);
+        self.threads.insert(thread.id, thread.clone());
+        Ok(Changed { thread, before })
+    }
+
+    /// Resolves the thread of a comment that was sent. One that is resolved stays as it is.
+    ///
+    /// A session knows the number from the message, so one that it resolves arrived, also while it is on its way.
+    pub fn resolve(
+        &mut self,
+        comment: CommentId,
+        by: ResolvedBy,
+        now: Timestamp,
+    ) -> Result<Thread, CommentError> {
+        let thread = self.thread_of(comment);
+        let thread = thread.ok_or(CommentError::NoSuchComment { comment })?.id;
+        let stands = self.threads.get(&thread).map(|it| self.stands(it));
+        match (stands, &by) {
+            (Some(Stands::NotSent) | None, _) => return Err(CommentError::NotSent { comment }),
+            (Some(Stands::OnItsWay), ResolvedBy::Me | ResolvedBy::Itself) => {
+                return Err(CommentError::OnItsWay { comment });
+            }
+            (Some(Stands::OnItsWay), ResolvedBy::Session(_)) => {
+                if let Some(sending) = &mut self.sending {
+                    sending.comments.remove(&comment);
+                    let request = sending.request.clone();
+                    self.mark_sent(comment, request, None);
+                }
+                self.mark_resolved(thread, by, now);
+            }
+            (Some(Stands::Sent), _) => self.mark_resolved(thread, by, now),
+            (Some(Stands::Resolved), _) => {}
+        }
+        self.resolve_keeps(now);
+        let thread = self.threads.get(&thread).cloned();
+        thread.ok_or(CommentError::NoSuchComment { comment })
+    }
+
+    /// Asks again for what a resolved comment asked for: a new one on the same place, which was not sent.
+    pub fn ask_again(
+        &mut self,
+        comment: CommentId,
+        places: &mut Places,
+        now: Timestamp,
+    ) -> Result<Changed, CommentError> {
+        let old = self.thread_of(comment);
+        let old = old.ok_or(CommentError::NoSuchComment { comment })?.clone();
+        if old.resolved.is_none() {
+            return Err(CommentError::NotResolved { comment });
+        }
+        let mut threads = self.threads.values();
+        let asked = threads.find(|it| it.again == Some(comment) && it.resolved.is_none());
+        if let Some(asked) = asked {
+            return Ok(Changed {
+                thread: asked.clone(),
+                before: Some(asked.clone()),
+            });
+        }
+        let sits = places.get(&old.id).cloned();
+        let sits = sits.ok_or(CommentError::NotPlaced { comment })?;
+        let before = self.not_sent_at(&sits, places, None).cloned();
+        if let Some(before) = &before {
+            self.take_out(before.id, places);
+        }
+        let thread = self.write(
+            (old.anchor, old.written_on, old.written_in),
+            old.comment.says,
+            Some(comment),
+            now,
+        );
+        places.insert(thread.id, sits);
+        Ok(Changed { thread, before })
+    }
+
+    /// Puts every comment that was not sent on its way. While some are on their way, it is those again.
+    pub fn take_to_send(&mut self, send: ToSend, places: &Places) -> Result<Sending, TakeError> {
+        if let Some(sending) = &self.sending {
+            return Ok(sending.clone());
+        }
+        let request = send.request.clone();
+        if self.ended.as_ref().is_some_and(|it| it.request == request) {
+            return Err(TakeError::RequestUsed { request });
+        }
+        let threads = self.threads.values();
+        let threads: Vec<&Thread> = threads
+            .filter(|it| self.stands(it) == Stands::NotSent)
+            .collect();
+        if threads.is_empty() {
+            return Err(TakeError::NothingToSend);
+        }
+        let mut kinds = threads.iter().map(|it| it.comment.says.kind());
+        if kinds.all(|kind| kind == Some(StampKind::Keep)) {
+            return Err(TakeError::OnlyKeep);
+        }
+        let placed = threads.iter().map(|it| {
+            let comment = it.comment.id;
+            let sits = places.get(&it.id);
+            Ok((*it, sits.ok_or(TakeError::NotPlaced { comment })?))
+        });
+        let text = for_agent::text(&send, &placed.collect::<Result<Vec<_>, _>>()?);
+        if text.len() > send.most {
+            return Err(TakeError::TooLong {
+                most: send.most,
+                given: text.len(),
+            });
+        }
+        let sending = Sending {
+            request: send.request,
+            to: send.to,
+            text,
+            comments: threads.iter().map(|it| it.comment.id).collect(),
+        };
+        self.sending = Some(sending.clone());
+        Ok(sending)
+    }
+
+    /// The sending of `request` ended. Returns its threads as they stand now, and the same when it is asked again.
+    pub fn end_sending(
+        &mut self,
+        request: &RequestId,
+        how: SendingEnded,
+        places: &mut Places,
+        now: Timestamp,
+    ) -> Result<Vec<Thread>, NoSuchRequest> {
+        if let Some(sending) = self.sending.take_if(|it| it.request == *request) {
+            for comment in &sending.comments {
+                match &how {
+                    SendingEnded::Sent { message } => {
+                        self.mark_sent(*comment, request.clone(), message.clone());
+                    }
+                    SendingEnded::Refused => self.give_way(*comment, places),
+                }
+            }
+            self.ended = Some(Ended {
+                request: sending.request,
+                comments: sending.comments,
+            });
+            self.settle(places, now);
+        }
+        let ended = self.ended.as_ref().filter(|it| it.request == *request);
+        let ended = ended.ok_or_else(|| NoSuchRequest {
+            request: request.clone(),
+        })?;
+        let threads = self.threads.values();
+        Ok(threads
+            .filter(|it| ended.comments.contains(&it.comment.id))
+            .cloned()
+            .collect())
+    }
+
+    /// The files moved on, and `places` says where the threads are now: resolves those with nothing left to do. One that
+    /// was not sent goes, and is not sent.
+    pub fn settle(&mut self, places: &mut Places, now: Timestamp) {
+        let is_done = |thread: &Thread| {
+            let sits = places.get(&thread.id);
+            sits.is_some_and(|sits| match thread.comment.says.kind() {
+                Some(StampKind::Delete) => sits.placed == Placed::Gone,
+                Some(StampKind::PutBack) => {
+                    matches!(sits.placed, Placed::At(_)) && sits.old_lines == OldLines::Stay
+                }
+                // A new name can be a bad one too.
+                Some(
+                    StampKind::Move
+                    | StampKind::Bad
+                    | StampKind::Overdone
+                    | StampKind::Rename
+                    | StampKind::Test
+                    | StampKind::Why
+                    | StampKind::ProveIt
+                    | StampKind::Keep,
+                )
+                | None => false,
+            })
+        };
+        let done = self.threads.values().filter(|it| is_done(it));
+        let done: Vec<(ThreadId, Stands)> = done.map(|it| (it.id, self.stands(it))).collect();
+        for (thread, stands) in done {
+            match stands {
+                Stands::NotSent => self.take_out(thread, places),
+                Stands::Sent => self.mark_resolved(thread, ResolvedBy::Itself, now),
+                // It settles once it is known whether it was sent.
+                Stands::OnItsWay | Stands::Resolved => {}
+            }
+        }
+        self.resolve_keeps(now);
+    }
+
+    /// Resolves each Keep once all that it was sent with is resolved.
+    fn resolve_keeps(&mut self, now: Timestamp) {
+        let open = |keep: bool| {
+            let open = self.threads.values().filter(|it| it.resolved.is_none());
+            let of_kind =
+                open.filter(move |it| (it.comment.says.kind() == Some(StampKind::Keep)) == keep);
+            of_kind.filter_map(|it| Some((it.id, it.comment.sent.as_ref()?.request.clone())))
+        };
+        let waited_for: BTreeSet<RequestId> = open(false)
+            .map(|(_, request)| request)
+            // The rest of its message is not marked as sent yet.
+            .chain(self.sending.iter().map(|it| it.request.clone()))
+            .collect();
+        let done = open(true).filter(|(_, request)| !waited_for.contains(request));
+        for (keep, _) in done.collect::<Vec<_>>() {
+            self.mark_resolved(keep, ResolvedBy::Itself, now);
+        }
+    }
+
+    /// The mail refused `comment`. When its place got another one meanwhile, the two become one, unless a stamp or words
+    /// would be lost by that: then both stay.
+    fn give_way(&mut self, comment: CommentId, places: &mut Places) {
+        let Some(refused) = self.thread_of(comment) else {
+            return;
+        };
+        let Some(sits) = places.get(&refused.id) else {
+            return;
+        };
+        let Some(other) = self.not_sent_at(sits, places, Some(refused.id)) else {
+            return;
+        };
+        let Some(says) = both(&refused.comment.says, &other.comment.says) else {
+            return;
+        };
+        let says = on_these_lines(says, sits);
+        let (refused, other) = (refused.id, other.id);
+        if let Some(other) = self.threads.get_mut(&other) {
+            other.comment.says = says;
+        }
+        self.take_out(refused, places);
+    }
+
+    fn write(
+        &mut self,
+        (anchor, written_on, written_in): (Anchor, CommitRange, FileSides<FileHash>),
+        says: Says,
+        again: Option<CommentId>,
+        now: Timestamp,
+    ) -> Thread {
+        self.last_thread += 1;
+        self.last_comment += 1;
+        let thread = Thread {
+            id: ThreadId(self.last_thread),
+            anchor,
+            written_on,
+            written_in,
+            comment: Comment {
+                id: CommentId(self.last_comment),
+                says,
+                written_at: now,
+                sent: None,
+            },
+            again,
+            resolved: None,
+        };
+        self.threads.insert(thread.id, thread.clone());
+        thread
+    }
+
+    fn take_out(&mut self, thread: ThreadId, places: &mut Places) {
+        self.threads.remove(&thread);
+        places.remove(&thread);
+    }
+
+    fn mark_sent(&mut self, comment: CommentId, request: RequestId, message: Option<MessageId>) {
+        let mut threads = self.threads.values_mut();
+        if let Some(thread) = threads.find(|it| it.comment.id == comment) {
+            thread.comment.sent = Some(Sent { request, message });
+        }
+    }
+
+    fn mark_resolved(&mut self, thread: ThreadId, by: ResolvedBy, at: Timestamp) {
+        if let Some(thread) = self.threads.get_mut(&thread) {
+            thread.resolved.get_or_insert(Resolved { by, at });
+        }
+    }
+
+    fn not_sent(&self, comment: CommentId) -> Result<&Thread, CommentError> {
+        let thread = self.thread_of(comment);
+        let thread = thread.ok_or(CommentError::NoSuchComment { comment })?;
+        match self.stands(thread) {
+            Stands::NotSent => Ok(thread),
+            Stands::OnItsWay => Err(CommentError::OnItsWay { comment }),
+            Stands::Sent | Stands::Resolved => Err(CommentError::WasSent { comment }),
+        }
+    }
+
+    /// The thread that was not sent on the place of `sits`, but `except`. One that has no place now is on none.
+    fn not_sent_at(
+        &self,
+        sits: &Sits,
+        places: &Places,
+        except: Option<ThreadId>,
+    ) -> Option<&Thread> {
+        let Placed::At(place) = sits.placed else {
+            return None;
+        };
+        let mut threads = self.threads.values();
+        threads.find(|it| {
+            Some(it.id) != except
+                && self.stands(it) == Stands::NotSent
+                && places.get(&it.id).is_some_and(|there| {
+                    there.placed == Placed::At(place) && there.path == sits.path
+                })
+        })
+    }
+}
+
+/// What `one` and `other` say together, or none when they have two stamps or two texts.
+fn both(one: &Says, other: &Says) -> Option<Says> {
+    let stamp = either(one.stamp(), other.stamp())?.cloned();
+    let words = either(one.words(), other.words())?.cloned();
+    match (stamp, words) {
+        (Some(stamp), Some(words)) => Some(Says::Both { stamp, words }),
+        (Some(stamp), None) => Some(Says::Stamp(stamp)),
+        (None, Some(words)) => Some(Says::Words(words)),
+        (None, None) => None,
+    }
+}
+
+/// The one that is there, or none when there are two that differ.
+fn either<'a, T: PartialEq>(one: Option<&'a T>, other: Option<&'a T>) -> Option<Option<&'a T>> {
+    match (one, other) {
+        (Some(one), Some(other)) if one != other => None,
+        (one, other) => Some(one.or(other)),
+    }
+}
+
+/// Whether both were written on the same text: the same lines, and the same part of them.
+fn is_same_text(one: &Anchor, other: &Anchor) -> bool {
+    let text = |anchor: &Anchor| match &anchor.parts().on {
+        Sided::Old(on) => (Some((on.text.clone(), on.columns)), None),
+        Sided::New(on) => (None, Some((on.text.clone(), on.columns))),
+        Sided::Both { old, new } => (
+            Some((old.text.clone(), old.columns)),
+            Some((new.text.clone(), new.columns)),
+        ),
+    };
+    text(one) == text(other)
+}
+
+/// `says` on the lines of `sits`: on lines that the change took out, Delete is Put back.
+fn on_these_lines(says: Says, sits: &Sits) -> Says {
+    let is_out =
+        matches!(sits.placed, Placed::At(Sided::Old(_))) && sits.old_lines == OldLines::TakenOut;
+    let kind = match (says.kind(), is_out) {
+        (Some(StampKind::Delete), true) => StampKind::PutBack,
+        (Some(StampKind::PutBack), false) => StampKind::Delete,
+        _ => return says,
+    };
+    let stamp = Stamp::from(kind);
+    match says {
+        Says::Both { words, .. } => Says::Both { stamp, words },
+        Says::Stamp(_) | Says::Words(_) => Says::Stamp(stamp),
+    }
+}
