@@ -422,6 +422,7 @@ The comments of the draft that have no stamp go along.
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
 - *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent for [no report](#what-an-agent-does-with-stamps).
+  It [wakes an agent that is idle](walkie-talkie.md#who-is-woken), because I wrote it.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.

@@ -381,7 +381,7 @@ For a session, what the recipient is doing decides how and when.
 |---|---|
 | Its agent is mid-turn | *Built.* At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
 | Its agent's turn ends | *Built.* The `Stop` hook answers with one line: which messages wait, from whom, and the command that prints them. The turn goes on, and the agent runs that command. |
-| Its agent is idle | *Built.* A reply to what it sent, an escalation and an answer of mine wake it: the waiter, a hook that runs in the background from the end of every turn, exits, and the agent starts a turn, whose first hook hands over the mail. Anything else waits for the next turn. |
+| Its agent is idle | *Built.* A reply to what it sent, an escalation and whatever I write wake it: the waiter, a hook that runs in the background from the end of every turn, exits, and the agent starts a turn, whose first hook hands over the mail. Anything else waits for the next turn. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
 | It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over no mail, because an agent reads what that says only with a prompt. |

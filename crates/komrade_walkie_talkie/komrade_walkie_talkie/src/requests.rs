@@ -12,7 +12,6 @@ use komrade_kernel::{
 use crate::addresses::FindAddressError;
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
-use crate::mailbox::Wakes;
 use crate::message::{Kind, Message};
 use crate::scope::Scope;
 use crate::text::{Body, ReplyBody, Subject};
@@ -92,8 +91,6 @@ pub struct SendMessage {
     pub kind: Kind,
     pub subject: Subject,
     pub body: Body,
-    /// What a note does. An escalation wakes an agent whatever this says.
-    pub wakes: Wakes,
     /// The safehouse that the sender is in and goes on in.
     pub within: Option<SafehouseId>,
 }

@@ -800,6 +800,8 @@ Delivers:
   Built.
 - A wait for mail looks at once when a message was kept although its save failed.
   Built.
+- **[Whatever I write to an agent wakes it](domains/walkie-talkie.md#who-is-woken)**, by its writer and not by its type.
+  Built.
 - **An agent that could not be woken is said to me**, with who asks in a terminal: in HQ, in the menu bar and by `komrade questions`.
   Built, also after the daemon started again.
   - What was seen with Claude Code 2.1.358, in one or two tries each: after eight wakes that follow each other at once it seems to begin no other turn, and one 20 seconds later seems not to count.

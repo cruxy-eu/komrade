@@ -194,8 +194,6 @@ fn message(send: wire::Send) -> Result<mail::SendMessage, wire::SendError> {
         subject: mail::Subject::new(send.subject.as_str())
             .map_err(not_valid(wire::Field::Subject))?,
         body: mail::Body::new(send.body.as_str()).map_err(not_valid(wire::Field::Body))?,
-        // What wakes besides an escalation and a reply is for komrade itself to say, and no sender chooses it.
-        wakes: mail::Wakes::Nobody,
         within: send.r#in,
     })
 }

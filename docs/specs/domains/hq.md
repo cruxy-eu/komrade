@@ -1413,6 +1413,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - *Assumed*: **the letters of the stamps do nothing in it.**
   The right button opens the ring on a row, and that changes its stamp.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
+  They [wake an agent that is idle](walkie-talkie.md#who-is-woken).
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why.
 - *Assumed*: **a file in the tree says how many of its stamps were not sent.**

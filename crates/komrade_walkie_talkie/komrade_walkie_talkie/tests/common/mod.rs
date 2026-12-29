@@ -16,8 +16,7 @@ use komrade_walkie_talkie::{
     MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
     ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Scope,
     SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes, Then,
-    Ticket, ToSend, Turn, WaitToWake, Wake, Wakes, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
-    Writer,
+    Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose, Writer,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -113,7 +112,6 @@ pub fn note(request: &str, to: &str, subject: &str) -> SendMessage {
         kind: Kind::Note,
         subject: Subject::new(subject).unwrap(),
         body: Body::default(),
-        wakes: Wakes::Nobody,
         within: None,
     }
 }

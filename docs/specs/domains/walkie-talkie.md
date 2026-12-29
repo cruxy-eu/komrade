@@ -78,7 +78,7 @@ komrade has three types of message.
 - **Any session may send an `escalation`**, to another agent that can act, when its work stands still until that one does.
   komrade itself sends an `escalation` when a worker's turn ended with no report: see [supervision](orchestration.md#supervision).
 - **A type has no priority.**
-  An escalation [wakes an agent that is idle](#who-is-woken), because the work of its sender stands still, and a note alone does not.
+  An escalation [wakes an agent that is idle](#who-is-woken), because the work of its sender stands still, and a note does so only when I wrote it.
 
 A status, a dispatch, a handoff, a gate and a heartbeat are no types of message.
 A dispatch and a gate are things of [orchestration](orchestration.md), with their own operations.
@@ -212,7 +212,7 @@ The mechanics, hooks and the terminal, are in [agents, hooks and status](../arch
 |---|---|
 | An agent that works | It is handed over at its next tool boundary, and the agent reads it before its next step. |
 | An agent whose turn ends | The end of the turn is held, one line says that mail waits, and the agent goes on and checks it. It is [held once in a row](../architecture/agents.md#how-mail-reaches-an-agent). |
-| An agent that is idle or done | [It is woken](#who-is-woken) for a reply, an escalation and an answer of mine. A note waits for its next turn. |
+| An agent that is idle or done | [It is woken](#who-is-woken) for a reply, an escalation and whatever I write. A note of another agent waits for its next turn. |
 | An agent blocked on a permission | The message waits until the agent is working or idle again. |
 | A session with no agent | The message waits in the mailbox, until an agent starts in that session. |
 | A Komrade that sleeps | The message is a [trigger](komrades.md#triggers): it wakes the Komrade, unless it is paused. |
@@ -234,13 +234,15 @@ An agent whose turn is over begins another one for what it waits for, and for wh
 |---|---|
 | A reply to a message that somebody else sent, mine too | Yes: whoever asked goes on with it. |
 | An `escalation` | Yes: the work of its sender stands still. |
-| [An answer of mine](questions.md) that comes as mail, also [one that I changed](questions.md#another-answer) | Yes, always: the agent asked, and nothing else tells it. |
-| A note | No: it is there in the next turn, whoever begins that. |
-| A reply to one's own message | No: it goes to whoever that was sent to, and is one more note to them. |
+| Whatever I write myself, of either type | Yes, *Assumed*: I wrote it instead of typing it into the terminal, and nobody else begins that turn. |
+| A note of an agent | No: it is there in the next turn, whoever begins that. |
+| A reply of an agent to its own message | No: it goes to whoever that was sent to, and is one more note to them. |
 
-- So a question to an agent that is idle waits until that agent begins a turn.
+- Mine are also [an answer](questions.md) that comes as mail, [one that I changed](questions.md#another-answer), and [the stamps](reviewing.md#sending-stamps) that I send.
+- What I write to a workspace wakes its [main session](#the-mail-of-a-workspace) alone.
+- So a question of an agent to one that is idle waits until that agent begins a turn.
   When the work of whoever asks stands still until then, it is an `escalation`.
-- Whoever sends does not choose: the skill says which of the two a message is, and no command wakes somebody for a note.
+- Whoever sends does not choose: the skill says which of the two a message is, and no agent can have its note wake somebody.
 - Two agents that reply to each other wake each other, and only the limits of [what a session sends](#limits) and of Claude Code slow them.
 
 ### When a message handed over counts as read
