@@ -18,7 +18,7 @@ use komrade_questions::{
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
     Facts, How, Keeping, OpenQuestions, Part, PartGiven, Pick, QuestionText, QuestionsChange,
-    QuestionsClient, ReadLog, ReadLogError, Speaker, Terminals, Waited,
+    QuestionsClient, ReadLog, ReadLogError, Speaker, Standing, Terminals, Waited,
 };
 use komrade_questions_server::{QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -241,6 +241,7 @@ fn ask() -> Ask {
     Ask {
         id: id(),
         speaker: speaker(10),
+        standing: Standing::StandsStill,
         asked: Asked::Choice { parts: parts() },
         facts: Facts::default(),
         asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
@@ -617,6 +618,7 @@ fn over(second: u8) -> KeptQuestion {
         asker: Asker {
             session: "a1b2c3d4".into(),
             start: AgentStart::new("one"),
+            standing: komrade_questions::Standing::StandsStill,
             process: None,
             helper: None,
             prompt: None,

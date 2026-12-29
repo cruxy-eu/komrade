@@ -239,9 +239,16 @@ impl QuestionsServer {
         ask: api::Ask,
     ) -> Result<(), api::AskError> {
         let id = ask.id.clone();
-        let asker = wire::asker(session.clone(), ask.speaker.clone());
+        let (standing, speaker) = (ask.standing, ask.speaker.clone());
+        let asker = wire::asker(session.clone(), speaker);
         let ask = wire::ask(session, address, ask).map_err(|reason| {
-            self.shared.tell(Input::NotTaken { id, asker });
+            match standing {
+                api::Standing::StandsStill | api::Standing::Unknown => {
+                    self.shared.tell(Input::NotTaken { id, asker });
+                }
+                // It is told, and stands in no terminal.
+                api::Standing::WorksOn => {}
+            }
             api::AskError::NotValid { reason }
         })?;
         self.take_as_asked(ask)

@@ -31,8 +31,8 @@ impl fmt::Debug for QuestionText {
 
 /// Something that an agent wants of me.
 ///
-/// `{ "id": "q-4k2m9x7a…", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" }, "asked": { … },
-/// "asked_at": "2026-12-29T13:58:02Z" }`
+/// `{ "id": "q-4k2m9x7a…", "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" },
+/// "standing": "works-on", "asked": { … }, "asked_at": "2026-12-29T13:58:02Z" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub id: QuestionId,
@@ -40,6 +40,7 @@ pub struct Question {
     /// What it is about, as that was when it was asked. Missing when nothing is known of that.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refs: Vec<QuestionRef>,
+    pub standing: Standing,
     pub asked: Asked,
     #[serde(default, skip_serializing_if = "Facts::is_empty")]
     pub facts: Facts,
@@ -56,6 +57,18 @@ pub enum QuestionRef {
         number: ItemNumber,
     },
     /// A kind that this client does not know. It shows nothing for it.
+    #[serde(other)]
+    Unknown,
+}
+
+/// What an agent does while its question is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Standing {
+    /// It asked in a dialog, and does nothing until that ends.
+    StandsStill,
+    /// It asked and works on, or ended its turn.
+    WorksOn,
     #[serde(other)]
     Unknown,
 }

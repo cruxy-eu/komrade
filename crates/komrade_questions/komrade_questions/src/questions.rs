@@ -5,7 +5,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 
 use crate::asked::{AnsweredWhere, Asked, Facts, Parts, QuestionRef};
-use crate::asker::{Asker, InTerminal, SeenInTerminals, StandsStillOn, StillAsks};
+use crate::asker::{Asker, InTerminal, SeenInTerminals, Standing, StandsStillOn, StillAsks};
 use crate::given::{Given, NotGivenError, PartGiven};
 use crate::keeping::{Changed, Keeper, Keeping};
 use crate::kept::{KeptQuestion, LoadedQuestions, QuestionStoreError};
@@ -82,10 +82,11 @@ pub struct QuestionsConfig {
     /// How long whoever asked may say nothing, until an answer from here would reach nobody. They ask for it several times
     /// in it.
     pub silent_for: Duration,
-    /// How often it is looked what those who ask do, while a question is open, or while it is not known of every agent
-    /// whether it stands still.
+    /// How often it is looked what those who ask do, while one of them stands still, or while it is not known of every
+    /// agent whether it does.
     pub look_while_open: Duration,
-    /// How often it is looked who stands still, while somebody follows the list and no question is open. What an agent
+    /// How often it is looked who stands still, while somebody follows the list or a question is open, and nobody who asks
+    /// stands still. What an agent
     /// reports has it looked at [once](Input::AgentsChanged), so this is for what none does, as one that crashed.
     pub look_every: Duration,
     /// How long an agent stands still before it is said that it does: its question may be about to come.
@@ -553,7 +554,7 @@ impl Questions {
             return None;
         }
         let here = self.held.iter();
-        let here = here.filter(|it| it.open.answered == AnsweredWhere::Here);
+        let here = here.filter(|it| it.is_silenced() && it.open.answered == AnsweredWhere::Here);
         let silent = here.filter_map(|it| it.heard.checked_add(self.config.silent_for));
         let named = self.in_terminals.iter().filter_map(|it| {
             let left = self
@@ -566,9 +567,9 @@ impl Questions {
     }
 
     fn next_look(&self) -> Duration {
-        let is_open = !self.held.is_empty() || !self.not_taken.is_empty();
+        let stands_still = self.held.iter().any(Held::is_silenced) || !self.not_taken.is_empty();
         let pause = match self.terminals {
-            Terminals::Known if !is_open => self.config.look_every,
+            Terminals::Known if !stands_still => self.config.look_every,
             Terminals::Known | Terminals::NotKnown => self.config.look_while_open,
         };
         self.looked.saturating_add(pause)
@@ -645,10 +646,9 @@ impl Questions {
                     };
                     self.held.push(Held {
                         open: OpenQuestion {
+                            answered: before_it_is_heard(&question.asker),
                             question,
                             sent,
-                            // Nobody is heard to wait for an answer yet.
-                            answered: AnsweredWhere::InItsTerminal,
                         },
                         answered: AnsweredWhere::Here,
                         dialog,
@@ -758,7 +758,11 @@ impl Questions {
             .open()
             .filter(|it| it.question.asker.session == asker.session);
         if of_it.count() >= most {
-            self.not_taken(id, asker, now, out);
+            match asker.standing {
+                Standing::StandsStill => self.not_taken(id, asker, now, out),
+                // It is told, and stands in no terminal.
+                Standing::WorksOn => {}
+            }
             return Err(AskError::TooMany { most });
         }
         let question = Question {
@@ -774,8 +778,7 @@ impl Questions {
         let open = OpenQuestion {
             question,
             sent: None,
-            // Nobody waits for an answer yet.
-            answered: AnsweredWhere::InItsTerminal,
+            answered: before_it_is_heard(&asker),
         };
         self.unreadable.remove(&id);
         self.keeper.save(&id);
@@ -950,8 +953,11 @@ impl Questions {
     }
 
     fn looked(&mut self, id: &QuestionId, asker: StillAsks, now: Now, out: &mut Vec<Output>) {
+        let of_it = self.held.iter().find(|it| it.open.question.id == *id);
+        let standing = of_it.map(|it| it.open.question.asker.standing);
         let how = match asker {
             StillAsks::Asks | StillAsks::NotKnown => return,
+            StillAsks::WentOn if standing == Some(Standing::WorksOn) => return,
             // What an answer from here came to is not known either: the agent may have taken another one.
             StillAsks::WentOn => How::NotKnown,
             // It may have been in the dialog before I interrupted its agent.
@@ -971,7 +977,7 @@ impl Questions {
 
     /// A hook that says nothing any more ends no question. It may be asleep or cut off, and its dialog still stands.
     fn pass(&mut self, now: Now, out: &mut Vec<Output>) {
-        for held in &mut self.held {
+        for held in self.held.iter_mut().filter(|it| it.is_silenced()) {
             if now.awake.saturating_sub(held.heard) >= self.config.silent_for {
                 held.open_in_its_terminal(out);
             }
@@ -1010,7 +1016,8 @@ impl Questions {
         let is_of =
             |it: &InTerminal, of: &Asker| of.session == it.session && of.helper == it.helper;
         let has_its_question = |it: &InTerminal| {
-            let mut open = self.held.iter().map(|it| &it.open.question.asker);
+            let open = self.held.iter().map(|it| &it.open.question.asker);
+            let mut open = open.filter(|it| it.standing == Standing::StandsStill);
             let mut not_taken = self.not_taken.iter().map(|(_, asker)| asker);
             it.on == StandsStillOn::Question
                 && open.any(|of| is_of(it, of))
@@ -1041,6 +1048,14 @@ impl Seen {
 }
 
 impl Held {
+    /// Whether it can be answered only while whoever asked is heard.
+    fn is_silenced(&self) -> bool {
+        match self.open.question.asker.standing {
+            Standing::StandsStill => true,
+            Standing::WorksOn => false,
+        }
+    }
+
     /// Whoever asked is there, and would take an answer once their dialog waits for one.
     fn hear(&mut self, now: Now, out: &mut Vec<Output>) {
         self.heard = now.awake;
@@ -1081,6 +1096,14 @@ impl How {
             Self::InItsTerminal { given: None } => Says::ThatItWasAnswered,
             Self::Answered | Self::InItsTerminal { given: Some(_) } => Says::WithWhatItWasAnswered,
         }
+    }
+}
+
+/// Where the question of `asker` can be answered while nobody is heard to wait for the answer.
+fn before_it_is_heard(asker: &Asker) -> AnsweredWhere {
+    match asker.standing {
+        Standing::StandsStill => AnsweredWhere::InItsTerminal,
+        Standing::WorksOn => AnsweredWhere::Here,
     }
 }
 
@@ -1149,6 +1172,7 @@ mod tests {
         Asker {
             session: api(),
             start: AgentStart::new("one"),
+            standing: Standing::StandsStill,
             process: Some(100),
             helper: None,
             prompt: Some("p1".to_owned()),
@@ -1277,6 +1301,105 @@ mod tests {
             Output::Left(over) => Some(&over.how),
             _ => None,
         })
+    }
+
+    fn works_on(name: char) -> Input {
+        asks(
+            name,
+            Asker {
+                standing: Standing::WorksOn,
+                ..asker(10)
+            },
+        )
+    }
+
+    /// The questions once `a` was asked by an agent that works on, and it is known of every agent whether it waits.
+    fn with_one_that_works_on() -> Questions {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(works_on('a'), at(0));
+        questions.handle(sees(&[]), at(0));
+        questions
+    }
+
+    #[test]
+    fn a_question_of_one_that_works_on_can_be_answered_at_once_and_stays_so_when_nobody_waits() {
+        let mut questions = with_one_that_works_on();
+        let open = [(id('a'), (None, AnsweredWhere::Here))];
+        assert_eq!(states(&questions), open);
+        questions.handle(Input::TimePassed, at(300));
+        assert_eq!(states(&questions), open);
+        questions.handle(answer(2), at(301));
+        questions.handle(Input::TimePassed, at(600));
+        let answered = (id('a'), (Some(given(2)), AnsweredWhere::Here));
+        assert_eq!(states(&questions), [answered]);
+    }
+
+    #[test]
+    fn a_question_of_one_that_works_on_can_be_answered_right_after_a_restart() {
+        let of_one = with_one_that_works_on();
+        let question = of_one.open().next().unwrap().question.clone();
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let kept = KeptQuestion::Open {
+            question,
+            sent: None,
+        };
+        questions.handle(Input::Loaded(vec![kept]), at(0));
+        assert_eq!(states(&questions), [(id('a'), HERE)]);
+    }
+
+    #[test]
+    fn what_an_agent_does_that_works_on_does_not_end_its_question_and_the_end_of_its_session_does()
+    {
+        let mut questions = with_one_that_works_on();
+        let out = questions.handle(looked(StillAsks::WentOn), at(5));
+        assert_eq!((how(&out), questions.open().count()), (None, 1));
+        let out = questions.handle(looked(StillAsks::Gone), at(6));
+        assert_eq!(how(&out), Some(&How::AskerGone));
+    }
+
+    #[test]
+    fn a_question_of_one_that_works_on_hides_no_dialog_of_the_same_agent() {
+        let mut questions = with_one_that_works_on();
+        questions.handle(
+            sees(&[stands(None, StandsStillOn::Question, at(0).at)]),
+            at(10),
+        );
+        assert_eq!(questions.stand_still().all.len(), 1);
+    }
+
+    #[test]
+    fn a_dialog_gets_no_question_of_one_that_works_on() {
+        let mut questions = with_one_that_works_on();
+        assert_eq!(opened(&mut questions, opens(asker(11))), None);
+        questions.handle(asks('b', asker(20)), at(2));
+        assert_eq!(opened(&mut questions, opens(asker(21))), Some(id('b')));
+    }
+
+    #[test]
+    fn who_works_on_is_looked_at_as_seldom_as_when_nothing_is_open() {
+        let config = QuestionsConfig::default();
+        let mut questions = with_one_that_works_on();
+        let seldom = Duration::ZERO + config.look_every;
+        assert_eq!(questions.next_look(), seldom);
+        questions.handle(asks('b', asker(20)), at(0));
+        assert_eq!(
+            questions.next_look(),
+            Duration::ZERO + config.look_while_open
+        );
+    }
+
+    #[test]
+    fn one_question_too_many_of_one_that_works_on_is_refused_and_stands_in_no_terminal() {
+        let config = QuestionsConfig {
+            open_in_a_session: 1,
+            ..QuestionsConfig::default()
+        };
+        let mut questions = Questions::new(config);
+        questions.handle(works_on('a'), at(0));
+        let out = questions.handle(works_on('b'), at(1));
+        let refused = Err(AskError::TooMany { most: 1 });
+        assert_eq!(replied(&out), &Replied::Asked(refused));
+        assert_eq!(questions.to_look_at().len(), 1);
     }
 
     /// What I answered to each question that is open, and where it can be answered now.

@@ -11,7 +11,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId};
 use komrade_questions::{
     Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, Line, Over,
-    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Sent, Undoing,
+    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
 };
 use serde::{Deserialize, Serialize};
 
@@ -59,6 +59,7 @@ struct Document {
 struct KeptAsker {
     session: SessionId,
     start: String,
+    standing: KeptStanding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     process: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -66,6 +67,13 @@ struct KeptAsker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     prompt: Option<String>,
     order: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptStanding {
+    StandsStill,
+    WorksOn,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -273,6 +281,10 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         asker: Asker {
             session: document.asker.session,
             start: AgentStart::new(document.asker.start),
+            standing: match document.asker.standing {
+                KeptStanding::StandsStill => Standing::StandsStill,
+                KeptStanding::WorksOn => Standing::WorksOn,
+            },
             process: document.asker.process,
             helper: document.asker.helper,
             prompt: document.asker.prompt,
@@ -303,6 +315,7 @@ fn asker_of(asker: &Asker) -> KeptAsker {
     let Asker {
         session,
         start,
+        standing,
         process,
         helper,
         prompt,
@@ -311,6 +324,10 @@ fn asker_of(asker: &Asker) -> KeptAsker {
     KeptAsker {
         session: session.clone(),
         start: start.as_str().to_owned(),
+        standing: match standing {
+            Standing::StandsStill => KeptStanding::StandsStill,
+            Standing::WorksOn => KeptStanding::WorksOn,
+        },
         process: *process,
         helper: helper.clone(),
         prompt: prompt.clone(),
@@ -472,7 +489,7 @@ mod tests {
         assert!(texts.is_sorted_by(|one, other| one < other), "{texts:?}");
     }
 
-    const ASKED: &str = r#""asker":{"session":"a","start":"one","order":1},"asked":{"choice":{"parts":[{"text":"Secret?","choices":[{"answer":"secret"}],"pick":"one"}]}},"asked_at":"2026-12-29T13:58:02Z""#;
+    const ASKED: &str = r#""asker":{"session":"a","start":"one","standing":"works-on","order":1},"asked":{"choice":{"parts":[{"text":"Secret?","choices":[{"answer":"secret"}],"pick":"one"}]}},"asked_at":"2026-12-29T13:58:02Z""#;
 
     fn read_with(rest: &str, over_at: Option<&str>) -> Result<KeptQuestion, KeptQuestionError> {
         let row = QuestionRow {

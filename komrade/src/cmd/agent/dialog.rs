@@ -14,8 +14,8 @@ use komrade_control_client::SendError;
 use komrade_machine::agent_files::AgentFiles;
 use komrade_questions_client::{
     AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith, Facts, LeftDialog,
-    Part, PartGiven, Pick, QuestionId, QuestionText, QuestionsClient, Speaker, Timestamp, Waited,
-    question_of_dialog,
+    Part, PartGiven, Pick, QuestionId, QuestionText, QuestionsClient, Speaker, Standing, Timestamp,
+    Waited, question_of_dialog,
 };
 use komrade_session::{AgentRun, Moment};
 use komrade_sessions_client::SessionId;
@@ -372,6 +372,7 @@ fn ask(id: QuestionId, speaker: Speaker, asked_at: Timestamp, dialog: &Dialog) -
     Ask {
         id,
         speaker,
+        standing: Standing::StandsStill,
         asked: Asked::Choice {
             parts: parts(dialog),
         },

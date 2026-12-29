@@ -10,7 +10,7 @@ use komrade_kernel::{ItemNumber, QuestionId};
 use komrade_questions::{
     Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Facts, Given, How, KeptQuestion,
     OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, QuestionStore,
-    QuestionStoreError, QuestionsConfig, Sent,
+    QuestionStoreError, QuestionsConfig, Sent, Standing,
 };
 
 /// Nobody is behind the seeds, so none is ever silent.
@@ -86,6 +86,7 @@ fn ask(
         asker: Asker {
             session: session.into(),
             start: AgentStart::new("seeded"),
+            standing: Standing::StandsStill,
             process: None,
             helper: None,
             prompt: None,

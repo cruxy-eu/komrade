@@ -36,7 +36,8 @@ pub use asked::{
     Undoing,
 };
 pub use asker::{
-    AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, StandsStillOn, StillAsks,
+    AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, Standing, StandsStillOn,
+    StillAsks,
 };
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use keeping::Keeping;

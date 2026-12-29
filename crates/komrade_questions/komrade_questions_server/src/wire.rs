@@ -106,6 +106,10 @@ fn question(question: &core::Question) -> api::Question {
             address: question.address.clone(),
             helper: question.asker.helper.clone(),
         },
+        standing: match question.asker.standing {
+            core::Standing::StandsStill => api::Standing::StandsStill,
+            core::Standing::WorksOn => api::Standing::WorksOn,
+        },
         refs: question.refs.iter().map(question_ref).collect(),
         asked: api::Asked::Choice {
             parts: parts.iter().map(part).collect(),
@@ -195,7 +199,16 @@ pub(crate) fn ask(
     };
     Ok(core::Ask {
         id: ask.id,
-        asker: asker(session, ask.speaker),
+        asker: core::Asker {
+            standing: match ask.standing {
+                api::Standing::StandsStill => core::Standing::StandsStill,
+                api::Standing::WorksOn => core::Standing::WorksOn,
+                api::Standing::Unknown => {
+                    return Err("this daemon does not know what its agent does".to_owned());
+                }
+            },
+            ..asker(session, ask.speaker)
+        },
         address,
         asked: core::Asked::Choice(parts),
         facts: core_facts(&ask.facts)?,
@@ -256,10 +269,12 @@ pub(crate) fn core_given(given: &[api::PartGiven]) -> Result<Vec<core::PartGiven
     (1..).zip(given).map(part).collect()
 }
 
+/// Whoever has a dialog.
 pub(crate) fn asker(session: SessionId, speaker: api::Speaker) -> core::Asker {
     core::Asker {
         session,
         start: core::AgentStart::new(speaker.run),
+        standing: core::Standing::StandsStill,
         process: speaker.process,
         helper: speaker.helper,
         prompt: speaker.prompt,

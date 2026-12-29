@@ -29,7 +29,7 @@ pub use operation::{
 };
 pub use question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, Facts, How, OpenQuestion, Over, Part, PartGiven,
-    Pick, Question, QuestionRef, QuestionText, Sent, Undoing,
+    Pick, Question, QuestionRef, QuestionText, Sent, Standing, Undoing,
 };
 pub use waiting::Waiting;
 

@@ -14,9 +14,9 @@ pub use komrade_questions_api::{
     Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogError, DialogOpened, EndedWith, Facts, How, InTerminal, Keeping, LeftDialog, LogPage,
     OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
-    QuestionText, Questions, QuestionsChange, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn,
-    Terminals, Timestamp, Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited,
-    Waiting, question_of_dialog,
+    QuestionText, Questions, QuestionsChange, ReadLog, ReadLogError, Sent, Speaker, Standing,
+    StandsStillOn, Terminals, Timestamp, Undoing, UnreadableQuestion, WaitForAnswer,
+    WaitForAnswerError, Waited, Waiting, question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.

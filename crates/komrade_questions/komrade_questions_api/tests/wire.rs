@@ -6,8 +6,8 @@ use komrade_questions_api::{
     Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogOpened, EndedWith, Facts, How, InTerminal, Keeping, LogPage, OpenQuestion, OpenQuestions,
     Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText, QuestionsChange,
-    QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, StandsStillOn, Terminals, Timestamp,
-    Undoing, UnreadableQuestion, WaitForAnswer, Waited,
+    QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, Standing, StandsStillOn, Terminals,
+    Timestamp, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -122,6 +122,7 @@ fn question() -> Question {
             address: Some("claude@kp/api".parse().expect("an address")),
             helper: None,
         },
+        standing: Standing::WorksOn,
         refs: vec![],
         asked: Asked::Choice {
             parts: vec![part()],
@@ -135,6 +136,7 @@ fn question_as_json() -> Value {
     json!({
         "id": ID,
         "asker": { "session": "a1b2c3d4", "address": "claude@kp/api" },
+        "standing": "works-on",
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
     })
@@ -189,6 +191,7 @@ fn what_a_session_asks_for() {
     let ask = Ask {
         id: id(),
         speaker: speaker(),
+        standing: Standing::StandsStill,
         asked: Asked::Choice {
             parts: vec![part()],
         },
@@ -200,6 +203,7 @@ fn what_a_session_asks_for() {
         "operation": "ask",
         "id": ID,
         "speaker": speaker_as_json(),
+        "standing": "stands-still",
         "asked": { "kind": "choice", "parts": [part_as_json()] },
         "asked_at": AT,
         "answered": "here",

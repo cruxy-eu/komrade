@@ -3,7 +3,8 @@ use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AnsweredWhere, Asked, Facts, How, OpenQuestion, Part, PartGiven, Questions, ReadLog, Timestamp,
+    AnsweredWhere, Asked, Facts, How, OpenQuestion, Part, PartGiven, Questions, ReadLog, Standing,
+    Timestamp,
 };
 
 /// Any operation of the questions, as one value: what a server reads.
@@ -51,7 +52,8 @@ pub struct Speaker {
 
 /// `ask`: puts a question on the list. The same one again, with the same ID, asks nothing new.
 ///
-/// `{ "operation": "ask", "id": "q-4k2m9x7a…", "speaker": { … }, "asked": { "kind": "choice", "parts": [ … ] },
+/// `{ "operation": "ask", "id": "q-4k2m9x7a…", "speaker": { … }, "standing": "stands-still",
+/// "asked": { "kind": "choice", "parts": [ … ] },
 /// "answered": "here" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Ask {
@@ -59,6 +61,7 @@ pub struct Ask {
     pub id: QuestionId,
     /// With the moment at which it asked, which is the same each time that it asks again.
     pub speaker: Speaker,
+    pub standing: Standing,
     pub asked: Asked,
     #[serde(default, skip_serializing_if = "Facts::is_empty")]
     pub facts: Facts,

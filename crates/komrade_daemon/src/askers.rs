@@ -5,7 +5,8 @@ use std::sync::Arc;
 
 use komrade_kernel::SessionAddress;
 use komrade_questions::{
-    Asker, Askers, AskersError, InTerminal, QuestionRef, SeenInTerminals, StandsStillOn, StillAsks,
+    Asker, Askers, AskersError, InTerminal, QuestionRef, SeenInTerminals, Standing, StandsStillOn,
+    StillAsks,
 };
 use komrade_sessions_api::BlockedOn;
 use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
@@ -23,6 +24,17 @@ impl Askers for AskersHere {
         let Some(sessions) = self.mounted.served_sessions.get() else {
             return StillAsks::NotKnown;
         };
+        match asker.standing {
+            Standing::StandsStill => {}
+            Standing::WorksOn => {
+                return match sessions.addresses().await {
+                    Ok(kept) if kept.of.contains_key(&asker.session) => StillAsks::Asks,
+                    Ok(kept) if kept.not_read.contains(&asker.session) => StillAsks::NotKnown,
+                    Ok(_) => StillAsks::Gone,
+                    Err(_) => StillAsks::NotKnown,
+                };
+            }
+        }
         let asked = AskedAt {
             session: asker.session.clone(),
             run: asker.start.as_str().to_owned(),

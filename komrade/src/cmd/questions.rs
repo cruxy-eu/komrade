@@ -713,6 +713,7 @@ mod tests {
         core::Asker {
             session: "a1b2c3d4".into(),
             start: core::AgentStart::new("one"),
+            standing: core::Standing::StandsStill,
             process: None,
             helper: None,
             prompt: None,

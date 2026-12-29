@@ -3,7 +3,7 @@
 use komrade_kernel::ItemNumber;
 use komrade_questions::{
     Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, OwnWords, Part,
-    PartGiven, Parts, Pick, Question, QuestionRef, Sent, Undoing,
+    PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
 };
 
 use crate::{first_moment, later, named};
@@ -41,6 +41,7 @@ fn whole(character: char) -> Question {
         asker: Asker {
             session: "a1b2c3d4".into(),
             start: AgentStart::new("0c7e55aa"),
+            standing: Standing::StandsStill,
             process: Some(4711),
             helper: Some("a7".to_owned()),
             prompt: Some("7c41e0b2".to_owned()),
@@ -78,6 +79,7 @@ pub(crate) fn bare(character: char) -> Question {
         asker: Asker {
             session: "b2c3d4e5".into(),
             start: AgentStart::new("one"),
+            standing: Standing::StandsStill,
             process: None,
             helper: None,
             prompt: None,
@@ -158,11 +160,16 @@ pub fn examples() -> Vec<KeptQuestion> {
     };
     let answered = KeptQuestion::new(question, Some(sent), None);
     let asked = KeptQuestion::new(bare('i'), None, None);
-    let can_be_undone = Question {
+    let of_one_that_works_on = bare('j');
+    let of_one_that_works_on = Question {
+        asker: Asker {
+            standing: Standing::WorksOn,
+            ..of_one_that_works_on.asker
+        },
         facts: Facts::new(None, None, Some(Undoing::CanBeUndone)),
-        ..bare('j')
+        ..of_one_that_works_on
     };
-    let can_be_undone = KeptQuestion::new(can_be_undone, None, None);
+    let of_one_that_works_on = KeptQuestion::new(of_one_that_works_on, None, None);
     let ways = ways(&bare('b'));
     assert_eq!(ways.len(), 7, "each has an ID");
     let over = ('b'..='h')
@@ -170,6 +177,6 @@ pub fn examples() -> Vec<KeptQuestion> {
         .map(|(it, (how, sent))| KeptQuestion::new(bare(it), sent, Some((how, later(5)))));
     let all = std::iter::once(answered)
         .chain(over)
-        .chain([asked, can_be_undone]);
+        .chain([asked, of_one_that_works_on]);
     all.map(|it| it.expect("a question to keep")).collect()
 }

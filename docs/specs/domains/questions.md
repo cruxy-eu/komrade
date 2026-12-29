@@ -17,6 +17,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 |---|---|
 | **ID** | `q-` and 32 characters, which no other question ever has. Whoever asks makes it, of [the dialog](#the-dialog-of-a-question) that asks. Asking twice is asking once, and a daemon that restarted gets the same question under the same ID. I am shown its beginning, `q-4k2m9x7a`, and type one of four characters at least, as with a commit in git. |
 | **Asker** | The session, the start and the process of its agent, the helper that asks, the prompt that its turn began with, and the order of the moment at which it asked. A free session has no address, and asks too. |
+| **Standing** | Whether its agent [stands still](#who-works-on-while-it-asks) until it has the answer, as in a dialog, or works on. |
 | **Parts** | 1 to 8, each with a text, a title, what is good to know for it, the answers to choose from with what each leads to, the one that the agent recommends and why, or that it recommends none and why, and whether I pick one or several. |
 | **Facts** | What waits for the answer, what happens when I say nothing, and whether what I decide can be undone. Each is there when its agent said it, and is its word alone. A dialog says none of them. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
@@ -102,6 +103,18 @@ These are all the steps:
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
   So it is with one that cannot be a question here, such as one with nine parts.
 
+### Who works on while it asks
+
+An agent that asks in a dialog does nothing until that ends, and all the steps above are of such a one.
+One that asked with a command works on, or ends its turn, and four things are different:
+
+- **Nothing that its agent does ends its question**, because it proves nothing.
+  It ends when its agent has my answer, or when its session is gone.
+  A new start of an agent in the same session leaves it open: that may be the same conversation.
+- **I can answer it from here at any time**, whether somebody waits for the answer or not.
+- **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
+- One that is too many, or is no question here, is refused, and the command says so: it is in no terminal.
+
 ### The dialog of a question
 
 **A question is known by its dialog, and never by its text.**
@@ -149,7 +162,7 @@ Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
-For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question is open or while it is not known of every agent whether it stands still.
+For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
 It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**

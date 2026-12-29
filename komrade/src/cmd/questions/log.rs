@@ -135,7 +135,7 @@ mod tests {
     use komrade_kernel::ItemNumber;
     use komrade_questions_client::{
         Asker, Choice, Facts, Keeping, Part, PartGiven, Pick, Question, QuestionText, Sent,
-        UnreadableQuestion,
+        Standing, UnreadableQuestion,
     };
 
     use super::*;
@@ -179,6 +179,7 @@ mod tests {
                     helper: None,
                 },
                 refs: vec![],
+                standing: Standing::StandsStill,
                 asked: Asked::Choice {
                     parts: vec![part(false)],
                 },

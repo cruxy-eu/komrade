@@ -148,7 +148,7 @@ pub trait QuestionStores: Send + Sync {
 mod tests {
     use super::*;
     use crate::asked::{Asked, Choice, Facts, Part, Parts, Pick};
-    use crate::asker::{AgentStart, Asker};
+    use crate::asker::{AgentStart, Asker, Standing};
     use crate::given::{Given, PartGiven};
 
     fn parts() -> Parts {
@@ -169,6 +169,7 @@ mod tests {
             asker: Asker {
                 session: "a1b2c3d4".into(),
                 start: AgentStart::new("one"),
+                standing: Standing::StandsStill,
                 process: None,
                 helper: None,
                 prompt: None,
