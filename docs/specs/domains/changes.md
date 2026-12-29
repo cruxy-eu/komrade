@@ -56,7 +56,7 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | A pull request in the stack under my item, with no workspace of its own. | A change like any other. It is listed in that stack, and not a second time. |
 | I remove the workspace of `feature/one`, and its pull request stays open. | The change stays, and loses its local head. No event says that it left. |
 | The pull request merges, and the workspace stays. | `PullRequestChanged`, which says that it went, and then `PullRequestMerged`, with the commit it was merged at. The change keeps its local head. |
-| The workspace and the pull request are both gone. | `ChangeLeft`. The days of `review.keep_marks` count from it. |
+| The workspace and the pull request are both gone. | `ChangeLeft`, once every source of checkouts [looked everywhere](../architecture/events.md#what-was-there-before-the-start). The days of `review.keep_marks` count from the moment that both are gone, also when the event comes later. |
 | A pull request from a fork. | No change: its head branch is in another repository. [Forks](../open-questions.md#pull-requests-from-forks) are open. |
 
 ### Heads

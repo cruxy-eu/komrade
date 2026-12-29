@@ -84,7 +84,7 @@ What happened to a change:
 | `PullRequestMerged` | The change, the number, the commit its head was at, and when. | A pull request of it was merged. | The feed says what was merged from the branches that checkouts have, or from the one that someone asked about, and review did not know of this one. Once for each, for as long as review [keeps it](../domains/changes.md#known-pull-requests): a branch that is checked out again more than 30 days after its last checkout went says its merges again, each with the moment it had. "When" is the moment of the merge. | Nobody yet. Later the workspaces, over the bus: a branch that was merged at the commit it is at is [safe to archive](../domains/workspaces.md#the-life-of-a-workspace). Whoever starts, or lost an event, reads every known merge from review. |
 | `MergeDescribed` | The change and the number. | The title, the base and the address of a merged pull request are known now. | The feed says them of a merge that was kept without them. | The inbox. |
 | `UnmergedChanged` | The change. | The pull request of its branch that was not merged is another one, or was closed or opened again. | The feed says it of a branch that a checkout has. | The inbox: the row of the branch names that one, or the merged one. |
-| `ChangeLeft` | The change. | The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. | A statement or a delivery that no longer holds it, once every source that stated its checkouts looked everywhere: before that a checkout may be there that was not found yet. A pull request that it had went first, with its number. | The inbox takes its item, and takes it out of the stacks. In the same step review tells its followers `left`, and notes the moment: `review.keep_marks` counts from it. |
+| `ChangeLeft` | The change. | The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. | A statement or a delivery that no longer holds it, once every source that stated its checkouts looked everywhere: before that a checkout may be there that was not found yet. A pull request that it had went first, with its number. | The inbox takes its item, and takes it out of the stacks. Review does not wait for the event with the rest: once no source and no forge has the change, it tells its followers `left` and notes the moment, from which `review.keep_marks` counts. |
 | `BaseChanged` | The change, and its base. | It is compared with another branch now, so a stack may have moved. | A forge points a pull request at another base, as it does when the one below merges. Or a source states another base. | The inbox hangs the stacks again. |
 | `ForgeStatusChanged` | The host, and its status. | How current a forge is changed: it delivered, or it could not be asked, and why. | A delivery, a failure of the feed, or what the archive kept. | The inbox writes its list of sources again: `GitHub · as of 14:02`. |
 | `HeadFetched` | The change, and the head. | Review's clone has this commit now: from its forge, or from my clone on this machine. | Its clones answer a fetch. | The inbox writes `new` on its item. In the same step review counts the new commits, from the read mark. |
@@ -135,6 +135,13 @@ A worktree that I make by hand meanwhile counts as one that was there.
 
 A disk that is not mounted is not told apart: the search ends without it, and its source says that it looked everywhere.
 So when it was away as the daemon started, its branches are of this run once it is back, and a change that was kept and has nothing else has left until then.
+When it goes away while the daemon runs, a workspace on it keeps the branch of its record.
+A worktree on it that is no workspace has no row from the next time that everything is read, while its source still says that it looked everywhere.
+So a branch of one that has nothing else, no pull request and no other checkout, has left, and appears as of this run once the disk is back.
+
+A change that is not known any more, while a source did not look everywhere yet, is held until it did:
+- When the directory of the fleet cannot be read, no project is ever searched, so `ChangeLeft` is never said in that run.
+- What is held is not kept: when the daemon stops before every source looked everywhere, nobody says that the change left.
 
 ### When checks ended
 
