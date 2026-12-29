@@ -7,6 +7,7 @@ mod settings;
 
 use std::io::{self, Write};
 use std::result::Result;
+use std::time::Duration;
 
 use chrono::Local;
 use clap::Args;
@@ -68,12 +69,20 @@ async fn print_once<W: Write, N: Write>(
     mut printed: Printed<W, N>,
 ) -> Result<(), Stopped> {
     let journal = daemon.journal();
-    let mut following = begun(daemon, since, &mut printed).await?;
-    let tail = journal.tail().await;
-    let tail = tail.map_err(|error| Stopped::Failed(unread(daemon, &error)))?;
+    let mut following = since.map_or_else(Following::default, Following::since);
+    if let Err(broke) = read_on(&journal, &mut following, &mut printed).await {
+        return Err(broken_off(daemon, broke, since, &following));
+    }
+    let tail = match journal.tail().await {
+        Ok(tail) => tail,
+        Err(error) => {
+            let why = unread(daemon, &error);
+            return Err(Stopped::Failed(and_goes_on(why, since, &following)));
+        }
+    };
     printed.lines(following.opened(None, tail))?;
-    if let Filled::Lost = fill_gaps(&journal, &mut following, &mut printed).await? {
-        return Err(Stopped::Failed(unread(daemon, &StreamError::Unreachable)));
+    if let Err(broke) = read_on(&journal, &mut following, &mut printed).await {
+        return Err(broken_off(daemon, broke, since, &following));
     }
     let last = following.goes_on_from();
     printed.end(match (since, last) {
@@ -110,20 +119,20 @@ async fn follow<W: Write, N: Write>(
     }
 }
 
-/// Prints everything after `since`, when there is one, and says from where to go on.
+/// Prints everything after `since`, when there is one. Once the daemon gave some of it, whoever follows asks for the rest
+/// again.
 async fn begun<W: Write, N: Write>(
     daemon: &ControlPlane,
     since: Option<&EntryId>,
     printed: &mut Printed<W, N>,
 ) -> Result<Following, Stopped> {
     let mut following = since.map_or_else(Following::default, Following::since);
-    while let Some(after) = following.wants() {
-        let answer = daemon.journal().read(after).await;
-        let answer = answer.map_err(|error| Stopped::Failed(unasked(daemon, &error)))?;
-        let read = answer.map_err(|refused| Stopped::Failed(not_read(&refused)))?;
-        printed.lines(following.read(read))?;
+    match read_on(&daemon.journal(), &mut following, printed).await {
+        Ok(()) => Ok(following),
+        Err(Broke::Stopped(stopped)) => Err(stopped),
+        Err(_) if following.wants().as_ref() != since => Ok(following),
+        Err(broke) => Err(broken_off(daemon, broke, since, &following)),
     }
-    Ok(following)
 }
 
 /// Prints what one stream brings, and says how it ended.
@@ -142,34 +151,82 @@ async fn follow_once<W: Write, N: Write>(
             Ok(message) => printed.lines(following.heard(message))?,
             Err(error) => return Ok((*error).clone()),
         }
-        if let Filled::Lost = fill_gaps(journal, following, printed).await? {
-            return Ok(StreamError::Unreachable);
+        while let Err(broke) = read_on(journal, following, printed).await {
+            match broke {
+                Broke::Stopped(stopped) => return Err(stopped),
+                Broke::Unanswered(SendError::Unreachable | SendError::Unanswered { .. }) => {
+                    return Ok(StreamError::Unreachable);
+                }
+                Broke::Unanswered(error) => {
+                    printed.lines(following.not_read(error.to_string()))?;
+                }
+                Broke::Refused(refused) => {
+                    printed.lines(following.not_read(refused.to_string()))?;
+                }
+                Broke::TookTooLong => {
+                    let reason = "the daemon took too long to read them".to_owned();
+                    printed.lines(following.not_read(reason))?;
+                }
+            }
         }
         pauses.begin_again();
     }
 }
 
-enum Filled {
-    All,
-    /// The daemon is gone: the next one is asked.
-    Lost,
+/// How long one answer may take. It is shorter than the client itself waits, which says the same of an answer that takes
+/// too long as of a daemon that stopped: only the first is a daemon to go on with.
+const READ_WITHIN: Duration = Duration::from_secs(10);
+
+/// Why the entries that are wanted were not read.
+enum Broke {
+    Stopped(Stopped),
+    Refused(ReadAfterError),
+    Unanswered(SendError),
+    TookTooLong,
 }
 
-/// Prints what is missing before what waits, as far as the daemon has it.
-async fn fill_gaps<W: Write, N: Write>(
+/// Prints what is wanted before anything else, as far as the daemon has it.
+async fn read_on<W: Write, N: Write>(
     journal: &JournalClient,
     following: &mut Following,
     printed: &mut Printed<W, N>,
-) -> Result<Filled, Stopped> {
+) -> Result<(), Broke> {
     while let Some(after) = following.wants() {
-        printed.lines(match journal.read(after).await {
-            Ok(Ok(read)) => following.read(read),
-            Ok(Err(refused)) => following.not_read(refused.to_string()),
-            Err(SendError::Unreachable) => return Ok(Filled::Lost),
-            Err(error) => following.not_read(error.to_string()),
-        })?;
+        let answer = tokio::time::timeout(READ_WITHIN, journal.read(after)).await;
+        let answer = answer.map_err(|_| Broke::TookTooLong)?;
+        let read = answer.map_err(Broke::Unanswered)?;
+        let read = read.map_err(Broke::Refused)?;
+        printed
+            .lines(following.read(read))
+            .map_err(Broke::Stopped)?;
     }
-    Ok(Filled::All)
+    Ok(())
+}
+
+/// Why this command ends before it printed everything, and from where to go on.
+fn broken_off(
+    daemon: &ControlPlane,
+    broke: Broke,
+    since: Option<&EntryId>,
+    following: &Following,
+) -> Stopped {
+    let why = match broke {
+        Broke::Stopped(stopped) => return stopped,
+        Broke::Refused(refused) => not_read(&refused),
+        Broke::Unanswered(error) => unasked(daemon, &error),
+        Broke::TookTooLong => CmdError::failed("The daemon took too long to read the entries."),
+    };
+    Stopped::Failed(and_goes_on(why, since, following))
+}
+
+/// `why`, with the last entry before what is not printed, when there is one after `since`.
+fn and_goes_on(why: CmdError, since: Option<&EntryId>, following: &Following) -> CmdError {
+    match following.goes_on_from().filter(|last| Some(last) != since) {
+        None => why,
+        Some(last) => CmdError::failed(format!(
+            "{why} Not everything is printed: `komrade journal --since {last}` prints the rest."
+        )),
+    }
 }
 
 fn for_the_user_alone() -> CmdError {
@@ -208,10 +265,10 @@ fn not_read(refused: &ReadAfterError) -> CmdError {
     match refused {
         ReadAfterError::NotYours => for_the_user_alone(),
         ReadAfterError::AnotherJournal { .. } => CmdError::failed(format!(
-            "Nothing is printed: {refused}. `komrade journal` prints what this one holds."
+            "No more is printed: {refused}. `komrade journal` prints what this one holds."
         )),
         ReadAfterError::LaterThanNewest { .. } | ReadAfterError::NotRead { .. } => {
-            CmdError::failed(format!("Nothing is printed: {refused}."))
+            CmdError::failed(format!("No more is printed: {refused}."))
         }
     }
 }
@@ -278,7 +335,9 @@ impl<W: Write, N: Write> Printed<W, N> {
 /// An entry in the JSON of this command: as the daemon says it, with what `--since` takes.
 #[derive(Serialize)]
 struct WithId {
-    id: EntryId,
+    /// A script would keep that of an entry that is not kept, and miss the one that gets its number next.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<EntryId>,
     #[serde(flatten)]
     entry: Box<Entry>,
 }
@@ -314,14 +373,23 @@ fn said(notice: &Notice) -> String {
         Notice::KeptAgain => format!("{now}  What happens is kept again."),
         Notice::Missing { entries } => {
             let (entries, are) = counted(*entries);
-            format!("{now}  {entries} {are} missing here: never kept, or let go since.")
+            format!(
+                "{now}  {entries} {are} missing here: never kept, let go since, or not shown in time."
+            )
         }
         Notice::Unreadable { number, reason } => {
             format!("{now}  The entry {number} is kept and cannot be read: {reason}.")
         }
-        Notice::NotRead { entries, reason } => {
+        Notice::NotRead {
+            entries,
+            after,
+            reason,
+        } => {
             let (entries, are) = counted(*entries);
-            format!("{now}  {entries} {are} not printed here: {reason}.")
+            let again = after.as_ref().map_or_else(String::new, |after| {
+                format!(" `komrade journal --since {after}` asks for them again.")
+            });
+            format!("{now}  {entries} {are} not printed here: {reason}.{again}")
         }
     }
 }
@@ -341,8 +409,16 @@ mod tests {
     use komrade_control_server::{
         ControlPlane as Served, ControlServer, ControlServerConfiguration, NotProven, Proofs,
     };
-    use komrade_journal::{Actor, Happened, JournalConfig, Kind, MemoryJournalStore, Subject};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use komrade_journal::{
+        Actor, Cut, Entry as Made, EntryNumber, Happened, JournalConfig, JournalStore,
+        JournalStoreError, JournalStores, Keep, KeptJournal, Kind, MemoryJournalStore, Page,
+        Subject, Timestamp,
+    };
     use komrade_journal_server::JournalServer;
+    use komrade_kernel::JournalId;
     use tokio::net::UnixListener;
 
     use super::*;
@@ -368,15 +444,17 @@ mod tests {
     }
 
     /// A daemon with nothing but the journal in `store`, in the run `run`.
-    async fn daemon_at(
+    async fn daemon_at<S: JournalStores + Clone + 'static>(
         socket: &Path,
-        store: &MemoryJournalStore,
+        store: &S,
         run: u64,
     ) -> (JournalServer, ControlServer) {
         let run = RunId::from_random_bits(run);
         let fresh = "7f3a9c".parse().unwrap();
         let config = JournalConfig::default();
-        let journal = JournalServer::start(store.clone(), config, fresh, run).await;
+        let journal = JournalServer::start(store.clone(), config, fresh, run)
+            .await
+            .unwrap();
         let mut plane = Served::new(ControlServerConfiguration::default());
         plane.mount(journal.clone()).unwrap();
         plane.prove_with(OneSession);
@@ -571,6 +649,132 @@ mod tests {
             };
             assert!(error.to_string().contains(why), "{error}");
         }
+    }
+
+    /// A store of which the second page and the third do not come.
+    #[derive(Clone)]
+    struct TwoPagesAreLost {
+        kept: MemoryJournalStore,
+        asked: Arc<AtomicUsize>,
+        how: LostPage,
+    }
+
+    #[derive(Clone, Copy)]
+    enum LostPage {
+        Fails,
+        /// The daemon breaks the connection off, as one that stops in the middle of it.
+        BreaksOff,
+    }
+
+    impl TwoPagesAreLost {
+        fn new(how: LostPage) -> Self {
+            let (kept, asked) = (MemoryJournalStore::new(), Arc::default());
+            Self { kept, asked, how }
+        }
+    }
+
+    impl JournalStores for TwoPagesAreLost {
+        type JournalStore = Self;
+
+        fn journal(&self) -> &Self {
+            self
+        }
+    }
+
+    impl JournalStore for TwoPagesAreLost {
+        async fn load(&self, tail: usize) -> Result<Option<KeptJournal>, JournalStoreError> {
+            self.kept.load(tail).await
+        }
+
+        async fn append(&self, of: &JournalId, entries: &[Made]) -> Result<(), JournalStoreError> {
+            self.kept.append(of, entries).await
+        }
+
+        async fn page(
+            &self,
+            of: &JournalId,
+            after: Option<EntryNumber>,
+            most: usize,
+        ) -> Result<Option<Page>, JournalStoreError> {
+            let before = self.asked.fetch_add(1, Ordering::SeqCst);
+            match self.how {
+                _ if !(1..=2).contains(&before) => self.kept.page(of, after, most).await,
+                LostPage::Fails => Err(JournalStoreError::Unavailable {
+                    reason: "the disk is slow".to_owned(),
+                }),
+                LostPage::BreaksOff => panic!("the daemon stops in the middle of it"),
+            }
+        }
+
+        async fn cut(
+            &self,
+            of: &JournalId,
+            keep: Keep,
+            now: Timestamp,
+        ) -> Result<Cut, JournalStoreError> {
+            self.kept.cut(of, keep, now).await
+        }
+    }
+
+    fn numbers_in(printed: &str) -> Vec<u64> {
+        let first = printed.lines().map(|line| line.split_whitespace().next());
+        first.map(|it| it.unwrap().parse().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn what_is_not_read_ends_the_command_with_the_entry_to_go_on_from() {
+        let dir = tempfile::tempdir().unwrap();
+        for how in [LostPage::Fails, LostPage::BreaksOff] {
+            let socket = dir.path().join(format!("daemon-{}.sock", how as u8));
+            let (journal, _daemon) = daemon_at(&socket, &TwoPagesAreLost::new(how), 1).await;
+            for _ in 0..2_600 {
+                journal.record(change_on("fix-inbox"));
+            }
+            journal.stop(Duration::from_secs(60)).await;
+            let entries = Paper::default();
+            let paper = Printed::on(entries.clone(), Paper::default(), TextOrJson::Text);
+            let first = "entry-7f3a9c-1".parse().unwrap();
+
+            let ended = soon(print_once(&mine(&socket), Some(&first), paper)).await;
+
+            let Err(Stopped::Failed(error)) = ended else {
+                panic!("a gap is no success")
+            };
+            let error = error.to_string();
+            assert!(error.contains("--since entry-7f3a9c-501`"), "{error}");
+            assert_eq!(numbers_in(&entries.text()), (2..=501).collect::<Vec<_>>());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_that_breaks_off_is_asked_again_once_the_daemon_is_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let store = TwoPagesAreLost::new(LostPage::BreaksOff);
+        let (journal, _daemon) = daemon_at(&socket, &store, 1).await;
+        for _ in 0..2_600 {
+            journal.record(change_on("fix-inbox"));
+        }
+        journal.stop(Duration::from_secs(60)).await;
+        journal.record(change_on("the-last"));
+        let (entries, notices) = (Paper::default(), Paper::default());
+        let paper = Printed::on(entries.clone(), notices.clone(), TextOrJson::Text);
+        let (mine, first) = (mine(&socket), "entry-7f3a9c-1".parse().unwrap());
+
+        soon(async {
+            tokio::select! {
+                stopped = follow(&mine, Some(&first), paper) => {
+                    panic!("it stopped: {stopped:?}")
+                }
+                _ = entries.until("branch the-last") => {}
+            }
+        })
+        .await;
+
+        assert_eq!(numbers_in(&entries.text()), (2..=2_602).collect::<Vec<_>>());
+        let said = notices.text();
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(said.contains("Lost contact"), "{said}");
     }
 
     #[tokio::test]

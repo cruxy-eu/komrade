@@ -93,11 +93,6 @@ pub enum Input {
 pub enum Output {
     /// The entry is in the tail, and whoever follows hears of it.
     Publish(Box<Entry>),
-    /// Nobody was shown these entries, and nobody will be: whoever follows hears of it.
-    Missing {
-        from: EntryNumber,
-        through: EntryNumber,
-    },
     /// The journal is or is not kept from now on, and whoever follows hears of it.
     Keeping(Keeping),
     /// Append these, all or none, to the journal with this [ID](Journal::id).
@@ -135,7 +130,7 @@ enum Store {
     Cuts,
     /// It failed, and is tried again once the time is over.
     Pauses,
-    /// Nothing more is saved in this run: what is kept cannot be read, or refuses what comes.
+    /// Nothing more is saved in this run: the store refuses what comes.
     Absent,
 }
 
@@ -215,15 +210,6 @@ impl Journal {
             held: readable.collect(),
             kept: Some(span.newest),
             shown: Some(span.newest),
-            ..Self::new(config, id)
-        }
-    }
-
-    /// A journal of this run alone, because of `reason`: what is kept is left as it is, and nothing is added to it.
-    pub fn of_this_run(config: JournalConfig, id: JournalId, reason: String) -> Self {
-        Self {
-            store: Store::Absent,
-            keeping: Keeping::NotKept { reason },
             ..Self::new(config, id)
         }
     }
@@ -325,12 +311,7 @@ impl Journal {
         self.pause = FIRST_PAUSE;
         self.store = Store::Free;
         let mut outputs = self.show_through(through);
-        let is_shown_and_waits =
-            |it: &Entry| Some(it.number) > self.kept && Some(it.number) <= self.shown;
-        if self.keeping != Keeping::Kept && !self.held.iter().any(is_shown_and_waits) {
-            self.keeping = Keeping::Kept;
-            outputs.push(Output::Keeping(Keeping::Kept));
-        }
+        outputs.extend(self.kept_again());
         self.let_go();
         // A cut takes its turn between two saves, so entries that never stop coming do not put it off.
         let next = match self.runs {
@@ -339,6 +320,17 @@ impl Journal {
         };
         outputs.extend(next);
         outputs
+    }
+
+    /// Says that the journal is kept again, once nothing that was shown waits for the store.
+    fn kept_again(&mut self) -> Option<Output> {
+        let is_shown_and_waits =
+            |it: &Entry| Some(it.number) > self.kept && Some(it.number) <= self.shown;
+        if self.keeping == Keeping::Kept || self.held.iter().any(is_shown_and_waits) {
+            return None;
+        }
+        self.keeping = Keeping::Kept;
+        Some(Output::Keeping(Keeping::Kept))
     }
 
     /// Only a store that is unavailable is tried again, before anything is cut: it says the same of anything else. An
@@ -351,11 +343,12 @@ impl Journal {
             JournalStoreError::NotWritable { number, .. } => {
                 self.held.retain(|it| it.number != *number);
                 self.store = Store::Free;
+                let kept_again = self.kept_again();
                 let next = match self.runs {
                     Runs::On => self.save(),
                     Runs::Stopping => self.save().or_else(|| Some(self.stopped())),
                 };
-                return next.into_iter().collect();
+                return kept_again.into_iter().chain(next).collect();
             }
             JournalStoreError::Unavailable { .. } => Store::Pauses,
             JournalStoreError::Unreadable { .. }
@@ -395,19 +388,9 @@ impl Journal {
 
     fn show_through(&mut self, through: EntryNumber) -> Vec<Output> {
         let shown = self.shown;
-        let mut next = shown.map_or(EntryNumber::FIRST, EntryNumber::next);
-        let missing = |from: EntryNumber, before: EntryNumber| {
-            let through = before.previous().filter(|through| *through >= from)?;
-            Some(Output::Missing { from, through })
-        };
-        let mut outputs = Vec::new();
         let shows = |it: &&Entry| Some(it.number) > shown && it.number <= through;
-        for entry in self.held.iter().filter(shows) {
-            outputs.extend(missing(next, entry.number));
-            outputs.push(Output::Publish(Box::new(entry.clone())));
-            next = entry.number.next();
-        }
-        outputs.extend(missing(next, through.next()));
+        let entries = self.held.iter().filter(shows).cloned();
+        let outputs = entries.map(|it| Output::Publish(Box::new(it))).collect();
         self.shown = shown.max(Some(through));
         outputs
     }
@@ -424,8 +407,7 @@ impl Journal {
     }
 
     /// Lets the oldest entries go that are more than the tail holds. One that waits for the store stays for longer, up
-    /// to [`TailLimit::MOST`]. Past that it is never kept, unless the save that runs has it; one that nobody was shown is
-    /// [`Output::Missing`] either way.
+    /// to [`TailLimit::MOST`]. Past that it is never kept, unless the save that runs has it, and is not shown if it was not.
     fn let_go(&mut self) {
         while self.held.len() > self.config.tail.get() {
             let waits = |it: &Entry| self.store != Store::Absent && Some(it.number) > self.kept;
@@ -468,10 +450,10 @@ impl Journal {
         let all = newest.get().get() - after.get().get();
         let holds_all = u64::try_from(held_after(after).len()) == Ok(all);
         let from_store_through = self.kept.filter(|kept| !holds_all && *kept > after);
-        let held = held_after(from_store_through.unwrap_or(after));
         Ok(Reading {
             from_store_through,
-            held: held.take(READ_AT_ONCE).cloned().collect(),
+            held: held_after(after).take(READ_AT_ONCE).cloned().collect(),
+            keeping: self.keeping.clone(),
             newest,
         })
     }
@@ -554,19 +536,17 @@ mod tests {
         Save(Vec<u64>),
         Cut,
         WakeIn(i64),
-        Missing(u64, u64),
         NotKept,
         KeptAgain,
         /// So many entries are lost.
         Stopped(u64),
     }
-    use Did::{Cut as Cuts, KeptAgain, Missing, NotKept, Publish, Save, Stopped, WakeIn};
+    use Did::{Cut as Cuts, KeptAgain, NotKept, Publish, Save, Stopped, WakeIn};
 
     fn told(journal: &mut Journal, input: Input) -> Vec<Did> {
         let outputs = journal.handle(input, noon()).into_iter();
         let did = outputs.map(|output| match output {
             Output::Publish(entry) => Publish(entry.number.get().get()),
-            Output::Missing { from, through } => Missing(from.get().get(), through.get().get()),
             Output::Keeping(Keeping::Kept) => KeptAgain,
             Output::Keeping(Keeping::NotKept { .. }) => NotKept,
             Output::Save(entries) => Save(numbers(&entries)),
@@ -686,12 +666,22 @@ mod tests {
 
         assert_eq!(told(&mut journal, not_writable(3)), [Save(vec![4])]);
         let next = told(&mut journal, Input::Saved);
-        assert_eq!(next, [Missing(3, 3), Publish(4)]);
+        assert_eq!(next, [Publish(4)]);
         assert_eq!(journal.keeping(), &Keeping::Kept);
 
         assert_eq!(happens(&mut journal), [Save(vec![5])]);
         assert_eq!(told(&mut journal, not_writable(5)), []);
-        assert_eq!(told(&mut journal, Input::Stop), [Stopped(1)]);
+
+        // The sixth and the seventh are shown while the store is away.
+        happens(&mut journal);
+        fails(&mut journal);
+        happens(&mut journal);
+        told(&mut journal, Input::TimePassed);
+        let next = told(&mut journal, not_writable(6));
+        assert_eq!(next, [Save(vec![7])], "the seventh still waits");
+        let next = told(&mut journal, not_writable(7));
+        assert_eq!(next, [KeptAgain], "nothing waits any more");
+        assert_eq!(told(&mut journal, Input::Stop), [Stopped(3)]);
     }
 
     #[test]
@@ -766,15 +756,10 @@ mod tests {
         let [.., Save(saved)] = &next[..] else {
             panic!("it saves what waits: {next:?}")
         };
-        assert_eq!(
-            next[0],
-            Missing(2, 2),
-            "it is kept, and was not shown in time"
-        );
         assert_eq!(saved.len(), TailLimit::MOST);
         assert_eq!(saved.first(), Some(&4), "the third was never kept");
         let next = told(&mut journal, Input::Saved);
-        assert_eq!(next[..2], [Missing(3, 3), Publish(4)]);
+        assert_eq!(next[0], Publish(4));
         assert_eq!(journal.tail().count(), 10);
     }
 
@@ -888,22 +873,6 @@ mod tests {
     }
 
     #[test]
-    fn a_journal_of_this_run_alone_shows_everything_and_saves_nothing() {
-        let reason = "its ID is no text".to_owned();
-        let mut journal = Journal::of_this_run(holding(2), id(), reason.clone());
-
-        assert_eq!(told(&mut journal, Input::Started), [Publish(1)]);
-        for number in 2..=4 {
-            assert_eq!(happens(&mut journal), [Publish(number)]);
-        }
-
-        assert_eq!(tail(&journal), [3, 4]);
-        assert_eq!(journal.held.len(), 2);
-        assert_eq!(journal.keeping(), &Keeping::NotKept { reason });
-        assert_eq!(told(&mut journal, Input::Stop), [Stopped(4)]);
-    }
-
-    #[test]
     fn a_clock_that_is_set_back_changes_no_order() {
         let mut journal = after_its_first_cut();
         let earlier = noon() - TimeDelta::hours(1);
@@ -985,7 +954,24 @@ mod tests {
         fails(&mut journal);
         happens(&mut journal);
         assert_eq!(read(&journal, 1, &[1, 2, 3, 4]).0, [2, 3, 4, 5, 6]);
+        let read_now = journal.read_after(&after(4)).unwrap().answer(None);
+        assert!(matches!(read_now.keeping, Keeping::NotKept { .. }));
         assert_eq!(read(&journal, 4, &[]), (vec![5, 6], 6, false));
+    }
+
+    #[test]
+    fn what_is_held_is_not_missing_where_the_store_let_go_of_it() {
+        let mut journal = Journal::new(holding(4), id());
+        told(&mut journal, Input::Started);
+        told(&mut journal, Input::Saved);
+        told(&mut journal, Input::CutDone(Cut::Done));
+        for _ in 0..5 {
+            happens(&mut journal);
+            told(&mut journal, Input::Saved);
+        }
+
+        // Those from the third on are held, and the store keeps two entries.
+        assert_eq!(read(&journal, 1, &[5, 6]), (vec![3, 4, 5, 6], 6, true));
     }
 
     #[test]

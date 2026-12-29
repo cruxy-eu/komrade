@@ -896,6 +896,7 @@ Depends on: C1.
 
 Delivers:
 
+- `Following`, which decides what is printed of a journal that is followed, moves from the CLI into `komrade_journal_client` first, as a sans-IO module, so that HQ does not have it a second time.
 - `komrade_hq_journal`: the tail, the filter, the budget of each forge.
 
 Depends on: C1.

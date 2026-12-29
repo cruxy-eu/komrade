@@ -4,7 +4,7 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{EntryId, JournalId};
 use serde::{Deserialize, Serialize};
 
-use crate::{Entry, Journal};
+use crate::{Entry, Journal, Keeping};
 
 /// Any operation of the journal, as one value: what a server reads.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -34,7 +34,8 @@ impl Operation for ReadAfter {
 
 /// Entries that follow one another. They are those that a follower is shown, whether they are kept or not.
 ///
-/// `{ "entries": [ … ], "unreadable": [], "through": "entry-7f3a9c-1316", "newest": 4813 }`
+/// `{ "entries": [ … ], "unreadable": [], "through": "entry-7f3a9c-1316", "newest": "entry-7f3a9c-4813",
+/// "keeping": { "is": "kept" } }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EntriesAfter {
     pub entries: Vec<Entry>,
@@ -42,8 +43,10 @@ pub struct EntriesAfter {
     pub unreadable: Vec<UnreadableEntry>,
     /// Every entry up to this one is in this answer, or is not there. What comes after it is the next question.
     pub through: EntryId,
-    /// The number of the newest entry. There is no next question once `through` has it.
-    pub newest: NonZeroU64,
+    /// The newest entry. There is no next question once `through` is this one.
+    pub newest: EntryId,
+    /// Whether all of them are kept. The number of one that is not may be given again, so it is none to go on from.
+    pub keeping: Keeping,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

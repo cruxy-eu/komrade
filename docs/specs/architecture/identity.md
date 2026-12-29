@@ -226,10 +226,9 @@ A message, a mission, a task, a dispatch and a gate each have an ID that the mac
 
 ### Journal entry
 
-An entry is named by its machine and its number.
+An entry is named by its journal and its number, `entry-7f3a9c-816`.
 A daemon numbers its own entries one after the other, from 1, also when it starts again, and gives a number twice only when its first entry [was not kept](../domains/journal.md#how-an-entry-is-kept).
 A journal has an ID, six random characters made with its first entry, so a number means something next to it: a machine with another archive has another journal.
-An entry is named with both, `entry-7f3a9c-816`.
 Within one machine the order is the number, and across machines it is the time.
 
 ### Numbers within a review log

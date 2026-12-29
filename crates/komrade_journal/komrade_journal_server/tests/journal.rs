@@ -19,7 +19,7 @@ use komrade_journal_client::{
     self as client, Entry, EntryId, Journal, JournalChange, JournalClient, Keeping, ReadAfterError,
     Tail,
 };
-use komrade_journal_server::JournalServer;
+use komrade_journal_server::{JournalServer, LoadJournalError};
 use komrade_kernel::JournalId;
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -68,13 +68,10 @@ impl Served {
             tail: TailLimit::new(tail).expect("a limit"),
             ..JournalConfig::default()
         };
-        let journal =
-            JournalServer::start(MemoryJournalStore::new(), config, id("7f3a9c"), RUN).await;
+        let journal = JournalServer::start(MemoryJournalStore::new(), config, id("7f3a9c"), RUN)
+            .await
+            .expect("it is loaded");
         through(&journal, 1).await;
-        Self::of(journal, backlog)
-    }
-
-    fn of(journal: JournalServer, backlog: usize) -> Self {
         let dir = TempDir::new().expect("a temporary directory");
         let socket = dir.path().join("daemon.sock");
         let mut plane = ControlPlane::new(ControlServerConfiguration {
@@ -290,13 +287,17 @@ async fn i_may_follow_and_no_session_may_in_a_workspace_or_free() {
 async fn the_next_run_goes_on_where_the_last_one_stopped() {
     let store = MemoryJournalStore::new();
     let config = JournalConfig::default();
-    let first = JournalServer::start(store.clone(), config, id("7f3a9c"), RUN).await;
+    let first = JournalServer::start(store.clone(), config, id("7f3a9c"), RUN)
+        .await
+        .expect("it is loaded");
     first.record(missed(7));
     first.stop(Duration::from_secs(60)).await;
     let before = through(&first, 2).await;
     drop(first);
 
-    let next = JournalServer::start(store, config, id("000000"), RunId::from_random_bits(8)).await;
+    let next = JournalServer::start(store, config, id("000000"), RunId::from_random_bits(8))
+        .await
+        .expect("it is loaded");
 
     let tail = through(&next, 3).await;
     assert_eq!(tail.journal, id("7f3a9c"));
@@ -448,9 +449,13 @@ async fn read_in(journal: &JournalServer, number: u64) -> Vec<u64> {
     read.entries.iter().map(|it| it.number.get()).collect()
 }
 
+async fn start_over(store: &Controlled) -> Result<JournalServer, LoadJournalError> {
+    JournalServer::start(store.clone(), JournalConfig::default(), id("7f3a9c"), RUN).await
+}
+
 /// A journal over `store`. The clock of its test stands still but while everything waits.
 async fn over(store: &Controlled) -> JournalServer {
-    JournalServer::start(store.clone(), JournalConfig::default(), id("7f3a9c"), RUN).await
+    start_over(store).await.expect("it is loaded")
 }
 
 #[tokio::test(start_paused = true)]
@@ -502,21 +507,27 @@ async fn an_archive_that_hangs_holds_up_no_record_and_a_stop_for_no_longer_than_
     assert!(took >= within && took < 2 * within, "{took:?}");
 }
 
-#[tokio::test]
-async fn a_journal_that_cannot_be_read_is_left_as_it_is_and_this_run_has_one_of_its_own() {
+#[tokio::test(start_paused = true)]
+async fn a_journal_that_cannot_be_loaded_does_not_start_and_what_is_kept_is_left_as_it_is() {
     let (store, says) = Controlled::new(Does::Works);
     let before = over(&store).await;
     before.stop(Duration::from_secs(60)).await;
-    says.send_replace(Does::CannotBeRead);
 
-    let config = JournalConfig::default();
-    let journal = JournalServer::start(store.clone(), config, id("000000"), RUN).await;
-    journal.record(missed(1));
+    for (does, why) in [
+        (Does::Fails, "the disk is full"),
+        (Does::Hangs, "within 2 seconds"),
+        (Does::CannotBeRead, "its ID is none"),
+    ] {
+        says.send_replace(does);
+        let start = Instant::now();
+        let started = start_over(&store).await;
+        let took = start.elapsed();
+        let error = started.err().expect("there is nothing to go on from");
+        assert!(error.to_string().contains(why), "{error}");
+        assert!(took < Duration::from_secs(3), "{does:?} took {took:?}");
+    }
 
-    let tail = through(&journal, 2).await;
-    assert_eq!((tail.journal, tail.started.get()), (id("000000"), 1));
-    assert!(matches!(tail.keeping, Keeping::NotKept { .. }));
-    journal.stop(Duration::from_secs(60)).await;
+    says.send_replace(Does::Works);
     assert_eq!(store.entries().await, 1);
 }
 
@@ -534,27 +545,13 @@ async fn an_archive_that_is_away_for_a_moment_as_the_daemon_starts_loses_no_run(
     let (journal, ()) = tokio::join!(over(&store), works_again);
     let tail = through(&journal, 2).await;
     assert_eq!((tail.started.get(), tail.keeping), (2, Keeping::Kept));
-
-    says.send_replace(Does::Fails);
-    let start = Instant::now();
-    let journal = over(&store).await;
-    assert!(
-        start.elapsed() <= Duration::from_secs(3),
-        "a daemon starts all the same"
-    );
-    let tail = through(&journal, 1).await;
-    assert!(matches!(tail.keeping, Keeping::NotKept { .. }));
 }
 
 #[tokio::test]
-async fn an_entry_that_can_never_be_kept_is_said_to_be_missing_and_the_next_one_is_kept() {
+async fn an_entry_that_can_never_be_kept_is_left_out_and_the_next_one_is_kept() {
     let (store, _says) = Controlled::new(Does::KeepsAllBut(2));
     let journal = over(&store).await;
     through(&journal, 1).await;
-    let served = Served::of(journal.clone(), 256);
-    let mut stream = served.client().follow().await.expect("a stream");
-    next(&mut stream).await;
-
     journal.record(missed(1));
     journal.record(missed(2));
 
@@ -563,13 +560,4 @@ async fn an_entry_that_can_never_be_kept_is_said_to_be_missing_and_the_next_one_
     let numbers: Vec<_> = tail.entries.iter().map(|it| it.number.get()).collect();
     assert_eq!(numbers, [1, 3]);
     assert_eq!(store.entries().await, 2);
-    let second = NonZeroU64::new(2).expect("a number");
-    let missing = JournalChange::EntriesMissing {
-        from: second,
-        through: second,
-    };
-    let StreamMessage::Change(told) = next(&mut stream).await else {
-        panic!("a change comes first")
-    };
-    assert_eq!(told.change, missing);
 }

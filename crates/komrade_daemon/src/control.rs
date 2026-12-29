@@ -56,6 +56,9 @@ pub enum ControlError {
     /// Events are routed from when review is mounted, so the journal would miss the first ones.
     #[error("the journal is mounted before review, and review is mounted already")]
     JournalAfterReview,
+    /// A daemon does not run on without what it keeps there.
+    #[error("the journal cannot be loaded")]
+    JournalNotLoaded,
 }
 
 /// The control plane of a daemon: the features it mounts, which it serves on its Unix socket alone.
@@ -118,8 +121,8 @@ impl Control {
     ///
     /// # Errors
     ///
-    /// [`ControlError::JournalAfterReview`] when review is mounted already, and [`ControlError::NotMounted`] when the
-    /// journal is.
+    /// [`ControlError::JournalAfterReview`] when review is mounted already, [`ControlError::JournalNotLoaded`] when the
+    /// journal is not there after two seconds, and [`ControlError::NotMounted`] when one is mounted already.
     pub async fn with_journal<S>(
         mut self,
         stores: S,
@@ -133,7 +136,9 @@ impl Control {
         }
         let fresh = random_characters(JournalId::CHARACTERS, JournalId::LENGTH);
         let fresh = JournalId::new(&fresh).expect("an ID is made of those characters");
-        let journal = JournalServer::start(stores, config, fresh, self.run).await;
+        let journal = JournalServer::start(stores, config, fresh, self.run)
+            .await
+            .or_raise(|| ControlError::JournalNotLoaded)?;
         let not_mounted = || ControlError::NotMounted {
             feature: <komrade_journal_api::Journal as komrade_control_api::Feature>::NAME,
         };
@@ -951,7 +956,6 @@ pub(crate) mod tests {
                 StreamMessage::Change(change) => match change.change {
                     JournalChange::EntryAdded { entry } => kinds.push(entry.kind),
                     JournalChange::KeepingChanged { .. } => {}
-                    JournalChange::EntriesMissing { .. } => panic!("nothing is held up here"),
                     JournalChange::Unknown => panic!("this build knows every change"),
                 },
             }

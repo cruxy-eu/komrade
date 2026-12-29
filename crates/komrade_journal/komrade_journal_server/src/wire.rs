@@ -25,11 +25,13 @@ pub(crate) fn entries_after(journal: &JournalId, read: core::EntriesAfter) -> ap
             }
         }
     }
+    let id = |number: core::EntryNumber| EntryId::new(journal.clone(), number.get());
     api::EntriesAfter {
         entries,
         unreadable,
-        through: EntryId::new(journal.clone(), read.through.get()),
-        newest: read.newest.get(),
+        through: id(read.through),
+        newest: id(read.newest),
+        keeping: keeping(&read.keeping),
     }
 }
 

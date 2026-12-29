@@ -22,7 +22,7 @@ An entry is one fact, in komrade's words.
 | Kind | What happened, from a closed set, with the fields of that kind. See [kinds](#kinds). | `message-sent` |
 | Subject | What it happened to, when it has one: a workspace, a session, a change, a task, a machine, a forge. | `komrade/fix-inbox` |
 | Conversation | What the entries of one exchange share, when there is one: the safehouse of a message, the dispatch of a worker. | the safehouse `kafka-4` |
-| Cause | The entry that led to this one, when it is known, by its machine and its number. | `minipc 4809` |
+| Cause | The entry that led to this one, when it is known, by its journal and its number. | `entry-7f3a9c-4809` |
 
 - **An entry holds identifiers, counts and durations.**
   It never holds a token, the text of a message or the text of a comment.
@@ -159,7 +159,7 @@ flowchart LR
 - **Many entries go into one commit.**
   One save runs at a time, and takes everything that waits, whole or not at all; what comes meanwhile goes together into the next one.
   Nothing waits for more to come: an entry that comes alone is saved at once.
-- **A disk that hangs holds up what the journal shows, and never the daemon.**
+- **A disk that hangs holds up what the journal shows, and never a daemon that runs.**
   No save is given up for taking long, because it may still go through.
 - **When a save fails, entries are shown all the same**, and the live state says that they are not kept, and why.
   The save is tried again after a second, then after twice as long each time, up to a minute, also when nothing happens; what waits goes with it.
@@ -167,15 +167,15 @@ flowchart LR
   At most 20,000 entries wait: past that the oldest is never kept, and its number is missing.
 - **An entry that has no form to keep is left out**, and the log names it, so that it holds up no other.
   What the database refuses is tried again, because nothing tells whether the entry or the database is at fault.
-- **A follower is told of entries that it will not be shown**, because they had to go before the disk was done or have no form to keep: from which number through which one.
 - **A daemon that is told to stop saves what waits**, once, for two seconds at most, and logs how many entries are lost.
 - **The numbers go on when the daemon starts again**, after the last one that is kept.
 - **A number is given twice only when its first entry was not kept.**
   Whoever was shown entries that were not kept saw numbers that the next run gives to others.
-  The live state says with which number this run began, so a reader whose last number of an earlier run is that one or a later one knows it, says so and goes on from there.
-- **A journal whose ID or last number cannot be read stops no daemon.**
-  An archive that is not available is tried again for two seconds, before the first number is given.
-  What is kept stays as it is, and this run has a journal of its own, under another ID and from 1, of which nothing is kept, and which says so.
+  The live state says with which number this run began, so a reader who followed the run before, and whose last number is that one or a later one, knows it, says so and goes on from there.
+  A reader who was away for a whole run may not notice: when that run gave its last number to another entry and kept it, the reader goes on after that number, and misses what was given the numbers up to it.
+- **A daemon does not start without its journal.**
+  When what is kept cannot be loaded, it says why, and in which file, and changes nothing.
+  An archive that is not available is tried again, and one that hangs is waited for, for two seconds at most.
 - **One entry that cannot be read is left out, and the log names it.**
   So is one with a field that this komrade does not know: without it, it might say something else.
 
@@ -183,7 +183,7 @@ flowchart LR
 
 - **A reader asks for the entries after one of them.**
   It names that entry with its journal, `entry-7f3a9c-816`, because a number alone may be one of another journal.
-  An entry of another journal, and one that is later than the newest, is an error that says which journal this is and which entry is its newest, and never an empty answer.
+  An entry of another journal, and one that is later than the newest, is an error that says which journal this is or which entry is its newest, and never an empty answer.
   It holds the last entry it read, of each machine, and asks for what comes after it.
   A reader that was away, or whose machine was off, gets everything it missed, as far as retention reaches.
 - **An answer has 500 entries at most, and says up to which entry it goes.**
@@ -191,8 +191,10 @@ flowchart LR
   An entry that is kept and cannot be read is named in it, with why.
 - **What is read is what a follower is shown**, also what is not kept, and nothing that is not shown yet.
   A follower that sees a gap in the numbers reads what is between, so it misses nothing that the daemon still has.
+- **A hole in the numbers is seen, and not told.**
+  The live stream says nothing of it: the number of the next entry does.
 - **An entry that was shown while it was not kept is none to go on from**, because its number [may be given again](#how-an-entry-is-kept), and only who followed that run can tell.
-  `komrade journal` names no entry to go on from while nothing is kept.
+  An answer says whether its entries are kept, and `komrade journal` names none of them while they are not.
 - **The tail is live state.**
   The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
   With it come the totals per kind and hour, and the last budget of each forge.

@@ -35,12 +35,12 @@ use komrade_kernel::{EntryId, JournalId};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
-/// When a journal that is not available as the daemon starts is loaded again. The daemon waits for it: without its last
-/// number nothing of the whole run is kept.
+/// When a journal that is not available as the daemon starts is loaded again.
 const LOAD_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
     .with_min_delay(Duration::from_millis(50))
-    .with_max_delay(Duration::from_millis(500))
+    .with_max_delay(LONGEST_DELAY)
     .without_max_times();
+const LONGEST_DELAY: Duration = Duration::from_millis(500);
 const LOAD_WITHIN: Duration = Duration::from_secs(2);
 
 /// The journal of a daemon. A clone is the same journal.
@@ -92,33 +92,23 @@ impl JournalServer {
     /// The journal that is kept in `stores`, or a new one with the ID `fresh`. Its first entry says that the daemon
     /// started. The snapshots of its live state name `run`, the run of the daemon.
     ///
-    /// A store that is not available is tried again for two seconds. When what is kept cannot be read, this is a journal of this run alone, with the ID `fresh`: it says so in its live
-    /// state, and leaves what is kept as it is.
+    /// # Errors
+    ///
+    /// [`LoadJournalError`] when what is kept is not there after two seconds: a run without it would give its numbers
+    /// again, and keep nothing.
     pub async fn start<S: JournalStores + 'static>(
         stores: S,
         config: JournalConfig,
         fresh: JournalId,
         run: RunId,
-    ) -> Self {
-        let until = Instant::now() + LOAD_WITHIN;
-        let loaded = (|| stores.journal().load(config.tail.get()))
-            .retry(LOAD_AGAIN.with_total_delay(Some(LOAD_WITHIN)))
-            // A store can take its time to say no, which the delays do not count.
-            .when(|error| {
-                matches!(error, JournalStoreError::Unavailable { .. }) && Instant::now() < until
-            })
-            .notify(|error, wait| tracing::debug!(%error, ?wait, "the journal is loaded again"))
-            .await;
-        let journal = match loaded {
-            Ok(Some(kept)) => {
+    ) -> Result<Self, LoadJournalError> {
+        let stores = Arc::new(stores);
+        let journal = match load(Arc::clone(&stores), config.tail.get()).await? {
+            Some(kept) => {
                 warn_of_unreadable(&kept);
                 Journal::after(config, kept)
             }
-            Ok(None) => Journal::new(config, fresh),
-            Err(error) => {
-                tracing::error!(%error, "what happens in this run is not kept, and what was kept before is left as it is");
-                Journal::of_this_run(config, fresh, error.to_string())
-            }
+            None => Journal::new(config, fresh),
         };
         let (jobs, wanted) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
@@ -132,14 +122,13 @@ impl JournalServer {
         });
         // Without the task nothing new would be shown, and a follower would not know.
         let closing = shared.publisher.close_on_panic();
-        let stores = Arc::new(stores);
         let work = work(Arc::clone(&stores), wanted, Arc::downgrade(&shared));
         tokio::spawn(async move {
             let _closing = closing;
             work.await;
         });
         shared.tell(Input::Started);
-        Self {
+        Ok(Self {
             shared,
             kept_after: Arc::new(move |after| {
                 let stores = Arc::clone(&stores);
@@ -150,7 +139,7 @@ impl JournalServer {
                 })
             }),
             run,
-        }
+        })
     }
 
     /// Makes what happened the next entry, of this moment. It waits for no store and no follower.
@@ -202,6 +191,45 @@ impl JournalServer {
     }
 }
 
+/// Why a journal does not start.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoadJournalError {
+    #[error("{error}")]
+    NotLoaded { error: JournalStoreError },
+    #[error("where the journal is kept did not answer within {seconds} seconds")]
+    NoAnswer { seconds: u64 },
+}
+
+/// What is kept in `stores`, after [`LOAD_WITHIN`] at most.
+///
+/// It is loaded in a task of its own, because a disk that hangs may hold up the thread it is read on. A load that ends
+/// after that is of no use to anybody.
+async fn load<S: JournalStores + 'static>(
+    stores: Arc<S>,
+    tail: usize,
+) -> Result<Option<KeptJournal>, LoadJournalError> {
+    let last_try = Instant::now() + LOAD_WITHIN - LONGEST_DELAY;
+    let mut loading = tokio::spawn(async move {
+        (|| stores.journal().load(tail))
+            .retry(LOAD_AGAIN)
+            .when(|error| {
+                matches!(error, JournalStoreError::Unavailable { .. }) && Instant::now() < last_try
+            })
+            .notify(|error, wait| tracing::debug!(%error, ?wait, "the journal is loaded again"))
+            .await
+    });
+    let Ok(ended) = tokio::time::timeout(LOAD_WITHIN, &mut loading).await else {
+        loading.abort();
+        let seconds = LOAD_WITHIN.as_secs();
+        return Err(LoadJournalError::NoAnswer { seconds });
+    };
+    let loaded = ended.unwrap_or_else(|error| {
+        let reason = error.to_string();
+        Err(JournalStoreError::Unavailable { reason })
+    });
+    loaded.map_err(|error| LoadJournalError::NotLoaded { error })
+}
+
 fn warn_of_unreadable(kept: &KeptJournal) {
     for entry in &kept.tail {
         if let KeptEntry::Unreadable { number, reason, .. } = entry {
@@ -223,12 +251,6 @@ impl Shared {
                 Output::Publish(entry) => {
                     let entry = Box::new(wire::entry(&entry));
                     self.publish(&mut held, JournalChange::EntryAdded { entry });
-                    continue;
-                }
-                Output::Missing { from, through } => {
-                    tracing::warn!(%from, %through, "entries of the journal were never shown");
-                    let (from, through) = (from.get(), through.get());
-                    self.publish(&mut held, JournalChange::EntriesMissing { from, through });
                     continue;
                 }
                 Output::Keeping(keeping) => {

@@ -38,11 +38,6 @@ impl EntryNumber {
     pub const fn next(self) -> Self {
         Self(self.0.saturating_add(1))
     }
-
-    /// The number before this one. `None` before the first.
-    pub fn previous(self) -> Option<Self> {
-        NonZeroU64::new(self.0.get() - 1).map(Self)
-    }
 }
 
 impl fmt::Display for EntryNumber {

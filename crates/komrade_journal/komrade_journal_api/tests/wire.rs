@@ -668,11 +668,6 @@ fn the_state_and_its_change() {
         },
         &json!({ "change": "entry-added", "entry": json }),
     );
-    let [from, through] = [3, 17].map(|number| NonZeroU64::new(number).expect("a number"));
-    is_written_as(
-        &JournalChange::EntriesMissing { from, through },
-        &json!({ "change": "entries-missing", "from": 3, "through": 17 }),
-    );
 }
 
 #[test]
@@ -851,13 +846,15 @@ fn reading_after_an_entry() {
                 reason: "it is damaged".to_owned(),
             }],
             through: id("entry-7f3a9c-818"),
-            newest: NonZeroU64::new(4813).expect("a number"),
+            newest: id("entry-7f3a9c-4813"),
+            keeping: Keeping::Kept,
         },
         &json!({
             "entries": [serde_json::to_value(numbered(817, Kind::ChangeLeft)).expect("written")],
             "unreadable": [{ "number": 818, "reason": "it is damaged" }],
             "through": "entry-7f3a9c-818",
-            "newest": 4813,
+            "newest": "entry-7f3a9c-4813",
+            "keeping": { "is": "kept" },
         }),
     );
 }

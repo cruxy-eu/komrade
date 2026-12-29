@@ -3,9 +3,11 @@
 //! What is shown and not kept waits in the [`Journal`](crate::Journal), and most of what is kept is in the store alone.
 //! So an answer is made of both, and never disagrees with what a follower is shown.
 
+use std::collections::BTreeMap;
+
 use komrade_kernel::JournalId;
 
-use crate::{Entry, EntryNumber, KeptEntry, Page};
+use crate::{Entry, EntryNumber, Keeping, KeptEntry, Page};
 
 /// How many entries one answer has at most.
 pub const READ_AT_ONCE: usize = 500;
@@ -24,10 +26,11 @@ pub enum ReadAfterError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reading {
     /// The last entry to take from the store, whose [`page`](crate::JournalStore::page) after the entry that was asked
-    /// for comes before `held`. `None` when `held` has all of them.
+    /// for has what is not in `held`. `None` when `held` has all of them.
     pub(crate) from_store_through: Option<EntryNumber>,
-    /// The oldest first.
+    /// The oldest first. The store may have let go of some of them already.
     pub(crate) held: Vec<Entry>,
+    pub(crate) keeping: Keeping,
     pub(crate) newest: EntryNumber,
 }
 
@@ -40,6 +43,8 @@ pub struct EntriesAfter {
     pub through: EntryNumber,
     /// The last one that is shown.
     pub newest: EntryNumber,
+    /// Whether everything up to `newest` is kept.
+    pub keeping: Keeping,
 }
 
 impl Reading {
@@ -54,6 +59,7 @@ impl Reading {
         let Self {
             from_store_through,
             held,
+            keeping,
             newest,
         } = self;
         let kept = page.map(|page| page.entries).unwrap_or_default();
@@ -61,13 +67,16 @@ impl Reading {
         let of_the_store = |entry: &KeptEntry| Some(entry.number()) <= from_store_through;
         let kept = kept.into_iter().filter(of_the_store);
         let held = held.into_iter().map(|it| KeptEntry::Entry(Box::new(it)));
-        let entries: Vec<_> = kept.chain(held).take(READ_AT_ONCE).collect();
+        let entries = kept.chain(held).map(|it| (it.number(), it));
+        let entries: BTreeMap<_, _> = entries.collect();
+        let entries: Vec<_> = entries.into_values().take(READ_AT_ONCE).collect();
         let last = entries.last().map(KeptEntry::number);
         let is_full = entries.len() == READ_AT_ONCE;
         EntriesAfter {
             through: last.filter(|_| is_full).unwrap_or(newest),
             entries,
             newest,
+            keeping,
         }
     }
 }

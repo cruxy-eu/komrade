@@ -253,10 +253,16 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     let mail = MailParts::new(archive.clone());
     let bus = MemoryBus::default();
     let workspace_rows = checkouts.workspaces();
+    let kept_in = dirs.archive_database();
     let control = Control::default()
         .with_journal(archive.clone(), journal)
         .await
-        .or_raise(|| CmdError::failed("Failed to mount the journal"))?;
+        .or_raise(|| {
+            CmdError::failed(format!(
+                "The daemon does not start without its journal, which is kept in `{}`",
+                kept_in.display()
+            ))
+        })?;
     let mut control = review::mounted_on(
         control,
         &dirs.config_file(),
