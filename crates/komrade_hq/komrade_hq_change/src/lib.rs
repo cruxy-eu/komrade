@@ -70,6 +70,7 @@ mod generated;
 mod options;
 mod selection;
 mod side;
+mod stamping;
 mod stamps;
 mod state;
 mod tree;
