@@ -1,0 +1,291 @@
+//! What the screen says of the questions, in words.
+
+use crate::answers::{AnswerIs, Holds, MyAnswer};
+use chrono::{DateTime, FixedOffset};
+use komrade_hq_shell::{Names, Timestamp};
+use komrade_questions_api::{self as api, Over, PartGiven, QuestionText};
+
+use crate::question::{Asked, Asker, How, Question, Reference, Standing, Undoing};
+use crate::state::{NotKnown, RowView, address_of};
+
+pub const SILENCE: &str = "Radio silence";
+pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
+pub const NOTHING_MORE_WAITS: &str = "Nothing more waits for you, Komrade.";
+/// Which one of how many the question at `at` is, from 0.
+pub fn place(at: usize, of: usize) -> String {
+    format!("{} of {of}", at + 1)
+}
+
+pub const GO_BACK: &str = "Go back";
+pub const NOTHING_DECIDED: &str = "Nothing is decided yet.";
+pub const NOT_KEPT: &str = "Nobody keeps what you decide yet.";
+pub const NOT_KEPT_WHY: &str = "The daemon does not write it down.";
+/// What an agent wants that is not logged in any more.
+pub const LOGIN: &str = "Its agent has to be logged in again";
+pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
+    "Nothing waits on the list, and nobody knows of every agent whether it waits.";
+pub const NOT_TAKEN: &str =
+    "You answered, and its agent did not take it. It can be answered in its terminal alone now.";
+pub const LEFT: &str = "It waits no more.";
+/// Under the field that I type in still.
+pub const NOTHING_IS_SENT: &str =
+    "Nothing that you type here is sent any more. esc leaves the field.";
+pub const LATER_WAITS: &str = "Each comes back by itself an hour after you left it.";
+pub const BRING_BACK: &str = "Bring back now";
+pub const SENT: &str = "You answered, and its agent does not have it yet.";
+pub const CUT: &str = "Some of it was too long, and is in its terminal alone.";
+pub const NOT_KNOWN_WITH_WHAT: &str = "You answered in its terminal, and nobody knows with what.";
+pub const THAT_IS_ALL: &str = "That is all";
+pub const OWN_WORDS: &str = "In your own words, or “1, but …”";
+pub const SEVERAL: &str = "Choose as many as you like.";
+
+/// What is asked, on one line.
+pub fn title(question: &Question) -> String {
+    match &question.asked {
+        Asked::Choice { parts } => {
+            let first = parts.first().map(|it| on_one_line(it.text.as_str()));
+            let first = first.unwrap_or_else(|| "It asks something".to_owned());
+            match parts.len() {
+                0 | 1 => first,
+                more => format!("{first} (1 of {more})"),
+            }
+        }
+        Asked::Plan { title, .. } | Asked::Alarm { title, .. } => on_one_line(title.as_str()),
+        Asked::Permission { .. } => "May it run this?".to_owned(),
+        Asked::SomethingElse => "It waits in its terminal".to_owned(),
+    }
+}
+
+/// What the one is called that asks, on the row, among the `names` that are there.
+pub fn who(row: &RowView, names: &Names) -> String {
+    address_of(row).map_or_else(|| "a session".to_owned(), |it| names.of(&it))
+}
+
+/// The same in full.
+pub fn whole_name(asker: &Asker) -> String {
+    let address = asker.address.as_ref();
+    address.map_or_else(|| "a session".to_owned(), ToString::to_string)
+}
+
+/// What a question is about, next to its workspace: `#108`, `SHOP-41`.
+pub fn reference(reference: &Reference) -> String {
+    match reference {
+        Reference::PullRequest(pull_request) => format!("#{}", pull_request.number),
+        Reference::Ticket(ticket) => ticket.as_str().to_owned(),
+    }
+}
+
+/// Why it is answered in its terminal.
+pub fn in_its_terminal(question: &Question) -> &'static str {
+    match question.asked {
+        Asked::Choice { .. } => "It can be answered in its terminal alone.",
+        Asked::Plan { .. } => "You say yes to a plan in its terminal.",
+        Asked::Permission { .. } => "You allow it in its terminal.",
+        Asked::Alarm { .. } => "It goes on in its terminal, once you did it.",
+        Asked::SomethingElse => "What it waits for is in its terminal alone.",
+    }
+}
+
+/// Why its agent recommends an answer.
+pub fn because(why: &str) -> String {
+    format!("Because {}", on_one_line(why))
+}
+
+/// That its agent did not wait, and with what it went on.
+pub fn went_on(with: Option<&QuestionText>) -> String {
+    match with {
+        Some(with) => format!(
+            "Not answered, it went on with: {}",
+            on_one_line(with.as_str())
+        ),
+        None => "Not answered, it went on.".to_owned(),
+    }
+}
+
+/// How it ended, as the name of the moment at which it did.
+pub fn ended_by(how: &How) -> &'static str {
+    match how {
+        How::AnsweredHere { .. } => "Answered",
+        How::AnsweredInItsTerminal { .. } => "Answered in its terminal",
+        How::WentOn { .. } => "It went on",
+    }
+}
+
+pub fn undoing(undoing: Undoing) -> &'static str {
+    match undoing {
+        Undoing::CanBeUndone => "Yes",
+        Undoing::Final => "No",
+        Undoing::Unknown => "Not known",
+    }
+}
+
+/// What the one who asks does at `now`, and for how long, or nothing when nobody knows.
+pub fn standing(standing: Standing, now: Timestamp) -> Option<(&'static str, String)> {
+    match standing {
+        Standing::StandsStill { since } => Some(("stands still", span(since, now))),
+        Standing::WorksOn => Some(("works on", String::new())),
+        Standing::NotKnown => None,
+    }
+}
+
+pub fn span(since: Timestamp, now: Timestamp) -> String {
+    let minutes = (now - since).num_minutes().max(0);
+    match minutes {
+        0..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+/// The day of `at` as a heading says it at `now`.
+pub fn day(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+    let at = at.with_timezone(&zone).date_naive();
+    let today = now.with_timezone(&zone).date_naive();
+    match (today - at).num_days() {
+        ..=0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        2..7 => at.format("%A").to_string(),
+        _ => at.format("%-d %B %Y").to_string(),
+    }
+}
+
+pub fn time(at: Timestamp, zone: FixedOffset) -> String {
+    let at: DateTime<FixedOffset> = at.with_timezone(&zone);
+    at.format("%H:%M").to_string()
+}
+
+/// That nobody can say that nothing is open, and a quieter line under it.
+pub fn not_known(what: NotKnown) -> (&'static str, &'static str) {
+    match what {
+        NotKnown::NotSaidYet => ("Asking what waits for you…", ""),
+        NotKnown::NotServed => ("This daemon does not serve questions yet.", ""),
+    }
+}
+
+/// How many came since nothing was open any more.
+pub fn came(so_many: usize) -> String {
+    match so_many {
+        1 => "1 question came meanwhile".to_owned(),
+        _ => format!("{so_many} questions came meanwhile"),
+    }
+}
+
+/// What the button says that shows them.
+pub fn show(so_many: usize) -> &'static str {
+    match so_many {
+        1 => "Show it",
+        _ => "Show them",
+    }
+}
+
+/// What I said, on one line: the answers that I took and my words, one part after the other.
+pub fn said(question: Option<&Question>, given: &[PartGiven]) -> String {
+    let parts = question.map(Question::parts).unwrap_or_default();
+    let says = given.iter().enumerate().flat_map(|(at, given)| {
+        let choices = parts.get(at).map(|it| it.choices.as_slice());
+        let answers = given.answers.iter().map(move |number| {
+            let choice = choices.and_then(|it| it.get(number.checked_sub(1)?));
+            choice.map_or_else(
+                || format!("answer {number}"),
+                |it| on_one_line(it.answer.as_str()),
+            )
+        });
+        answers.chain(given.words.iter().map(|it| on_one_line(it.as_str())))
+    });
+    says.collect::<Vec<_>>().join(" · ")
+}
+
+/// Why an answer was not sent, with what it was, which is nowhere else, and what counts in its place.
+pub fn dropped(
+    question: Option<&Question>,
+    given: &[PartGiven],
+    counts: Option<&[PartGiven]>,
+) -> String {
+    let mine = said(question, given);
+    match counts {
+        Some(counts) => format!(
+            "The question has another answer, which counts: “{}”. You said: “{mine}”",
+            said(question, counts)
+        ),
+        None => format!("The question does not wait any more. You said: “{mine}”"),
+    }
+}
+
+/// Why a question waits no more, as far as the daemon says it.
+pub fn left(over: Option<&Over>) -> &'static str {
+    match over.map(|it| &it.how) {
+        Some(api::How::Answered) => "It was answered, and its agent has that.",
+        Some(api::How::InItsTerminal { .. }) => "It was answered in its terminal.",
+        Some(api::How::WentOn) => "Its agent went on without an answer.",
+        Some(api::How::NotKnown) => "Its agent went on.",
+        Some(api::How::AskerGone) => "Its agent runs no more.",
+        Some(api::How::Unknown) | None => LEFT,
+    }
+}
+
+/// How many are for later, on the last line of the list.
+pub fn for_later(count: usize) -> String {
+    format!("{count} for later")
+}
+
+/// What the row says of my answer, for as long as I can do something with it or do not know what became of it. Then what is
+/// said of it, which is short.
+pub fn mine(
+    question: &Question,
+    mine: &MyAnswer,
+    now: Timestamp,
+    zone: FixedOffset,
+) -> Option<(String, String)> {
+    let is = match &mine.is {
+        AnswerIs::Held(Holds::Until(at)) => format!("{} s", seconds(*at, now)),
+        AnswerIs::Held(Holds::NotHeard | Holds::NotKnown) => "not sent yet".to_owned(),
+        AnswerIs::MayBeSent { .. } => "tries again".to_owned(),
+        AnswerIs::Later { until } => time(*until, zone),
+        AnswerIs::Dropped => "not sent".to_owned(),
+        AnswerIs::OnItsWay | AnswerIs::Sent => return None,
+    };
+    let says = match &mine.is {
+        AnswerIs::Later { .. } => "Later".to_owned(),
+        _ => said(Some(question), &mine.given),
+    };
+    Some((says, is))
+}
+
+/// How my answer stands, under the question.
+pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> String {
+    match mine {
+        AnswerIs::Held(holds) => held(holds, now),
+        AnswerIs::OnItsWay => "Sending…".to_owned(),
+        AnswerIs::MayBeSent { reason } => format!(
+            "It may have been sent: {reason}. HQ tries again by itself, and it counts once."
+        ),
+        AnswerIs::Sent => "You answered.".to_owned(),
+        AnswerIs::Dropped => "This was not sent: the question does not wait any more.".to_owned(),
+        AnswerIs::Later { until } => format!("It is back at {}.", time(*until, zone)),
+    }
+}
+
+/// How many whole seconds are left until `at`.
+fn seconds(at: Timestamp, now: Timestamp) -> i64 {
+    ((at - now).num_milliseconds().max(0) + 999) / 1000
+}
+
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What an answer is held for at `now`.
+fn held(holds: &Holds, now: Timestamp) -> String {
+    match holds {
+        Holds::Until(at) => {
+            let left = (*at - now).num_milliseconds().max(0);
+            format!("Leaves in {} s", (left + 999) / 1000)
+        }
+        Holds::NotHeard => {
+            "Not sent yet: HQ does not hear the daemon. It leaves once it does.".to_owned()
+        }
+        Holds::NotKnown => {
+            "Not sent yet: it is not known whether the question still waits.".to_owned()
+        }
+    }
+}

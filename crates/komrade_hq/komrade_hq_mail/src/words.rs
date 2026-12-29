@@ -10,7 +10,6 @@ use crate::view::{Empty, Older, Over, ReplyIs, ReplyView};
 pub fn filter(filter: Filter) -> &'static str {
     match filter {
         Filter::Unread => "Unread",
-        Filter::WaitsForMe => "Waits for me",
         Filter::All => "All",
     }
 }
@@ -21,7 +20,6 @@ pub fn empty(empty: Empty) -> (&'static str, &'static str) {
         Empty::NotRead => ("Reading the mail…", ""),
         Empty::NoMail => ("No mail, Komrade.", ""),
         Empty::NothingUnread => ("Nothing is unread, and nothing waits for you.", ""),
-        Empty::NothingWaits => ("Nothing waits for you.", ""),
         Empty::NotFound => ("No safehouse has these words.", "esc ends the search"),
     }
 }

@@ -29,6 +29,10 @@ const SETTLES_IN: Duration = Duration::from_secs(2);
 /// Longer than a tile is selected before its terminal is attached to.
 const ATTACHES_IN: Duration = Duration::from_secs(1);
 
+/// How long the questions stand there before a key is pressed at them. Those that answer rest for a while after a question
+/// came, and the ones of the fixtures came just now.
+const ANSWERS_IN: Duration = Duration::from_secs(1);
+
 /// Why the window was not drawn into an image.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DrawError {
@@ -109,6 +113,9 @@ pub fn draw(
     // where the next key goes.
     let pressed_a_key = !keys.is_empty();
     for key in keys {
+        if cx.update(|cx| hq.read(cx).is_at_the_questions()) {
+            std::thread::sleep(ANSWERS_IN);
+        }
         cx.update_window(window, |_, window, cx| {
             window.draw(cx).clear(cx);
             window.dispatch_keystroke(key, cx);

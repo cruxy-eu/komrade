@@ -1,4 +1,4 @@
-//! What those who take part in a safehouse are called on its screen: as short as tells them apart.
+//! What those who write to me are called on a screen: as short as tells them apart.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,7 +7,7 @@ use komrade_kernel::{Address, WorkspaceAddress};
 /// What I am called.
 const YOU: &str = "You";
 
-/// The names of those who take part in a safehouse.
+/// The names of those on a screen, such as the ones who take part in a safehouse.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names {
     of: BTreeMap<Address, String>,

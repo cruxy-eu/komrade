@@ -6,19 +6,19 @@ use komrade_hq_shell::{Timestamp, Within};
 use komrade_kernel::SafehouseId;
 use komrade_walkie_talkie_api::{LastMessage, ListedSafehouse, MyMail};
 
-use crate::view::{AsksView, Empty, FilterView, ListView, Older, RowView, Shown};
+use crate::view::{Empty, FilterView, ListView, Older, RowView, Shown};
 
-/// What has to be left for me in a safehouse for it to be listed.
+/// What has to be left for me in a safehouse for it to be listed. None is for
+/// questions alone: they leave the mail for a place of their own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
     /// What is unread, and what waits for me though I read it.
     Unread,
-    WaitsForMe,
     All,
 }
 
 impl Filter {
-    pub const ALL: [Self; 3] = [Self::Unread, Self::WaitsForMe, Self::All];
+    pub const ALL: [Self; 2] = [Self::Unread, Self::All];
 }
 
 /// What is left for me in a safehouse.
@@ -48,7 +48,6 @@ impl Left {
 struct Row {
     safehouse: ListedSafehouse,
     left: Left,
-    asks: Option<AsksView>,
 }
 
 impl Row {
@@ -60,16 +59,9 @@ impl Row {
             },
             |mine| Left::in_mine(mine, &safehouse.id),
         );
-        let waits = mine.into_iter().flat_map(|it| &it.waits);
-        let waits = waits.filter(|it| it.safehouse == safehouse.id);
-        let asks = waits.min_by_key(|it| it.sent_at).map(|it| AsksView {
-            kind: it.kind,
-            subject: it.subject.as_ref().unwrap_or(&it.body).clone(),
-        });
         Self {
             safehouse: safehouse.clone(),
             left,
-            asks,
         }
     }
 
@@ -82,7 +74,6 @@ impl Row {
     fn passes(&self, filter: Filter) -> bool {
         match filter {
             Filter::Unread => self.left.is_something(),
-            Filter::WaitsForMe => self.left.waits,
             Filter::All => true,
         }
     }
@@ -359,27 +350,17 @@ impl List {
         let selected = self.selected.as_ref().map(Selected::id);
         let rows: Vec<_> = self
             .drawn()
-            .map(
-                |Row {
-                     safehouse,
-                     left,
-                     asks,
-                 }| RowView {
-                    id: safehouse.id.clone(),
-                    subject: safehouse.subject.clone(),
-                    opened_by: safehouse.opened_by.clone(),
-                    with: safehouse.with.clone(),
-                    unread: left.unread,
-                    waits: left.waits,
-                    last_at: safehouse.last_at,
-                    last: safehouse.last.clone(),
-                    asks: match self.filter {
-                        Filter::WaitsForMe => asks.clone(),
-                        Filter::Unread | Filter::All => None,
-                    },
-                    is_selected: Some(&safehouse.id) == selected,
-                },
-            )
+            .map(|Row { safehouse, left }| RowView {
+                id: safehouse.id.clone(),
+                subject: safehouse.subject.clone(),
+                opened_by: safehouse.opened_by.clone(),
+                with: safehouse.with.clone(),
+                unread: left.unread,
+                waits: left.waits,
+                last_at: safehouse.last_at,
+                last: safehouse.last.clone(),
+                is_selected: Some(&safehouse.id) == selected,
+            })
             .collect();
         ListView {
             shown,
@@ -394,7 +375,7 @@ impl List {
             unreadable: listed.unreadable.to_vec(),
             older: match self.filter {
                 Filter::All if self.drawn().next().is_some() => listed.older,
-                Filter::All | Filter::Unread | Filter::WaitsForMe => Older::None,
+                Filter::All | Filter::Unread => Older::None,
             },
             trouble,
         }
@@ -409,7 +390,6 @@ impl List {
         }
         match self.filter {
             Filter::Unread => Empty::NothingUnread,
-            Filter::WaitsForMe => Empty::NothingWaits,
             Filter::All => Empty::NoMail,
         }
     }

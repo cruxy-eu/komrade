@@ -1,0 +1,617 @@
+//! One question with everything that is known of it: who asks, what each answer leads to, and the facts next to it.
+
+use std::rc::Rc;
+
+use crate::answers::{AnswerIs, Holds};
+use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui_component::input::{Textarea, TextareaState};
+use komrade_hq_theme::bits::{kbd, once};
+use komrade_hq_theme::{Icon, Theme};
+use komrade_questions_api::{PartGiven, QuestionText};
+
+use super::{Around, DIMMED, Run};
+use crate::question::{
+    Advice, AnsweredWhere, Asked, Choice, How, Kind, Part, Pick, Reference, Undoing,
+};
+use crate::state::{QuestionsCommand, RowIs, RowView};
+use crate::words;
+use crate::writing::{Began, Saying, Writing, says};
+
+/// How wide the question is, the facts next to it, and what is between them.
+const WIDTH: f32 = 680.;
+const FACTS_WIDTH: f32 = 200.;
+const GAP: f32 = 44.;
+
+/// What stays free at both sides at least.
+const MARGIN: f32 = 24.;
+
+/// What I have for the question that I am at, and its field, of which there is one.
+pub(super) struct Answering<'a> {
+    pub writing: &'a Writing,
+    pub field: &'a Entity<TextareaState>,
+}
+
+/// The question of `row`, in the middle of so much `width`. Where the facts have no room next to it they are under it.
+pub(super) fn question(
+    row: &RowView,
+    answering: Option<&Answering>,
+    around: &Around,
+    width: f32,
+    theme: &Theme,
+    run: &Run,
+) -> Div {
+    let has_room = width >= WIDTH + GAP + FACTS_WIDTH + 2. * MARGIN;
+    let is_typed_on = answering.is_some() && !row.takes_an_answer();
+    let is_over = row.is == RowIs::Left && !is_typed_on;
+    let given = given_of(row);
+    let several = row.question.parts().len() > 1;
+    let asked = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .map(|it| match has_room {
+            true => it.w(px(WIDTH)).flex_none(),
+            false => it.w_full().max_w(px(WIDTH)),
+        })
+        .child(who_asks(row, around, theme))
+        .map(|it| match &row.question.asked {
+            Asked::Choice { parts } if row.takes_an_answer() || is_typed_on => {
+                it.child(to_answer(row, parts, answering, theme, run))
+            }
+            Asked::Choice { parts } => it.children(parts.iter().enumerate().map(|(at, part)| {
+                let given = given.map(|it| it.get(at));
+                part_of(part, several, given, None, theme, run)
+            })),
+            Asked::Plan { title: says, plan } => {
+                it.child(title(says, theme)).child(boxed(plan, theme))
+            }
+            Asked::Alarm { title: says, more } => it
+                .child(title(says, theme))
+                .children(more.as_ref().map(|it| text(it, theme))),
+            Asked::Permission { wants } => it
+                .child(heading(words::title(&row.question), theme))
+                .children(wants.as_ref().map(|wants| {
+                    boxed(wants, theme)
+                        .font_family(theme.mono.clone())
+                        .text_size(theme.code_size)
+                })),
+            Asked::SomethingElse => it.child(heading(words::title(&row.question), theme)),
+        })
+        .children(how_it_stands(row, around, theme, run))
+        .children(
+            is_typed_on.then(|| div().text_color(theme.orange).child(words::NOTHING_IS_SENT)),
+        );
+    let facts = facts(row, around, theme, run);
+    div()
+        .w_full()
+        .flex()
+        .justify_center()
+        .px(px(MARGIN))
+        .when(is_over, |it| it.opacity(DIMMED))
+        .map(|it| match has_room {
+            true => it
+                .gap(px(GAP))
+                .child(asked)
+                .child(facts.w(px(FACTS_WIDTH)).flex_none().flex_col().gap(px(17.))),
+            false => it.child(
+                div()
+                    .w_full()
+                    .max_w(px(WIDTH))
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.))
+                    .child(asked)
+                    .child(facts.flex_wrap().gap_x(px(32.)).gap_y(px(14.))),
+            ),
+        })
+}
+
+/// What I answered, when it is known.
+fn given_of(row: &RowView) -> Option<&[PartGiven]> {
+    let sent = match &row.is {
+        RowIs::Open { sent, .. } => sent.as_ref(),
+        RowIs::Left | RowIs::Decided(_) => None,
+    };
+    // What the daemon has is newer than what I sent from here.
+    if let Some(mine) = &row.mine
+        && (sent.is_none() || mine.is != AnswerIs::Sent)
+    {
+        return Some(&mine.given);
+    }
+    match &row.is {
+        RowIs::Open { sent, .. } => sent.as_ref().map(|it| it.given.as_slice()),
+        RowIs::Left => None,
+        RowIs::Decided(ended) => match &ended.how {
+            How::AnsweredHere { given } => Some(given),
+            How::AnsweredInItsTerminal { given } => given.as_deref(),
+            // None of its answers is mine.
+            How::WentOn { .. } => Some(&[]),
+        },
+    }
+}
+
+fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
+    let standing = match &row.is {
+        RowIs::Open { standing, .. } => words::standing(*standing, around.now),
+        RowIs::Left | RowIs::Decided(_) => None,
+    };
+    let ring = div()
+        .size(px(12.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(theme.blue)
+        .child(div().size(px(5.)).rounded_full().bg(theme.blue));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(9.))
+        .text_color(theme.muted)
+        .children(standing.is_some().then_some(ring))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_family(theme.mono.clone())
+                .text_size(px(12.))
+                .text_color(theme.text_2)
+                .child(words::whole_name(&row.question.asker)),
+        )
+        .children(
+            row.question
+                .references
+                .iter()
+                .map(|it| reference(it, theme)),
+        )
+        .child(match row.is {
+            RowIs::Decided(_) => "asked",
+            RowIs::Open { .. } | RowIs::Left => "asks",
+        })
+        .child(div().flex_1())
+        .children(standing.map(|(does, so_long)| {
+            div()
+                .flex_none()
+                .flex()
+                .gap(px(4.))
+                .child(div().text_color(theme.blue).child(does))
+                .child(so_long)
+        }))
+}
+
+fn reference(it: &Reference, theme: &Theme) -> Div {
+    let icon = match it {
+        Reference::PullRequest(_) => Some(Icon::PullRequest),
+        Reference::Ticket(_) => None,
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .px(px(6.))
+        .py(px(1.))
+        .rounded(px(5.))
+        .bg(theme.raised)
+        .text_size(theme.small_size)
+        .text_color(theme.text_2)
+        .children(icon.map(|it| it.in_colour(theme.muted)))
+        .child(words::reference(it))
+}
+
+fn heading(says: String, theme: &Theme) -> Div {
+    div()
+        .text_size(px(20.))
+        .line_height(px(27.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.text)
+        .child(says)
+}
+
+fn title(says: &QuestionText, theme: &Theme) -> Div {
+    heading(says.as_str().to_owned(), theme)
+}
+
+fn text(says: &QuestionText, theme: &Theme) -> Div {
+    div()
+        .text_size(px(14.))
+        .text_color(theme.text_2)
+        .child(says.as_str().to_owned())
+}
+
+/// A text of more than a line that is not mine and not its question.
+fn boxed(says: &QuestionText, theme: &Theme) -> Div {
+    div()
+        .p(px(12.))
+        .rounded(px(8.))
+        .bg(theme.panel_2)
+        .text_color(theme.text_2)
+        .child(says.as_str().to_owned())
+}
+
+/// The question while I can answer it: one part, with what I have for it, and under it what I can say else.
+fn to_answer(
+    row: &RowView,
+    parts: &[Part],
+    answering: Option<&Answering>,
+    theme: &Theme,
+    run: &Run,
+) -> Div {
+    let at = answering.map_or(0, |it| it.writing.part);
+    let Some(part) = parts.get(at) else {
+        return div();
+    };
+    let began = answering.and_then(|it| it.writing.here());
+    let is_taken = began.is_some_and(|it| !it.answers.is_empty());
+    let several = parts.len() > 1;
+    let steps = several.then(|| steps(parts, at, answering.map(|it| it.writing), theme, run));
+    let that_is_all = (part.pick == Pick::Several).then(|| {
+        let go_on = button("that-is-all", QuestionsCommand::GoOn, theme, run);
+        go_on
+            .when(is_taken, |it| it.bg(theme.accent).text_color(gpui::white()))
+            .child(words::THAT_IS_ALL)
+            .child(kbd("↵", theme))
+    });
+    let say = |name: &'static str, saying| {
+        button(name, QuestionsCommand::Say(saying), theme, run).child(name_of(saying, part))
+    };
+    let is_final = row.question.kind() == Kind::Final;
+    let you_decide = (!several && !is_final).then(|| say("you-decide", Saying::YouDecide));
+    let explain = (!several).then(|| say("explain", Saying::Explain));
+    let none = (!several).then(|| say("none-of-these", Saying::NoneOfThese));
+    let later = button("later", QuestionsCommand::Later, theme, run).child("Later");
+    let field = match answering {
+        Some(it) => div()
+            .flex_1()
+            .min_w_0()
+            .child(Textarea::new(it.field).appearance(false).bordered(false)),
+        None => div().text_color(theme.faint).child(words::OWN_WORDS),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .children(steps.map(|it| it.mb(px(12.))))
+        .child(part_of(part, false, None, began, theme, run))
+        .children(row.takes_an_answer().then(|| {
+            div()
+                .mt(px(12.))
+                .flex()
+                .flex_wrap()
+                .gap(px(6.))
+                .children(that_is_all)
+                .children(you_decide)
+                .children(explain)
+                .child(later)
+                .children(none)
+        }))
+        .child(
+            div()
+                .mt(px(9.))
+                .min_h(px(38.))
+                .flex()
+                .items_center()
+                .px(px(12.))
+                .py(px(4.))
+                .rounded(px(9.))
+                .bg(theme.raised)
+                .child(field),
+        )
+}
+
+fn name_of(saying: Saying, part: &Part) -> &'static str {
+    match saying {
+        Saying::YouDecide => "You decide",
+        Saying::Explain if part.recommends().is_some() => "Explain",
+        Saying::Explain => says(saying, part),
+        Saying::NoneOfThese => "None of these",
+    }
+}
+
+/// The parts of a question by their names, of which I am at one. Those that I have something for have a tick.
+fn steps(parts: &[Part], at: usize, writing: Option<&Writing>, theme: &Theme, run: &Run) -> Div {
+    let step = |(number, part): (usize, &Part)| {
+        let is_here = number == at;
+        let began = writing.and_then(|it| it.parts.get(number));
+        let is_done = !is_here && began.is_some_and(|it| !it.is_empty());
+        let name = part.title.as_ref().map(|it| it.as_str().to_owned());
+        let name = name.unwrap_or_else(|| format!("{}", number + 1));
+        let run = Rc::clone(run);
+        let hover = theme.hover;
+        div()
+            .id(("part", number))
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .h(px(26.))
+            .px(px(10.))
+            .rounded(px(7.))
+            .cursor_pointer()
+            .map(|it| match is_here {
+                true => it.bg(theme.select).text_color(theme.text),
+                false => it
+                    .text_color(theme.muted)
+                    .hover(move |style| style.bg(hover)),
+            })
+            .on_click(once(move |window, cx| {
+                run(QuestionsCommand::GoToPart(number), window, cx);
+            }))
+            .children(is_done.then(|| Icon::Tick.in_colour(theme.green)))
+            .child(name)
+    };
+    let steps = parts.iter().enumerate().map(step);
+    div().flex().flex_wrap().gap(px(4.)).children(steps)
+}
+
+pub(super) fn button(
+    name: &'static str,
+    command: QuestionsCommand,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    let hover = theme.hover;
+    div()
+        .id(name)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .h(px(30.))
+        .px(px(12.))
+        .rounded(px(7.))
+        .bg(theme.raised)
+        .text_color(theme.text_2)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hover))
+        .on_click(once(move |window, cx| run(command.clone(), window, cx)))
+}
+
+/// One part of a question. `began` is there while I can answer it, and `given` is there once it is answered or over, and has what I said to it, if I did.
+fn part_of(
+    part: &Part,
+    is_one_of_several: bool,
+    given: Option<Option<&PartGiven>>,
+    began: Option<&Began>,
+    theme: &Theme,
+    run: &Run,
+) -> Div {
+    let quiet = |says: String| {
+        div()
+            .text_size(theme.small_size)
+            .text_color(theme.muted)
+            .child(says)
+    };
+    let name = part.title.as_ref().filter(|_| is_one_of_several);
+    let nothing_recommended = match &part.advice {
+        Some(Advice::Nothing { why }) => {
+            Some(komrade_hq_shell::words::recommends_nothing(why.as_str()))
+        }
+        Some(Advice::Recommends { .. } | Advice::Unknown) | None => None,
+    };
+    let words = given.flatten().and_then(|it| it.words.as_ref());
+    let choices = part.choices.iter().zip(1..);
+    let choices: Vec<_> = choices
+        .map(|(choice, number)| choice_of(part, choice, number, given, began, theme, run))
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .children(name.map(|it| quiet(it.as_str().to_owned())))
+        .child(title(&part.text, theme))
+        .children(part.more.as_ref().map(|it| text(it, theme).mb(px(4.))))
+        .children((part.pick == Pick::Several).then(|| quiet(words::SEVERAL.to_owned())))
+        .children(choices)
+        .children(nothing_recommended.filter(|_| given.is_none()).map(quiet))
+        .children(part.is_cut.then(|| quiet(words::CUT.to_owned())))
+        .children(words.map(|it| {
+            boxed(it, theme)
+                .border_1()
+                .border_color(theme.green)
+                .text_color(theme.text)
+        }))
+}
+
+fn choice_of(
+    part: &Part,
+    choice: &Choice,
+    number: usize,
+    given: Option<Option<&PartGiven>>,
+    began: Option<&Began>,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
+    let recommended = part.recommends().filter(|(answer, _)| *answer == number);
+    let is_mine = given
+        .flatten()
+        .is_some_and(|it| it.answers.contains(&number));
+    let is_taken = began.is_some_and(|it| it.answers.contains(&number));
+    let run = Rc::clone(run);
+    let bright = theme.accent;
+    // Once it is answered, what I took is what counts.
+    let is_marked = recommended.is_some() && given.is_none();
+    let label = match (is_mine, recommended.is_some()) {
+        (true, _) => Some(("your answer", theme.green)),
+        (false, true) => Some(("recommended", theme.accent_text)),
+        (false, false) => None,
+    };
+    let why = recommended.and_then(|(_, why)| why).map(|why| {
+        div()
+            .text_color(theme.text_2)
+            .child(words::because(why.as_str()))
+    });
+    div()
+        .id(SharedString::from(format!("choice:{number}")))
+        .when(began.is_some(), |it| {
+            it.cursor_pointer()
+                .hover(move |style| style.border_color(bright))
+                .on_click(once(move |window, cx| {
+                    run(QuestionsCommand::Choose(number), window, cx);
+                }))
+        })
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .px(px(12.))
+        .py(px(10.))
+        .rounded(px(8.))
+        .border_1()
+        .map(|it| match (is_mine || is_taken, is_marked) {
+            (true, _) => it.border_color(theme.green).bg(theme.green_soft),
+            (false, true) => it.border_color(theme.accent).bg(theme.accent_soft),
+            (false, false) => it.border_color(theme.line_2).bg(theme.panel_2),
+        })
+        .when(given.is_some() && !is_mine, |it| it.opacity(DIMMED))
+        .child(kbd(&number.to_string(), theme).flex_none())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5))
+                .child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap_x(px(9.))
+                        .child(
+                            div()
+                                .text_size(theme.text_size)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text)
+                                .child(choice.answer.as_str().to_owned()),
+                        )
+                        .children(label.map(|(says, colour)| div().text_color(colour).child(says))),
+                )
+                .children(
+                    choice
+                        .leads_to
+                        .as_ref()
+                        .map(|it| div().text_color(theme.muted).child(it.as_str().to_owned())),
+                )
+                .children(why),
+        )
+        .children(is_taken.then(|| Icon::Tick.in_colour(theme.green)))
+}
+
+/// What is to say under it: where it is answered, or how it ended.
+fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Option<Div> {
+    let quiet = |says: String| div().text_color(theme.muted).child(says);
+    if let Some(mine) = &row.mine
+        && !row.is_open()
+    {
+        let id = &row.question.id;
+        let says = words::how_mine_stands(&mine.is, around.now, around.zone);
+        let undo = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. }).then(|| {
+            button(
+                "take-back",
+                QuestionsCommand::TakeBack(id.clone()),
+                theme,
+                run,
+            )
+            .child("Undo")
+        });
+        let all_the_same = matches!(mine.is, AnswerIs::Held(Holds::NotHeard | Holds::NotKnown));
+        let all_the_same = all_the_same.then(|| {
+            let send = QuestionsCommand::SendAllTheSame(id.clone());
+            button("all-the-same", send, theme, run).child("Send all the same")
+        });
+        return Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.))
+                .child(quiet(says).mr(px(6.)))
+                .children(undo)
+                .children(all_the_same),
+        );
+    }
+    match &row.is {
+        RowIs::Open { sent: Some(_), .. } if !row.is_open() => Some(quiet(words::SENT.to_owned())),
+        RowIs::Open {
+            answered: AnsweredWhere::InItsTerminal,
+            sent,
+            ..
+        } => Some(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(to_its_terminal(theme, run))
+                .child(quiet(match sent {
+                    Some(_) => words::NOT_TAKEN.to_owned(),
+                    None => words::in_its_terminal(&row.question).to_owned(),
+                })),
+        ),
+        RowIs::Open { .. } => None,
+        RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
+        RowIs::Decided(ended) => match &ended.how {
+            How::WentOn { with } => Some(quiet(words::went_on(with.as_ref())).italic()),
+            How::AnsweredInItsTerminal { given: None } => {
+                Some(quiet(words::NOT_KNOWN_WITH_WHAT.to_owned()))
+            }
+            How::AnsweredHere { .. } | How::AnsweredInItsTerminal { given: Some(_) } => None,
+        },
+    }
+}
+
+fn to_its_terminal(theme: &Theme, run: &Run) -> Stateful<Div> {
+    button("its-terminal", QuestionsCommand::GoToSession, theme, run)
+        .child(Icon::Session.in_colour(theme.muted))
+        .child("Open its terminal")
+        .child(kbd("T", theme))
+}
+
+/// What is known around the question. What nobody said has no line.
+fn facts(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Div {
+    let known = &row.question.facts;
+    let fact = |name: &'static str| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .text_size(px(12.5))
+            .text_color(theme.text_2)
+            .child(div().text_color(theme.faint).child(name))
+    };
+    let said = |name, says: &Option<QuestionText>| {
+        let says = says.as_ref()?;
+        Some(fact(name).child(says.as_str().to_owned()))
+    };
+    let undoing = known.undoing.map(|it| {
+        let colour = match it {
+            Undoing::CanBeUndone => theme.text_2,
+            Undoing::Final | Undoing::Unknown => theme.orange,
+        };
+        fact("Can be undone").child(div().text_color(colour).child(words::undoing(it)))
+    });
+    let answered = match &row.is {
+        RowIs::Decided(ended) => Some(fact(words::ended_by(&ended.how)).child(
+            komrade_hq_shell::words::moment(ended.at, around.now, around.zone),
+        )),
+        RowIs::Open { .. } | RowIs::Left => None,
+    };
+    let run = Rc::clone(run);
+    let session = div()
+        .id("its-session")
+        .flex()
+        .items_center()
+        .gap(px(7.))
+        .text_color(theme.accent_text)
+        .cursor_pointer()
+        .hover(|style| style.underline())
+        .on_click(once(move |window, cx| {
+            run(QuestionsCommand::GoToSession, window, cx);
+        }))
+        .child(Icon::Session.in_colour(theme.accent_text))
+        .child("Its session");
+    div()
+        .flex()
+        .children(answered)
+        .children(said("Waits for it", &known.holds_up))
+        .children(said("If you say nothing", &known.without_an_answer))
+        .children(undoing)
+        .child(fact("More").child(session))
+}

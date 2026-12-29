@@ -34,6 +34,20 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
     })
 }
 
+/// Why an agent recommends the answer that this stands under.
+pub fn recommended(why: &str) -> String {
+    format!("Recommended: {}", on_one_line(why))
+}
+
+/// Why an agent recommends none of its answers.
+pub fn recommends_nothing(why: &str) -> String {
+    format!("It recommends nothing: {}", on_one_line(why))
+}
+
+fn on_one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A moment as the window writes it at `now`: the time alone on the day of `now`, and with its day otherwise.
 pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
     let at: DateTime<FixedOffset> = at.with_timezone(&zone);

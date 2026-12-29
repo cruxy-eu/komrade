@@ -1,0 +1,215 @@
+//! What I am saying to a question and did not answer yet: the numbers that I took in each part, and my words.
+
+use std::collections::BTreeSet;
+
+use komrade_questions_api::{PartGiven, QuestionText};
+
+use crate::question::{Kind, Part, Pick, Question};
+
+/// What I began to say to one question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Writing {
+    /// The part that I am at, from 0.
+    pub part: usize,
+    /// For each part, in their order.
+    pub parts: Vec<Began>,
+}
+
+/// What I have for one part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Began {
+    pub answers: BTreeSet<usize>,
+    /// What is in the field.
+    pub words: QuestionText,
+}
+
+/// What I say with one key, and without a word of my own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Saying {
+    YouDecide,
+    /// Explain it and ask me again, or recommend something when its agent did not.
+    Explain,
+    NoneOfThese,
+}
+
+impl Default for Began {
+    fn default() -> Self {
+        Self {
+            answers: BTreeSet::new(),
+            words: QuestionText::new(""),
+        }
+    }
+}
+
+impl Began {
+    pub fn is_empty(&self) -> bool {
+        self.answers.is_empty() && self.words.as_str().trim().is_empty()
+    }
+
+    fn given(&self) -> PartGiven {
+        let words = self.words.as_str().trim();
+        PartGiven {
+            answers: self.answers.clone(),
+            words: (!words.is_empty()).then(|| QuestionText::new(words)),
+        }
+    }
+}
+
+impl Writing {
+    pub(crate) fn to(question: &Question) -> Self {
+        Self {
+            part: 0,
+            parts: vec![Began::default(); question.parts().len()],
+        }
+    }
+
+    /// What I have for the part that I am at.
+    pub fn here(&self) -> Option<&Began> {
+        self.parts.get(self.part)
+    }
+
+    fn here_mut(&mut self) -> Option<&mut Began> {
+        self.parts.get_mut(self.part)
+    }
+
+    pub(crate) fn go_to(&mut self, part: usize) {
+        if part < self.parts.len() {
+            self.part = part;
+        }
+    }
+
+    /// The same for the parts that `question` has now, which can be others than they were.
+    pub(crate) fn fits(&self, question: &Question) -> Self {
+        let mut parts = self.parts.clone();
+        parts.resize(question.parts().len(), Began::default());
+        Self {
+            part: self.part.min(parts.len().saturating_sub(1)),
+            parts,
+        }
+    }
+
+    pub(crate) fn write(&mut self, words: QuestionText) {
+        if let Some(here) = self.here_mut() {
+            here.words = words;
+        }
+    }
+
+    /// Takes the answer with this number. Where I can choose several, the same one again leaves it out, and nothing goes on
+    /// by itself.
+    pub(crate) fn choose(&mut self, question: &Question, number: usize) -> Option<Vec<PartGiven>> {
+        let part = question.parts().get(self.part)?;
+        part.offers(number).then_some(())?;
+        let here = self.here_mut()?;
+        match part.pick {
+            Pick::One => {
+                here.answers = BTreeSet::from([number]);
+                self.goes_on()
+            }
+            Pick::Several => {
+                if !here.answers.remove(&number) {
+                    here.answers.insert(number);
+                }
+                None
+            }
+        }
+    }
+
+    /// Goes on with what I have for this part, or else with what is recommended. What nothing takes back is never taken
+    /// so.
+    pub(crate) fn go_on(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
+        let part = question.parts().get(self.part)?;
+        let here = self.here_mut()?;
+        if here.is_empty() {
+            let (number, _) = part.recommends()?;
+            if question.kind() == Kind::Final {
+                return None;
+            }
+            here.answers = BTreeSet::from([number]);
+        }
+        self.goes_on()
+    }
+
+    /// Goes on with what is in the field. A number at its beginning takes that answer: "1, but …".
+    pub(crate) fn submit(&mut self, question: &Question) -> Option<Vec<PartGiven>> {
+        let part = question.parts().get(self.part)?;
+        let here = self.here_mut()?;
+        if here.words.as_str().trim().is_empty() {
+            return None;
+        }
+        if let Some((number, words)) = number_in(here.words.as_str(), part) {
+            match part.pick {
+                Pick::One => here.answers = BTreeSet::from([number]),
+                Pick::Several => {
+                    here.answers.insert(number);
+                }
+            }
+            here.words = QuestionText::new(words);
+        }
+        self.goes_on()
+    }
+
+    /// Says one of the things that need no words of mine, with those that I have in the field. It is for a question of one
+    /// part.
+    pub(crate) fn say(&self, question: &Question, saying: Saying) -> Option<Vec<PartGiven>> {
+        let [part] = question.parts() else {
+            return None;
+        };
+        if saying == Saying::YouDecide && question.kind() == Kind::Final {
+            return None;
+        }
+        let says = says(saying, part);
+        let words = self.here()?.words.as_str().trim();
+        let words = match words.is_empty() {
+            true => says.to_owned(),
+            false => format!("{says} {words}"),
+        };
+        Some(vec![PartGiven {
+            answers: BTreeSet::new(),
+            words: Some(QuestionText::new(words)),
+        }])
+    }
+
+    /// The next part that has nothing yet, or the whole answer when each has something.
+    fn goes_on(&mut self) -> Option<Vec<PartGiven>> {
+        let after = (self.part + 1)..self.parts.len();
+        let mut left = after.chain(0..self.part);
+        match left.find(|it| self.parts[*it].is_empty()) {
+            Some(part) => {
+                self.part = part;
+                None
+            }
+            None => Some(self.parts.iter().map(Began::given).collect()),
+        }
+    }
+
+    /// I took back what I answered: what I chose in the only part would be sent by the next `⏎`.
+    pub(crate) fn is_back(&mut self) {
+        if let [only] = self.parts.as_mut_slice() {
+            only.answers.clear();
+        }
+    }
+}
+
+pub fn says(saying: Saying, part: &Part) -> &'static str {
+    match saying {
+        Saying::YouDecide => "You decide.",
+        Saying::Explain if part.recommends().is_none() => "What do you recommend?",
+        Saying::Explain => "Explain it, and ask me again.",
+        Saying::NoneOfThese => "None of these.",
+    }
+}
+
+/// The number that `words` begin with, and what is left of them: all of `2`, or up to the comma of `2, but …`. Any other
+/// number is a part of what I say, as in `2:30`.
+fn number_in<'a>(words: &'a str, part: &Part) -> Option<(usize, &'a str)> {
+    let words = words.trim();
+    let (number, rest) = words.split_once(',').unwrap_or((words, ""));
+    let number = number.trim_end();
+    if number.is_empty() || !number.bytes().all(|it| it.is_ascii_digit()) {
+        return None;
+    }
+    let number = number.parse().ok()?;
+    // A comma within a number, as in `1,000`.
+    let is_grouped = rest.starts_with(|it: char| it.is_ascii_digit());
+    (part.offers(number) && !is_grouped).then_some((number, rest.trim_start()))
+}

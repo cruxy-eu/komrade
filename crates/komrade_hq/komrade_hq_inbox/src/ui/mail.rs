@@ -15,7 +15,7 @@ use crate::words;
 /// It has two lines, as high as those of a tile.
 pub(super) const HEIGHT: f32 = 2. * AROUND + 2. * LINE + BETWEEN_LINES;
 
-/// A click on it opens the place that has the messages.
+/// A click on it goes to my mail.
 pub(super) fn card(card: &MailCard, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let hover = theme.hover;

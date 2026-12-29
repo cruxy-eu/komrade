@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use std::time::Duration;
 
+use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
@@ -21,8 +22,12 @@ use komrade_hq_inbox::{
     WorkspaceEnd,
 };
 use komrade_hq_mail::{
-    Filter as MailFilter, MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView,
-    QuestionId, Shown as MailShown,
+    MailCommand, MailEvent, MailInput, MailMessage, MailState, MailView, QuestionId,
+    Shown as MailShown,
+};
+use komrade_hq_questions::{
+    Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState,
+    QuestionsView, Shown,
 };
 use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
@@ -93,6 +98,14 @@ pub enum Input {
     MailEnded,
     /// What the streams of the messages say, and the answers to what the mail asked and told.
     Messages(MailInput),
+    /// What agents ask me, and what I decided.
+    Questions(QuestionsInput),
+    /// The stream of what agents ask me brought a message.
+    QuestionsSaid(QuestionsMessage),
+    /// The stream of what agents ask me did not open. The tasks try again, and say so each time.
+    QuestionsRefused(Refusal),
+    /// The stream of what agents ask me ended after it was open.
+    QuestionsEnded,
     /// What came of a reply that I sent.
     Replies(RepliesInput),
     /// The stream of how the tabs of the workspaces are laid out brought a message.
@@ -213,6 +226,8 @@ pub enum Command {
     Terminal(TerminalCommand),
     /// Something I did in the mail.
     Mail(MailCommand),
+    /// Something I did with what agents ask me.
+    Questions(QuestionsCommand),
     /// Something I did in the dialog that starts work.
     Start(StartCommand),
     /// Something I did with the switch of factories.
@@ -220,6 +235,9 @@ pub enum Command {
     /// Something I did in the command palette.
     Palette(PaletteCommand),
 }
+
+/// How long `⏎` does nothing after it went back from the questions, where nothing was open any more.
+const ENTER_RESTS_FOR: TimeDelta = TimeDelta::seconds(1);
 
 /// What a key that I pressed does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -286,6 +304,15 @@ pub enum Effect {
         request: RequestNumber,
         message: MessageId,
         body: MailText,
+    },
+    /// Open the stream of what agents ask me, in the place of the one that is followed, and try until it opens. Each try that
+    /// fails comes back as [`Input::QuestionsRefused`], and each message as [`Input::QuestionsSaid`].
+    FollowQuestions,
+    /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
+    /// answer may come again, and has to count once.
+    Answer {
+        question: komrade_kernel::QuestionId,
+        given: Vec<komrade_questions_client::PartGiven>,
     },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
@@ -406,6 +433,8 @@ pub enum Effect {
     },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
+    /// Scroll the question in the Briefing by so much.
+    ScrollBriefing(Distance),
     /// Scroll what the question whether a workspace ends says above its answers.
     ScrollQuestion(Toward),
 }
@@ -421,8 +450,12 @@ pub enum Event {
     Factories(FactoriesEvent),
     Mail(MailEvent),
     Replies(RepliesEvent),
-    /// This screen came to the front.
-    Screen(Screen),
+    Questions(QuestionsEvent),
+    /// This screen came to the front, and the place of the questions is there now.
+    Screen {
+        front: Screen,
+        questions: Shown,
+    },
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -436,6 +469,7 @@ pub enum Routed {
     Factories(FactoriesInput),
     Mail(MailInput),
     Replies(RepliesInput),
+    Questions(QuestionsInput),
     Task(Effect),
     /// Hand the terminals [`TerminalInput::Woke`] at this moment.
     WakeTheTerminals(Timestamp),
@@ -524,16 +558,16 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
-        Event::Inbox(InboxEvent::MailAsked) => vec![
-            Routed::Shell(ShellInput::Command(ShellCommand::Show(
+        Event::Inbox(InboxEvent::HotlineAsked) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
+                Screen::Questions,
+            )))]
+        }
+        Event::Inbox(InboxEvent::MailAsked) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
                 Screen::WalkieTalkie,
-            ))),
-            // What I searched for before may leave out what the card says.
-            Routed::Mail(MailInput::Command(MailCommand::CloseSearch)),
-            Routed::Mail(MailInput::Command(MailCommand::Show {
-                filter: MailFilter::WaitsForMe,
-            })),
-        ],
+            )))]
+        }
         Event::Inbox(InboxEvent::WentToTheWorkspace) => {
             vec![Routed::Shell(ShellInput::WentToTheList)]
         }
@@ -656,6 +690,65 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::WaitsNotKnown) => {
             vec![Routed::Inbox(InboxInput::MailWaits(Vec::new()))]
         }
+        Event::Questions(QuestionsEvent::Waits(waits)) => {
+            vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
+        }
+        Event::Questions(QuestionsEvent::SessionIsGone) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new("session".to_owned()),
+                tone: ToastTone::Warning,
+                title: "The session that asked is gone".to_owned(),
+                reason: "It ended, or the daemon does not say what the sessions do now.".to_owned(),
+                button: None,
+            }))]
+        }
+        Event::Questions(QuestionsEvent::SessionAsked { workspace, session }) => {
+            vec![Routed::Inbox(InboxInput::GoToSession {
+                workspace,
+                session,
+            })]
+        }
+        Event::Questions(QuestionsEvent::TerminalAsked(session)) => {
+            vec![Routed::Task(Effect::OpenSession { session })]
+        }
+        Event::Questions(QuestionsEvent::BriefingAsked) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::Show(
+                Screen::Briefing,
+            )))]
+        }
+        Event::Questions(QuestionsEvent::Scrolled(by)) => {
+            vec![Routed::Task(Effect::ScrollBriefing(by))]
+        }
+        Event::Questions(QuestionsEvent::Answer { question, given }) => {
+            vec![Routed::Task(Effect::Answer { question, given })]
+        }
+        Event::Questions(QuestionsEvent::FieldEntered) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
+        }
+        Event::Questions(QuestionsEvent::FieldLeft) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        Event::Questions(QuestionsEvent::NotAnswered { question, reason }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                tone: ToastTone::Warning,
+                title: "Your answer was not sent".to_owned(),
+                reason,
+                button: None,
+            }))]
+        }
+        Event::Questions(QuestionsEvent::TooLate { question }) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                tone: ToastTone::Warning,
+                title: "Too late, it has gone to the agent".to_owned(),
+                reason: "Nothing was taken back.".to_owned(),
+                button: None,
+            }))]
+        }
+        Event::Questions(QuestionsEvent::Done) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::LeavePlace))]
+        }
         Event::Replies(RepliesEvent::Changed(drafts)) => {
             vec![Routed::Mail(MailInput::Drafts(drafts))]
         }
@@ -708,7 +801,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             }))]
         }
         Event::Mail(MailEvent::WaitsForMe(waits)) => {
-            let messages = waits.iter().map(|it| it.message.clone()).collect();
+            let questions = waits.iter().map(|it| it.message.clone()).collect();
             let waits = waits.into_iter().map(|it| WaitingMail {
                 session: it.session,
                 from: it.from,
@@ -716,7 +809,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             });
             vec![
                 Routed::Inbox(InboxInput::MailWaits(waits.collect())),
-                Routed::Replies(RepliesInput::Waits(messages)),
+                Routed::Replies(RepliesInput::Waits(questions)),
             ]
         }
         Event::Mail(MailEvent::Follow(scopes)) => {
@@ -751,12 +844,15 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         // It comes of the tab of a workspace, and no window has that yet.
         Event::Mail(MailEvent::ListAsked { .. }) => Vec::new(),
-        Event::Screen(screen) => {
-            let shown = match screen {
-                Screen::Workspace => None,
+        Event::Screen { front, questions } => {
+            let shown = match front {
+                Screen::Workspace | Screen::Questions | Screen::Briefing => None,
                 Screen::WalkieTalkie => Some(MailShown::Place),
             };
-            vec![Routed::Mail(MailInput::InSight(shown))]
+            vec![
+                Routed::Mail(MailInput::InSight(shown)),
+                Routed::Questions(QuestionsInput::Shown(questions)),
+            ]
         }
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
@@ -860,9 +956,13 @@ pub struct View<'a> {
     pub keys_in: Area,
     /// What fills the main area.
     pub front: Screen,
+    /// Where I go back to from a place in front.
+    pub behind: Screen,
     pub inbox: &'a InboxView,
     /// The mail in sight.
     pub mail: &'a MailView,
+    /// What agents ask me.
+    pub questions: &'a QuestionsView,
     /// How the stream of my mailbox stands, and when it was last known to be live.
     pub mail_connection: Connection,
     pub mail_as_of: Option<Timestamp>,
@@ -910,6 +1010,7 @@ pub struct Hq {
     mail: MailState,
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
+    questions: QuestionsState,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -924,6 +1025,8 @@ pub struct Hq {
     /// What the window shows of the palette, while it is open.
     palette: Option<PaletteView<Command>>,
     last_key: LastKey,
+    /// Until when `⏎` does nothing, after the one that left the questions.
+    enter_rests_until: Option<Timestamp>,
 }
 
 impl Hq {
@@ -945,6 +1048,7 @@ impl Hq {
             factories: Factories::default(),
             mail: MailState::new(),
             replies: Replies::default(),
+            questions: QuestionsState::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
                 ..TerminalConfig::default()
@@ -956,6 +1060,7 @@ impl Hq {
             fronts: Fronts::default(),
             palette: None,
             last_key: LastKey::default(),
+            enter_rests_until: None,
         }
     }
 
@@ -996,6 +1101,7 @@ impl Hq {
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
         let time_passed = input == Input::TimePassed;
+        let enters = input == Input::Command(Command::Questions(QuestionsCommand::GoOn));
         let mut effects = Vec::new();
         // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
         let mut waiting: Vec<Routed> = self.routed(input, now).into_iter().rev().collect();
@@ -1017,6 +1123,10 @@ impl Hq {
             effects.push(Effect::KeepInFront(left));
         }
         self.show_the_palette();
+        // I may be at a session again, where a second one would be typed.
+        if enters && self.shell.front() == Screen::Workspace {
+            self.enter_rests_until = Some(now + ENTER_RESTS_FOR);
+        }
         effects
     }
 
@@ -1048,6 +1158,32 @@ impl Hq {
             Input::Command(Command::Mail(command)) => {
                 vec![Routed::Mail(MailInput::Command(command))]
             }
+            Input::Command(Command::Questions(command)) => {
+                vec![Routed::Questions(QuestionsInput::Command(command))]
+            }
+            Input::QuestionsSaid(message) => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Questions)),
+                Routed::Questions(QuestionsInput::Said(message)),
+            ],
+            Input::QuestionsRefused(refusal) => {
+                let refused = Routed::Shell(ShellInput::Refused {
+                    stream: Stream::Questions,
+                    refusal,
+                });
+                let away = Routed::Questions(QuestionsInput::Away);
+                match refusal {
+                    Refusal::NotServed | Refusal::NotKnown => {
+                        vec![refused, Routed::Questions(QuestionsInput::NotServed)]
+                    }
+                    // What was open is so still, as far as anybody knows.
+                    Refusal::Unreachable => vec![refused, away],
+                }
+            }
+            Input::QuestionsEnded => vec![
+                Routed::Shell(ShellInput::Ended(Stream::Questions)),
+                Routed::Questions(QuestionsInput::Away),
+            ],
+            Input::Questions(input) => vec![Routed::Questions(input)],
             Input::Messages(input) => vec![Routed::Mail(input)],
             Input::Replies(input) => vec![Routed::Replies(input)],
             Input::Command(Command::Terminal(command)) => {
@@ -1091,6 +1227,7 @@ impl Hq {
             Input::StreamEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Inbox))],
             Input::Sessions(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Sessions)),
+                Routed::Questions(QuestionsInput::Sessions(message.clone())),
                 Routed::Inbox(InboxInput::Sessions(message)),
                 Routed::Start(StartInput::DaemonHeard),
             ],
@@ -1101,7 +1238,11 @@ impl Hq {
                 });
                 match refusal {
                     Refusal::NotServed | Refusal::NotKnown => {
-                        vec![refused, Routed::Inbox(InboxInput::SessionsNotServed)]
+                        vec![
+                            refused,
+                            Routed::Inbox(InboxInput::SessionsNotServed),
+                            Routed::Questions(QuestionsInput::SessionsNotServed),
+                        ]
                     }
                     // It may be back in a moment.
                     Refusal::Unreachable => vec![refused],
@@ -1248,9 +1389,11 @@ impl Hq {
                 let settled = settles.then_some(Routed::Inbox(InboxInput::TimePassed));
                 let mail = self.mail.wakes_at().is_some_and(|at| now >= at);
                 let mail = mail.then_some(Routed::Mail(MailInput::TimePassed));
-                let answers = self.replies.wakes_at().is_some_and(|at| now >= at);
-                let answers = answers.then_some(Routed::Replies(RepliesInput::TimePassed));
-                let others = woke.into_iter().chain(settled).chain(mail).chain(answers);
+                // Also before anything is due: only so do the answers learn that the clock was set back.
+                let questions = Routed::Questions(QuestionsInput::TimePassed);
+                let answers = Routed::Replies(RepliesInput::TimePassed);
+                let others = woke.into_iter().chain(settled).chain(mail);
+                let others = others.chain([questions, answers]);
                 [shell].into_iter().chain(others).collect()
             }
             Input::Resized(room) => vec![Routed::Shell(ShellInput::Resized(room))],
@@ -1299,10 +1442,12 @@ impl Hq {
         let of_the_terminal = offered(komrade_hq_terminal::COMMANDS, &self.terminal).into_iter();
         let of_the_terminal = of_the_terminal.filter(|_| !is_covered);
         let of_the_mail = self.mail.commands().into_iter();
+        let of_the_questions = self.questions.commands().into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
             .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_questions.map(|offer| offer.map(Command::Questions)))
             .chain(of_the_mail.map(|offer| offer.map(Command::Mail)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
             .chain(of_the_terminal.map(|offer| offer.map(Command::Terminal)))
@@ -1373,13 +1518,27 @@ impl Hq {
                             return None;
                         }
                         ShellEffect::CameToTheFront(screen) => {
-                            events.push(Event::Screen(screen));
+                            events.push(Event::Screen {
+                                front: screen,
+                                questions: match screen {
+                                    Screen::Questions => Shown::List,
+                                    Screen::Briefing => Shown::Briefing,
+                                    _ if [Screen::Questions, Screen::Briefing]
+                                        .into_iter()
+                                        .any(|it| self.shell.is_behind(it)) =>
+                                    {
+                                        Shown::BehindAnotherPlace
+                                    }
+                                    Screen::Workspace | Screen::WalkieTalkie => Shown::Away,
+                                },
+                            });
                             return None;
                         }
                         ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
                         ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
                         ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
                         ShellEffect::Follow(Stream::Mail) => Effect::FollowMail,
+                        ShellEffect::Follow(Stream::Questions) => Effect::FollowQuestions,
                         ShellEffect::Follow(Stream::Layouts) => Effect::FollowLayouts,
                         ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
                             changes: self.shell.looking().cloned().collect(),
@@ -1440,6 +1599,10 @@ impl Hq {
             Routed::Factories(input) => {
                 let events = self.factories.handle(input);
                 events.into_iter().map(Event::Factories).collect()
+            }
+            Routed::Questions(input) => {
+                let events = self.questions.handle(input, now);
+                events.into_iter().map(Event::Questions).collect()
             }
             Routed::Mail(input) => {
                 let events = self.mail.handle(input, now);
@@ -1505,8 +1668,10 @@ impl Hq {
             focus: self.shell.focus(),
             keys_in: self.shell.area(),
             front: self.shell.front(),
+            behind: self.shell.behind(),
             inbox: self.inbox.view(),
             mail: self.mail.view(),
+            questions: self.questions.view(),
             mail_connection: self.shell.connection(&Stream::Mail),
             mail_as_of: self.shell.live_at(&Stream::Mail),
             tabs: self.shell.tabs(),
@@ -1540,7 +1705,7 @@ impl Hq {
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
     /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
-    /// first. A toast is dismissed by a key that nobody else wants.
+    /// first. The questions alone come before the shell while I am there. A toast is dismissed by a key that nobody else wants.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
         if self.palette.is_some() {
@@ -1556,6 +1721,13 @@ impl Hq {
             let of_the_start = self.start.command_for(key).map(Command::Start);
             return of_the_start.or_else(of_the_question);
         }
+        // `T` goes to the session of the question, and elsewhere to the one in front.
+        if self.is_in_the_place()
+            && matches!(self.shell.front(), Screen::Questions | Screen::Briefing)
+            && let Some(command) = self.questions.command_for(key, focus)
+        {
+            return Some(Command::Questions(command));
+        }
         self.shell
             .command_for(key)
             .map(Command::Shell)
@@ -1564,8 +1736,16 @@ impl Hq {
                 false => self.inbox.command_for(key, focus).map(Command::Inbox),
             })
             .or_else(|| self.in_the_tab(key, focus))
+            .or_else(|| self.takes_an_answer_back(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
             .or_else(|| self.shell.left_by(key).map(Command::Shell))
+    }
+
+    /// An answer that did not leave yet can be taken back from anywhere.
+    fn takes_an_answer_back(&self, key: &str, focus: Focus) -> Option<Command> {
+        let command = self.questions.command_for(key, focus);
+        let command = command.filter(|it| *it == QuestionsCommand::TakeBackTheLast);
+        command.map(Command::Questions)
     }
 
     /// Whether the keys are in the place that is in front, and not in the list next to it.
@@ -1578,6 +1758,8 @@ impl Hq {
         let of_the_place = match self.shell.front() {
             Screen::Workspace => None,
             Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
+            // They were asked before the shell, and the list is not next to them.
+            Screen::Questions | Screen::Briefing => return None,
         };
         let of_the_list = || self.inbox.command_in_a_place(key, focus);
         of_the_place.or_else(|| of_the_list().map(Command::Inbox))
@@ -1589,6 +1771,9 @@ impl Hq {
             && match self.shell.front() {
                 Screen::Workspace => false,
                 Screen::WalkieTalkie => is_a_first_key(komrade_hq_mail::COMMANDS, key, focus),
+                Screen::Questions | Screen::Briefing => {
+                    is_a_first_key(komrade_hq_questions::COMMANDS, key, focus)
+                }
             }
     }
 
@@ -1619,18 +1804,22 @@ impl Hq {
 
     /// What `key` does each time that it comes again because I hold it down. A command that goes one further goes on.
     /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
-    /// its own command brought up.
-    pub fn held(&self, key: &str) -> Pressed {
+    /// its own command brought up. In the Briefing the next question comes in before a further one does.
+    pub fn held(&self, key: &str, now: Timestamp) -> Pressed {
         if self.last_key == LastKey::Left {
             return Pressed::Nothing;
         }
         match self.command_for(key) {
+            Some(Command::Questions(_)) if self.questions.is_coming(now) => Pressed::Done,
             Some(command) if repeats_when_held(&command) => Pressed::Runs(command),
             Some(_) | None => Pressed::Done,
         }
     }
 
     fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
+        if key == "enter" && self.enter_rests_until.is_some_and(|it| now < it) {
+            return Pressed::Done;
+        }
         let both = self
             .shell
             .first_key(now)
@@ -1664,6 +1853,7 @@ impl Hq {
             self.terminal_wakes_at,
             self.inbox.wakes_at(),
             self.mail.wakes_at(),
+            self.questions.wakes_at(),
             self.replies.wakes_at(),
         ];
         wakes.into_iter().flatten().min()
@@ -1715,6 +1905,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(InboxCommand::InTheQuestion(command)) => command.repeats(),
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
+        Command::Questions(command) => repeats(komrade_hq_questions::COMMANDS, command),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
@@ -1730,6 +1921,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain([TABS_BY_PLACE])
         .chain(PANES_BY_ARROW)
         .chain(key_lines(komrade_hq_change::COMMANDS))
+        .chain(key_lines(komrade_hq_questions::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
@@ -1751,8 +1943,8 @@ pub mod fixtures {
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::NotRead;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
-    use komrade_hq_mail::fixtures::messages_at;
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
+    use komrade_hq_questions::AnswerOutcome;
     use komrade_hq_replies::{Outcome, RepliesInput};
     use komrade_hq_shell::{ChangeRef, Timestamp};
     use komrade_hq_start::Places;
@@ -1763,6 +1955,7 @@ pub mod fixtures {
         StreamSaid, TerminalInput, WhenDown,
     };
 
+    use komrade_hq_questions::QuestionsInput;
     use komrade_kernel::SessionId;
     use komrade_review_client::{Attachment, ReadFileError};
     use komrade_walkie_talkie_client::{Newest, Scope};
@@ -1867,6 +2060,29 @@ pub mod fixtures {
                 Self::HoldsMore => Self::HoldsMuch,
                 other => other,
             }
+        }
+    }
+
+    /// What agents ask me.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub enum QuestionsScene {
+        /// One of each kind.
+        #[default]
+        EachKind,
+        /// Nothing.
+        Silence,
+    }
+
+    impl QuestionsScene {
+        /// What is open and what is decided at `now`.
+        pub fn at(self, now: Timestamp) -> [Input; 2] {
+            use komrade_hq_questions::fixtures::{decided_at, open_at};
+            let open = match self {
+                Self::EachKind => open_at(now),
+                Self::Silence => Vec::new(),
+            };
+            let decided = QuestionsInput::Decided(decided_at(now));
+            [QuestionsInput::Open(open), decided].map(Input::Questions)
         }
     }
 
@@ -2028,7 +2244,7 @@ pub mod fixtures {
                         let Scope::Safehouse { id } = &scope else {
                             return None;
                         };
-                        let position = messages_at(id, now)?.newest;
+                        let position = komrade_hq_mail::fixtures::messages_at(id, now)?.newest;
                         let said = ScopeSaid::Message(StreamMessage::Snapshot(Snapshot {
                             run: RunId::from_random_bits(0),
                             revision: Revision::new(1),
@@ -2089,7 +2305,7 @@ pub mod fixtures {
                     safehouse,
                     ..
                 } => {
-                    let answer = messages_at(&safehouse, now);
+                    let answer = komrade_hq_mail::fixtures::messages_at(&safehouse, now);
                     let answer = answer.ok_or_else(|| NoAnswer::Refused {
                         reason: "these are fixtures: no daemon is followed".to_owned(),
                     });
@@ -2104,6 +2320,10 @@ pub mod fixtures {
                     let outcome = Outcome::NotAsked { reason };
                     let answered = RepliesInput::Answered { request, outcome };
                     Some(Input::Replies(answered))
+                }
+                Effect::Answer { question, .. } => {
+                    let outcome = AnswerOutcome::Sent;
+                    Some(Input::Questions(QuestionsInput::Came { question, outcome }))
                 }
                 Effect::MarkMail {
                     question,
