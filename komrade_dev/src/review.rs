@@ -23,7 +23,7 @@ use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
-    FileAtHead, ForgeHost, LocalHead, MergedDetails, MergedPullRequest, PullRequestNumber,
+    FileAtHead, ForgeHost, LocalHead, Looked, MergedDetails, MergedPullRequest, PullRequestNumber,
     PullRequestSummary, SourceId, Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -442,6 +442,7 @@ impl DevReview {
         }
         let seeds = MemoryRows::new(RowsStated {
             as_of: seeded_at(),
+            looked: Looked::Everywhere,
             groups: Vec::new(),
             rows: rows(),
         });
@@ -589,6 +590,7 @@ mod tests {
             InboxProjection::new([(seeds.clone(), "Seeds".to_owned())], review.changes());
         let stated = RowsStated {
             as_of: seeded_at(),
+            looked: Looked::Everywhere,
             groups: Vec::new(),
             rows: rows(),
         };

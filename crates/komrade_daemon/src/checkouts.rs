@@ -18,11 +18,11 @@ use backon::{ExponentialBuilder, Retryable};
 use komrade_git::{GitBackend, GitoxideBackend, HeadWatch, HeadsChange};
 use komrade_kernel::{Repository, SessionId, WorkspaceAddress};
 use komrade_machine::Client;
-use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Timestamp};
+use komrade_review::{BranchName, ChangeId, CommitId, FetchSource, LocalHead, Looked, Timestamp};
 use komrade_review_inbox::{Attachment, RowId, RowSource, RowsStated, StatedRow};
 use komrade_session::{Place, Session};
 use komrade_tmux::TmuxSession;
-use komrade_workspaces::{Contents, FoundWorktree, Tree};
+use komrade_workspaces::{Contents, FoundWorktree, Tree, TreeSearch};
 use thiserror::Error;
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
@@ -217,7 +217,11 @@ impl Checkout {
 
 impl CheckoutReporter {
     pub(crate) fn new(read_sessions: ReadSessions) -> Self {
-        let (tree, tree_stated) = watch::channel(Arc::default());
+        // Nothing was searched until it is told of a tree.
+        let (tree, tree_stated) = watch::channel(Arc::new(Tree {
+            search: TreeSearch::First,
+            ..Tree::default()
+        }));
         let (sessions, sessions_changed) = watch::channel(());
         let (searches, searches_due) = watch::channel(());
         let (asked, asks) = watch::channel(());
@@ -488,6 +492,10 @@ impl OnDisk {
         let projects = self.tree.projects.iter();
         RowsStated {
             as_of,
+            looked: match self.tree.search {
+                TreeSearch::First => Looked::NotEverywhere,
+                TreeSearch::Again | TreeSearch::Done => Looked::Everywhere,
+            },
             groups: projects.map(|it| group_of(&it.name)).collect(),
             rows: self.rows(sessions, tmux),
         }
@@ -926,6 +934,32 @@ mod tests {
         let stated = soon(&reporter).await;
         assert_eq!(stated.groups, [group_of(&"acme".parse().unwrap())]);
         assert_eq!(stated.rows, []);
+    }
+
+    #[tokio::test]
+    async fn the_rows_say_that_not_everything_was_looked_at_until_the_projects_were_searched() {
+        let reporter = reporter();
+        let searched = |search| Tree {
+            search,
+            ..found_at(&[])
+        };
+
+        let mut looked = vec![soon(&reporter).await.looked];
+        for search in [TreeSearch::First, TreeSearch::Done, TreeSearch::Again] {
+            reporter.workspaces().state(searched(search));
+            looked.push(soon(&reporter).await.looked);
+        }
+
+        assert_eq!(
+            looked,
+            [
+                // Before it was told of any project.
+                Looked::NotEverywhere,
+                Looked::NotEverywhere,
+                Looked::Everywhere,
+                Looked::Everywhere,
+            ]
+        );
     }
 
     #[test]

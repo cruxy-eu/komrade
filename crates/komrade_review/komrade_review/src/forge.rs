@@ -185,6 +185,16 @@ impl KnownPullRequests {
         &self.status
     }
 
+    /// Whether what was kept is something that the forge delivered. A root is also kept of a forge that failed before it
+    /// ever delivered, and that one is not told from one that had nothing to deliver and failed since.
+    pub(crate) fn was_delivered(&self) -> bool {
+        match self.status {
+            SourceStatus::Waiting => false,
+            SourceStatus::Current { .. } => true,
+            SourceStatus::Old { .. } => !self.pull_requests.is_empty(),
+        }
+    }
+
     /// Every pull request that is held, by repository and then by number.
     pub fn pull_requests(&self) -> impl Iterator<Item = &PullRequestSummary> {
         self.pull_requests.values()

@@ -4,8 +4,8 @@ use chrono::{TimeDelta, TimeZone};
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, BranchesStated, ChangeId, Checks, CommitId, Concern, Delivery, FetchSource,
-    ForgeHost, Input, LocalHead, PullRequestNumber, PullRequestSummary, ReviewConfig, SourceId,
-    StatedBranch, Timestamp,
+    ForgeHost, Input, LocalHead, Looked, PullRequestNumber, PullRequestSummary, ReviewConfig,
+    SourceId, StatedBranch, Timestamp,
 };
 
 pub const DEFAULT_BRANCH: &str = "main";
@@ -95,6 +95,7 @@ impl Scene {
             source: Self::sessions(),
             stated: BranchesStated {
                 as_of: self.at(minutes),
+                looked: Looked::Everywhere,
                 branches,
             },
         }

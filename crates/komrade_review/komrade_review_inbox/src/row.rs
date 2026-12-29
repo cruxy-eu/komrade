@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use komrade_review::{
-    BranchName, BranchesStated, ChangeId, LocalHead, MergedDetails, PullRequestNumber,
+    BranchName, BranchesStated, ChangeId, LocalHead, Looked, MergedDetails, PullRequestNumber,
     PullRequestSummary, StackPlace, StatedBranch, Timestamp, Unmerged,
 };
 
@@ -141,6 +141,9 @@ impl StatedRow {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RowsStated {
     pub as_of: Timestamp,
+    /// Whether the source looked everywhere for its checkouts in this run, by which review tells what came from what was
+    /// there before. No row shows it.
+    pub looked: Looked,
     /// The groups that are listed also while no row is in them. The group of a row need not be here.
     pub groups: Vec<StatedGroup>,
     pub rows: Vec<StatedRow>,
@@ -152,6 +155,7 @@ impl RowsStated {
     pub fn branches(&self) -> BranchesStated {
         BranchesStated {
             as_of: self.as_of,
+            looked: self.looked,
             branches: self
                 .rows
                 .iter()
@@ -255,6 +259,7 @@ mod tests {
         let with_nothing = StatedRow::new(RowId::new("note:1"), "a note");
         let stated = RowsStated {
             as_of,
+            looked: Looked::Everywhere,
             groups: Vec::new(),
             rows: vec![on_a_branch, with_nothing, under_it],
         };
@@ -277,7 +282,10 @@ mod tests {
             .map(|branch| branch.head.as_ref())
             .collect();
         assert_eq!(heads, [Some(&head), None]);
-        assert_eq!(branches.as_of, as_of);
+        assert_eq!(
+            (branches.as_of, branches.looked),
+            (as_of, Looked::Everywhere)
+        );
         assert_eq!(
             named,
             [("feature/one", Some("main")), ("feature/two", None)]

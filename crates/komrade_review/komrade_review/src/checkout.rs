@@ -1,6 +1,7 @@
 //! What a source of checkouts states: the branches that its checkouts have, and the commit each is at.
 
 use crate::change::ChangeId;
+use crate::event::KnownSince;
 use crate::pull_request::FetchSource;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -25,10 +26,20 @@ pub struct LocalHead {
     pub source: FetchSource,
 }
 
+/// How far a source of checkouts is with looking for them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Looked {
+    /// Not everywhere yet in this run, so a checkout that was there all along may still come.
+    #[default]
+    NotEverywhere,
+    Everywhere,
+}
+
 /// Every branch that the checkouts of one source have, as they were at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BranchesStated {
     pub as_of: Timestamp,
+    pub looked: Looked,
     pub branches: Vec<StatedBranch>,
 }
 
@@ -36,6 +47,8 @@ pub struct BranchesStated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatedBranches {
     as_of: Option<Timestamp>,
+    /// Everywhere once the source said so, also when it has to look in a new place since.
+    looked: Looked,
     branches: Vec<StatedBranch>,
 }
 
@@ -49,7 +62,18 @@ impl StatedBranches {
             return;
         }
         self.as_of = Some(stated.as_of);
+        if stated.looked == Looked::Everywhere {
+            self.looked = Looked::Everywhere;
+        }
         self.branches = stated.branches;
+    }
+
+    /// Since when a change is known that the source states next, and that review did not know.
+    pub(crate) fn news_since(&self) -> KnownSince {
+        match self.looked {
+            Looked::NotEverywhere => KnownSince::BeforeTheStart,
+            Looked::Everywhere => KnownSince::ThisRun,
+        }
     }
 
     /// Every branch, in the order its source stated them.

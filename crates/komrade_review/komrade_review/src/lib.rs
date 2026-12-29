@@ -37,11 +37,11 @@ mod whole_file;
 
 pub use change::ChangeId;
 pub use changes::StackPlace;
-pub use checkout::{BranchesStated, LocalHead, StatedBranch};
+pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
 pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
-pub use event::{ChangeHead, ReviewEvent};
+pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
 pub use item::{

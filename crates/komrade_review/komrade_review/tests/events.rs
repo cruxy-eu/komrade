@@ -1,18 +1,15 @@
 //! Scenarios that hand review the branches of checkouts and the deliveries of forges,
 //! and compare the events that come out, and what review asks of its forges.
 
-#[expect(
-    dead_code,
-    reason = "the scene is shared, and these scenarios use a part of it"
-)]
 mod common;
 
-use common::{DEFAULT_BRANCH, NEXT_HEAD, Scene};
+use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::Repository;
 use komrade_review::{
-    Answer, BranchName, ChangeHead, CommitId, FeedError, ForgeHost, Input, Output,
-    PullRequestNumber, PullRequestSummary, RefreshError, Request, RequestId, Review, ReviewConfig,
-    ReviewEvent, SourceStatus, StatedBranch,
+    Answer, BranchName, BranchesStated, ChangeHead, Checks, CommitId, FeedError, ForgeHost, Input,
+    KnownPullRequests, KnownSince, Looked, Output, PullRequestNews, PullRequestNumber,
+    PullRequestSummary, RefreshError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
+    SourceStatus, StatedBranch,
 };
 
 /// The events among what review returned, in their order.
@@ -24,6 +21,39 @@ fn emitted(outputs: Vec<Output>) -> Vec<ReviewEvent> {
             _ => None,
         })
         .collect()
+}
+
+fn number(number: u64) -> PullRequestNumber {
+    PullRequestNumber::new(number).unwrap()
+}
+
+fn came(of: u64, known: KnownSince) -> PullRequestNews {
+    PullRequestNews::Came {
+        number: number(of),
+        known,
+    }
+}
+
+/// What review said of changes that came and of their pull requests, each with its branch.
+fn news(outputs: Vec<Output>) -> Vec<(String, News)> {
+    emitted(outputs)
+        .into_iter()
+        .filter_map(|event| match event {
+            ReviewEvent::ChangeAppeared { change, known } => {
+                Some((change.branch.to_string(), News::Appeared(known)))
+            }
+            ReviewEvent::PullRequestChanged { change, news, .. } => {
+                Some((change.branch.to_string(), News::PullRequest(news)))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[derive(Debug, PartialEq)]
+enum News {
+    Appeared(KnownSince),
+    PullRequest(PullRequestNews),
 }
 
 /// The event that says the forge of the scene is current as of `minutes`.
@@ -58,6 +88,7 @@ fn a_change_appears_when_a_checkout_has_its_branch_and_when_a_forge_delivers_its
         emitted(stated),
         [ReviewEvent::ChangeAppeared {
             change: scene.change(&widgets, "feature/one"),
+            known: KnownSince::BeforeTheStart,
         }]
     );
     assert_eq!(
@@ -65,7 +96,7 @@ fn a_change_appears_when_a_checkout_has_its_branch_and_when_a_forge_delivers_its
         [
             ReviewEvent::PullRequestChanged {
                 change: scene.change(&widgets, "feature/one"),
-                pull_request: PullRequestNumber::new(1).ok(),
+                news: came(1, KnownSince::BeforeTheStart),
                 at: Some(scene.at(0)),
             },
             ReviewEvent::BaseChanged {
@@ -74,6 +105,7 @@ fn a_change_appears_when_a_checkout_has_its_branch_and_when_a_forge_delivers_its
             },
             ReviewEvent::ChangeAppeared {
                 change: scene.change(&widgets, "feature/theirs"),
+                known: KnownSince::BeforeTheStart,
             },
             current_as_of(&scene, 1),
         ],
@@ -167,7 +199,7 @@ fn a_pull_request_that_is_opened_and_then_merged_comes_and_goes_and_its_change_s
         [
             ReviewEvent::PullRequestChanged {
                 change: one.clone(),
-                pull_request: PullRequestNumber::new(1).ok(),
+                news: came(1, KnownSince::BeforeTheStart),
                 at: Some(scene.at(0)),
             },
             ReviewEvent::BaseChanged {
@@ -184,7 +216,7 @@ fn a_pull_request_that_is_opened_and_then_merged_comes_and_goes_and_its_change_s
         [
             ReviewEvent::PullRequestChanged {
                 change: one.clone(),
-                pull_request: None,
+                news: PullRequestNews::Went { number: number(1) },
                 at: None,
             },
             ReviewEvent::BaseChanged {
@@ -231,12 +263,13 @@ fn a_push_moves_the_pushed_head_at_the_moment_its_forge_says() {
             ReviewEvent::ChangeMoved {
                 change: one.clone(),
                 head: ChangeHead::Pushed,
+                from: CommitId::new(HEAD).ok(),
                 commit: CommitId::new(NEXT_HEAD).unwrap(),
                 at: scene.at(7),
             },
             ReviewEvent::PullRequestChanged {
                 change: one,
-                pull_request: PullRequestNumber::new(1).ok(),
+                news: PullRequestNews::Edited { number: number(1) },
                 at: Some(scene.at(7)),
             },
             current_as_of(&scene, 9),
@@ -509,4 +542,220 @@ fn a_repository_is_known_by_a_change_with_no_checkout_too_and_another_one_is_ref
             })),
         }]
     );
+}
+
+/// The source of the scene states, at `minutes`, these branches, and how far it looked.
+fn stated_having_looked(scene: &Scene, minutes: i64, looked: Looked, branches: &[&str]) -> Input {
+    let checkouts = branches
+        .iter()
+        .map(|branch| scene.checkout(&scene.widgets(), branch));
+    Input::BranchesStated {
+        source: Scene::sessions(),
+        stated: BranchesStated {
+            as_of: scene.at(minutes),
+            looked,
+            branches: checkouts.collect(),
+        },
+    }
+}
+
+/// A delivery of an open pull request of each of these branches, by its number.
+fn delivered(scene: &Scene, pull_requests: &[(u64, &str)]) -> Input {
+    let widgets = scene.widgets();
+    let pull_requests = pull_requests
+        .iter()
+        .map(|(number, head)| scene.pull_request(&widgets, *number, head, DEFAULT_BRANCH));
+    Input::Delivered(scene.delivery(pull_requests.collect()))
+}
+
+/// Review that starts from what the forge said before, as of the start of the scene.
+fn started_from(
+    scene: &Scene,
+    kept: &[(u64, &str)],
+    status: SourceStatus,
+) -> (Review, Vec<Output>) {
+    let widgets = scene.widgets();
+    let kept = kept
+        .iter()
+        .map(|(number, head)| scene.pull_request(&widgets, *number, head, DEFAULT_BRANCH));
+    let mut review = Review::new(Scene::config());
+    let known = vec![KnownPullRequests::new(Scene::host(), kept, status)];
+    let said = review.handle(Input::KnownPullRequestsLoaded { known }, scene.at(1));
+    (review, said)
+}
+
+fn unreachable() -> FeedError {
+    FeedError::Unreachable {
+        reason: "connection refused".into(),
+    }
+}
+
+#[test]
+fn a_start_tells_what_was_there_from_what_came_while_no_daemon_ran_and_since() {
+    use KnownSince::{BeforeTheStart, ThisRun};
+
+    let scene = Scene::new();
+    let current = SourceStatus::Current { at: scene.at(0) };
+    let (mut review, loaded) = started_from(&scene, &[(1, "kept")], current);
+    let mut hears = |input, minutes| news(review.handle(input, scene.at(minutes)));
+
+    // The source states what it found so far, as it does before its first search is done.
+    let nothing_yet = hears(
+        stated_having_looked(&scene, 2, Looked::NotEverywhere, &[]),
+        2,
+    );
+    let some = hears(
+        stated_having_looked(&scene, 3, Looked::NotEverywhere, &["one"]),
+        3,
+    );
+    let all = hears(
+        stated_having_looked(&scene, 4, Looked::Everywhere, &["one", "two"]),
+        4,
+    );
+    let while_off = hears(
+        delivered(&scene, &[(1, "kept"), (2, "two"), (3, "theirs")]),
+        5,
+    );
+    // It has to look in a new place, and what it knew stays known.
+    let since = hears(
+        stated_having_looked(&scene, 6, Looked::NotEverywhere, &["one", "two", "three"]),
+        6,
+    );
+
+    let appeared = |branch: &str, known| (branch.to_owned(), News::Appeared(known));
+    let with = |branch: &str, of| (branch.to_owned(), News::PullRequest(came(of, ThisRun)));
+    assert_eq!(news(loaded), [appeared("kept", BeforeTheStart)]);
+    assert_eq!(nothing_yet, []);
+    assert_eq!(some, [appeared("one", BeforeTheStart)]);
+    assert_eq!(all, [appeared("two", BeforeTheStart)]);
+    assert_eq!(
+        while_off,
+        [
+            appeared("theirs", ThisRun),
+            with("theirs", 3),
+            with("two", 2)
+        ]
+    );
+    assert_eq!(since, [appeared("three", ThisRun)]);
+}
+
+#[test]
+fn a_forge_that_never_delivered_says_first_what_was_there_also_after_it_failed() {
+    use KnownSince::{BeforeTheStart, ThisRun};
+
+    let scene = Scene::new();
+    let since = scene.at(0);
+    let failed = || SourceStatus::Old {
+        since,
+        error: unreachable(),
+    };
+    // What each start has of the forge, and since when what it delivers first is known.
+    for (kept, status, known) in [
+        (vec![], SourceStatus::Waiting, BeforeTheStart),
+        (vec![], failed(), BeforeTheStart),
+        (vec![], SourceStatus::Current { at: since }, ThisRun),
+        (vec![(1, "kept")], failed(), ThisRun),
+    ] {
+        let (mut review, _) = started_from(&scene, &kept, status.clone());
+        let error = unreachable();
+        let host = Scene::host();
+        review.handle(Input::FeedFailed { host, error }, scene.at(2));
+
+        let first = review.handle(delivered(&scene, &[(2, "two")]), scene.at(3));
+        let second = review.handle(delivered(&scene, &[(3, "three")]), scene.at(4));
+
+        let appeared = |said: Vec<Output>| {
+            let first = news(said).into_iter().next();
+            first.map(|(_, news)| news)
+        };
+        assert_eq!(appeared(first), Some(News::Appeared(known)), "{status:?}");
+        assert_eq!(
+            appeared(second),
+            Some(News::Appeared(ThisRun)),
+            "{status:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pull_request_says_what_became_of_it() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let at_first = scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH);
+    let checks = |passed, failed, running| Checks {
+        passed,
+        failed,
+        running,
+    };
+    let with = |checks| PullRequestSummary {
+        checks,
+        ..at_first.clone()
+    };
+    let pushed = |checks| PullRequestSummary {
+        head_commit: CommitId::new(NEXT_HEAD).unwrap(),
+        ..with(checks)
+    };
+    let ended = |checks| PullRequestNews::ChecksEnded {
+        number: number(1),
+        checks,
+    };
+    let edited = PullRequestNews::Edited { number: number(1) };
+
+    let mut review = Review::new(Scene::config());
+    review.handle(
+        Input::Delivered(scene.delivery(vec![at_first.clone()])),
+        scene.at(0),
+    );
+    // In their order, each from the one before.
+    for (now, expected) in [
+        (with(checks(0, 0, 2)), edited),
+        (with(checks(1, 0, 1)), edited),
+        (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
+        (with(checks(3, 0, 0)), edited),
+        (pushed(checks(0, 0, 2)), edited),
+        // One that fails says how they end, and the others that end after it say nothing new.
+        (pushed(checks(0, 1, 1)), ended(checks(0, 1, 1))),
+        (pushed(checks(1, 1, 0)), edited),
+        // It runs again.
+        (pushed(checks(1, 0, 1)), edited),
+        (pushed(checks(2, 0, 0)), ended(checks(2, 0, 0))),
+        // The head moved and its checks ended between two deliveries.
+        (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
+        (with(checks(0, 0, 0)), edited),
+        (
+            PullRequestSummary {
+                number: number(2),
+                ..with(checks(2, 0, 0))
+            },
+            came(2, KnownSince::ThisRun),
+        ),
+    ] {
+        let delivery = Input::Delivered(scene.delivery(vec![now.clone()]));
+        let said = news(review.handle(delivery, scene.at(1)));
+        let expected = ("feature/one".to_owned(), News::PullRequest(expected));
+        assert_eq!(said, [expected], "{:?} of {}", now.checks, now.number);
+    }
+}
+
+#[test]
+fn a_head_that_a_change_has_for_the_first_time_moved_from_none() {
+    let scene = Scene::new();
+    let current = SourceStatus::Current { at: scene.at(0) };
+    let (mut review, _) = started_from(&scene, &[(1, "kept")], current);
+    let mut moved_from = |commit, minutes| {
+        let checkout = scene.checkout_at(&scene.widgets(), "kept", DEFAULT_BRANCH, commit, minutes);
+        let said = review.handle(scene.stated(minutes, vec![checkout]), scene.at(minutes));
+        let from = emitted(said).into_iter().find_map(|event| match event {
+            ReviewEvent::ChangeMoved {
+                head: ChangeHead::Local,
+                from,
+                ..
+            } => Some(from),
+            _ => None,
+        });
+        from.expect("its local head is another one")
+    };
+
+    assert_eq!(moved_from(HEAD, 2), None);
+    assert_eq!(moved_from(NEXT_HEAD, 3), CommitId::new(HEAD).ok());
 }

@@ -1,6 +1,7 @@
 //! What review tells without being asked, for whoever the composition root routes it to.
 
 use crate::change::ChangeId;
+use crate::pull_request::Checks;
 use crate::source::SourceStatus;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
@@ -15,6 +16,38 @@ pub enum ChangeHead {
     Pushed,
 }
 
+/// Since when something is known that review says is known now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KnownSince {
+    /// It is no news: the archive kept it, or whoever said it is only now saying for the first time what there is.
+    /// That is a source of checkouts until it [looked everywhere](crate::Looked), and the first delivery of a forge of
+    /// which nothing was kept.
+    BeforeTheStart,
+    /// It came while this run knew what there was before, or while no daemon ran and the archive knew it.
+    ThisRun,
+}
+
+/// What became of the pull request of a change.
+///
+/// Of several things at once it is the first of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestNews {
+    /// The change has this one now: it had none, or another one.
+    Came {
+        number: PullRequestNumber,
+        known: KnownSince,
+    },
+    /// The change has none any more, and this is the one that it had. Whether it was merged is said apart.
+    Went { number: PullRequestNumber },
+    /// Every check of its head ended, or one of them failed, which was not so before of this head.
+    ChecksEnded {
+        number: PullRequestNumber,
+        checks: Checks,
+    },
+    /// Its forge says something else of it: its title, its base, a count of its checks, or only when it last changed.
+    Edited { number: PullRequestNumber },
+}
+
 /// Something that happened to a change, or to a forge that changes are learned from.
 ///
 /// Each says that something happened, and whoever wants more reads it from review.
@@ -23,19 +56,23 @@ pub enum ChangeHead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewEvent {
     /// The change is known now: a checkout has its branch, or a forge has an open pull request of it.
-    ChangeAppeared { change: ChangeId },
-    /// One of the heads of the change is at another commit, since `at`.
+    ///
+    /// Of one that is known since [this run](KnownSince::ThisRun), the pull request that it came with is said after it.
+    ChangeAppeared { change: ChangeId, known: KnownSince },
+    /// One of the heads of the change is at another commit, since `at`. It was at `from`, which is `None` when the
+    /// change had no such head until now: nothing moved then.
     ChangeMoved {
         change: ChangeId,
         head: ChangeHead,
+        from: Option<CommitId>,
         commit: CommitId,
         at: Timestamp,
     },
-    /// What a forge says of the pull request of the change changed: it came, it went, it is another,
-    /// or its forge says something else of it. `at` is when its forge says it last changed, and `None` when it went.
+    /// What a forge says of the pull request of the change changed, as `news` says. `at` is when its
+    /// forge says it last changed, and `None` when it went.
     PullRequestChanged {
         change: ChangeId,
-        pull_request: Option<PullRequestNumber>,
+        news: PullRequestNews,
         at: Option<Timestamp>,
     },
     /// Review learned that a pull request of the change was merged, `at` that moment, with its head at `head`.
