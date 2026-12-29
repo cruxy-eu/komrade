@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, ItemId, Kind, PartGiven, QuestionText, QuestionsCommand, QuestionsEvent, QuestionsInput,
-    QuestionsState, Saying, Shown, fixtures,
+    Field, ItemId, Kind, PartGiven, Pick, QuestionText, QuestionsCommand, QuestionsEvent,
+    QuestionsInput, QuestionsState, Saying, Shown, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 
@@ -295,6 +295,48 @@ fn a_draft_goes_out_by_enter_in_the_field_alone() {
     let writing = desk.questions.view().writing.clone();
     let writing = writing.expect("the first part has no answer yet");
     assert!(writing.part == 0 && writing.parts[0].is_empty());
+}
+
+#[test]
+fn an_answer_that_i_sent_from_the_field_and_took_out_again_is_none() {
+    let mut desk = Desk::new(Shown::List);
+    desk.goes_to(has_several_parts, 0);
+    let several = |desk: &Desk| {
+        let question = &desk.questions.selected().expect("I am at it").question;
+        let mut parts = question.parts().iter();
+        let several = parts.position(|it| it.pick == Pick::Several);
+        several.expect("it has a part where I can choose several")
+    };
+    let several = several(&desk);
+    desk.does(QuestionsCommand::GoToPart(several), 1_000);
+    assert_eq!(desk.writes("1", 1_000), None);
+    desk.key("escape", 1_000);
+    desk.does(QuestionsCommand::GoToPart(several), 1_000);
+    desk.key("1", 1_000);
+    let part = |desk: &Desk| {
+        let writing = desk.questions.view().writing.clone();
+        writing.expect("I can answer it").parts[several].clone()
+    };
+    assert!(part(&desk).is_empty());
+
+    // The others have an answer, and it is not sent without this one.
+    desk.key("enter", 1_000);
+    for other in 0..part_count(&desk) {
+        if other != several {
+            desk.does(QuestionsCommand::GoToPart(other), 1_000);
+            assert_eq!(desk.key("1", 1_000), None);
+        }
+    }
+    assert!(part(&desk).is_empty());
+    desk.does(QuestionsCommand::GoToPart(several), 1_000);
+    desk.key("2", 1_000);
+    let given = desk.key("enter", 1_000).expect("each part has one now");
+    assert_eq!(given[several], numbers(&[2])[0]);
+}
+
+fn part_count(desk: &Desk) -> usize {
+    let selected = desk.questions.selected();
+    selected.map_or(0, |it| it.question.parts().len())
 }
 
 #[test]

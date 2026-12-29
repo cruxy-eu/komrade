@@ -55,7 +55,10 @@ impl Default for Began {
 impl Began {
     /// Whether I have no answer for it. A draft is none.
     pub fn is_empty(&self) -> bool {
-        self.answers.is_empty() && self.submitted.is_none()
+        let said = self.submitted.as_ref();
+        let says_nothing =
+            said.is_none_or(|it| it.answer.is_none() && it.words.as_str().is_empty());
+        self.answers.is_empty() && says_nothing
     }
 
     /// Whether I typed something that I did not send.
