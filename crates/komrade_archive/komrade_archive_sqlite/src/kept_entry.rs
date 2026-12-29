@@ -338,6 +338,8 @@ enum KeptPullRequestBecame {
 enum KeptMessageKind {
     Note,
     Question,
+    TakenBack,
+    WentOn,
     Answer,
     Escalation,
 }

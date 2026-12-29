@@ -48,6 +48,7 @@ enum KeptRead {
 #[serde(rename_all = "kebab-case")]
 enum KeptWants {
     Nothing,
+    ToBeKnown,
     Action,
     AnAnswer,
 }
@@ -74,6 +75,7 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
         },
         wants: match entry.wants {
             Wants::Nothing => KeptWants::Nothing,
+            Wants::ToBeKnown => KeptWants::ToBeKnown,
             Wants::Action => KeptWants::Action,
             Wants::AnAnswer => KeptWants::AnAnswer,
         },
@@ -110,6 +112,7 @@ pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailbo
             },
             wants: match entry.wants {
                 KeptWants::Nothing => Wants::Nothing,
+                KeptWants::ToBeKnown => Wants::ToBeKnown,
                 KeptWants::Action => Wants::Action,
                 KeptWants::AnAnswer => Wants::AnAnswer,
             },
@@ -182,6 +185,17 @@ mod tests {
 
         assert_eq!(write(&mailbox), Ok(DOCUMENT.to_owned()));
         assert_eq!(read(Holder::Me, DOCUMENT), Ok(mailbox));
+    }
+
+    #[test]
+    fn what_only_wants_to_be_known_is_kept_until_it_was_read() {
+        let document = DOCUMENT.replace(r#""action""#, r#""to-be-known""#);
+        assert_ne!(document, DOCUMENT);
+
+        let mailbox = read(Holder::Me, &document).unwrap();
+
+        assert_eq!(mailbox.entries()[1].wants, Wants::ToBeKnown);
+        assert_eq!(write(&mailbox), Ok(document));
     }
 
     #[test]

@@ -528,6 +528,7 @@ async fn what_waits_for_me_is_whole_but_for_the_end_of_a_long_body() {
     assert_eq!(bodies, [(4_000, None), (4_000, Some(4_001))]);
     let kind = Kind::Question {
         asks: Box::new(asks),
+        instead_of: None,
     };
     assert_eq!(mine.waits[0].message.kind, kind);
     assert_eq!(mine.waits[1].message.kind, Kind::Escalation);

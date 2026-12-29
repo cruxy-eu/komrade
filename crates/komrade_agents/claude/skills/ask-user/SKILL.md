@@ -1,6 +1,6 @@
 ---
 name: ask-user
-description: Ask the user a question over komrade's radio that they can decide in seconds, while they are not at your terminal. Use it when you work by yourself and need a decision, a choice between ways, a yes before something that cannot be undone, or something that only the user knows, and when you are about to stop or to guess because of it. Not for a user who is talking with you.
+description: Ask the user a question over komrade's radio that they can decide in seconds, while they are not at your terminal. Use it when you work by yourself and need a decision, a choice between ways, a yes before something that cannot be undone, or something that only the user knows, and when you are about to stop or to guess because of it, and when a question that you asked them does not matter any more or you went on without the answer. Not for a user who is talking with you.
 ---
 
 # Ask the user
@@ -80,6 +80,15 @@ When nothing is left, end your turn, and say what you wait for.
 
 `komrade radio check` prints the answer once it is there. It hands you all your other mail too, and marks it read: the skill `mail` says what to do with that.
 Nothing tells you that it came, so check before a step that it may change and before you end your turn, and never in a loop.
+
+A question that you leave open costs the user time, so close it when it is settled:
+
+- **The question does not matter any more**: `komrade radio take-back 815 --because 'the test showed it'`.
+- **You went on without the answer**: `komrade radio went-on 815 --with 'release/0.19' --took 1`. `--took` is the number of the answer, when it is one that you gave to choose from. Never with something that is final.
+- **You can say it better**: ask again with `--instead-of 815`, and say all of it again, `--final` too. The old one is closed.
+
+The number is the one in the ID of your question, `msg-7f3a9c-815`.
+When the user answers it all the same, you get that answer. When you went on with something else, change it.
 
 When the command says that the question may have been sent, run the same once more with the `--request` that it printed, and change nothing else.
 Without it, the user may be asked twice.

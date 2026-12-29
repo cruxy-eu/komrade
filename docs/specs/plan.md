@@ -829,14 +829,13 @@ Delivers:
    My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
    It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill for asking.
    It is first, because without it every row of the Hotline would send me to the Briefing.
-   Built of it: what a question says, but for the code, that it goes back, and that my mailbox has each question that waits whole.
+   Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
 2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
    `komrade_hq_shell` gets the two places with the way back and their keys, `komrade_hq_inbox` the word above the list with its number and the click on "waits for you", and `komrade_hq` routes between them and sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
    The filter `Waits for me` of [the safehouses](domains/hq.md#the-safehouses-in-a-list) goes.
 3. The Briefing, as a second view of the same crate, without code.
-4. An asker takes a question back, says that it went on, or replaces it by another one.
-   My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
+4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:

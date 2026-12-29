@@ -478,6 +478,8 @@ impl FeatureServer for ScriptedMail {
                 Reply::of::<ListSafehouses>(mail.listed.clone())
             }
             other @ (WalkieTalkieOperation::Read(_)
+            | WalkieTalkieOperation::TakeBack(_)
+            | WalkieTalkieOperation::WentOn(_)
             | WalkieTalkieOperation::WaitForMail(_)
             | WalkieTalkieOperation::Messages(_)
             | WalkieTalkieOperation::Mark(_)) => {

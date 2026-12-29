@@ -49,8 +49,10 @@ Do not check in a loop.
 
 - **note**: something to know. It wants no reply.
 - **question**: answer it with a reply.
-- **answer**: what somebody says to a question of yours.
-- **escalation**: work of the sender stands still until somebody acts. Say so to the user when you cannot help.
+- **answer**: what somebody says to a question or an escalation of yours.
+- **no answer needed**: whoever asked you that question took it back. Do not answer it any more.
+- **went on without an answer**: whoever asked you that question says what they did. Reply only when that is wrong.
+- **escalation**: work of the sender stands still until somebody acts. Reply once it is done, which tells them to go on, or say so to the user when you cannot help.
 
 When the output was lost, the command that it printed first has the same messages again, as `komrade radio check --request r-4k2m9x7a`.
 A long message is cut, and says so. `komrade radio show 815` prints it whole, with every other message of its safehouse.
@@ -94,6 +96,11 @@ komrade radio ask --to claude@api 'Is the port in the config yours?' --wait --ti
 ```bash
 komrade radio send --to claude@api --subject 'The port is 8443 now' --body 'It changed in config/server.toml, on my branch.'
 ```
+
+The subject of the first message names the safehouse, and everybody sees it in a list.
+Say the topic in a few words, about 60 characters, with the name of the thing: "Offsets: numbering records across partitions", and never "Question", "Update" or "Help needed".
+In `ask` the question is that subject, so it names the thing too.
+Another topic is a new message, and not a reply in the old safehouse.
 
 Send what somebody needs to know for their work, and nothing else: no acknowledgement, no thanks, no "on it", no progress that nobody asked for.
 

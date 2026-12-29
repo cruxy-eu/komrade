@@ -370,7 +370,11 @@ async fn serve(
                     )));
                 });
             }
-            Effect::MarkMail { question, mark } => {
+            Effect::MarkMail {
+                question,
+                safehouse,
+                mark,
+            } => {
                 let (mail, arrived) = (mail.clone(), arrived.clone());
                 tokio::spawn(async move {
                     let answer = match mail.mark(&mark).await {
@@ -381,7 +385,7 @@ async fn serve(
                     let _ =
                         arrived.unbounded_send(Arrived::now(Input::Messages(MailInput::Marked {
                             question,
-                            safehouse: mark.safehouse,
+                            safehouse,
                             answer,
                         })));
                 });

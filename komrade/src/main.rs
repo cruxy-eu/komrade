@@ -164,7 +164,18 @@ enum RadioCommands {
         #[command(flatten)]
         args: cmd::RadioAskArgs,
     },
-    /// Reply to a message. The first answer to a question closes it
+    /// Say that a question of yours needs no answer any more, which closes it
+    TakeBack {
+        #[command(flatten)]
+        args: cmd::RadioTakeBackArgs,
+    },
+    /// Say that you went on without the answer to a question of yours, and with what, which closes it. Not for a decision
+    /// that you said is final
+    WentOn {
+        #[command(flatten)]
+        args: cmd::RadioWentOnArgs,
+    },
+    /// Reply to a message. The first answer to a question or an escalation closes it
     Reply {
         #[command(flatten)]
         args: cmd::RadioReplyArgs,
@@ -494,6 +505,8 @@ async fn carry_out(cli: Cli) -> ExitCode {
         Commands::Radio { command } => match command {
             RadioCommands::Send { args } => run(cmd::radio_send(args).await),
             RadioCommands::Ask { args } => run_waiting(cmd::radio_ask(args).await),
+            RadioCommands::TakeBack { args } => run(cmd::radio_take_back(args).await),
+            RadioCommands::WentOn { args } => run(cmd::radio_went_on(args).await),
             RadioCommands::Reply { args } => run(cmd::radio_reply(args).await),
             RadioCommands::Check { args } => run_waiting(cmd::radio_check(args).await),
             RadioCommands::List { args } => run(cmd::radio_list(args).await),
@@ -636,6 +649,8 @@ mod tests {
             "radio check",
             "radio reply",
             "radio ask",
+            "radio take-back",
+            "radio went-on",
             "radio send",
             "radio list",
             "radio show",
@@ -649,6 +664,26 @@ mod tests {
             words_of("komrade radio reply 815 --body 'Two words' <<'EOF'"),
             ["komrade", "radio", "reply", "815", "--body", "Two words"]
         );
+    }
+
+    #[test]
+    fn a_question_names_whom_it_asks_or_which_one_it_takes_the_place_of() {
+        let is_taken = |rest: &str| {
+            let words = format!("komrade radio {rest}");
+            Cli::try_parse_from(words_of(&words)).is_ok()
+        };
+
+        assert!(is_taken("ask --to tom 'Which base?'"));
+        assert!(is_taken("ask --instead-of 815 'Which base?'"));
+        assert!(is_taken("ask --instead-of 815 --to tom 'Which base?'"));
+        assert!(!is_taken("ask 'Which base?'"));
+        assert!(!is_taken(
+            "ask --instead-of 815 --in sh-7f3a9c-813 'Which base?'"
+        ));
+        assert!(is_taken("take-back 815"));
+        assert!(!is_taken("went-on 815"));
+        assert!(!is_taken("went-on 815 --took 1"));
+        assert!(!is_taken("went-on 815 --with --request"));
     }
 
     #[test]

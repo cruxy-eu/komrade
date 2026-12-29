@@ -39,12 +39,16 @@ pub(super) fn begin_mark(
     )
 }
 
-/// Marks what is unread there in `mailbox`, also what cannot be read: it was shown that it cannot.
+/// Marks what is unread of that in `mailbox`, also what cannot be read: it was shown that it cannot.
 pub(super) fn mark(marking: Marking, mut mailbox: Mailbox) -> Step {
-    let MarkRead { safehouse, up_to } = &marking.mark;
     let shown = mailbox
         .unread_for(&Writer::Me)
-        .filter(|it| it.safehouse == *safehouse && it.position <= *up_to);
+        .filter(|it| match &marking.mark {
+            MarkRead::Safehouse { safehouse, up_to } => {
+                it.safehouse == *safehouse && it.position <= *up_to
+            }
+            MarkRead::Messages { messages } => messages.contains(&it.message),
+        });
     let read: Vec<_> = shown.map(|it| it.message.clone()).collect();
     if read.is_empty() {
         return Step::done(Answer::Marked(Ok(())));

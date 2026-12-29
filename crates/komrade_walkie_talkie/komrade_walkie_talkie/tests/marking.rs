@@ -9,7 +9,7 @@ use komrade_walkie_talkie::{
 };
 
 fn up_to(safehouse: u64, position: u64) -> MarkRead {
-    MarkRead {
+    MarkRead::Safehouse {
         safehouse: safehouse_id(safehouse),
         up_to: position,
     }
@@ -57,6 +57,26 @@ async fn what_i_was_shown_of_a_safehouse_is_read_and_nothing_else() {
     });
     assert_eq!(read.collect::<Vec<_>>(), [message_id(1), message_id(3)]);
     assert_eq!(mail.mine_changed, 1);
+}
+
+#[tokio::test]
+async fn one_message_is_marked_and_nothing_else_in_its_safehouse() {
+    let mut mail = Mail::new();
+    let within = SendMessage {
+        within: Some(safehouse_id(1)),
+        ..note("2", "tom", "More")
+    };
+    mail.send(agent(API), note("1", "tom", "One"))
+        .await
+        .unwrap();
+    mail.send(agent(API), within).await.unwrap();
+    let these = MarkRead::Messages {
+        messages: vec![message_id(2), message_id(99)],
+    };
+
+    mail.mark(Actor::Me, these).await.unwrap();
+
+    assert_eq!(unread(&mut mail).await, [1]);
 }
 
 #[tokio::test]

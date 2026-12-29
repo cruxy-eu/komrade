@@ -6,7 +6,7 @@ use std::fmt;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionId, WorkspaceAddress};
 
-use crate::asks::Asks;
+use crate::asks::{Asks, Undoing};
 use crate::text::{Body, RequestId, Subject};
 
 /// What kind of message it is.
@@ -15,18 +15,39 @@ pub enum Kind {
     /// Something the recipient should know.
     Note,
     /// Something the sender needs answered.
-    Question { asks: Box<Asks> },
-    /// The answer to a question of somebody else.
+    Question {
+        asks: Box<Asks>,
+        /// The question of theirs that it takes the place of, which it closes.
+        instead_of: Option<MessageId>,
+    },
+    /// The sender says of a question of theirs that they wait for its answer no more, which closes it. The body is why, or
+    /// what they went on with.
+    Settled { how: Settled },
+    /// The answer to a question of somebody else, or to an escalation of theirs.
     Answer { comes: Comes },
     /// Something is wrong, and the recipient must act.
     Escalation,
 }
 
-/// The kind of a message, without what a question says next to its words.
+/// Why nobody waits for the answer to a question any more, as its asker says it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Settled {
+    /// It does not matter any more.
+    TakenBack,
+    /// They did something without an answer.
+    WentOn {
+        /// The number of the answer that they took, of those that their question gives to choose from.
+        took: Option<usize>,
+    },
+}
+
+/// The kind of a message, without what is said next to its words.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BareKind {
     Note,
     Question,
+    TakenBack,
+    WentOn,
     Answer,
     Escalation,
 }
@@ -36,17 +57,22 @@ impl From<&Kind> for BareKind {
         match kind {
             Kind::Note => Self::Note,
             Kind::Question { .. } => Self::Question,
+            Kind::Settled { how } => match how {
+                Settled::TakenBack => Self::TakenBack,
+                Settled::WentOn { .. } => Self::WentOn,
+            },
             Kind::Answer { .. } => Self::Answer,
             Kind::Escalation => Self::Escalation,
         }
     }
 }
 
-/// Where an answer stands among those to its question.
+/// Where an answer stands among those to one message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Comes {
-    /// It closes the question.
+    /// It closes what it answers.
     First,
+    /// Something closed that before: another answer, or whoever asked.
     Later,
 }
 
@@ -62,7 +88,10 @@ impl From<Says> for Kind {
     fn from(says: Says) -> Self {
         match says {
             Says::Note => Self::Note,
-            Says::Question { asks } => Self::Question { asks },
+            Says::Question { asks } => Self::Question {
+                asks,
+                instead_of: None,
+            },
             Says::Escalation => Self::Escalation,
         }
     }
@@ -206,10 +235,32 @@ impl From<&Message> for MessageSummary {
 }
 
 impl Message {
-    /// Who asked what this answers. Nothing when it is no answer.
+    /// Who wrote what this answers. Nothing when it is no answer.
     pub fn asked_by(&self) -> Option<&Address> {
-        // An answer goes to whoever asked.
+        // An answer goes to whoever waits for it.
         matches!(self.kind, Kind::Answer { .. }).then_some(&self.to)
+    }
+
+    /// The question or the escalation that it closes: nobody waits for an answer to that any more.
+    pub fn closes(&self) -> Option<&MessageId> {
+        match &self.kind {
+            Kind::Answer {
+                comes: Comes::First,
+            }
+            | Kind::Settled { .. } => self.in_reply_to.as_ref(),
+            Kind::Question { instead_of, .. } => instead_of.as_ref(),
+            Kind::Note
+            | Kind::Answer {
+                comes: Comes::Later,
+            }
+            | Kind::Escalation => None,
+        }
+    }
+
+    /// The question that it says is settled.
+    pub fn settles(&self) -> Option<&MessageId> {
+        self.closes()
+            .filter(|_| matches!(self.kind, Kind::Settled { .. }))
     }
 
     /// Whether `holder` sent or received it, whatever they were called then.
@@ -269,13 +320,50 @@ pub enum SafehouseError {
     Twice { message: MessageId },
     #[error("`{message}` answers no message before it")]
     AnswersNone { message: MessageId },
-    #[error("`{message}` is an answer to what is no question of somebody else")]
-    NoQuestion { message: MessageId },
-    #[error("`{message}` is not where it says that it is among the answers to its question")]
+    #[error(
+        "`{message}` is an answer to what is neither a question nor an escalation of somebody else"
+    )]
+    WantsNoAnswer { message: MessageId },
+    #[error("`{message}` is not where it says that it is among the answers to one message")]
     AnswerMisplaced { message: MessageId },
     /// It would be taken for words of whoever answered.
     #[error("`{message}` is an answer, and has a subject")]
     AnswerWithSubject { message: MessageId },
+    #[error("`{message}` closes what is no open question of whoever wrote it")]
+    ClosesNoQuestion { message: MessageId },
+    #[error("`{message}` says that a question is settled, and has a subject")]
+    SettledWithSubject { message: MessageId },
+    #[error("`{message}` goes on without an answer to what is final, or asks it as if it were not")]
+    PassesFinal { message: MessageId },
+    #[error("`{message}` went on with an answer that the question does not give")]
+    TookNoAnswer { message: MessageId },
+}
+
+/// Why nobody can settle a question or ask another one in its place.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum NotClosedError {
+    #[error("`{message}` is no question of theirs")]
+    NotTheirQuestion { message: MessageId },
+    #[error("`{question}` was answered with `{answer}`")]
+    Answered {
+        question: MessageId,
+        answer: MessageId,
+    },
+    /// They took it back, went on without its answer or asked another one in its place.
+    #[error("whoever asked `{question}` closed it with `{by}`")]
+    Closed { question: MessageId, by: MessageId },
+    #[error("`{question}` says that the decision is final, so nobody goes on without its answer")]
+    IsFinal { question: MessageId },
+    #[error("`{question}` says that the decision is final, and what takes its place does not")]
+    StaysFinal { question: MessageId },
+    #[error(
+        "`{question}` gives {given} answers to choose from, and none of them is number {answer}"
+    )]
+    NoSuchAnswer {
+        question: MessageId,
+        answer: usize,
+        given: usize,
+    },
 }
 
 /// Why a message cannot go on in a [`Safehouse`].
@@ -310,7 +398,7 @@ impl Safehouse {
         Ok(draft.into_message(self.id().clone(), after, says.into(), Some(subject)))
     }
 
-    /// The reply to `message`: the answer when that is a question of somebody else, and a note otherwise. It has no
+    /// The reply to `message`: the answer when that is a question or an escalation of somebody else, and a note otherwise. It has no
     /// subject, so nothing that somebody else wrote is said by whoever replies.
     ///
     /// # Errors
@@ -318,13 +406,102 @@ impl Safehouse {
     /// [`NotInSafehouse`] when `message` is not in it.
     pub fn answer(&self, message: &MessageId, draft: Draft) -> Result<Message, NotInSafehouse> {
         let replied_to = self.holds(message)?;
-        let kind = if is_question_to(replied_to, &draft.by) {
+        let kind = if wants_answer_of(replied_to, &draft.by) {
             let comes = next_answer(self.messages(), message);
             Kind::Answer { comes }
         } else {
             Kind::Note
         };
         Ok(draft.into_message(self.id().clone(), Some(message.clone()), kind, None))
+    }
+
+    /// The message by which whoever asked `question` settles it. It has no subject, as an answer has none.
+    ///
+    /// # Errors
+    ///
+    /// [`NotClosedError`] when it is no open question of theirs, when they go on without the answer to something final, or
+    /// with one that the question does not give.
+    pub fn settle(
+        &self,
+        question: &MessageId,
+        draft: Draft,
+        how: Settled,
+    ) -> Result<Message, NotClosedError> {
+        let asked = self.open_question_of(&draft.by, question)?;
+        let (safehouse, kind) = (self.id().clone(), Kind::Settled { how });
+        if passes_final(asked, &kind) {
+            let question = question.clone();
+            return Err(NotClosedError::IsFinal { question });
+        }
+        if let Some((answer, given)) = not_given(asked, &kind) {
+            return Err(NotClosedError::NoSuchAnswer {
+                question: question.clone(),
+                answer,
+                given,
+            });
+        }
+        Ok(draft.into_message(safehouse, Some(question.clone()), kind, None))
+    }
+
+    /// Another question of whoever asked `question`, in its place.
+    ///
+    /// # Errors
+    ///
+    /// [`NotClosedError`] when it is no open question of theirs, or when that is final and this one does not say so.
+    pub fn ask_instead(
+        &self,
+        question: &MessageId,
+        draft: Draft,
+        asks: Box<Asks>,
+        subject: Subject,
+    ) -> Result<Message, NotClosedError> {
+        let asked = self.open_question_of(&draft.by, question)?;
+        let kind = Kind::Question {
+            asks,
+            instead_of: Some(question.clone()),
+        };
+        if passes_final(asked, &kind) {
+            let question = question.clone();
+            return Err(NotClosedError::StaysFinal { question });
+        }
+        let safehouse = self.id().clone();
+        Ok(draft.into_message(safehouse, Some(question.clone()), kind, Some(subject)))
+    }
+
+    /// The question `id` of `writer`, while nothing closed it.
+    ///
+    /// # Errors
+    ///
+    /// [`NotClosedError`] says what closed it, or that it is none of theirs.
+    pub fn open_question_of(
+        &self,
+        writer: &Writer,
+        id: &MessageId,
+    ) -> Result<&Message, NotClosedError> {
+        let question = self.message(id).filter(|it| is_question_of(it, writer));
+        let question = question.ok_or_else(|| NotClosedError::NotTheirQuestion {
+            message: id.clone(),
+        })?;
+        let Some(closed) = closed_by(self.messages(), id) else {
+            return Ok(question);
+        };
+        let (question, by) = (id.clone(), closed.id.clone());
+        Err(match closed.kind {
+            Kind::Answer { .. } => NotClosedError::Answered {
+                question,
+                answer: by,
+            },
+            _ => NotClosedError::Closed { question, by },
+        })
+    }
+
+    /// What says that whoever asked went on without the answer that a reply of `writer` to `message` is, whether they reply
+    /// to the question or to that.
+    pub(crate) fn went_on_without(&self, message: &Message, writer: &Writer) -> Option<&Message> {
+        let says_so =
+            |it: &&Message| it.by != *writer && BareKind::from(&it.kind) == BareKind::WentOn;
+        let mut said = self.messages().filter(says_so);
+        said.find(|it| it.id == message.id || it.closes() == Some(&message.id))
     }
 
     fn holds(&self, message: &MessageId) -> Result<&Message, NotInSafehouse> {
@@ -344,7 +521,8 @@ impl Safehouse {
         let first = messages.next().ok_or(SafehouseError::Empty)?;
         if first.in_reply_to.is_some()
             || first.subject.is_none()
-            || matches!(first.kind, Kind::Answer { .. })
+            || matches!(first.kind, Kind::Answer { .. } | Kind::Settled { .. })
+            || first.closes().is_some()
             || first.safehouse != SafehouseId::opened_by(&first.id)
         {
             return Err(SafehouseError::NotOpened { message: first.id });
@@ -364,8 +542,8 @@ impl Safehouse {
                 return Err(SafehouseError::AnswersNone { message: id });
             };
             if let Kind::Answer { comes } = message.kind {
-                if !is_question_to(answered, &message.by) {
-                    return Err(SafehouseError::NoQuestion { message: id });
+                if !wants_answer_of(answered, &message.by) {
+                    return Err(SafehouseError::WantsNoAnswer { message: id });
                 }
                 if comes != next_answer(&later[..at], &answered.id) {
                     return Err(SafehouseError::AnswerMisplaced { message: id });
@@ -373,6 +551,26 @@ impl Safehouse {
                 if message.subject.is_some() {
                     return Err(SafehouseError::AnswerWithSubject { message: id });
                 }
+            }
+            // An answer that closes something was looked at above.
+            let settles = matches!(message.kind, Kind::Settled { .. });
+            let closes = message.closes().filter(|_| message.asked_by().is_none());
+            if settles || closes.is_some() {
+                let is_theirs = is_question_of(answered, &message.by)
+                    && closes == Some(&answered.id)
+                    && message.holder == answered.holder;
+                if !is_theirs || closed_by(&later[..at], &answered.id).is_some() {
+                    return Err(SafehouseError::ClosesNoQuestion { message: id });
+                }
+                if passes_final(answered, &message.kind) {
+                    return Err(SafehouseError::PassesFinal { message: id });
+                }
+                if not_given(answered, &message.kind).is_some() {
+                    return Err(SafehouseError::TookNoAnswer { message: id });
+                }
+            }
+            if settles && message.subject.is_some() {
+                return Err(SafehouseError::SettledWithSubject { message: id });
             }
             if before.insert(&message.id, message).is_some() {
                 return Err(SafehouseError::Twice { message: id });
@@ -395,21 +593,66 @@ impl Safehouse {
     }
 }
 
-/// Where one more answer to `question` stands, after `messages`.
-fn next_answer<'a>(messages: impl IntoIterator<Item = &'a Message>, question: &MessageId) -> Comes {
-    let is_answer = |it: &Message| {
-        matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
-    };
-    if messages.into_iter().any(is_answer) {
-        Comes::Later
-    } else {
-        Comes::First
+/// Where one more answer to `answered` stands, after `messages`.
+fn next_answer<'a>(messages: impl IntoIterator<Item = &'a Message>, answered: &MessageId) -> Comes {
+    match closed_by(messages, answered) {
+        Some(_) => Comes::Later,
+        None => Comes::First,
     }
 }
 
-/// Whether `message` asks something that `writer` can answer: nobody answers themselves.
-pub(crate) fn is_question_to(message: &Message, writer: &Writer) -> bool {
-    matches!(message.kind, Kind::Question { .. }) && message.by != *writer
+/// The one of `messages` that closed `asked`.
+pub(crate) fn closed_by<'a>(
+    messages: impl IntoIterator<Item = &'a Message>,
+    asked: &MessageId,
+) -> Option<&'a Message> {
+    messages.into_iter().find(|it| it.closes() == Some(asked))
+}
+
+fn is_question_of(message: &Message, writer: &Writer) -> bool {
+    matches!(message.kind, Kind::Question { .. }) && message.by == *writer
+}
+
+/// Whether what closes `question` passes over that it is final: its asker waits for the answer or takes it back, and one
+/// that takes its place is final too.
+fn passes_final(question: &Message, closes: &Kind) -> bool {
+    let is_final = |kind: &Kind| match kind {
+        Kind::Question { asks, .. } => asks.undoing() == Some(Undoing::Final),
+        _ => false,
+    };
+    is_final(&question.kind)
+        && match closes {
+            Kind::Settled {
+                how: Settled::WentOn { .. },
+            } => true,
+            Kind::Question { .. } => !is_final(closes),
+            _ => false,
+        }
+}
+
+/// The number of the answer that `closes` went on with, and how many `question` gives, when it is none of those.
+fn not_given(question: &Message, closes: &Kind) -> Option<(usize, usize)> {
+    let Kind::Settled {
+        how: Settled::WentOn { took: Some(answer) },
+    } = closes
+    else {
+        return None;
+    };
+    let given = match &question.kind {
+        Kind::Question { asks, .. } => asks.choices().map_or(0, |it| it.iter().count()),
+        _ => 0,
+    };
+    (!(1..=given).contains(answer)).then_some((*answer, given))
+}
+
+/// Whether a reply of `writer` to `message` is its answer: whoever asked something, or cannot go on until somebody acts,
+/// waits for one. Nobody answers themselves.
+pub(crate) fn wants_answer_of(message: &Message, writer: &Writer) -> bool {
+    let waits = match message.kind {
+        Kind::Question { .. } | Kind::Escalation => true,
+        Kind::Note | Kind::Settled { .. } | Kind::Answer { .. } => false,
+    };
+    waits && message.by != *writer
 }
 
 #[cfg(test)]
@@ -543,17 +786,35 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_to_no_question_is_refused() {
+    fn an_answer_to_what_wants_none_is_refused() {
         let answer = Message {
             kind: Kind::Answer {
                 comes: Comes::First,
             },
+            subject: None,
             ..message(2, Some(1))
         };
 
         assert_eq!(
             Safehouse::new(vec![message(1, None), answer.clone()]),
-            Err(SafehouseError::NoQuestion { message: answer.id })
+            Err(SafehouseError::WantsNoAnswer {
+                message: answer.id.clone()
+            })
+        );
+        let escalation = |by| Message {
+            kind: Kind::Escalation,
+            by,
+            ..message(1, None)
+        };
+        let answered = |by| Safehouse::new(vec![escalation(by), answer.clone()]);
+        let agent = Writer::Session {
+            id: "a1b2c3d4".into(),
+        };
+        assert_eq!(answered(agent).map(|it| it.count()), Ok(2));
+        assert_eq!(
+            answered(Writer::Me),
+            Err(SafehouseError::WantsNoAnswer { message: answer.id }),
+            "nobody answers themselves"
         );
     }
 
@@ -565,6 +826,7 @@ mod tests {
         let question = |number, answers| Message {
             kind: Kind::Question {
                 asks: Box::default(),
+                instead_of: None,
             },
             ..message(number, answers)
         };
@@ -609,6 +871,91 @@ mod tests {
             of(vec![with_subject]),
             Err(SafehouseError::AnswerWithSubject { message })
         );
+    }
+
+    #[test]
+    fn what_closes_a_question_is_of_its_asker_and_comes_while_it_is_open() {
+        let agent = Writer::Session {
+            id: "a1b2c3d4".into(),
+        };
+        let question = |number, instead_of: Option<u64>| Message {
+            kind: Kind::Question {
+                asks: Box::default(),
+                instead_of: instead_of.map(|it| message(it, None).id),
+            },
+            ..message(number, instead_of)
+        };
+        let settled = |number, to| Message {
+            kind: Kind::Settled {
+                how: Settled::TakenBack,
+            },
+            subject: None,
+            ..message(number, Some(to))
+        };
+        let answer = |number, to, comes| Message {
+            kind: Kind::Answer { comes },
+            by: agent.clone(),
+            subject: None,
+            ..message(number, Some(to))
+        };
+        let of = |later: Vec<Message>| {
+            let messages = [question(1, None)].into_iter().chain(later);
+            Safehouse::new(messages.collect()).map(|it| it.count())
+        };
+        let closes_none = |number| {
+            let message = message(number, None).id;
+            Err(SafehouseError::ClosesNoQuestion { message })
+        };
+
+        assert_eq!(of(vec![question(2, Some(1)), settled(3, 2)]), Ok(3));
+        assert_eq!(of(vec![settled(2, 1), answer(3, 1, Comes::Later)]), Ok(3));
+        assert_eq!(of(vec![settled(2, 1), settled(3, 1)]), closes_none(3));
+        let answered = answer(2, 1, Comes::First);
+        assert_eq!(of(vec![answered, question(3, Some(1))]), closes_none(3));
+        let of_another = Message {
+            by: agent.clone(),
+            ..settled(2, 1)
+        };
+        assert_eq!(of(vec![of_another]), closes_none(2));
+        let with_subject = Message {
+            subject: message(1, None).subject,
+            ..settled(2, 1)
+        };
+        let message = with_subject.id.clone();
+        assert_eq!(
+            of(vec![with_subject]),
+            Err(SafehouseError::SettledWithSubject { message })
+        );
+    }
+
+    #[test]
+    fn nothing_that_was_kept_passes_over_what_is_final() {
+        let question = |number, instead_of: Option<u64>, undoing| Message {
+            kind: Kind::Question {
+                asks: Box::new(Asks::new(None, None, undoing, None, None).unwrap()),
+                instead_of: instead_of.map(|it| message(it, None).id),
+            },
+            ..message(number, instead_of)
+        };
+        let settled = |how| Message {
+            kind: Kind::Settled { how },
+            subject: None,
+            ..message(2, Some(1))
+        };
+        let of = |second: Message| {
+            let messages = vec![question(1, None, Some(Undoing::Final)), second];
+            Safehouse::new(messages).map(|it| it.count())
+        };
+        let refused = Err(SafehouseError::PassesFinal {
+            message: message(2, None).id,
+        });
+
+        assert_eq!(of(settled(Settled::TakenBack)), Ok(2));
+        assert_eq!(of(settled(Settled::WentOn { took: None })), refused);
+        assert_eq!(of(question(2, Some(1), Some(Undoing::Final))), Ok(2));
+        assert_eq!(of(question(2, Some(1), None)), refused);
+        let can_be_undone = Some(Undoing::CanBeUndone);
+        assert_eq!(of(question(2, Some(1), can_be_undone)), refused);
     }
 
     #[test]

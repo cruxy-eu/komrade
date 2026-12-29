@@ -18,6 +18,8 @@ use crate::{
 pub enum WalkieTalkieOperation {
     Send(Send),
     Ask(Ask),
+    TakeBack(TakeBack),
+    WentOn(WentOn),
     Reply(Reply),
     Check(Check),
     WaitForMail(WaitForMail),
@@ -31,6 +33,8 @@ impl AnyOperation for WalkieTalkieOperation {
     const NAMES: &'static [&'static str] = &[
         Send::NAME,
         Ask::NAME,
+        TakeBack::NAME,
+        WentOn::NAME,
         Reply::NAME,
         Check::NAME,
         WaitForMail::NAME,
@@ -96,14 +100,21 @@ pub enum SendKind {
 /// "leads_to": "…" }, …], "advice": { "advises": "recommends", "answer": 1, "why": "…" }, "undoing": "can-be-undone",
 /// "holds_up": "…" }`
 ///
+/// `{ "operation": "ask", "request": "r-3b90ce17", "instead_of": "msg-7f3a9c-815", "question": "…" }`
+///
 /// A field that the daemon does not know is refused, as in [`Send`], and so is one inside an answer or the advice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ask {
     /// As in [`Send`].
     pub request: String,
-    /// The address as it was typed, a short form too.
-    pub to: String,
+    /// The address as it was typed, a short form too. It may be missing next to `instead_of`, which says who is asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// The open question of the same asker that this one takes the place of, which closes it. It goes on in the safehouse of
+    /// that one, so there is no `in` next to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<MessageReference>,
     /// The subject, in one line, when there is a body. Without one its first line is the subject, and all of it is the body
     /// when it says more than that.
     pub question: MailText,
@@ -140,8 +151,57 @@ impl Operation for Ask {
     type Error = SendError;
 }
 
+/// `take-back`: says that an open question of whoever asks does not matter any more, which closes it. An answer that comes
+/// all the same is delivered.
+///
+/// `{ "operation": "take-back", "request": "r-7d02fe3a", "question": "msg-7f3a9c-815", "because": "…" }`
+///
+/// A field that the daemon does not know is refused, as in [`Send`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakeBack {
+    /// As in [`Send`].
+    pub request: String,
+    pub question: MessageReference,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub because: Option<MailText>,
+}
+
+impl Operation for TakeBack {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "take-back";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
+/// `went-on`: says that whoever asks went on without the answer to an open question of theirs, and with what, which closes
+/// it. It is refused for a question that said that the decision is final.
+///
+/// `{ "operation": "went-on", "request": "r-c41b9d60", "question": "msg-7f3a9c-815", "with": "…", "took": 1 }`
+///
+/// A field that the daemon does not know is refused, as in [`Send`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WentOn {
+    /// As in [`Send`].
+    pub request: String,
+    pub question: MessageReference,
+    pub with: MailText,
+    /// The number of the answer that it is, when it is one that the question gives to choose from. Their numbers count from
+    /// 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub took: Option<usize>,
+}
+
+impl Operation for WentOn {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "went-on";
+    type Answer = Sent;
+    type Error = SendError;
+}
+
 /// `reply`: replies to a message, which goes to whoever wrote it, or to whom one's own message went. The reply to a question
-/// of somebody else is its answer, and the first one closes it.
+/// or an escalation of somebody else is its answer, and the first one closes it.
 ///
 /// `{ "operation": "reply", "request": "r-55e0aa21", "message": "msg-7f3a9c-813", "body": "…" }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -166,6 +226,10 @@ impl Operation for Reply {
 pub enum Kind {
     Note,
     Question,
+    /// Whoever asked the question in `in_reply_to` needs no answer to it any more. The body is why, when they say it.
+    TakenBack,
+    /// Whoever asked the question in `in_reply_to` went on without an answer. The body is with what.
+    WentOn,
     Answer,
     Escalation,
     /// A kind of a later version, whose message is readable all the same.
@@ -178,6 +242,8 @@ impl fmt::Display for Kind {
         f.write_str(match self {
             Self::Note => "note",
             Self::Question => "question",
+            Self::TakenBack => "no answer needed",
+            Self::WentOn => "went on without an answer",
             Self::Answer => "answer",
             Self::Escalation => "escalation",
             Self::Unknown => "unknown",
@@ -193,7 +259,8 @@ pub struct Sent {
     /// In full.
     pub to: Address,
     pub reaches: Reaches,
-    /// The question that it closes, as the first answer to it. Missing when it closes none.
+    /// The question or the escalation that it closes, as the first answer to it, or as what its own asker says of it. Missing
+    /// when it closes none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closes: Option<MessageId>,
 }
@@ -262,6 +329,37 @@ pub enum SendError {
     /// Also when the sender neither sent nor received it, so nobody learns what is there.
     #[error("you have no message `{message}`")]
     NoSuchMessage { message: MessageReference },
+    /// Only whoever asked a question settles it or asks another one in its place.
+    #[error("`{message}` is no question that you asked")]
+    NotYourQuestion { message: MessageId },
+    #[error("`{question}` was answered with `{answer}`")]
+    Answered {
+        question: MessageId,
+        answer: MessageId,
+    },
+    /// It was taken back, left or replaced before.
+    #[error("you closed `{question}` before, with `{by}`")]
+    Closed { question: MessageId, by: MessageId },
+    #[error(
+        "you said of `{question}` that the decision is final: wait for the answer, or take the question back"
+    )]
+    IsFinal { question: MessageId },
+    #[error(
+        "you said of `{question}` that the decision is final, so the question in its place says that too"
+    )]
+    StaysFinal { question: MessageId },
+    #[error(
+        "`{question}` gives {given} answers to choose from, and none of them is number {answer}"
+    )]
+    NoSuchAnswer {
+        question: MessageId,
+        answer: usize,
+        given: usize,
+    },
+    #[error(
+        "the question that it takes the place of was asked of `{asked}`, and `--to` names somebody else"
+    )]
+    AskedOfAnother { asked: Address },
     /// Also when the sender is not in it.
     #[error("you are in no safehouse `{safehouse}`")]
     NoSuchSafehouse { safehouse: SafehouseId },
@@ -302,6 +400,8 @@ pub enum SendError {
 #[serde(rename_all = "kebab-case")]
 pub enum Field {
     Request,
+    To,
+    In,
     Subject,
     Question,
     Body,
@@ -310,12 +410,16 @@ pub enum Field {
     Undoing,
     HoldsUp,
     AsItIs,
+    Because,
+    With,
 }
 
 impl fmt::Display for Field {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Request => "ID of the request",
+            Self::To => "address",
+            Self::In => "safehouse",
             Self::Subject => "subject",
             Self::Question => "question",
             Self::Body => "body",
@@ -324,6 +428,8 @@ impl fmt::Display for Field {
             Self::Undoing => "word on undoing it",
             Self::HoldsUp => "text of what waits",
             Self::AsItIs => "reason why it goes as it is",
+            Self::Because => "reason why it is taken back",
+            Self::With => "text of what you went on with",
         })
     }
 }
@@ -426,7 +532,10 @@ pub struct Message {
     pub to: Address,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub in_reply_to: Option<MessageId>,
-    /// Who asked the question that this answers. Missing when it is no answer.
+    /// The question that this one takes the place of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<MessageId>,
+    /// Who wrote the question or the escalation that this answers. Missing when it is no answer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asked_by: Option<Address>,
     /// In the words of whoever wrote it. Missing in a reply: `safehouses` says what its safehouse is about, and who said
@@ -503,6 +612,9 @@ pub enum CheckError {
     /// Also when somebody else asked it.
     #[error("you asked no question `{question}`")]
     NoSuchQuestion { question: MessageId },
+    /// Whoever asked it closed it before anybody answered.
+    #[error("nobody answers `{question}` any more: you closed it with `{by}`")]
+    NoAnswerComes { question: MessageId, by: MessageId },
     #[error("this session is in no workspace, so it has no address and gets no mail")]
     NoAddress,
     #[error("the ID of the request cannot be one: {reason}")]
@@ -673,17 +785,31 @@ pub enum ReadError {
     NotRead { reason: String },
 }
 
-/// `mark`: marks what I was shown of a safehouse, in my own mailbox alone. It is refused to a session.
+/// `mark`: marks what I was shown, in my own mailbox alone. It is refused to a session.
 ///
 /// `{ "operation": "mark", "safehouse": "sh-7f3a9c-813", "up_to": 815, "as": "read" }`
+///
+/// `{ "operation": "mark", "messages": ["msg-7f3a9c-819"], "as": "read" }`
 ///
 /// It needs no ID of the request: the same one again changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Mark {
-    pub safehouse: SafehouseId,
-    /// The position of the last message that I was shown, as `messages` says it. What came after it stays as it is.
-    pub up_to: u64,
+    #[serde(flatten)]
+    pub what: ToMark,
     pub r#as: MarkAs,
+}
+
+/// What I was shown.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ToMark {
+    Safehouse {
+        safehouse: SafehouseId,
+        /// The position of the last message of it, as `messages` says it. What came after it stays as it is.
+        up_to: u64,
+    },
+    /// These alone, whatever else is unread in their safehouses.
+    Messages { messages: Vec<MessageId> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

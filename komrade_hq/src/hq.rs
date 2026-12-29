@@ -270,7 +270,11 @@ pub enum Effect {
     },
     /// Mark what I read. The answer comes back as [`MailInput::Marked`], always, as that of
     /// [`AskMessages`](Self::AskMessages) does.
-    MarkMail { question: QuestionId, mark: Mark },
+    MarkMail {
+        question: QuestionId,
+        safehouse: SafehouseId,
+        mark: Mark,
+    },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
     /// [`Input::Layouts`].
@@ -648,9 +652,15 @@ pub fn route(event: Event) -> Vec<Routed> {
             safehouse,
             list,
         })],
-        Event::Mail(MailEvent::MarkAsked { question, mark }) => {
-            vec![Routed::Task(Effect::MarkMail { question, mark })]
-        }
+        Event::Mail(MailEvent::MarkAsked {
+            question,
+            safehouse,
+            mark,
+        }) => vec![Routed::Task(Effect::MarkMail {
+            question,
+            safehouse,
+            mark,
+        })],
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
@@ -1984,9 +1994,13 @@ pub mod fixtures {
                         answer,
                     }))
                 }
-                Effect::MarkMail { question, mark } => Some(Input::Messages(MailInput::Marked {
+                Effect::MarkMail {
                     question,
-                    safehouse: mark.safehouse,
+                    safehouse,
+                    ..
+                } => Some(Input::Messages(MailInput::Marked {
+                    question,
+                    safehouse,
                     answer: Ok(()),
                 })),
                 Effect::ReadItemText { question, read } => {

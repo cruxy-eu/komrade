@@ -7,7 +7,7 @@ use common::{
     project, replying, request_id, safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, Advice, AskQuestion, Asks, Body, Comes, Ended, FindAddressError, Holder, Kind,
+    Actor, Advice, AskQuestion, Asked, Asks, Body, Comes, Ended, FindAddressError, Holder, Kind,
     KnownWorkspaces, Lacking, MailConfig, MailStore, MessageReference, Only, Question, Reaches,
     ReadError, Reference, ReplyToMessage, Says, SendError, SendMessage, Stands, Wants, Why,
 };
@@ -121,6 +121,36 @@ async fn a_reply_to_what_is_no_question_of_somebody_else_is_a_note() {
         assert_eq!(kept.kind, Kind::Note);
     }
     assert_eq!(waiting(&mut mail, agent(MAIN)).await, 1, "it stays open");
+}
+
+#[tokio::test]
+async fn the_reply_to_an_escalation_is_its_answer_and_closes_it() {
+    let escalation = |request, to| SendMessage {
+        says: Says::Escalation,
+        ..note(request, to, "The disk is full")
+    };
+    let mut mail = Mail::with(MailConfig {
+        messages_in_a_safehouse: 1,
+        ..MailConfig::default()
+    });
+    mail.send(agent(API), escalation("1", "tom")).await.unwrap();
+    mail.send(agent(API), escalation("2", MAIN)).await.unwrap();
+
+    let mine = mail.reply(Actor::Me, replying("1", 1, "Go on.")).await;
+    let of_an_agent = mail.reply(agent(MAIN), replying("1", 2, "Go on.")).await;
+    let later = mail.reply(agent(MAIN), replying("2", 2, "Really.")).await;
+
+    assert_eq!(mine.unwrap().closes, Some(message_id(1)));
+    assert_eq!(mail.mine().await.unwrap().waits, [], "nobody read it");
+    assert_eq!(of_an_agent.unwrap().closes, Some(message_id(2)));
+    assert_eq!(waiting(&mut mail, agent(MAIN)).await, 0);
+    assert_eq!(later, Err(SendError::SafehouseFull { most: 1 }));
+    let checked = mail.check(agent(API), checking("a")).await.unwrap();
+    assert_eq!(numbers(&checked), [3, 4]);
+    for answer in &checked.messages {
+        let comes = Comes::First;
+        assert_eq!(answer.message.kind, Kind::Answer { comes });
+    }
 }
 
 #[tokio::test]
@@ -425,10 +455,12 @@ async fn an_agent_asks_and_i_send_a_question() {
     let mut mail = Mail::new();
     let ask = |to: &str| AskQuestion {
         request: request_id("1"),
-        to: to.to_owned(),
+        asked: Asked::Somebody {
+            to: to.to_owned(),
+            within: None,
+        },
         question: Question::new("Which base?\nRelease or main?").unwrap(),
         asks: Box::new(choosing(["release", "main"])),
-        within: None,
     };
 
     let sent = mail.ask_question(agent(API), ask("claude@main")).await;
@@ -440,7 +472,8 @@ async fn an_agent_asks_and_i_send_a_question() {
     assert_eq!(sent.to.to_string(), MAIN);
     let kept = mail.store.message(&sent.id).await.unwrap().unwrap();
     let asks = Box::new(choosing(["release", "main"]));
-    assert_eq!(kept.kind, Kind::Question { asks });
+    let instead_of = None;
+    assert_eq!(kept.kind, Kind::Question { asks, instead_of });
     assert_eq!(kept.subject.unwrap().as_str(), "Which base?");
     assert_eq!(kept.body.as_str(), "Which base?\nRelease or main?");
     assert_eq!(mine, Err(SendError::NotASession));

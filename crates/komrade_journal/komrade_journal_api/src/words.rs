@@ -125,6 +125,8 @@ where
             let kind = match of {
                 MessageKind::Note => "a note",
                 MessageKind::Question => "a question",
+                MessageKind::TakenBack => "the withdrawal of a question",
+                MessageKind::WentOn => "notice of going on unanswered",
                 MessageKind::Answer => "an answer",
                 MessageKind::Escalation => "an escalation",
                 MessageKind::Unknown => "a message",

@@ -24,6 +24,12 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
         WalkieTalkieOperation::Ask(ask) => question(ask)
             .map(|question| Request::Ask(Box::new(question)))
             .map_err(|refused| Reply::of::<wire::Ask>(Err(refused))),
+        WalkieTalkieOperation::TakeBack(take) => take_back(take)
+            .map(|settle| Request::Settle(Box::new(settle)))
+            .map_err(|refused| Reply::of::<wire::TakeBack>(Err(refused))),
+        WalkieTalkieOperation::WentOn(went_on) => went_on_without(went_on)
+            .map(|settle| Request::Settle(Box::new(settle)))
+            .map_err(|refused| Reply::of::<wire::WentOn>(Err(refused))),
         WalkieTalkieOperation::Reply(reply) => reply_to(reply)
             .map(|reply| Request::Reply(Box::new(reply)))
             .map_err(|refused| Reply::of::<wire::Reply>(Err(refused))),
@@ -76,9 +82,11 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Request, Reply> 
             most: list.most,
         })),
         WalkieTalkieOperation::Mark(mark) => match mark.r#as {
-            wire::MarkAs::Read => Ok(Request::Mark(mail::MarkRead {
-                safehouse: mark.safehouse,
-                up_to: mark.up_to,
+            wire::MarkAs::Read => Ok(Request::Mark(match mark.what {
+                wire::ToMark::Safehouse { safehouse, up_to } => {
+                    mail::MarkRead::Safehouse { safehouse, up_to }
+                }
+                wire::ToMark::Messages { messages } => mail::MarkRead::Messages { messages },
             })),
         },
     }
@@ -153,6 +161,24 @@ fn undoing(undoing: wire::Undoing) -> Result<mail::Undoing, wire::SendError> {
     }
 }
 
+fn asked_of(
+    to: Option<String>,
+    within: Option<wire::SafehouseId>,
+    instead_of: Option<wire::MessageReference>,
+) -> Result<mail::Asked, wire::SendError> {
+    match (to, instead_of) {
+        (_, Some(_)) if within.is_some() => Err(not_valid(wire::Field::In)(
+            "the question goes on in the safehouse of the one that it takes the place of",
+        )),
+        (to, Some(question)) => Ok(mail::Asked::InsteadOf {
+            question: message_named(question),
+            to,
+        }),
+        (Some(to), None) => Ok(mail::Asked::Somebody { to, within }),
+        (None, None) => Err(not_valid(wire::Field::To)("there is none")),
+    }
+}
+
 fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
     let question = mail::Question::with_body(ask.question.as_str(), ask.body.as_str());
     let question = question.map_err(|error| {
@@ -191,20 +217,47 @@ fn question(ask: wire::Ask) -> Result<mail::AskQuestion, wire::SendError> {
     })?;
     Ok(mail::AskQuestion {
         request: mail::RequestId::new(&ask.request).map_err(not_valid(wire::Field::Request))?,
-        to: ask.to,
+        asked: asked_of(ask.to, ask.r#in, ask.instead_of)?,
         question,
         asks: Box::new(asks),
-        within: ask.r#in,
     })
+}
+
+fn take_back(take: wire::TakeBack) -> Result<mail::SettleQuestion, wire::SendError> {
+    let because = take.because.as_ref().map(|it| mail::Why::new(it.as_str()));
+    let because = because
+        .transpose()
+        .map_err(not_valid(wire::Field::Because))?;
+    Ok(mail::SettleQuestion {
+        request: mail::RequestId::new(&take.request).map_err(not_valid(wire::Field::Request))?,
+        question: message_named(take.question),
+        settles: mail::Settles::TakesBack { because },
+    })
+}
+
+fn went_on_without(went_on: wire::WentOn) -> Result<mail::SettleQuestion, wire::SendError> {
+    let with = mail::Why::new(went_on.with.as_str()).map_err(not_valid(wire::Field::With))?;
+    Ok(mail::SettleQuestion {
+        request: mail::RequestId::new(&went_on.request).map_err(not_valid(wire::Field::Request))?,
+        question: message_named(went_on.question),
+        settles: mail::Settles::WentOn {
+            with,
+            took: went_on.took,
+        },
+    })
+}
+
+fn message_named(message: wire::MessageReference) -> mail::MessageReference {
+    match message {
+        wire::MessageReference::Id(id) => mail::MessageReference::Id(id),
+        wire::MessageReference::Number(number) => mail::MessageReference::Number(number),
+    }
 }
 
 fn reply_to(reply: wire::Reply) -> Result<mail::ReplyToMessage, wire::SendError> {
     Ok(mail::ReplyToMessage {
         request: mail::RequestId::new(&reply.request).map_err(not_valid(wire::Field::Request))?,
-        message: match reply.message {
-            wire::MessageReference::Id(id) => mail::MessageReference::Id(id),
-            wire::MessageReference::Number(number) => mail::MessageReference::Number(number),
-        },
+        message: message_named(reply.message),
         body: mail::ReplyBody::new(reply.body.as_str()).map_err(not_valid(wire::Field::Body))?,
     })
 }
@@ -312,13 +365,15 @@ fn checked_to(checked: mail::CheckedMail) -> wire::Checked {
 }
 
 fn message_to(message: mail::Message) -> wire::Message {
-    let asks = match &message.kind {
-        mail::Kind::Question { asks } => asks_to(asks),
-        mail::Kind::Note | mail::Kind::Answer { .. } | mail::Kind::Escalation => {
-            wire::Asks::default()
-        }
+    let (asks, instead_of) = match &message.kind {
+        mail::Kind::Question { asks, instead_of } => (asks_to(asks), instead_of.clone()),
+        mail::Kind::Note
+        | mail::Kind::Settled { .. }
+        | mail::Kind::Answer { .. }
+        | mail::Kind::Escalation => (wire::Asks::default(), None),
     };
     wire::Message {
+        instead_of,
         asked_by: message.asked_by().cloned(),
         kind: kind_to(mail::BareKind::from(&message.kind)),
         id: message.id,
@@ -377,6 +432,8 @@ fn kind_to(kind: mail::BareKind) -> wire::Kind {
     match kind {
         mail::BareKind::Note => wire::Kind::Note,
         mail::BareKind::Question => wire::Kind::Question,
+        mail::BareKind::TakenBack => wire::Kind::TakenBack,
+        mail::BareKind::WentOn => wire::Kind::WentOn,
         mail::BareKind::Answer => wire::Kind::Answer,
         mail::BareKind::Escalation => wire::Kind::Escalation,
     }
@@ -480,21 +537,42 @@ fn waiting_to(handed: mail::HandedMessage) -> wire::Waiting {
         subject: message.subject,
         body: message.body,
         asks: message.asks,
+        instead_of: message.instead_of,
         sent_at: message.sent_at,
         cut: handed.cut_of.map(|of| wire::Cut { of }),
     }
 }
 
-/// My mailbox, with what waits and its safehouses by ID.
+fn went_on_to(went_on: mail::WentOn) -> wire::WentOnWithoutMe {
+    let took = match went_on.said.kind {
+        mail::Kind::Settled {
+            how: mail::Settled::WentOn { took },
+        } => took,
+        _ => None,
+    };
+    let said = message_to(went_on.said);
+    wire::WentOnWithoutMe {
+        message: said.id,
+        with: said.body,
+        took,
+        sent_at: said.sent_at,
+        question: waiting_to(went_on.question),
+    }
+}
+
+/// My mailbox, with each of its lists by ID.
 pub(crate) fn my_mail(mine: mail::MyMail) -> wire::MyMail {
     let mut waits: Vec<_> = mine.waits.into_iter().map(waiting_to).collect();
     waits.sort_by(|one, other| one.message.cmp(&other.message));
+    let mut went_on: Vec<_> = mine.went_on.into_iter().map(went_on_to).collect();
+    went_on.sort_by(|one, other| one.message.cmp(&other.message));
     let mut safehouses: Vec<_> = mine.safehouses.into_iter().map(safehouse_to).collect();
     safehouses.sort_by(|one, other| one.id.cmp(&other.id));
     wire::MyMail {
         me: mine.me,
         unread: mine.unread,
         waits,
+        went_on,
         safehouses,
         unreadable: mine.unreadable.into_iter().collect(),
     }
@@ -529,6 +607,31 @@ fn send_error(error: mail::SendError) -> wire::SendError {
                 mail::MessageReference::Number(number) => wire::MessageReference::Number(number),
             },
         },
+        mail::SendError::NotClosed { error } => match error {
+            mail::NotClosedError::NotTheirQuestion { message } => {
+                wire::SendError::NotYourQuestion { message }
+            }
+            mail::NotClosedError::IsFinal { question } => wire::SendError::IsFinal { question },
+            mail::NotClosedError::StaysFinal { question } => {
+                wire::SendError::StaysFinal { question }
+            }
+            mail::NotClosedError::NoSuchAnswer {
+                question,
+                answer,
+                given,
+            } => wire::SendError::NoSuchAnswer {
+                question,
+                answer,
+                given,
+            },
+            mail::NotClosedError::Answered { question, answer } => {
+                wire::SendError::Answered { question, answer }
+            }
+            mail::NotClosedError::Closed { question, by } => {
+                wire::SendError::Closed { question, by }
+            }
+        },
+        mail::SendError::AskedOfAnother { asked } => wire::SendError::AskedOfAnother { asked },
         mail::SendError::Address { error } => match error {
             FindAddressError::Unknown { address, nearest } => {
                 wire::SendError::UnknownAddress { address, nearest }
@@ -575,6 +678,9 @@ fn send_error(error: mail::SendError) -> wire::SendError {
 
 fn check_error(error: mail::CheckError) -> wire::CheckError {
     match error {
+        mail::CheckError::NoAnswerComes { question, by } => {
+            wire::CheckError::NoAnswerComes { question, by }
+        }
         mail::CheckError::NoSuchQuestion { question } => {
             wire::CheckError::NoSuchQuestion { question }
         }

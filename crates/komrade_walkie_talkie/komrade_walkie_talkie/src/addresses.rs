@@ -502,7 +502,7 @@ impl AddressBook {
     pub(crate) fn waits(&self, entry: &Entry) -> bool {
         match entry.wants {
             Wants::AnAnswer => !self.is_gone(&entry.by, &entry.from),
-            Wants::Action | Wants::Nothing => entry.waits(),
+            Wants::Action | Wants::ToBeKnown | Wants::Nothing => entry.waits(),
         }
     }
 

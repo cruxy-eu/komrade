@@ -187,7 +187,7 @@ fn waits(says: impl Into<SharedString>, theme: &Theme) -> Div {
 /// The type of a message.
 fn kind(kind: Kind, theme: &Theme) -> Div {
     let (soft, colour) = match kind {
-        Kind::Note | Kind::Unknown => (theme.raised, theme.text_2),
+        Kind::Note | Kind::TakenBack | Kind::WentOn | Kind::Unknown => (theme.raised, theme.text_2),
         Kind::Question => (theme.purple_soft, theme.purple),
         Kind::Answer => (theme.accent_soft, theme.accent_text),
         Kind::Escalation => (theme.orange_soft, theme.orange),

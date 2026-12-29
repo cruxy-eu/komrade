@@ -11,7 +11,7 @@ use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::Given;
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer};
+use crate::message::{Holder, Kind, Message, Reader, Safehouse, Writer, closed_by};
 use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
     Then, WaitsForMain,
@@ -479,7 +479,8 @@ fn safehouse_of(question: &MessageId, by: &Writer) -> Wanted {
     }
 }
 
-/// The answers that `safehouse` has to a question that `by` asked, the first one first.
+/// The answers that `safehouse` has to a question that `by` asked, the first one first. None means that one may still
+/// come.
 fn answers_to(
     question: &MessageId,
     by: &Writer,
@@ -495,15 +496,22 @@ fn answers_to(
     let answers = asked.messages().filter(|it| {
         matches!(it.kind, Kind::Answer { .. }) && it.in_reply_to.as_ref() == Some(question)
     });
-    Ok(answers.map(|it| it.id.clone()).collect())
+    let answers: Vec<_> = answers.map(|it| it.id.clone()).collect();
+    match closed_by(asked.messages(), question) {
+        Some(closed) if answers.is_empty() => Err(CheckError::NoAnswerComes {
+            question: question.clone(),
+            by: closed.id.clone(),
+        }),
+        _ => Ok(answers),
+    }
 }
 
 /// As many characters as a message takes at most in what is printed of a check.
 pub(super) fn characters_of(handed: &HandedMessage) -> usize {
     let message = &handed.message;
     let asks = match &message.kind {
-        Kind::Question { asks } => asks.printed(),
-        Kind::Note | Kind::Answer { .. } | Kind::Escalation => 0,
+        Kind::Question { asks, .. } => asks.printed(),
+        Kind::Note | Kind::Settled { .. } | Kind::Answer { .. } | Kind::Escalation => 0,
     };
     let id = message.id.to_string().len();
     let asked_by = (message.asked_by()).map_or(0, |it| it.to_string().len());

@@ -9,7 +9,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie::{
     Advice, Asks, BareKind, Body, Choices, Comes, Holder, HoldsUp, Kind, Message, MessageSummary,
-    RequestId, Subject, Undoing, Why, Writer,
+    RequestId, Settled, Subject, Undoing, Why, Writer,
 };
 use serde::{Deserialize, Serialize};
 
@@ -78,6 +78,11 @@ struct KeptMessage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     as_it_is: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    instead_of: Option<MessageId>,
+    /// The number of the answer that whoever went on took.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    took: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     typed_to: Option<String>,
@@ -118,6 +123,8 @@ enum KeptUndoing {
 enum KeptKind {
     Note,
     Question,
+    TakenBack,
+    WentOn,
     /// The first one, which closes its question.
     Answer,
     LaterAnswer,
@@ -183,9 +190,22 @@ pub(crate) fn read_writer(column: &str) -> Result<Writer, KeptMessageError> {
 /// The row of `message`.
 pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
     let nothing = Asks::default();
+    let (mut replaces, mut took_answer) = (None, None);
     let (kind, asks) = match &message.kind {
         Kind::Note => (KeptKind::Note, &nothing),
-        Kind::Question { asks } => (KeptKind::Question, &**asks),
+        Kind::Question { asks, instead_of } => {
+            replaces = instead_of.clone();
+            (KeptKind::Question, &**asks)
+        }
+        Kind::Settled {
+            how: Settled::TakenBack,
+        } => (KeptKind::TakenBack, &nothing),
+        Kind::Settled {
+            how: Settled::WentOn { took },
+        } => {
+            took_answer = *took;
+            (KeptKind::WentOn, &nothing)
+        }
         Kind::Answer {
             comes: Comes::First,
         } => (KeptKind::Answer, &nothing),
@@ -218,6 +238,8 @@ pub(crate) fn write(message: &Message) -> Result<MessageRow, KeptMessageError> {
         }),
         holds_up: asks.holds_up().map(|it| it.as_str().to_owned()),
         as_it_is: asks.as_it_is().map(|it| it.as_str().to_owned()),
+        instead_of: replaces,
+        took: took_answer,
         subject: (message.subject.as_ref()).map(|it| it.as_str().to_owned()),
         typed_to: message.typed_to.clone(),
         in_reply_to: message.in_reply_to.clone(),
@@ -274,14 +296,27 @@ pub(crate) fn read_summary(row: &SummaryRow) -> Result<MessageSummary, KeptMessa
 /// The kind of a message with what a question says, which it takes out of `document`.
 fn kind_of(document: &mut KeptMessage) -> Result<Kind, KeptMessageError> {
     let asks = asks_of(document)?;
+    let (instead_of, took) = (document.instead_of.take(), document.took.take());
+    if took.is_some() && !matches!(document.kind, KeptKind::WentOn) {
+        return Err(not_a_message(
+            "it says which answer it took, and not that somebody went on",
+        ));
+    }
     Ok(match document.kind {
         KeptKind::Question => Kind::Question {
             asks: Box::new(asks),
+            instead_of,
         },
-        _ if asks != Asks::default() => {
+        _ if asks != Asks::default() || instead_of.is_some() => {
             return Err(not_a_message("it is no question, and says what one does"));
         }
         KeptKind::Note => Kind::Note,
+        KeptKind::TakenBack => Kind::Settled {
+            how: Settled::TakenBack,
+        },
+        KeptKind::WentOn => Kind::Settled {
+            how: Settled::WentOn { took },
+        },
         KeptKind::Answer => Kind::Answer {
             comes: Comes::First,
         },
@@ -330,8 +365,11 @@ fn parsed(row: &SummaryRow) -> Result<KeptMessage, KeptMessageError> {
 /// is damaged once it is read.
 fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary, KeptMessageError> {
     let is_answer = matches!(document.kind, KeptKind::Answer | KeptKind::LaterAnswer);
-    if is_answer && document.subject.is_some() {
-        return Err(not_a_message("it is an answer, and has a subject"));
+    let settles = matches!(document.kind, KeptKind::TakenBack | KeptKind::WentOn);
+    if (is_answer || settles) && document.subject.is_some() {
+        return Err(not_a_message(
+            "it answers or settles a question, and has a subject",
+        ));
     }
     Ok(MessageSummary {
         id: row.id.parse().map_err(not_a_message)?,
@@ -344,6 +382,8 @@ fn summary_of(row: &SummaryRow, document: KeptMessage) -> Result<MessageSummary,
         kind: match document.kind {
             KeptKind::Note => BareKind::Note,
             KeptKind::Question => BareKind::Question,
+            KeptKind::TakenBack => BareKind::TakenBack,
+            KeptKind::WentOn => BareKind::WentOn,
             KeptKind::Answer | KeptKind::LaterAnswer => BareKind::Answer,
             KeptKind::Escalation => BareKind::Escalation,
         },
@@ -394,6 +434,7 @@ mod tests {
             typed_to: Some("tom".to_owned()),
             kind: Kind::Question {
                 asks: Box::new(asks()),
+                instead_of: None,
             },
             subject: Some(Subject::new("Which base?").unwrap()),
             body: Body::new("Release\nor main?").unwrap(),
@@ -497,6 +538,52 @@ mod tests {
     }
 
     #[test]
+    fn what_closes_a_question_is_kept_with_how() {
+        let settled = |how| Message {
+            kind: Kind::Settled { how },
+            subject: None,
+            typed_to: None,
+            ..question()
+        };
+        let took = Some(2);
+        for (how, kept, said) in [
+            (Settled::TakenBack, "taken-back", ""),
+            (Settled::WentOn { took: None }, "went-on", ""),
+            (Settled::WentOn { took }, "went-on", r#","took":2"#),
+        ] {
+            let row = write(&settled(how)).unwrap();
+            assert_eq!(
+                row.summary.message,
+                format!(
+                    r#"{{"kind":"{kept}"{said},"in_reply_to":"msg-7f3a9c-813","sent_at":"1970-01-01T00:00:00Z"}}"#
+                )
+            );
+            assert_eq!(read(&row), Ok(settled(how)));
+            let mut other = row.clone();
+            other.summary.message = row.summary.message.replace(
+                r#""in_reply_to""#,
+                r#""instead_of":"msg-7f3a9c-813","in_reply_to""#,
+            );
+            assert!(
+                read(&other).is_err(),
+                "a question alone takes the place of one"
+            );
+        }
+
+        let better = Message {
+            kind: Kind::Question {
+                asks: Box::default(),
+                instead_of: Some("msg-7f3a9c-813".parse().unwrap()),
+            },
+            ..question()
+        };
+        let row = write(&better).unwrap();
+        let kept = r#""instead_of":"msg-7f3a9c-813""#;
+        assert!(row.summary.message.contains(kept), "{row:?}");
+        assert_eq!(read(&row), Ok(better));
+    }
+
+    #[test]
     fn a_reply_is_kept_without_a_subject() {
         let reply = Message {
             kind: Kind::Answer {
@@ -524,7 +611,7 @@ mod tests {
             };
             let row = write(&answer).unwrap();
 
-            let error = not_a_message("it is an answer, and has a subject");
+            let error = not_a_message("it answers or settles a question, and has a subject");
             assert_eq!(read(&row), Err(error.clone()));
             assert_eq!(read_summary(&row.summary), Err(error));
         }

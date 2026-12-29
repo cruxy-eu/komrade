@@ -70,8 +70,8 @@ pub use project::{
 pub use prune::{PruneArgs, prune};
 pub use radio::{
     Heard, RadioAskArgs, RadioCheckArgs, RadioListArgs, RadioListenArgs, RadioReplyArgs,
-    RadioSendArgs, RadioShowArgs, radio_ask, radio_check, radio_list, radio_listen, radio_reply,
-    radio_send, radio_show,
+    RadioSendArgs, RadioShowArgs, RadioTakeBackArgs, RadioWentOnArgs, radio_ask, radio_check,
+    radio_list, radio_listen, radio_reply, radio_send, radio_show, radio_take_back, radio_went_on,
 };
 pub use rm::{RmArgs, rm};
 pub use session::{

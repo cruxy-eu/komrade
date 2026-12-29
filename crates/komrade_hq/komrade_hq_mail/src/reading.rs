@@ -7,7 +7,7 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::{Address, SafehouseId};
 use komrade_walkie_talkie_api::{
     KeptMessage, ListMessages, ListedMessages, Mark, MarkAs, Message, MessagesOf, NewestChange,
-    Scope, Since,
+    Scope, Since, ToMark,
 };
 use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 
@@ -262,9 +262,12 @@ impl Reading {
         });
         Some(MailEvent::MarkAsked {
             question,
+            safehouse: self.safehouse.clone(),
             mark: Mark {
-                safehouse: self.safehouse.clone(),
-                up_to: seen,
+                what: ToMark::Safehouse {
+                    safehouse: self.safehouse.clone(),
+                    up_to: seen,
+                },
                 r#as: MarkAs::Read,
             },
         })

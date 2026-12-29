@@ -313,6 +313,8 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
                     of: match kind {
                         BareKind::Note => MessageKind::Note,
                         BareKind::Question => MessageKind::Question,
+                        BareKind::TakenBack => MessageKind::TakenBack,
+                        BareKind::WentOn => MessageKind::WentOn,
                         BareKind::Answer => MessageKind::Answer,
                         BareKind::Escalation => MessageKind::Escalation,
                     },
@@ -814,6 +816,18 @@ mod tests {
                 MessageKind::Escalation,
             ),
             ("kp/api", BareKind::Answer, None, MessageKind::Answer),
+            (
+                "tom",
+                BareKind::TakenBack,
+                Some(Actor::Me),
+                MessageKind::TakenBack,
+            ),
+            (
+                "tom",
+                BareKind::WentOn,
+                Some(Actor::Me),
+                MessageKind::WentOn,
+            ),
         ] {
             let expected = Happened {
                 actor,

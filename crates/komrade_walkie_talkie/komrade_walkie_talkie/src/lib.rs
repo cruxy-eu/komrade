@@ -39,15 +39,15 @@ pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Read, Wants};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    BareKind, Comes, Draft, Holder, Kind, Message, MessageSummary, NotInSafehouse, Reader,
-    Safehouse, SafehouseError, Says, Writer,
+    BareKind, Comes, Draft, Holder, Kind, Message, MessageSummary, NotClosedError, NotInSafehouse,
+    Reader, Safehouse, SafehouseError, Says, Settled, Writer,
 };
 pub use requests::{
-    Actor, Answer, Arrived, AskQuestion, CheckError, CheckMail, CheckedMail, HandedMessage,
+    Actor, Answer, Arrived, AskQuestion, Asked, CheckError, CheckMail, CheckedMail, HandedMessage,
     HearError, HearMail, HeardMail, ListError, ListSafehouses, ListedSafehouse, ListedSafehouses,
     MarkError, MarkRead, MessageReference, MyMail, MyMailError, Only, Reaches, ReadError,
-    ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage, Sent, Sought, Then,
-    ToHear, WaitsForMain, Whose,
+    ReadSafehouse, Reference, ReplyToMessage, Request, SendError, SendMessage, Sent,
+    SettleQuestion, Settles, Sought, Then, ToHear, WaitsForMain, WentOn, Whose,
 };
 pub use scope::{Filed, Scope};
 pub use text::{

@@ -19,11 +19,11 @@ use komrade_walkie_talkie::{
     WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
-    self as wire, Advice, Ask, Asks, Check, Choice, Field, Lacking, LastMessage, ListError,
-    ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference,
+    self as wire, Advice, Ask, Asks, Check, CheckError, Choice, Field, Lacking, LastMessage,
+    ListError, ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError, MessageReference,
     MessagesError, MessagesOf, MyMailChange, NewestChange, Reaches, Read, ReadError, Reply, Scope,
-    Send, SendError, SendKind, Since, Then, Undoing, WaitForMail, Waited, WalkieTalkieClient,
-    Writer,
+    Send, SendError, SendKind, Since, Then, ToMark, Undoing, WaitForMail, Waited,
+    WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{
     SessionAsks, WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer,
@@ -376,7 +376,7 @@ async fn a_question_is_answered_and_the_first_answer_closes_it() {
     let (me, api) = (served.me(), served.agent(API));
     let ask = Ask {
         request: "request-1".to_owned(),
-        to: "tom".to_owned(),
+        to: Some("tom".to_owned()),
         ..asking()
     };
     let reply = |request: &str, body: &str| Reply {
@@ -542,8 +542,10 @@ async fn what_i_mark_is_read_in_my_mailbox_and_no_session_marks() {
     let note = message("1", "tom", SendKind::Note);
     let sent = soon(api.send(&note)).await.unwrap().unwrap();
     let mark = Mark {
-        safehouse: sent.safehouse,
-        up_to: 1,
+        what: ToMark::Safehouse {
+            safehouse: sent.safehouse,
+            up_to: 1,
+        },
         r#as: MarkAs::Read,
     };
 
@@ -710,7 +712,8 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
     let (me, api) = (served.me(), served.agent(API));
     let ask = Ask {
         request: "request-1".to_owned(),
-        to: "tom".to_owned(),
+        to: Some("tom".to_owned()),
+        instead_of: None,
         question: MailText::new("Which base?"),
         options: vec![],
         advice: None,
@@ -975,7 +978,8 @@ async fn a_process_that_is_not_the_agent_is_handed_nothing_and_an_agent_reads_by
 fn asking() -> Ask {
     Ask {
         request: "request-1".to_owned(),
-        to: "tom".to_owned(),
+        to: Some("tom".to_owned()),
+        instead_of: None,
         question: MailText::new("Which base?"),
         body: MailText::default(),
         r#in: None,
@@ -1167,4 +1171,82 @@ async fn a_part_of_a_question_that_cannot_be_is_named_and_not_repeated() {
             "{error}"
         );
     }
+}
+
+#[tokio::test]
+async fn a_question_that_its_asker_went_on_without_is_told_to_me_and_ends_a_wait() {
+    let served = Served::start();
+    let (me, api) = (served.me(), served.agent(API));
+    let ask = Ask {
+        undoing: Some(Undoing::CanBeUndone),
+        ..asking()
+    };
+    let first = soon(api.ask(&ask)).await.unwrap().unwrap();
+    let better = Ask {
+        request: "request-2".to_owned(),
+        to: None,
+        instead_of: Some("1".parse().unwrap()),
+        ..ask.clone()
+    };
+    let to_nobody = Ask {
+        request: "request-3".to_owned(),
+        to: None,
+        ..ask
+    };
+
+    let better = soon(api.ask(&better)).await.unwrap().unwrap();
+    let to_nobody = soon(api.ask(&to_nobody)).await.unwrap();
+    let waits = WaitForMail {
+        answer_to: Some(better.id.clone()),
+    };
+    let went_on = wire::WentOn {
+        request: "request-4".to_owned(),
+        question: "2".parse().unwrap(),
+        with: MailText::new("release"),
+        took: Some(1),
+    };
+    let (waited, said) = tokio::join!(soon(api.wait_for_mail(&waits)), async {
+        soon(api.went_on(&went_on)).await.unwrap().unwrap()
+    });
+    let take = wire::TakeBack {
+        request: "request-5".to_owned(),
+        question: "2".parse().unwrap(),
+        because: None,
+    };
+    let twice = soon(api.take_back(&take)).await.unwrap();
+    let mine = soon(me.my_mail()).await.unwrap();
+
+    assert_eq!(better.closes, Some(first.id));
+    let Err(SendError::NotValid { field, .. }) = to_nobody else {
+        panic!("a question has somebody who is asked: {to_nobody:?}")
+    };
+    assert_eq!(field, Field::To);
+    let closed = CheckError::NoAnswerComes {
+        question: better.id.clone(),
+        by: said.id.clone(),
+    };
+    assert_eq!(waited.unwrap(), Err(closed));
+    let closed = SendError::Closed {
+        question: better.id.clone(),
+        by: said.id.clone(),
+    };
+    assert_eq!(twice, Err(closed));
+    assert_eq!(mine.waits, []);
+    let [went_on] = &mine.went_on[..] else {
+        panic!("one went on: {:?}", mine.went_on)
+    };
+    assert_eq!(went_on.message, said.id);
+    assert_eq!(went_on.with, MailText::new("release"));
+    assert_eq!(went_on.took, Some(1));
+    assert_eq!(went_on.question.message, better.id);
+    assert!(went_on.question.instead_of.is_some());
+
+    let seen = Mark {
+        what: ToMark::Messages {
+            messages: vec![said.id],
+        },
+        r#as: MarkAs::Read,
+    };
+    assert_eq!(soon(me.mark(&seen)).await.unwrap(), Ok(()));
+    assert_eq!(soon(me.my_mail()).await.unwrap().went_on, []);
 }

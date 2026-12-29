@@ -73,6 +73,7 @@ pub fn waiting(number: u64) -> Waiting {
         subject: None,
         body: MailText::default(),
         asks: None,
+        instead_of: None,
         sent_at: at(0),
         cut: None,
     }
@@ -83,6 +84,7 @@ pub fn mine(safehouses: &[ListedSafehouse], waits: &[Waiting]) -> MyMail {
         me: "tom".parse().unwrap(),
         unread: safehouses.iter().map(|it| it.unread).sum(),
         waits: waits.to_vec(),
+        went_on: Vec::new(),
         safehouses: safehouses.to_vec(),
         unreadable: Vec::new(),
     }

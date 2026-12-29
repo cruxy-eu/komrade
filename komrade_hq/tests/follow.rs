@@ -1635,6 +1635,7 @@ impl FeatureServer for MyMailbox {
             subject: None,
             body: MailText::default(),
             asks: None,
+            instead_of: None,
             sent_at: nine(),
             cut: None,
         };
@@ -1642,6 +1643,7 @@ impl FeatureServer for MyMailbox {
             me: "tom".parse().unwrap(),
             unread: self.questions.try_into().unwrap(),
             waits: (1..=self.questions).map(question).collect(),
+            went_on: Vec::new(),
             safehouses: Vec::new(),
             unreadable: Vec::new(),
         }))
