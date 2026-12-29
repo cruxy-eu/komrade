@@ -46,7 +46,7 @@ const FAINT: f32 = 0.45;
 const LINES: u8 = 12;
 
 /// What a press of the right button on the code does, `on` saying what is at a position in the window: the ring opens, and is
-/// drawn when the button is down for long enough.
+/// drawn when the button is down for long enough. In a window that is behind another one it does nothing.
 pub(super) fn opens(
     drawing: &Drawing,
     run: &Run,
@@ -57,7 +57,9 @@ pub(super) fn opens(
     let theme = drawing.theme.clone();
     move |event, window, cx| {
         cx.stop_propagation();
-        if event.first_mouse {
+        // The system says of the left button alone that it brings the window to the front. The window counts as active only
+        // once such a press is dealt with.
+        if event.first_mouse || !window.is_window_active() {
             return;
         }
         let key = mouse.next_ring();

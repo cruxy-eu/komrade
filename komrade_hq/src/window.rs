@@ -2455,6 +2455,7 @@ mod tests {
         use komrade_hq_change::{ChangeCommand, DiffStyle};
 
         let (hq, mut cx) = window(cx);
+        cx.update(|window, _| window.activate_window());
         cx.simulate_resize(size(px(1440.), px(900.)));
         cx.simulate_keystrokes("cmd-shift-d");
         let path = komrade_hq_shell::FilePath::new("Cargo.toml");
@@ -2694,6 +2695,23 @@ mod tests {
                 .iter()
                 .any(|it| it.toast.title == "Voice is not there yet")
         );
+    }
+
+    #[gpui::test]
+    fn the_right_button_opens_nothing_in_a_window_behind_another_one(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let line = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        for (is_in_front, opens) in [(false, false), (true, true)] {
+            match is_in_front {
+                true => cx.update(|window, _| window.activate_window()),
+                false => cx.deactivate_window(),
+            }
+            cx.run_until_parked();
+            right_button(&mut cx, line.center(), (0., 0.), LetGo::Now);
+            let files = files_in(&hq, &mut cx);
+            assert_eq!(files.selection.is_some(), opens);
+            assert_eq!(files.ring.is_some(), opens);
+        }
     }
 
     #[gpui::test]
