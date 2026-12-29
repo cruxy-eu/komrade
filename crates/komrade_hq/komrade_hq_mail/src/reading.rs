@@ -88,6 +88,11 @@ impl Reading {
         }
     }
 
+    /// Which of the safehouses that were opened in this window it is.
+    pub(crate) fn opened(&self) -> u64 {
+        self.last_question.opened
+    }
+
     pub(crate) fn messages(&self) -> &Arc<Vec<KeptMessage>> {
         &self.messages
     }
@@ -134,7 +139,14 @@ impl Reading {
             Some(read) => of_mine.get(read).copied(),
             None => places(&|it| it.is_none_or(to_me)).first().copied(),
         };
-        self.opens_at = Some(first.map_or(OpensAt::End, OpensAt::Unread));
+        self.opens_at = Some(match first {
+            Some(at) => OpensAt::Unread(at),
+            None => {
+                // More may come before it is drawn.
+                self.at_the_end = self.last();
+                OpensAt::End
+            }
+        });
     }
 
     /// The messages up to the one at `up_to` were on the screen, and the end of none after it is there now.

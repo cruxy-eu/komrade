@@ -576,6 +576,7 @@ impl MailState {
         let waits = waits.filter(|it| it.safehouse == safehouse.id);
         Some(OpenView {
             id: safehouse.id.clone(),
+            opened: reading.map(Reading::opened),
             subject: safehouse.subject.clone(),
             opened_by: safehouse.opened_by.clone(),
             with: safehouse.with.clone(),

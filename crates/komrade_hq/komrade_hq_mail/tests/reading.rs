@@ -315,6 +315,55 @@ fn several_that_come_as_the_stream_opens_again_start_at_the_first_of_them() {
     assert_eq!(came, [marks(&mail, 9)]);
 }
 
+/// The safehouse at 3, which I read to 5, and which was not drawn since its messages came.
+fn opened_at_its_end_and_not_drawn() -> Mail {
+    let mut mail = Mail::with(mine(&[safehouse(3, DOCS, 0)], &[]));
+    mail.shows(Shown::Place);
+    mail.does(choose(3));
+    mail.has_room_for(2, &[]);
+    mail.takes_alone(MailInput::Window(Attention::Behind));
+    let scope = in_safehouse(3);
+    let said = opened(Some(5));
+    mail.takes_alone(MailInput::Scope { scope, said });
+    mail.takes_alone(answers(&mail, 0, &[3, 5], 5));
+    assert_eq!(mail.open().opens_at, Some(OpensAt::End));
+    mail
+}
+
+#[test]
+fn what_came_before_an_end_was_drawn_starts_at_the_first_new_one() {
+    let mut mail = opened_at_its_end_and_not_drawn();
+    let scope = in_safehouse(3);
+    let said = newest(12);
+    mail.takes_alone(MailInput::Scope { scope, said });
+    mail.takes_alone(answers(&mail, 5, &[8, 9, 10, 11, 12], 12));
+
+    mail.takes(MailInput::Window(Attention::InFront));
+
+    assert_eq!(mail.open().goes_on_at, Some(2));
+    let marks_two = mail.mine_is(mine(&[safehouse(3, DOCS, 5)], &[]));
+    assert_eq!(
+        marks_two,
+        [marks(&mail, 9)],
+        "two of them are on the screen"
+    );
+}
+
+#[test]
+fn a_safehouse_that_is_opened_again_has_another_number() {
+    let mut mail = open();
+    let before = mail.open().opened;
+    assert!(before.is_some());
+    let search = |words: &str| MailCommand::Search {
+        query: words.to_owned(),
+    };
+    mail.does(search("nothing has these words"));
+    assert_eq!(mail.state.view().open, None);
+    mail.does(search(""));
+    mail.does(choose(3));
+    assert_ne!(mail.open().opened, before);
+}
+
 #[test]
 fn a_message_that_is_taller_than_the_screen_is_read_once_its_end_was_there() {
     let mut mail = read_to_its_end();

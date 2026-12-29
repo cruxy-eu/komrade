@@ -91,6 +91,8 @@ pub struct RowView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenView {
     pub id: SafehouseId,
+    /// Another number each time that a safehouse is opened anew, also the same one. Missing until it is opened.
+    pub opened: Option<u64>,
     /// In the words of whoever opened it, who is said with it.
     pub subject: MailText,
     pub opened_by: Opener,

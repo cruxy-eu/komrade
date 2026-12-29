@@ -31,6 +31,8 @@ pub(super) struct Messages {
 /// What the list was last made of.
 struct Drawn {
     safehouse: SafehouseId,
+    /// Which opening of it.
+    opened: Option<u64>,
     messages: Arc<Vec<KeptMessage>>,
     /// Whether it was scrolled to where the safehouse opens.
     is_placed: bool,
@@ -107,7 +109,8 @@ impl Messages {
         let goes_on = drawn.as_ref().is_some_and(|drawn| {
             let before = drawn.messages.iter().map(|it| it.position);
             let now = open.messages.iter().map(|it| it.position);
-            drawn.safehouse == open.id && now.take(drawn.messages.len()).eq(before)
+            let is_it = drawn.safehouse == open.id && drawn.opened == open.opened;
+            is_it && now.take(drawn.messages.len()).eq(before)
         });
         if !goes_on {
             self.state.reset(open.messages.len());
@@ -115,6 +118,7 @@ impl Messages {
         }
         let drawn = drawn.get_or_insert_with(|| Drawn {
             safehouse: open.id.clone(),
+            opened: open.opened,
             messages: Arc::clone(&open.messages),
             is_placed: false,
             goes_on_at: None,

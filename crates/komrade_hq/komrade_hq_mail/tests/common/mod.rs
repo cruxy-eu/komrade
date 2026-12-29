@@ -138,7 +138,8 @@ struct Screen {
     room: usize,
     /// The messages that are taller than all of it.
     tall: BTreeSet<u64>,
-    safehouse: Option<SafehouseId>,
+    /// Which opening it shows.
+    opened: Option<u64>,
     top: At,
     goes_on_at: Option<usize>,
 }
@@ -155,8 +156,8 @@ impl Screen {
     /// The position up to which the ends of the messages of `open` are on the screen, or above it.
     fn shows(&mut self, open: &OpenView) -> Option<Option<u64>> {
         let opens_at = open.opens_at?;
-        if self.safehouse.as_ref() != Some(&open.id) {
-            self.safehouse = Some(open.id.clone());
+        if self.opened != open.opened {
+            self.opened = open.opened;
             self.goes_on_at = None;
             self.top = match opens_at {
                 OpensAt::Unread(at) => At::Top(at),
@@ -200,7 +201,7 @@ impl Mail {
             screen: Screen {
                 room: usize::MAX,
                 tall: BTreeSet::new(),
-                safehouse: None,
+                opened: None,
                 top: At::End,
                 goes_on_at: None,
             },
@@ -239,7 +240,8 @@ impl Mail {
         self.takes_alone(MailInput::Command(in_view))
     }
 
-    fn takes_alone(&mut self, input: MailInput) -> Vec<MailEvent> {
+    /// The same while nothing is drawn, as when the window is on another Space.
+    pub fn takes_alone(&mut self, input: MailInput) -> Vec<MailEvent> {
         let mut others = Vec::new();
         for event in self.state.handle(input, self.now) {
             match &event {
