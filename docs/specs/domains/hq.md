@@ -951,6 +951,7 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
+  An answer and a question for later are steps of [the one history of the window](#undo-and-redo), and a part is taken back only at its question.
   What did not leave yet comes before a question that I left for later, and before a part while the line at the top says what leaves, so that the key takes back what the line names.
   I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
   Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
@@ -1778,7 +1779,8 @@ Undo reverses what I set, and never what happened.
   The app does not guess the inverse.
   The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
   Undo sends the operation that puts that back.
-  An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes when it leaves.
+  An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes five seconds after it left.
+  Until then `⌘Z` says that it is [too late](#taking-an-answer-back), unless I set something after it.
 - **A stamp that I took off or replaced comes back as it was**, with its number and its words, in one step.
 - **Sending drops the steps of what was sent**, so `⌘Z` leaves a stamp that is on its way.
 - **A step that is refused goes**, and a [toast](#toasts) says so.
@@ -1793,7 +1795,12 @@ Undo reverses what I set, and never what happened.
   Marks are kept by the daemon, so a step still fits what the daemon holds.
 - **Undo puts back what I had set, even if the change moved on.**
   Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
-- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text.**
+- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text**, and while I am in a terminal they are none of the window's.
+- **An answer that is about to leave comes first**, whatever I set after it, because the line at the top names it, and `⌘Z` takes back what the line names.
+  It is taken back also while an undo or a redo waits for its answer, since it leaves by itself.
+- *Assumed*: **an answer that I took back is not set again by `⇧⌘Z`.**
+  What I said is a draft at its question then, and `⏎` gives it again.
+- *Assumed*: **a step that nobody answered stays where it was**, so I can try it again.
 
 The sidebar has no "dismiss": a workspace leaves it when it is archived or removed, a pull request when it is merged or closed, and nothing I press in it removes one.
 
@@ -1959,7 +1966,7 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, and later focus mode and the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, the [undo history](#undo-and-redo), and later focus mode. In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Three small things outlive the window, and each is a root of its own:

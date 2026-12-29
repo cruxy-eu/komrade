@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
-use komrade_hq_shell::{Names, SessionName, Timestamp};
+use komrade_hq_shell::{AnswerStep, Names, SessionName, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionId, WorkspaceAddress};
 use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
@@ -1367,12 +1367,23 @@ impl QuestionsState {
         mine.is_some_and(|it| it.is != AnswerIs::Dropped)
     }
 
-    /// Whether `⌘Z` does something on the screens, or says why not.
-    pub(crate) fn takes_something_back(&self) -> bool {
-        match self.shows_the_question() {
-            true => self.did_a_part_last() || self.takes_an_answer_back(),
-            false => !self.has_only_a_part_out_of_sight() && self.takes_an_answer_back(),
+    /// Whether the part of a question that I answered last is what `⌘Z` takes back.
+    pub fn my_last_part(&self) -> LastPart {
+        if self.has_only_a_part_out_of_sight() {
+            return LastPart::OutOfSight;
         }
+        // What is said to leave is what the key takes back.
+        let is_it =
+            self.shows_the_question() && self.view.leaves.is_none() && self.did_a_part_last();
+        match is_it {
+            true => LastPart::InSight,
+            false => LastPart::NotLast,
+        }
+    }
+
+    /// The answers that `⌘Z` is about, the last one that I gave at the end.
+    pub fn answers_to_take_back(&self) -> Vec<AnswerStep> {
+        self.answers.to_take_back()
     }
 
     /// Whether what I did last is a part of a question that the table does not show, and no answer is held.
@@ -1389,11 +1400,6 @@ impl QuestionsState {
             Did::Answer(question) => self.is_there_to_take_back(question),
         });
         matches!(last, Some(Did::Part { .. }))
-    }
-
-    /// The same from anywhere.
-    pub(crate) fn takes_an_answer_back(&self) -> bool {
-        self.mine.last().is_some() || self.mine.has_just_left()
     }
 
     fn says_how_many_wait(&mut self) -> Option<QuestionsEvent> {
@@ -1433,6 +1439,17 @@ enum Did {
     Part { question: QuestionId, part: usize },
     /// I answered it, or left it for later.
     Answer(QuestionId),
+}
+
+/// How the part of a question that I answered last stands to what else I did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastPart {
+    /// I am at its question, and did nothing after it.
+    InSight,
+    /// The table is in front, which does not show it, and no answer is held.
+    OutOfSight,
+    /// Something else comes first, or there is none.
+    NotLast,
 }
 
 /// What comes of something I did.

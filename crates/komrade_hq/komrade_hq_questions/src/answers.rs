@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::TimeDelta;
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{AnswerStands, AnswerStep, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{AnswerError, Answered, How, PartGiven};
 
@@ -275,7 +275,6 @@ pub struct MyAnswers {
     last: Option<QuestionId>,
     /// Those that did not leave yet, the last one at the end.
     held: Vec<QuestionId>,
-    just_left: bool,
 }
 
 impl MyAnswers {
@@ -291,11 +290,6 @@ impl MyAnswers {
     /// The questions of those that did not leave yet, the one that I answered last at the end.
     pub fn held(&self) -> &[QuestionId] {
         &self.held
-    }
-
-    /// Whether one left a moment ago, which a key that takes back has to say.
-    pub fn has_just_left(&self) -> bool {
-        self.just_left
     }
 }
 
@@ -331,7 +325,6 @@ impl Answers {
             all: Arc::clone(&self.all),
             last: last.filter(is_there).cloned(),
             held: self.held().cloned().collect(),
-            just_left: self.just_left_until.is_some(),
         }
     }
 
@@ -339,6 +332,31 @@ impl Answers {
     fn held(&self) -> impl DoubleEndedIterator<Item = &QuestionId> {
         let held = |it: &&QuestionId| self.leaves_at.contains_key(*it);
         self.order.iter().filter(held)
+    }
+
+    /// Those that a key takes back, or says of that it is too late, in the order in which I gave them.
+    pub fn to_take_back(&self) -> Vec<AnswerStep> {
+        let last = self.order.last();
+        let steps = self.order.iter().filter_map(|question| {
+            let stands = match self.all.get(question)?.is {
+                AnswerIs::Held(_) => AnswerStands::Held,
+                AnswerIs::Later { .. } => AnswerStands::ForLater,
+                AnswerIs::OnItsWay | AnswerIs::MayBeSent { .. } | AnswerIs::Sent
+                    if self.just_left_until.is_some() && last == Some(question) =>
+                {
+                    AnswerStands::JustLeft
+                }
+                AnswerIs::OnItsWay
+                | AnswerIs::MayBeSent { .. }
+                | AnswerIs::Sent
+                | AnswerIs::Dropped => return None,
+            };
+            Some(AnswerStep {
+                question: question.clone(),
+                stands,
+            })
+        });
+        steps.collect()
     }
 
     /// What is taken back when nobody says which: what is about to leave comes before what is for later.
@@ -967,10 +985,10 @@ mod tests {
         assert_eq!(passes(&mut answers, 9), []);
         assert_eq!(comes(&mut answers, "a", AnswerOutcome::Sent, 9), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
-        assert!(answers.all().has_just_left());
+        assert_eq!(answers.to_take_back().len(), 1);
         assert_eq!(answers.wakes_at(), Some(at(8) + TOO_LATE_FOR));
         passes(&mut answers, 13);
-        assert!(!answers.all().has_just_left());
+        assert_eq!(answers.to_take_back(), []);
         assert_eq!(answers.wakes_at(), None);
     }
 
