@@ -55,7 +55,7 @@ pub enum ListCommand {
     WriteWords,
     /// Send to this session from now on, or to the workspace.
     SendTo(Option<SessionId>),
-    /// A key that does nothing while the list has the keys.
+    /// A key that does nothing while the list has the keys, or while I go on typing words whose field closed by itself.
     Nothing,
 }
 
@@ -230,15 +230,6 @@ pub(crate) struct Listed {
     /// What I took off or asked again for last. I know that it goes.
     took_off: Option<ListAt>,
     under_me: UnderMe,
-    keys: KeysAre,
-}
-
-/// What the keys that I press in the list are meant for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum KeysAre {
-    ForTheList,
-    /// The field for them closed by itself while I typed.
-    MyWords,
 }
 
 /// Whether the row I am at is the one that I came to.
@@ -259,23 +250,12 @@ impl Listed {
             seen: None,
             took_off: None,
             under_me: UnderMe::WhatICameTo,
-            keys: KeysAre::ForTheList,
         }
-    }
-
-    /// The field for my words closed by itself, and I may not have seen that yet.
-    pub(crate) fn cuts_me_off(&mut self) {
-        self.keys = KeysAre::MyWords;
     }
 
     /// I did something that nobody types.
     pub(crate) fn i_am_here(&mut self) {
         self.under_me = UnderMe::WhatICameTo;
-        self.keys = KeysAre::ForTheList;
-    }
-
-    pub(crate) fn keys(&self) -> KeysAre {
-        self.keys
     }
 
     /// Goes to `at`.

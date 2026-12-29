@@ -1036,6 +1036,70 @@ fn my_words_stay_in_the_field_while_the_code_moves_and_are_written_where_it_is_n
 }
 
 #[test]
+fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
+    let cut_off = || {
+        let mut hq = Desktop::in_one_column();
+        hq.clicks(unified(3, 0));
+        hq.key("c");
+        hq.types("Too long.");
+        let other = GREETING.replace("good morning", "good evening");
+        let events = hq.change.handle(ChangeInput::Content {
+            change: change_of(),
+            message: Box::new(message(&other, &[])),
+        });
+        assert!(events.contains(&ChangeEvent::FieldLeft));
+        hq.answered(events);
+        hq
+    };
+    let mut hq = cut_off();
+    for typed in [
+        "shift-t",
+        "j",
+        "x",
+        "w",
+        "space",
+        "enter",
+        "backspace",
+        "alt-a",
+    ] {
+        assert_eq!(hq.key(typed), [], "{typed}");
+    }
+    let first = |hq: &Desktop, key| hq.change.first_command_for(key, Focus::Tab);
+    assert_eq!(first(&hq, "cmd-k"), None);
+    hq.run(ChangeCommand::SelectAll);
+    assert_eq!(hq.key("d"), [], "⌘A is pressed in a field too");
+
+    for seen in ["down", "escape"] {
+        let mut hq = cut_off();
+        hq.key(seen);
+        assert_eq!(first(&hq, "shift-t"), None, "{seen}");
+    }
+    let mut hq = cut_off();
+    hq.clicks(unified(8, 0));
+    assert!(added_at(&hq.key("b")).is_some(), "a click says so too");
+}
+
+#[test]
+fn the_letters_are_commands_at_once_when_i_left_the_field_myself() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    let events = hq.change.handle(ChangeInput::Show {
+        subject: Subject::one(
+            RowId::new("worktree:/work/other"),
+            ChangeRef {
+                branch: "other".to_owned(),
+                ..change_of()
+            },
+        ),
+        by: SelectedBy::Me,
+    });
+    assert!(events.contains(&ChangeEvent::FieldLeft));
+    assert_eq!(hq.change.first_command_for("shift-t", Focus::Tab), None);
+}
+
+#[test]
 fn each_made_up_stamp_is_on_code_that_the_window_shows() {
     let fixture = fixtures::changes().remove(0);
     for style in [DiffStyle::Unified, DiffStyle::Split] {

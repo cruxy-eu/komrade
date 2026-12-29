@@ -19,13 +19,13 @@ use crate::all_files::{AllFiles, At, Place};
 use crate::commands::{self, COMMANDS, STAMPS};
 use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
-use crate::list::{Agents, KeysAre, ListAt, ListCommand, StampsView, Toward};
+use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
-use crate::stamping::{MovedBy, Stamping, There};
+use crate::stamping::{KeysAre, MovedBy, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
@@ -230,6 +230,8 @@ pub enum ChangeCommand {
     Copy,
     /// End what I selected of the code, and the mark on a line.
     EndSelection,
+    /// I saw that the field for my words closed by itself, and type no more of them.
+    SeeTheFieldClosed,
     /// Set this stamp on what I selected, or on the marked line.
     Stamp { kind: StampKind },
     /// Take off the stamp or the words that are there. One that was sent is resolved.
@@ -248,6 +250,84 @@ pub enum ChangeCommand {
     InTheList(ListCommand),
     /// Send what was not sent of every change of the row.
     Send,
+}
+
+impl ChangeInput {
+    /// Whose doing it is.
+    fn by(&self) -> SelectedBy {
+        match self {
+            Self::Show { by, .. } | Self::Tab { by, .. } => *by,
+            Self::Command(_) | Self::ShowWhatIsSaid(_) => SelectedBy::Me,
+            Self::Window(_)
+            | Self::Coded(_)
+            | Self::Content { .. }
+            | Self::Worktrees { .. }
+            | Self::Files { .. }
+            | Self::FilesRefused { .. }
+            | Self::Unseen { .. }
+            | Self::FileRead { .. }
+            | Self::Agents(_)
+            | Self::Written(_)
+            | Self::CodeResized { .. }
+            | Self::Counted(_) => SelectedBy::Itself,
+        }
+    }
+
+    /// Whether I did something that nobody does who types on without looking.
+    fn says_that_i_look(&self) -> bool {
+        match self {
+            Self::Command(command) => command.says_that_i_look(),
+            other => other.by() == SelectedBy::Me,
+        }
+    }
+}
+
+impl ChangeCommand {
+    fn says_that_i_look(&self) -> bool {
+        match self {
+            // The window says these as it scrolls.
+            Self::InView { .. }
+            | Self::ChangeInView { .. }
+            | Self::WholeInSight { .. }
+            | Self::Sideways { .. }
+            // These have a key with `⌘`, as I press in a field too.
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::SelectAll
+            | Self::Copy
+            | Self::WordsTyped { .. }
+            | Self::InTheList(ListCommand::Nothing) => false,
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Send => true,
+        }
+    }
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -613,6 +693,10 @@ impl ChangeState {
             ChangeInput::Command(_) => MovedBy::Me,
             _ => MovedBy::TheFiles,
         };
+        let by = input.by();
+        if input.says_that_i_look() {
+            self.stamping.i_am_here();
+        }
         let was_writing = self.stamping.field();
         let was_listed = self.stamping.is_listed();
         match input {
@@ -707,7 +791,7 @@ impl ChangeState {
         self.stamping.stays_at(seen);
         self.stamping.open_what_i_want_to_see(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
-        self.stamping.follow_the_words(there, moved_by);
+        self.stamping.follow_the_words(there, moved_by, by);
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));
@@ -1034,14 +1118,14 @@ impl ChangeState {
     /// the letters are theirs, or one in the field for my words.
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
-            Focus::Tab
-                if self.is_in_front()
-                    && let Some(keys) = self.stamping.keys_in_the_list() =>
-            {
-                match keys {
-                    KeysAre::ForTheList => commands::in_the_list(key),
+            Focus::Tab if self.is_in_front() && self.stamping.is_listed() => {
+                match self.stamping.keys() {
+                    KeysAre::Commands => commands::in_the_list(key),
                     KeysAre::MyWords => commands::in_the_list_while_i_type(key),
                 }
+            }
+            Focus::Tab if self.is_in_front() && self.stamping.keys() == KeysAre::MyWords => {
+                commands::on_the_code_while_i_type(key)
             }
             Focus::Tab if self.has_the_letters() => commands::of_the_stamps(key),
             Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
@@ -1730,6 +1814,8 @@ impl ChangeState {
             ChangeCommand::SelectAll => self.select_all(),
             ChangeCommand::Copy => return self.copy(),
             ChangeCommand::EndSelection => self.select(|_| None),
+            // Doing anything says it.
+            ChangeCommand::SeeTheFieldClosed => {}
             ChangeCommand::Stamp { kind } => {
                 return self.stamping.draft(self.there(), Does::Stamp(kind));
             }

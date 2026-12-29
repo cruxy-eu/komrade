@@ -785,3 +785,27 @@ fn what_may_have_been_sent_is_not_said_any_more_once_another_window_ended_it() {
     let events = desktop.change.handle(content(ended));
     assert!(events.contains(&gone));
 }
+
+#[test]
+fn nor_once_nothing_is_left_that_could_be_on_its_way() {
+    let stands = |stands| thread(1, StampKind::Bad, new(lines(5, 1)), stands);
+    let without_an_answer = || {
+        let mut desktop = with(&[stands(Stands::NotSent)]);
+        desktop.run(ChangeCommand::Send);
+        let reason = "The daemon gave no answer.".to_owned();
+        let events = answer(&mut desktop, Err(NotWritten::NotAnswered { reason }));
+        let about = said(&events).expect("I am told").about.clone();
+        (desktop, ChangeEvent::Unsay(about))
+    };
+
+    let (mut desktop, gone) = without_an_answer();
+    desktop.run(ChangeCommand::Send);
+    let events = answer(&mut desktop, refused(DraftError::NothingToSend));
+    assert!(events.contains(&gone));
+    assert!(said(&events).is_some(), "I am told why nothing went");
+
+    let (mut desktop, gone) = without_an_answer();
+    let sent = message(GREETING, &[stands(Stands::Sent { message: None })]);
+    let events = desktop.change.handle(content(sent));
+    assert!(events.contains(&gone));
+}
