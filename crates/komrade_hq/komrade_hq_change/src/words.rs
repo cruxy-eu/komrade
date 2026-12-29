@@ -2,11 +2,13 @@
 
 use komrade_hq_shell::{Connection, FilePath, Refusal, Zoom};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{FetchFailure, FileAtHead, ReadFileError};
+use komrade_review_api::{DraftError, FetchFailure, FileAtHead, ReadFileError, StampKind};
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
+use crate::drafting::{Does, NotWritten};
 use crate::options::{DiffScope, FileTree};
 use crate::side::{Listing, SideNote};
+use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
 use crate::view::{
     About, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView,
@@ -307,6 +309,96 @@ pub fn not_read(why: &NotRead) -> String {
 
 /// Why a file that was read does not open whole when its lines are not those of the diff.
 pub const NOT_THE_FILE: &str = "What review read is not the file that this diff is about.";
+
+/// The letter of `stamp`, which is its key, and the word that says what it is.
+pub fn stamp(stamp: &StampView) -> (&'static str, &'static str) {
+    match stamp.kind {
+        Some(StampKind::Delete) => ("D", "Delete"),
+        Some(StampKind::PutBack) => ("D", "Put back"),
+        Some(StampKind::Move) => ("M", "Move"),
+        Some(StampKind::Bad) => ("B", "Bad"),
+        Some(StampKind::Overdone) => ("O", "Overdone"),
+        Some(StampKind::Rename) => ("R", "Rename"),
+        Some(StampKind::Test) => ("T", "Test"),
+        Some(StampKind::Why) => ("W", "Why?"),
+        Some(StampKind::ProveIt) => ("P", "Prove it"),
+        Some(StampKind::Keep) => ("K", "Keep"),
+        Some(StampKind::Unknown) => ("?", "Another stamp"),
+        None => ("C", ""),
+    }
+}
+
+/// What the field for my own words says while it is empty.
+pub const MY_WORDS: &str = "My words on this";
+
+/// What the keys do in it.
+pub const KEEPS_AND_LEAVES: &str =
+    "⏎ keeps them, ⇧⏎ starts a new line, esc leaves them as they were";
+
+/// What copies my words when review did not take them.
+pub const COPY_MY_WORDS: &str = "Copy my words";
+
+/// What the window says when a stamp is on no place.
+pub const NOT_SET: &str = "Nothing was set";
+
+/// Why what I selected is no place for a stamp.
+pub fn no_place(why: NoPlace) -> &'static str {
+    match why {
+        NoPlace::NoCode => "There is no code in what is selected.",
+        NoPlace::SeveralFiles => {
+            "A stamp is on one piece of one file, and several files are selected."
+        }
+        NoPlace::SeveralHunks => {
+            "A stamp is on one piece of a file, and there are lines between those that are selected. \
+             The whole file has them: W without a selection, or a click on its @@ row."
+        }
+    }
+}
+
+/// What the window says of a stamp that does not change now.
+pub const IS_ON_ITS_WAY: &str = "This one is on its way";
+
+/// What the window says when the stamp of a line is on something else than what I selected.
+pub const NOT_TAKEN_OFF: &str = "Nothing was taken off";
+
+/// Why it was not.
+pub const IS_ELSEWHERE: &str =
+    "The stamp here is on another part of the code. Select exactly what it is on.";
+
+/// Why nothing was done with it.
+pub fn on_its_way(path: &FilePath) -> String {
+    format!(
+        "What stands there in {path} goes to an agent now, so it does not change until that ended."
+    )
+}
+
+/// What the window says when review did not do `does`.
+pub(crate) fn not_done(does: &Does) -> &'static str {
+    match does {
+        Does::Stamp(_) => "The stamp was not set",
+        Does::Say(_) | Does::SayNothing => "My words were not kept",
+        Does::TakeOff => "The stamp was not taken off",
+    }
+}
+
+/// Why review did not write what I did.
+pub(crate) fn not_written(why: &NotWritten) -> String {
+    match why {
+        NotWritten::Refused(DraftError::AnotherHead { .. }) => {
+            "The change has another head since, so the code there may be another one.".to_owned()
+        }
+        NotWritten::Refused(error) => sentence(&error.to_string()),
+        NotWritten::NotAnswered { reason } => reason.clone(),
+    }
+}
+
+/// `text` as a sentence of its own.
+fn sentence(text: &str) -> String {
+    let mut characters = text.chars();
+    let first = characters.next().map(char::to_uppercase);
+    let first = first.into_iter().flatten();
+    first.chain(characters).chain(['.']).collect()
+}
 
 /// A size as somebody says it: `812 bytes`, `4.0 MiB`.
 fn size(bytes: u64) -> String {

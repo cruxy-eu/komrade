@@ -9,13 +9,18 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::Repository;
 use komrade_review_api::{
+    AddComment, AtBase, Changed, Columns, Comment, DraftError, Given, NamedThread, Place,
+    ResolvedBy, Says, Sits, Span, Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp,
+    Words, Written, WrittenText,
+};
+use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileAtHead, FileStatus as WireStatus,
     FileText, FilesAtHead,
 };
 use komrade_review_diff::{FileStatus, LineKind, Patch};
 use komrade_workspaces_api::FileList;
 
-use crate::{ChangeMessage, FilesMessage, UnseenLines};
+use crate::{ChangeMessage, FilesMessage, NotWritten, UnseenLines, Write, Wrote};
 
 const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
@@ -223,16 +228,237 @@ pub fn changes() -> Vec<FixtureChange> {
                     last: *last,
                 })
                 .collect();
+            let change = ChangeRef {
+                repository: repository.parse().expect("a repository"),
+                branch: (*branch).to_owned(),
+            };
+            let mut message = snapshot(patch);
+            if let StreamMessage::Snapshot(snapshot) = &mut message {
+                let threads = threads_of(&change);
+                snapshot.state.threads = Threads::Ready { threads };
+            }
             FixtureChange {
-                change: ChangeRef {
-                    repository: repository.parse().expect("a repository"),
-                    branch: (*branch).to_owned(),
-                },
-                message: snapshot(patch),
+                change,
+                message,
                 unseen,
             }
         })
         .collect()
+}
+
+/// What I wrote on the code of `change` before: on the first one stamps of each colour, on parts and on lines, and words
+/// alone. One of them was sent.
+fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
+    if (
+        change.repository.to_string().as_str(),
+        change.branch.as_str(),
+    ) != (GADGETS, "feature/api/operations")
+    {
+        return Vec::new();
+    }
+    let lines = |start, count| Span {
+        start,
+        count,
+        columns: None,
+    };
+    let part = |line, first, last| Span {
+        columns: Some(Columns { first, last }),
+        ..lines(line, 1)
+    };
+    let new = |span| Place {
+        old: None,
+        new: Some(span),
+    };
+    let on_both = Place {
+        old: Some(lines(5, 4)),
+        new: Some(lines(5, 10)),
+    };
+    let revision = "gadgets_api/src/revision.rs";
+    let written = [
+        (
+            "Cargo.toml",
+            new(part(10, 12, 16)),
+            Some(StampKind::Why),
+            None,
+        ),
+        (
+            "Cargo.toml",
+            new(lines(16, 1)),
+            None,
+            Some("Is this used outside the client?"),
+        ),
+        ("docs/api.md", on_both, Some(StampKind::Overdone), None),
+        (
+            revision,
+            new(part(12, 12, 19)),
+            Some(StampKind::Rename),
+            Some("Call it Version, as the docs do."),
+        ),
+        (revision, new(lines(15, 2)), Some(StampKind::Keep), None),
+        (revision, new(lines(22, 5)), Some(StampKind::Test), None),
+        // A long line, and lines that have one that was sent.
+        (revision, new(lines(10, 1)), Some(StampKind::ProveIt), None),
+        (revision, new(lines(22, 5)), Some(StampKind::Why), None),
+    ];
+    let threads = written.into_iter().zip(1..);
+    let threads = threads.map(|((path, place, stamp, words), number)| {
+        let says = Says {
+            stamp,
+            words: words.map(typed),
+        };
+        let mut thread = thread(number, path, says, Timestamp::UNIX_EPOCH);
+        if stamp == Some(StampKind::Test) {
+            thread.stands = Stands::Sent { message: None };
+        }
+        ThreadNow {
+            thread,
+            sits: Sits::At {
+                path: path.to_owned(),
+                place,
+            },
+        }
+    });
+    threads.collect()
+}
+
+fn typed(text: &str) -> Words {
+    Words {
+        text: WrittenText::new(text),
+        given: Given::Typed,
+    }
+}
+
+fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
+    let stamp = says.stamp.map(|kind| Stamp {
+        kind,
+        sentence: String::new(),
+    });
+    Thread {
+        id: number,
+        comment: Comment {
+            number,
+            stamp,
+            words: says.words,
+            at,
+        },
+        again: None,
+        stands: Stands::NotSent,
+        written: Written {
+            head: HEAD.to_owned(),
+            base: BASE.to_owned(),
+            path: path.to_owned(),
+            at_base: AtBase::SamePath,
+            old: None,
+            new: None,
+        },
+    }
+}
+
+/// The review of a daemon that is not there: it does what I write on the code, and forgets it when the app quits.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Desk {
+    /// What is written on each change that was asked for, with where it is.
+    threads: Vec<(ChangeRef, Vec<ThreadNow>)>,
+}
+
+impl Desk {
+    /// Does `write` at `at`, and says what a daemon would.
+    pub fn write(&mut self, write: Write, at: Timestamp) -> Result<Wrote, NotWritten> {
+        let (repository, branch) = match &write {
+            Write::Add(it) => (&it.repository, &it.branch),
+            Write::Change(it) => (&it.repository, &it.branch),
+            Write::Delete(it) => (&it.repository, &it.branch),
+            Write::Resolve(it) => (&it.repository, &it.branch),
+        };
+        let change = ChangeRef {
+            repository: repository.clone(),
+            branch: branch.clone(),
+        };
+        let threads = self.of(change);
+        let no_comment = |comment| NotWritten::Refused(DraftError::NoSuchComment { comment });
+        match write {
+            Write::Add(add) => Ok(Wrote::Changed(Box::new(added(threads, add, at)))),
+            Write::Change(change) => {
+                let number = change.comment;
+                let mut there = threads.iter_mut().map(|it| &mut it.thread);
+                let thread = there
+                    .find(|it| it.comment.number == number)
+                    .ok_or_else(|| no_comment(number))?;
+                let before = thread.clone();
+                thread.comment.words = change.says.words;
+                if change.says.stamp.is_none() {
+                    thread.comment.stamp = None;
+                }
+                Ok(Wrote::Changed(Box::new(Changed {
+                    thread: thread.clone(),
+                    before: Some(before),
+                })))
+            }
+            Write::Delete(delete) => {
+                let number = delete.comment;
+                let mut there = threads.iter();
+                let there = there.position(|it| it.thread.comment.number == number);
+                let there = there.ok_or_else(|| no_comment(number))?;
+                Ok(Wrote::Deleted(Box::new(threads.remove(there).thread)))
+            }
+            Write::Resolve(resolve) => {
+                let mut there = threads.iter_mut().map(|it| &mut it.thread);
+                let thread = match resolve.named {
+                    NamedThread::Thread(thread) => there
+                        .find(|it| it.id == thread)
+                        .ok_or(NotWritten::Refused(DraftError::NoSuchThread { thread }))?,
+                    NamedThread::Comment(comment) => there
+                        .find(|it| it.comment.number == comment)
+                        .ok_or_else(|| no_comment(comment))?,
+                };
+                thread.stands = Stands::Resolved {
+                    by: ResolvedBy::Me,
+                    at,
+                    message: None,
+                };
+                Ok(Wrote::Resolved(Box::new(thread.clone())))
+            }
+        }
+    }
+
+    fn of(&mut self, change: ChangeRef) -> &mut Vec<ThreadNow> {
+        let there = self.threads.iter().position(|(it, _)| *it == change);
+        let at = there.unwrap_or_else(|| {
+            let threads = threads_of(&change);
+            self.threads.push((change, threads));
+            self.threads.len() - 1
+        });
+        &mut self.threads[at].1
+    }
+}
+
+/// Adds the comment `add` to `threads`, or to the one of its place that was not sent.
+fn added(threads: &mut Vec<ThreadNow>, add: AddComment, at: Timestamp) -> Changed {
+    let sits = Sits::At {
+        path: add.path.clone(),
+        place: add.place.clone(),
+    };
+    let stamp = match add.says.stamp {
+        Some(StampKind::Delete) if add.place.new.is_none() => Some(StampKind::PutBack),
+        stamp => stamp,
+    };
+    let numbers = threads.iter().map(|it| it.thread.comment.number);
+    let number = numbers.max().unwrap_or(0) + 1;
+    let words = add.says.words;
+    let mut thread = thread(number, &add.path, Says { stamp, words }, at);
+    let is_there = |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
+    let there = threads.iter().position(is_there);
+    let before = there.map(|there| threads.remove(there).thread);
+    if let Some(before) = &before {
+        let (now, was) = (&mut thread.comment, &before.comment);
+        now.stamp = now.stamp.take().or_else(|| was.stamp.clone());
+        now.words = now.words.take().or_else(|| was.words.clone());
+    }
+    threads.push(ThreadNow {
+        thread: thread.clone(),
+        sits,
+    });
+    Changed { thread, before }
 }
 
 /// What review says of a change that no forge knows a pull request of, as the first message of its stream:

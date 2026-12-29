@@ -178,6 +178,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | When the letters are the stamps': with a marked line, a selection or the ring, and `V` only with the last two. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | How the marked line looks and what ends it. No key moves it, and a click on a stamp chooses that stamp. | [The marked line](domains/hq.md#the-marked-line) |
 | A selection ends when a push changes its lines, where it went to the nearest ones. | [Files](domains/hq.md#files) |
+| `⏎` keeps my words on the code and `esc` leaves them as they were. Going elsewhere keeps them. | [The marked line](domains/hq.md#the-marked-line) |
+| The colours of the stamps, and the letter `C` for words alone. | [Stamps on the code](domains/hq.md#stamps-on-the-code) |
 | The right button on the selection is about that, and elsewhere it is a click first. | [The ring](domains/hq.md#the-ring) |
 | The selection or the mark stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | A stamp is on one piece of one file, and not over several hunks. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |

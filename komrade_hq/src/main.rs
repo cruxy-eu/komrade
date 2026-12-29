@@ -119,7 +119,8 @@ mod mac {
         sideways: Option<i32>,
 
         /// Select the code from one row and column to another, as a drag of the mouse would, after the keys:
-        /// `3:4..12:10`, on the old or the new side of two columns with `old:3:4..12:10`
+        /// `3:4..12:10`, or on the old or the new side of two columns `old:3:4..12:10`. `3:0..3:0` is a click, which marks
+        /// the line
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = selection)]
         select: Option<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint)>,
@@ -134,6 +135,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
         keys: Vec<gpui::Keystroke>,
+
+        /// The keys to press after `--select`, as the letters of the stamps
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
+        then_keys: Vec<gpui::Keystroke>,
     }
 
     #[cfg(feature = "screenshot")]
@@ -414,9 +420,14 @@ mod mac {
                 .into_iter()
                 .chain(selected)
                 .collect();
-            return match komrade_hq::draw(
-                source, args.size, commands, args.keys, then, args.drag, into,
-            ) {
+            let before = komrade_hq::Before {
+                commands,
+                keys: args.keys,
+                then,
+                then_keys: args.then_keys,
+                drag: args.drag,
+            };
+            return match komrade_hq::draw(source, args.size, before, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");

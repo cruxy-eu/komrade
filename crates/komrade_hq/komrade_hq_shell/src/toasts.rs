@@ -4,6 +4,7 @@
 //! and draws nothing.
 
 use crate::shell::Timestamp;
+use std::fmt;
 
 /// How long a warning is shown, and how long it stays once the mouse left it.
 pub const WARNING_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(10);
@@ -33,11 +34,17 @@ pub enum ToastTone {
     Done,
 }
 
-/// The one button of a toast, which copies a text.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The one button of a toast, which copies a text. That can be what I wrote, so its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CopyButton {
     pub label: &'static str,
     pub copies: String,
+}
+
+impl fmt::Debug for CopyButton {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CopyButton({}, {} bytes)", self.label, self.copies.len())
+    }
 }
 
 /// Something the window says for a while.
