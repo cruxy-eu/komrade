@@ -3,13 +3,14 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
-use komrade_control_api::Feature;
+use komrade_control_api::{Feature, OperationRequest};
 use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal,
-    JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
+    Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
+    Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind, Points,
+    PullRequestBecame, ReadAfter, ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry,
     WaitsFor,
 };
-use komrade_kernel::{CommitId, ItemNumber};
+use komrade_kernel::{CommitId, EntryId, ItemNumber};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -247,6 +248,8 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
     // Serde refuses a kind with a key `kind` as it compiles. `unknown` has no key of its own.
     let of_the_entry = keys(serde_json::to_value(entry(Kind::Unknown)).expect("written"));
     assert_eq!(of_the_entry.len(), 4, "{of_the_entry:?}");
+    // `komrade journal -o json` puts the ID of the entry next to them.
+    let of_the_entry = &of_the_entry | &BTreeSet::from(["id".to_owned()]);
 
     let kinds = each![Kind:
         Kind::ForgeAsked { .. } => asked(
@@ -824,4 +827,68 @@ fn a_change_adds_an_entry_once_and_the_oldest_goes_when_the_tail_is_full() {
     tail.apply(added(3));
     tail.apply(added(2));
     assert_eq!(numbers(&tail), [2, 3]);
+}
+
+#[test]
+fn reading_after_an_entry() {
+    let id = |id: &str| id.parse::<EntryId>().expect("an ID");
+    let after = id("entry-7f3a9c-816");
+    let asked = ReadAfter { after };
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&asked)).expect("written"),
+        json!({ "operation": "read", "after": "entry-7f3a9c-816" })
+    );
+    let read: JournalOperation =
+        serde_json::from_value(json!({ "operation": "read", "after": "entry-7f3a9c-816" }))
+            .expect("read");
+    assert_eq!(read, JournalOperation::Read(asked));
+
+    is_written_as(
+        &EntriesAfter {
+            entries: vec![numbered(817, Kind::ChangeLeft)],
+            unreadable: vec![UnreadableEntry {
+                number: NonZeroU64::new(818).expect("a number"),
+                reason: "it is damaged".to_owned(),
+            }],
+            through: id("entry-7f3a9c-818"),
+            newest: NonZeroU64::new(4813).expect("a number"),
+        },
+        &json!({
+            "entries": [serde_json::to_value(numbered(817, Kind::ChangeLeft)).expect("written")],
+            "unreadable": [{ "number": 818, "reason": "it is damaged" }],
+            "through": "entry-7f3a9c-818",
+            "newest": 4813,
+        }),
+    );
+}
+
+#[test]
+fn why_nothing_is_read_after_an_entry() {
+    let journal = |id: &str| id.parse().expect("an ID");
+    let errors = each![ReadAfterError:
+        ReadAfterError::NotYours => ReadAfterError::NotYours,
+        ReadAfterError::AnotherJournal { .. } => ReadAfterError::AnotherJournal {
+            journal: journal("7f3a9c"),
+            of: journal("000000"),
+        },
+        ReadAfterError::LaterThanNewest { newest: Some(_) } => ReadAfterError::LaterThanNewest {
+            newest: Some("entry-7f3a9c-816".parse().expect("an ID")),
+        },
+        ReadAfterError::LaterThanNewest { newest: None } => {
+            ReadAfterError::LaterThanNewest { newest: None }
+        },
+        ReadAfterError::NotRead { .. } => ReadAfterError::NotRead {
+            reason: "the disk is slow".to_owned(),
+        },
+    ];
+    let written = [
+        json!({ "error": "not-yours" }),
+        json!({ "error": "another-journal", "journal": "7f3a9c", "of": "000000" }),
+        json!({ "error": "later-than-newest", "newest": "entry-7f3a9c-816" }),
+        json!({ "error": "later-than-newest" }),
+        json!({ "error": "not-read", "reason": "the disk is slow" }),
+    ];
+    for (error, json) in errors.iter().zip(&written) {
+        is_written_as(error, json);
+    }
 }

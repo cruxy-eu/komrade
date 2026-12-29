@@ -2,6 +2,7 @@
 
 use komrade_journal as core;
 use komrade_journal_api as api;
+use komrade_kernel::{EntryId, JournalId};
 
 pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
     api::Tail {
@@ -10,6 +11,41 @@ pub(crate) fn tail(journal: &core::Journal) -> api::Tail {
         keeping: keeping(journal.keeping()),
         most: journal.config().tail.get(),
         entries: journal.tail().map(entry).collect(),
+    }
+}
+
+pub(crate) fn entries_after(journal: &JournalId, read: core::EntriesAfter) -> api::EntriesAfter {
+    let (mut entries, mut unreadable) = (Vec::new(), Vec::new());
+    for kept in read.entries {
+        match kept {
+            core::KeptEntry::Entry(kept) => entries.push(entry(&kept)),
+            core::KeptEntry::Unreadable { number, reason, .. } => {
+                let number = number.get();
+                unreadable.push(api::UnreadableEntry { number, reason });
+            }
+        }
+    }
+    api::EntriesAfter {
+        entries,
+        unreadable,
+        through: EntryId::new(journal.clone(), read.through.get()),
+        newest: read.newest.get(),
+    }
+}
+
+/// Why nothing is read after `after`.
+pub(crate) fn not_read_after(error: core::ReadAfterError, after: &EntryId) -> api::ReadAfterError {
+    match error {
+        core::ReadAfterError::AnotherJournal { journal, of } => {
+            api::ReadAfterError::AnotherJournal { journal, of }
+        }
+        // It is the same journal, or it would be the other error.
+        core::ReadAfterError::LaterThanNewest { newest } => {
+            let id =
+                |newest: core::EntryNumber| EntryId::new(after.journal().clone(), newest.get());
+            let newest = newest.map(id);
+            api::ReadAfterError::LaterThanNewest { newest }
+        }
     }
 }
 

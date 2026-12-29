@@ -5,8 +5,8 @@ Every daemon keeps one, for what happened there.
 I read it from a number onward and miss nothing, in HQ's journal place and with the CLI.
 It is [for me alone](#who-reads-it): no agent and no Komrade reads it.
 
-*Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries and follows them.
-Reading from a number is the next part of C3; the filters, the totals, the journal in HQ and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
+*Built today*, in [steps C1 and C3](../plan.md#c1-the-first-slice): the daemon records what review, the workspaces, the sessions and the Walkie Talkie of one machine say, [keeps it](#how-an-entry-is-kept), and `komrade journal` prints the last entries or those since one of them, and follows them.
+The filters, the totals, the journal in HQ and the journal of the fleet are the target, and [the plan](../plan.md) builds them in phase C and later.
 The design was first written as [issue #111](https://github.com/cruxy-eu/komrade/issues/111), which asked how many calls komrade makes to GitHub and where to see them.
 
 ## Entry
@@ -181,9 +181,18 @@ flowchart LR
 
 ## Reading
 
-- **A reader asks for the entries after a number.**
-  It holds the last number it read, of each machine, and asks for what comes after it.
+- **A reader asks for the entries after one of them.**
+  It names that entry with its journal, `entry-7f3a9c-816`, because a number alone may be one of another journal.
+  An entry of another journal, and one that is later than the newest, is an error that says which journal this is and which entry is its newest, and never an empty answer.
+  It holds the last entry it read, of each machine, and asks for what comes after it.
   A reader that was away, or whose machine was off, gets everything it missed, as far as retention reaches.
+- **An answer has 500 entries at most, and says up to which entry it goes.**
+  A number up to there that is not in it is that of an entry that is not there: it was never kept, or was let go.
+  An entry that is kept and cannot be read is named in it, with why.
+- **What is read is what a follower is shown**, also what is not kept, and nothing that is not shown yet.
+  A follower that sees a gap in the numbers reads what is between, so it misses nothing that the daemon still has.
+- **An entry that was shown while it was not kept is none to go on from**, because its number [may be given again](#how-an-entry-is-kept), and only who followed that run can tell.
+  `komrade journal` names no entry to go on from while nothing is kept.
 - **The tail is live state.**
   The journal's live stream sends the last entries, then each new one as it is kept, as every feature of the control plane does.
   With it come the totals per kind and hour, and the last budget of each forge.
@@ -191,7 +200,7 @@ flowchart LR
   By kind, actor, machine, subject, conversation, and words in any order.
   A filter is the reader's own: the journal keeps everything and sends what is asked.
 
-The feature `journal` serves this on the control plane: the operation `read` (older entries, by a filter, from a number) and the live state (`tail`, `totals`, `budgets`).
+The feature `journal` serves this on the control plane: the operation `read` (the entries after one of them; by a filter in the target) and the live state (`tail`, `totals`, `budgets`).
 `komrade journal` prints the tail and follows it, for me and for my scripts.
 
 ### Who reads it

@@ -3,19 +3,10 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
 
-use komrade_control_api::AnyOperation;
 use komrade_kernel::JournalId;
 use serde::{Deserialize, Serialize};
 
 use crate::Entry;
-
-/// Any operation of the journal. There is none.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub enum JournalOperation {}
-
-impl AnyOperation for JournalOperation {
-    const NAMES: &'static [&'static str] = &[];
-}
 
 /// The live state: the last entries, the oldest first.
 ///

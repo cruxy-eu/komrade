@@ -10,9 +10,10 @@ use std::result::Result;
 
 use chrono::Local;
 use clap::Args;
-use komrade_control_client::StreamError;
-use komrade_journal_client::{Entry, JournalClient, words};
+use komrade_control_client::{SendError, StreamError};
+use komrade_journal_client::{Entry, EntryId, JournalClient, ReadAfterError, words};
 use komrade_machine::prelude;
+use serde::Serialize;
 
 use self::following::{Following, Line, Notice};
 use super::CmdError;
@@ -29,6 +30,11 @@ pub struct JournalArgs {
     #[arg(short, long)]
     pub follow: bool,
 
+    /// Print everything after this entry, as `entry-7f3a9c-816`: what this command says at its end, and the `id` in its
+    /// JSON
+    #[arg(long, value_name = "ENTRY")]
+    pub since: Option<EntryId>,
+
     /// Output format: `text` prints one line for each entry, and `json` one document on each line
     #[arg(short, long, value_enum, default_value = "text")]
     pub output: TextOrJson,
@@ -37,15 +43,15 @@ pub struct JournalArgs {
     pub daemon: SocketArgs,
 }
 
-/// Print the entries that the daemon holds, the newest last.
+/// Print the entries that the daemon holds, or those after one of them, the newest last.
 pub async fn journal(args: JournalArgs) -> prelude::Result<(), CmdError> {
     let daemon = as_who_asks(args.daemon, Asks::from_env()?).await?;
     let printed = Printed::on(io::stdout(), io::stderr(), args.output);
     // Ctrl-C ends the process as it ends any other: there is nothing to put away.
     let stopped = if args.follow {
-        follow(&daemon, printed).await
+        follow(&daemon, args.since.as_ref(), printed).await
     } else {
-        match print_tail(&daemon, printed).await {
+        match print_once(&daemon, args.since.as_ref(), printed).await {
             Ok(()) => return Ok(()),
             Err(stopped) => stopped,
         }
@@ -56,19 +62,37 @@ pub async fn journal(args: JournalArgs) -> prelude::Result<(), CmdError> {
     }
 }
 
-async fn print_tail<W: Write, N: Write>(
+async fn print_once<W: Write, N: Write>(
     daemon: &ControlPlane,
+    since: Option<&EntryId>,
     mut printed: Printed<W, N>,
 ) -> Result<(), Stopped> {
-    let tail = daemon.journal().tail().await;
+    let journal = daemon.journal();
+    let mut following = begun(daemon, since, &mut printed).await?;
+    let tail = journal.tail().await;
     let tail = tail.map_err(|error| Stopped::Failed(unread(daemon, &error)))?;
-    printed.lines(Following::default().opened(None, tail))
+    printed.lines(following.opened(None, tail))?;
+    if let Filled::Lost = fill_gaps(&journal, &mut following, &mut printed).await? {
+        return Err(Stopped::Failed(unread(daemon, &StreamError::Unreachable)));
+    }
+    let last = following.goes_on_from();
+    printed.end(match (since, last) {
+        (Some(since), Some(last)) if *since == last => Some(Notice::NothingSince),
+        (_, last) => last.map(|entry| Notice::GoesOnFrom { entry }),
+    })
 }
 
 /// Prints until nobody reads it, or it is certain that no daemon will serve this.
-async fn follow<W: Write, N: Write>(daemon: &ControlPlane, mut printed: Printed<W, N>) -> Stopped {
+async fn follow<W: Write, N: Write>(
+    daemon: &ControlPlane,
+    since: Option<&EntryId>,
+    mut printed: Printed<W, N>,
+) -> Stopped {
     let journal = daemon.journal();
-    let mut following = Following::default();
+    let mut following = match begun(daemon, since, &mut printed).await {
+        Ok(following) => following,
+        Err(stopped) => return stopped,
+    };
     let mut pauses = Pauses::new();
     loop {
         let ended = match follow_once(&journal, &mut following, &mut pauses, &mut printed).await {
@@ -84,6 +108,22 @@ async fn follow<W: Write, N: Write>(daemon: &ControlPlane, mut printed: Printed<
         }
         pauses.pause().await;
     }
+}
+
+/// Prints everything after `since`, when there is one, and says from where to go on.
+async fn begun<W: Write, N: Write>(
+    daemon: &ControlPlane,
+    since: Option<&EntryId>,
+    printed: &mut Printed<W, N>,
+) -> Result<Following, Stopped> {
+    let mut following = since.map_or_else(Following::default, Following::since);
+    while let Some(after) = following.wants() {
+        let answer = daemon.journal().read(after).await;
+        let answer = answer.map_err(|error| Stopped::Failed(unasked(daemon, &error)))?;
+        let read = answer.map_err(|refused| Stopped::Failed(not_read(&refused)))?;
+        printed.lines(following.read(read))?;
+    }
+    Ok(following)
 }
 
 /// Prints what one stream brings, and says how it ended.
@@ -102,22 +142,77 @@ async fn follow_once<W: Write, N: Write>(
             Ok(message) => printed.lines(following.heard(message))?,
             Err(error) => return Ok((*error).clone()),
         }
+        if let Filled::Lost = fill_gaps(journal, following, printed).await? {
+            return Ok(StreamError::Unreachable);
+        }
         pauses.begin_again();
     }
+}
+
+enum Filled {
+    All,
+    /// The daemon is gone: the next one is asked.
+    Lost,
+}
+
+/// Prints what is missing before what waits, as far as the daemon has it.
+async fn fill_gaps<W: Write, N: Write>(
+    journal: &JournalClient,
+    following: &mut Following,
+    printed: &mut Printed<W, N>,
+) -> Result<Filled, Stopped> {
+    while let Some(after) = following.wants() {
+        printed.lines(match journal.read(after).await {
+            Ok(Ok(read)) => following.read(read),
+            Ok(Err(refused)) => following.not_read(refused.to_string()),
+            Err(SendError::Unreachable) => return Ok(Filled::Lost),
+            Err(error) => following.not_read(error.to_string()),
+        })?;
+    }
+    Ok(Filled::All)
+}
+
+fn for_the_user_alone() -> CmdError {
+    CmdError::failed(
+        "The journal is for the user alone, and a session asks here. `komrade radio check` has the mail of this \
+         session.",
+    )
+}
+
+fn of_nobody() -> CmdError {
+    CmdError::failed(
+        "The journal is for the user alone, and komrade does not know who asks here: the session that this token is \
+         of has ended.",
+    )
 }
 
 /// Why the journal cannot be read, in words.
 fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
     match error {
-        StreamError::NotAllowed => CmdError::failed(
-            "The journal is for the user alone, and a session asks here. `komrade radio check` has the mail of this \
-             session.",
-        ),
-        StreamError::NotProven => CmdError::failed(
-            "The journal is for the user alone, and komrade does not know who asks here: the session that this token \
-             is of has ended.",
-        ),
+        StreamError::NotAllowed => for_the_user_alone(),
+        StreamError::NotProven => of_nobody(),
         error => daemon.unread(error),
+    }
+}
+
+/// The same of a daemon that gave no answer of its own.
+fn unasked(daemon: &ControlPlane, error: &SendError) -> CmdError {
+    match error {
+        SendError::NotProven { .. } => of_nobody(),
+        error => daemon.unread_answer(error),
+    }
+}
+
+/// Why nothing is printed since an entry, in words.
+fn not_read(refused: &ReadAfterError) -> CmdError {
+    match refused {
+        ReadAfterError::NotYours => for_the_user_alone(),
+        ReadAfterError::AnotherJournal { .. } => CmdError::failed(format!(
+            "Nothing is printed: {refused}. `komrade journal` prints what this one holds."
+        )),
+        ReadAfterError::LaterThanNewest { .. } | ReadAfterError::NotRead { .. } => {
+            CmdError::failed(format!("Nothing is printed: {refused}."))
+        }
     }
 }
 
@@ -142,18 +237,19 @@ impl<W: Write, N: Write> Printed<W, N> {
 
     fn lines(&mut self, lines: Vec<Line>) -> Result<(), Stopped> {
         let widths = lines.iter().filter_map(|line| match line {
-            Line::Entry(entry) => Some(words::who(entry.actor.as_ref()).chars().count()),
+            Line::Entry { entry, .. } => Some(words::who(entry.actor.as_ref()).chars().count()),
             Line::Say(_) => None,
         });
         self.who = self.who.or(widths.max());
         let who = self.who.unwrap_or_default();
         for line in lines {
             match line {
-                Line::Entry(entry) => {
+                Line::Entry { id, entry } => {
                     let line = match self.output {
                         TextOrJson::Text => in_words(&entry, who),
                         TextOrJson::Json => {
-                            let json = serde_json::to_string(&entry).map_err(io::Error::other)?;
+                            let json = serde_json::to_string(&WithId { id, entry })
+                                .map_err(io::Error::other)?;
                             words::escaped_json(&json)
                         }
                     };
@@ -169,6 +265,22 @@ impl<W: Write, N: Write> Printed<W, N> {
         }
         Ok(self.entries.flush()?)
     }
+
+    /// Says `notice` below everything else. A script has the ID of each entry in its JSON.
+    fn end(&mut self, notice: Option<Notice>) -> Result<(), Stopped> {
+        match self.output {
+            TextOrJson::Text => self.lines(notice.map(Line::Say).into_iter().collect()),
+            TextOrJson::Json => Ok(()),
+        }
+    }
+}
+
+/// An entry in the JSON of this command: as the daemon says it, with what `--since` takes.
+#[derive(Serialize)]
+struct WithId {
+    id: EntryId,
+    #[serde(flatten)]
+    entry: Box<Entry>,
 }
 
 fn in_words(entry: &Entry, width: usize) -> String {
@@ -182,6 +294,10 @@ fn said(notice: &Notice) -> String {
     let now = Local::now().format("%H:%M:%S");
     match notice {
         Notice::Nothing => "Nothing is in the journal yet.".to_owned(),
+        Notice::NothingSince => "Nothing happened after that entry.".to_owned(),
+        Notice::GoesOnFrom { entry } => {
+            format!("`komrade journal --since {entry}` prints what comes after this.")
+        }
         Notice::Lost { reason } => {
             format!("{now}  Lost contact: {reason}. Following goes on as soon as it is back.")
         }
@@ -197,12 +313,23 @@ fn said(notice: &Notice) -> String {
         Notice::NotKept { reason } => format!("{now}  What happens now is not kept: {reason}."),
         Notice::KeptAgain => format!("{now}  What happens is kept again."),
         Notice::Missing { entries } => {
-            let (entries, are) = match entries {
-                1 => ("1 entry".to_owned(), "is"),
-                entries => (format!("{entries} entries"), "are"),
-            };
+            let (entries, are) = counted(*entries);
             format!("{now}  {entries} {are} missing here: never kept, or let go since.")
         }
+        Notice::Unreadable { number, reason } => {
+            format!("{now}  The entry {number} is kept and cannot be read: {reason}.")
+        }
+        Notice::NotRead { entries, reason } => {
+            let (entries, are) = counted(*entries);
+            format!("{now}  {entries} {are} not printed here: {reason}.")
+        }
+    }
+}
+
+fn counted(entries: u64) -> (String, &'static str) {
+    match entries {
+        1 => ("1 entry".to_owned(), "is"),
+        entries => (format!("{entries} entries"), "are"),
     }
 }
 
@@ -305,7 +432,7 @@ mod tests {
     async fn printed(socket: &Path, output: TextOrJson) -> (String, String) {
         let (entries, notices) = (Paper::default(), Paper::default());
         let paper = Printed::on(entries.clone(), notices.clone(), output);
-        soon(print_tail(&mine(socket), paper)).await.unwrap();
+        soon(print_once(&mine(socket), None, paper)).await.unwrap();
         (entries.text(), notices.text())
     }
 
@@ -328,7 +455,8 @@ mod tests {
         let ends = "  -              branch fix-inbox of github.com/acme/widgets appeared";
         assert!(appeared.ends_with(ends), "{appeared}");
         assert!(handed.contains("  claude@kp/api  handed msg-7f3a9c-813 to tom"));
-        assert_eq!(said, "");
+        let from = "-- `komrade journal --since entry-7f3a9c-3` prints what comes after this.\n";
+        assert_eq!(said, from);
     }
 
     #[tokio::test]
@@ -352,6 +480,7 @@ mod tests {
             .collect();
         assert_eq!(read[1]["subject"]["branch"], branch);
         assert_eq!(read[2]["number"], 3);
+        assert_eq!(read[2]["id"], "entry-7f3a9c-3");
     }
 
     #[tokio::test]
@@ -378,7 +507,7 @@ mod tests {
         };
         soon(async {
             tokio::select! {
-                stopped = follow(&mine, paper) => panic!("it stopped: {stopped:?}"),
+                stopped = follow(&mine, None, paper) => panic!("it stopped: {stopped:?}"),
                 () = restarts => {}
             }
         })
@@ -396,6 +525,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn since_an_entry_there_is_what_comes_after_it_or_a_word_why_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let (journal, _daemon) = daemon_at(&socket, &MemoryJournalStore::new(), 1).await;
+        // More than one answer has, and more than the daemon holds.
+        for _ in 0..2_600 {
+            journal.record(change_on("fix-inbox"));
+        }
+        journal.stop(std::time::Duration::from_secs(60)).await;
+        let since = async |entry: &str| {
+            let (entries, notices) = (Paper::default(), Paper::default());
+            let paper = Printed::on(entries.clone(), notices.clone(), TextOrJson::Text);
+            let entry = entry.parse().unwrap();
+            let printed = soon(print_once(&mine(&socket), Some(&entry), paper)).await;
+            let numbers = entries.text();
+            let numbers = numbers.lines().map(|line| {
+                let number = line.split_whitespace().next().unwrap();
+                number.parse::<u64>().unwrap()
+            });
+            (printed, numbers.collect::<Vec<_>>(), notices.text())
+        };
+
+        let (printed, numbers, _) = since("entry-7f3a9c-1").await;
+        printed.unwrap();
+        assert_eq!(numbers, (2..=2_601).collect::<Vec<_>>());
+        let (printed, numbers, said) = since("entry-7f3a9c-2601").await;
+        printed.unwrap();
+        assert!(numbers.is_empty());
+        assert_eq!(said, "-- Nothing happened after that entry.\n");
+
+        for (entry, why) in [
+            (
+                "entry-7f3a9c-2602",
+                "its newest entry is `entry-7f3a9c-2601`",
+            ),
+            (
+                "entry-000000-1",
+                "of the journal `000000`, and this one is `7f3a9c`",
+            ),
+        ] {
+            let (printed, ..) = since(entry).await;
+            let Err(Stopped::Failed(error)) = printed else {
+                panic!("nothing is after {entry}")
+            };
+            assert!(error.to_string().contains(why), "{error}");
+        }
+    }
+
+    #[tokio::test]
     async fn a_session_is_refused_and_told_why_also_with_the_token_of_one_that_ended() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
@@ -410,10 +588,15 @@ mod tests {
         ] {
             let asks = Asks::WithToken(Token::new(token).unwrap());
             let agent = soon(as_who_asks(at(&socket), asks)).await.unwrap();
-            let tail = soon(print_tail(&agent, on_paper())).await.unwrap_err();
-            let followed = soon(follow(&agent, on_paper())).await;
+            let first = "entry-7f3a9c-1".parse().unwrap();
+            let mut refused = Vec::new();
+            for since in [None, Some(&first)] {
+                let once = soon(print_once(&agent, since, on_paper())).await;
+                refused.push(once.unwrap_err());
+                refused.push(soon(follow(&agent, since, on_paper())).await);
+            }
 
-            for stopped in [tail, followed] {
+            for stopped in refused {
                 let Stopped::Failed(error) = stopped else {
                     panic!("somebody reads it")
                 };
@@ -445,7 +628,7 @@ mod tests {
         let _older = OlderDaemon::default().listen(&older);
 
         let closed = Printed::on(Closed, Paper::default(), TextOrJson::Text);
-        let closed = soon(follow(&mine(&socket), closed)).await;
+        let closed = soon(follow(&mine(&socket), None, closed)).await;
         assert!(matches!(closed, Stopped::NobodyReads), "{closed:?}");
 
         for (socket, why) in [
@@ -453,7 +636,7 @@ mod tests {
             (older, "older than this command"),
         ] {
             let paper = Printed::on(Paper::default(), Paper::default(), TextOrJson::Text);
-            let Stopped::Failed(error) = soon(follow(&mine(&socket), paper)).await else {
+            let Stopped::Failed(error) = soon(follow(&mine(&socket), None, paper)).await else {
                 panic!("somebody reads it")
             };
             assert!(error.to_string().contains(why), "{error}");

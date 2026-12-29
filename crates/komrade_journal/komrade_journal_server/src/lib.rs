@@ -1,7 +1,8 @@
 //! The journal inside a daemon.
 //!
 //! Whoever hosts the features [records](JournalServer::record) what happened, and the control server mounts the journal
-//! as a feature: its last entries as live state, and no operation. I alone may follow it: no session and no Komrade.
+//! as a feature: its last entries as live state, and the operation that reads those before. Both are for me alone: no
+//! session and no Komrade.
 //!
 //! The journal is behind a lock, because recording waits for nothing: an entry has its number and its moment when
 //! `record` returns. What it publishes goes out under that lock, so the revisions of the live stream have the order of the
@@ -15,6 +16,7 @@
 
 mod wire;
 
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
@@ -23,11 +25,13 @@ use chrono::Utc;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{FeatureServer, MayFollow, Publisher, Reply, SnapshotResult};
 use komrade_journal::{
-    Entry, Happened, Input, Journal, JournalConfig, JournalStore, JournalStoreError, JournalStores,
-    Keep, Keeping, KeptEntry, KeptJournal, Output, Timestamp,
+    Entry, EntryNumber, Happened, Input, Journal, JournalConfig, JournalStore, JournalStoreError,
+    JournalStores, Keep, Keeping, KeptEntry, KeptJournal, Output, Page, READ_AT_ONCE, Timestamp,
 };
-use komrade_journal_api::{JournalChange, JournalOperation, Tail};
-use komrade_kernel::JournalId;
+use komrade_journal_api::{
+    EntriesAfter, JournalChange, JournalOperation, ReadAfter, ReadAfterError, Tail,
+};
+use komrade_kernel::{EntryId, JournalId};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::Instant;
 
@@ -43,8 +47,14 @@ const LOAD_WITHIN: Duration = Duration::from_secs(2);
 #[derive(Clone)]
 pub struct JournalServer {
     shared: Arc<Shared>,
+    /// The entries that the store has after one of them, [`READ_AT_ONCE`] at most.
+    kept_after: Arc<KeptAfter>,
     run: RunId,
 }
+
+type KeptAfter = dyn Fn(EntryId) -> Pin<Box<dyn Future<Output = Result<Option<Page>, JournalStoreError>> + Send>>
+    + Send
+    + Sync;
 
 struct Shared {
     held: Mutex<Held>,
@@ -122,18 +132,50 @@ impl JournalServer {
         });
         // Without the task nothing new would be shown, and a follower would not know.
         let closing = shared.publisher.close_on_panic();
-        let work = work(stores, wanted, Arc::downgrade(&shared));
+        let stores = Arc::new(stores);
+        let work = work(Arc::clone(&stores), wanted, Arc::downgrade(&shared));
         tokio::spawn(async move {
             let _closing = closing;
             work.await;
         });
         shared.tell(Input::Started);
-        Self { shared, run }
+        Self {
+            shared,
+            kept_after: Arc::new(move |after| {
+                let stores = Arc::clone(&stores);
+                Box::pin(async move {
+                    let number = Some(EntryNumber::new(after.number()));
+                    let store = stores.journal();
+                    store.page(after.journal(), number, READ_AT_ONCE).await
+                })
+            }),
+            run,
+        }
     }
 
     /// Makes what happened the next entry, of this moment. It waits for no store and no follower.
     pub fn record(&self, happened: Happened) {
         self.shared.tell(Input::Happened(Box::new(happened)));
+    }
+
+    /// The entries after `after`, of those that are shown. The store is asked while entries go on to be recorded and saved.
+    ///
+    /// # Errors
+    ///
+    /// [`ReadAfterError`], but for [`NotYours`](ReadAfterError::NotYours): this asks nobody who they are.
+    pub async fn read(&self, after: EntryId) -> Result<EntriesAfter, ReadAfterError> {
+        let reading = self.shared.held().journal.read_after(&after);
+        let reading = reading.map_err(|error| wire::not_read_after(error, &after))?;
+        let journal = after.journal().clone();
+        let page = if reading.needs_store() {
+            let page = (self.kept_after)(after).await;
+            page.map_err(|error| ReadAfterError::NotRead {
+                reason: error.to_string(),
+            })?
+        } else {
+            None
+        };
+        Ok(wire::entries_after(&journal, reading.answer(page)))
     }
 
     /// Saves what is not kept yet, once, for `within` at most.
@@ -230,7 +272,7 @@ impl Shared {
 
 /// Does what the journal wants of its store and of the clock, until nobody has the journal any more.
 async fn work<S: JournalStores>(
-    stores: S,
+    stores: Arc<S>,
     mut wanted: mpsc::UnboundedReceiver<Job>,
     shared: Weak<Shared>,
 ) {
@@ -294,8 +336,12 @@ async fn sleep_until(moment: Option<Instant>) {
 impl FeatureServer for JournalServer {
     type Feature = komrade_journal_api::Journal;
 
-    async fn carry_out(&self, _: Actor, operation: JournalOperation) -> Reply {
-        match operation {}
+    async fn carry_out(&self, actor: Actor, operation: JournalOperation) -> Reply {
+        let JournalOperation::Read(ReadAfter { after }) = operation;
+        Reply::of::<ReadAfter>(match actor {
+            Actor::Me => self.read(after).await,
+            Actor::Session { .. } => Err(ReadAfterError::NotYours),
+        })
     }
 
     /// It names the mail, the branches and the sessions of every project, which are not for an agent.

@@ -16,6 +16,7 @@
 //! | [`Keeping`] | Whether what happens now is kept. |
 //! | [`Entry`], [`EntryNumber`] | What happened, with its place in the journal and when the daemon heard of it. |
 //! | [`JournalStore`], [`JournalStores`] | Where the entries are kept, for as long as [`Keep`] says. |
+//! | [`Reading`], [`EntriesAfter`] | What a reader is given of the entries after one of them. |
 //! | [`Happened`] | [Who](Actor) did [what](Kind) [to what](Subject). |
 
 mod contracts;
@@ -23,6 +24,7 @@ mod entry;
 mod journal;
 #[cfg(feature = "memory")]
 mod memory;
+mod reading;
 
 pub use contracts::{
     CUT_AT_ONCE, Cut, JournalStore, JournalStoreError, JournalStores, Keep, KeptEntry, KeptJournal,
@@ -35,6 +37,7 @@ pub use entry::{
 pub use journal::{Input, Journal, JournalConfig, Keeping, Output, TailLimit, TailLimitError};
 #[cfg(feature = "memory")]
 pub use memory::MemoryJournalStore;
+pub use reading::{EntriesAfter, READ_AT_ONCE, ReadAfterError, Reading};
 
 /// A moment on the wall clock, in UTC, which the caller hands in: the journal never asks the system what time it is.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;

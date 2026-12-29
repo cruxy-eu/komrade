@@ -16,7 +16,8 @@ use komrade_journal::{
     TailLimit, Timestamp,
 };
 use komrade_journal_client::{
-    self as client, Entry, Journal, JournalChange, JournalClient, Keeping, Tail,
+    self as client, Entry, EntryId, Journal, JournalChange, JournalClient, Keeping, ReadAfterError,
+    Tail,
 };
 use komrade_journal_server::JournalServer;
 use komrade_kernel::JournalId;
@@ -278,6 +279,8 @@ async fn i_may_follow_and_no_session_may_in_a_workspace_or_free() {
         let session = served.client_with(Some(token));
         assert_eq!(session.follow().await.err(), Some(StreamError::NotAllowed));
         assert_eq!(session.tail().await, Err(StreamError::NotAllowed));
+        let read = session.read(entry(1)).await;
+        assert_eq!(read, Ok(Err(ReadAfterError::NotYours)));
     }
     let mine = served.client().tail().await.expect("the tail");
     assert_eq!(mine.entries.len(), 1);
@@ -305,6 +308,43 @@ async fn the_next_run_goes_on_where_the_last_one_stopped() {
         last_entry_at: Some(before.entries[1].at),
     };
     assert_eq!(tail.entries[2].kind, started);
+}
+
+fn entry(number: u64) -> EntryId {
+    EntryId::new(id("7f3a9c"), number.try_into().expect("a number"))
+}
+
+/// The numbers of what comes after the entry `number`, and through which one.
+async fn read(client: &JournalClient, number: u64) -> (Vec<u64>, u64) {
+    let read = soon(client.read(entry(number))).await;
+    let read = read.expect("an answer").expect("it is read");
+    let numbers = read.entries.iter().map(|it| it.number.get());
+    (numbers.collect(), read.through.number().get())
+}
+
+#[tokio::test]
+async fn what_the_daemon_holds_no_more_is_read_after_an_entry_page_by_page() {
+    let served = Served::start(2, 256).await;
+    for events in 1..=700 {
+        served.journal.record(missed(events));
+    }
+    through(&served.journal, 701).await;
+    let client = served.client();
+
+    assert_eq!(read(&client, 1).await, ((2..=501).collect(), 501));
+    assert_eq!(read(&client, 501).await, ((502..=701).collect(), 701));
+    assert_eq!(read(&client, 701).await, (vec![], 701));
+
+    let later = client.read(entry(702)).await.expect("an answer");
+    let newest = Some(entry(701));
+    assert_eq!(later, Err(ReadAfterError::LaterThanNewest { newest }));
+    let of = id("000000");
+    let other = EntryId::new(of.clone(), NonZeroU64::MIN);
+    let journal = id("7f3a9c");
+    assert_eq!(
+        client.read(other).await.expect("an answer"),
+        Err(ReadAfterError::AnotherJournal { journal, of })
+    );
 }
 
 /// What the store under [`Controlled`] does.
@@ -401,6 +441,13 @@ impl JournalStore for Controlled {
     }
 }
 
+/// The numbers of what the journal says comes after the entry `number`, asked as the control server asks.
+async fn read_in(journal: &JournalServer, number: u64) -> Vec<u64> {
+    let after = entry(number);
+    let read = journal.read(after).await.expect("it is read");
+    read.entries.iter().map(|it| it.number.get()).collect()
+}
+
 /// A journal over `store`. The clock of its test stands still but while everything waits.
 async fn over(store: &Controlled) -> JournalServer {
     JournalServer::start(store.clone(), JournalConfig::default(), id("7f3a9c"), RUN).await
@@ -421,6 +468,11 @@ async fn while_the_archive_fails_it_says_so_and_what_waited_is_kept_once_it_work
     };
     assert!(reason.contains("the disk is full"), "{reason}");
     assert_eq!(store.entries().await, 1);
+    assert_eq!(
+        read_in(&journal, 1).await,
+        [2],
+        "what is shown is read, too"
+    );
 
     says.send_replace(Does::Works);
     // Nothing more happens: the time alone has it tried again.

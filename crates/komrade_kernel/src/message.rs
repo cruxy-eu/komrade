@@ -45,10 +45,13 @@ impl fmt::Display for MailMark {
 /// `<mark>-<number>`, as it stands after the kind of an ID.
 fn marked(text: &str) -> Option<(MailMark, NonZeroU64)> {
     let (mark, number) = text.split_once('-')?;
-    // One number has one text, so an ID is equal to itself however it was typed.
-    let is_plain = number.bytes().all(|b| b.is_ascii_digit()) && !number.starts_with('0');
-    let number = is_plain.then(|| number.parse().ok()).flatten()?;
-    Some((MailMark::new(mark).ok()?, number))
+    Some((MailMark::new(mark).ok()?, plain_number(number)?))
+}
+
+/// The number at the end of an ID. One number has one text, so an ID is equal to itself however it was typed.
+pub(crate) fn plain_number(text: &str) -> Option<NonZeroU64> {
+    let is_plain = text.bytes().all(|b| b.is_ascii_digit()) && !text.starts_with('0');
+    is_plain.then(|| text.parse().ok()).flatten()
 }
 
 macro_rules! mail_id {

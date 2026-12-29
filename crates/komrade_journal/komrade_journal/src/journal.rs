@@ -5,11 +5,11 @@ use std::fmt;
 use std::num::NonZeroUsize;
 
 use chrono::TimeDelta;
-use komrade_kernel::JournalId;
+use komrade_kernel::{EntryId, JournalId};
 
 use crate::{
     Actor, Cut, Entry, EntryNumber, Happened, JournalStoreError, Keep, KeptEntry, KeptJournal,
-    Kind, Timestamp,
+    Kind, READ_AT_ONCE, ReadAfterError, Reading, Timestamp,
 };
 
 /// What a journal is configured with.
@@ -445,6 +445,37 @@ impl Journal {
         self.held.range(left_out..shown)
     }
 
+    /// What there is after the entry `after`, of those that are shown.
+    ///
+    /// The store is asked only when something after it is not held here, so a store that fails or hangs keeps nothing
+    /// from a reader who is up to date.
+    pub fn read_after(&self, after: &EntryId) -> Result<Reading, ReadAfterError> {
+        if *after.journal() != self.id {
+            return Err(ReadAfterError::AnotherJournal {
+                journal: self.id.clone(),
+                of: after.journal().clone(),
+            });
+        }
+        let after = EntryNumber::new(after.number());
+        let Some(newest) = self.shown.filter(|newest| *newest >= after) else {
+            return Err(ReadAfterError::LaterThanNewest { newest: self.shown });
+        };
+        let held_after = |from: EntryNumber| {
+            let first = self.held.partition_point(|it| it.number <= from);
+            let end = self.held.partition_point(|it| it.number <= newest);
+            self.held.range(first..end.max(first))
+        };
+        let all = newest.get().get() - after.get().get();
+        let holds_all = u64::try_from(held_after(after).len()) == Ok(all);
+        let from_store_through = self.kept.filter(|kept| !holds_all && *kept > after);
+        let held = held_after(from_store_through.unwrap_or(after));
+        Ok(Reading {
+            from_store_through,
+            held: held.take(READ_AT_ONCE).cloned().collect(),
+            newest,
+        })
+    }
+
     pub fn id(&self) -> &JournalId {
         &self.id
     }
@@ -473,7 +504,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
 
     use super::*;
-    use crate::Span;
+    use crate::{Page, Span};
 
     fn noon() -> Timestamp {
         Utc.with_ymd_and_hms(2026, 12, 28, 12, 0, 0).unwrap()
@@ -898,5 +929,100 @@ mod tests {
                 most: 20_000
             })
         );
+    }
+
+    fn after(number: u64) -> EntryId {
+        EntryId::new(id(), number.try_into().unwrap())
+    }
+
+    /// The numbers that are read after `number`, through which one, and whether the store is asked, which has `kept`.
+    fn read(journal: &Journal, number: u64, kept: &[u64]) -> (Vec<u64>, u64, bool) {
+        let reading = journal.read_after(&after(number)).unwrap();
+        let asks = reading.needs_store();
+        let entry = |number: u64| Entry {
+            number: EntryNumber::new(number.try_into().unwrap()),
+            at: noon(),
+            happened: missed(1),
+        };
+        let kept = kept.iter().filter(|it| **it > number);
+        let entries: Vec<_> = kept
+            .map(|it| KeptEntry::Entry(Box::new(entry(*it))))
+            .collect();
+        let page = entries.first().map(KeptEntry::number).map(|oldest| Page {
+            span: Span {
+                oldest,
+                newest: entries.last().unwrap().number(),
+            },
+            entries,
+        });
+        let answer = reading.answer(page.filter(|_| asks));
+        let numbers = answer.entries.iter().map(|it| it.number().get().get());
+        (numbers.collect(), answer.through.get().get(), asks)
+    }
+
+    #[test]
+    fn a_reader_is_given_what_is_shown_and_the_store_is_asked_for_what_is_not_held() {
+        let mut journal = Journal::new(holding(2), id());
+        told(&mut journal, Input::Started);
+        told(&mut journal, Input::Saved);
+        told(&mut journal, Input::CutDone(Cut::Done));
+        for _ in 0..3 {
+            happens(&mut journal);
+            told(&mut journal, Input::Saved);
+        }
+        // The fifth waits for the store, which has it already.
+        happens(&mut journal);
+        let kept = [1, 2, 3, 4, 5];
+
+        assert_eq!(read(&journal, 1, &kept), (vec![2, 3, 4], 4, true));
+        assert_eq!(read(&journal, 2, &[]), (vec![3, 4], 4, false));
+        assert_eq!(read(&journal, 4, &[]), (vec![], 4, false));
+        let too_late = journal.read_after(&after(5)).unwrap_err();
+        let newest = Some(EntryNumber::new(4.try_into().unwrap()));
+        assert_eq!(too_late, ReadAfterError::LaterThanNewest { newest });
+
+        // Now it is shown and not kept, and so is the sixth.
+        fails(&mut journal);
+        happens(&mut journal);
+        assert_eq!(read(&journal, 1, &[1, 2, 3, 4]).0, [2, 3, 4, 5, 6]);
+        assert_eq!(read(&journal, 4, &[]), (vec![5, 6], 6, false));
+    }
+
+    #[test]
+    fn a_reader_is_given_so_many_at_once_and_told_from_where_to_go_on() {
+        let kept: Vec<u64> = (1..=1_200).collect();
+        let newest = EntryNumber::new(1_200.try_into().unwrap());
+        let journal = Journal::after(
+            holding(10),
+            KeptJournal {
+                id: id(),
+                span: Span {
+                    oldest: EntryNumber::FIRST,
+                    newest,
+                },
+                tail: vec![],
+            },
+        );
+
+        assert_eq!(read(&journal, 1, &kept[..501]).1, 501);
+        assert_eq!(read(&journal, 501, &kept[..1_001]).1, 1_001);
+        let (last, through, _) = read(&journal, 1_001, &kept);
+        assert_eq!((last.len(), through), (199, 1_200));
+        // What is not among them is not there.
+        assert_eq!(read(&journal, 1_198, &[1_199]), (vec![1_199], 1_200, true));
+    }
+
+    #[test]
+    fn a_reader_of_another_journal_is_told_which_one_this_is() {
+        let journal = after_its_first_cut();
+        let of: JournalId = "000000".parse().unwrap();
+        let other = EntryId::new(of.clone(), 1.try_into().unwrap());
+
+        let refused = journal.read_after(&other).unwrap_err();
+
+        let journal = id();
+        assert_eq!(refused, ReadAfterError::AnotherJournal { journal, of });
+        let empty = new().read_after(&after(1)).unwrap_err();
+        assert_eq!(empty, ReadAfterError::LaterThanNewest { newest: None });
     }
 }

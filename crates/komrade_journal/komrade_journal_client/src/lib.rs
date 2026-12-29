@@ -24,14 +24,14 @@
 //!
 //! It does none of its own: it calls `komrade_control_client`.
 
-use komrade_control_client::{ControlClient, LiveStream, StreamError};
+use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_journal_api::{
-    Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Journal,
-    JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, Subject, Tail, Timestamp,
-    WaitsFor, words,
+    Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
+    Journal, JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, ReadAfter,
+    ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry, WaitsFor, words,
 };
-pub use komrade_kernel::JournalId;
+pub use komrade_kernel::{EntryId, EntryIdError, JournalId};
 
 /// A client of the journal, over a client of the control plane. A clone shares its connections.
 #[derive(Debug, Clone)]
@@ -52,6 +52,19 @@ impl JournalClient {
     pub async fn follow(&self) -> Result<LiveStream<Journal>, StreamError> {
         let stream = self.control.follow().await;
         stream.map_err(|error| (*error).clone())
+    }
+
+    /// The entries after `after`, the oldest first: as many as one answer has, and up to which one.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn read(
+        &self,
+        after: EntryId,
+    ) -> Result<Result<EntriesAfter, ReadAfterError>, SendError> {
+        let answer = self.control.send(ReadAfter { after }).await;
+        answer.map_err(|error| (*error).clone())
     }
 
     /// The entries that the daemon holds now.

@@ -272,19 +272,22 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 
 | Command | Does |
 |---|---|
-| `komrade journal [--follow] [--since <number>] [--kind <k>] [--actor <address>] [--factory <f>] [--project <p>] [--machine <m>] [<words>...]` | Prints the journal, newest last. `--follow` keeps printing. `--since` reads from a number onward. |
+| `komrade journal [--follow] [--since <entry>] [--kind <k>] [--actor <address>] [--factory <f>] [--project <p>] [--machine <m>] [<words>...]` | Prints the journal, newest last. `--follow` keeps printing. `--since` prints what comes after an entry, `entry-7f3a9c-816`. |
 | `komrade journal budget` | What each forge was asked this hour, what it cost, and what is left. |
 
 The journal is [for me alone](domains/journal.md#who-reads-it): the command asks as the session it runs in, so an agent that runs it is refused and told why.
 
-*Built today*: `komrade journal [--follow] [-o text|json]`, over the last [`journal.tail`](domains/journal.md#retention) entries that the daemon holds.
-`--since` comes with the last part of [C3](plan.md#c3-kept), and the rest of the table later.
+*Built today*: `komrade journal [--follow] [--since <entry>] [-o text|json]`.
+The rest of the table comes later.
 
-- **It prints everything that the daemon holds**, one line for each entry: `komrade journal | tail -50` has the last fifty.
+- **It prints everything that the daemon holds**, the last [`journal.tail`](domains/journal.md#retention) entries, one line for each entry: `komrade journal | tail -50` has the last fifty.
 - **`-o json` prints one entry on each line**, the same with `--follow` and without, for `jq`.
   A character of a name that no reader sees is written as its escape there, as it is in text.
+- **`--since` prints everything after an entry**, as far back as the journal is kept, and with `--follow` goes on from there.
+  The command says at its end which entry was its last, and each entry has its `id` in the JSON, so a script keeps the last one and passes it again.
+  A number alone is refused, with the form that it takes.
 - **With `--follow` it goes on when the daemon starts again**: the numbers go on, and the first new entry says that the daemon started.
-  When more happened meanwhile than the daemon holds, it says how many entries are missing.
+  What happened meanwhile is read, and when some of it is not there any more, it says how many entries are missing.
 - **It says when what happens is not kept**, and why, and when it is again; and when the daemon gives a number once more that was printed before, because that entry [was not kept](domains/journal.md#how-an-entry-is-kept).
 - **What komrade says of itself is on standard error**, with `-- ` in front, so a pipe has the entries alone.
 

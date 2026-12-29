@@ -886,9 +886,9 @@ Delivers:
 
 - The store of the journal, `JournalStore`, and `komrade_journal_conformance`, the check of every such store.
 - The entries in the archive, with retention.
-- Reading from a number onward.
+- Reading from an entry onward.
 
-Built, but for the last point.
+Built.
 
 Depends on: C1.
 

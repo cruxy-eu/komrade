@@ -12,6 +12,7 @@ chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_kernel.workspace = true
 serde.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
