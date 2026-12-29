@@ -240,7 +240,7 @@ It takes no room, so nothing moves when it comes or goes, and it takes no keys.
 While a question or [the dialog that starts work](#starting-a-workspace-and-a-session) is open the toasts are at the top right, as the answers and the button are at the bottom of those.
 
 - **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
-- **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then the search.
+- **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then does what comes before a toast in [the table of keys](#the-keys).
 - **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
 - **Three are in sight at most, the newest at the bottom.**
   An older failure waits, and comes back when there is room.
@@ -1098,13 +1098,15 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   The size is a [setting](#settings), kept in `hq.toml`; it zooms the code and its numbers, and nothing else of the window.
 - **The code can be selected and copied**, as text in an editor.
   A drag selects from where I pressed to where I let go, shift and a click runs the selection on to there, a double click selects a word and a triple click a line.
+  A click alone selects nothing, and [marks the line](#the-marked-line) for a stamp.
   `⌘C` copies it, and `⌘A` selects every line of the code: of the file, or of every file.
   A copy holds the code alone, its lines joined by a line break: no number, no sign and no header of a hunk.
   In two columns a selection stays on the side it started on, old or new, as on a forge, and `⌘A` selects the new side.
   Among every file a selection runs over as many files as I drag it over, and their heads and the notes of collapsed files add nothing.
   The selection is the state's: from a row and a column to another, so a row scrolled out of sight stays selected and is copied, and scrolling sideways or zooming keeps it.
   Anything that lays the code out another way ends it: another file alone, another layout, a file collapsed or expanded.
-  A push does not: the selection stays on its lines, or on the nearest ones when its file is another one now, and ends when its file is gone.
+  A push does not, as long as its lines are still there: the selection goes along with them.
+  *Assumed*: when they are other ones now it ends, and an open [ring](#the-ring) closes, so no stamp lands on code that I did not choose.
   It also ends when a file that it touches was [whole](#the-whole-of-a-file), as a push shows the diff of that again.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
@@ -1145,6 +1147,7 @@ The choice is a [setting](#settings), kept in `hq.toml`.
 
 A click on the header of a hunk, its `@@` row, shows [the whole file](changes.md#the-whole-of-one-file) in the place of its diff, and so does `W` for the file I am at.
 The same key goes back to the diff.
+While a line is marked or code is selected, `W` is [Why?](#the-keys-of-the-stamps), and the `@@` row still opens the file.
 *Assumed*: the key, and what is marked so below.
 
 - **The same line stays at the same height.**
@@ -1164,6 +1167,160 @@ The same key goes back to the diff.
 - **When a file does not open, its diff stays and a [toast](#toasts) says why**: it is or was binary, too large, a symbolic link or a submodule, the head has no file there, review let go of the head, or the daemon is older than the app.
   A file that the change made or deleted is not asked for: its diff has every line, and the toast says that.
 - **It is the head of the change**, so an edit that is not committed is not in it.
+
+## Stamps
+
+A [stamp](reviewing.md#stamps) says one of nine things about code with one key.
+This section is how I set one in [Changes](#changes); what each says, and what the agent gets, is in [reviewing](reviewing.md#sending-stamps).
+
+Tom chose the look of the ring on 2026-12-29, and named the letters `D`, `M`, `B`, `T`, `U` and `V`.
+*Assumed*: `O`, `R`, `W`, `K` and `P`, which follow the same rule: a key says what it does.
+The sizes and the times are those of the page he chose it from.
+
+### What a stamp is on
+
+- **With something selected, it is on exactly that**: a word, a part of a line, or lines.
+  A double click selects a word, and a name with `_` in it is one word.
+- **Otherwise it is on the line I click**, which is [marked](#the-marked-line) then.
+  Pointing alone chooses nothing.
+- **It can be on any line of the file**, also on one that only [the whole file](#the-whole-of-a-file) shows.
+- **Blanks at the ends of a selection do not count**, and a selection of the whole text of a line is that line.
+- **In one column a selection can hold old and new lines**, and the stamp is on both.
+- *Assumed*: **a stamp is on one piece of one file.**
+  When the selection runs over several files, or over several hunks, nothing is set and a [toast](#toasts) says so.
+- *Assumed*: **the selection or the mark stays after a stamp**, so `R` and then `C` gives a name and a better one.
+
+### The marked line
+
+A click on a line of code, or on its numbers, marks that line with a thin frame.
+*Assumed*: the look, and the rules below.
+
+- **The mark is a selection with nothing in it.**
+  There is one of the two at most, one function says what a stamp would be on, and the mark ends when [a selection ends](#files), and with `esc`.
+  So `⌘C` copies nothing, and shift with a click selects from the character that I clicked.
+- **A press on the code gives Changes the keys**, with either button.
+- **A press that moves less than 4 points is a click**, so it does not select one character.
+- **A click on a stamp selects what that stamp is on**: on the marked part of the line, its letter or its word.
+  One on old and new lines marks its first line, and is changed from [the list](#the-list-of-stamps).
+- **A click that closes the ring or brings the window to the front marks nothing**, and one below the code ends what was there.
+- **No key moves the mark.**
+- **A stamp on a place that is out of sight brings it into sight.**
+
+### The keys of the stamps
+
+| Key | Does | Way on the ring |
+|---|---|---|
+| `W` | Why? | Up |
+| `T` | Test | Up and right |
+| `K` | Keep | Right |
+| `R` | Rename | Down and right |
+| `B` | Bad | Down |
+| `O` | Overdone | Down and left |
+| `D` | Delete | Left |
+| `M` | Move | Up and left |
+| `P` | Prove it | None |
+| `U` or `⌫` | Undo: takes the stamp off this place | None |
+| `C` | Words of my own, with the stamp or without one | None |
+| `V` | [Voice](#voice) | None |
+
+- *Assumed*: **these letters are the stamps' only while Changes has the keys, and a line is marked, code is selected or the ring is open.**
+  At any other time each letter does what [the table of keys](#the-keys) says, and so does every other key.
+- *Assumed*: **`V` needs a selection or the ring.**
+  With a marked line alone it keeps its meaning in the table, so no slip turns the microphone on.
+- **The change says in its view that the letters are its own now**, and `komrade_hq` asks it first.
+  So no feature learns of another.
+- **A letter right after `G` belongs to `G`**, so `G` `W` and `G` `B` go where they always go.
+- **They are for Changes alone.**
+  The code on [the Hotline and in the Briefing](#the-hotline-and-the-briefing) takes no stamps, so their keys stay theirs.
+- **`U` takes off the stamp that is there now, and `⌘Z` takes back the last step**, so it brings back a stamp that another one replaced.
+- *Assumed*: **on a stamp that was sent, `U` and `⌫` resolve it**, with an answer or without one.
+  On one that is [on its way](reviewing.md#stamps) no key does anything, and a toast says why.
+
+### The ring
+
+The ring opens on the code with the right button, for now: [a key for it](../open-questions.md#a-key-for-the-ring) is open.
+With a marked line or a selection the letters work without it.
+It is one thin band with eight icons and their keys, and the word is there only for the one I go to.
+
+- **I hold, move towards a stamp, and let go.**
+  Only the way I go counts, and not how far.
+- **It is drawn after 0.17 seconds.**
+  When I let go before that, the stamp is set and no ring was seen.
+- **A letter works as soon as the button is down**, also before the ring is drawn.
+- **Back in the middle, letting go sets nothing.**
+- **A short press leaves it open**, for a click or a letter.
+  `esc`, a click beside it and scrolling close it.
+- **Each stamp always lies in the same place.**
+- *Assumed*: **pressed on the selection, it is about that.**
+  Pressed anywhere else on the code, it does first what [a click there](#the-marked-line) does, and is about that.
+- **Any other key closes it**, and does nothing else.
+- **Closing it with nothing chosen changes nothing**: what the press selected or marked stays.
+- **It opens in 0.1 seconds and is gone in less**, and with "Reduce motion" of macOS nothing moves.
+
+| Part | Size, in points |
+|---|---|
+| The band | From 46 to 84 from the middle, in the colour `overlay` with a thin edge |
+| An icon and its key | 15, and the letter under it in 10 |
+| The word of the chosen one | 24 high with corners of 7, its near end at 94 from the middle |
+| The circle where I pressed | 15 from the middle, with a bit of it lit on the side I go to |
+| A way counts from | 14 from where I pressed |
+| `P`, `U`, `C` and `V` | A row of four under the ring and as wide as it, each an icon and its key, 26 high with corners of 8, the middle of the row at 133 below |
+
+- **The chosen one has the colour of what it asks**: `orange` for a change, `blue` for an answer, as Why? and Prove it do, and `green` for Keep.
+- **It covers little of the code**: the middle is open, and the band covers about 15,500 square points.
+  Its word and the row under it come on top of that.
+- *Assumed*: **`P`, `U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
+  They are for a click or their key, and the word of one is there only while I point at it.
+- **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
+  The circle stays where I pressed, and the way counts from there, so left is still Delete.
+
+### Stamps on the code
+
+- **A stamp on a part of a line has a mark under that part**, in its colour, and its line has none.
+- **A stamp on lines has a bar at the numbers**, with its letter in a square at the first line.
+- **The word of each stamp is at the end of its line**, with the part it is on and my words.
+  In a long line that can be out of sight; the mark is not, and the list has them all.
+- **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
+- **A stamp that was sent is fainter**, and an answer stands under its last line.
+- **A stamp moves along when the code changes**: see [where a thread sits](reviewing.md#where-a-thread-sits).
+  One that lost its place is in the list alone, with the old text crossed out.
+- **A stamp on a line that the diff does not have** is seen in the whole file, and its row in the list opens that.
+
+### The list of stamps
+
+A button in the head of Changes has the number of stamps that were not sent, and opens the list.
+It holds those that were not sent, those that are on their way or with the agent, and those with an answer, each under its change and in the order of the code.
+One that is resolved leaves it.
+
+- **A row names the stamp, the part it is on, my words and the place.**
+- **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
+- *Assumed*: **the letters of the stamps do nothing in it.**
+  The right button opens the ring on a row, and that changes its stamp.
+- **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
+  Caps lock does not count as `⇧`.
+  When nothing can be sent, a toast says why.
+- *Assumed*: **a file in the tree says how many of its stamps were not sent.**
+- **Sending is [not undone](#undo-and-redo).**
+
+### Voice
+
+`V` listens, and what I say becomes my words on the place, in a box next to it.
+
+- **`V` again keeps them, and `esc` throws them away.**
+- **While it listens, the letters of the stamps take or change the stamp**, which stays when I throw the words away.
+  Any other key does nothing, but for one that leaves Changes.
+- **It ends when Changes or the window loses the keys**, and the words are thrown away, as with `esc`.
+  So the microphone is never on out of sight.
+- *Assumed*: **nothing leaves the Mac.**
+  It is macOS's own dictation on the device, `DictationTranscriber`, from macOS 26, and HQ keeps no sound.
+
+It has to be tried before anything is built on it:
+
+1. **The microphone.**
+   macOS ends an app that listens without saying what for, and `komrade_hq` is a plain binary that is not signed and has nowhere to say it.
+   Find out what it needs, and whether macOS asks again after each update.
+2. **How well it hears me**: names of code, and Dutch with English words in it.
+3. **How soon the first word is there**, and what it takes in memory.
 
 ## The session of a change
 
@@ -1247,7 +1404,9 @@ The bindings are fixed in the first version.
 |---|---|---|
 | The list | A key is a command. | The accent on the border of the selected card or heading. |
 | The main area, on Changes or with no tab | A key is a command. | The accent as a line under the tabs of the pane. |
+| The same, with a [marked line](#the-marked-line) or a selection | The [letters of the stamps](#the-keys-of-the-stamps) are the stamps', and every other key is a command. | The mark or the selection. |
 | The main area, on a session | Every key without `⌘` is typed into the session, `⌃` and `⌥` among them. The keys with `⌘` are HQ's. | The same line, and the filled cursor of the terminal. |
+| The ring | The letters of the stamps, and `esc`. | It is in front. |
 | A text field, a menu, the palette or the dialog | It has them until it closes. `esc` closes it. | It is in front. |
 
 - **`⇧⏎` starts a new line in an agent, with nothing to set in tmux.**
@@ -1275,7 +1434,7 @@ The bindings are fixed in the first version.
 | `J` `↓` / `K` `↑` | Next and previous in the list, headings and cards alike |
 | `⌘]` / `⌘[` | Next and previous workspace, also from a session |
 | `⏎` | On a card, go into the open workspace. On a heading, collapse or expand it |
-| `esc` | End the search. Without one, dismiss the newest toast |
+| `esc` | While Changes has the keys: throw away what I say, close the ring, or end the selection of code or the mark of a line. Otherwise end the search. The first of these that is there, and without one, dismiss the newest toast |
 | Space | On a heading, collapse or expand it |
 | `←` | On a heading, collapse it. On a card, go to its heading |
 | `→` | On a heading, expand it |
@@ -1334,12 +1493,35 @@ These come with what they are about, and are not on the main screen yet:
 | `S` | Go to the stack, in the overview |
 | `V` | Mark the file as viewed |
 | `R` | I have seen this: set the seen mark. Later, finish the review |
-| `C` | Comment on the line |
+| The right button on the code | [The ring](#the-ring) of the stamps |
+| `W` `T` `K` `R` `B` `O` `D` `M` `P` | [A stamp](#the-keys-of-the-stamps), with a marked line, a selection or the ring |
+| `U` or `⌫` | Take the stamp off this place, with a marked line, a selection or the ring |
+| `V` | [Voice](#voice), with a selection or the ring. Otherwise the file is viewed, as above |
+| `C` | Words of my own, with a marked line, a selection or the ring |
 | `⇧A` / `⇧R` | Approve, request changes |
-| `⇧T` | Send the review to its session |
+| `⇧T` | Send the [stamps](#the-list-of-stamps) and the comments that were not sent |
 | `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
 | `M` | Write a message |
 | `G` `H` / `G` `B` | [The Hotline and the Briefing](#the-hotline-and-the-briefing), and back. Both have [keys of their own](#the-keys-that-answer) |
+
+Seven letters mean something else with a marked line, a selection or the ring, `V` only with the last two:
+
+| Key | Then | Otherwise |
+|---|---|---|
+| `W` | Why? | The whole of the file |
+| `K` | Keep | The previous card |
+| `T` | Test | The session of the workspace |
+| `U` | Undo | The worktrees that are not adopted |
+| `R` | Rename | I have seen this |
+| `V` | Voice | The file is viewed |
+| `M` | Move | Write a message |
+
+- **A click is enough for this**, so a letter that I meant for the window can set a stamp.
+  It is seen on the line, `U` takes it off, and nothing goes to an agent before `⇧T`.
+- **`esc` gives the letters back**, and the palette has each of these commands at any time.
+- **`J` has lost its partner there**: `J` goes to the next card and `K` is Keep.
+  `↑` and `↓` go both ways.
+- **`⌘1` … `⌘9` still go to a session** while `T` is Test.
 
 ### The menu bar
 
@@ -1365,11 +1547,11 @@ Undo reverses what I set, and never what happened.
 | Undo takes back | Undo does not take back | Why not |
 |---|---|---|
 | Marking a change read or unread. | Finishing a review. | It tells others: an event goes out that an agent or orchestration may act on. I write another review instead. |
-| Marking a change seen. | Sending a review to a session. | The agent has it. |
+| Marking a change seen. | Sending stamps or a review. | The agent has it. |
 | Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
 | An answer to a question, [until it leaves](#taking-an-answer-back). | An answer that left. | Its agent may have read it. I send another one after it. |
 | Changing a setting. | Moving through the list or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
-| Later, in a draft: adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
+| Later, in a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
   `komrade_hq_shell` holds it, because a step may be about any feature.
@@ -1382,6 +1564,9 @@ Undo reverses what I set, and never what happened.
   The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
   Undo sends the operation that puts that back.
   An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes when it leaves.
+- **A stamp that I took off or replaced comes back as it was**, with its number and its words, in one step.
+- **Sending drops the steps of what was sent**, so `⌘Z` leaves a stamp that is on its way.
+- **A step that is refused goes**, and a [toast](#toasts) says so.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
 - **A new change ends what could be redone.**
@@ -1510,7 +1695,7 @@ The app holds it as features, each a crate of its own that has its state and the
 | Feature | Crate | Holds |
 |---|---|---|
 | **The inbox** | `komrade_hq_inbox` | The rows of review as the [cards](#cards) of the list under their [headings](#headings), in the order of what needs me and of their last activity, the selection of a card or a heading, what is collapsed, the search, `Workspaces` and `Inbox`, and the filters of Display options with what they leave out. |
-| **The change** | `komrade_hq_change` | What the open workspace changes: its files as the tree at the side, the file I am at, and the diff of that file or of every file, in one column or two. |
+| **The change** | `komrade_hq_change` | What the open workspace changes: its files as the tree at the side, the file I am at, and the diff of that file or of every file, in one column or two. Also the stamps on it, the ring, and what I say. |
 | **The terminal** | `komrade_hq_terminal` | The grid of each session that I looked at, from a terminal emulator, for as long as its tab is open, and what is typed into it. |
 | **Starting work** | `komrade_hq_start` | The [dialog](#starting-a-workspace-and-a-session): its fields, what the smart input understood, and what will be made. |
 | **The Walkie Talkie** | `komrade_hq_mail` | The safehouses I am in, what waits for me, and what I answer. Also the Walkie Talkie of a workspace. |
@@ -1558,7 +1743,7 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, and later focus mode and the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at and how I want a diff laid out. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, and later focus mode and the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Three small things outlive the window, and each is a root of its own:
@@ -1602,6 +1787,8 @@ Decided:
 - The palette and the keys stay, and keys are named nowhere else on the screen.
 - `N` starts a workspace, and no key goes to the next or the previous file.
 - Selecting a row is looking at it: the app follows the change that the selected row names, and its content arrives on that stream.
+- [Stamps](#stamps) are set with one letter on the selection, or on the line I clicked, or from a ring, which opens with the right button and is one thin band.
+- Words on a stamp can be spoken, with `V`.
 - Settings decide the defaults, and keys override them.
 - Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
 - Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
@@ -1619,6 +1806,9 @@ Open:
 - [Code in the Briefing.](../open-questions.md#code-in-the-briefing)
 - [Answers as rules.](../open-questions.md#answers-as-rules)
 - [An agent that goes on by itself.](../open-questions.md#an-agent-that-goes-on-by-itself)
+- [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)
+- [A key for the ring.](../open-questions.md#a-key-for-the-ring)
+- [Which language I speak.](../open-questions.md#which-language-i-speak)
 - [What is assumed of projects.](../open-questions.md#what-is-assumed-of-projects)
 - [How a place is reached.](../open-questions.md#how-a-place-is-reached)
 - [What the main screen needs of issues.](../open-questions.md#issues-of-a-forge)

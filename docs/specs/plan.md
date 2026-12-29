@@ -1185,21 +1185,67 @@ It can be built at any moment after that, and nothing waits for it.
 
 Delivers:
 
-- In `komrade_review`: the draft, threads with their anchors, suggestions, verdicts and finished reviews, with the diff each was made on, and the [verdict event](architecture/events.md#verdicts) `ChangeReviewed`, which carries the change, the head, the verdict and the moment.
+- In `komrade_review`: the draft, threads with their anchors, [stamps](domains/reviewing.md#stamps), suggestions, verdicts and finished reviews, with the diff each was made on, and the [verdict event](architecture/events.md#verdicts) `ChangeReviewed`, which carries the change, the head, the verdict and the moment.
   A finished review is one fact, so it is one event, and whoever routes it matches on its verdict.
-- `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, or finds it outdated.
+- `komrade_review_diff` [places a thread](domains/reviewing.md#where-a-thread-sits) on a new diff, also one on a part of a line, or finds it outdated.
 - The aggregate [`ReviewLog`](domains/reviewing.md#review-log) of a change, and its contract `ReviewStore`, a store of the archive filled by `komrade_archive_sqlite`: reviews are kept from the first comment.
 - The aggregate [`KeptDiff`](domains/reviewing.md#kept-diff) and its contract `DiffStore`: the diff a review was made on is kept in the archive, so a review outlives review's clones.
-- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review` and `review-as-text`.
+- `add-comment`, `change-comment`, `delete-comment`, `reply`, `resolve-thread`, `reopen-thread`, `finish-review`, `review-as-text`, `take-comments-to-send` and `end-sending`.
+  `add-comment` takes a stamp with or without a text, and a part of a line as its place.
 - Undo and redo for what I do in a draft.
   Finishing a review is not undone.
+- In the app: [the stamps](domains/hq.md#stamps) with their letters, the ring, the list, `⇧T` and voice.
 - In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and my last verdict on the row.
   The inbox hears `ChangeReviewed` for that, and a review counts as [activity](domains/changes.md#the-last-activity-of-an-item) of its item.
 
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
-Depends on: 18.
+What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a question with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
+Not there: an anchor, a draft, a line that is marked, and the right button on the code.
+
+It is built as these pull requests, in this order, and each leaves komrade working.
+What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
+
+1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one in the file at another head, or at its base for old lines.
+   The patch only says which side is which.
+   Plain functions over text.
+2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, `restore-comment`, and the text for the agent.
+   It asks `Clones` for the files that have threads, at each new head and its base, and decides nothing about a file until it is read.
+   A stamp that the mail refused and whose place got another one goes, and its words go to that one when it has none.
+   Also `ReviewStore`, in memory.
+   `RequestId` moves from `komrade_walkie_talkie` to `komrade_kernel` here.
+   `komrade_review` has a type of that name already, the number of what a client asks, which is called `Ticket` from then on, as in `komrade_session`.
+3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
+4. **Served**: the operations, `end-sending` also for a message that was sent and is damaged, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
+5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
+   What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it, where it goes to the nearest ones today.
+   `⌘Z` needs step 20, and joins when that is there.
+   Redo of a new stamp sends `restore-comment`, so it keeps its number.
+6. **The list and `⇧T`**: the button with the number, the list, sending, resolving, and the number in the tree.
+   From here on stamps can be used, on a line and on selected code.
+   The agent [answers by number in one text](domains/reviewing.md#answers-to-stamps), and a stamp stays Sent until it is resolved.
+   What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
+7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
+8. **An answer for each stamp**: `reply` with a result, `CommentsAnswered` with its route, what the skill says of it, and the answer under the code.
+   The log gains who wrote a comment and its result, with a migration.
+   It waits for Tom's answer to [how an agent answers a stamp](open-questions.md#how-an-agent-answers-a-stamp).
+9. **Replies and suggestions** in threads.
+10. **`KeptDiff`** and its store.
+11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
+    It needs step 18, because finishing sets the seen mark.
+12. **Outdated threads in the overview.**
+    It needs step 21, which builds the overview.
+13. **Voice**: what it hears as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.
+    It comes after the ring, from which `V` works too.
+    That part of macOS is for Swift alone, so the crate holds the first Swift of the repository, and the runner that builds the app needs the SDK of macOS 26.
+
+Before the last one, a trial finds out [what has to be known first](domains/hq.md#voice).
+It is a small program that is never merged, so it is no pull request, and it needs none of the others.
+
+Until [B3](#b3-delivery) is whole, an agent reads stamps when it checks its mail.
+
+Depends on: 18, 20 and 21, each for the pull request that names it alone.
 
 ### 26. Merging through a forge
 
