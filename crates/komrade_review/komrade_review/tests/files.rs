@@ -182,6 +182,7 @@ fn a_followed_change_has_the_head_of_its_pull_request_fetched_and_says_that_it_i
             HeadToFetch {
                 repository: stage.scene.widgets(),
                 source: first.fetch.clone(),
+                which: ChangeHead::Pushed,
                 head: commit(HEAD),
                 base: first.base.clone(),
             }

@@ -1,6 +1,7 @@
 //! Review as one state machine: everything that happens goes in through [`Review::handle`], and what follows comes out.
 
 mod comparing;
+mod fetching_ahead;
 mod held_heads;
 mod marking;
 
@@ -43,6 +44,7 @@ use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
 use self::comparing::Comparison;
+use self::fetching_ahead::{Became, FetchingAhead};
 use self::marking::{AboutSeen, KeptMarks};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
@@ -52,12 +54,16 @@ pub struct ReviewConfig {
     kept_changes: usize,
     keep_marks: chrono::TimeDelta,
     longest_message: usize,
+    fetch_ahead: usize,
 }
 
 impl ReviewConfig {
     /// Of how many changes review keeps the commits and the files after their last follower left,
     /// until someone sets it.
     pub const KEPT_CHANGES: usize = 16;
+
+    /// Of how many unread changes review has the pushed head fetched before anyone opens them, until someone sets it.
+    pub const FETCH_AHEAD: usize = 10;
 
     /// For how many days review keeps the marks of a change that is gone, until someone sets it.
     pub const KEEP_MARKS_DAYS: i64 = 30;
@@ -77,6 +83,7 @@ impl ReviewConfig {
             kept_changes: Self::KEPT_CHANGES,
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
             longest_message: usize::MAX,
+            fetch_ahead: Self::FETCH_AHEAD,
         }
     }
 
@@ -92,6 +99,14 @@ impl ReviewConfig {
     #[must_use]
     pub fn with_messages_up_to(mut self, bytes: usize) -> Self {
         self.longest_message = bytes;
+        self
+    }
+
+    /// The same, fetching the pushed heads of the `changes` unread changes that changed last before anyone opens them.
+    /// With 0 none is, and a local head still is: it costs no network.
+    #[must_use]
+    pub fn fetching_ahead(mut self, changes: usize) -> Self {
+        self.fetch_ahead = changes;
         self
     }
 
@@ -170,6 +185,18 @@ pub enum Input {
         head: CommitId,
         error: FetchError,
     },
+    /// Review's clones have the head `head` that review asked for [ahead](Output::FetchAhead), and what they counted from the
+    /// read mark they were handed, when they could.
+    FetchedAhead {
+        change: ChangeId,
+        head: CommitId,
+        counted: Option<SinceMark>,
+    },
+    /// Review's clones do not have the head `head` that review asked for [ahead](Output::FetchAhead). Why is of no use to
+    /// review: nobody waits for it.
+    FetchAheadFailed { change: ChangeId, head: CommitId },
+    /// The [wait](Output::WaitToFetchAhead) for `head` is over, so it can be asked for ahead again.
+    WaitedToFetchAhead { change: ChangeId, head: CommitId },
     /// Review's clone of `repository` was asked whether it [holds](Output::LookForCommits) both ends of `range`, and does
     /// or not.
     CommitsLookedFor {
@@ -363,6 +390,17 @@ pub enum Output {
         from: FetchFrom,
         count_from: Option<CommitId>,
     },
+    /// Have review's clones fetch a head of `change` that nobody looks at yet, when it is not there, and count how many
+    /// commits it has past `count_from`, the read mark, when there is one to count from, and hand the answer back as
+    /// [`Input::FetchedAhead`] or [`Input::FetchAheadFailed`]. What it changes is read once someone looks.
+    FetchAhead {
+        change: ChangeId,
+        head: HeadToFetch,
+        count_from: Option<CommitId>,
+    },
+    /// Hand [`Input::WaitedToFetchAhead`] back after a while, since `head` could not be fetched ahead: longer each time for
+    /// the same head. A change that is opened meanwhile has its head fetched at once.
+    WaitToFetchAhead { change: ChangeId, head: CommitId },
     /// Ask review's clone of `repository` whether it holds both ends of `range`, with no network, and hand the answer back
     /// as [`Input::CommitsLookedFor`].
     LookForCommits {
@@ -439,6 +477,7 @@ pub enum Output {
 /// and tells each forge which of its pull requests someone looks at.
 /// While a change with a pull request is followed, review asks its clones for the head of that pull request:
 /// when the change gets its first follower, and when its head moves.
+/// While someone follows review itself, it has the heads of a few unread changes fetched before anyone opens them.
 /// It keeps what they read after the last follower left, for as many changes as its configuration says.
 ///
 /// It reads no clock, sets no timer and asks nobody: the edge hands it what happened at `now`,
@@ -507,6 +546,8 @@ pub struct Review {
     files: BTreeMap<ChangeId, ChangeFiles>,
     /// What is new in the files of each change since its seen mark, or that it is being worked out.
     compared: BTreeMap<ChangeId, Comparison>,
+    /// The heads that were fetched before anyone opened their change, and the ones that are due.
+    ahead: FetchingAhead,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
     let_go: VecDeque<ChangeId>,
     /// What I wrote about each change.
@@ -665,6 +706,7 @@ impl Review {
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
             compared: BTreeMap::new(),
+            ahead: FetchingAhead::default(),
             let_go: VecDeque::new(),
             drafts: Drafts::default(),
         }
@@ -675,6 +717,7 @@ impl Review {
         self.started.get_or_insert(now);
         let mut outputs = Vec::new();
         let known_since = self.news_since(&input);
+        let is_delivery = matches!(input, Input::Delivered(_));
         match input {
             Input::BranchesStated { source, stated } => {
                 self.stated.entry(source).or_default().stated(stated);
@@ -812,19 +855,7 @@ impl Review {
                 counted,
             } => {
                 let head = range.head.clone();
-                if let Some(SinceMark { mark, commits }) = counted
-                    && let Some((asked_from, since)) =
-                        self.counted.get_mut(&(change.clone(), head.clone()))
-                    && *asked_from == mark
-                {
-                    *since = Some(commits);
-                }
-                if self.changes.get(&change).is_some() {
-                    outputs.push(Output::Emit(ReviewEvent::HeadFetched {
-                        change: change.clone(),
-                        head: head.clone(),
-                    }));
-                }
+                self.clone_has(&change, &head, counted, &mut outputs);
                 let files = match FilesAtHead::read(range, diff) {
                     Some(files) => ChangeFiles::Ready(Arc::new(files)),
                     // What the clone wrote is no diff that review reads.
@@ -845,6 +876,21 @@ impl Review {
                     error,
                 };
                 self.fetched(&change, &head, files);
+            }
+            Input::FetchedAhead {
+                change,
+                head,
+                counted,
+            } => {
+                self.clone_has(&change, &head, counted, &mut outputs);
+                self.was_fetched_ahead(&change, &head, Became::Fetched);
+            }
+            Input::FetchAheadFailed { change, head } => {
+                self.was_fetched_ahead(&change, &head, Became::NotFetched);
+                outputs.push(Output::WaitToFetchAhead { change, head });
+            }
+            Input::WaitedToFetchAhead { change, head } => {
+                self.may_fetch_ahead_again(&change, &head);
             }
             Input::DraftAsked {
                 id,
@@ -956,6 +1002,10 @@ impl Review {
             }
         }
         self.follow_up(known_since, now, &mut outputs);
+        if is_delivery {
+            self.say_what_is_due();
+        }
+        self.fetch_ahead(&mut outputs);
         outputs
     }
 
@@ -1066,6 +1116,28 @@ impl Review {
                     self.files.remove(&oldest);
                 }
             }
+        }
+    }
+
+    /// Review's clone has the head `head` of `change` now, and `counted` its commits past the read mark, when it could.
+    fn clone_has(
+        &mut self,
+        change: &ChangeId,
+        head: &CommitId,
+        counted: Option<SinceMark>,
+        outputs: &mut Vec<Output>,
+    ) {
+        if let Some(SinceMark { mark, commits }) = counted
+            && let Some((asked_from, since)) = self.counted.get_mut(&(change.clone(), head.clone()))
+            && *asked_from == mark
+        {
+            *since = Some(commits);
+        }
+        if self.changes.get(change).is_some() {
+            outputs.push(Output::Emit(ReviewEvent::HeadFetched {
+                change: change.clone(),
+                head: head.clone(),
+            }));
         }
     }
 
@@ -1449,40 +1521,27 @@ impl Review {
     /// Asks for the local head of the followed `change` from the git directory of its checkout, with no network,
     /// when its commits past the read mark are not counted yet: until a branch with no pull request shows its
     /// own diff, a local head is fetched for its count alone.
-    /// A change that is compared with no branch is not fetched: git fetches a head with the branch it is compared
-    /// with.
     fn ask_for_the_local_head(
         &mut self,
         change: &ChangeId,
         summary: &ChangeSummary,
         outputs: &mut Vec<Output>,
     ) {
-        let Some(local) = self
-            .changes
-            .get(change)
-            .and_then(|known| known.local.clone())
-        else {
-            return;
-        };
-        let Some(base) = summary.base.clone() else {
+        let known = self.changes.get(change);
+        let Some(head) = known.and_then(|known| local_head_to_fetch(change, known, summary)) else {
             return;
         };
         let pushed = summary.pull_request.as_ref().map(|pr| &pr.head_commit);
-        if pushed == Some(&local.commit) {
+        if pushed == Some(&head.head) {
             // The pushed head is the same commit, and its fetch counts for both.
             return;
         }
-        let Some(count_from) = self.count_from(change, &local.commit) else {
+        let Some(count_from) = self.count_from(change, &head.head) else {
             return;
         };
         outputs.push(Output::Fetch {
             change: change.clone(),
-            head: HeadToFetch {
-                repository: change.repository.clone(),
-                source: local.source,
-                head: local.commit,
-                base,
-            },
+            head,
             // From the checkout on this machine, whatever its forge is.
             from: FetchFrom::Anywhere,
             count_from: Some(count_from),
@@ -1493,20 +1552,18 @@ impl Review {
     /// and nobody was asked to: a change with no read mark, or with the head as its mark, has nothing to count.
     /// It notes that the clones are asked.
     fn count_from(&mut self, change: &ChangeId, head: &CommitId) -> Option<CommitId> {
-        let mark = self.marks.get(change)?.read()?.clone();
-        if mark == *head {
-            return None;
-        }
+        let mark = self.not_counted_from(change, head)?.clone();
         let key = (change.clone(), head.clone());
-        if self
-            .counted
-            .get(&key)
-            .is_some_and(|(from, _)| *from == mark)
-        {
-            return None;
-        }
         self.counted.insert(key, (mark.clone(), None));
         Some(mark)
+    }
+
+    /// The same, without noting anything.
+    fn not_counted_from(&self, change: &ChangeId, head: &CommitId) -> Option<&CommitId> {
+        let mark = self.marks.get(change)?.read()?;
+        let counted = self.counted.get(&(change.clone(), head.clone()));
+        let is_counted = counted.is_some_and(|(from, _)| from == mark);
+        (mark != head && !is_counted).then_some(mark)
     }
 
     /// Hands each forge the pull requests of the followed changes, when they are not the ones it was handed last.
@@ -2150,8 +2207,26 @@ fn head_to_fetch(change: &ChangeId, summary: &ChangeSummary) -> Option<HeadToFet
     Some(HeadToFetch {
         repository: change.repository.clone(),
         source: pull_request.fetch.clone(),
+        which: ChangeHead::Pushed,
         head: pull_request.head_commit.clone(),
         base: pull_request.base.clone(),
+    })
+}
+
+/// The local head of `change`, which is in the git directory of its checkout, as something to fetch. `None` when it is
+/// compared with no branch: git fetches a head with the branch it is compared with.
+fn local_head_to_fetch(
+    change: &ChangeId,
+    known: &Known,
+    summary: &ChangeSummary,
+) -> Option<HeadToFetch> {
+    let local = known.local.as_ref()?;
+    Some(HeadToFetch {
+        repository: change.repository.clone(),
+        source: local.source.clone(),
+        which: ChangeHead::Local,
+        head: local.commit.clone(),
+        base: summary.base.clone()?,
     })
 }
 
