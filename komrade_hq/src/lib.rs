@@ -1,9 +1,8 @@
 //! komrade HQ: the desktop app that shows what my sessions changed.
 //!
 //! `docs/specs/domains/hq.md` describes the app. Each feature of it is a crate of its own that holds its state
-//! and its view: `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_terminal`, `komrade_hq_start`, and
-//! `komrade_hq_mail`, which has no view yet. What they share is in `komrade_hq_shell`, and their look in
-//! `komrade_hq_theme`.
+//! and its view: `komrade_hq_inbox`, `komrade_hq_change`, `komrade_hq_terminal`, `komrade_hq_start` and
+//! `komrade_hq_mail`. What they share is in `komrade_hq_shell`, and their look in `komrade_hq_theme`.
 //! This crate is their composition root: it holds the features side by side and routes what one says happened to
 //! the others, opens the window that draws their views, hands the state the keys and the clicks, and runs the
 //! tasks that follow review on the daemon's control plane.

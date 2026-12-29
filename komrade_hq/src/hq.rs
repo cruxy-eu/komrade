@@ -1543,9 +1543,6 @@ impl Hq {
     }
 
     /// When the app has to be told that [time passed](Input::TimePassed), if it has to.
-    ///
-    /// The mail is not asked: it waits for nothing while none is in sight, and no window shows any yet. The first one
-    /// that does asks `MailState::wakes_at` here, and hands the mail `MailInput::TimePassed`.
     pub fn wakes_at(&self) -> Option<Timestamp> {
         let wakes = [
             self.shell.wakes_at(),
