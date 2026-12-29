@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use komrade_kernel::{BranchName, ProjectName, Repository, WorkspaceAddress};
 use komrade_review::{ChangeId, LocalHead};
 use komrade_review_inbox::{Adoption, Attachment, GroupId, RowId, StatedGroup, StatedRow};
-use komrade_tmux::TmuxSession;
 use komrade_workspaces::{Contents, ListedWorkspace, Tree, Unfinished, WorkspaceRepository};
 
 use crate::checkouts::{
-    BranchHead, Checkout, LivingSession, active_at, branch, local_head, row_id,
+    AliveTerminals, BranchHead, Checkout, LivingSession, active_at, branch, local_head, row_id,
+    terminal_at,
 };
 
 /// What the machine knows of its checkouts and its sessions, for the rows.
@@ -24,7 +24,7 @@ pub(crate) struct Known<'a> {
     pub(crate) repositories: &'a HashMap<PathBuf, Repository>,
     /// The head of each branch of each clone, by its git directory.
     pub(crate) heads: &'a HashMap<PathBuf, HashMap<String, BranchHead>>,
-    pub(crate) tmux: &'a [TmuxSession],
+    pub(crate) alive: &'a AliveTerminals,
 }
 
 /// Where in a project a row is: what the lines above it say of it when it is an item.
@@ -326,7 +326,7 @@ impl<'a> Known<'a> {
             attachments,
             head: local_head(checkout, self.heads),
             started_at: living.iter().map(|session| session.started_at).max(),
-            active_at: TmuxSession::of(self.tmux, path).and_then(active_at),
+            active_at: terminal_at(self.alive, path).and_then(|(_, terminal)| active_at(terminal)),
             ..StatedRow::new(row_id(path), title)
         }
     }
@@ -397,11 +397,14 @@ impl<'a> Known<'a> {
             });
         }
 
-        let of_a_session = |tmux: &&TmuxSession| sessions.iter().any(|it| it.name == tmux.name);
         let of_the_directory = directory
             .as_deref()
-            .and_then(|directory| TmuxSession::of(self.tmux, directory));
-        let tmux = self.tmux.iter().filter(of_a_session);
+            .and_then(|directory| terminal_at(self.alive, directory));
+        let of_the_sessions = self
+            .alive
+            .iter()
+            .filter(|(name, _)| sessions.iter().any(|it| it.name == name.as_str()));
+        let terminals = of_the_sessions.chain(of_the_directory);
         Drawn {
             row: StatedRow {
                 badges: unfinished(listed).map(str::to_owned).into_iter().collect(),
@@ -409,7 +412,9 @@ impl<'a> Known<'a> {
                 attachments,
                 head,
                 started_at: sessions.iter().map(|session| session.started_at).max(),
-                active_at: tmux.chain(of_the_directory).filter_map(active_at).max(),
+                active_at: terminals
+                    .filter_map(|(_, terminal)| active_at(terminal))
+                    .max(),
                 ..StatedRow::new(id, &spot.name)
             },
             spot: Some(spot),
@@ -785,7 +790,7 @@ mod tests {
             sessions,
             repositories: &repositories,
             heads: &heads,
-            tmux: &[],
+            alive: &AliveTerminals::new(),
         };
         let before: Vec<StatedRow> = checkouts.iter().map(|it| outside(it, &known)).collect();
         let with = with_workspaces(before.clone(), &known, tree);
@@ -986,7 +991,7 @@ mod tests {
             sessions: &[],
             repositories: &nothing.0,
             heads: &nothing.1,
-            tmux: &[],
+            alive: &AliveTerminals::new(),
         };
         let rows = vec![outside(&of_widgets("gone"), &known)];
 

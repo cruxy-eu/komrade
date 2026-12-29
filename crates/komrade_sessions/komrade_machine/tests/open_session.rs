@@ -3,7 +3,7 @@
 mod common;
 
 use komrade_agents::{AgentCli, ConversationId};
-use komrade_session::{Conversation, Opened};
+use komrade_session::{Conversation, Opened, Show};
 
 use komrade_machine::SessionOnMachine;
 
@@ -72,8 +72,8 @@ async fn open_switches_to_the_running_session() {
 
     let pty = client.pty().unwrap();
     assert!(matches!(open_result, Opened::Shown { .. }));
-    assert_eq!(pty.switches(), vec![session.pty()]);
-    assert!(pty.attaches().is_empty());
+    let shown = client.context().seat().shown();
+    assert_eq!(shown, [(session.terminal(), Show::LastUsed)]);
     assert_eq!(pty.spawns().len(), 1);
 }
 
@@ -97,9 +97,8 @@ async fn open_in_attach_mode_attaches() {
         .await
         .expect("Failed to open session");
 
-    let pty = client.pty().unwrap();
-    assert_eq!(pty.attaches(), vec![session.pty()]);
-    assert!(pty.switches().is_empty());
+    let shown = client.context().seat().shown();
+    assert_eq!(shown, [(session.terminal(), Show::Here)]);
 }
 
 #[tokio::test]
@@ -152,7 +151,8 @@ async fn open_restarts_a_session_that_is_gone() {
     let pty = client.pty().unwrap();
     assert!(matches!(open_result, Opened::Restarted { .. }));
     assert_eq!(pty.spawns(), vec![session.pty(), session.pty()]);
-    assert_eq!(pty.switches(), vec![session.pty()]);
+    let shown = client.context().seat().shown();
+    assert_eq!(shown, [(session.terminal(), Show::LastUsed)]);
 
     let stored = client
         .context()

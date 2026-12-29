@@ -344,7 +344,7 @@ fn a_session_keeps_the_name_of_its_running_terminal_when_its_worktree_is_adopted
         &mut sessions,
         Request::Open {
             query: ID.to_owned(),
-            how: Show::Switch,
+            how: Show::LastUsed,
         },
     );
 
@@ -354,7 +354,7 @@ fn a_session_keeps_the_name_of_its_running_terminal_when_its_worktree_is_adopted
         [Output::Show {
             ticket: TICKET,
             name: terminal("fix-inbox"),
-            how: Show::Switch,
+            how: Show::LastUsed,
         }]
     );
 }
@@ -368,7 +368,7 @@ fn an_adopted_session_gets_the_name_of_its_place_when_its_terminal_is_started_ag
         &mut sessions,
         Request::Open {
             query: ID.to_owned(),
-            how: Show::Switch,
+            how: Show::LastUsed,
         },
     );
 

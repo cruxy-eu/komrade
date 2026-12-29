@@ -1854,6 +1854,7 @@ pub(crate) mod tests {
                     config: komrade_machine::Config::default(),
                     registry,
                     pty,
+                    seat: komrade_session::MemorySeat::outside(),
                     git: None,
                 },
             ));

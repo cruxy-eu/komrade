@@ -7,7 +7,8 @@ use std::process::ExitCode;
 
 use clap::{Args, ValueEnum};
 use komrade_pty::PtyName;
-use komrade_tmux::{PopupAnswer, TmuxContext, TmuxError, TmuxPtyBackend};
+use komrade_session::QuestionAnswer;
+use komrade_tmux::{TmuxContext, TmuxError, TmuxPtyBackend};
 use komrade_workspaces_client::UnfinishedEnd;
 
 use crate::cmd::tmux::{quoted, quoted_text, server};
@@ -115,7 +116,7 @@ pub fn ask_in_popup(
     over: &PtyName,
     what: &str,
     held: &Held,
-) -> std::result::Result<PopupAnswer, TmuxError> {
+) -> std::result::Result<QuestionAnswer, TmuxError> {
     let komrade = std::env::current_exe()?;
     let command = format!("{} {}", quoted(&komrade), arguments(what, held));
     server().ask_in_popup(over, " ☭ KOMRADE ", &command, height(held))
@@ -165,9 +166,9 @@ pub fn stop_ask(args: StopAskArgs) -> ExitCode {
     let mut answer = String::new();
     let _ = std::io::stdin().lock().read_line(&mut answer);
     if answer.trim().eq_ignore_ascii_case("y") {
-        ExitCode::from(PopupAnswer::YES)
+        ExitCode::from(QuestionAnswer::YES)
     } else {
-        ExitCode::from(PopupAnswer::NO)
+        ExitCode::from(QuestionAnswer::NO)
     }
 }
 

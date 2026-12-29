@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use chrono::Utc;
 use komrade_kernel::SessionAddress;
 use komrade_session::{
-    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Session,
-    SessionAddresses, SessionId, SessionStore, SessionStoreError, Sessions, Sight, Terminals,
-    Ticket,
+    Answer, EndTerminalError, EnterLobby, Input, LiveTerminals, Output, Place, Request, Seat,
+    Session, SessionAddresses, SessionId, SessionStore, SessionStoreError, Sessions, Sight,
+    Terminals, Ticket,
 };
 
 use crate::client::Context;
@@ -212,7 +212,7 @@ impl<'a, C: Context> Run<'a, C> {
                 },
                 Output::Show { ticket, name, how } => Input::Shown {
                     ticket,
-                    result: terminals.show(&name, how).await,
+                    result: self.context.seat().show(&name, how).await,
                 },
                 Output::Rename { ticket, from, to } => Input::Renamed {
                     ticket,
@@ -233,7 +233,7 @@ impl<'a, C: Context> Run<'a, C> {
                     Input::Ended { ticket, result }
                 }
                 Output::EnterLobby(enter) => {
-                    enter_lobby(&terminals, &enter).await;
+                    enter_lobby(&terminals, self.context.seat(), &enter).await;
                     continue;
                 }
                 Output::Event(event) => {
@@ -272,22 +272,20 @@ impl NotAnswered {
     }
 }
 
-/// Sends the clients of a terminal to the lobby, as `enter` says. When it fails, the clients close with the
-/// terminal, as they would without a lobby. A lobby that does not start may be there already, so the clients are
-/// sent all the same.
-async fn enter_lobby<T: Terminals>(terminals: &T, enter: &EnterLobby) {
+/// Takes whoever looks at a terminal to the lobby, as `enter` says. When it fails, their windows close with the
+/// terminal, as they would without a lobby. A lobby that does not start may be there already, so they are taken to it
+/// all the same.
+async fn enter_lobby<T: Terminals, S: Seat>(terminals: &T, seat: &S, enter: &EnterLobby) {
+    let EnterLobby { from, lobby, .. } = enter;
     if let Some(start) = &enter.start
         && let Err(error) = terminals.start(start).await
     {
         tracing::debug!(%error, "could not start the lobby");
     }
-    if let Err(error) = terminals
-        .announce(&enter.lobby, &enter.bulletin.lines)
-        .await
-    {
-        tracing::debug!(%error, "could not announce the removal in the lobby");
+    if let Err(error) = seat.announce(lobby, &enter.bulletin.lines).await {
+        tracing::debug!(%lobby, %error, "could not announce the removal in the lobby");
     }
-    if let Err(error) = terminals.send_clients(&enter.from, &enter.lobby).await {
-        tracing::warn!(%error, "could not send the clients of a removed session to the lobby");
+    if let Err(error) = seat.move_all(from, lobby).await {
+        tracing::warn!(%from, %lobby, %error, "could not send the clients of a removed session to the lobby");
     }
 }

@@ -63,7 +63,7 @@ async fn start_switches_only_when_asked() {
         .start_session("background session", StartSessionOpts::default())
         .await
         .expect("Failed to start session");
-    assert!(client.pty().unwrap().switches().is_empty());
+    assert!(client.context().seat().shown().is_empty());
 
     let result = client
         .start_session(
@@ -72,5 +72,9 @@ async fn start_switches_only_when_asked() {
         )
         .await
         .expect("Failed to start session");
-    assert_eq!(client.pty().unwrap().switches(), vec![result.session.pty()]);
+    let shown = client.context().seat().shown();
+    assert_eq!(
+        shown,
+        [(result.session.terminal(), komrade_session::Show::LastUsed)]
+    );
 }

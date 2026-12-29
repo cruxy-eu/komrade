@@ -210,11 +210,13 @@ Built today, on today's sessions, where a session is a worktree with its tmux se
 
 `komrade_pty` declares a terminal runtime as a contract: the backend that starts and finds sessions, and the handle of one.
 `komrade_tmux` implements it over the default tmux server.
+Where I sit is a contract next to it, `Seat` of `komrade_session`, and it says what I want and not how tmux does it: show me this terminal, take everybody from this one to that one, ask me this over that one.
+`komrade_tmux` implements that too, because the clients that show a session are its own.
 Its commands run without the variables that it is told to drop, and `komrade_machine` and the CLI name those that make a command [one of an agent](agents.md#who-asks): the first tmux command starts the server, which hands its environment to every shell after that, so a server that komrade started from the shell of an agent would make each new shell of mine speak as that agent.
 komrade cannot do that for a server that an agent starts itself, by typing `tmux`: the shells of that one ask as the agent.
 `komrade_machine` uses them to start, end, attach to and type into a session.
 In the target it is `komrade_machine`, the terminal runtime behind the contract `Terminals` of `komrade_session`: the sans-IO core decides what to start, attach to, type or end, `komrade_machine` does it, and no feature names tmux.
-Another runtime would be another backend behind the same contract.
+Another runtime would be another backend and another seat behind the same contracts.
 
 ## A terminal in HQ
 

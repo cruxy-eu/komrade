@@ -206,7 +206,7 @@ No feature sends another an operation, and none names another's crates.
 
 | Outside | Adapter | For |
 |---|---|---|
-| tmux | `komrade_machine`, over `komrade_pty` and `komrade_tmux`, behind the contract `Terminals` of `komrade_session` | Sessions |
+| tmux | `komrade_machine`, over `komrade_pty` and `komrade_tmux`, behind the contract `Terminals` of `komrade_session`, and `komrade_tmux` itself behind its contract `Seat` | Sessions |
 | git | `komrade_workspaces_git` and `komrade_review_git`, over `komrade_git` | Worktrees, and review's clones |
 | An agent CLI | `komrade_agents`, as data | Starting an agent, and what its hooks mean |
 | GitHub | `komrade_review_github`, over `komrade_github` | Pull requests |

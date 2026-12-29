@@ -10,7 +10,7 @@ use komrade_kernel::{SessionId, SessionName};
 
 use crate::place::Place;
 use crate::session::Session;
-use crate::terminal::{ClientName, TerminalName};
+use crate::terminal::TerminalName;
 use crate::token::TokenKey;
 
 /// Where the records of the sessions of this machine are kept, one for each session.
@@ -72,7 +72,8 @@ pub struct TokenKeyStoreError {
     pub reason: String,
 }
 
-/// The terminals of this machine: tmux sessions on its default server.
+/// The terminals of this machine, which run whether I look at them or not. Where I look at one is a
+/// [`Seat`](crate::Seat).
 pub trait Terminals: Send + Sync {
     type Attached: AttachedTerminal;
 
@@ -93,20 +94,9 @@ pub trait Terminals: Send + Sync {
         start: &StartTerminal,
     ) -> impl Future<Output = Result<(), StartTerminalError>> + Send;
 
-    /// Shows a terminal in a terminal client: switches a client to it, or attaches this terminal to it.
-    /// Attaching returns when I detach.
-    fn show(
-        &self,
-        name: &TerminalName,
-        how: Show,
-    ) -> impl Future<Output = Result<(), ShowTerminalError>> + Send;
-
     /// Attaches to a terminal as a stream of bytes, for whoever draws it themselves.
     ///
-    /// It is a client of its own, and none of mine: [`Show::Switch`] never takes it, and [`send_clients`] leaves it, so
-    /// it ends with its terminal.
-    ///
-    /// [`send_clients`]: Self::send_clients
+    /// Nobody sits there: a [`Seat`](crate::Seat) never shows another terminal in its place, so it ends with its own.
     fn attach(
         &self,
         name: &TerminalName,
@@ -120,20 +110,6 @@ pub trait Terminals: Send + Sync {
         from: &TerminalName,
         to: &TerminalName,
     ) -> impl Future<Output = Result<(), RenameTerminalError>> + Send;
-
-    /// Shows `to` in every client of mine that shows `from`, so that ending `from` closes no terminal window.
-    fn send_clients(
-        &self,
-        from: &TerminalName,
-        to: &TerminalName,
-    ) -> impl Future<Output = Result<(), SendClientsError>> + Send;
-
-    /// Shows `lines` on the status line of a terminal, the first one stressed.
-    fn announce(
-        &self,
-        name: &TerminalName,
-        lines: &[String],
-    ) -> impl Future<Output = Result<(), AnnounceError>> + Send;
 
     /// Ends a terminal, and what runs in it. One that is not alive has ended.
     fn end(&self, name: &TerminalName)
@@ -272,18 +248,6 @@ pub enum Runs {
     Command { command: String },
 }
 
-/// How a terminal is shown.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Show {
-    /// My terminal client switches to it, and the call returns at once. From inside tmux, and from the daemon.
-    /// Of several clients, the runtime takes the one that I used last.
-    Switch,
-    /// The terminal client `client` switches to it, and the call returns at once.
-    SwitchClient { client: ClientName },
-    /// This terminal attaches to it, until I detach. From outside tmux.
-    Attach,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the terminals of this machine could not be listed: {reason}")]
 pub struct ListTerminalsError {
@@ -302,13 +266,6 @@ pub enum ReadTerminalError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("the terminal `{name}` could not be started: {reason}")]
 pub struct StartTerminalError {
-    pub name: TerminalName,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the terminal `{name}` could not be shown: {reason}")]
-pub struct ShowTerminalError {
     pub name: TerminalName,
     pub reason: String,
 }
@@ -344,21 +301,6 @@ pub struct ResizeTerminalError {
 pub struct RenameTerminalError {
     pub from: TerminalName,
     pub to: TerminalName,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the clients of `{from}` could not be sent to `{to}`: {reason}")]
-pub struct SendClientsError {
-    pub from: TerminalName,
-    pub to: TerminalName,
-    pub reason: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("nothing could be announced on `{name}`: {reason}")]
-pub struct AnnounceError {
-    pub name: TerminalName,
     pub reason: String,
 }
 

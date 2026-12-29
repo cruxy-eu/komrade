@@ -479,6 +479,7 @@ mod tests {
                 config: Config::default(),
                 registry: SessionFiles::open(records.clone()).unwrap(),
                 pty: MockPtyBackend::new(),
+                seat: komrade_session::MemorySeat::outside(),
                 git,
                 told: told.clone(),
             })

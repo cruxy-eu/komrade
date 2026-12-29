@@ -6,10 +6,9 @@ use std::collections::BTreeMap;
 
 use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
 use komrade_session::{
-    AnnounceError, AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal,
-    ReadTerminalError, RenameTerminalError, Runs, SendClientsError, Show, ShowTerminalError,
-    Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalName, TerminalSize,
-    TerminalWindow, Terminals,
+    AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
+    RenameTerminalError, Runs, Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalName,
+    TerminalSize, TerminalWindow, Terminals,
 };
 
 use crate::attached::{AttachedPty, pty_size, pty_sizing};
@@ -116,20 +115,6 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         started.map(drop).map_err(|error| failed(error.to_string()))
     }
 
-    async fn show(&self, name: &TerminalName, how: Show) -> Result<(), ShowTerminalError> {
-        let failed = |reason: String| ShowTerminalError {
-            name: name.clone(),
-            reason,
-        };
-        let pty = self.pty(name).map_err(failed)?;
-        let shown = match how {
-            Show::Switch => pty.switch_to(),
-            Show::SwitchClient { client } => pty.switch_client(client.as_str()),
-            Show::Attach => pty.attach(),
-        };
-        shown.map_err(|error| failed(error.to_string()))
-    }
-
     async fn attach(
         &self,
         name: &TerminalName,
@@ -167,31 +152,6 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
         };
         let pty = self.pty(from).map_err(failed)?;
         pty.rename(&pty_name(to))
-            .map_err(|error| failed(error.to_string()))
-    }
-
-    async fn send_clients(
-        &self,
-        from: &TerminalName,
-        to: &TerminalName,
-    ) -> Result<(), SendClientsError> {
-        let failed = |reason: String| SendClientsError {
-            from: from.clone(),
-            to: to.clone(),
-            reason,
-        };
-        let pty = self.pty(from).map_err(failed)?;
-        pty.send_clients_to(&pty_name(to))
-            .map_err(|error| failed(error.to_string()))
-    }
-
-    async fn announce(&self, name: &TerminalName, lines: &[String]) -> Result<(), AnnounceError> {
-        let failed = |reason: String| AnnounceError {
-            name: name.clone(),
-            reason,
-        };
-        let pty = self.pty(name).map_err(failed)?;
-        pty.announce(lines)
             .map_err(|error| failed(error.to_string()))
     }
 

@@ -4,7 +4,7 @@
 use komrade_control_client::SendError;
 use komrade_kernel::SessionId;
 use komrade_machine::prelude::*;
-use komrade_tmux::PopupAnswer;
+use komrade_session::QuestionAnswer;
 use komrade_workspaces_client::{
     ArchiveWorkspace, Caller, Consent, EndWorkspaceError, Ended, LeftBehind, NestedWork,
     RemoveWorkspace, SessionThere, ToGiveUp, WorkspaceAddress,
@@ -142,10 +142,10 @@ fn is_agreed(
         HowIAmAsked::InPopup { here } => {
             let what = format!("the workspace `{workspace}`");
             match ask_in_popup(&here.terminal, &what, holds) {
-                Ok(PopupAnswer::Yes) => return Ok(true),
-                Ok(PopupAnswer::No) => return Ok(false),
-                Ok(PopupAnswer::NobodyToAsk) => "nobody is looking to answer".to_owned(),
-                Ok(PopupAnswer::NotAnswered) => NOT_ANSWERED.to_owned(),
+                Ok(QuestionAnswer::Yes) => return Ok(true),
+                Ok(QuestionAnswer::No) => return Ok(false),
+                Ok(QuestionAnswer::NobodyToAsk) => "nobody is looking to answer".to_owned(),
+                Ok(QuestionAnswer::NotAnswered) => NOT_ANSWERED.to_owned(),
                 Err(error) => error.to_string(),
             }
         }

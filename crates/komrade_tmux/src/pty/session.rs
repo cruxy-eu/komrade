@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 
 use exn::bail;
 use komrade_pty::{
-    AliveError, AnnounceError, AttachError, KillError, Pty, PtyName, PtySize, PtyWindow,
-    RenameError, ScreenError, Sizing, StreamError, TypeError, WindowError, WindowState,
+    AliveError, KillError, Pty, PtyName, PtySize, PtyWindow, RenameError, ScreenError, Sizing,
+    StreamError, TypeError, WindowError, WindowState,
 };
+use komrade_session::SeatError;
 
 use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence};
 use crate::{Context, TmuxError, WindowId};
@@ -265,36 +266,100 @@ impl<C: Context> fmt::Debug for TmuxPty<C> {
     }
 }
 
-impl<C: Context + 'static> Pty for TmuxPty<C> {
-    type Stream = TmuxStream<C>;
-
-    fn attach(&self) -> exn::Result<(), AttachError> {
+/// What [`TmuxSeat`](super::TmuxSeat) does with one session.
+impl<C: Context> TmuxPty<C> {
+    /// Shows it in this terminal, until I detach.
+    pub(super) fn attach(&self) -> Result<(), SeatError> {
         self.client()
             .attach_session(&self.target)
             .execute()
-            .map_err(|_| AttachError::Failed)?;
+            .map_err(|_| not_attached())?;
         Ok(())
     }
 
-    fn stream(&self, size: PtySize, sizing: Sizing) -> exn::Result<TmuxStream<C>, StreamError> {
-        Ok(TmuxStream::open(&self.target, size, sizing, &self.ctx)?)
-    }
-
-    fn switch_to(&self) -> exn::Result<(), AttachError> {
-        let client = clients::of_the_user(&self.client()).map_err(|_| AttachError::Failed)?;
+    /// Shows it in the client of the user that was used last.
+    pub(super) fn switch_to(&self) -> Result<(), SeatError> {
+        let client = clients::of_the_user(&self.client()).map_err(|_| not_attached())?;
         let Some(client) = client else {
-            bail!(AttachError::NoClient);
+            return Err(SeatError::NobodyThere);
         };
         self.switch_client(&client)
     }
 
-    fn switch_client(&self, client: &str) -> exn::Result<(), AttachError> {
+    /// Shows it in the client called `client`.
+    pub(super) fn switch_client(&self, client: &str) -> Result<(), SeatError> {
         self.client()
             .switch_client(&self.target)
             .client(client)
             .execute()
-            .map_err(|_| AttachError::Failed)?;
+            .map_err(|_| not_attached())?;
         Ok(())
+    }
+
+    /// Shows the session called `to` in every client of the user that shows this one. A stream ends with its session.
+    pub(super) fn send_clients_to(&self, to: &PtyName) -> Result<(), SeatError> {
+        let clients = clients::showing(&self.client(), &self.target).map_err(|_| not_attached())?;
+        for client in clients
+            .iter()
+            .filter(|client| client.draws == Draws::Window)
+        {
+            self.client()
+                .switch_client(&exact(to))
+                .client(&client.name)
+                .execute()
+                .map_err(|_| not_attached())?;
+        }
+        Ok(())
+    }
+
+    /// Shows `lines` on its status line, the first one stressed: the session's own `status` and `status-format`, so no other
+    /// session's status line changes. tmux shows five lines at most.
+    pub(super) fn announce(&self, lines: &[String]) -> Result<(), SeatError> {
+        let lines = &lines[..lines.len().min(5)];
+        let mut options = vec![(
+            "status".to_string(),
+            match lines.len() {
+                0 | 1 => "on".to_string(),
+                n => n.to_string(),
+            },
+        )];
+        for (index, line) in lines.iter().enumerate() {
+            let styled = if index == 0 {
+                stressed(line)
+            } else {
+                format!(" {}", line.replace('#', "##"))
+            };
+            options.push((format!("status-format[{index}]"), styled));
+        }
+        for (option, value) in options {
+            self.client()
+                .set_option(&option)
+                .target(&self.target)
+                .value(&value)
+                .execute()
+                .map_err(|_| not_announced())?;
+        }
+        Ok(())
+    }
+}
+
+fn not_attached() -> SeatError {
+    SeatError::Failed {
+        reason: "failed to attach".to_owned(),
+    }
+}
+
+fn not_announced() -> SeatError {
+    SeatError::Failed {
+        reason: "failed to announce".to_owned(),
+    }
+}
+
+impl<C: Context + 'static> Pty for TmuxPty<C> {
+    type Stream = TmuxStream<C>;
+
+    fn stream(&self, size: PtySize, sizing: Sizing) -> exn::Result<TmuxStream<C>, StreamError> {
+        Ok(TmuxStream::open(&self.target, size, sizing, &self.ctx)?)
     }
 
     fn screen(&self) -> exn::Result<String, ScreenError> {
@@ -349,52 +414,6 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
     fn let_keys_in(&self) -> exn::Result<(), TypeError> {
         let pane = &self.pane()?.id;
         self.keys_in(pane).execute().map_err(not_typed)?;
-        Ok(())
-    }
-
-    fn send_clients_to(&self, to: &PtyName) -> exn::Result<(), AttachError> {
-        let clients =
-            clients::showing(&self.client(), &self.target).map_err(|_| AttachError::Failed)?;
-        for client in clients
-            .iter()
-            .filter(|client| client.draws == Draws::Window)
-        {
-            self.client()
-                .switch_client(&exact(to))
-                .client(&client.name)
-                .execute()
-                .map_err(|_| AttachError::Failed)?;
-        }
-        Ok(())
-    }
-
-    /// The session's own `status` and `status-format`, so no other
-    /// session's status line changes. tmux shows five lines at most.
-    fn announce(&self, lines: &[String]) -> exn::Result<(), AnnounceError> {
-        let lines = &lines[..lines.len().min(5)];
-        let mut options = vec![(
-            "status".to_string(),
-            match lines.len() {
-                0 | 1 => "on".to_string(),
-                n => n.to_string(),
-            },
-        )];
-        for (index, line) in lines.iter().enumerate() {
-            let styled = if index == 0 {
-                stressed(line)
-            } else {
-                format!(" {}", line.replace('#', "##"))
-            };
-            options.push((format!("status-format[{index}]"), styled));
-        }
-        for (option, value) in options {
-            self.client()
-                .set_option(&option)
-                .target(&self.target)
-                .value(&value)
-                .execute()
-                .map_err(|_| AnnounceError::Failed)?;
-        }
         Ok(())
     }
 
@@ -538,7 +557,7 @@ mod tests {
 
         let error = pty.switch_to().unwrap_err();
 
-        assert!(matches!(*error, AttachError::NoClient), "{error}");
+        assert_eq!(error, SeatError::NobodyThere);
         assert_eq!(last_args(&pty)[0], "display-message");
     }
 

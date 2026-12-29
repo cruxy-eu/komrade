@@ -259,11 +259,11 @@ Delivers:
 - `komrade_session`, redesigned as the sans-IO core of the feature [`sessions`](domains/sessions.md): the sessions of one machine as a state machine, each with its name, its [place](domains/sessions.md#its-place), a workspace, the home of a Komrade or none, and its directory, the agent in it and its status.
   What opening a session means, matching a loose query to a session and the names it hands out move into it from `komrade_machine`.
   Its outputs ask for a terminal to be started, attached to, typed into or ended, and its events say what happened.
-  It declares its contracts `SessionStore` and `Terminals`, with their errors, and both in memory behind its feature `memory`.
+  It declares its contracts `SessionStore`, `Terminals` and `Seat`, with their errors, and all three in memory behind its feature `memory`.
 - `komrade_session_files`: `SessionStore` over files, one for each session, in the data directory.
   It is today's registry, moved out of the core, and it reads today's registry files as they are, so no session of mine is lost.
 - `komrade_session_conformance`, which the store in memory and `komrade_session_files` pass.
-- `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it.
+- `komrade_machine` as the terminal runtime behind `Terminals`, over `komrade_pty` and `komrade_tmux`, with no decision left in it, and `komrade_tmux` as the `Seat`, where I look at a terminal.
   Its git parts stay next to that until [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them.
 - The CLI and `komrade_daemon` carry on over the new core: `komrade session` and `open-terminal` behave as before.
 
