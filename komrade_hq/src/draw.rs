@@ -49,9 +49,22 @@ pub enum DrawError {
 /// From where to where the mouse goes with its button down, in points from the top left of the window.
 pub type Drag = ((f32, f32), (f32, f32));
 
-/// Draws the window over `source` into the image file `into`, at `size` when there is one, after running `commands`,
-/// as a click would, pressing `keys`, and running `then`, as a scroll would, halfway the `drag` when there is one. Nothing shows on the screen. The window starts on the settings as they
-/// start, and keeps none.
+/// What is done with the window before it is drawn, in this order.
+#[derive(Debug, Default)]
+pub struct Before {
+    /// Run as a click would.
+    pub commands: Vec<Command>,
+    pub keys: Vec<Keystroke>,
+    /// Run after the keys, as a scroll or a drag over the code would.
+    pub then: Vec<Command>,
+    /// Pressed after that.
+    pub then_keys: Vec<Keystroke>,
+    /// The window is drawn halfway it.
+    pub drag: Option<Drag>,
+}
+
+/// Draws the window over `source` into the image file `into`, at `size` when there is one, after what comes `before`.
+/// Nothing shows on the screen. The window starts on the settings as they start, and keeps none.
 ///
 /// # Errors
 ///
@@ -60,12 +73,16 @@ pub type Drag = ((f32, f32), (f32, f32));
 pub fn draw(
     source: Source,
     size_in_points: Option<(f32, f32)>,
-    commands: Vec<Command>,
-    keys: Vec<Keystroke>,
-    then: Vec<Command>,
-    drag: Option<Drag>,
+    before: Before,
     into: PathBuf,
 ) -> exn::Result<(), DrawError> {
+    let Before {
+        commands,
+        keys,
+        then,
+        then_keys,
+        drag,
+    } = before;
     let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
     let follows_a_daemon = matches!(feed, Feed::Review { .. });
     // The platform is asked for its text system alone: it opens no window and starts no application.
@@ -112,17 +129,21 @@ pub fn draw(
     // One update for each key: what a key sets off is done when its update ends, and the frame after it says
     // where the next key goes.
     let pressed_a_key = !keys.is_empty();
-    for key in keys {
-        if cx.update(|cx| hq.read(cx).is_at_the_questions()) {
-            std::thread::sleep(ANSWERS_IN);
+    let press = |cx: &mut HeadlessAppContext, keys: Vec<Keystroke>| {
+        for key in keys {
+            if cx.update(|cx| hq.read(cx).is_at_the_questions()) {
+                std::thread::sleep(ANSWERS_IN);
+            }
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_keystroke(key, cx);
+            })
+            .map_err(not_drawn)?;
+            cx.run_until_parked();
         }
-        cx.update_window(window, |_, window, cx| {
-            window.draw(cx).clear(cx);
-            window.dispatch_keystroke(key, cx);
-        })
-        .map_err(not_drawn)?;
-        cx.run_until_parked();
-    }
+        Ok::<(), Exn<DrawError>>(())
+    };
+    press(&mut cx, keys)?;
     if follows_a_daemon && pressed_a_key {
         // A key may have brought the selection to another row, and what the daemon says of the change of that row
         // arrives from another thread, as its inbox did.
@@ -136,6 +157,7 @@ pub fn draw(
         })
         .map_err(not_drawn)?;
     }
+    press(&mut cx, then_keys)?;
     if let Some(((x, y), (to_x, to_y))) = drag {
         let (from, to) = (point(px(x), px(y)), point(px(to_x), px(to_y)));
         let down = MouseDownEvent {

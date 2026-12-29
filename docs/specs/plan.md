@@ -1245,7 +1245,7 @@ Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
 What is there to build on: the patches and the anchors of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
-Not there: a draft, a line that is marked, and the right button on the code.
+Not there: the right button on the code.
 
 It is built as these pull requests, in this order, and each leaves komrade working.
 What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
@@ -1271,7 +1271,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    This is built.
    How long a message may be is written where the mail has it, and the daemon hands it to review.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
-   What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it, where it goes to the nearest ones today.
+   What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it.
+   This is built.
    `⌘Z` needs step 20, and joins when that is there.
    Redo of a new stamp sends `restore-comment`, so it keeps its number.
 6. **The list and `⇧T`**: the button with the number, the list, sending, resolving and opening again, and the number in the tree.

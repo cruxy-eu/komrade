@@ -8,27 +8,33 @@ mod code;
 mod diff;
 mod files;
 mod head;
+mod stamps;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    App, IntoElement, Pixels, ScrollStrategy, UniformListScrollHandle, Window, div, point,
-    prelude::*, px,
+    App, Entity, FocusHandle, Focusable, IntoElement, Pixels, ScrollHandle, ScrollStrategy,
+    UniformListScrollHandle, Window, div, point, prelude::*, px,
 };
+use gpui_component::input::{InputEvent, TextareaState};
 use komrade_hq_shell::{ChangeRef, Connection, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
+use komrade_review_api::WrittenText;
 
-use crate::selection::CodePoint;
+use crate::all_files::HEAD_ROWS;
 use crate::side::{Listing, SideNote, SideView};
 use crate::state::ChangeCommand;
 use crate::tree::TreeRow;
-use crate::view::{ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView, InSight};
+use crate::view::{
+    ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView, InSight, WordsField,
+};
 use crate::words;
 use code::Painted;
-use diff::{Drawing, ScrollTo, Sight};
+use diff::{Drawing, Mouse, ScrollTo, Sight};
+use stamps::NextToTheCode;
 
 pub use files::WIDTH as FILES_WIDTH;
 pub use head::files_button;
@@ -80,9 +86,19 @@ pub struct ChangePane {
     sight: Rc<RefCell<Sight>>,
     /// What a scroll sideways moved by less than a column of the code, for the next one.
     left_over: Rc<Cell<f32>>,
-    /// Where the selection was last told the mouse is.
-    dragged_to: Rc<Cell<Option<CodePoint>>>,
+    mouse: Rc<Mouse>,
+    /// The field for my own words on a place of the code, of which there is one.
+    field: Entity<TextareaState>,
+    /// What has the keys while they are in it.
+    field_keys: FocusHandle,
+    /// The key of the words that the field was last filled with.
+    filled: Cell<Option<u64>>,
+    /// What I did last that the code was scrolled to.
+    acted: Option<u64>,
 }
+
+/// How many lines the field for my own words grows to.
+const MOST_LINES: usize = 8;
 
 /// The diff that the code shows alone, and whose it is.
 struct Reading {
@@ -140,15 +156,17 @@ impl InTheTree {
     }
 }
 
-impl Default for ChangePane {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ChangePane {
-    pub fn new() -> Self {
+    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+        let field = cx.new(|cx| {
+            let field = TextareaState::new(window, cx).placeholder(words::MY_WORDS);
+            field.auto_grow(1, MOST_LINES).submit_on_enter(true)
+        });
         Self {
+            field_keys: field.focus_handle(cx),
+            field,
+            filled: Cell::default(),
+            acted: None,
             files: UniformListScrollHandle::new(),
             code: UniformListScrollHandle::new(),
             painted: None,
@@ -157,8 +175,67 @@ impl ChangePane {
             in_the_tree: None,
             sight: Rc::default(),
             left_over: Rc::default(),
-            dragged_to: Rc::default(),
+            mouse: Rc::default(),
         }
+    }
+
+    /// The field for my own words. What happens to it is told to whoever subscribes, and [`ChangePane::command_of`] says
+    /// what that means.
+    pub fn field(&self) -> &Entity<TextareaState> {
+        &self.field
+    }
+
+    /// The command that something that happened to the field runs, while `view` is shown.
+    pub fn command_of(
+        &self,
+        event: &InputEvent,
+        view: &ChangeView,
+        window: &Window,
+        cx: &App,
+    ) -> Option<ChangeCommand> {
+        let writes = words_field(view)?;
+        // Until it is filled, what is in it is from the field before.
+        if self.filled.get() != Some(writes.key) {
+            return None;
+        }
+        match event {
+            InputEvent::Change => {
+                let words = self.field.read(cx).value();
+                let is_new = words.as_ref() != writes.words.as_str();
+                let words = WrittenText::new(words.to_string());
+                is_new.then_some(ChangeCommand::WordsTyped { words })
+            }
+            // Behind another window I am where I was.
+            InputEvent::Blur => window
+                .is_window_active()
+                .then_some(ChangeCommand::KeepWords),
+            InputEvent::Focus | InputEvent::PressEnter { .. } => None,
+        }
+    }
+
+    pub fn has_the_keys(&self, window: &Window) -> bool {
+        self.field_keys.is_focused(window)
+    }
+
+    pub fn take_the_keys(&self, window: &mut Window, cx: &mut App) {
+        self.field.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    /// Puts the words that were there in the field as it opens. From then on it has what I type.
+    pub fn show_words(&self, view: &ChangeView, window: &mut Window, cx: &mut App) {
+        let Some(writes) = words_field(view) else {
+            return;
+        };
+        if self.filled.get() == Some(writes.key) {
+            return;
+        }
+        let words = writes.words.as_str().to_owned();
+        self.field.update(cx, |field, cx| {
+            field.set_value("", window, cx);
+            // The caret is after what is inserted, and before what is set.
+            field.insert(words, window, cx);
+        });
+        self.filled.set(Some(writes.key));
     }
 
     /// The code of one file shows another file from its top, and the code of every file scrolls when the state asks it to
@@ -170,13 +247,32 @@ impl ChangePane {
             self.sight.borrow_mut().leave();
             return;
         };
+        self.scroll_with(files);
+        self.bring_in_sight(files);
+    }
+
+    /// Has the row that I did something at last in sight.
+    fn bring_in_sight(&mut self, files: &FilesView) {
+        let Some(acted) = files.acted.filter(|it| self.acted != Some(it.key)) else {
+            return;
+        };
+        self.acted = Some(acted.key);
+        let handle = self.code.0.borrow().base_handle.clone();
+        let line = f32::from(diff::line_height(files));
+        let covered = match &files.code {
+            Code::AllFiles(_) => HEAD_ROWS,
+            Code::File(_) | Code::NoFile => 0,
+        };
+        if let Some(y) = in_sight(&handle).to_see(acted.row, line, covered) {
+            handle.set_offset(point(handle.offset().x, px(-y)));
+        }
+    }
+
+    fn scroll_with(&mut self, files: &FilesView) {
         let handle = self.code.0.borrow().base_handle.clone();
         let offset = handle.offset();
         let line = f32::from(diff::line_height(files));
-        let in_sight = InSight {
-            scrolled: f32::from(-offset.y),
-            height: f32::from(handle.bounds().size.height),
-        };
+        let in_sight = in_sight(&handle);
         if let Code::AllFiles(all) = &files.code {
             self.reading = None;
             match self.sight.borrow_mut().show(files, all, in_sight, line) {
@@ -223,13 +319,12 @@ impl ChangePane {
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
         let body = match view {
             ChangeView::Files(changed) => {
-                let drawing = Rc::new(Drawing::of(
-                    changed,
-                    streams,
-                    column,
-                    theme,
-                    &self.dragged_to,
-                ));
+                let drawing = Rc::new(Drawing::of(changed, streams, column, theme, &self.mouse));
+                let words = changed.words.clone().map(|words| NextToTheCode {
+                    words,
+                    field: self.field.clone(),
+                    theme: theme.clone(),
+                });
                 match &changed.code {
                     Code::AllFiles(all) => diff::all_files(
                         &self.code,
@@ -237,6 +332,7 @@ impl ChangePane {
                         &self.sight,
                         &drawing,
                         &self.left_over,
+                        words,
                         run,
                     )
                     .into_any_element(),
@@ -246,6 +342,7 @@ impl ChangePane {
                         self.painted.as_ref(),
                         &drawing,
                         &self.left_over,
+                        words,
                         run,
                     )
                     .into_any_element(),
@@ -316,5 +413,27 @@ impl ChangePane {
             Some((painted, diff)) if painted.is_of(diff) => Some(painted),
             _ => diff.map(|diff| Painted::of(diff, theme)),
         };
+    }
+}
+
+/// What of the code that scrolls with `handle` is in sight.
+fn in_sight(handle: &ScrollHandle) -> InSight {
+    InSight {
+        scrolled: f32::from(-handle.offset().y),
+        height: f32::from(handle.bounds().size.height),
+    }
+}
+
+/// The field for my own words, while `view` has one.
+fn words_field(view: &ChangeView) -> Option<&WordsField> {
+    match view {
+        ChangeView::Files(files) => files.words.as_ref(),
+        ChangeView::NoSelection
+        | ChangeView::NoBranch
+        | ChangeView::Waiting
+        | ChangeView::NoPullRequest
+        | ChangeView::Fetching
+        | ChangeView::Unavailable(_)
+        | ChangeView::Unreadable => None,
     }
 }

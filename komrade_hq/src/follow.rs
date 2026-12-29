@@ -21,7 +21,7 @@ use komrade_control_client::{
     StreamError, SubjectStreamError,
 };
 use komrade_fleet_client::FleetClient;
-use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead};
+use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead, NotWritten, Write, Wrote};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
@@ -554,6 +554,19 @@ async fn serve(
                     }
                 });
             }
+            Effect::Draft(write) => {
+                let (review, socket) = (review.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let written = drafted(&review, write, &socket).await;
+                        if let Err(why) = &written {
+                            tracing::warn!("review did not write on the code: {why:?}");
+                        }
+                        Input::Drafted(written)
+                    }
+                    .boxed(),
+                );
+            }
             Effect::ReadFile { change, head, path } => {
                 let (review, socket) = (review.clone(), configuration.socket.clone());
                 answer(
@@ -567,10 +580,7 @@ async fn serve(
                             Ok(read) => read.map_err(NotRead::Refused),
                             Err(error) => Err(NotRead::NotAnswered {
                                 reason: match &*error {
-                                    SendError::Unavailable { .. } => {
-                                        "the daemon runs, but its review does not. Its log says why."
-                                            .to_owned()
-                                    }
+                                    SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
                                     error => not_answered(error, &socket, "read a whole file"),
                                 },
                             }),
@@ -951,6 +961,40 @@ async fn end_workspace(
         }),
         Ok(Err(refused)) => EndOutcome::Failed(refused_with(&refused)),
         Err(error) => EndOutcome::Failed(failure(&error, socket, "archive or remove a workspace")),
+    }
+}
+
+/// Why review answers nothing while the daemon runs.
+const REVIEW_IS_NOT_THERE: &str = "the daemon runs, but its review does not. Its log says why.";
+
+/// Has review do `write` with what I write on the code.
+async fn drafted(review: &ReviewClient, write: Write, socket: &Path) -> Result<Wrote, NotWritten> {
+    let answered = match write {
+        Write::Add(add) => {
+            let changed = review.add_comment(add).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
+        }
+        Write::Change(change) => {
+            let changed = review.change_comment(change).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
+        }
+        Write::Delete(delete) => {
+            let deleted = review.delete_comment(delete).await;
+            deleted.map(|it| it.map(|it| Wrote::Deleted(Box::new(it))))
+        }
+        Write::Resolve(resolve) => {
+            let resolved = review.resolve_thread(resolve).await;
+            resolved.map(|it| it.map(|it| Wrote::Resolved(Box::new(it))))
+        }
+    };
+    match answered {
+        Ok(wrote) => wrote.map_err(NotWritten::Refused),
+        Err(error) => Err(NotWritten::NotAnswered {
+            reason: match &*error {
+                SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
+                error => not_answered(error, socket, "write on the code"),
+            },
+        }),
     }
 }
 

@@ -601,6 +601,8 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// The field in the main area that had the keys is gone. They go to what is there, unless they are elsewhere by now.
+    FieldLeft,
     /// I went to a line of the list, which takes the keys out of the main area.
     WentToTheList,
     /// The main area is this large now.
@@ -1182,6 +1184,20 @@ impl Shell {
                     self.tabs.stay_here();
                 }
                 self.put_the_keys(focus);
+                Vec::new()
+            }
+            ShellInput::FieldLeft => {
+                let is_there = match self.over {
+                    Over::Nothing => self.focus,
+                    Over::Palette(_)
+                    | Over::SessionMenu(_)
+                    | Over::Keys
+                    | Over::Factories
+                    | Over::Dialog => self.beneath,
+                };
+                if is_there == Focus::TextInPlace {
+                    self.put_the_keys(self.focus_of_the_tab());
+                }
                 Vec::new()
             }
             ShellInput::Looked(changes) => {
