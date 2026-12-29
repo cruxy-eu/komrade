@@ -3,15 +3,16 @@
 
 use crate::cmd::CmdError;
 use crate::cmd::agent::{not_started, start_session};
+use crate::cmd::here::name_of;
 use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{here, short_id};
-use crate::cmd::tmux;
 use crate::cmd::workspace::workspace_meant;
 use crate::cmd::workspace_list::workspaces_of;
 use crate::cmd::workspace_open::started_in;
 use clap::Args;
 use komrade_machine::prelude::*;
+use komrade_session::Seat;
 use komrade_sessions_client::{
     AgentToStart, FirstMessage, OpenTerminal, Session, SessionName, StartSession,
     StartSessionInWorktree, TerminalOf,
@@ -53,7 +54,7 @@ pub struct SessionStartArgs {
 
 /// Execute `komrade session start`.
 #[tracing::instrument(skip_all)]
-pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
+pub async fn session_start(args: SessionStartArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
     let agent = args.agent.told(args.brief)?;
     if agent.is_some() && args.branch.is_some() {
@@ -84,7 +85,7 @@ pub async fn session_start(args: SessionStartArgs) -> Result<(), CmdError> {
             .sessions()
             .open_terminal(OpenTerminal {
                 of: TerminalOf::Session { id: session.id },
-                client: tmux::client(),
+                client: name_of(seat).await,
             })
             .await
             .map_err(|error| daemon.unsent(&error))?;
@@ -201,6 +202,7 @@ fn made_worktree(session: &Session) -> String {
 
 #[cfg(test)]
 mod tests {
+    use komrade_session::MemorySeat;
     use komrade_sessions_client::Place;
     use serde_json::{Value, json};
 
@@ -218,7 +220,7 @@ mod tests {
         let _server = older.listen(&socket);
 
         // The tests run in the repository of komrade.
-        let started = soon(session_start(SessionStartArgs {
+        let args = SessionStartArgs {
             description: vec!["the login".to_owned()],
             branch: None,
             name: None,
@@ -226,8 +228,8 @@ mod tests {
             brief: None,
             switch: true,
             daemon: at(&socket),
-        }))
-        .await;
+        };
+        let started = soon(session_start(args, &MemorySeat::outside())).await;
 
         let said = started.unwrap_err().to_string();
         assert!(said.starts_with("The daemon is older"), "{said}");
@@ -241,7 +243,7 @@ mod tests {
         let older = OlderDaemon::default();
         let _server = older.listen(&socket);
 
-        let started = soon(session_start(SessionStartArgs {
+        let args = SessionStartArgs {
             description: Vec::new(),
             branch: None,
             name: None,
@@ -252,8 +254,8 @@ mod tests {
             brief: None,
             switch: false,
             daemon: at(&socket),
-        }))
-        .await;
+        };
+        let started = soon(session_start(args, &MemorySeat::outside())).await;
 
         let said = started.unwrap_err().to_string();
         assert!(said.starts_with("The daemon is older"), "{said}");
@@ -280,15 +282,16 @@ mod tests {
         };
 
         let brief = "--bg is slow\nfind out why";
+        let seat = MemorySeat::outside();
         for (branch, brief, why) in [
             (Some("login"), brief, "--branch"),
             (None, "update", "more than one word"),
         ] {
-            let refused = soon(session_start(args(branch, brief))).await;
+            let refused = soon(session_start(args(branch, brief), &seat)).await;
             let refused = refused.unwrap_err().to_string();
             assert!(refused.contains(why), "{refused}");
         }
-        soon(session_start(args(None, brief))).await.unwrap();
+        soon(session_start(args(None, brief), &seat)).await.unwrap();
 
         let asked = daemon.asked();
         let [start] = &asked[..] else {
@@ -321,8 +324,9 @@ mod tests {
             daemon: daemon.socket(),
         };
 
+        let seat = MemorySeat::in_terminal("notes").called("/dev/ttys004");
         for text in [".", "kp/login"] {
-            let refused = soon(session_start(args(text, false))).await;
+            let refused = soon(session_start(args(text, false), &seat)).await;
             let said = refused.unwrap_err().to_string();
             let instead = format!("`komrade session start {text} --name <name>`");
             assert!(said.contains(&instead), "{said}");
@@ -335,16 +339,16 @@ mod tests {
 
         // The tests run in the repository of komrade.
         for text in [".", "kp/login"] {
-            let started = soon(session_start(args(text, true))).await;
+            let started = soon(session_start(args(text, true), &seat)).await;
             assert!(started.is_ok(), "{text}: {started:?}");
         }
         assert_eq!(
             daemon.asked(),
             [
                 "a worktree for `.`",
-                "show the session `a1b2c3d4`",
+                "show the session `a1b2c3d4` at `/dev/ttys004`",
                 "a worktree for `kp/login`",
-                "show the session `a1b2c3d4`",
+                "show the session `a1b2c3d4` at `/dev/ttys004`",
             ]
         );
     }

@@ -22,8 +22,8 @@ use crate::cmd::CmdError;
 use crate::cmd::agent::{not_started, start_session};
 use crate::cmd::hook::AgentArgs;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
-use crate::cmd::tmux::quoted;
 use crate::cmd::workspace_list::{Named, directories_of, line, named, workspaces_of};
+use crate::shell::quoted;
 
 /// Arguments for `komrade workspace start`.
 #[derive(Args)]

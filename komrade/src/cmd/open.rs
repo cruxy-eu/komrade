@@ -1,10 +1,10 @@
 use crate::cmd::CmdError;
+use crate::cmd::here::name_of;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs};
 use crate::cmd::sessions::{here, named, short_id};
-use crate::cmd::tmux;
 use clap::Args;
 use komrade_machine::prelude::*;
-use komrade_session::{Seat as _, SeatError, Show, TerminalName};
+use komrade_session::{Seat, SeatError, Show, Sits, TerminalName};
 use komrade_sessions_client::{
     OpenTerminal, OpenTerminalError, Opened, Session, StartTerminal, StartTerminalError,
     TerminalOf, TerminalOutcome,
@@ -20,23 +20,27 @@ pub struct OpenArgs {
     pub daemon: SocketArgs,
 }
 
-/// Open the session that I name.
-pub async fn open(args: OpenArgs) -> Result<(), CmdError> {
+/// Open the session that I name, at `seat`.
+pub async fn open(args: OpenArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon)?;
     let session = named(&daemon, &args.query, &here()?).await?.session();
-    show(&daemon, &session).await
+    show(&daemon, seat, &session).await
 }
 
-/// Inside tmux, switch this client to `session`; outside, attach to it.
-pub async fn show(daemon: &ControlPlane, session: &Session) -> Result<(), CmdError> {
+/// Shows `session` in place of the terminal that `seat` is in, or right here when it is in none.
+pub async fn show(
+    daemon: &ControlPlane,
+    seat: &impl Seat,
+    session: &Session,
+) -> Result<(), CmdError> {
     let id = session.id.clone();
 
-    if std::env::var_os("TMUX").is_some() {
+    if seat.sits() == Sits::InTerminal {
         let opened = daemon
             .sessions()
             .open_terminal(OpenTerminal {
                 of: TerminalOf::Session { id },
-                client: tmux::client(),
+                client: name_of(seat).await,
             })
             .await
             .map_err(|error| daemon.unsent(&error))?;
@@ -66,14 +70,12 @@ pub async fn show(daemon: &ControlPlane, session: &Session) -> Result<(), CmdErr
     if started.outcome == TerminalOutcome::Started {
         restarted(short_id(session), &started.session.terminal);
     }
-    attach(&started.session.terminal).await
+    attach(seat, &started.session.terminal).await
 }
 
 /// Shows the tmux session `terminal` right here, until I leave it.
-pub async fn attach(terminal: &str) -> Result<(), CmdError> {
-    let shown = tmux::seat()
-        .show(&TerminalName::new(terminal), Show::Here)
-        .await;
+pub async fn attach(seat: &impl Seat, terminal: &str) -> Result<(), CmdError> {
+    let shown = seat.show(&TerminalName::new(terminal), Show::Here).await;
     shown.map_err(|error| {
         let said = match error {
             SeatError::NotThere | SeatError::NotListed { .. } => {
@@ -96,4 +98,59 @@ fn stale(id: &str, directory: &std::path::Path) -> CmdError {
         "Session '{id}' is stale (its directory no longer exists at {})",
         directory.display()
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_session::MemorySeat;
+    use komrade_sessions_client::Place;
+
+    use super::*;
+    use crate::cmd::local_daemon::tests::soon;
+    use crate::cmd::scripted_daemon::{ScriptedDaemon, session_in};
+
+    #[tokio::test]
+    async fn from_inside_a_terminal_the_daemon_shows_the_session_at_my_seat() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let seat = MemorySeat::in_terminal("notes").called("/dev/ttys004");
+
+        soon(show(&daemon.plane, &seat, &session_in(Place::Free)))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            daemon.asked(),
+            ["show the session `a1b2c3d4` at `/dev/ttys004`"]
+        );
+        assert!(seat.calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn from_outside_the_daemon_starts_the_terminal_and_i_attach_to_it_here() {
+        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let seat = MemorySeat::outside();
+
+        soon(show(&daemon.plane, &seat, &session_in(Place::Free)))
+            .await
+            .unwrap();
+
+        assert_eq!(daemon.asked(), ["start the terminal of `a1b2c3d4`"]);
+        assert_eq!(seat.shown(), [(TerminalName::new("login"), Show::Here)]);
+    }
+
+    #[tokio::test]
+    async fn a_terminal_that_is_gone_is_told_from_one_that_i_cannot_attach_to() {
+        let gone = "The tmux session `login` is gone";
+        let failed = "Failed to attach to `login`";
+        let reason = || "failed to attach".to_owned();
+        for (error, said) in [
+            (SeatError::NotThere, gone),
+            (SeatError::NotListed { reason: reason() }, gone),
+            (SeatError::Failed { reason: reason() }, failed),
+        ] {
+            let seat = MemorySeat::outside().refusing(error);
+            let refused = attach(&seat, "login").await.unwrap_err();
+            assert_eq!(refused.to_string(), said);
+        }
+    }
 }

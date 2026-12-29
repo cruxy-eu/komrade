@@ -22,7 +22,7 @@ use komrade_control_client::SendError;
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::{AgentFiles, AgentFilesError, AgentRuns, now};
 use komrade_machine::prelude::*;
-use komrade_session::{AgentReport, AgentRun};
+use komrade_session::{AgentReport, AgentRun, Seat};
 use komrade_sessions_client::{
     AgentToStart, FirstMessage, ModelName, Place, Session, SessionId, SessionList, SessionName,
     SessionToken, StartSession, StartSessionError, StartSessionWithAgent, StartTicket,
@@ -33,9 +33,9 @@ use rustix::process::{Pid, getppid, setsid, test_kill_process};
 
 use crate::cmd::CmdError;
 use crate::cmd::agent_report::{Reports, cli_as_told};
+use crate::cmd::here::Here;
 use crate::cmd::hook::AgentCliArg;
 use crate::cmd::local_daemon::{ControlPlane, SocketArgs, daemon_socket};
-use crate::cmd::tmux;
 
 /// How often the watcher looks whether the agent is still there.
 const LOOKED_FOR_EVERY: Duration = Duration::from_millis(200);
@@ -95,14 +95,14 @@ pub struct AgentWatchArgs {
 }
 
 /// Becomes Claude Code, so it returns only why it did not.
-pub async fn agent_claude(args: AgentClaudeArgs) -> Result<(), CmdError> {
+pub async fn agent_claude(args: AgentClaudeArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let cli = AgentCli::Claude;
     if let Some(brief) = &args.brief {
         check_brief(cli, brief)?;
     }
     let socket = daemon_socket(args.daemon.socket.clone())?;
     let daemon = ControlPlane::at(args.daemon.clone())?;
-    let (session, others) = session_here(&daemon).await?;
+    let (session, others) = session_here(&daemon, seat).await?;
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let reports = Reports::to(&dirs, socket.clone());
     // Whoever asked for it hears what is in the way, so all that can be is looked at first.
@@ -505,8 +505,11 @@ fn arguments_of(
 }
 
 /// The session that this command runs in, and the others.
-async fn session_here(daemon: &ControlPlane) -> Result<(Session, Vec<Session>), CmdError> {
-    let here = tmux::Here::find().ok_or_raise(|| {
+async fn session_here(
+    daemon: &ControlPlane,
+    seat: &impl Seat,
+) -> Result<(Session, Vec<Session>), CmdError> {
+    let here = Here::at(seat).await.ok_or_raise(|| {
         CmdError::failed("You are in no tmux session. Start one with `komrade session start`.")
     })?;
     session_in(daemon.session_list().await?, here.terminal.as_str())

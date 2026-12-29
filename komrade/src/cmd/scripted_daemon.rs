@@ -17,8 +17,9 @@ use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
     SessionListChange, SessionToken, Sessions, SessionsOperation, StartSession, StartSessionError,
-    StartSessionInWorktree, StartSessionWithAgent, TakeAgentStart, TakeAgentStartError,
-    TakeSessionToken, TerminalOf, TerminalState, Timestamp, WhoAmI, WorkToLose,
+    StartSessionInWorktree, StartSessionWithAgent, StartTerminal, StartedTerminal, TakeAgentStart,
+    TakeAgentStartError, TakeSessionToken, TerminalOf, TerminalOutcome, TerminalState, Timestamp,
+    WhoAmI, WorkToLose,
 };
 use komrade_walkie_talkie_api::{
     Ask, Check, CheckError, Checked, ListError, ListSafehouses, ListedSafehouses, MyMail,
@@ -227,11 +228,24 @@ impl FeatureServer for ScriptedSessions {
                 Reply::of::<StartSessionInWorktree>(Ok(session))
             }
             SessionsOperation::OpenTerminal(open) => {
-                let TerminalOf::Session { id } = open.of else {
-                    panic!("the script shows sessions alone, and not {:?}", open.of)
+                let shown = match open.of {
+                    TerminalOf::Session { id } => format!("the session `{id}`"),
+                    TerminalOf::Terminal { name } => format!("the terminal `{}`", name.as_str()),
+                    TerminalOf::Shell { directory } => {
+                        format!("the shell in `{}`", directory.display())
+                    }
                 };
-                self.0.ask(format!("show the session `{id}`"));
+                let at = open.client.map(|it| format!(" at `{}`", it.as_str()));
+                let at = at.unwrap_or_default();
+                self.0.ask(format!("show {shown}{at}"));
                 Reply::of::<OpenTerminal>(Ok(Opened::Shown))
+            }
+            SessionsOperation::StartTerminal(start) => {
+                self.0.ask(format!("start the terminal of `{}`", start.id));
+                Reply::of::<StartTerminal>(Ok(StartedTerminal {
+                    session: of(&start.id),
+                    outcome: TerminalOutcome::Ran,
+                }))
             }
             SessionsOperation::RenameSession(rename) => {
                 self.0

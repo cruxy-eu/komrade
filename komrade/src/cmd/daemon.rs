@@ -28,8 +28,8 @@ use crate::cmd::journal::journal_config;
 use crate::cmd::mail::MailParts;
 use crate::cmd::review;
 use crate::cmd::service::UserServices;
-use crate::cmd::tmux::quoted;
 use crate::cmd::workspaces::WorkspacesParts;
+use crate::shell::quoted;
 
 /// Arguments for the daemon command.
 #[derive(Args)]
