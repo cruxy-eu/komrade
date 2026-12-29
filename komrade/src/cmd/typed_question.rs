@@ -34,10 +34,6 @@ pub struct AsksArgs {
     /// What else waits for the answer, as `the release of 0.19`
     #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = text)]
     pub holds_up: Option<String>,
-
-    /// Why you cannot say what each answer leads to
-    #[arg(long, value_name = "WHY", allow_hyphen_values = true, value_parser = text)]
-    pub as_it_is: Option<String>,
 }
 
 /// Why what was typed is no question.
@@ -240,10 +236,7 @@ pub(super) fn goes_back(lacks: &[Lacking]) -> String {
                     [one] => format!("answer {one} leads"),
                     several => format!("the answers {} lead", several.join(", ")),
                 };
-                format!(
-                    "- what {which} to: `--option '<answer>: <what happens then>'`, or \
-                 `--as-it-is '<why you cannot say>'`"
-                )
+                format!("- what {which} to: `--option '<answer>: <what happens then>'`")
             }
             Lacking::Advice => "- what you would do: `--recommend '<answer>: <why>'`, or \
                             `--no-recommendation '<why>'`"
@@ -404,7 +397,6 @@ mod tests {
             &["--recommend", "--final"][..],
             &["--holds-up", "--recommend=main: it ships"],
             &["--no-recommendation", "-h"],
-            &["--as-it-is", "--can-undo"],
             &["--option", "--final"],
         ] {
             let refused = read(forgotten).err().expect("a text is missing");
@@ -427,7 +419,7 @@ mod tests {
         assert_eq!(
             goes_back(&[one, Lacking::Advice]),
             "the user reads it in a list, without your context, and cannot tell from it\n\
-             - what answer 2 leads to: `--option '<answer>: <what happens then>'`, or `--as-it-is '<why you cannot say>'`\n\
+             - what answer 2 leads to: `--option '<answer>: <what happens then>'`\n\
              - what you would do: `--recommend '<answer>: <why>'`, or `--no-recommendation '<why>'`\n\
              Say it and ask again"
         );

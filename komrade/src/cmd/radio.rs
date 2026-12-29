@@ -20,11 +20,11 @@ use komrade_agents::{
 use komrade_control_client::SendError as Unsent;
 use komrade_machine::prelude::*;
 use komrade_walkie_talkie_client::{
-    Address, Advice, Ask, Check, CheckError, Checked, Field, ListSafehouses, ListedSafehouse,
-    ListedSafehouses, MailReference, MailText, Message, MessageId, MessageReference, MessagesOf,
-    Only, Opener, Reaches, Read, Reply, SafehouseId, Send, SendError, SendKind, Sent, TakeBack,
-    Then, Timestamp, Undoing, WaitForMail, Waited, WaitsForMain, WentOn, WorkspaceAddress,
-    WorkspaceNotKnown, Writer,
+    Address, Advice, Ask, Check, CheckError, Checked, Field, Lacking, ListSafehouses,
+    ListedSafehouse, ListedSafehouses, MailReference, MailText, Message, MessageId,
+    MessageReference, MessagesOf, Only, Opener, Reaches, Read, Reply, SafehouseId, Send, SendError,
+    SendKind, Sent, TakeBack, Then, Timestamp, Undoing, WaitForMail, Waited, WaitsForMain, WentOn,
+    WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -195,6 +195,10 @@ pub struct RadioAskArgs {
 
     #[command(flatten)]
     pub asks: AsksArgs,
+
+    /// Why you cannot say what each answer leads to
+    #[arg(long, value_name = "WHY", allow_hyphen_values = true, value_parser = question::text)]
+    pub as_it_is: Option<String>,
 
     /// The ID that an earlier try printed, so that the question is not sent twice
     #[arg(long)]
@@ -456,7 +460,11 @@ impl Radio {
                      follows. One that is part of the answer is written `\\: `."
                 )),
                 SendError::GoesBack { lacks } => {
-                    CmdError::failed(format!("Nothing was sent: {}.", question::goes_back(&lacks)))
+                    let cannot_say = match lacks.iter().any(|it| matches!(it, Lacking::WhatAnswersLeadTo { .. })) {
+                        true => " When you cannot say what they lead to, say why with `--as-it-is '<why>'`.",
+                        false => "",
+                    };
+                    CmdError::failed(format!("Nothing was sent: {}.{cannot_say}", question::goes_back(&lacks)))
                 }
                 ref refused @ SendError::Answered { ref answer, .. } => {
                     CmdError::failed(format!(
@@ -777,7 +785,7 @@ pub async fn radio_ask(args: RadioAskArgs) -> Result<Heard, CmdError> {
         advice,
         undoing: question::undoing(&args.asks),
         holds_up: args.asks.holds_up.map(MailText::new),
-        as_it_is: args.asks.as_it_is.map(MailText::new),
+        as_it_is: args.as_it_is.map(MailText::new),
     };
     let sent = radio.ask(&ask, tried).await?;
     if !args.waits.wait {
@@ -1387,7 +1395,7 @@ mod tests {
         KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Choice, Kind, Lacking, ListError, NotMarked};
+    use komrade_walkie_talkie_client::{Choice, Kind, ListError, NotMarked};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
@@ -1582,7 +1590,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_question_that_goes_back_says_that_nothing_was_sent_and_what_to_say() {
-        let lacks = vec![Lacking::Advice];
+        let lacks = vec![
+            Lacking::WhatAnswersLeadTo { answers: vec![1] },
+            Lacking::Advice,
+        ];
+        let goes_back = SendError::GoesBack { lacks };
         let options = (Field::Options, "answers 1 and 2 are the same".to_owned());
         let answered = SendError::Answered {
             question: "msg-7f3a9c-813".parse().unwrap(),
@@ -1596,10 +1608,8 @@ mod tests {
                 },
                 "Ask again with `--final`",
             ),
-            (
-                SendError::GoesBack { lacks },
-                "`--recommend '<answer>: <why>'`",
-            ),
+            (goes_back.clone(), "`--recommend '<answer>: <why>'`"),
+            (goes_back, "`--as-it-is '<why>'`"),
             (
                 SendError::NotValid {
                     field: options.0,

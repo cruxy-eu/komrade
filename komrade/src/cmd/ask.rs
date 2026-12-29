@@ -65,7 +65,7 @@ pub struct AskArgs {
         value_name = "QUESTION",
         conflicts_with_all = [
             "question", "body", "body_file", "options", "recommend", "no_recommendation", "can_undo", "is_final",
-            "holds_up", "as_it_is", "without_an_answer", "ticket",
+            "holds_up", "without_an_answer", "ticket",
         ]
     )]
     pub wait_for: Option<String>,
@@ -180,22 +180,18 @@ fn part(question: Vec<String>, body: String, asks: &AsksArgs) -> Result<Part, Cm
         .map(|it| typed_question::choice(it))
         .collect();
     let advice = typed_question::advice(asks, &options).map_err(unclear)?;
-    let lacks = lacks(&options, advice.as_ref(), asks);
+    let lacks = lacks(&options, advice.as_ref());
     if !lacks.is_empty() {
         bail!(CmdError::failed(format!(
             "Nothing was asked: {}.",
             typed_question::goes_back(&lacks)
         )));
     }
-    let as_it_is = asks.as_it_is.as_ref();
-    let as_it_is = as_it_is.map(|why| format!("What the answers lead to is not said: {why}"));
-    let background = [Some(body).filter(|it| !it.trim().is_empty()), as_it_is];
-    let background: Vec<_> = background.into_iter().flatten().collect();
     let text = |it: &mail::MailText| QuestionText::new(it.as_str());
     Ok(Part {
         text: QuestionText::new(question),
         title: None,
-        background: (!background.is_empty()).then(|| QuestionText::new(background.join("\n\n"))),
+        background: (!body.trim().is_empty()).then(|| QuestionText::new(body)),
         choices: options
             .iter()
             .map(|it| Choice {
@@ -218,7 +214,7 @@ fn part(question: Vec<String>, body: String, asks: &AsksArgs) -> Result<Part, Cm
 
 /// What is missing for somebody who has not seen the work, as the Walkie Talkie says it of a question. One without answers
 /// to choose from lacks nothing.
-fn lacks(options: &[mail::Choice], advice: Option<&mail::Advice>, asks: &AsksArgs) -> Vec<Lacking> {
+fn lacks(options: &[mail::Choice], advice: Option<&mail::Advice>) -> Vec<Lacking> {
     if options.is_empty() {
         return Vec::new();
     }
@@ -229,7 +225,7 @@ fn lacks(options: &[mail::Choice], advice: Option<&mail::Advice>, asks: &AsksArg
     let unsaid = (1..).zip(options).filter(|(_, it)| !is_said(it));
     let answers: Vec<_> = unsaid.map(|(number, _)| number).collect();
     let mut lacks = Vec::new();
-    if !answers.is_empty() && asks.as_it_is.is_none() {
+    if !answers.is_empty() {
         lacks.push(Lacking::WhatAnswersLeadTo { answers });
     }
     if advice.is_none() {
@@ -624,13 +620,5 @@ mod tests {
         assert!(refused.contains("what answer 1 leads to"), "{refused}");
         assert!(refused.contains("what you would do"), "{refused}");
         assert!(ask(&typed(&[], None)).is_ok(), "own words lack nothing");
-
-        let as_it_is = AsksArgs {
-            as_it_is: Some("nobody knows".to_owned()),
-            ..typed(&["main", "fix"], Some("fix: it ships"))
-        };
-        let background = ask(&as_it_is).unwrap().background.unwrap();
-        let expected = "What the answers lead to is not said: nobody knows";
-        assert_eq!(background.as_str(), expected);
     }
 }

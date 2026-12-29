@@ -75,7 +75,7 @@ komrade ask 'I found some problems with the lock. Should I fix it?' --option yes
 
 Which problems, fixed how, and what happens after "no"? The user would have to come to your terminal to find out.
 So it goes back: nothing is sent, and the text says what is missing. Say it, and ask again.
-Only when you cannot say what the answers lead to, say why with `--as-it-is 'nobody here knows who uses it'`. The user sees that reason.
+When you do not know what an answer leads to, say that in its place: `--option 'drop it: nobody here knows who uses it'`.
 
 ## Then
 
