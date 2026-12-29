@@ -28,6 +28,7 @@ komrade_review_git.workspace = true
 komrade_review_github.workspace = true
 komrade_review_server.workspace = true
 komrade_walkie_talkie_client.workspace = true
+komrade_walkie_talkie_listening.workspace = true
 komrade_walkie_talkie_server.workspace = true
 komrade_workspaces.workspace = true
 komrade_workspaces_client.workspace = true

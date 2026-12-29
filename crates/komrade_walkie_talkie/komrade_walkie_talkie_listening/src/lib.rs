@@ -1,4 +1,5 @@
-//! Going through the messages of a scope as they are sent, sans-IO.
+//! Going through the messages of a scope as they are sent, sans-IO: for the CLI and for komrade HQ, which carry out what a
+//! [`Listening`] hands out over a client of their own.
 //!
 //! What was shown last is a position, and everything after it is asked for. So it makes no difference why something was
 //! not heard: it was sent before the stream opened, the stream fell behind, or the daemon was not there.

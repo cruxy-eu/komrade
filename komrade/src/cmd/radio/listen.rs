@@ -16,9 +16,10 @@ use komrade_control_api::StreamMessage;
 use komrade_control_client::{SendError as Unsent, SubjectStreamError};
 use komrade_machine::prelude::{self, *};
 use komrade_walkie_talkie_client::{
-    Address, Heard, KeptMessage, ListMessages, ListedMessages, Listening, MessagesError,
-    MessagesOf, NewestChange, Notice, SafehouseId, Scope, Since, Step, Timestamp,
+    Address, KeptMessage, ListMessages, ListedMessages, MessagesError, MessagesOf, NewestChange,
+    SafehouseId, Scope, Since, Timestamp,
 };
+use komrade_walkie_talkie_listening::{Heard, Listening, Notice, Step};
 use serde::Serialize;
 
 use super::{Radio, RadioArgs, RadioOutput, line_width, messages, to_read};
