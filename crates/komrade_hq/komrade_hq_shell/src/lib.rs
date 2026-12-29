@@ -25,7 +25,7 @@
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
 //! | [`Within`] | Which projects a list is about, by the switch of factories. |
 //! | [`Attention`] | Whether I look at the window: what is behind another one is not read. |
-//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet, the layouts or a change that the window looks at, how it stands, and why it did not open. |
+//! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet, the layouts, my mailbox or a change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`], [`ShownWorktree`], [`WorkspaceLayout`] | What names a row, a change, a pull request, a file of a change and a worktree, and how the worktrees of a workspace are in its directory, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
 //! | [`Named`], [`Group`] | A command of a feature with its name, its keys and when it can be done: the table that its keys, the palette and the list of every key are made of. |
@@ -44,7 +44,7 @@
 //! let mut shell = Shell::new();
 //! let effects = shell.handle(ShellInput::WindowOpened, now);
 //!
-//! let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet, Stream::Layouts];
+//! let streams = [Stream::Inbox, Stream::Sessions, Stream::Fleet, Stream::Layouts, Stream::Mail];
 //! assert_eq!(effects, streams.map(ShellEffect::Follow));
 //! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```

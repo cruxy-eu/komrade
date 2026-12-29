@@ -11,7 +11,9 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
     Subject, TreeRow,
 };
-use komrade_hq_inbox::{AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, SelectedRow};
+use komrade_hq_inbox::{
+    AdditionOutcome, DisplayOptions, Filter, InboxCommand, InboxEvent, SelectedRow, Sign,
+};
 use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
     PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
@@ -367,6 +369,52 @@ fn option_f_hides_and_shows_the_files_and_command_1_goes_to_the_first_tab() {
     assert_eq!(hq.command_for("cmd-1"), Some(Command::Shell(first_tab)));
 }
 
+/// The session of the fixtures whose question waits for me.
+fn asking() -> SessionId {
+    SessionId::from("e5f6a7b8")
+}
+
+#[test]
+fn a_question_to_me_is_on_the_card_of_its_session_until_a_daemon_serves_no_mail() {
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(Input::Review(fixtures::snapshot_at(morning())), morning());
+    hq.handle(Input::Sessions(fixtures::sessions_at(morning())), morning());
+    let sign = |hq: &Hq| hq.view().inbox.agents[&asking()].sign;
+    assert_eq!(sign(&hq), Some(Sign::Done));
+
+    assert_eq!(
+        hq.handle(Input::Mail(fixtures::mail_at(morning())), morning()),
+        [],
+        "no mail is in sight"
+    );
+    assert_eq!(sign(&hq), Some(Sign::Waits));
+    assert_eq!(hq.view().inbox.mail, None);
+
+    assert_eq!(hq.handle(Input::MailEnded, noon()), [Effect::FollowMail]);
+    hq.handle(Input::MailRefused(Refusal::Unreachable), noon());
+    assert_eq!(sign(&hq), Some(Sign::Waits), "it waits still");
+
+    hq.handle(Input::MailRefused(Refusal::NotServed), noon());
+    assert_eq!(sign(&hq), Some(Sign::Done));
+}
+
+#[test]
+fn a_question_whose_session_is_nowhere_has_a_card_over_the_inbox() {
+    let mut hq = Hq::new();
+    let rows = fixtures::snapshot_without_project_at(morning());
+    hq.handle(Input::Review(rows), morning());
+    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
+        filter: Filter::Inbox,
+    });
+    hq.handle(Input::Command(only_what_needs_me), morning());
+
+    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+
+    let card = hq.view().inbox.mail.clone().expect("a card");
+    assert_eq!(card.messages, 1);
+}
+
 #[test]
 fn a_window_that_opens_follows_each_of_its_streams_and_refreshes_when_it_comes_to_the_front_while_live()
  {
@@ -381,6 +429,7 @@ fn a_window_that_opens_follows_each_of_its_streams_and_refreshes_when_it_comes_t
             Effect::FollowSessions,
             Effect::FollowFleet,
             Effect::FollowLayouts,
+            Effect::FollowMail,
         ]
     );
     assert_eq!(hq.handle(Input::WindowActivated, morning()), []);

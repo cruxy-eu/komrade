@@ -91,6 +91,7 @@ komrade-counter = { path = "crates/komrade-counter" }
 komrade_events = { path = "crates/komrade_events" }
 komrade_hq_change = { path = "crates/komrade_hq/komrade_hq_change" }
 komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
+komrade_hq_mail = { path = "crates/komrade_hq/komrade_hq_mail" }
 komrade_hq_start = { path = "crates/komrade_hq/komrade_hq_start" }
 komrade_hq_shell = { path = "crates/komrade_hq/komrade_hq_shell" }
 komrade_hq_terminal = { path = "crates/komrade_hq/komrade_hq_terminal" }

@@ -1,6 +1,6 @@
 //! The tasks that do what the state asks of the daemon: they follow the inbox for the head that counts, the sessions,
-//! the fleet, how the tabs of the workspaces are laid out, the stream of each change that the window looks at, the files of each worktree that it lists and the [terminals](crate::attached) that it is
-//! attached to, send the operations of review, change the layouts, ask the sessions to start, open and end one, and ask the workspaces to
+//! the fleet, my mailbox, how the tabs of the workspaces are laid out, the stream of each change that the window looks at,
+//! the files of each worktree that it lists and the [terminals](crate::attached) that it is attached to, send the operations of review, change the layouts, ask the sessions to start, open and end one, and ask the workspaces to
 //! adopt a worktree, to add a repository, or to archive or remove a workspace.
 //!
 //! They run on a Tokio runtime of their own thread, because the control plane's client speaks on Tokio and the
@@ -35,6 +35,7 @@ use komrade_review_client::{
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
+use komrade_walkie_talkie_client::WalkieTalkieClient;
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError,
     FilesIn, RemoveWorkspace, UnfinishedEnd, WorkspaceAddress, WorkspacesClient,
@@ -172,6 +173,7 @@ struct Clients {
     review: ReviewClient,
     sessions: SessionsClient,
     workspaces: WorkspacesClient,
+    mail: WalkieTalkieClient,
     starting: Starting,
 }
 
@@ -185,6 +187,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
     let sessions = SessionsClient::new(control.clone());
     let workspaces = WorkspacesClient::new(patient);
     Ok(Clients {
+        mail: WalkieTalkieClient::new(control.clone()),
         starting: Starting {
             fleet: FleetClient::new(control.clone()),
             sessions: sessions.clone(),
@@ -206,6 +209,7 @@ async fn serve(
         review,
         sessions,
         workspaces,
+        mail,
         starting,
     }: Clients,
     configuration: FollowConfiguration,
@@ -224,6 +228,7 @@ async fn serve(
     let mut following: Option<JoinHandle<()>> = None;
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
+    let mut following_mail: Option<JoinHandle<()>> = None;
     let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
@@ -317,6 +322,25 @@ async fn serve(
                         message: Input::Fleet,
                         refused: Input::FleetRefused,
                         ended: Input::FleetEnded,
+                    },
+                    configuration.clone(),
+                    arrived.clone(),
+                )));
+            }
+            Effect::FollowMail => {
+                if let Some(stream) = following_mail.take() {
+                    stream.abort();
+                }
+                let mail = mail.clone();
+                following_mail = Some(tokio::spawn(follow_state(
+                    move || {
+                        let mail = mail.clone();
+                        async move { Ok(mail.follow().await?) }
+                    },
+                    Says {
+                        message: Input::Mail,
+                        refused: Input::MailRefused,
+                        ended: Input::MailEnded,
                     },
                     configuration.clone(),
                     arrived.clone(),
@@ -695,6 +719,7 @@ async fn serve(
         following,
         following_sessions,
         following_fleet,
+        following_mail,
         following_layouts,
     ];
     let one_each = one_each.into_iter().flatten();

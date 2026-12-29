@@ -23,7 +23,7 @@ fn live() -> Shell {
 }
 
 #[test]
-fn a_window_that_opens_follows_the_inbox_the_sessions_and_the_fleet_and_heard_nothing_yet() {
+fn a_window_that_opens_follows_each_of_its_streams_and_heard_nothing_yet() {
     let mut shell = Shell::new();
 
     let effects = shell.handle(ShellInput::WindowOpened, morning());
@@ -33,6 +33,7 @@ fn a_window_that_opens_follows_the_inbox_the_sessions_and_the_fleet_and_heard_no
         Stream::Sessions,
         Stream::Fleet,
         Stream::Layouts,
+        Stream::Mail,
     ];
     assert_eq!(effects, streams.map(ShellEffect::Follow));
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
@@ -95,13 +96,16 @@ fn the_list_of_the_factories_has_the_keys_until_it_closes() {
 }
 
 #[test]
-fn the_stream_of_the_fleet_is_followed_again_when_it_ends() {
-    let mut shell = live();
-    shell.handle(ShellInput::Heard(Stream::Fleet), noon());
-    let ended = shell.handle(ShellInput::Ended(Stream::Fleet), noon());
-    assert_eq!(ended, [ShellEffect::Follow(Stream::Fleet)]);
-    assert_eq!(shell.connection(&Stream::Fleet), Connection::Connecting);
-    assert_eq!(shell.connection(&Stream::Inbox), Connection::Live);
+fn the_streams_of_the_fleet_and_of_my_mailbox_are_followed_again_when_they_end() {
+    for stream in [Stream::Fleet, Stream::Mail] {
+        let mut shell = live();
+        shell.handle(ShellInput::Heard(stream.clone()), noon());
+        assert_eq!(shell.connection(&stream), Connection::Live);
+        let ended = shell.handle(ShellInput::Ended(stream.clone()), noon());
+        assert_eq!(ended, [ShellEffect::Follow(stream.clone())]);
+        assert_eq!(shell.connection(&stream), Connection::Connecting);
+        assert_eq!(shell.connection(&Stream::Inbox), Connection::Live);
+    }
 }
 
 #[test]

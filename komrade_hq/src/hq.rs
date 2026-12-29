@@ -16,8 +16,10 @@ use komrade_hq_change::{
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
-    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
+    InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WaitingMail,
+    WorkspaceEnd,
 };
+use komrade_hq_mail::{MailEvent, MailInput, MailMessage, MailState};
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
     LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
@@ -76,6 +78,12 @@ pub enum Input {
     FleetRefused(Refusal),
     /// The stream of the fleet ended after it was open.
     FleetEnded,
+    /// The stream of my mailbox brought a message.
+    Mail(MailMessage),
+    /// The stream of my mailbox did not open. The tasks try again, and say so each time.
+    MailRefused(Refusal),
+    /// The stream of my mailbox ended after it was open.
+    MailEnded,
     /// The stream of how the tabs of the workspaces are laid out brought a message.
     Layouts(LayoutMessage),
     /// That stream did not open. The tasks try again, and say so each time.
@@ -239,6 +247,9 @@ pub enum Effect {
     /// Open the stream of the fleet, in the place of the one that is followed, and try until it opens. Each try that
     /// fails comes back as [`Input::FleetRefused`], and each message as [`Input::Fleet`].
     FollowFleet,
+    /// Open the stream of my mailbox, in the place of the one that is followed, and try until it opens. Each try that
+    /// fails comes back as [`Input::MailRefused`], and each message as [`Input::Mail`].
+    FollowMail,
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
     /// [`Input::Layouts`].
@@ -371,6 +382,7 @@ pub enum Event {
     Tabs(TabsEvent),
     Start(StartEvent),
     Factories(FactoriesEvent),
+    Mail(MailEvent),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -382,6 +394,7 @@ pub enum Routed {
     Terminal(TerminalInput),
     Start(StartInput),
     Factories(FactoriesInput),
+    Mail(MailInput),
     Task(Effect),
     /// Hand the terminals [`TerminalInput::Woke`] at this moment.
     WakeTheTerminals(Timestamp),
@@ -573,6 +586,23 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Factories(FactoriesEvent::Gone) => {
             vec![Routed::Shell(ShellInput::FactoriesClosed)]
         }
+        Event::Mail(MailEvent::WaitsForMe(waits)) => {
+            let waits = waits.into_iter().map(|it| WaitingMail {
+                session: it.session,
+                from: it.from,
+                since: it.sent_at,
+            });
+            vec![Routed::Inbox(InboxInput::MailWaits(waits.collect()))]
+        }
+        // They come of mail that is in sight, and no window shows any yet.
+        Event::Mail(
+            MailEvent::Follow(_)
+            | MailEvent::ListAsked { .. }
+            | MailEvent::MessagesAsked { .. }
+            | MailEvent::MarkAsked { .. }
+            | MailEvent::SearchEntered
+            | MailEvent::SearchLeft,
+        ) => Vec::new(),
         Event::Start(StartEvent::Opened) => vec![Routed::Shell(ShellInput::DialogOpened)],
         Event::Start(StartEvent::Closed) => vec![Routed::Shell(ShellInput::DialogClosed)],
         Event::Start(StartEvent::PlacesAsked { question, after }) => {
@@ -714,6 +744,7 @@ pub struct Hq {
     change: ChangeState,
     start: StartState,
     factories: Factories,
+    mail: MailState,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -745,6 +776,7 @@ impl Hq {
             change,
             start: StartState::preferring(settings.start),
             factories: Factories::default(),
+            mail: MailState::new(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
                 ..TerminalConfig::default()
@@ -912,6 +944,24 @@ impl Hq {
                 refusal,
             })],
             Input::FleetEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Fleet))],
+            Input::Mail(message) => vec![
+                Routed::Shell(ShellInput::Heard(Stream::Mail)),
+                Routed::Mail(MailInput::Mine(message)),
+            ],
+            Input::MailRefused(refusal) => {
+                let refused = Routed::Shell(ShellInput::Refused {
+                    stream: Stream::Mail,
+                    refusal,
+                });
+                match refusal {
+                    Refusal::NotServed | Refusal::NotKnown => {
+                        vec![refused, Routed::Mail(MailInput::NotServed)]
+                    }
+                    // What waited for me does so still, as far as anybody knows.
+                    Refusal::Unreachable => vec![refused],
+                }
+            }
+            Input::MailEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Mail))],
             Input::Layouts(message) => vec![Routed::Shell(ShellInput::Layouts(message))],
             Input::LayoutsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
                 stream: Stream::Layouts,
@@ -1132,6 +1182,7 @@ impl Hq {
                         ShellEffect::Follow(Stream::Inbox) => Effect::Follow { unread },
                         ShellEffect::Follow(Stream::Sessions) => Effect::FollowSessions,
                         ShellEffect::Follow(Stream::Fleet) => Effect::FollowFleet,
+                        ShellEffect::Follow(Stream::Mail) => Effect::FollowMail,
                         ShellEffect::Follow(Stream::Layouts) => Effect::FollowLayouts,
                         ShellEffect::Follow(Stream::Change(_)) => Effect::LookAt {
                             changes: self.shell.looking().cloned().collect(),
@@ -1188,6 +1239,10 @@ impl Hq {
             Routed::Factories(input) => {
                 let events = self.factories.handle(input);
                 events.into_iter().map(Event::Factories).collect()
+            }
+            Routed::Mail(input) => {
+                let events = self.mail.handle(input, now);
+                events.into_iter().map(Event::Mail).collect()
             }
             Routed::Start(input) => {
                 let input = match input {
@@ -1461,7 +1516,7 @@ pub mod fixtures {
     use komrade_review_client::{Attachment, ReadFileError};
     use komrade_workspaces_client::{MergedAt, NestedRepository, NestedWork, ToGiveUp, WorkToLose};
 
-    use super::{Effect, Failure, FleetMessage, Input};
+    use super::{Effect, Failure, FleetMessage, Input, MailMessage};
 
     /// What comes of adopting a worktree without a daemon.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -1847,6 +1902,11 @@ pub mod fixtures {
             row.attachments.extend(more);
         }
         message
+    }
+
+    /// My mailbox as the first message of a stream: one question waits for me, of a session of the inbox.
+    pub fn mail_at(now: komrade_hq_shell::Timestamp) -> MailMessage {
+        komrade_hq_mail::fixtures::mine_at(now)
     }
 
     /// The inbox as the first message of a stream.

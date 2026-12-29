@@ -18,9 +18,9 @@ use komrade_control_server::{
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
-use komrade_hq::hq::{Command, Effect, Hq, Input, View};
+use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
 use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
-use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
+use komrade_hq_inbox::{Filter, InboxCommand, WorkspaceEnd};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, ShellCommand, Tab, TabCommand, Toast, ToastTone,
 };
@@ -42,6 +42,7 @@ use komrade_sessions_client::{
     TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
+use komrade_walkie_talkie_client::{Kind, MyMail, MyMailChange, Waiting, WalkieTalkie};
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
     CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState,
@@ -1592,6 +1593,46 @@ impl FeatureServer for OneProject {
     fn followers_changed(&self, _: usize) {}
 }
 
+/// My mailbox, with a question that waits for me from a session that no row has.
+struct MyMailbox(Publisher<MyMailChange>);
+
+impl FeatureServer for MyMailbox {
+    type Feature = WalkieTalkie;
+
+    async fn carry_out(&self, _: Actor, operation: <WalkieTalkie as Feature>::Operation) -> Reply {
+        panic!("the app asks nothing of the mail: {operation:?}");
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<MyMail> {
+        let question = Waiting {
+            message: "msg-7f3a9c-1".parse().unwrap(),
+            safehouse: "sh-7f3a9c-1".parse().unwrap(),
+            kind: Kind::Question,
+            from: "claude@platform/api".parse().unwrap(),
+            session: Some(SessionId::from("elsewhere")),
+            subject: None,
+            sent_at: nine(),
+        };
+        Ok(first_snapshot(MyMail {
+            me: "tom".parse().unwrap(),
+            unread: 1,
+            waits: vec![question],
+            safehouses: Vec::new(),
+            unreadable: Vec::new(),
+        }))
+    }
+
+    fn publisher(&self) -> &Publisher<MyMailChange> {
+        &self.0
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
 /// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the
 /// test. The first question finds them still reading.
 struct Making {
@@ -2223,5 +2264,29 @@ async fn the_switch_of_factories_follows_the_fleet() {
     let name = "workshop".parse().unwrap();
     changes.publish(Revision::new(2), DirectoryChange::FactoryRemoved { name });
     app.until(|view| view.switch.is_none()).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_question_to_me_reaches_the_inbox_by_the_stream_of_my_mailbox() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.mount(MyMailbox(Publisher::new())).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let mut app = App::open(&socket);
+    let now = nine();
+    app.take(
+        Input::Review(fixtures::snapshot_without_project_at(now)),
+        now,
+    );
+
+    let only_what_needs_me = Command::Inbox(InboxCommand::Show {
+        filter: Filter::Inbox,
+    });
+    app.take(Input::Command(only_what_needs_me), now);
+
+    let view = app.until(|view| view.inbox.mail.is_some()).await;
+    assert_eq!(view.inbox.need_me, 1);
     server.stop().await;
 }
