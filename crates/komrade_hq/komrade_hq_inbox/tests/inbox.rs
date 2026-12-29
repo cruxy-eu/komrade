@@ -4492,7 +4492,7 @@ fn a_question_of_a_session_whose_directory_is_gone_is_said_on_its_line_too() {
     let tile = tiles(inbox.view()).next().expect("a tile");
     assert_eq!(tile.sign, Some(Sign::Waits));
     let stands = tile.sessions[0].stands.expect("somebody says it");
-    assert_eq!(stands.says, Some("waits for you"));
+    assert_eq!(stands.says, Some("waits for you, directory gone"));
 }
 
 #[test]

@@ -292,10 +292,10 @@ pub enum Tone {
 }
 
 impl Stands {
-    /// How a session stands of which a message waits for me since `since`, whatever became of its terminal.
-    pub(crate) fn waiting(since: Timestamp) -> Self {
+    /// How a session stands of which a message waits for me since `since`, and whose terminal is `state`.
+    pub(crate) fn waiting(since: Timestamp, state: TerminalState) -> Self {
         Self {
-            says: Some(words::sign(Sign::Waits)),
+            says: Some(words::waits(state)),
             tone: Tone::Sign(Sign::Waits),
             since: Some(since),
         }

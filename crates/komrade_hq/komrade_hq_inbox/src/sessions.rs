@@ -88,7 +88,10 @@ impl Sessions {
         // An agent that waits says since when itself.
         let is_of_its_mail = sign == Some(Sign::Waits) && self.sign_of_the_agent(id) != sign;
         let since = self.wait_since.get(id).filter(|_| is_of_its_mail);
-        Some(since.map_or_else(|| Stands::of(session), |since| Stands::waiting(*since)))
+        Some(match since {
+            Some(since) => Stands::waiting(*since, session.state),
+            None => Stands::of(session),
+        })
     }
 
     fn sign_of_the_agent(&self, id: &SessionId) -> Option<Sign> {
