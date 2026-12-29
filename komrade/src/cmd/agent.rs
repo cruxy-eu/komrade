@@ -500,7 +500,7 @@ fn parent() -> Option<u32> {
 }
 
 /// Returns once there is no process `process`.
-async fn exit_of(process: u32) {
+pub(super) async fn exit_of(process: u32) {
     let process = i32::try_from(process).ok().and_then(Pid::from_raw);
     let is_there = |process| test_kill_process(process) != Err(Errno::SRCH);
     while process.is_some_and(is_there) {

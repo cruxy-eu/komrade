@@ -3,7 +3,6 @@
 //! What I read is in the theme of the Walkie Talkie, and what an agent reads is plain. The facts come first in both.
 
 mod listen;
-mod question;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -50,8 +49,8 @@ const TRIES: usize = 3;
 /// How long a daemon that broke off has to come back before the next try.
 const BETWEEN_TRIES: Duration = Duration::from_secs(1);
 
+use crate::cmd::typed_question::{self as question, AsksArgs};
 pub use listen::{RadioListenArgs, radio_listen};
-use question::AsksArgs;
 
 /// What everything of `komrade radio` takes.
 #[derive(Args)]
@@ -1021,7 +1020,7 @@ fn print<T: Serialize>(
     Ok(())
 }
 
-fn body(text: Option<String>, file: Option<PathBuf>) -> Result<String, CmdError> {
+pub(super) fn body(text: Option<String>, file: Option<PathBuf>) -> Result<String, CmdError> {
     let Some(file) = file else {
         return Ok(text.unwrap_or_default());
     };
