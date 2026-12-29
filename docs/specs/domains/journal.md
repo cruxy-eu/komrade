@@ -61,7 +61,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 | Kind | Class | Its fields | Stated by |
 |---|---|---|---|
-| `forge-asked` | traffic | The host, the question, why (review began to work, was told to ask now, has new branches, or somebody waits), the outcome, how long, the cost, the budget left, its limit and when it resets | `komrade_review_github`, later the Forgejo adapter |
+| `forge-asked` | traffic | The host, the question, why (the feed began to work, somebody looks at a pull request, the feed was told to ask, checkouts have new branches, or somebody waits for the answer), the outcome, how long, and when the forge says so the cost, the budget left, its limit and when it resets | `komrade_review`, from what the feed of each forge says |
 | `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
 | `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
 | `pull-request-changed` | fact | The pull request, and what changed: opened, merged, closed, its checks | `komrade_review` |
@@ -97,7 +97,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 ```mermaid
 flowchart LR
-  GH["komrade_review_github<br/>its events"] --> BUS
+  GH["komrade_review_github<br/>what it asked"] --> RV
   RV["komrade_review<br/>ReviewEvent"] --> BUS
   WS["komrade_workspaces<br/>its events"] --> BUS
   SE["komrade_session<br/>its events"] --> BUS
