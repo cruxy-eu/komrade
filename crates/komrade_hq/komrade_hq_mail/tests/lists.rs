@@ -9,8 +9,10 @@ use common::{
     workspace,
 };
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_mail::{Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Shown, Within};
-use komrade_walkie_talkie_api::{ListSafehouses, MessagesOf};
+use komrade_hq_mail::{
+    Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, Shown, Within,
+};
+use komrade_walkie_talkie_api::{ListSafehouses, MessagesOf, MyMailChange};
 
 const ALL: MailCommand = MailCommand::Show {
     filter: Filter::All,
@@ -100,6 +102,57 @@ fn what_i_read_stays_where_it_is_until_i_go_on() {
     mail.does(MailCommand::Next);
     assert_eq!(mail.selected(), Some(id(1)));
     assert_eq!(mail.rows(), [id(1)]);
+}
+
+#[test]
+fn a_question_that_i_read_stays_in_the_list_until_it_is_answered() {
+    let mut mail = four();
+    mail.shows(Shown::Place);
+
+    mail.mine_is(mine(&[safehouse(1, API, 0)], &[waiting(1)]));
+    assert_eq!(mail.rows(), [id(3), id(1)]);
+    assert_eq!(mail.list().filters[0].count, 1);
+
+    mail.mine_is(mine(&[safehouse(1, API, 0)], &[]));
+    assert_eq!(mail.rows(), [id(3)], "I am at it");
+}
+
+#[test]
+fn the_one_i_am_at_stays_when_i_search_or_choose_the_filter_again() {
+    let mut mail = four();
+    mail.shows(Shown::Place);
+    mail.does(MailCommand::Choose { safehouse: id(3) });
+    mail.mine_is(mine(&[safehouse(1, API, 1)], &[waiting(1)]));
+    let unread = MailCommand::Show {
+        filter: Filter::Unread,
+    };
+
+    let commands = [
+        MailCommand::OpenSearch,
+        search("subject"),
+        MailCommand::CloseSearch,
+        unread,
+    ];
+    for command in commands {
+        mail.does(command.clone());
+        assert_eq!(mail.selected(), Some(id(3)), "{command:?}");
+    }
+
+    mail.does(search("subject 1"));
+    assert_eq!(mail.selected(), Some(id(1)), "it has not these words");
+}
+
+#[test]
+fn a_list_says_whether_there_are_older_ones_only_when_the_daemon_did() {
+    let mut mail = four();
+    mail.shows(Shown::Place);
+    assert_eq!(mail.list().older, Older::NotKnown);
+
+    mail.shows(Shown::Workspace(workspace()));
+    assert_eq!(mail.list().older, Older::NotKnown);
+    mail.said(of_workspace(), opened(Some(4)));
+    mail.takes(answers(Ok(vec![4])));
+    assert_eq!(mail.list().older, Older::None);
 }
 
 #[test]
@@ -317,7 +370,7 @@ fn a_change_of_before_the_snapshot_changes_nothing() {
         state: mine(&[safehouse(5, API, 1)], &[]),
     })));
 
-    mail.mine_is(mine(&[], &[]));
+    mail.changes(MyMailChange::SafehouseLeft { id: id(5) });
 
     assert_eq!(mail.rows(), [id(5), id(3)], "the selected one stays");
 }

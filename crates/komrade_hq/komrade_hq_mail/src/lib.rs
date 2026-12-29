@@ -29,4 +29,4 @@ pub use reading::QuestionId;
 pub use state::{
     Attention, MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid,
 };
-pub use view::{Contact, Empty, FilterView, ListView, MailView, OpenView, RowView, Shown};
+pub use view::{Contact, Empty, FilterView, ListView, MailView, Older, OpenView, RowView, Shown};

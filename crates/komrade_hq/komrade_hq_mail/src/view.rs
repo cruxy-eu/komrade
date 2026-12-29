@@ -36,8 +36,7 @@ pub struct ListView {
     pub empty: Option<Empty>,
     /// The safehouses that the daemon cannot read, which no filter hides.
     pub unreadable: Vec<SafehouseId>,
-    /// Whether the daemon has older ones that are not listed.
-    pub more: bool,
+    pub older: Older,
     /// Why the list may not be current, in the words of the daemon.
     pub trouble: Option<String>,
 }
@@ -50,12 +49,21 @@ pub struct FilterView {
     pub is_on: bool,
 }
 
+/// Whether the daemon has older safehouses that are not listed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Older {
+    None,
+    NotListed,
+    NotKnown,
+}
+
 /// Why a list has no row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Empty {
     /// The daemon said nothing yet.
     NotRead,
     NoMail,
+    /// Nothing is unread, and nothing waits for me.
     NothingUnread,
     NothingWaits,
     /// The search finds none.

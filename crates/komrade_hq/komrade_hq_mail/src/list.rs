@@ -7,11 +7,12 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::{ProjectName, SafehouseId};
 use komrade_walkie_talkie_api::{LastMessage, ListedSafehouse, MyMail};
 
-use crate::view::{Empty, FilterView, ListView, RowView, Shown};
+use crate::view::{Empty, FilterView, ListView, Older, RowView, Shown};
 
 /// What has to be left for me in a safehouse for it to be listed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Filter {
+    /// What is unread, and what waits for me though I read it.
     Unread,
     WaitsForMe,
     All,
@@ -89,7 +90,7 @@ impl Row {
 
     fn passes(&self, filter: Filter) -> bool {
         match filter {
-            Filter::Unread => self.left.unread > 0,
+            Filter::Unread => self.left.is_something(),
             Filter::WaitsForMe => self.left.waits,
             Filter::All => true,
         }
@@ -162,7 +163,7 @@ pub(crate) struct Listed<'a> {
     /// Missing while the daemon said nothing.
     pub(crate) safehouses: Option<&'a [ListedSafehouse]>,
     pub(crate) unreadable: &'a [SafehouseId],
-    pub(crate) more: bool,
+    pub(crate) older: Older,
     pub(crate) mine: Option<&'a MyMail>,
     pub(crate) within: &'a Within,
 }
@@ -244,25 +245,25 @@ impl List {
         }
     }
 
-    /// The selection goes to the first one, when the one that is selected is not among what I asked for.
-    fn lists_something_else(&mut self) {
-        let words = self.words();
-        let is_kept = |it: &Selected| it.row.passes(self.filter) && it.row.has(&words);
-        if self.selected.as_ref().is_some_and(|it| !is_kept(it)) {
-            self.selected = None;
-        }
+    /// Keeps the selected one when it is among what I asked for just now, and goes to the first one otherwise.
+    fn keep_the_selected_if(&mut self, is_asked_for: impl Fn(&Row) -> bool) {
+        self.selected.take_if(|it| !is_asked_for(&it.row));
         self.select_something();
     }
 
     pub(crate) fn show(&mut self, filter: Filter) {
-        self.filter = filter;
-        self.lists_something_else();
+        // The one that I am at may have nothing left in it since I went there, and stays all the same.
+        if filter != self.filter {
+            self.filter = filter;
+            self.keep_the_selected_if(|row| row.passes(filter));
+        }
     }
 
     /// Has the search be `query`, or ends it with none.
     pub(crate) fn search(&mut self, query: Option<String>) {
         self.search = query;
-        self.lists_something_else();
+        let words = self.words();
+        self.keep_the_selected_if(|row| row.has(&words));
     }
 
     /// What the search lists stays, and a search without a word ends.
@@ -386,7 +387,7 @@ impl List {
             empty: rows.is_empty().then(|| self.empty(listed)),
             rows,
             unreadable: listed.unreadable.to_vec(),
-            more: listed.more,
+            older: listed.older,
             trouble,
         }
     }

@@ -13,7 +13,7 @@ use komrade_walkie_talkie_api::{
 
 use crate::list::{Filter, List, Listed, Toward, Within};
 use crate::reading::{QuestionId, Reading};
-use crate::view::{Contact, MailView, OpenView, Shown};
+use crate::view::{Contact, MailView, Older, OpenView, Shown};
 
 /// How many safehouses of a workspace are listed.
 const MOST_OF_A_WORKSPACE: usize = 50;
@@ -440,7 +440,8 @@ impl MailState {
             Shown::Place => Listed {
                 safehouses: self.mine.as_ref().map(|it| it.safehouses.as_slice()),
                 unreadable: self.mine.as_ref().map_or(&[], |it| &it.unreadable),
-                more: false,
+                // My mailbox does not say how many it leaves out.
+                older: Older::NotKnown,
                 mine: self.mine.as_ref(),
                 within: &self.within,
             },
@@ -449,7 +450,11 @@ impl MailState {
                 Listed {
                     safehouses: listed.map(|it| it.safehouses.as_slice()),
                     unreadable: listed.map_or(&[], |it| &it.unreadable),
-                    more: listed.is_some_and(|it| it.more),
+                    older: match listed.map(|it| it.more) {
+                        Some(true) => Older::NotListed,
+                        Some(false) => Older::None,
+                        None => Older::NotKnown,
+                    },
                     mine: self.mine.as_ref(),
                     within: &Within::Everything,
                 }
