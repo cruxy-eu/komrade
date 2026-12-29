@@ -1,10 +1,10 @@
 //! What is decided, as I read it from the decision log.
 
 use chrono::TimeDelta;
-use komrade_control_api::{Change, Revision, StreamMessage};
+use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
     Ended, Filter, How, ItemId, Kept, LogSaid, QuestionsCommand, QuestionsEvent, QuestionsInput,
-    QuestionsState, Reference, Shown, fixtures, words,
+    QuestionsState, Reference, RowIs, Shown, fixtures, words,
 };
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::{ItemNumber, SessionId};
@@ -126,6 +126,71 @@ fn what_ends_while_i_look_is_read_and_the_older_ones_stay() {
     // More than one part ended since: what is between them is not here.
     reads(&mut state, ReadLog::default(), page(&["g", "f"], Some("f")));
     assert!(has(&state, &["g", "f"]) && state.view().has_older);
+}
+
+/// The daemon says of all of these that they are over.
+fn are_over(state: &mut QuestionsState, over: Vec<api::Over>) -> Option<ReadLog> {
+    let all = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(0),
+        revision: Revision::new(1),
+        state: api::OpenQuestions {
+            over,
+            ..api::OpenQuestions::default()
+        },
+    });
+    asks(&state.handle(QuestionsInput::Said(all), at(0)))
+}
+
+#[test]
+fn what_ended_is_there_also_when_the_log_was_read_before_it_was_kept() {
+    let mut state = at_decided();
+    let ended = |name, how, seconds| api::Over {
+        at: at(seconds),
+        ..over(name, how)
+    };
+    reads(&mut state, ReadLog::default(), page(&["b", "a"], Some("a")));
+    let told = vec![
+        ended("old", api::How::WentOn, 0),
+        ended("c", api::How::NotKnown, 5),
+        ended("d", api::How::WentOn, 6),
+    ];
+    assert_eq!(are_over(&mut state, told), Some(ReadLog::default()));
+    assert!(has(&state, &["d", "c", "b", "a"]));
+
+    // This read was before they were kept. The one that is older than all of these comes with the older ones.
+    reads(&mut state, ReadLog::default(), page(&["b", "a"], Some("a")));
+    assert!(has(&state, &["d", "c", "b", "a"]));
+    let last = QuestionsCommand::GoTo(ItemId::Question(fixtures::id_of("a")));
+    does(&mut state, last);
+    reads(&mut state, before("a"), page(&[], None));
+    does(&mut state, QuestionsCommand::ShowOlder);
+    reads(&mut state, before("a"), page(&["old"], None));
+    assert!(has(&state, &["d", "c", "b", "a", "old"]));
+
+    // Now they are kept.
+    are_over(&mut state, vec![ended("c", api::How::NotKnown, 5)]);
+    let all = page(&["d", "c", "b"], Some("b"));
+    reads(&mut state, ReadLog::default(), all);
+    assert!(has(&state, &["d", "c", "b", "a", "old"]));
+    // The daemon knows better how it ended than what was read says.
+    let better = api::How::InItsTerminal { given: None };
+    are_over(&mut state, vec![ended("c", better, 5)]);
+    let RowIs::Decided(ended) = &state.view().rows[1].is else {
+        panic!("it is decided")
+    };
+    assert!(matches!(ended.how, How::AnsweredInItsTerminal { .. }));
+}
+
+#[test]
+fn what_ends_during_a_read_that_fails_is_read_all_the_same() {
+    let mut state = at_decided();
+    assert_eq!(something_ends(&mut state), None);
+    let fails = || LogSaid::NotRead {
+        reason: "the disk is gone".to_owned(),
+    };
+    let again = reads(&mut state, ReadLog::default(), fails());
+    assert_eq!(again, Some(ReadLog::default()));
+    assert_eq!(reads(&mut state, ReadLog::default(), fails()), None);
 }
 
 #[test]

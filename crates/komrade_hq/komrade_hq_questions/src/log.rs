@@ -3,11 +3,11 @@
 use std::collections::BTreeSet;
 
 use komrade_kernel::QuestionId;
-use komrade_questions_api::{LogPage, ReadLog};
+use komrade_questions_api::{LogPage, Over, ReadLog};
 
 use crate::open::{self, Toward};
 use crate::question::{DecidedQuestion, ItemId};
-use crate::state::{Kept, RowView};
+use crate::state::{Kept, RowIs, RowView};
 
 /// What came of reading the decision log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,7 +25,11 @@ pub enum LogSaid {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Log {
     kept: Kept,
-    /// The newest first.
+    /// What I read of it, the newest first.
+    read: Vec<RowView>,
+    /// What the daemon told of those that ended last. It tells that before it is in the log.
+    told: Vec<DecidedQuestion>,
+    /// Both together, each question once.
     rows: Vec<RowView>,
     at: Option<ItemId>,
     older: Option<QuestionId>,
@@ -64,8 +68,41 @@ impl Log {
     /// These are all of them.
     pub(crate) fn is(&mut self, decided: Vec<DecidedQuestion>) {
         self.kept = Kept::Kept;
-        self.rows = decided.into_iter().map(RowView::from).collect();
+        self.read = decided.into_iter().map(RowView::from).collect();
         self.older = None;
+        self.joins();
+    }
+
+    /// These are the ones that ended last, as the daemon tells it.
+    pub(crate) fn hears(&mut self, over: &[Over]) {
+        self.told = over.iter().map(DecidedQuestion::from).collect();
+        self.joins();
+    }
+
+    /// Puts what was told among what was read. It is as new as the log or newer.
+    fn joins(&mut self) {
+        self.rows = self.read.clone();
+        if self.kept == Kept::Kept {
+            for told in &self.told {
+                let at = told.ended.at;
+                let row = RowView::from(told.clone());
+                let mut rows = self.rows.iter_mut();
+                if let Some(same) = rows.find(|it| it.question.id == row.question.id) {
+                    *same = row;
+                    continue;
+                }
+                let is_not_after = |it: &RowView| match &it.is {
+                    RowIs::Decided(ended) => ended.at <= at,
+                    RowIs::Open { .. } | RowIs::Left => false,
+                };
+                match self.rows.iter().position(is_not_after) {
+                    Some(place) => self.rows.insert(place, row),
+                    // It is among the older ones, which are read as a whole.
+                    None if self.older.is_some() && !self.read.is_empty() => {}
+                    None => self.rows.push(row),
+                }
+            }
+        }
         self.stays_at_a_row();
     }
 
@@ -123,11 +160,12 @@ impl Log {
             LogSaid::Page(page) => {
                 self.kept = Kept::Kept;
                 self.take(read, page);
-                self.stays_at_a_row();
+                self.joins();
             }
             LogSaid::NotServed => {
                 *self = Self {
                     kept: Kept::NotYet,
+                    told: std::mem::take(&mut self.told),
                     ..Self::default()
                 };
                 return None;
@@ -138,15 +176,15 @@ impl Log {
             }
             LogSaid::NotRead { reason } => {
                 self.not_read = Some(reason);
-                self.is_behind = false;
-                return None;
+                // What ended meanwhile is read all the same.
+                return self.is_behind.then(|| self.read_the_last()).flatten();
             }
         }
         if self.is_behind {
             return self.read_the_last();
         }
         // A part of which nothing can be read has no row that leads further.
-        match self.rows.is_empty() {
+        match self.read.is_empty() {
             true => self.read_older(),
             false => None,
         }
@@ -161,8 +199,8 @@ impl Log {
             .collect();
         let is_new = |row: &RowView| rows.iter().any(|it| it.question.id == row.question.id);
         if read.before.is_some() {
-            self.rows.retain(|it| !is_new(it));
-            self.rows.extend(rows);
+            self.read.retain(|it| !is_new(it));
+            self.read.extend(rows);
             self.unreadable.extend(unreadable);
             self.older = page.older;
             return;
@@ -170,22 +208,22 @@ impl Log {
         // What I read before of the older ones stays, when nothing is missing between them.
         let last = rows.last().map(|it| &it.question.id);
         let joins = self
-            .rows
+            .read
             .iter()
             .position(|it| Some(&it.question.id) == last);
         match joins {
             Some(joins) => {
-                let mut older = self.rows.split_off(joins + 1);
+                let mut older = self.read.split_off(joins + 1);
                 older.retain(|it| !is_new(it));
                 if older.is_empty() {
                     self.older = page.older;
                 }
-                self.rows = rows;
-                self.rows.extend(older);
+                self.read = rows;
+                self.read.extend(older);
                 self.unreadable.extend(unreadable);
             }
             None => {
-                self.rows = rows;
+                self.read = rows;
                 self.unreadable = unreadable.collect();
                 self.older = page.older;
             }

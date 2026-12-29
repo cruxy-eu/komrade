@@ -616,6 +616,7 @@ impl QuestionsState {
         }
         if let Some(followed) = &self.followed {
             self.said = Said::Open(said::open(followed));
+            self.log.hears(&followed.over);
         }
     }
 

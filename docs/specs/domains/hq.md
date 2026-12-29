@@ -825,6 +825,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   One that I answered in its terminal can say that nobody knows with what.
 - **`Decided` is read from the [decision log](questions.md#the-decision-log), in parts.**
   The last one leads to those before it, by a key and by "Show older ones", and what ends while I look is read again.
+  The daemon tells that something ended before it is in the log, so what it tells stands there too, each question once.
   Of one that ended without my answer it says what is known of that, and what I had answered.
 - **What is wrong is said over the list**: that what I decide now is not kept, that the log could not be read, and how many questions cannot be.
   A daemon that keeps none says so in the place of the question.
