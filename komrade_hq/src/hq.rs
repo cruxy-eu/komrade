@@ -10,6 +10,7 @@ use std::path::PathBuf;
 
 use std::time::Duration;
 
+use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
@@ -232,6 +233,9 @@ pub enum Command {
     /// Something I did in the command palette.
     Palette(PaletteCommand),
 }
+
+/// How long `⏎` does nothing after it went back from the Hotline, where nothing waited any more.
+const ENTER_RESTS_FOR: TimeDelta = TimeDelta::seconds(1);
 
 /// What a key that I pressed does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -676,12 +680,19 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Hotline(HotlineEvent::Waits(waits)) => {
             vec![Routed::Inbox(InboxInput::HotlineWaits(waits))]
         }
-        Event::Hotline(HotlineEvent::SafehouseAsked { safehouse, message }) => vec![
-            Routed::Shell(ShellInput::Command(ShellCommand::Show(
-                Screen::WalkieTalkie,
-            ))),
-            Routed::Mail(MailInput::OpenAt { safehouse, message }),
-        ],
+        // The mail brings itself to the front, once it has that safehouse.
+        Event::Hotline(HotlineEvent::SafehouseAsked { safehouse, message }) => {
+            vec![Routed::Mail(MailInput::OpenAt { safehouse, message })]
+        }
+        Event::Hotline(HotlineEvent::SessionIsGone) => {
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new("session".to_owned()),
+                tone: ToastTone::Warning,
+                title: "The session that asked is gone".to_owned(),
+                reason: "It ended, or the daemon does not say what the sessions do now.".to_owned(),
+                button: None,
+            }))]
+        }
         Event::Hotline(HotlineEvent::SessionAsked { workspace, session }) => {
             vec![Routed::Inbox(InboxInput::GoToSession {
                 workspace,
@@ -785,9 +796,16 @@ pub fn route(event: Event) -> Vec<Routed> {
             about: ToastSubject::new("safehouse".to_owned()),
             tone: ToastTone::Warning,
             title: "The safehouse of that question is not in the list".to_owned(),
-            reason: "It is of another factory, or older than what your mailbox has.".to_owned(),
+            reason: "It is older than what your mailbox has.".to_owned(),
             button: None,
         }))],
+        Event::Mail(MailEvent::PlaceAsked) => {
+            let show = ShellCommand::Show(Screen::WalkieTalkie);
+            vec![Routed::Shell(ShellInput::Command(show))]
+        }
+        Event::Mail(MailEvent::WentOutside { project }) => {
+            vec![Routed::Factories(FactoriesInput::WentOutside { project })]
+        }
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
@@ -978,6 +996,8 @@ pub struct Hq {
     /// What the window shows of the palette, while it is open.
     palette: Option<PaletteView<Command>>,
     last_key: LastKey,
+    /// Until when `⏎` does nothing, after the one that left the Hotline.
+    enter_rests_until: Option<Timestamp>,
 }
 
 impl Hq {
@@ -1011,6 +1031,7 @@ impl Hq {
             fronts: Fronts::default(),
             palette: None,
             last_key: LastKey::default(),
+            enter_rests_until: None,
         }
     }
 
@@ -1051,6 +1072,7 @@ impl Hq {
     /// Takes in one input at the moment `now`, and returns what the tasks of the app have to do.
     pub fn handle(&mut self, input: Input, now: Timestamp) -> Vec<Effect> {
         let time_passed = input == Input::TimePassed;
+        let enters = input == Input::Command(Command::Hotline(HotlineCommand::OpenSelected));
         let mut effects = Vec::new();
         // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
         let mut waiting: Vec<Routed> = self.routed(input, now).into_iter().rev().collect();
@@ -1072,6 +1094,10 @@ impl Hq {
             effects.push(Effect::KeepInFront(left));
         }
         self.show_the_palette();
+        // I may be at a session again, where a second one would be typed.
+        if enters && self.shell.front() == Screen::Workspace {
+            self.enter_rests_until = Some(now + ENTER_RESTS_FOR);
+        }
         effects
     }
 
@@ -1631,7 +1657,7 @@ impl Hq {
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
     /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
-    /// first. A toast is dismissed by a key that nobody else wants.
+    /// first. The Hotline alone comes before the shell while I am there. A toast is dismissed by a key that nobody else wants.
     pub fn command_for(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
         if self.palette.is_some() {
@@ -1676,7 +1702,8 @@ impl Hq {
         let of_the_place = match self.shell.front() {
             Screen::Workspace => None,
             Screen::WalkieTalkie => self.mail.command_for(key, focus).map(Command::Mail),
-            Screen::Hotline => self.hotline.command_for(key, focus).map(Command::Hotline),
+            // It was asked before the shell.
+            Screen::Hotline => None,
         };
         let of_the_list = || self.inbox.command_in_a_place(key, focus);
         of_the_place.or_else(|| of_the_list().map(Command::Inbox))
@@ -1731,6 +1758,9 @@ impl Hq {
     }
 
     fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
+        if key == "enter" && self.enter_rests_until.is_some_and(|it| now < it) {
+            return Pressed::Done;
+        }
         let both = self
             .shell
             .first_key(now)

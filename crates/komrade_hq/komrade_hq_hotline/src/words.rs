@@ -6,7 +6,7 @@ use komrade_walkie_talkie_api::{Advice, Undoing, Waiting};
 
 use crate::item::{Blocked, Closer, Item, Standing};
 use crate::order::Group;
-use crate::state::{Left, RowView};
+use crate::state::{Left, NoTextYet, NotKnown, RowView};
 
 pub const SILENCE: &str = "Radio silence";
 pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
@@ -14,6 +14,7 @@ pub const GO_BACK: &str = "Go back";
 pub const NEW_VERSION: &str = "asked anew";
 pub const CUT: &str = "There is more in its safehouse.";
 pub const TEXT_ON_ITS_WAY: &str = "Its text is on its way.";
+pub const NO_TEXT: &str = "The daemon does not say its text here.";
 
 pub fn group(group: Group) -> &'static str {
     match group {
@@ -63,12 +64,22 @@ pub fn text(question: &Waiting) -> Option<String> {
 }
 
 /// Whether there is more of its text than the row has.
-pub fn more(item: &Item) -> Option<&'static str> {
-    let question = item.question()?;
-    match (item.lacks_its_text(), question.cut) {
-        (true, _) => Some(TEXT_ON_ITS_WAY),
-        (false, Some(_)) => Some(CUT),
-        (false, None) => None,
+pub fn more(row: &RowView) -> Option<&'static str> {
+    match row.lacks {
+        Some(NoTextYet::OnItsWay) => Some(TEXT_ON_ITS_WAY),
+        Some(NoTextYet::NobodyHasIt) => Some(NO_TEXT),
+        None => row.item.question()?.cut.map(|_| CUT),
+    }
+}
+
+/// That nobody can say that nothing waits, and what would come of it.
+pub fn not_known(what: NotKnown) -> (&'static str, &'static str) {
+    match what {
+        NotKnown::Mail => ("Asking what waits for you…", ""),
+        NotKnown::Sessions => (
+            "Nobody says what the sessions do now.",
+            "One of them may wait for a permission.",
+        ),
     }
 }
 
@@ -83,19 +94,13 @@ pub fn undoing(item: &Item) -> Option<&'static str> {
     }
 }
 
-/// Why it recommends the answer that it does.
-pub fn recommended(why: &str) -> String {
-    format!("Recommended: {}", on_one_line(why))
-}
-
 /// Why it recommends nothing, or that it does not say.
 pub fn recommends_nothing(advice: Option<&Advice>) -> Option<String> {
     match advice {
         Some(Advice::Recommends { .. }) => None,
-        Some(Advice::NoPreference { why }) => Some(format!(
-            "It recommends nothing: {}",
-            on_one_line(why.as_str())
-        )),
+        Some(Advice::NoPreference { why }) => {
+            Some(komrade_hq_shell::words::recommends_nothing(why.as_str()))
+        }
         Some(Advice::Unknown) | None => Some("It does not say what it recommends.".to_owned()),
     }
 }

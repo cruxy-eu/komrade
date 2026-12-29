@@ -267,7 +267,7 @@ This is about the others.
 
 **Recommendation: from the palette, and with a key of its own once one is used daily.**
 The list stays what it is, and what waits for me from any of them is in `Inbox`.
-The Walkie Talkie, the first place, is built that way, and the card in `Inbox` that says what waits for me opens it too.
+The Walkie Talkie, the first place, is built that way, and a row of the Hotline opens it too.
 
 #### One question over everything
 

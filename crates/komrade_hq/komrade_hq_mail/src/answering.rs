@@ -12,7 +12,8 @@ use crate::view::{Over, ReplyAt, ReplyIs, ReplyView};
 /// Which message I want to write to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyTo {
-    /// The one that I am at, or the oldest question that waits for me, or else the newest message to me.
+    /// The one that I am at, or the one that another screen opened, or the oldest question that waits for me, or else the
+    /// newest message to me.
     TheNext,
     This(MessageId),
 }
@@ -340,6 +341,19 @@ impl MailState {
         })
     }
 
+    /// The message at which another screen opened the safehouse, for as long as it wants an answer of mine.
+    fn opened_and_open(&self) -> Option<&Message> {
+        let message = self.message(self.opened_at()?)?;
+        let went_on = || {
+            let mut went_on = self.mine().into_iter().flat_map(|it| &it.went_on);
+            went_on.any(|it| it.question.message == message.id)
+        };
+        let is_open = self.waits_for_an_answer(message)
+            || self.is_an_open_escalation_to_me(message)
+            || went_on();
+        (is_open && !self.is_closed(&message.id)).then_some(message)
+    }
+
     /// The message that [`ReplyTo::TheNext`] goes to.
     pub(crate) fn next_to_reply_to(&self) -> Option<MessageId> {
         let is_free = |it: &&Message| !self.is_closed(&it.id);
@@ -352,7 +366,8 @@ impl MailState {
             messages.map(|it| self.is_for(it)).find(is_free)
         };
         let at = self.answering.as_ref().map(|it| it.message.clone());
-        at.or_else(|| Some(asks.or_else(newest)?.id.clone()))
+        at.or_else(|| self.opened_and_open().map(|it| it.id.clone()))
+            .or_else(|| Some(asks.or_else(newest)?.id.clone()))
     }
 
     /// The question that a key chooses the option `number` of.
@@ -363,7 +378,8 @@ impl MailState {
             asks.find(|it| self.waits_for_an_answer(it))
                 .map(|it| &it.id)
         };
-        let message = at.or_else(first)?;
+        let opened = || self.opened_and_open().map(|it| &it.id);
+        let message = at.or_else(opened).or_else(first)?;
         self.option(message, number).map(|_| message.clone())
     }
 

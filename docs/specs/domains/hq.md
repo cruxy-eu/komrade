@@ -634,7 +634,7 @@ A place is a screen of its own that is about no workspace.
 - **The Hotline and the Walkie Talkie are built**, and the others come with what they show.
 - **The main screen draws none of them**, and the list has no rows for them.
   The Hotline and the Briefing are [reached](#reaching-them) by one word above it.
-  *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, and the Walkie Talkie also with a click on the [card of what waits for me](#the-inbox-is-a-filter).
+  *Assumed*: I [reach another](../open-questions.md#how-a-place-is-reached) by its name in the palette, as the Walkie Talkie.
 - *Assumed*: **a place follows the [switch of factories](#the-switch-of-factories)** where it is about a factory: the Komrades, the board and the safehouses.
 - **What needs me is no place**: it is [`Inbox`](#the-inbox-is-a-filter), the workspaces to look at.
   What waits for an answer is one: the Hotline.
@@ -710,10 +710,12 @@ One that my mailbox does not know yet is one that I did not read.
 
 ### Answering in a safehouse
 
-A question that waits for me has its options in its box.
+A question that waits for me has its options in its box, each with what it leads to.
+The recommended one says why it is, and when its agent has a reason to recommend none, that is under them.
 Under the messages is one field with its button, and it is always there.
 
 - **The field is for one message**: the one I am at, or else the oldest question that waits for me.
+  A question that I opened from [the Hotline](#the-hotline) is the one I am at, until it is answered.
   *Assumed*: when nothing waits, it is the newest message to me.
   A line over it says what it does before I send: "Answers fail-fetch: How do we number the records?", or "Reply to spike".
   It names the option that I chose too.
@@ -777,6 +779,8 @@ What waits for my answer is on two screens, and both show the same questions.
 The design is [`hotline-and-briefing.html`](../hotline-and-briefing.html): open it in a browser and answer.
 Built of it are the word [`Hotline`](#reaching-them) with its number, [the order](#the-order), and the Hotline as a list to read: the rest comes with [step B5](../plan.md#b5-the-hotline-and-the-briefing), and what a question has to say for it is in [what a question can say](walkie-talkie.md#what-a-question-can-say).
 Until then no key answers on a row, and `⏎` or a click opens the [safehouse](#reading-a-safehouse) of its question, where I can answer.
+A click on a command to allow only goes to its row, because the next key in its terminal could say yes.
+When the safehouse is not listed, because it is older than what my mailbox has, I stay on the Hotline and a [toast](#toasts) says so.
 
 Both hold every [question to me](walkie-talkie.md#a-question-and-its-answer) that is open, every escalation that I neither read nor answered, every [gate](orchestration.md#gate) that waits for me, and every session that is blocked on a permission.
 A session that is blocked on a login, or on a question in its own terminal, stays on its card and in `Inbox` alone.
@@ -798,7 +802,8 @@ A session that is blocked on a login, or on a question in its own terminal, stay
 - **`esc` goes back to where I came from**: from the Briefing to the Hotline or to the workspace, whichever it was.
 - **A click on "waits for you" on a card opens that question in the Briefing.**
   The [card for what is of no workspace](#the-inbox-is-a-filter) opens the Hotline, because it stands for several.
-- **Both show what waits for me in every factory**, whatever the [switch](#the-switch-of-factories) says, as the safehouses do.
+- **Both show what waits for me in every factory**, whatever the [switch](#the-switch-of-factories) says.
+  Going from a row to a safehouse that the switch leaves out has the switch go to its factory.
 - **Nothing opens them by itself.**
 
 ### The Hotline
@@ -814,6 +819,7 @@ The Hotline is a [place](#places), so the list of workspaces stays next to it.
 | *Open*: a time | When its agent [goes on by itself](../open-questions.md#an-agent-that-goes-on-by-itself). |
 
 - **Every row shows all of that**, so nothing opens or grows when I select it.
+- **It opens at its first row**, each time that I come in from the workspaces.
 - **I answer in any order**, with the mouse on any row or with the keys on the selected one.
   After an answer the next open row is selected, so a run is `⏎` `2` `⏎`.
 - **My own words are typed on the row**, on its second line.
@@ -825,13 +831,18 @@ The Hotline is a [place](#places), so the list of workspaces stays next to it.
 - *Assumed*: **a question that its agent asked in the place of another one has the row of that one**, marked as asked anew.
   It would jump to the end otherwise, and no row moves.
 - **A row whose text my mailbox left out says so**, and HQ asks the daemon for it while I am there.
+  When the daemon has none, the row says that instead.
 - **A question that does not say whether it can be turned round says that on its row.**
 - **`T` goes to the session that asks.**
   *Assumed*: one that is in no workspace has no tab, so it opens in my terminal.
+  When the session is gone, a [toast](#toasts) says so.
 - **A new question joins at the end**, under a heading of its own, and stands in its group the next time.
 - **When nothing waits it says so**: "Radio silence. Nothing waits for you, Komrade."
   `⏎` goes back to where I was then.
   A question that comes at that moment waits behind another `⏎`, so a key that was meant to go back answers nothing.
+  A second `⏎` within a second of the one that went back does nothing, because the keys may be in a session again.
+- **It says so only when that is known.**
+  While nobody says what the sessions do, one may wait for a permission, and it says that instead.
 
 ### What is not decided on a row
 
@@ -856,6 +867,7 @@ Such a row takes no answer: it says why, and `⏎` or `B` opens it in the Briefi
 - **`L` works on each of these rows, and `P` on each but a command**: they decide nothing.
 - **The keys that answer rest for a second when a row opened the Briefing, or a safehouse.**
   A quick run of `⏎` down the list would open such a question and answer it unread.
+  The second begins once the question is there.
 - **`⏎` never goes to a terminal, and `T` alone does.**
   In a prompt for a permission the next `⏎` would say yes.
 - Whether I can allow a command here is [open](../open-questions.md#allowing-a-command-without-its-terminal).

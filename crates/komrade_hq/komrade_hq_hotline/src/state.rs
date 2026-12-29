@@ -66,9 +66,7 @@ pub enum HotlineCommand {
     Previous,
     /// Open the safehouse of the question that I am at. When nothing waits, go back, or list what came since.
     OpenSelected,
-    /// Go to this row, by a click.
-    Select(ItemId),
-    /// Go to this row, and open its safehouse.
+    /// Go to this row, and open its safehouse. That of a permission has none, so it is only gone to.
     Open(ItemId),
     /// Go to the session that asks.
     GoToSession,
@@ -107,6 +105,8 @@ pub enum HotlineEvent {
     },
     /// I want to go to the session that asks, which is in no workspace and so has no tab.
     TerminalAsked(SessionName),
+    /// I want to go to the session that asks, which is gone.
+    SessionIsGone,
     /// I am done here, and want to go back to where I came from.
     Done,
     /// Ask the daemon for the text of `message`, which my mailbox left out. What it says is taken in as
@@ -127,9 +127,28 @@ pub struct HotlineView {
     pub selected: Option<ItemId>,
     /// How many came since nothing waited any more, or none while something does.
     pub came_since_the_silence: Option<usize>,
+    /// Why nobody can say that nothing waits, when nothing is known to.
+    pub not_known: Option<NotKnown>,
     /// Why nobody says what waits, once a daemon said so.
     pub not_served: Option<&'static str>,
     pub names: Names,
+}
+
+/// What nobody said yet, or says any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotKnown {
+    /// What is in my mailbox.
+    Mail,
+    /// What the sessions do, so one may wait for a permission.
+    Sessions,
+}
+
+/// Why a row has nothing of the text of its question.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoTextYet {
+    OnItsWay,
+    /// The daemon was asked, and has none.
+    NobodyHasIt,
 }
 
 /// One thing that waits for me, or did when I came in.
@@ -140,6 +159,8 @@ pub struct RowView {
     pub decided: Decided,
     pub standing: Standing,
     pub version: Version,
+    /// Why its text is missing, when it is.
+    pub lacks: Option<NoTextYet>,
     /// Why it is over, once it is.
     pub left: Option<Left>,
 }
@@ -180,9 +201,6 @@ enum Asking {
     #[default]
     Nothing,
     Waits,
-    Rests {
-        until: Timestamp,
-    },
 }
 
 /// The state of what waits for my answer in one window.
@@ -194,10 +212,16 @@ pub struct HotlineState {
     asking: Asking,
     /// The messages whose text nobody has.
     without_text: Vec<MessageId>,
+    /// Those that nobody answered for just now, which hold up no other one.
+    not_answered: Vec<MessageId>,
+    /// When these are asked for again.
+    asks_again_at: Option<Timestamp>,
     sessions: Option<Followed<SessionList>>,
     /// When what the sessions do counts no more, unless their stream is back before.
     sessions_hold_until: Option<Timestamp>,
     shown: Shown,
+    /// The question whose safehouse I asked for just now, until I am there.
+    opening: Option<ItemId>,
     place: place::Place,
     /// How many were last said to wait.
     said: usize,
@@ -221,19 +245,16 @@ impl HotlineState {
 
     /// When it has to be told that [time passed](HotlineInput::TimePassed), if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        let asks_at = match self.asking {
-            Asking::Rests { until }
-                if self.shown != Shown::Away && self.lacks_a_text().is_some() =>
-            {
-                Some(until)
-            }
-            Asking::Rests { .. } | Asking::Nothing | Asking::Waits => None,
-        };
+        let asks_at = self.asks_again_at.filter(|_| {
+            let is_free = self.asking == Asking::Nothing && self.shown != Shown::Away;
+            is_free && self.lack_a_text().next().is_some()
+        });
         self.sessions_hold_until.into_iter().chain(asks_at).min()
     }
 
     pub fn handle(&mut self, input: HotlineInput, now: Timestamp) -> Vec<HotlineEvent> {
         let mut events = Vec::new();
+        let opening = self.opening.take();
         // Nothing is over because nobody says any more what waits.
         let mut list = match (self.shown, &self.mine) {
             (Shown::Away, _) | (_, None) => Listing::Anew,
@@ -265,8 +286,17 @@ impl HotlineState {
                 self.sessions_hold_until = None;
             }
             HotlineInput::Place(shown) => {
-                if shown == Shown::Away {
-                    list = Listing::Anew;
+                match shown {
+                    Shown::Away => {
+                        list = Listing::Anew;
+                        self.place.leaves();
+                    }
+                    Shown::BehindAnotherPlace => {
+                        if let Some(id) = opening {
+                            self.place.opens(id);
+                        }
+                    }
+                    Shown::InFront => {}
                 }
                 self.shown = shown;
             }
@@ -298,7 +328,6 @@ impl HotlineState {
         match command {
             HotlineCommand::Next => self.place.go(Toward::Next),
             HotlineCommand::Previous => self.place.go(Toward::Previous),
-            HotlineCommand::Select(id) => self.place.select(&id),
             HotlineCommand::Open(id) => {
                 self.place.select(&id);
                 return self.opens_the_selected().map(just);
@@ -315,7 +344,9 @@ impl HotlineState {
             }
             HotlineCommand::GoToSession => {
                 let session = self.place.selected()?.item.session()?;
-                let session = self.session(session)?;
+                let Some(session) = self.session(session) else {
+                    return Some(just(HotlineEvent::SessionIsGone));
+                };
                 let id = session.id.clone();
                 return Some(just(match &session.place {
                     Place::Workspace { workspace } => HotlineEvent::SessionAsked {
@@ -339,8 +370,7 @@ impl HotlineState {
             safehouse: question.safehouse.clone(),
             message: question.message.clone(),
         };
-        let id = ItemId::Message(question.message.clone());
-        self.place.opens(id);
+        self.opening = Some(ItemId::Message(question.message.clone()));
         Some(event)
     }
 
@@ -355,6 +385,7 @@ impl HotlineState {
             if is_whole {
                 self.texts.keep_those_of(&mut mine.state);
                 self.without_text.clear();
+                self.not_answered.clear();
             }
             self.texts.complete(&mut mine.state);
         }
@@ -386,43 +417,52 @@ impl HotlineState {
             }
             Err(NoText::Never) => self.without_text.push(message),
             Err(NoText::NotNow) => {
-                self.asking = Asking::Rests {
-                    until: now + ASKS_AGAIN_AFTER,
-                };
+                self.not_answered.push(message);
+                self.asks_again_at = Some(now + ASKS_AGAIN_AFTER);
             }
         }
     }
 
-    /// The first question on the list whose text my mailbox left out.
-    fn lacks_a_text(&self) -> Option<&Waiting> {
-        let mut rows = self.place.rows().iter().filter(|it| it.left.is_none());
-        rows.find_map(|row| {
+    /// The questions on the list whose text my mailbox left out, and that somebody may have.
+    fn lack_a_text(&self) -> impl Iterator<Item = &Waiting> {
+        let rows = self.place.rows().iter().filter(|it| it.left.is_none());
+        rows.filter_map(|row| {
             let question = row.item.question()?;
-            let is_known = self.without_text.contains(&question.message);
-            (row.item.lacks_its_text() && !is_known).then_some(question)
+            (self.lacks(&row.item) == Some(NoTextYet::OnItsWay)).then_some(question)
+        })
+    }
+
+    fn lacks(&self, item: &Item) -> Option<NoTextYet> {
+        let question = item.question().filter(|_| item.lacks_its_text())?;
+        Some(match self.without_text.contains(&question.message) {
+            true => NoTextYet::NobodyHasIt,
+            false => NoTextYet::OnItsWay,
         })
     }
 
     fn asks_for_a_text(&mut self, now: Timestamp) -> Option<HotlineEvent> {
-        let may_ask = match self.asking {
-            Asking::Nothing => true,
-            Asking::Waits => false,
-            Asking::Rests { until } => now >= until,
-        };
-        if !may_ask || self.shown == Shown::Away {
+        if self.asks_again_at.is_some_and(|at| now >= at) {
+            self.asks_again_at = None;
+            self.not_answered.clear();
+        }
+        if self.asking == Asking::Waits || self.shown == Shown::Away {
             return None;
         }
-        let event = self.lacks_a_text().map(|it| HotlineEvent::TextAsked {
-            message: it.message.clone(),
-            // The position of a message is the number in its ID.
-            list: ListMessages {
-                of: MessagesOf::Scope(Scope::Safehouse {
-                    id: it.safehouse.clone(),
-                }),
-                since: Since::After(it.message.number().get() - 1),
-                most: 1,
-            },
-        });
+        let is_free = |it: &&Waiting| !self.not_answered.contains(&it.message);
+        let event = self
+            .lack_a_text()
+            .find(is_free)
+            .map(|it| HotlineEvent::TextAsked {
+                message: it.message.clone(),
+                // The position of a message is the number in its ID.
+                list: ListMessages {
+                    of: MessagesOf::Scope(Scope::Safehouse {
+                        id: it.safehouse.clone(),
+                    }),
+                    since: Since::After(it.message.number().get() - 1),
+                    most: 1,
+                },
+            });
         self.asking = match event {
             Some(_) => Asking::Waits,
             None => Asking::Nothing,
@@ -440,7 +480,7 @@ impl HotlineState {
         match list {
             Listing::Anew => {
                 let waits = match self.mine {
-                    Some(_) => Waits::Known,
+                    Some(_) => permissions,
                     None => Waits::NotKnown,
                 };
                 self.place.anew(rows, waits);
@@ -448,13 +488,23 @@ impl HotlineState {
             Listing::GoesOn => self.place.go_on(rows, permissions),
             Listing::ShowsWhatCame => self.place.show_what_came(rows, permissions),
         }
-        let rows = self.place.rows().to_vec();
+        let mut rows = self.place.rows().to_vec();
+        for row in &mut rows {
+            row.lacks = self.lacks(&row.item);
+        }
         let me = self.mine.as_ref().map(|it| &it.state.me);
         let who = rows.iter().filter_map(|it| it.item.question());
         self.view.names = Names::new(who.map(|it| &it.from), me);
         self.view.rows = rows;
         self.view.selected = self.place.selected_id().cloned();
         self.view.came_since_the_silence = self.place.came_since_the_silence();
+        let is_quiet = self.view.came_since_the_silence.is_none() && !self.place.has_an_open_row();
+        self.view.not_known = match (&self.mine, permissions) {
+            _ if !is_quiet => None,
+            (None, _) => Some(NotKnown::Mail),
+            (Some(_), Waits::NotKnown) => Some(NotKnown::Sessions),
+            (Some(_), Waits::Known) => None,
+        };
         self.view.not_served = self.not_served;
     }
 
@@ -489,10 +539,17 @@ impl HotlineState {
             group: Group::of(&item, decided),
             standing: Standing::of(session),
             version: Version::AsItWas,
+            lacks: None,
             left: None,
             decided,
             item,
         }
+    }
+
+    /// Whether the session is there that asks what I am at.
+    pub(crate) fn has_the_session(&self) -> bool {
+        let session = self.selected().and_then(|it| it.item.session());
+        session.is_some_and(|it| self.session(it).is_some())
     }
 
     fn session(&self, id: &SessionId) -> Option<&Session> {
