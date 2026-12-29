@@ -7,6 +7,8 @@ use crate::vocabulary::{ForgeHost, Timestamp};
 
 /// One question that a feed asked its forge, once the forge answered or did not.
 ///
+/// One that never left this machine is not said, as when nobody is signed in or there is no connection.
+///
 /// It holds nothing that somebody wrote: no title, no word that I search with, and none of what the forge said when it
 /// refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,12 +66,15 @@ pub enum AskOutcome {
     Answered {
         points: Option<Points>,
     },
+    /// The forge did not take my login.
     NotSignedIn,
     MustWait {
         until: Timestamp,
     },
-    /// The forge gave no answer, or not to what it was asked.
-    Unreachable,
+    /// The forge gave no answer, or one that is of no use, which may have cost points all the same.
+    Unreachable {
+        points: Option<Points>,
+    },
 }
 
 /// What a question cost of the points that a forge gives me, and how many are left until they are given anew.

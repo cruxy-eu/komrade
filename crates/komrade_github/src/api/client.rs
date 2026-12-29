@@ -11,9 +11,10 @@ use tokio::process::Command;
 use tokio::sync::Mutex;
 
 use super::answer::{GraphError, Response, Said};
+use super::spent::Spent;
 use super::{
     Answer, AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, ItemText, MergedBranch,
-    NumberIn, Page, Pages, RepositoryName, TitlesPage, items, merged, text, titles,
+    NumberIn, Page, Pages, RepositoryName, TitlesPage, answer, items, merged, text, titles,
 };
 
 /// How [`GitHubClient`] reaches GitHub.
@@ -62,6 +63,8 @@ pub struct GitHubClientError;
 pub struct GitHubClient {
     config: GitHubClientConfig,
     http: reqwest::Client,
+    /// The program that hands out the token.
+    gh: &'static str,
     token: Mutex<Option<String>>,
     /// What GitHub said went wrong with a part of an answer, so that each message is logged once.
     logged: std::sync::Mutex<BTreeSet<String>>,
@@ -93,6 +96,7 @@ impl GitHubClient {
         Ok(Self {
             config,
             http,
+            gh: "gh",
             token: Mutex::new(None),
             logged: std::sync::Mutex::default(),
         })
@@ -116,7 +120,7 @@ impl GitHubClient {
         if let Some(token) = held.as_ref() {
             return Ok(token.clone());
         }
-        let output = Command::new("gh")
+        let output = Command::new(self.gh)
             .args(["auth", "token", "--hostname", &self.config.host])
             // A `gh` that hangs ends with the question that gave up on it.
             .kill_on_drop(true)
@@ -130,6 +134,11 @@ impl GitHubClient {
         *held = Some(token.clone());
         Ok(token)
     }
+}
+
+/// Whether the request that failed with `error` was never sent: there was no connection to send it over.
+fn never_left(error: &reqwest::Error) -> bool {
+    error.is_connect() || error.is_builder()
 }
 
 /// A request that got no answer, with the reason that is shown for it.
@@ -146,35 +155,52 @@ fn unanswered(error: reqwest::Error) -> Exn<AskError> {
     })
 }
 
+/// The whole of `answered`, once its body is here.
+async fn arrived(answered: reqwest::Response) -> exn::Result<Response, AskError> {
+    let header = |headers: &HeaderMap, name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let headers = answered.headers();
+    let mut response = Response {
+        status: answered.status().as_u16(),
+        retry_after: header(headers, RETRY_AFTER.as_str()),
+        rate_limit_remaining: header(headers, RATE_LIMIT_REMAINING),
+        rate_limit_reset: header(headers, RATE_LIMIT_RESET),
+        body: Vec::new(),
+    };
+    response.body = answered.bytes().await.map_err(unanswered)?.to_vec();
+    Ok(response)
+}
+
 impl GitHubClient {
     /// Sends GitHub `question`, and returns its answer as it arrived.
-    async fn post(&self, question: &serde_json::Value) -> exn::Result<Response, AskError> {
-        let token = self.token().await?;
-        let answered = self
+    async fn post(&self, question: &serde_json::Value) -> Answer<Response> {
+        let token = match self.token().await {
+            Ok(token) => token,
+            Err(error) => return Answer::unasked(Err(error)),
+        };
+        let sent = self
             .http
             .post(format!("{}/graphql", self.config.api_url))
             .header(USER_AGENT, AGENT)
             .header(AUTHORIZATION, format!("Bearer {token}"))
             .json(question)
             .send()
-            .await
-            .map_err(unanswered)?;
-        let header = |headers: &HeaderMap, name: &str| {
-            headers
-                .get(name)
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-        };
-        let headers = answered.headers();
-        let mut response = Response {
-            status: answered.status().as_u16(),
-            retry_after: header(headers, RETRY_AFTER.as_str()),
-            rate_limit_remaining: header(headers, RATE_LIMIT_REMAINING),
-            rate_limit_reset: header(headers, RATE_LIMIT_RESET),
-            body: Vec::new(),
-        };
-        response.body = answered.bytes().await.map_err(unanswered)?.to_vec();
-        Ok(response)
+            .await;
+        match sent {
+            Ok(answered) => Answer {
+                found: arrived(answered).await,
+                spent: Spent::NotSaid,
+            },
+            Err(error) if never_left(&error) => Answer::unasked(Err(unanswered(error))),
+            Err(error) => Answer {
+                found: Err(unanswered(error)),
+                spent: Spent::NotSaid,
+            },
+        }
     }
 
     /// Logs what GitHub said went wrong with a part of an answer. The same is said each time that part is asked for.
@@ -192,29 +218,29 @@ impl GitHubClient {
     }
 
     /// Sends GitHub `question`, and returns what its answer says.
-    async fn ask<T: DeserializeOwned>(
-        &self,
-        question: &serde_json::Value,
-    ) -> exn::Result<Said<T>, AskError> {
-        let response = self.post(question).await?;
-        self.checked(response.said(chrono::Utc::now(), self.config.wait_when_unsaid))
-            .await
-    }
-
-    /// `read` as it is, after letting go of the token when GitHub did not take it.
-    async fn checked<T>(&self, read: exn::Result<T, AskError>) -> exn::Result<T, AskError> {
-        if matches!(&read, Err(error) if **error == AskError::NotSignedIn) {
+    ///
+    /// Lets go of the token when GitHub did not take it.
+    async fn ask<T: DeserializeOwned>(&self, question: &serde_json::Value) -> Answer<Said<T>> {
+        let Answer { found, spent } = self.post(question).await;
+        let response = match found {
+            Ok(response) => response,
+            Err(error) => {
+                return Answer {
+                    found: Err(error),
+                    spent,
+                };
+            }
+        };
+        let said = response.said(chrono::Utc::now(), self.config.wait_when_unsaid);
+        if matches!(&said.found, Err(error) if **error == AskError::NotSignedIn) {
             *self.token.lock().await = None;
         }
-        read
+        said
     }
 }
 
 impl GitHubApi for GitHubClient {
-    async fn pull_requests(
-        &self,
-        pages: &Pages,
-    ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+    async fn pull_requests(&self, pages: &Pages) -> Answer<FoundPullRequests> {
         let (opened, asking) = (pages.opened.as_ref(), pages.asking_review.as_ref());
         fn cursor(page: Option<&Page>) -> Option<&str> {
             page?.after.as_ref().map(Cursor::as_str)
@@ -232,44 +258,34 @@ impl GitHubApi for GitHubClient {
                 "afterAsking": cursor(asking),
             },
         });
-        let response = self.post(&question).await?;
-        self.checked(response.read(pages, chrono::Utc::now(), self.config.wait_when_unsaid))
-            .await
+        let said = self.ask(&question).await;
+        said.and_then(|said| answer::found(said, pages))
     }
 
-    async fn merged_from(
-        &self,
-        branches: &[HeadBranch],
-    ) -> exn::Result<Answer<Vec<MergedBranch>>, AskError> {
+    async fn merged_from(&self, branches: &[HeadBranch]) -> Answer<Vec<MergedBranch>> {
         if branches.is_empty() {
-            return Ok(Answer::unasked(Vec::new()));
+            return Answer::unasked(Ok(Vec::new()));
         }
-        let said = self.ask(&merged::question(branches)).await?;
-        self.log_once(said.errors);
-        Ok(Answer {
-            found: merged::merged(branches, said.data),
-            spent: said.spent,
+        let said = self.ask(&merged::question(branches)).await;
+        said.and_then(|said| {
+            self.log_once(said.errors);
+            Ok(merged::merged(branches, said.data))
         })
     }
 
-    async fn items(
-        &self,
-        number: u64,
-        repositories: &[RepositoryName],
-    ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
+    async fn items(&self, number: u64, repositories: &[RepositoryName]) -> Answer<Vec<NumberIn>> {
         // GitHub refuses a question about a number that it can give to nothing.
         if repositories.is_empty() || i32::try_from(number).is_err() {
             let nothing = |repository: &RepositoryName| NumberIn::Nothing {
                 repository: repository.clone(),
             };
-            return Ok(Answer::unasked(repositories.iter().map(nothing).collect()));
+            return Answer::unasked(Ok(repositories.iter().map(nothing).collect()));
         }
-        let said = self.ask(&items::question(number, repositories)).await?;
-        // It also says so of a number that nothing has.
-        tracing::debug!(number, errors = ?said.errors, "GitHub looked up a number");
-        Ok(Answer {
-            found: items::found(repositories, said.data),
-            spent: said.spent,
+        let said = self.ask(&items::question(number, repositories)).await;
+        said.and_then(|said| {
+            // It also says so of a number that nothing has.
+            tracing::debug!(number, errors = ?said.errors, "GitHub looked up a number");
+            Ok(items::found(repositories, said.data))
         })
     }
 
@@ -277,16 +293,15 @@ impl GitHubApi for GitHubClient {
         &self,
         words: &[String],
         repositories: &[RepositoryName],
-    ) -> exn::Result<Answer<TitlesPage>, AskError> {
+    ) -> Answer<TitlesPage> {
         let Some(question) = titles::question(words, repositories, self.config.titles_per_search)
         else {
-            return Ok(Answer::unasked(titles::not_searched()));
+            return Answer::unasked(Ok(titles::not_searched()));
         };
-        let said = self.ask(&question).await?;
-        tracing::debug!(errors = ?said.errors, "GitHub searched titles");
-        Ok(Answer {
-            found: titles::found(repositories, said.data),
-            spent: said.spent,
+        let said = self.ask(&question).await;
+        said.and_then(|said| {
+            tracing::debug!(errors = ?said.errors, "GitHub searched titles");
+            Ok(titles::found(repositories, said.data))
         })
     }
 
@@ -294,16 +309,13 @@ impl GitHubApi for GitHubClient {
         &self,
         number: u64,
         repository: &RepositoryName,
-    ) -> exn::Result<Answer<Option<ItemText>>, AskError> {
+    ) -> Answer<Option<ItemText>> {
         // GitHub refuses a question about a number that it can give to nothing.
         if i32::try_from(number).is_err() {
-            return Ok(Answer::unasked(None));
+            return Answer::unasked(Ok(None));
         }
-        let said = self.ask(&text::question(number, repository)).await?;
-        Ok(Answer {
-            found: text::found(said.data, &said.errors).map_err(Exn::new)?,
-            spent: said.spent,
-        })
+        let said = self.ask(&text::question(number, repository)).await;
+        said.and_then(|said| text::found(said.data, &said.errors).map_err(Exn::new))
     }
 }
 
@@ -318,23 +330,25 @@ mod tests {
     use serde_json::Value;
     use tokio::net::TcpListener;
 
+    use super::super::Budget;
     use super::super::spent::RATE_LIMIT;
-    use super::super::{Budget, Spent};
     use super::*;
 
-    /// GitHub that finds nothing, whatever it is asked, says `cost` where it is asked for that, and holds the queries
-    /// it was sent.
+    /// GitHub that finds nothing, whatever it is asked, says `cost` where it is asked for that and `errors` next to it,
+    /// and holds the queries it was sent.
     #[derive(Clone)]
     struct GitHub {
         cost: Option<Value>,
+        errors: Value,
         asked: Arc<Shared<Vec<String>>>,
     }
 
     impl GitHub {
         /// Serves it, and returns a client of it that has a token, so that no `gh` is started.
-        async fn serve(cost: Option<Value>) -> (GitHubClient, Self) {
+        async fn serve(cost: Option<Value>, errors: Value) -> (GitHubClient, Self) {
             let github = Self {
                 cost,
+                errors,
                 asked: Arc::default(),
             };
             let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
@@ -366,7 +380,7 @@ mod tests {
                 data["rateLimit"] = cost;
             }
             github.asked.lock().expect("nothing panicked").push(query);
-            Json(json!({ "data": data }))
+            Json(json!({ "data": data, "errors": github.errors }))
         }
 
         fn asked(&self) -> Vec<String> {
@@ -379,6 +393,29 @@ mod tests {
             owner: "acme".into(),
             name: "widgets".into(),
         }
+    }
+
+    /// What GitHub says of a question that cost one point.
+    fn one_point() -> Value {
+        json!({ "cost": 1, "limit": 5000, "remaining": 4943, "resetAt": "2026-12-28T14:51:53Z" })
+    }
+
+    /// What [`one_point`] is read as.
+    fn said_as_one_point() -> Spent {
+        let resets_at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 28, 14, 51, 53)
+            .unwrap();
+        let left = Budget {
+            limit: 5000,
+            remaining: 4943,
+            resets_at,
+        };
+        Spent::Points { cost: 1, left }
+    }
+
+    /// What `answer` took, which says something that is of use.
+    fn spent_on<T>(answer: Answer<T>) -> Spent {
+        answer.found.map(|_| answer.spent).expect("an answer")
     }
 
     /// What the five questions of the port took, each asked once.
@@ -394,38 +431,22 @@ mod tests {
             repository: widgets(),
             branch: "feature/login".into(),
         };
-        let answered = "GitHub answered";
         [
-            client.pull_requests(&pages).await.expect(answered).spent,
-            client.merged_from(&[branch]).await.expect(answered).spent,
-            client.items(4, &[widgets()]).await.expect(answered).spent,
-            client
-                .titles(&["login".into()], &[widgets()])
-                .await
-                .expect(answered)
-                .spent,
-            client.item_text(4, &widgets()).await.expect(answered).spent,
+            spent_on(client.pull_requests(&pages).await),
+            spent_on(client.merged_from(&[branch]).await),
+            spent_on(client.items(4, &[widgets()]).await),
+            spent_on(client.titles(&["login".into()], &[widgets()]).await),
+            spent_on(client.item_text(4, &widgets()).await),
         ]
     }
 
     #[tokio::test]
     async fn each_question_asks_what_it_costs_and_its_answer_says_it() {
-        let cost = json!({
-            "cost": 1, "limit": 5000, "remaining": 4943, "resetAt": "2026-12-28T14:51:53Z",
-        });
-        let (client, github) = GitHub::serve(Some(cost)).await;
+        let (client, github) = GitHub::serve(Some(one_point()), json!([])).await;
 
         let spent = spent_on_each_question(&client).await;
 
-        let resets_at = chrono::Utc
-            .with_ymd_and_hms(2026, 12, 28, 14, 51, 53)
-            .unwrap();
-        let left = Budget {
-            limit: 5000,
-            remaining: 4943,
-            resets_at,
-        };
-        assert_eq!(spent, [Spent::Points { cost: 1, left }; 5]);
+        assert_eq!(spent, [said_as_one_point(); 5]);
         let asked = github.asked();
         assert_eq!(asked.len(), 5, "one request for each question");
         for query in asked {
@@ -435,7 +456,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_answer_that_does_not_say_what_it_cost_is_an_answer() {
-        let (client, github) = GitHub::serve(None).await;
+        let (client, github) = GitHub::serve(None, json!([])).await;
 
         assert_eq!(spent_on_each_question(&client).await, [Spent::NotSaid; 5]);
         assert_eq!(github.asked().len(), 5);
@@ -444,25 +465,63 @@ mod tests {
     #[tokio::test]
     async fn a_question_about_nothing_is_not_asked_and_took_nothing() {
         const TOO_LARGE: u64 = 1 << 40;
-        let (client, github) = GitHub::serve(None).await;
+        let (client, github) = GitHub::serve(None, json!([])).await;
         let no_word = ["---".to_owned()];
 
-        let of_no_branch = client.merged_from(&[]).await.expect("no question").spent;
-        let in_no_repository = client.items(4, &[]).await.expect("no question").spent;
-        let of_no_number = client.items(TOO_LARGE, &[widgets()]).await;
-        let of_no_word = client.titles(&no_word, &[widgets()]).await;
-        let text_of_no_number = client.item_text(TOO_LARGE, &widgets()).await;
+        let spent = [
+            spent_on(client.merged_from(&[]).await),
+            spent_on(client.items(4, &[]).await),
+            spent_on(client.items(TOO_LARGE, &[widgets()]).await),
+            spent_on(client.titles(&no_word, &[widgets()]).await),
+            spent_on(client.item_text(TOO_LARGE, &widgets()).await),
+        ];
 
-        assert_eq!(
-            [
-                of_no_branch,
-                in_no_repository,
-                of_no_number.expect("no question").spent,
-                of_no_word.expect("no question").spent,
-                text_of_no_number.expect("no question").spent,
-            ],
-            [Spent::Nothing; 5]
-        );
+        assert_eq!(spent, [Spent::Nothing; 5]);
         assert_eq!(github.asked(), Vec::<String>::new());
+    }
+
+    #[tokio::test]
+    async fn a_question_that_never_left_took_nothing() {
+        let (mut client, github) = GitHub::serve(Some(one_point()), json!([])).await;
+        *client.token.lock().await = None;
+
+        for (gh, is) in [("/nowhere/gh", "missing"), ("false", "signed out")] {
+            client.gh = gh;
+            let answer = client.items(4, &[widgets()]).await;
+            assert_eq!(answer.spent, Spent::Nothing, "gh is {is}");
+            assert_eq!(*answer.found.unwrap_err(), AskError::NotSignedIn);
+        }
+
+        client.config.token_timeout = Duration::from_millis(1);
+        let gh_hangs = client.token.lock().await;
+        let answer = client.items(4, &[widgets()]).await;
+        drop(gh_hangs);
+        assert_eq!(answer.spent, Spent::Nothing);
+        answer.found.unwrap_err();
+        assert_eq!(github.asked(), Vec::<String>::new());
+
+        let gone = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = gone.local_addr().expect("it is bound");
+        drop(gone);
+        client.config.api_url = format!("http://{address}");
+        *client.token.lock().await = Some("a token".into());
+        let answer = client.items(4, &[widgets()]).await;
+        assert_eq!(answer.spent, Spent::Nothing, "there is no connection");
+        answer.found.unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn a_question_that_github_refuses_next_to_its_data_says_what_it_cost() {
+        let sign_on = json!([{
+            "type": "FORBIDDEN",
+            "path": ["repository"],
+            "message": "Resource protected by organization SAML enforcement.",
+        }]);
+        let (client, _) = GitHub::serve(Some(one_point()), sign_on).await;
+
+        let answer = client.item_text(4, &widgets()).await;
+
+        assert_eq!(answer.spent, said_as_one_point());
+        answer.found.unwrap_err();
     }
 }

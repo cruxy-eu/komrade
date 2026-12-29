@@ -7,25 +7,37 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::AskError;
+
 /// The field that each query asks for next to what it is about.
 pub(super) const RATE_LIMIT: &str = "rateLimit { cost limit remaining resetAt }";
 
 /// The name of that field in the data of an answer.
 const RATE_LIMIT_NAME: &str = "rateLimit";
 
-/// What GitHub says to a question, and what the question took.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What became of a question to GitHub, and what the question took.
+#[derive(Debug)]
 pub struct Answer<T> {
-    pub found: T,
+    /// What GitHub says, or why it says nothing that is of use.
+    pub found: exn::Result<T, AskError>,
+    /// Known apart from what was found: a question whose answer is of no use cost the same.
     pub spent: Spent,
 }
 
 impl<T> Answer<T> {
-    /// What is known without a question.
-    pub(super) fn unasked(found: T) -> Self {
+    /// What is known without a question, or why the question could not be sent.
+    pub(super) fn unasked(found: exn::Result<T, AskError>) -> Self {
         Self {
             found,
             spent: Spent::Nothing,
+        }
+    }
+
+    /// The answer to the same question, with what `read` makes of what was found.
+    pub(super) fn and_then<U>(self, read: impl FnOnce(T) -> exn::Result<U, AskError>) -> Answer<U> {
+        Answer {
+            found: self.found.and_then(read),
+            spent: self.spent,
         }
     }
 }
@@ -33,9 +45,9 @@ impl<T> Answer<T> {
 /// What one question took.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spent {
-    /// GitHub was not asked: there was nothing to ask about.
+    /// GitHub was not asked: there was nothing to ask about, or the question never left this machine.
     Nothing,
-    /// GitHub was asked, and its answer does not say what that cost.
+    /// GitHub was asked, and it is not known what that cost.
     NotSaid,
     Points {
         cost: u32,

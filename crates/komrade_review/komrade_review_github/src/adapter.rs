@@ -218,7 +218,7 @@ impl<G> Asker<G> {
         &self,
         question: ForgeQuestion,
         because: AskedBecause,
-        answer: impl Future<Output = exn::Result<Answer<T>, AskError>>,
+        answer: impl Future<Output = Answer<T>>,
     ) -> exn::Result<T, AskError> {
         let asked_at = Instant::now();
         let answer = answer.await;
@@ -232,7 +232,7 @@ impl<G> Asker<G> {
                 outcome,
             })));
         }
-        answer.map(|answer| answer.found)
+        answer.found
     }
 }
 
@@ -539,10 +539,18 @@ mod tests {
     }
 
     /// An answer that does not say what it cost.
-    fn of_unknown_cost<T>(found: T) -> Answer<T> {
+    fn of_unknown_cost<T>(found: Result<T, AskError>) -> Answer<T> {
         Answer {
-            found,
+            found: found.map_err(Exn::new),
             spent: Spent::NotSaid,
+        }
+    }
+
+    /// No answer, because `gh` hands out no token.
+    fn signed_out<T>() -> Answer<T> {
+        Answer {
+            found: Err(Exn::new(AskError::NotSignedIn)),
+            spent: Spent::Nothing,
         }
     }
 
@@ -564,10 +572,7 @@ mod tests {
     struct OnePullRequest;
 
     impl GitHubApi for OnePullRequest {
-        async fn pull_requests(
-            &self,
-            _pages: &Pages,
-        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+        async fn pull_requests(&self, _pages: &Pages) -> Answer<FoundPullRequests> {
             let opened = OpenPullRequest {
                 repository: RepositoryName {
                     owner: "acme".into(),
@@ -606,41 +611,41 @@ mod tests {
                 remaining: 4943,
                 resets_at: at_ten(),
             };
-            Ok(Answer {
-                found,
+            Answer {
+                found: Ok(found),
                 spent: Spent::Points { cost: 1, left },
-            })
+            }
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
-            Ok(of_unknown_cost(Vec::new()))
+        ) -> Answer<Vec<komrade_github::MergedBranch>> {
+            of_unknown_cost(Ok(Vec::new()))
         }
 
         async fn items(
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
-            Ok(of_unknown_cost(Vec::new()))
+        ) -> Answer<Vec<NumberIn>> {
+            of_unknown_cost(Ok(Vec::new()))
         }
 
         async fn titles(
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<TitlesPage>, AskError> {
-            Ok(of_unknown_cost(TitlesPage::default()))
+        ) -> Answer<TitlesPage> {
+            of_unknown_cost(Ok(TitlesPage::default()))
         }
 
         async fn item_text(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
-            Ok(of_unknown_cost(None))
+        ) -> Answer<Option<komrade_github::ItemText>> {
+            of_unknown_cost(Ok(None))
         }
     }
 
@@ -648,42 +653,39 @@ mod tests {
     struct SignedOut;
 
     impl GitHubApi for SignedOut {
-        async fn pull_requests(
-            &self,
-            _pages: &Pages,
-        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
-            Err(Exn::new(AskError::NotSignedIn))
+        async fn pull_requests(&self, _pages: &Pages) -> Answer<FoundPullRequests> {
+            signed_out()
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
-            Err(Exn::new(AskError::NotSignedIn))
+        ) -> Answer<Vec<komrade_github::MergedBranch>> {
+            signed_out()
         }
 
         async fn items(
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
-            Err(Exn::new(AskError::NotSignedIn))
+        ) -> Answer<Vec<NumberIn>> {
+            signed_out()
         }
 
         async fn titles(
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<TitlesPage>, AskError> {
-            Err(Exn::new(AskError::NotSignedIn))
+        ) -> Answer<TitlesPage> {
+            signed_out()
         }
 
         async fn item_text(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
-            Err(Exn::new(AskError::NotSignedIn))
+        ) -> Answer<Option<komrade_github::ItemText>> {
+            signed_out()
         }
     }
 
@@ -751,11 +753,10 @@ mod tests {
 
         let signed_out = GitHubFeed::start(SignedOut, config());
         signed_out.ask_now().await;
-        let (_, _, outcome) = asked_next(&signed_out).await;
-        assert_eq!(outcome, AskOutcome::NotSignedIn);
         assert_eq!(
             *signed_out.next().await.unwrap_err(),
-            FeedError::NotSignedIn
+            FeedError::NotSignedIn,
+            "nothing was sent, so no question is said"
         );
     }
 
@@ -797,50 +798,41 @@ mod tests {
     }
 
     impl GitHubApi for Merges {
-        async fn pull_requests(
-            &self,
-            _pages: &Pages,
-        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+        async fn pull_requests(&self, _pages: &Pages) -> Answer<FoundPullRequests> {
             panic!("no list is asked for");
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
+        ) -> Answer<Vec<komrade_github::MergedBranch>> {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            self.answer.clone().map(of_unknown_cost).map_err(Exn::new)
+            of_unknown_cost(self.answer.clone())
         }
 
         async fn items(
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
+        ) -> Answer<Vec<NumberIn>> {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            self.answer
-                .clone()
-                .map(|_| of_unknown_cost(Vec::new()))
-                .map_err(Exn::new)
+            of_unknown_cost(self.answer.clone().map(|_| Vec::new()))
         }
 
         async fn titles(
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<TitlesPage>, AskError> {
+        ) -> Answer<TitlesPage> {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            self.answer
-                .clone()
-                .map(|_| of_unknown_cost(TitlesPage::default()))
-                .map_err(Exn::new)
+            of_unknown_cost(self.answer.clone().map(|_| TitlesPage::default()))
         }
 
         async fn item_text(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
+        ) -> Answer<Option<komrade_github::ItemText>> {
             panic!("no text is asked for");
         }
     }
@@ -849,17 +841,14 @@ mod tests {
     struct OneIssue;
 
     impl GitHubApi for OneIssue {
-        async fn pull_requests(
-            &self,
-            _pages: &Pages,
-        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+        async fn pull_requests(&self, _pages: &Pages) -> Answer<FoundPullRequests> {
             panic!("no list is asked for");
         }
 
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
+        ) -> Answer<Vec<komrade_github::MergedBranch>> {
             panic!("no merge is asked for");
         }
 
@@ -867,7 +856,7 @@ mod tests {
             &self,
             number: u64,
             repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
+        ) -> Answer<Vec<NumberIn>> {
             assert_eq!(number, NUMBER);
             let of = |repository: &RepositoryName| match repository.name.as_str() {
                 "widgets" => NumberIn::Item {
@@ -883,14 +872,14 @@ mod tests {
                     repository: repository.clone(),
                 },
             };
-            Ok(of_unknown_cost(repositories.iter().map(of).collect()))
+            of_unknown_cost(Ok(repositories.iter().map(of).collect()))
         }
 
         async fn titles(
             &self,
             words: &[String],
             repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<TitlesPage>, AskError> {
+        ) -> Answer<TitlesPage> {
             assert_eq!(words, ["tail"]);
             let of = |repository: &RepositoryName| komrade_github::Titled {
                 repository: repository.clone(),
@@ -902,7 +891,7 @@ mod tests {
                     kind: komrade_github::ItemKind::Issue,
                 },
             };
-            Ok(of_unknown_cost(TitlesPage {
+            of_unknown_cost(Ok(TitlesPage {
                 titled: repositories.iter().map(of).collect(),
                 has_more: true,
             }))
@@ -912,9 +901,9 @@ mod tests {
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
+        ) -> Answer<Option<komrade_github::ItemText>> {
             let text = komrade_github::ItemText("It stops.".into());
-            Ok(of_unknown_cost(Some(text)))
+            of_unknown_cost(Ok(Some(text)))
         }
     }
 
@@ -1092,10 +1081,7 @@ mod tests {
     struct Slow(Arc<Notify>);
 
     impl GitHubApi for Slow {
-        async fn pull_requests(
-            &self,
-            pages: &Pages,
-        ) -> exn::Result<Answer<FoundPullRequests>, AskError> {
+        async fn pull_requests(&self, pages: &Pages) -> Answer<FoundPullRequests> {
             self.0.notified().await;
             OnePullRequest.pull_requests(pages).await
         }
@@ -1103,7 +1089,7 @@ mod tests {
         async fn merged_from(
             &self,
             _branches: &[HeadBranch],
-        ) -> exn::Result<Answer<Vec<komrade_github::MergedBranch>>, AskError> {
+        ) -> Answer<Vec<komrade_github::MergedBranch>> {
             panic!("no merge is asked for");
         }
 
@@ -1111,7 +1097,7 @@ mod tests {
             &self,
             _number: u64,
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<Vec<NumberIn>>, AskError> {
+        ) -> Answer<Vec<NumberIn>> {
             panic!("no number is asked for");
         }
 
@@ -1119,7 +1105,7 @@ mod tests {
             &self,
             _words: &[String],
             _repositories: &[RepositoryName],
-        ) -> exn::Result<Answer<TitlesPage>, AskError> {
+        ) -> Answer<TitlesPage> {
             panic!("no title is asked for");
         }
 
@@ -1127,7 +1113,7 @@ mod tests {
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> exn::Result<Answer<Option<komrade_github::ItemText>>, AskError> {
+        ) -> Answer<Option<komrade_github::ItemText>> {
             panic!("no text is asked for");
         }
     }

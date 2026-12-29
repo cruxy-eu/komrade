@@ -270,7 +270,8 @@ impl MemoryFeed {
     /// Whether the forge answers `question` for the one who waits, which it says either way.
     fn answers_to(&self, forge: &Forge, question: ForgeQuestion) -> exn::Result<(), FeedError> {
         let (outcome, answers) = if forge.silent {
-            (AskOutcome::Unreachable, Err(Exn::new(is_silent())))
+            let no_answer = AskOutcome::Unreachable { points: None };
+            (no_answer, Err(Exn::new(is_silent())))
         } else {
             (ANSWERED, Ok(()))
         };

@@ -286,6 +286,7 @@ mod tests {
         };
         let said = answer
             .said::<Data>(Utc::now(), std::time::Duration::from_secs(60))
+            .found
             .expect("one repository that is not there does not fail the others");
         assert_eq!(said.errors.len(), 1);
 
