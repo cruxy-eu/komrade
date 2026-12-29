@@ -1089,13 +1089,18 @@ async fn follow_messages(
     loop {
         let opened = open
             .retry(configuration.waits())
+            .when(may_open_later)
             .notify(|error: &SubjectStreamError, _| {
                 tracing::debug!("the messages of a safehouse are not followed: {error}");
                 say(ended(error));
             })
             .await;
-        let Ok((mut stream, first)) = opened else {
-            return;
+        let (mut stream, first) = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                say(ended(&error));
+                return;
+            }
         };
         say(ScopeSaid::Message(first));
         loop {
@@ -1112,16 +1117,29 @@ async fn follow_messages(
     }
 }
 
-/// Why the daemon gave no answer of its own. One that is too old for the question has none the next time either.
+/// Whether the stream of the messages of a scope may open the next time.
+fn may_open_later(error: &SubjectStreamError) -> bool {
+    match error {
+        SubjectStreamError::Unreachable
+        | SubjectStreamError::Stopped
+        | SubjectStreamError::Closed { .. } => true,
+        SubjectStreamError::NotServed { .. }
+        | SubjectStreamError::NotProven
+        | SubjectStreamError::NotAllowed
+        | SubjectStreamError::NotKnown
+        | SubjectStreamError::Unreadable => false,
+    }
+}
+
+/// Why the daemon gave no answer of its own. One of another version than the app has none the next time either.
 fn unsent_to_the_mail(unsent: &SendError) -> NoAnswer {
     let reason = unsent.to_string();
     match unsent {
-        SendError::NotServed { .. } => NoAnswer::Refused { reason },
+        SendError::NotServed { .. } | SendError::Unreadable => NoAnswer::Refused { reason },
         SendError::Unreachable
         | SendError::Unanswered { .. }
         | SendError::NotRead { .. }
         | SendError::NotProven { .. }
-        | SendError::Unreadable
         | SendError::Unavailable { .. } => NoAnswer::NotNow { reason },
     }
 }
