@@ -14,7 +14,7 @@ use super::answer::{GraphError, Response, Said};
 use super::spent::Spent;
 use super::{
     Answer, AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, ItemText, MergedBranch,
-    NumberIn, Page, Pages, PullRequestContent, RepositoryName, TitlesPage, answer, content, items,
+    NumberIn, Page, Pages, RepositoryName, TitlesPage, WholePullRequest, answer, content, items,
     merged, text, titles,
 };
 
@@ -325,11 +325,11 @@ impl GitHubApi for GitHubClient {
         said.and_then(|said| text::found(said.data, &said.errors).map_err(Exn::new))
     }
 
-    async fn pull_request_content(
+    async fn whole_pull_request(
         &self,
         number: u64,
         repository: &RepositoryName,
-    ) -> Answer<Option<PullRequestContent>> {
+    ) -> Answer<Option<WholePullRequest>> {
         // GitHub refuses a question about a number that it can give to nothing.
         if i32::try_from(number).is_err() {
             return Answer::unasked(Ok(None));
@@ -457,7 +457,7 @@ mod tests {
             spent_on(client.items(4, &[widgets()]).await),
             spent_on(client.titles(&["login".into()], &[widgets()]).await),
             spent_on(client.item_text(4, &widgets()).await),
-            spent_on(client.pull_request_content(4, &widgets()).await),
+            spent_on(client.whole_pull_request(4, &widgets()).await),
         ]
     }
 
@@ -495,7 +495,7 @@ mod tests {
             spent_on(client.items(TOO_LARGE, &[widgets()]).await),
             spent_on(client.titles(&no_word, &[widgets()]).await),
             spent_on(client.item_text(TOO_LARGE, &widgets()).await),
-            spent_on(client.pull_request_content(TOO_LARGE, &widgets()).await),
+            spent_on(client.whole_pull_request(TOO_LARGE, &widgets()).await),
         ];
 
         assert_eq!(spent, [Spent::Nothing; 6]);

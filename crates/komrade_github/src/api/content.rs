@@ -12,7 +12,7 @@ const QUERY: &str = include_str!("content.graphql");
 
 /// What one pull request says in full, as GitHub has it now.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PullRequestContent {
+pub struct WholePullRequest {
     /// The commit GitHub has for its head, which the checks are of.
     pub head_commit: String,
     pub description: ItemText,
@@ -25,12 +25,12 @@ pub struct PullRequestContent {
 pub enum HeadChecks {
     /// None when it has no check at all.
     Known {
-        /// In the order of GitHub, 100 at most.
+        /// In the order of GitHub, 100 at most. Of one that ran more than once the last run counts alone.
         checks: Vec<Check>,
-        /// How many it has besides.
+        /// How many it has besides: more than GitHub hands out at once, and those that the login may not read.
         left_out: u32,
     },
-    /// GitHub did not say them, as when the login may not read them.
+    /// GitHub did not say any, as when the login may not read them.
     NotSaid,
 }
 
@@ -50,7 +50,7 @@ pub struct Check {
 pub struct Timeline {
     /// The newest ones, 100 at most.
     pub entries: Vec<TimelineEntry>,
-    /// How many older ones there are.
+    /// How many there are besides: older ones, and those that the login may not read.
     pub left_out: u32,
 }
 
@@ -142,18 +142,20 @@ struct Rollup {
 struct Contexts {
     total_count: u32,
     /// One that the login may not read is `null`.
-    nodes: Vec<Option<Context>>,
+    nodes: Vec<Option<CheckNode>>,
 }
 
 #[derive(Deserialize)]
 #[serde(tag = "__typename", rename_all_fields = "camelCase")]
-enum Context {
+enum CheckNode {
     CheckRun {
         name: String,
         status: String,
         /// `null` while it runs.
         conclusion: Option<String>,
         details_url: Option<String>,
+        /// `null` while it waits for its turn.
+        started_at: Option<DateTime<Utc>>,
         check_suite: Option<Suite>,
     },
     StatusContext {
@@ -161,17 +163,28 @@ enum Context {
         state: String,
         target_url: Option<String>,
     },
+    /// A kind that GitHub has since.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Suite {
+    app: Option<App>,
     /// `null` when GitHub Actions did not start it.
     workflow_run: Option<WorkflowRun>,
 }
 
 #[derive(Deserialize)]
+struct App {
+    slug: String,
+}
+
+#[derive(Deserialize)]
 struct WorkflowRun {
+    /// What started it: `push`, or `pull_request`.
+    event: String,
     workflow: Workflow,
 }
 
@@ -263,32 +276,29 @@ struct Count {
 pub(super) fn found(
     data: Data,
     errors: &[GraphError],
-) -> Result<Option<PullRequestContent>, AskError> {
+) -> Result<Option<WholePullRequest>, AskError> {
     let Some(node) = data.repository.and_then(|it| it.pull_request) else {
         return nothing_there(errors);
     };
-    let checks_failed = errors.iter().any(|error| {
+    let not_said = errors.iter().any(|error| {
         let names = error.path.as_array();
         names.is_some_and(|names| names.iter().any(|name| name == "statusCheckRollup"))
     });
     let checks = match node.status_check_rollup {
-        Some(Rollup { contexts }) => HeadChecks::Known {
-            left_out: left_out(contexts.total_count, contexts.nodes.len()),
-            checks: contexts.nodes.into_iter().flatten().map(check).collect(),
-        },
-        None if checks_failed => HeadChecks::NotSaid,
+        Some(Rollup { contexts }) => head_checks(contexts),
+        None if not_said => HeadChecks::NotSaid,
         None => HeadChecks::Known {
             checks: Vec::new(),
             left_out: 0,
         },
     };
     let items = node.timeline_items;
-    Ok(Some(PullRequestContent {
+    Ok(Some(WholePullRequest {
         head_commit: node.head_ref_oid,
         description: node.body,
         checks,
         timeline: Timeline {
-            left_out: left_out(items.filtered_count, items.nodes.len()),
+            left_out: left_out(items.filtered_count, items.nodes.iter().flatten().count()),
             entries: items
                 .nodes
                 .into_iter()
@@ -304,33 +314,102 @@ fn left_out(all: u32, listed: usize) -> u32 {
     all.saturating_sub(u32::try_from(listed).unwrap_or(u32::MAX))
 }
 
-fn check(context: Context) -> Check {
-    match context {
-        Context::CheckRun {
+/// The checks of `contexts` that can be read. When there are some and none can, GitHub did not say them.
+fn head_checks(contexts: Contexts) -> HeadChecks {
+    let read: Vec<Run> = contexts
+        .nodes
+        .into_iter()
+        .flatten()
+        .filter_map(run)
+        .collect();
+    if read.is_empty() && contexts.total_count > 0 {
+        return HeadChecks::NotSaid;
+    }
+    HeadChecks::Known {
+        left_out: left_out(contexts.total_count, read.len()),
+        checks: last_runs(read),
+    }
+}
+
+/// One run of a check, with what tells the runs of one check apart from those of another.
+struct Run {
+    check: Check,
+    /// The app that it is of, and what started its workflow.
+    of: (Option<String>, Option<String>),
+    started_at: Option<DateTime<Utc>>,
+}
+
+impl Run {
+    /// Whether both are runs of one check, as a workflow that was started again leaves them.
+    fn is_of_the_check_of(&self, other: &Self) -> bool {
+        (&self.check.name, &self.check.workflow, &self.of)
+            == (&other.check.name, &other.check.workflow, &other.of)
+    }
+
+    /// One that did not start yet is the newest.
+    fn is_older_than(&self, other: &Self) -> bool {
+        match (self.started_at, other.started_at) {
+            (Some(this), Some(other)) => this < other,
+            (this, other) => this.is_some() && other.is_none(),
+        }
+    }
+}
+
+/// The last run of each check. One that failed or was cancelled says nothing once the check ran again.
+fn last_runs(runs: Vec<Run>) -> Vec<Check> {
+    let mut last: Vec<Run> = Vec::new();
+    for run in runs {
+        match last.iter_mut().find(|it| it.is_of_the_check_of(&run)) {
+            Some(before) if before.is_older_than(&run) => *before = run,
+            Some(_) => {}
+            None => last.push(run),
+        }
+    }
+    last.into_iter().map(|run| run.check).collect()
+}
+
+/// None for a kind that is not known.
+fn run(node: CheckNode) -> Option<Run> {
+    Some(match node {
+        CheckNode::CheckRun {
             name,
             status,
             conclusion,
             details_url,
+            started_at,
             check_suite,
-        } => Check {
-            name,
-            workflow: check_suite
-                .and_then(|suite| suite.workflow_run)
-                .map(|run| run.workflow.name),
-            state: check_state(conclusion.as_deref().unwrap_or(&status)),
-            url: details_url,
-        },
-        Context::StatusContext {
+        } => {
+            let (app, workflow_run) = check_suite
+                .map(|suite| (suite.app, suite.workflow_run))
+                .unwrap_or_default();
+            let (event, workflow) = workflow_run.map(|it| (it.event, it.workflow.name)).unzip();
+            Run {
+                check: Check {
+                    name,
+                    workflow,
+                    state: check_state(conclusion.as_deref().unwrap_or(&status)),
+                    url: details_url,
+                },
+                of: (app.map(|app| app.slug), event),
+                started_at,
+            }
+        }
+        CheckNode::StatusContext {
             context,
             state,
             target_url,
-        } => Check {
-            name: context,
-            workflow: None,
-            state: check_state(&state),
-            url: target_url,
+        } => Run {
+            check: Check {
+                name: context,
+                workflow: None,
+                state: check_state(&state),
+                url: target_url,
+            },
+            of: (None, None),
+            started_at: None,
         },
-    }
+        CheckNode::Unknown => return None,
+    })
 }
 
 /// None for a review that its author did not send yet, which GitHub shows to them alone.
@@ -403,14 +482,11 @@ mod tests {
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
 
-    fn read(data: Value) -> Result<Option<PullRequestContent>, AskError> {
+    fn read(data: Value) -> Result<Option<WholePullRequest>, AskError> {
         read_with(data, &[])
     }
 
-    fn read_with(
-        data: Value,
-        errors: &[GraphError],
-    ) -> Result<Option<PullRequestContent>, AskError> {
+    fn read_with(data: Value, errors: &[GraphError]) -> Result<Option<WholePullRequest>, AskError> {
         let data = serde_json::from_value(data).expect("the answer is read");
         found(data, errors)
     }
@@ -461,7 +537,7 @@ mod tests {
         let status = json!({
             "__typename": "StatusContext", "context": "cla", "state": "ERROR", "targetUrl": null,
         });
-        let ci = json!({ "workflow": { "name": "CI" } });
+        let ci = json!({ "event": "push", "workflow": { "name": "CI" } });
         let rollup = json!({ "contexts": { "totalCount": 104, "nodes": [
             run("lint", "COMPLETED", json!("SUCCESS"), ci.clone()),
             run("test", "COMPLETED", json!("TIMED_OUT"), ci.clone()),
@@ -493,9 +569,87 @@ mod tests {
                         ..check("cla", None, CheckState::Failed)
                     },
                 ],
-                left_out: 99,
+                left_out: 100,
             }
         );
+    }
+
+    /// The checks that `nodes` say, of `count` in all.
+    fn checks_of(count: u32, nodes: &[Value]) -> HeadChecks {
+        let rollup = json!({ "contexts": { "totalCount": count, "nodes": nodes } });
+        let content = read(pull_request(rollup, no_items()));
+        content.expect("an answer").expect("a pull request").checks
+    }
+
+    #[test]
+    fn checks_that_may_not_be_read_are_never_no_checks() {
+        let kind_of_later = json!({ "__typename": "Deployment", "name": "preview" });
+
+        assert_eq!(
+            checks_of(2, &[Value::Null, Value::Null]),
+            HeadChecks::NotSaid
+        );
+        assert_eq!(
+            checks_of(1, std::slice::from_ref(&kind_of_later)),
+            HeadChecks::NotSaid
+        );
+        let some = [
+            Value::Null,
+            json!({ "__typename": "StatusContext", "context": "cla", "state": "SUCCESS", "targetUrl": null }),
+            kind_of_later,
+        ];
+        let HeadChecks::Known { checks, left_out } = checks_of(3, &some) else {
+            panic!("one can be read");
+        };
+        assert_eq!((checks.len(), left_out), (1, 2));
+        let none = HeadChecks::Known {
+            checks: vec![],
+            left_out: 0,
+        };
+        assert_eq!(checks_of(0, &[]), none);
+    }
+
+    #[test]
+    fn of_a_check_that_ran_again_the_last_run_counts() {
+        let run = |conclusion: &str, started_at: Option<&str>, app: &str, event: Option<&str>| {
+            let workflow = event.map(|it| json!({ "event": it, "workflow": { "name": "CI" } }));
+            json!({
+                "__typename": "CheckRun", "name": "test", "status": "COMPLETED",
+                "conclusion": conclusion, "detailsUrl": null, "startedAt": started_at,
+                "checkSuite": { "app": { "slug": app }, "workflowRun": workflow },
+            })
+        };
+        let states = |nodes: &[Value]| {
+            let HeadChecks::Known { checks, left_out } = checks_of(2, nodes) else {
+                panic!("they can be read");
+            };
+            assert_eq!(left_out, 0, "an older run is not left out");
+            checks.iter().map(|it| it.state).collect::<Vec<_>>()
+        };
+        let (nine, ten) = (Some("2026-12-29T09:00:00Z"), Some("2026-12-29T10:00:00Z"));
+        let actions = "github-actions";
+        let (push, label) = (Some("push"), Some("pull_request"));
+
+        let cancelled = run("CANCELLED", nine, actions, push);
+        let passed = run("SUCCESS", ten, actions, push);
+        assert_eq!(
+            states(&[cancelled.clone(), passed.clone()]),
+            [CheckState::Passed]
+        );
+        assert_eq!(
+            states(&[passed.clone(), cancelled.clone()]),
+            [CheckState::Passed]
+        );
+        let waits = run("FAILURE", None, actions, push);
+        assert_eq!(states(&[waits, passed.clone()]), [CheckState::Failed]);
+
+        // The same name is another check when something else started it, or when another app has it.
+        let both = [CheckState::Failed, CheckState::Passed];
+        let of_the_label = run("SUCCESS", ten, actions, label);
+        assert_eq!(states(&[cancelled, of_the_label]), both);
+        let one = run("FAILURE", nine, "one", None);
+        let other = run("SUCCESS", ten, "other", None);
+        assert_eq!(states(&[one, other]), both);
     }
 
     #[test]
@@ -570,7 +724,7 @@ mod tests {
                     entry(None, 4, comment),
                     entry(Some("tom"), 5, merge),
                 ],
-                left_out: 124,
+                left_out: 125,
             }
         );
     }

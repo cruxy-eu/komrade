@@ -648,11 +648,11 @@ mod tests {
             of_unknown_cost(Ok(None))
         }
 
-        async fn pull_request_content(
+        async fn whole_pull_request(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> Answer<Option<komrade_github::PullRequestContent>> {
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             panic!("no content is asked for");
         }
     }
@@ -696,11 +696,11 @@ mod tests {
             signed_out()
         }
 
-        async fn pull_request_content(
+        async fn whole_pull_request(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> Answer<Option<komrade_github::PullRequestContent>> {
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             signed_out()
         }
     }
@@ -852,11 +852,11 @@ mod tests {
             panic!("no text is asked for");
         }
 
-        async fn pull_request_content(
+        async fn whole_pull_request(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> Answer<Option<komrade_github::PullRequestContent>> {
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             panic!("no content is asked for");
         }
     }
@@ -930,11 +930,11 @@ mod tests {
             of_unknown_cost(Ok(Some(text)))
         }
 
-        async fn pull_request_content(
+        async fn whole_pull_request(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> Answer<Option<komrade_github::PullRequestContent>> {
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             panic!("no content is asked for");
         }
     }
@@ -1152,11 +1152,11 @@ mod tests {
             panic!("no text is asked for");
         }
 
-        async fn pull_request_content(
+        async fn whole_pull_request(
             &self,
             _number: u64,
             _repository: &RepositoryName,
-        ) -> Answer<Option<komrade_github::PullRequestContent>> {
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             panic!("no content is asked for");
         }
     }

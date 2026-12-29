@@ -13,7 +13,7 @@ pub use api::{
     Answer, AskError, BRANCHES_PER_QUESTION, Budget, Check, CheckState, CommitChecks, Cursor,
     FoundPullRequests, GitHubApi, GitHubClient, GitHubClientConfig, GitHubClientError, Happened,
     HeadBranch, HeadChecks, Item, ItemKind, ItemState, ItemText, ListPage, MergedBranch,
-    MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE, Page, Pages, PullRequestContent,
-    RepositoryName, Spent, StackPlace, Timeline, TimelineEntry, Titled, TitlesPage,
-    UnmergedPullRequest, Verdict,
+    MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName, Spent,
+    StackPlace, Timeline, TimelineEntry, Titled, TitlesPage, UnmergedPullRequest, Verdict,
+    WholePullRequest,
 };
