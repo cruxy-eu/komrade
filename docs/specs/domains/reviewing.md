@@ -438,6 +438,7 @@ Read all of them before you begin. When a check shows only the start of this mes
 Do what each of them says, and change nothing else. Skip what is resolved already.
 Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
 Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
+Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
     | let data = self.feed.snapshot();
@@ -477,10 +478,11 @@ Reply only when there is something to say, once and at the end: what they ask yo
 
 ### What an agent does with stamps
 
-**It does what a stamp asks, and marks it resolved**, as any review comment.
+**It does what a stamp asks, and marks it resolved**, as any review comment, unless the stamp asks for an answer.
 I see that in the code, so a stamp has no answer of its own.
 
-- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and resolves the stamp.
+- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and leaves the stamp open.
+  I resolve it when I have read the answer.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
 - *Assumed*: **all of that is one text**, the reply to that message.

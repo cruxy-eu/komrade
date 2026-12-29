@@ -773,6 +773,7 @@ Read all of them before you begin. When a check shows only the start of this mes
 Do what each of them says, and change nothing else. Skip what is resolved already.
 Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/komrade/komrade:fix-inbox <number>`.
 Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
+Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.
 What follows \"I said\" was spoken, so a name in it may be spelled wrong.
 
 1. RENAME  src/a.rs, line 2, columns 9 to 12
@@ -793,6 +794,21 @@ What follows \"I said\" was spoken, so a name in it may be spelled wrong.
     Put this back as it was. The change should not have taken it out.
 ";
     assert_eq!(draft.take(1).unwrap(), expected);
+}
+
+#[test]
+fn what_asks_for_an_answer_alone_is_answered_and_stays_open() {
+    for kind in [StampKind::Why, StampKind::ProveIt] {
+        let mut draft = Draft::new();
+        draft.stamp(data(), kind);
+
+        let text = draft.take(1).unwrap();
+        assert!(
+            text.contains("Answer it in a reply, and leave it open: I read the answer first."),
+            "{text}"
+        );
+        assert!(!text.contains("stamp resolve"), "{text}");
+    }
 }
 
 #[test]
