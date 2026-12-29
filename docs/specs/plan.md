@@ -744,7 +744,7 @@ The emulator is `alacritty_terminal`, under Apache-2.0.
 
 *Built*: `komrade_agents` with Claude Code, `komrade agent claude` and `komrade hook`, the status in the live state of `sessions`, in `komrade session list` and in `komrade workspace list`, also with `--needs-me`, starting an agent with a session in the daemon, the CLI and HQ, which tell it the text of the issue or the pull request it starts on, resuming its conversation when the terminal starts again, the signs in the picker, and in HQ the signs, the order of the list, `Inbox`, and starting Claude from the dialog and from the "+" after the tabs.
 Codex is not built: Tom does not use it.
-komrade's skill came with [B2](#b2-mail), which was the first to need it.
+komrade's skills came with [B2](#b2-mail), which was the first to need it.
 
 Delivers:
 
@@ -764,7 +764,7 @@ Delivers:
   Built, for mail to a session, to a workspace and to me.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, ask, reply, check, list, show and listen.
   Built.
-- The part of komrade's skill that teaches an agent its mail, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
+- The skills that teach an agent its mail, how to ask me something, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.
   Built.
 
 - **Mail follows a session that is renamed.**
@@ -790,7 +790,7 @@ Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it. An agent CLI without hooks gets one line typed into its terminal when it is idle.
 - A session with no agent keeps its mail.
-- What [the skill](architecture/agents.md#the-skill) says of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
+- What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
 - A question to a workspace that its main session was handed and left open is handed to the next main session.
   Built.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
@@ -913,7 +913,7 @@ Delivers:
 
 - `komrade_orchestration_api`, `_server`, `_client`: the feature, with the board of a factory as a subject.
 - [`komrade mission`, `task`, `dispatch`, `done`, `gate`, `board`](cli.md#orchestration).
-- A dispatch makes a child workspace through the routing, and the part of the skill for a coordinator and for a worker.
+- A dispatch makes a child workspace through the routing, and the skills for a coordinator and for a worker.
 
 Depends on: D1.
 

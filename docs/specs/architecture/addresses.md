@@ -64,7 +64,7 @@ A session can be written without its project: `claude@fix-inbox`.
 | `claude@.` | Anyone in a workspace | A session of this workspace. |
 
 - **The short form is what is typed, and never what is kept.**
-  It is what I and an agent type most, so the skill teaches it.
+  It is what I and an agent type most, so the skill `mail` teaches it.
   The daemon that takes a message fills in the project and the folders when the message is sent.
   The message, the journal and HQ carry the full address, so a message means the same wherever it is read.
 - **It is unambiguous.**
