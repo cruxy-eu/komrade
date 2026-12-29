@@ -26,10 +26,12 @@ use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
+use komrade_hq_questions::{AnswerOutcome, QuestionsInput};
 use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
+use komrade_questions_client::{Answer, QuestionsClient};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
     Timestamp, Unread,
@@ -179,6 +181,7 @@ struct Clients {
     sessions: SessionsClient,
     workspaces: WorkspacesClient,
     mail: WalkieTalkieClient,
+    questions: QuestionsClient,
     starting: Starting,
 }
 
@@ -193,6 +196,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
     let workspaces = WorkspacesClient::new(patient);
     Ok(Clients {
         mail: WalkieTalkieClient::new(control.clone()),
+        questions: QuestionsClient::new(control.clone()),
         starting: Starting {
             fleet: FleetClient::new(control.clone()),
             sessions: sessions.clone(),
@@ -215,6 +219,7 @@ async fn serve(
         sessions,
         workspaces,
         mail,
+        questions,
         starting,
     }: Clients,
     configuration: FollowConfiguration,
@@ -234,6 +239,7 @@ async fn serve(
     let mut following_sessions: Option<JoinHandle<()>> = None;
     let mut following_fleet: Option<JoinHandle<()>> = None;
     let mut following_mail: Option<JoinHandle<()>> = None;
+    let mut following_questions: Option<JoinHandle<()>> = None;
     let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
@@ -423,6 +429,42 @@ async fn serve(
                     let _ = arrived.unbounded_send(Arrived::now(Input::Replies(answered)));
                 });
             }
+            // Nothing stops it: what I answered is closed until something came of it.
+            Effect::Answer { question, given } => {
+                let (questions, arrived) = (questions.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let answer = Answer {
+                        id: question.clone(),
+                        given: given.clone(),
+                    };
+                    let outcome = match questions.answer(answer).await {
+                        Ok(said) => AnswerOutcome::of(&given, &said),
+                        Err(unsent) => answer_unsent(&unsent),
+                    };
+                    let came = QuestionsInput::Came { question, outcome };
+                    // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
+                });
+            }
+            Effect::FollowQuestions => {
+                if let Some(stream) = following_questions.take() {
+                    stream.abort();
+                }
+                let questions = questions.clone();
+                following_questions = Some(tokio::spawn(follow_state(
+                    move || {
+                        let questions = questions.clone();
+                        async move { Ok(questions.follow().await?) }
+                    },
+                    Says {
+                        message: Input::QuestionsSaid,
+                        refused: |error| Input::QuestionsRefused(refusal_of_what_waits(error)),
+                        ended: Input::QuestionsEnded,
+                    },
+                    configuration.clone(),
+                    arrived.clone(),
+                )));
+            }
             Effect::FollowMail => {
                 if let Some(stream) = following_mail.take() {
                     stream.abort();
@@ -439,7 +481,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Mail,
-                        refused: |error| Input::MailRefused(mail_refusal(error)),
+                        refused: |error| Input::MailRefused(refusal_of_what_waits(error)),
                         ended: Input::MailEnded,
                     },
                     configuration.clone(),
@@ -571,6 +613,10 @@ async fn serve(
             Effect::ScrollQuestion(_) => {
                 // The window scrolls itself.
                 tracing::error!("the tasks that reach review were asked to scroll a question");
+            }
+            Effect::ScrollBriefing(_) => {
+                // The window scrolls itself.
+                tracing::error!("the tasks that reach review were asked to scroll the Briefing");
             }
             Effect::ShowSelected => {
                 // The window scrolls itself.
@@ -1201,14 +1247,36 @@ fn requests() -> String {
 
 fn reply_unsent(unsent: &SendError) -> Outcome {
     let reason = unsent.to_string();
+    match reached(unsent) {
+        Reached::Nobody => Outcome::NotAsked { reason },
+        Reached::NotKnown => Outcome::NotKnown { reason },
+    }
+}
+
+fn answer_unsent(unsent: &SendError) -> AnswerOutcome {
+    let reason = unsent.to_string();
+    match reached(unsent) {
+        Reached::Nobody => AnswerOutcome::NotAsked { reason },
+        Reached::NotKnown => AnswerOutcome::NotKnown { reason },
+    }
+}
+
+/// Whether what I sent may have been carried out, though the daemon gave no answer of its own.
+enum Reached {
+    Nobody,
+    NotKnown,
+}
+
+fn reached(unsent: &SendError) -> Reached {
     match unsent {
-        SendError::Unreachable | SendError::NotServed { .. } | SendError::NotProven { .. } => {
-            Outcome::NotAsked { reason }
-        }
+        SendError::Unreachable
+        | SendError::NotServed { .. }
+        | SendError::NotProven { .. }
+        // The daemon did nothing with it, as with a field that it does not know.
+        | SendError::NotRead { .. } => Reached::Nobody,
         SendError::Unanswered { .. }
-        | SendError::NotRead { .. }
         | SendError::Unreadable
-        | SendError::Unavailable { .. } => Outcome::NotKnown { reason },
+        | SendError::Unavailable { .. } => Reached::NotKnown,
     }
 }
 
@@ -1414,9 +1482,9 @@ fn state_refusal(error: &StreamError) -> Refusal {
     }
 }
 
-/// Why the stream of my mailbox did not open. A daemon that serves it and cannot read my mail now closes it: what waited
-/// for me does so still, as when no daemon answers.
-fn mail_refusal(error: &StreamError) -> Refusal {
+/// Why the stream of my mailbox or of the questions did not open. A daemon that serves it and cannot read it now closes it:
+/// what waited for me does so still, as when no daemon answers.
+fn refusal_of_what_waits(error: &StreamError) -> Refusal {
     match error {
         StreamError::Closed { .. } => Refusal::Unreachable,
         error => state_refusal(error),
@@ -1428,13 +1496,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_reply_that_the_daemon_could_not_read_was_not_sent() {
+        let reason = "unknown field `instead_of`".to_owned();
+        let outcome = reply_unsent(&SendError::NotRead { reason });
+        assert!(matches!(outcome, Outcome::NotAsked { .. }), "{outcome:?}");
+    }
+
+    #[test]
     fn a_daemon_that_cannot_read_my_mail_now_serves_it_all_the_same() {
         let closed = StreamError::Closed {
             reason: "no snapshot".to_owned(),
         };
-        assert_eq!(mail_refusal(&closed), Refusal::Unreachable);
+        assert_eq!(refusal_of_what_waits(&closed), Refusal::Unreachable);
         assert_eq!(state_refusal(&closed), Refusal::NotServed);
-        assert_eq!(mail_refusal(&StreamError::Unreadable), Refusal::NotServed);
+        assert_eq!(
+            refusal_of_what_waits(&StreamError::Unreadable),
+            Refusal::NotServed
+        );
     }
 
     #[test]

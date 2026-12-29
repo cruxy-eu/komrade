@@ -76,7 +76,7 @@ flowchart LR
     B1["B1 hooks<br/>and status"] --> B3["B3 delivery"]
     B2["B2 mail"] --> B3
     B2 --> B4["B4 in HQ"]
-    B3 --> B5["B5 Hotline and<br/>Briefing"]
+    B3 --> B5["B5 Questions and<br/>Briefing"]
     B4 --> B5
   end
   subgraph C["C · The journal"]
@@ -815,7 +815,7 @@ Depends on: B1 and B2.
 Delivers:
 
 - `komrade_hq_mail`: safehouses, the one that is open, what waits for me, and my answer in the safehouse of the question.
-  The screens that are made for answering are [step B5](#b5-the-hotline-and-the-briefing).
+  The screens that are made for answering are [step B5](#b5-questions-and-the-briefing).
 - The tab Walkie Talkie of a workspace, and the questions to me in `Inbox`.
 - [How a place is reached](open-questions.md#how-a-place-is-reached), because this is the first one.
   Built, with the place, where I read and answer.
@@ -830,9 +830,9 @@ Later:
 
 Depends on: B2.
 
-### B5. The Hotline and the Briefing
+### B5. Questions and the Briefing
 
-The two screens of HQ on which I answer what waits for me: [the Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing), as [`hotline-and-briefing.html`](hotline-and-briefing.html) shows them.
+The two screens of HQ on which I answer what waits for me: [the Hotline and the Briefing](domains/hq.md#the-hotline-and-the-briefing), of which [`hotline-and-briefing.html`](hotline-and-briefing.html) is an older design.
 It lands as several pull requests, in this order.
 
 Delivers:
@@ -841,13 +841,17 @@ Delivers:
    One to me with answers that lacks the first two [goes back](domains/walkie-talkie.md#a-question-that-goes-back) to its asker once.
    My mailbox has each question that waits whole, I can ask back and leave it open, and my reply to an escalation wakes.
    It is in `komrade_walkie_talkie`, its `_api`, `_server` and `_client`, `komrade_archive_sqlite`, the CLI and the skill for asking.
-   It is first, because without it every row of the Hotline would send me to the Briefing.
+   It is first, because without it a question would say too little to be answered.
    Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
-2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
-   `komrade_hq_shell` gets the two places with the way back and their keys, `komrade_hq_inbox` the word above the list with its number and the click on "waits for you", and `komrade_hq` routes between them and sends the answers.
+2. Questions, and the state that both screens share: `komrade_hq_questions`.
+   Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, over fixtures alone, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
+   An answer is held for its 8 seconds in the same crate, and can be taken back or left for later.
+   Not built: the line at the bottom of the window that says what is about to leave, and to change an answer that left.
+   Over a daemon it says that nobody keeps what I decide, until the [decision log](#questions) is there.
+   `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
-   The filter `Waits for me` of [the safehouses](domains/hq.md#the-safehouses-in-a-list) goes.
 3. The Briefing, as a second view of the same crate, without code.
+   Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
 4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
@@ -872,7 +876,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 3. The decision log: a question is kept as soon as it is asked, and for good with what was answered once it is over, so an open one survives a restart.
 4. The questions in HQ with the decision log, and one command to ask with, in the place of `komrade radio ask`.
 
-*Built today*: 1 to 3, `komrade ask` of 4, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
+*Built today*: 1 to 3, [the questions in HQ](#b5-questions-and-the-briefing), `komrade ask` of 4, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
 `komrade radio ask` still takes the name of the user as well.
 
 ## Phase C: the journal

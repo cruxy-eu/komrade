@@ -25,6 +25,8 @@ pub const WIDTH: f32 = 330.;
 
 /// The height of the line of the two views under the search.
 const VIEWS_HEIGHT: f32 = 37.;
+/// The height of one line of its words.
+const WORDS_HEIGHT: f32 = 22.;
 
 /// The height of the last line of the list.
 pub(super) const ROW_HEIGHT: f32 = 34.;
@@ -94,12 +96,14 @@ pub(super) fn list(
         .children(last_lines(inbox, sessions_missing, around, theme))
 }
 
-/// The two views of the list, every workspace and what needs me.
+/// The two views of the list, every workspace and what needs me, and next to them the word that leads to what waits for my
+/// answer.
 fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
     let bright = theme.text;
     let view = |id: &'static str, name: &'static str, filter: Filter| {
         div()
             .id(id)
+            .flex_none()
             .flex()
             .gap(px(5.))
             .cursor_pointer()
@@ -110,7 +114,26 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
             .on_click(show(filter, run))
             .child(name)
     };
-    let waiting = inbox.need_me;
+    let number = |of: usize| {
+        (of > 0).then(|| {
+            div()
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme.accent_text)
+                .child(of.to_string())
+        })
+    };
+    let run_hotline = Rc::clone(run);
+    // It is no view of the list, so it is never the one that is on.
+    let hotline = div()
+        .id("show-hotline")
+        .flex_none()
+        .flex()
+        .gap(px(5.))
+        .cursor_pointer()
+        .hover(move |style| style.text_color(bright))
+        .on_click(move |_, window, cx| run_hotline(InboxCommand::OpenHotline, window, cx))
+        .child("Hotline")
+        .children(number(inbox.hotline));
     div()
         .h(px(VIEWS_HEIGHT))
         .flex_none()
@@ -121,16 +144,26 @@ fn views(inbox: &InboxView, theme: &Theme, run: &Run) -> impl IntoElement + use<
         .pl(px(18.))
         .pr(px(10.))
         .text_color(theme.muted)
-        .child(view("show-all", "Workspaces", Filter::All))
         .child(
-            view("show-inbox", "Inbox", Filter::Inbox).children((waiting > 0).then(|| {
-                div()
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(theme.accent_text)
-                    .child(waiting.to_string())
-            })),
+            div()
+                .flex_1()
+                .min_w_0()
+                // Of the words that have no room next to the others, the first one goes: from the right, it is the last,
+                // and wraps to a line that is not drawn.
+                .h(px(WORDS_HEIGHT))
+                .overflow_hidden()
+                .flex()
+                .flex_row_reverse()
+                .flex_wrap()
+                // The start is the left also in a reversed row.
+                .justify_start()
+                .items_center()
+                .gap(px(16.))
+                .child(hotline)
+                .child(view("show-inbox", "Inbox", Filter::Inbox).children(number(inbox.need_me)))
+                .child(view("show-all", "Workspaces", Filter::All)),
         )
-        .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).ml_auto())
+        .child(tiles::plus("start".to_owned(), InboxCommand::StartWork, theme, run).flex_none())
 }
 
 /// The last line of the list: what the time filter leaves out. Selecting it and pressing Enter, or clicking it,

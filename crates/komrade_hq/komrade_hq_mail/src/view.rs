@@ -4,13 +4,12 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use komrade_hq_replies::Draft;
-use komrade_hq_shell::{Attention, Timestamp};
+use komrade_hq_shell::{Attention, Names, Timestamp};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
-use komrade_walkie_talkie_api::{KeptMessage, Kind, LastMessage, MailText, Opener};
+use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
 
 use crate::answering::Brings;
 use crate::list::Filter;
-use crate::names::Names;
 
 /// Where mail is in sight.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -86,7 +85,7 @@ pub enum ReplyAt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListView {
     pub shown: Shown,
-    pub filters: [FilterView; 3],
+    pub filters: [FilterView; 2],
     /// What the search field holds, while there is one.
     pub search: Option<String>,
     pub rows: Vec<RowView>,
@@ -123,7 +122,6 @@ pub enum Empty {
     NoMail,
     /// Nothing is unread, and nothing waits for me.
     NothingUnread,
-    NothingWaits,
     /// The search finds none.
     NotFound,
 }
@@ -141,18 +139,7 @@ pub struct RowView {
     pub waits: bool,
     pub last_at: Timestamp,
     pub last: Option<LastMessage>,
-    /// The oldest question or other message in it that waits for me, which stands in the place of the last message where the
-    /// list is about that.
-    pub asks: Option<AsksView>,
     pub is_selected: bool,
-}
-
-/// Something that waits for me.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AsksView {
-    pub kind: Kind,
-    /// Its subject, or what it says when it has none.
-    pub subject: MailText,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,53 @@
+//! What agents ask me, as a feature of komrade HQ: the questions that are open, those that are decided, and the one that
+//! I am at.
+//!
+//! `docs/specs/domains/hq.md` describes it, as the Hotline and the Briefing. [`QuestionsState`] is handed what the
+//! daemon says is open and what is decided, has them in types of its own, and puts them in their order. The view is the module `ui`, behind the feature `ui`.
+//!
+//! | Type | Is |
+//! |---|---|
+//! | [`QuestionsState`] | The state: [`QuestionsState::handle`] takes a [`QuestionsInput`] and returns [`QuestionsEvent`]s. |
+//! | [`QuestionsView`], [`RowView`], [`RowIs`] | What the screen shows, as plain values in their order. |
+//! | [`Filter`], [`Kept`] | Whether it shows what is open or what is decided, and whether anybody keeps the second. |
+//! | [`Shown`], [`QuestionsCommand`], [`COMMANDS`] | Where the screen is, what I do there, and its names and keys. |
+//! | [`OpenQuestion`], [`DecidedQuestion`] | A question with how it stands, or with how it ended. |
+//! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
+//! | [`Motion`] | How the question in the Briefing moves. |
+//! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |
+//! | [`Writing`], [`Began`] | What I have for a question and did not answer yet. |
+//! | [`MyAnswer`], [`AnswerIs`], [`AnswerOutcome`] | What I answered in this window: it is held for a while, leaves once, and is remembered. |
+//! | [`Saying`] | What I say with one key. |
+//! | [`words`] | What the screen says, in words. |
+//! | [`fixtures`] | Questions to show without a daemon. |
+
+mod answers;
+mod commands;
+pub mod fixtures;
+mod motion;
+mod open;
+mod question;
+mod said;
+mod state;
+#[cfg(all(feature = "ui", target_os = "macos"))]
+pub mod ui;
+mod wheel;
+pub mod words;
+mod writing;
+
+pub use answers::{AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, MyAnswer, TOO_LATE_FOR};
+pub use commands::COMMANDS;
+pub use komrade_kernel::QuestionId;
+pub use komrade_questions_api::{PartGiven, QuestionText, Terminals};
+pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
+pub use question::{
+    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,
+    OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, Undoing,
+};
+pub use said::QuestionsMessage;
+pub use state::{
+    ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, NotKnown, QuestionsCommand,
+    QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs, RowView, SessionsMessage,
+    Shown,
+};
+pub use wheel::{Distance, Fingers, Taller, Turn};
+pub use writing::{Began, Saying, Writing};

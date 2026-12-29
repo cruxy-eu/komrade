@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::{FixedOffset, Local, Offset, Utc};
+use chrono::{FixedOffset, Local, Offset, TimeDelta, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
@@ -19,6 +19,8 @@ use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_mail::ui::MailPane;
+use komrade_hq_questions::ui::QuestionsPane;
+use komrade_hq_questions::{Filter, ItemId, QuestionsInput};
 use komrade_hq_shell::{
     Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
     ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
@@ -69,6 +71,8 @@ pub(crate) enum Feed {
     FixturesTerminal(fixtures::TerminalScene),
     /// The inbox that the state holds itself, with three sessions in the workspace that is selected first.
     FixturesOfThreeSessions,
+    /// The inbox that the state holds itself, with this as what agents ask me.
+    FixturesQuestions(fixtures::QuestionsScene),
 }
 
 /// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
@@ -197,6 +201,9 @@ const DIALOG_BELOW_THE_TOP: f32 = 0.09;
 /// What stays free under it at least.
 const DIALOG_ABOVE_THE_BOTTOM: Pixels = px(20.);
 
+/// How far the clock is behind a timer at least when it was set back.
+const SET_BACK: TimeDelta = TimeDelta::seconds(1);
+
 const MINUTE: Duration = Duration::from_mins(1);
 
 /// The one window of the app.
@@ -212,6 +219,7 @@ pub struct HqWindow {
     made_up: fixtures::MadeUp,
     inbox: InboxPane,
     mail: MailPane,
+    questions: QuestionsPane,
     change: ChangePane,
     terminal: TerminalPane,
     palette: PalettePane,
@@ -255,6 +263,7 @@ impl HqWindow {
         };
         let inbox = InboxPane::new(window, cx);
         let mail = MailPane::new(window, cx);
+        let questions = QuestionsPane::new(window, cx);
         let palette = PalettePane::new(window, cx);
         let start = StartPane::new(window, cx);
         let this = cx.weak_entity();
@@ -267,6 +276,7 @@ impl HqWindow {
             cx.subscribe_in(inbox.field(), window, Self::search_changed),
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
+            cx.subscribe_in(questions.field(), window, Self::own_words_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 let input = match window.is_window_active() {
@@ -330,6 +340,7 @@ impl HqWindow {
             },
             inbox,
             mail,
+            questions,
             change: ChangePane::new(),
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
@@ -362,6 +373,7 @@ impl HqWindow {
             | Feed::FixturesEnding(_)
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
+            | Feed::FixturesQuestions(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 // Nobody keeps how the tabs are laid out: the window does so itself.
@@ -373,9 +385,17 @@ impl HqWindow {
                     _ => fixtures::snapshot_at(now),
                 };
                 this.arrive(Input::Review(inbox), now, window, cx);
-                let sessions = Input::Sessions(fixtures::sessions_at(now));
-                this.arrive(sessions, now, window, cx);
-                this.arrive(Input::Mail(fixtures::mail_at(now)), now, window, cx);
+                let scene = match feed {
+                    Feed::FixturesQuestions(scene) => scene,
+                    _ => fixtures::QuestionsScene::default(),
+                };
+                let said = [
+                    Input::Sessions(fixtures::sessions_at(now)),
+                    Input::Mail(fixtures::mail_at(now)),
+                ];
+                for said in said.into_iter().chain(scene.at(now)) {
+                    this.arrive(said, now, window, cx);
+                }
                 if !matches!(feed, Feed::FixturesWithoutProject) {
                     this.arrive(Input::Fleet(fixtures::fleet()), now, window, cx);
                 }
@@ -416,6 +436,22 @@ impl HqWindow {
         this.measure(window, cx);
         window.focus(&this.focus, cx);
         this
+    }
+
+    /// Whether the questions are in front, which of them are listed, and the one that I am at.
+    fn at_the_questions(&self) -> (Screen, Filter, Option<ItemId>) {
+        let view = self.hq.view();
+        let questions = view.questions;
+        (view.front, questions.filter, questions.selected.clone())
+    }
+
+    /// Scrolls to the question that I am at, when it is another one than `before` or I come in.
+    fn keep_the_question_in_sight(&self, before: &(Screen, Filter, Option<ItemId>)) {
+        let now = self.at_the_questions();
+        if matches!(now.0, Screen::Questions | Screen::Briefing) && now != *before {
+            let view = self.hq.view().questions;
+            self.questions.show_the_selected(view, Utc::now(), zone());
+        }
     }
 
     /// Keeps what is in front, which it does not wait for any more.
@@ -483,7 +519,9 @@ impl HqWindow {
         let is_in_sight = self.hq.is_in_sight(&input);
         // Of what a terminal says no pane gets another size, and it says much.
         let may_move_panes = !matches!(input, Input::Terminal(_));
+        let question = self.at_the_questions();
         let effects = self.hq.handle(input, at);
+        self.keep_the_question_in_sight(&question);
         self.inbox.keep_in_sight(&in_sight, self.hq.view().inbox);
         // The lines above the one I am at came or went.
         if let Some(palette) = self.hq.view().palette
@@ -515,9 +553,15 @@ impl HqWindow {
             let wait = (at - Utc::now()).to_std().unwrap_or_default();
             let task = cx.spawn_in(window, async move |this, cx| {
                 cx.background_executor().timer(wait).await;
-                // A window that is gone needs no input. The clock may be a little behind the timer.
+                // A window that is gone needs no input.
                 let _ = this.update_in(cx, |this, window, cx| {
-                    this.arrive(Input::TimePassed, Utc::now().max(at), window, cx);
+                    let now = Utc::now();
+                    // The clock may be a little behind the timer, and what is due happens also when it was set back.
+                    this.arrive(Input::TimePassed, now.max(at), window, cx);
+                    if at - now >= SET_BACK {
+                        // An answer that is held counts from the clock as it is.
+                        this.arrive(Input::TimePassed, now, window, cx);
+                    }
                 });
             });
             (at, task)
@@ -539,6 +583,7 @@ impl HqWindow {
                     }
                 }
                 Effect::ScrollQuestion(toward) => self.inbox.scroll_the_question(toward),
+                Effect::ScrollBriefing(by) => self.questions.scroll(by),
                 Effect::ShowSelected => self.inbox.show_the_selected(self.hq.view().inbox),
                 effect => match &self.effects {
                     Some(run) => run.run(effect),
@@ -573,8 +618,10 @@ impl HqWindow {
         let before = self.inbox.before_a_command(self.hq.view().inbox);
         let open = |hq: &Hq| hq.view().mail.open.as_ref().map(|it| it.id.clone());
         let was_open = open(&self.hq);
+        let question = self.at_the_questions();
         let effects = self.hq.handle(Input::Command(command), now);
         self.inbox.scroll_after(&before, self.hq.view().inbox);
+        self.keep_the_question_in_sight(&question);
         if open(&self.hq) != was_open {
             self.mail.show_the_selected(self.hq.view().mail);
         }
@@ -593,6 +640,7 @@ impl HqWindow {
         let view = self.hq.view();
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
+        self.questions.show(view.questions, window, cx);
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
@@ -617,6 +665,11 @@ impl HqWindow {
         match view.focus {
             Focus::Text if !self.inbox.has_the_keys(window, cx) => {
                 self.inbox.take_the_keys(window, cx);
+            }
+            Focus::TextInPlace if matches!(view.front, Screen::Questions | Screen::Briefing) => {
+                if !self.questions.has_the_keys(window) {
+                    self.questions.take_the_keys(window, cx);
+                }
             }
             Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
                 self.mail.take_the_keys(view.mail, window, cx);
@@ -740,7 +793,7 @@ impl HqWindow {
         let name = event.keystroke.unparse(OperatingSystem::Mac);
         for name in std::iter::once(name).chain(other_names(&event.keystroke)) {
             pressed = if event.is_held {
-                self.hq.held(&name)
+                self.hq.held(&name, now)
             } else {
                 self.hq.key(&name, now)
             };
@@ -808,6 +861,30 @@ impl HqWindow {
         let command = self.mail.command_of_the_reply(event, view.mail, window, cx);
         if let Some(command) = command {
             self.command(Command::Mail(command), window, cx);
+        }
+    }
+
+    /// Whether the screen of the questions or the Briefing is in front.
+    #[cfg(feature = "screenshot")]
+    pub(crate) fn is_at_the_questions(&self) -> bool {
+        matches!(self.hq.view().front, Screen::Questions | Screen::Briefing)
+    }
+
+    /// The field of the question that I am at changed, or the keys came or left.
+    fn own_words_changed(
+        &mut self,
+        _: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.questions.command_of(event, view.questions, window, cx);
+        if let Some(command) = command {
+            self.command(Command::Questions(command), window, cx);
         }
     }
 
@@ -929,6 +1006,14 @@ impl Render for HqWindow {
         let run_in_the_inbox = Self::run(Command::Inbox, cx);
         let run_in_the_change = Self::run(Command::Change, cx);
         let run_in_the_mail = Self::run(Command::Mail, cx);
+        let run_in_the_questions = Self::run(Command::Questions, cx);
+        let this = cx.weak_entity();
+        let turned_in_the_briefing: komrade_hq_questions::ui::OnTurn =
+            Rc::new(move |turn, window, cx| {
+                let turned = Input::Questions(QuestionsInput::Turned(turn));
+                // A window that is gone has no wheel.
+                let _ = this.update(cx, |this, cx| this.arrive(turned, Utc::now(), window, cx));
+            });
         let run_in_the_palette = Self::run(Command::Palette, cx);
         let run_in_the_shell = Self::run(Command::Shell, cx);
         let run_in_the_switch = Self::run(Command::Factories, cx);
@@ -1061,11 +1146,10 @@ impl Render for HqWindow {
                 )
         };
         // A place covers the tabs.
+        let before = || is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell));
         let place = match view.front {
             Screen::Workspace => None,
             Screen::WalkieTalkie => {
-                let before =
-                    is_without.then(|| parts::top::without_the_list(&theme, &run_in_the_shell));
                 let around = komrade_hq_mail::ui::Around {
                     connection: view.mail_connection,
                     as_of: view.mail_as_of,
@@ -1074,19 +1158,55 @@ impl Render for HqWindow {
                     zone: around.zone,
                 };
                 let run = &run_in_the_mail;
-                let place = self.mail.place(before, view.mail, around, &theme, run);
-                let run = Rc::clone(&run_in_the_shell);
-                let is_elsewhere = view.keys_in == Area::List;
-                let take_the_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-                    run(ShellCommand::Show(Screen::WalkieTalkie), window, cx);
+                let place = self.mail.place(before(), view.mail, around, &theme, run);
+                Some(place.into_any_element())
+            }
+            Screen::Questions | Screen::Briefing => {
+                let back_to = match view.behind {
+                    Screen::Workspace => view.tabs.open.map(|it| it.name.clone()),
+                    Screen::WalkieTalkie => Some("Walkie Talkie".to_owned()),
+                    Screen::Questions => Some("Hotline".to_owned()),
+                    Screen::Briefing => None,
                 };
-                let place = div()
-                    .size_full()
-                    .when(is_elsewhere, |it| it.capture_any_mouse_down(take_the_keys))
-                    .child(place);
+                let around = komrade_hq_questions::ui::Around {
+                    now: around.now,
+                    zone: around.zone,
+                    width: f32::from(window.viewport_size().width),
+                    height: f32::from(window.viewport_size().height),
+                    movement: match cx.reduce_motion() {
+                        true => komrade_hq_questions::ui::Movement::Reduced,
+                        false => komrade_hq_questions::ui::Movement::Shown,
+                    },
+                    back_to: back_to.unwrap_or_else(|| "Workspaces".to_owned()).into(),
+                };
+                let run = Rc::clone(&run_in_the_shell);
+                let leave = Rc::new(move |window: &mut Window, cx: &mut App| {
+                    run(ShellCommand::LeavePlace, window, cx);
+                });
+                let run = &run_in_the_questions;
+                let (pane, view, front) = (&self.questions, view.questions, view.front);
+                let place = if front == Screen::Briefing {
+                    let turned = Rc::clone(&turned_in_the_briefing);
+                    pane.briefing(view, &around, &theme, run, turned, leave)
+                        .into_any_element()
+                } else {
+                    pane.screen(view, &around, &theme, run, leave)
+                        .into_any_element()
+                };
                 Some(place)
             }
         };
+        let place = place.map(|place| {
+            let (run, front) = (Rc::clone(&run_in_the_shell), view.front);
+            let is_elsewhere = view.keys_in == Area::List;
+            let take_the_keys = move |_: &MouseDownEvent, window: &mut Window, cx: &mut App| {
+                run(ShellCommand::Show(front), window, cx);
+            };
+            div()
+                .size_full()
+                .when(is_elsewhere, |it| it.capture_any_mouse_down(take_the_keys))
+                .child(place)
+        });
         let tabs = place.is_none().then_some(&view.tabs);
         let panes = tabs.into_iter().flat_map(|it| &it.panes);
         let panes: Vec<_> = panes.map(&mut pane).collect();
@@ -1134,30 +1254,34 @@ impl Render for HqWindow {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .children(matches!(view.list, Panel::Shown).then(|| {
-                        let switch = view.switch.as_ref().map(|it| {
-                            parts::switch(it, &theme, &run_in_the_shell).into_any_element()
-                        });
-                        let top = parts::top::of_the_list(switch, &theme, &run_in_the_shell);
-                        let list = self.inbox.list(
-                            top,
-                            view.inbox,
-                            around,
-                            sides.list,
-                            &theme,
-                            &run_in_the_inbox,
-                        );
-                        let has_the_keys =
-                            matches!(view.focus, Focus::Session | Focus::Tab | Focus::TextInPlace);
-                        div()
-                            .flex()
-                            .flex_none()
-                            .h_full()
-                            .when(has_the_keys, |it| {
-                                it.capture_any_mouse_down(pressed_in(TabCommand::GoToTheList))
-                            })
-                            .child(list)
-                    }))
+                    .children(
+                        (view.list == Panel::Shown && view.front.has_the_list()).then(|| {
+                            let switch = view.switch.as_ref().map(|it| {
+                                parts::switch(it, &theme, &run_in_the_shell).into_any_element()
+                            });
+                            let top = parts::top::of_the_list(switch, &theme, &run_in_the_shell);
+                            let list = self.inbox.list(
+                                top,
+                                view.inbox,
+                                around,
+                                sides.list,
+                                &theme,
+                                &run_in_the_inbox,
+                            );
+                            let has_the_keys = matches!(
+                                view.focus,
+                                Focus::Session | Focus::Tab | Focus::TextInPlace
+                            );
+                            div()
+                                .flex()
+                                .flex_none()
+                                .h_full()
+                                .when(has_the_keys, |it| {
+                                    it.capture_any_mouse_down(pressed_in(TabCommand::GoToTheList))
+                                })
+                                .child(list)
+                        }),
+                    )
                     .child(
                         div()
                             .relative()
@@ -1261,7 +1385,7 @@ mod tests {
         VisualTestContext, point, size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Answer, Filter, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_inbox::{AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
     use komrade_hq_theme::theme;
@@ -1294,6 +1418,98 @@ mod tests {
         let cx = VisualTestContext::from_window(root.into(), cx);
         cx.run_until_parked();
         (opened.expect("the window opened"), cx)
+    }
+
+    #[gpui::test]
+    fn a_turn_of_the_wheel_brings_the_next_question_into_the_briefing(cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let at = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().questions.place_of_the_selected())
+        };
+        assert_eq!(at(&mut cx), Some(0));
+        let mut turn = |lines: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(700.), px(400.)),
+                delta: ScrollDelta::Lines(point(0., lines)),
+                ..ScrollEvent::default()
+            });
+            cx.run_until_parked();
+            at(&mut cx)
+        };
+        assert_eq!(turn(-3.), Some(1), "what is below comes");
+        assert_eq!(turn(-3.), Some(1), "it is of the same gesture");
+    }
+
+    #[gpui::test]
+    fn what_i_type_in_the_field_answers_the_question_and_undo_brings_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g b m");
+        cx.run_until_parked();
+        cx.simulate_input("1 of them, j");
+        cx.run_until_parked();
+        let written = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                let questions = hq.read(cx).hq.view().questions;
+                let here = questions.writing.as_ref().and_then(|it| it.here());
+                let words = here.map(|it| it.words.as_str().to_owned());
+                (questions.place_of_the_selected(), words)
+            })
+        };
+        let mine = (Some(0), Some("1 of them, j".to_owned()));
+        assert_eq!(written(&mut cx), mine);
+        // The questions came just now, and what answers rests that long.
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(written(&mut cx), (Some(1), Some(String::new())));
+        cx.simulate_keystrokes("cmd-z");
+        cx.run_until_parked();
+        assert_eq!(written(&mut cx), mine);
+        let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
+        assert_eq!(in_the_field.as_ref(), "1 of them, j");
+    }
+
+    #[gpui::test]
+    fn the_rest_of_a_sentence_stays_in_the_field_when_its_question_ends(cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g h m");
+        cx.run_until_parked();
+        cx.simulate_input("do not ");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let now = Utc::now();
+                let mut open = komrade_hq_questions::fixtures::open_at(now);
+                let at = hq.hq.view().questions.selected.clone();
+                open.retain(|it| Some(&it.question.id) != at.as_ref());
+                let ended = komrade_hq_questions::QuestionsInput::Open(open);
+                hq.arrive(Input::Questions(ended), now, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_input("touch the old table, just 1");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        cx.update(|_, cx| {
+            let hq = hq.read(cx);
+            let words = hq.questions.field().read(cx).value();
+            assert_eq!(words.as_ref(), "do not touch the old table, just 1");
+            assert_eq!(hq.hq.view().front, Screen::Questions);
+            assert_eq!(hq.hq.view().questions.place_of_the_selected(), Some(0));
+        });
     }
 
     #[gpui::test]
@@ -2209,14 +2425,17 @@ mod tests {
         let (hq, mut cx) = window(cx);
         cx.simulate_resize(size(px(1200.), px(500.)));
         let all = InboxCommand::Show {
-            filter: Filter::All,
+            filter: komrade_hq_inbox::Filter::All,
         };
         cx.update(|window, cx| {
             hq.update(cx, |hq, cx| {
                 hq.command(Command::Inbox(all), window, cx);
-                // Without an agent that is at work, the newest comes first.
+                // The newest comes first, but for a workspace whose agent is at work or asks me something.
+                let now = Utc::now();
                 let no_agents = Input::SessionsRefused(Refusal::NotServed);
-                hq.arrive(no_agents, Utc::now(), window, cx);
+                hq.arrive(no_agents, now, window, cx);
+                let asked_elsewhere = Input::Mail(fixtures::mail_at(now));
+                hq.arrive(asked_elsewhere, now, window, cx);
             });
         });
         cx.run_until_parked();

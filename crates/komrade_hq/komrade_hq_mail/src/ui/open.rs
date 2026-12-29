@@ -10,14 +10,13 @@ use gpui::{
     SharedString, Stateful, canvas, div, list, prelude::*, px, relative,
 };
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::Attention;
+use komrade_hq_shell::{Attention, Names};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie_api::{KeptMessage, MailText, Message, Opener, Writer};
 
 use super::{Around, MailPane, Run, chip, kind, on_one_line, reply, waits};
 use crate::answering::Brings;
-use crate::names::Names;
 use crate::reading;
 use crate::state::MailCommand;
 use crate::talk::{self, Head, Part, Stands, Talk};

@@ -5,15 +5,13 @@ mod common;
 use std::collections::BTreeSet;
 
 use common::{
-    API, DOCS, Mail, at, ended, id, listed, mine, newest, of_workspace, opened, safehouse, waiting,
+    API, DOCS, Mail, ended, id, listed, mine, newest, of_workspace, opened, safehouse, waiting,
     workspace,
 };
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_mail::{Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, Shown};
 use komrade_hq_shell::Within;
-use komrade_walkie_talkie_api::{
-    Kind, ListSafehouses, MailText, MessagesOf, MyMailChange, Waiting,
-};
+use komrade_walkie_talkie_api::{ListSafehouses, MessagesOf, MyMailChange};
 
 const ALL: MailCommand = MailCommand::Show {
     filter: Filter::All,
@@ -75,15 +73,11 @@ fn the_place_opens_on_what_is_unread_and_each_filter_says_how_much_it_has() {
 
     assert_eq!(mail.rows(), [id(3), id(1)], "the newest first");
     let filters = mail.list().filters;
-    assert_eq!(filters.map(|it| it.count), [2, 1, 4]);
-    assert_eq!(filters.map(|it| it.is_on), [true, false, false]);
+    assert_eq!(filters.map(|it| it.count), [2, 4]);
+    assert_eq!(filters.map(|it| it.is_on), [true, false]);
     mail.does(ALL);
     let what_is_left_first = [id(3), id(1), id(4), id(2)];
     assert_eq!(mail.rows(), what_is_left_first);
-    mail.does(MailCommand::Show {
-        filter: Filter::WaitsForMe,
-    });
-    assert_eq!(mail.rows(), [id(1)]);
 }
 
 #[test]
@@ -249,19 +243,12 @@ fn an_empty_list_says_why() {
     let mut mail = Mail::with(mine(&[], &[]));
     mail.shows(Shown::Place);
     let mut why = vec![mail.list().empty];
-    for filter in [Filter::WaitsForMe, Filter::All] {
-        mail.does(MailCommand::Show { filter });
-        why.push(mail.list().empty);
-    }
+    mail.does(ALL);
+    why.push(mail.list().empty);
     mail.takes(MailInput::NotServed);
     why.push(mail.list().empty);
 
-    let expected = [
-        Empty::NothingUnread,
-        Empty::NothingWaits,
-        Empty::NoMail,
-        Empty::NotRead,
-    ];
+    let expected = [Empty::NothingUnread, Empty::NoMail, Empty::NotRead];
     assert_eq!(why, expected.map(Some));
 }
 
@@ -396,27 +383,4 @@ fn a_change_of_before_the_snapshot_changes_nothing() {
     mail.changes(MyMailChange::SafehouseLeft { id: id(5) });
 
     assert_eq!(mail.rows(), [id(5), id(3)], "the selected one stays");
-}
-
-#[test]
-fn a_row_shows_the_oldest_question_where_the_list_is_about_what_waits_and_the_last_message_elsewhere()
- {
-    let asks = |number: u64, subject: &str, seconds| Waiting {
-        safehouse: id(1),
-        subject: Some(MailText::new(subject)),
-        sent_at: at(seconds),
-        ..waiting(number)
-    };
-    let waits = [asks(3, "The later one", 9), asks(2, "Which order?", 5)];
-    let mut mail = Mail::with(mine(&[safehouse(1, API, 1)], &waits));
-    mail.shows(Shown::Place);
-    assert_eq!(mail.list().rows[0].asks, None);
-
-    mail.does(MailCommand::Show {
-        filter: Filter::WaitsForMe,
-    });
-
-    let asks = mail.list().rows[0].asks.as_ref().expect("a question");
-    let said = (asks.kind, asks.subject.as_str());
-    assert_eq!(said, (Kind::Question, "Which order?"));
 }

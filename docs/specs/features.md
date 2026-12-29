@@ -115,7 +115,7 @@ Design: [changes](domains/changes.md), [reviewing](domains/reviewing.md).
 - A message is a note, a question, an answer, a report that something is done, or an escalation.
 - A thread is a safehouse.
 - A question to me waits in HQ until I answer it.
-  Quick decisions are a list, the Hotline, and what needs a closer look comes one by one, in the Briefing.
+  What agents ask me is a list, Questions, and comes one by one in the Briefing.
 - Mail is kept before it is delivered, so nothing is lost when an agent is busy or a machine is off.
 - An agent gets its mail without my typing anything, and nothing is ever typed into a terminal of my own.
 - It crosses my machines over komrade's own mesh, so I need no remote control of an agent CLI to reach a session on another machine.

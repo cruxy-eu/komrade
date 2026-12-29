@@ -33,12 +33,24 @@ pub enum Screen {
     Workspace,
     /// The place that has my mail. It covers the tabs, which are as I left them once it is gone.
     WalkieTalkie,
+    /// The place where I answer what agents ask me. It has a list of its own, which takes the place of the one at the left.
+    Questions,
+    /// One of those questions, which fills the window, and then the next one.
+    Briefing,
 }
 
 impl Screen {
     /// Whether it is about no workspace, and covers the tabs.
     pub fn is_a_place(self) -> bool {
         self != Self::Workspace
+    }
+
+    /// Whether the list at the left is drawn next to it, when it is not hidden.
+    pub fn has_the_list(self) -> bool {
+        match self {
+            Self::Workspace | Self::WalkieTalkie => true,
+            Self::Questions | Self::Briefing => false,
+        }
     }
 }
 
@@ -55,6 +67,8 @@ pub enum Stream {
     Layouts,
     /// My own mailbox.
     Mail,
+    /// What agents ask me.
+    Questions,
     /// A change that the window looks at: one that the open workspace names. A workspace of several repositories names
     /// several. Each is followed for as long as the window looks at it.
     Change(ChangeRef),
@@ -104,6 +118,10 @@ pub enum UnreadCounts {
 /// session in sight is attached to at that same moment.
 pub const RESTS_AFTER: Duration = Duration::from_millis(250);
 
+/// How long after their stream ended what the sessions do still counts, wherever it is shown. A daemon that starts again
+/// is back before that, so nothing moves for it.
+pub const SESSIONS_HOLD_FOR: Duration = Duration::from_secs(10);
+
 /// Which projects a list is about, by the switch of factories.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Within {
@@ -132,6 +150,15 @@ pub enum Attention {
     InFront,
     /// It is behind another one, or another app is in front.
     Behind,
+}
+
+/// How I come to a screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Goes {
+    /// The one that was in front is behind it then.
+    On,
+    /// To the one behind the one in front.
+    Back,
 }
 
 /// Who moved the selection to a row. Only what I select myself is opened, and opening a change reads it.
@@ -163,6 +190,10 @@ pub enum ShellCommand {
     Drag(DragCommand),
     /// Bring a screen to the front, with the keys in it. A workspace has them where they were before the place.
     Show(Screen),
+    /// Bring this place to the front, or go back to where I came from when it is there.
+    GoToOrLeave(Screen),
+    /// Go from the place in front to where I came from.
+    LeavePlace,
     /// Ask review to ask its forges now, as when the window comes to the front.
     Refresh,
     /// Open the palette on this page, or close it when it is open on it.
@@ -229,6 +260,8 @@ impl ShellCommand {
             Self::Drag(_)
             | Self::Menu(_)
             | Self::Show(_)
+            | Self::GoToOrLeave(_)
+            | Self::LeavePlace
             | Self::Refresh
             | Self::ToggleKeys
             | Self::ToggleList
@@ -259,6 +292,24 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         |shell: &Shell| shell.front != Screen::WalkieTalkie,
     )
     .with_symbol(Symbol::WalkieTalkie),
+    Named::new(
+        "Hotline",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::GoToOrLeave(Screen::Questions),
+        |_| true,
+    )
+    .with_symbol(Symbol::Hotline)
+    .with_keys("G H", &["g h"]),
+    Named::new(
+        "Briefing",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::GoToOrLeave(Screen::Briefing),
+        |_| true,
+    )
+    .with_symbol(Symbol::Hotline)
+    .with_keys("G B", &["g b"]),
     Named::new(
         "Refresh",
         Group::Workspace,
@@ -661,6 +712,7 @@ pub struct Shell {
     fleet: Followed,
     layouts: Followed,
     mail: Followed,
+    questions: Followed,
     /// The changes that the window looks at, and how the stream of each stands.
     looking: Vec<(ChangeRef, Followed)>,
     /// The head that the streams are followed with.
@@ -711,6 +763,7 @@ impl Shell {
             fleet: OPENING,
             layouts: OPENING,
             mail: OPENING,
+            questions: OPENING,
             looking: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
@@ -784,8 +837,18 @@ impl Shell {
                     .collect()
             }
             ShellInput::Command(ShellCommand::Show(screen)) => self.show(screen),
+            ShellInput::Command(ShellCommand::GoToOrLeave(screen)) => {
+                match self.front == screen && self.area() == Area::Main {
+                    true => self.leaves_the_place(),
+                    false => self.show(screen),
+                }
+            }
+            ShellInput::Command(ShellCommand::LeavePlace) => self.leaves_the_place(),
             ShellInput::Command(ShellCommand::Tabs(command)) => {
                 if command == TabCommand::GoToTheList {
+                    if !self.front.has_the_list() {
+                        return Vec::new();
+                    }
                     self.list = Panel::Shown;
                 }
                 if self.front.is_a_place() {
@@ -1005,6 +1068,9 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::ToggleList) => {
+                if !self.front.has_the_list() {
+                    return Vec::new();
+                }
                 self.list = match self.list {
                     Panel::Shown => Panel::Hidden,
                     Panel::Hidden => Panel::Shown,
@@ -1028,6 +1094,7 @@ impl Shell {
                 ShellEffect::Follow(Stream::Fleet),
                 ShellEffect::Follow(Stream::Layouts),
                 ShellEffect::Follow(Stream::Mail),
+                ShellEffect::Follow(Stream::Questions),
             ],
             // I did not ask for this one, so nothing says that it waits.
             ShellInput::WindowActivated => self.refresh(),
@@ -1092,6 +1159,10 @@ impl Shell {
                 self.mail.ended(now);
                 vec![ShellEffect::Follow(Stream::Mail)]
             }
+            ShellInput::Ended(Stream::Questions) => {
+                self.questions.ended(now);
+                vec![ShellEffect::Follow(Stream::Questions)]
+            }
             ShellInput::Ended(stream @ Stream::Change(_)) => {
                 // A stream that ended while the window looks at its change is opened again.
                 // One that ended because the window looks elsewhere is the one of another change.
@@ -1104,6 +1175,9 @@ impl Shell {
             ShellInput::Focused(focus) => {
                 // The field that they go to is in the list.
                 if focus == Focus::Text {
+                    if !self.front.has_the_list() {
+                        self.uncovers_the_tabs();
+                    }
                     self.list = Panel::Shown;
                     self.tabs.stay_here();
                 }
@@ -1162,7 +1236,16 @@ impl Shell {
         self.came_from.clear();
     }
 
+    fn leaves_the_place(&mut self) -> Vec<ShellEffect> {
+        let under = self.came_from.pop();
+        self.brings_to_the_front(under.unwrap_or_default(), Goes::Back)
+    }
+
     fn show(&mut self, screen: Screen) -> Vec<ShellEffect> {
+        self.brings_to_the_front(screen, Goes::On)
+    }
+
+    fn brings_to_the_front(&mut self, screen: Screen, goes: Goes) -> Vec<ShellEffect> {
         let before = self.area();
         if screen == self.front {
             if screen.is_a_place() && before == Area::List {
@@ -1175,9 +1258,13 @@ impl Shell {
         if screen.is_a_place() {
             // A session that I started before does not take the keys from the place.
             self.tabs.stay_here();
-            match self.came_from.iter().position(|it| *it == screen) {
-                Some(at) => self.came_from.truncate(at),
-                None => self.came_from.push(from),
+            // Each is behind the one in front once at most, so going back comes to an end.
+            self.came_from.retain(|it| *it != screen);
+            match goes {
+                // The Briefing has one of the questions, so from those nothing goes back into it.
+                Goes::On if (from, screen) == (Screen::Briefing, Screen::Questions) => {}
+                Goes::On => self.came_from.push(from),
+                Goes::Back => {}
             }
             if !from.is_a_place() {
                 self.before_the_place = before;
@@ -1453,12 +1540,22 @@ impl Shell {
         })
     }
 
+    /// Whether I went from `screen` to the place in front, and come back to it.
+    pub fn is_behind(&self, screen: Screen) -> bool {
+        self.came_from.contains(&screen)
+    }
+
+    /// Where I go back to from the place in front.
+    pub fn behind(&self) -> Screen {
+        self.came_from.last().copied().unwrap_or_default()
+    }
+
     /// What `key` does with the place in front when nothing else wants it: `escape` goes back to where I came from,
     /// while the keys are in the window.
     pub fn left_by(&self, key: &str) -> Option<ShellCommand> {
         let is_a_command = matches!(self.focus, Focus::Commands | Focus::Tab);
-        let under = *self.came_from.last()?;
-        (key == "escape" && is_a_command).then_some(ShellCommand::Show(under))
+        let is_in_a_place = !self.came_from.is_empty();
+        (key == "escape" && is_a_command && is_in_a_place).then_some(ShellCommand::LeavePlace)
     }
 
     /// The command that `key` runs that no feature has: in the list of every key and in the one of the factories, the
@@ -1575,6 +1672,7 @@ impl Shell {
             Stream::Fleet => Some(&self.fleet),
             Stream::Layouts => Some(&self.layouts),
             Stream::Mail => Some(&self.mail),
+            Stream::Questions => Some(&self.questions),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)
@@ -1589,6 +1687,7 @@ impl Shell {
             Stream::Fleet => Some(&mut self.fleet),
             Stream::Layouts => Some(&mut self.layouts),
             Stream::Mail => Some(&mut self.mail),
+            Stream::Questions => Some(&mut self.questions),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter_mut();
                 looking.find(|(it, _)| it == change).map(|(_, it)| it)

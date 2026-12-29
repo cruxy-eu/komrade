@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
 use komrade_hq_replies::{Drafts, ReplyCommand};
-use komrade_hq_shell::{Attention, RESTS_AFTER, Timestamp, Within};
+use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
@@ -14,7 +14,6 @@ use komrade_walkie_talkie_api::{
 
 use crate::answering::{Answering, Brings, ReplyTo};
 use crate::list::{Filter, List, Listed, Toward};
-use crate::names::Names;
 use crate::reading::{Knows, QuestionId, Reading};
 use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, ReplyView, Shown};
 

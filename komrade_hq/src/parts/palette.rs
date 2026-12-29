@@ -425,7 +425,7 @@ fn drawn(line: &Line, clicked: &Clicked, theme: &Theme, run: &Run) -> impl IntoE
 fn icon(symbol: Symbol) -> Icon {
     match symbol {
         Symbol::Workspace => Icon::Branch,
-        Symbol::WalkieTalkie => Icon::WalkieTalkie,
+        Symbol::WalkieTalkie | Symbol::Hotline => Icon::WalkieTalkie,
         Symbol::Session => Icon::Session,
         Symbol::Claude => Icon::Claude,
         Symbol::PullRequest => Icon::PullRequest,
