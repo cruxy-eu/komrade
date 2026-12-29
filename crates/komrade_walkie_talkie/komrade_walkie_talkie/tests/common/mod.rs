@@ -10,13 +10,13 @@ use komrade_kernel::{MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, Body, CheckError, CheckMail,
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
-    HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWorkspace, KnownWorkspaces,
-    ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox, LoadedMessage, MailBook,
-    MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead, MemoryMailStore,
-    MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed, ReadError, ReadSafehouse,
-    Reference, ReplyBody, ReplyToMessage, Request, RequestId, Scope, SendError, SendMessage, Sent,
-    Sought, Speaks, Stands, Subject, TakeDelivery, Takes, Then, Ticket, ToSend, Turn, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, Whose,
+    HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWake, KnownWorkspace,
+    KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
+    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
+    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
+    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Scope,
+    SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes, Then,
+    Ticket, ToSend, Turn, WaitToWake, Wake, Wakes, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -112,6 +112,7 @@ pub fn note(request: &str, to: &str, subject: &str) -> SendMessage {
         kind: Kind::Note,
         subject: Subject::new(subject).unwrap(),
         body: Body::default(),
+        wakes: Wakes::Nobody,
         within: None,
     }
 }
@@ -310,6 +311,26 @@ impl Mail {
     pub async fn look_for(&mut self, actor: Actor, sought: Sought) -> Result<Arrived, CheckError> {
         match self.ask(actor, Request::LookFor(sought)).await {
             Answer::LookedFor(looked) => looked,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    /// Asks for an agent that rests, as a daemon does.
+    pub async fn wait_to_wake(
+        &mut self,
+        actor: Actor,
+        wait: WaitToWake,
+    ) -> Result<Wake, DeliveryError> {
+        let Actor::Session { id, .. } = &actor else {
+            panic!("only a session has an agent");
+        };
+        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait) {
+            KnownWake::LetGo => return Ok(Wake::LetGo),
+            KnownWake::Nothing => return Ok(Wake::NotYet),
+            KnownWake::NotKnown { addresses } => addresses,
+        };
+        match self.ask(actor, Request::Wake { wait, addresses }).await {
+            Answer::Woken(woken) => woken,
             other => panic!("another answer: {other:?}"),
         }
     }

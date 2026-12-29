@@ -11,7 +11,7 @@ use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_o
 use crate::addresses::{AddressBook, AddressesError, SessionStands};
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
-use crate::mailbox::Entry;
+use crate::mailbox::{Entry, Wakes};
 use crate::message::{Draft, Holder, Kind, Message, Safehouse, Writer};
 use crate::requests::{Actor, Answer, Reaches, ReplyToMessage, SendError, SendMessage, Sent};
 use crate::scope::Filed;
@@ -157,6 +157,18 @@ impl WalkieTalkie {
             request,
             sent_at: now,
         };
+        let wakes = match (&writes, &goes_on) {
+            (Writes::Message(message), _) => match message.kind {
+                Kind::Escalation => Wakes::AnIdleAgent,
+                Kind::Note => message.wakes,
+            },
+            // One to a message of the sender goes to whoever that was sent to, who waits for nothing.
+            (Writes::Reply(_), Some((safehouse, to))) => match safehouse.message(to) {
+                Some(asked) if asked.by != by => Wakes::AnIdleAgent,
+                _ => Wakes::Nobody,
+            },
+            (Writes::Reply(_), None) => Wakes::Nobody,
+        };
         let message = match (writes, goes_on) {
             (Writes::Message(message), goes_on) => {
                 let draft = draft(message.request, Some(message.to), message.body);
@@ -199,6 +211,7 @@ impl WalkieTalkie {
             safehouse: message.safehouse.clone(),
             from: message.from.clone(),
             by: message.by.clone(),
+            wakes,
             position: book.last.get(),
         });
         let sent = sent(&message, &addresses);

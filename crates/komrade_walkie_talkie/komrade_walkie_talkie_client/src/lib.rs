@@ -22,7 +22,8 @@ pub use komrade_walkie_talkie_api::{
     Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse,
     RepliedTo, Reply, Rest, SafehouseId, Scope, Send, SendError, SendKind, Sent, SessionAddress,
     SessionId, Since, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Unread, UnreadMessage,
-    WaitForMail, Waited, WaitsForMain, WalkieTalkie, WorkspaceAddress, WorkspaceNotKnown, Writer,
+    WaitForMail, WaitToWake, Waited, WaitsForMain, Wake, WalkieTalkie, WorkspaceAddress,
+    WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
@@ -97,6 +98,18 @@ impl WalkieTalkieClient {
         printed: &DeliveryPrinted,
     ) -> Result<Result<(), DeliveryError>, Unsent> {
         self.carry_out(printed).await
+    }
+
+    /// Waits until an agent that does nothing is to begin a turn for its mail, for some 20 seconds. It is for its hooks.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn wait_to_wake(
+        &self,
+        wait: &WaitToWake,
+    ) -> Result<Result<Wake, DeliveryError>, Unsent> {
+        self.carry_out(wait).await
     }
 
     /// Lists safehouses, and marks nothing.

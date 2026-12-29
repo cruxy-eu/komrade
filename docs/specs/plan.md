@@ -790,14 +790,15 @@ Depends on: A5.
 Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
-  Built at a tool boundary, at the end of a turn and with my prompt.
+  Built.
 - An agent is [told at the start](architecture/agents.md#what-an-agent-is-told-at-the-start) what session it is in and what mail is.
   Built.
 - A session with no agent keeps its mail.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
-  Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
+  Built.
 - A wait for mail looks at once when a message was kept although its save failed.
   Until then it finds that message at its next look, 20 seconds later at most.
+- **An agent that cannot be woken any more is said to me**: Claude Code stops after eight wakes in a row.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 - To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
   With another one, what was printed right before comes a second time.

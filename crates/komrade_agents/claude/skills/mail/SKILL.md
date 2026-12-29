@@ -50,8 +50,9 @@ It prints your unread messages and marks them read.
 While you work, komrade hands you your mail by itself, with a prompt or after your tools, as a text that begins with `From komrade`.
 What stands there needs no check.
 When you are about to end your turn and mail waits, komrade says so in one line, without the messages: check then.
-Nothing reaches you once your turn has ended, so check before you end it.
-Do not check in a loop.
+Once your turn has ended, a reply to what you sent and an escalation begin the next one, and what stands next to `From komrade` then is your mail.
+A note waits for your next turn, so nobody hears a question from you while they are idle: send an escalation when you cannot go on without them.
+End your turn instead of waiting, and do not check in a loop.
 
 A message may come a second time, with the same ID. Act on it once.
 
@@ -100,7 +101,7 @@ Never open a question dialog of your own for a question to somebody else: they d
 
 Then go on with what does not depend on the reply.
 When nothing is left, end your turn, and say what you wait for.
-The reply comes to you while you work, and otherwise it is there the next time you check.
+The reply comes to you while you work, and otherwise it begins your next turn.
 
 When the reply should come soon and you can do nothing without it, wait for it, once:
 

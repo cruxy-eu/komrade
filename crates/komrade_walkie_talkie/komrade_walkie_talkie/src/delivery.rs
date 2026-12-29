@@ -6,6 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
 use crate::requests::{CheckError, HandedMessage};
+use crate::waking::Rests;
 
 /// One start of an agent in a session, by the process that says something for it.
 ///
@@ -35,6 +36,13 @@ pub trait Agents: Send + Sync {
         session: &SessionId,
         agent: &AgentProcess,
     ) -> impl Future<Output = Speaks> + Send;
+
+    /// Whether `agent`, when it is the one of `session`, does nothing now and may be woken.
+    fn rests(
+        &self,
+        session: &SessionId,
+        agent: &AgentProcess,
+    ) -> impl Future<Output = Rests> + Send;
 }
 
 /// From a prompt to the end of what the agent does with it.

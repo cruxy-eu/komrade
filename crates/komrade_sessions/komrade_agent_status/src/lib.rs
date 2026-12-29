@@ -285,6 +285,18 @@ impl AgentStanding {
         self.run == *run && self.ended.is_none() && self.process == Some(process)
     }
 
+    /// Whether it does nothing because its last turn came to its end, and may be woken for its mail. One that I stopped or
+    /// whose conversation I cleared stays as I left it, and so does one that had no turn yet.
+    pub fn rests(&self) -> bool {
+        // That it is idle says that I looked since, or that I stopped it.
+        let is_over = self.status().is_some_and(|status| match status.state {
+            AgentState::Idle | AgentState::Done | AgentState::Error => true,
+            AgentState::Working | AgentState::Blocked { .. } => false,
+        });
+        let stopped = self.interrupted.map_or(0, |it| it.order);
+        self.ended.is_none() && is_over && self.went_on > stopped
+    }
+
     /// Whether `process`, or `helper` of it, still waits for me since it asked for something at `order`.
     pub fn waits_since(
         &self,
@@ -639,6 +651,43 @@ mod tests {
     fn status_of(standing: &AgentStanding) -> Option<(AgentState, i64)> {
         let status = standing.status()?;
         Some((status.state, status.since.timestamp()))
+    }
+
+    #[test]
+    fn an_agent_rests_once_a_turn_of_it_ended_by_itself() {
+        use AgentState::{Done, Error, Idle, Working};
+        let rests = |events: &[(u32, AgentEvent)], look: bool| {
+            let mut standing = after(&[&[(1, AgentEvent::Started)], events].concat()).unwrap();
+            if look {
+                standing.look(moment(20));
+            }
+            standing.rests()
+        };
+        let worked = (2, own(Working));
+        for (events, expected) in [
+            (vec![worked.clone(), (3, alone(Done))], true),
+            (vec![worked.clone(), (3, own(Error))], true),
+            (vec![worked.clone()], false),
+            (vec![worked.clone(), (3, own(QUESTION))], false),
+            (vec![(2, AgentEvent::Opened)], false),
+            // I stopped it, or cleared its conversation.
+            (vec![worked.clone(), (3, alone(Idle))], false),
+            (
+                vec![worked.clone(), (3, own(Done)), (4, alone(Idle))],
+                false,
+            ),
+            (
+                vec![(2, alone(Idle)), (3, own(Working)), (4, own(Done))],
+                true,
+            ),
+            (
+                vec![worked.clone(), (3, own(Done)), (4, AgentEvent::Ended)],
+                false,
+            ),
+        ] {
+            assert_eq!(rests(&events, false), expected, "{events:?}");
+            assert_eq!(rests(&events, true), expected, "I looked: {events:?}");
+        }
     }
 
     #[test]

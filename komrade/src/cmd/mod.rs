@@ -21,6 +21,7 @@ pub mod workspace;
 
 pub use agent::{
     AgentClaudeArgs, AgentCliArg, AgentWatchArgs, agent_claude, agent_watch, hook, hook_that_waits,
+    hook_that_wakes,
 };
 pub use ask::{AskArgs, ask};
 pub use config::{ConfigViewArgs, view};

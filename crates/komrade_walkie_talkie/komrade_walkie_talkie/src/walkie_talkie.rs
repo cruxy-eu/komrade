@@ -7,6 +7,7 @@ mod listing;
 mod marking;
 mod my_mail;
 mod sending;
+mod waking;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -26,6 +27,7 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
+use crate::waking::Waiter;
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
@@ -36,6 +38,7 @@ use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
+use waking::{Waking, begin_waking};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -226,6 +229,8 @@ pub struct WalkieTalkie {
     sends: BTreeMap<SessionId, VecDeque<DateTime<Utc>>>,
     /// What the agent of each session was given and is not known to have read.
     given: BTreeMap<SessionId, Given>,
+    /// Who waits last to wake the agent of each session.
+    waiters: BTreeMap<SessionId, Waiter>,
     /// The sessions for whom nothing is unread, each with whose mail it reads.
     nothing_for: BTreeMap<SessionId, BTreeSet<Holder>>,
     addresses: AddressesAsOf,
@@ -283,6 +288,7 @@ enum Stage {
         first: BTreeSet<MessageId>,
     },
     ToDeliver(Delivering),
+    ToWake(Waking),
     ToDeliverMessages {
         delivering: Delivering,
         mailboxes: Mailboxes,
@@ -359,6 +365,7 @@ impl WalkieTalkie {
             fresh,
             sends: BTreeMap::new(),
             given: BTreeMap::new(),
+            waiters: BTreeMap::new(),
             nothing_for: BTreeMap::new(),
             addresses: AddressesAsOf::default(),
             waiting: VecDeque::new(),
@@ -397,6 +404,7 @@ impl WalkieTalkie {
             }
             Input::SessionEnded { session } => {
                 self.given.remove(&session);
+                self.waiters.remove(&session);
                 self.sends.remove(&session);
                 self.other_addresses();
             }
@@ -463,6 +471,10 @@ impl WalkieTalkie {
                 addresses: as_of,
             } => begin_delivery(actor, addresses, take, speaks, as_of),
             Request::Printed(printed) => self.printed(&actor, &printed),
+            Request::Wake {
+                wait,
+                addresses: as_of,
+            } => begin_waking(actor, addresses, wait, as_of),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
@@ -509,6 +521,7 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.delivered(delivering, mailboxes, give, messages, now),
+            (Stage::ToWake(waking), Loaded::Mailboxes(mailboxes)) => self.wake(waking, mailboxes),
             (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {
                     Writer::Me => None,
@@ -686,6 +699,7 @@ impl Stage {
             | Self::ToLookForReplies { .. }
             | Self::ToHandOver { .. }
             | Self::ToDeliver(_)
+            | Self::ToWake(_)
             | Self::ToDeliverMessages { .. }
             | Self::ToList(_)
             | Self::List { .. }
@@ -740,6 +754,9 @@ impl Stage {
                     error: not_checked(reason),
                 }))
             }
+            Self::ToWake(_) => Answer::Woken(Err(DeliveryError::Mail {
+                error: not_checked(reason),
+            })),
             Self::ToLook { .. } | Self::ToLookForReplies { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }

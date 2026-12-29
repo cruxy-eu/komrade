@@ -14,7 +14,7 @@ use komrade_control_server::{
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, Agents, Holder, KnownProject, KnownWorkspace,
-    KnownWorkspaces, MailStore, MailStores, MemoryMailStore, Placed, Speaks, Stands,
+    KnownWorkspaces, MailStore, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
     WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
@@ -22,7 +22,7 @@ use komrade_walkie_talkie_client::{
     LastMessage, ListError, ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError,
     MessageReference, MessagesError, MessagesOf, Moment, MyMailChange, NewestChange, Reaches, Read,
     ReadError, Reply, Scope, Send, SendError, SendKind, Since, TakeDelivery, Takes, Then, ToMark,
-    Turn, WaitForMail, Waited, WalkieTalkieClient, Writer,
+    Turn, WaitForMail, WaitToWake, Waited, Wake, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
@@ -66,6 +66,8 @@ struct Told {
     asked: Arc<watch::Sender<usize>>,
     /// Somebody asked for an agent that nobody ever says anything of.
     stuck: Arc<Notify>,
+    /// Whether each agent works.
+    works: Arc<Mutex<bool>>,
 }
 
 impl Addresses for Told {
@@ -93,6 +95,18 @@ impl Agents for Told {
                 std::future::pending().await
             }
             _ => Speaks::ForAnother,
+        }
+    }
+
+    async fn rests(
+        &self,
+        _: &komrade_kernel::SessionId,
+        agent: &komrade_walkie_talkie::AgentProcess,
+    ) -> Rests {
+        match (agent.process, *self.works.lock().unwrap()) {
+            (1, false) => Rests::Yes,
+            (1, true) => Rests::No,
+            _ => Rests::ForAnother,
         }
     }
 }
@@ -162,6 +176,7 @@ impl Served {
             held: Arc::default(),
             asked: Arc::default(),
             stuck: Arc::default(),
+            works: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
             InMemory(store.clone(), within),
@@ -881,6 +896,65 @@ async fn an_agent_without_mail_is_answered_from_memory_until_some_arrives() {
     assert_eq!(from_memory, once, "it asks nobody");
     assert_eq!(after_a_change, once + 1);
     assert_eq!(arrived.messages.len(), 1);
+}
+
+impl Served {
+    /// The answer to `process`, which began at `since` and waits to wake the agent of `kp/main`.
+    fn wakes(&self, process: u32, since: u64) -> JoinHandle<Result<Wake, DeliveryError>> {
+        let client = self.agent(MAIN);
+        let wait = WaitToWake {
+            agent: first(process),
+            conversation: "conversation-1".to_owned(),
+            since,
+        };
+        tokio::spawn(async move { client.wait_to_wake(&wait).await.unwrap() })
+    }
+
+    /// Something for the agent of `kp/main` that is worth a turn.
+    async fn escalate(&self) {
+        let escalation = message("1", "kp/main", SendKind::Escalation);
+        let sent = soon(self.agent(API).send(&escalation)).await;
+        sent.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_is_woken_once_its_turn_is_over_and_not_while_it_works() {
+    let served = Served::start();
+    *served.addresses.works.lock().unwrap() = true;
+    served.escalate().await;
+    let mut waits = served.wakes(1, 1);
+    let while_it_works = tokio::time::timeout(Duration::from_millis(100), &mut waits).await;
+    assert!(while_it_works.is_err(), "{while_it_works:?}");
+
+    *served.addresses.works.lock().unwrap() = false;
+    served.mail.agents_changed();
+
+    let address = MAIN.parse().unwrap();
+    assert_eq!(soon(waits).await.unwrap(), Ok(Wake::Now { address }));
+}
+
+#[tokio::test]
+async fn an_agent_that_rests_is_woken_as_the_message_arrives() {
+    let served = Served::start();
+    let waits = served.wakes(1, 1);
+
+    served.escalate().await;
+
+    let address = MAIN.parse().unwrap();
+    assert_eq!(soon(waits).await.unwrap(), Ok(Wake::Now { address }));
+}
+
+#[tokio::test]
+async fn what_an_agent_runs_does_not_wait_in_its_place() {
+    let served = Served::start();
+    served.escalate().await;
+
+    let refused = soon(served.wakes(2, 9)).await.unwrap();
+    let woken = soon(served.wakes(1, 1)).await.unwrap();
+
+    assert_eq!(refused, Err(DeliveryError::NotItsAgent));
+    assert!(matches!(woken, Ok(Wake::Now { .. })), "{woken:?}");
 }
 
 #[tokio::test]
