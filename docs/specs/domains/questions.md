@@ -95,8 +95,9 @@ A CLI may number its dialogs anew in each start, and they are other questions al
   Told twice, it ends the same one twice, which does nothing.
   A question whose end never comes stays until its agent went on, also when its dialog never opened.
 - **The dialog that is open has the last question that the same speaker asked before it**, by the order of both moments: the same session, start, process and helper, in the same turn.
-  When another dialog waits for that one already, when it asks something else, or when it is over, the dialog gets none, and is answered in its terminal.
-  So the text can only say no.
+  When another dialog waits for that one already, when it asks something else, when it is over, or when an earlier one of that speaker has no dialog yet either, the dialog gets none, and is answered in its terminal.
+  So the text can only say no, and no answer goes to a dialog that may be another one.
+- **A question can be answered here once a dialog waits for it**, and is open in its terminal until then.
 - Whoever waits asks its question again, with its key, when the daemon does not know it: it may have started since then.
 - What a dialog ended with is what an agent says for itself.
   It never counts as a decision of mine.

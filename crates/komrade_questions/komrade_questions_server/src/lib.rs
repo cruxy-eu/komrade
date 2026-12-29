@@ -119,12 +119,20 @@ impl QuestionsServer {
         (Self { shared, run }, QuestionsEvents { events })
     }
 
-    /// Puts a question on the list for the host itself, as one that is made up.
+    /// Puts a question on the list for the host itself, as one that is made up. It can be answered at once, as if its dialog
+    /// waited.
     ///
     /// # Errors
     ///
     /// As [`ask`](api::Ask) is refused.
     pub fn take(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
+        let (session, key) = (ask.asker.session.clone(), ask.key.clone());
+        self.take_as_asked(ask)?;
+        self.shared.tell(Input::Wait { session, key });
+        Ok(())
+    }
+
+    fn take_as_asked(&self, ask: komrade_questions::Ask) -> Result<(), api::AskError> {
         match self.shared.tell(Input::Ask(Box::new(ask))) {
             Some(Replied::Asked(asked)) => asked.map_err(wire::ask_error),
             _ => Err(api::AskError::Unknown),
@@ -168,7 +176,7 @@ impl QuestionsServer {
             self.shared.tell(Input::NotTaken { key, asker });
             api::AskError::NotValid { reason }
         })?;
-        self.take(ask)
+        self.take_as_asked(ask)
     }
 
     fn dialog_opened(
