@@ -1,8 +1,10 @@
 //! What the window shows of the mail, as plain values. A moment is written by the window, which knows the zone.
 
+use std::sync::Arc;
+
 use komrade_hq_shell::Timestamp;
-use komrade_kernel::{Address, SafehouseId, WorkspaceAddress};
-use komrade_walkie_talkie_api::{LastMessage, MailText, Opener};
+use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
+use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
 
 use crate::list::Filter;
 
@@ -19,6 +21,8 @@ pub enum Shown {
 pub struct MailView {
     /// Missing while no mail is in sight.
     pub list: Option<ListView>,
+    /// The selected safehouse of that list.
+    pub open: Option<OpenView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,4 +76,30 @@ pub struct RowView {
     pub last_at: Timestamp,
     pub last: Option<LastMessage>,
     pub is_selected: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenView {
+    pub id: SafehouseId,
+    /// In the words of whoever opened it, who is said with it.
+    pub subject: MailText,
+    pub opened_by: Opener,
+    pub with: Vec<Address>,
+    /// The oldest first. It is the same value for as long as none came.
+    pub messages: Arc<Vec<KeptMessage>>,
+    /// Those of them that wait for me, the oldest first.
+    pub waits: Vec<MessageId>,
+    pub contact: Contact,
+}
+
+/// How the messages of a safehouse stand. Each safehouse has its own, whatever becomes of the stream of my mailbox.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Contact {
+    /// None came yet.
+    Connecting,
+    Live,
+    /// Those that are there are all that is known until the daemon is heard again.
+    Lost {
+        reason: String,
+    },
 }

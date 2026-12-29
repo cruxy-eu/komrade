@@ -227,11 +227,11 @@ fn what_waits_for_me_is_said_when_it_is_something_else_wherever_i_am() {
 fn the_messages_of_a_workspace_are_followed_while_its_tab_is_in_sight() {
     let mut mail = four();
 
-    let shown = mail.shows(Shown::Workspace(workspace()));
-    assert_eq!(shown, [MailEvent::Follow(BTreeSet::from([of_workspace()]))]);
+    mail.shows(Shown::Workspace(workspace()));
+    assert_eq!(mail.follows, BTreeSet::from([of_workspace()]));
     assert_eq!(mail.list().empty, Some(Empty::NotRead));
-    let place = mail.shows(Shown::Place);
-    assert_eq!(place, [MailEvent::Follow(BTreeSet::new())]);
+    mail.shows(Shown::Place);
+    assert!(!mail.follows.contains(&of_workspace()));
 }
 
 #[test]

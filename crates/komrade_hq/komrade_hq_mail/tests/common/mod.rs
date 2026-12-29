@@ -2,8 +2,12 @@
 
 #![allow(dead_code)]
 
+use std::collections::BTreeSet;
+
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_mail::{ListView, MailCommand, MailEvent, MailInput, MailState, ScopeSaid, Shown};
+use komrade_hq_mail::{
+    ListView, MailCommand, MailEvent, MailInput, MailState, OpenView, ScopeSaid, Shown,
+};
 use komrade_hq_shell::Timestamp;
 use komrade_walkie_talkie_api::{
     Kind, LastMessage, ListedSafehouse, ListedSafehouses, MailText, MyMail, MyMailChange, Newest,
@@ -23,6 +27,10 @@ pub fn id(number: u64) -> SafehouseId {
 
 pub fn workspace() -> WorkspaceAddress {
     "kp/0.19/api".parse().unwrap()
+}
+
+pub fn in_safehouse(number: u64) -> Scope {
+    Scope::Safehouse { id: id(number) }
 }
 
 pub fn of_workspace() -> Scope {
@@ -115,6 +123,8 @@ pub struct Mail {
     pub state: MailState,
     pub now: Timestamp,
     pub mine: MyMail,
+    /// What it follows.
+    pub follows: BTreeSet<Scope>,
     revision: u64,
 }
 
@@ -125,14 +135,23 @@ impl Mail {
             state: MailState::new(),
             now: at(1_000),
             mine: mine.clone(),
+            follows: BTreeSet::new(),
             revision: 1,
         };
         mail.takes(MailInput::Mine(StreamMessage::Snapshot(snapshot(mine))));
         mail
     }
 
+    /// What comes of `input`, but for what it follows now.
     pub fn takes(&mut self, input: MailInput) -> Vec<MailEvent> {
-        self.state.handle(input, self.now)
+        let mut others = Vec::new();
+        for event in self.state.handle(input, self.now) {
+            match event {
+                MailEvent::Follow(scopes) => self.follows = scopes,
+                other => others.push(other),
+            }
+        }
+        others
     }
 
     /// What the daemon says once my mail is `later`.
@@ -170,6 +189,10 @@ impl Mail {
     pub fn wakes(&mut self) -> Vec<MailEvent> {
         self.now = self.state.wakes_at().expect("it waits for a moment");
         self.takes(MailInput::TimePassed)
+    }
+
+    pub fn open(&self) -> &OpenView {
+        self.state.view().open.as_ref().expect("one is selected")
     }
 
     pub fn list(&self) -> &ListView {

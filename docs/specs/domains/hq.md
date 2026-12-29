@@ -642,6 +642,21 @@ Its state is built, and no window draws it yet.
 - **A list that could not be read again stays as it was, and says why.**
   A safehouse that the daemon cannot read is named under every filter.
 
+### Reading a safehouse
+
+The selected safehouse of a list is open next to it, with its messages from the first one on.
+
+- **A safehouse is read once I chose it**: with a click, with `⏎`, or because the selection rested where a key brought it.
+  The first one of a list is selected by itself, and is shown and not read.
+- **Nothing is read behind another window**, or in a tab that is not in sight.
+  It is read once I look at it again.
+- **What is read is what is shown**, up to the last message that is there.
+  One that comes later is read once it is shown too.
+- **A question that I read still waits for me**, until it is answered.
+- **Its messages are followed while it is open and in sight**, by the scope of the safehouse, so none is missed after a stream that ended.
+- **A daemon that is away leaves what is shown**, and the safehouse says that it is not current.
+  When the daemon is back with an archive of before, the safehouse is read from its start.
+
 ## Starting a workspace and a session
 
 One dialog starts a workspace.

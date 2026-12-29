@@ -7,18 +7,19 @@ use komrade_control_api::{Revision, StreamMessage};
 use komrade_hq_shell::{RESTS_AFTER, Timestamp};
 use komrade_kernel::{SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
-    ListSafehouses, ListedSafehouses, MessagesOf, MyMail, MyMailChange, Newest, NewestChange,
-    Scope, Waiting,
+    ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, Mark, MessagesOf, MyMail,
+    MyMailChange, Newest, NewestChange, Scope, Waiting,
 };
 
 use crate::list::{Filter, List, Listed, Toward, Within};
-use crate::view::{MailView, Shown};
+use crate::reading::Reading;
+use crate::view::{Contact, MailView, OpenView, Shown};
 
 /// How many safehouses of a workspace are listed.
 const MOST_OF_A_WORKSPACE: usize = 50;
 
 /// How long after a question to the daemon that failed it is asked again.
-const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
+pub(crate) const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
 
 /// A message of the live stream of my mailbox.
 pub type MailMessage = StreamMessage<MyMail, MyMailChange>;
@@ -32,6 +33,7 @@ pub enum MailInput {
     NotServed,
     /// Mail is in sight there, or nowhere.
     InSight(Option<Shown>),
+    Window(Attention),
     /// The place lists what is within this alone.
     ListWithin(Within),
     /// The stream of the messages of `scope`, which [`MailEvent::Follow`] named, said this.
@@ -44,8 +46,27 @@ pub enum MailInput {
         workspace: WorkspaceAddress,
         answer: Result<ListedSafehouses, NoAnswer>,
     },
+    /// The answer to a [`MailEvent::MessagesAsked`].
+    Messages {
+        safehouse: SafehouseId,
+        answer: Result<ListedMessages, NoAnswer>,
+    },
+    /// The answer to a [`MailEvent::MarkAsked`].
+    Marked {
+        safehouse: SafehouseId,
+        answer: Result<(), NoAnswer>,
+    },
     /// The moment came that [`MailState::wakes_at`] named.
     TimePassed,
+}
+
+/// Whether I look at the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Attention {
+    #[default]
+    InFront,
+    /// It is behind another one, or another app is in front.
+    Behind,
 }
 
 /// What the stream of the messages of a scope said.
@@ -101,6 +122,13 @@ pub enum MailEvent {
         workspace: WorkspaceAddress,
         list: ListSafehouses,
     },
+    /// Ask the daemon for messages of `safehouse`. What it says is taken in as [`MailInput::Messages`].
+    MessagesAsked {
+        safehouse: SafehouseId,
+        list: ListMessages,
+    },
+    /// Tell the daemon what I read. What it says is taken in as [`MailInput::Marked`].
+    MarkAsked(Mark),
     /// This is all that waits for me now, the oldest first, wherever it is shown.
     WaitsForMe(Vec<Waiting>),
     /// The keys went into the search field.
@@ -199,9 +227,12 @@ pub struct MailState {
     revision: Revision,
     within: Within,
     in_sight: Option<Shown>,
+    window: Attention,
     /// The list of each place where mail was in sight, which is as I left it when it is again.
     lists: BTreeMap<Shown, List>,
     workspaces: BTreeMap<WorkspaceAddress, OfWorkspace>,
+    /// The safehouse that is selected in each list, once it was open.
+    readings: BTreeMap<SafehouseId, Reading>,
     follows: BTreeSet<Scope>,
     /// What was last said to wait for me.
     waits: Vec<Waiting>,
@@ -221,6 +252,8 @@ impl MailState {
             revision: Revision::INITIAL,
             within: Within::Everything,
             in_sight: None,
+            window: Attention::InFront,
+            readings: BTreeMap::new(),
             lists: BTreeMap::new(),
             workspaces: BTreeMap::new(),
             follows: BTreeSet::new(),
@@ -239,7 +272,9 @@ impl MailState {
         let rests_at = self.lists.get(shown).and_then(List::rests_at);
         let asks_at = self.workspace_in_sight();
         let asks_at = asks_at.and_then(|it| self.workspaces.get(it)?.asks_at());
-        rests_at.into_iter().chain(asks_at).min()
+        let reading = self.open_in_sight().and_then(|it| self.readings.get(it));
+        let reading = reading.and_then(Reading::wakes_at);
+        rests_at.into_iter().chain(asks_at).chain(reading).min()
     }
 
     pub fn handle(&mut self, input: MailInput, now: Timestamp) -> Vec<MailEvent> {
@@ -255,28 +290,50 @@ impl MailState {
                 }
                 self.in_sight = shown;
             }
+            MailInput::Window(attention) => self.window = attention,
             MailInput::ListWithin(within) => {
                 self.within = within;
                 if let Some(place) = self.lists.get_mut(&Shown::Place) {
                     place.lists_within(&self.within);
                 }
             }
-            MailInput::Scope { scope, said } => {
-                if let Scope::Workspace { address } = scope {
+            MailInput::Scope { scope, said } => match scope {
+                Scope::Workspace { address } => {
                     let workspace = self.workspaces.entry(address.clone()).or_default();
                     match said {
                         ScopeSaid::Message(_) => events.extend(workspace.ask(&address)),
                         ScopeSaid::Ended { reason } => workspace.ended(reason),
                     }
                 }
-            }
+                Scope::Safehouse { id } => {
+                    if let Some(reading) = self.readings.get_mut(&id) {
+                        events.extend(reading.said(said));
+                    }
+                }
+                // Nobody follows these.
+                Scope::Everything | Scope::Mine | Scope::Session { .. } | Scope::Address { .. } => {
+                }
+            },
             MailInput::Listed { workspace, answer } => {
                 let of_workspace = self.workspaces.entry(workspace.clone()).or_default();
                 events.extend(of_workspace.answered(&workspace, answer, now));
             }
+            MailInput::Messages { safehouse, answer } => {
+                if let Some(reading) = self.readings.get_mut(&safehouse) {
+                    events.extend(reading.answered(answer, now));
+                }
+            }
+            MailInput::Marked { safehouse, answer } => {
+                if let Some(reading) = self.readings.get_mut(&safehouse) {
+                    reading.marked(answer, now);
+                }
+            }
             MailInput::TimePassed => events.extend(self.time_passed(now)),
         }
-        self.renew();
+        self.renew_the_list();
+        self.keep_what_is_open();
+        events.extend(self.marks_what_i_look_at());
+        self.view.open = self.open_view();
         events.extend(self.says_what_waits());
         events.extend(self.follows_what_is_in_sight());
         events
@@ -328,7 +385,16 @@ impl MailState {
         None
     }
 
-    fn time_passed(&mut self, now: Timestamp) -> Option<MailEvent> {
+    fn time_passed(&mut self, now: Timestamp) -> Vec<MailEvent> {
+        let open = self.open_in_sight().cloned();
+        let reading = open.and_then(|it| self.readings.get_mut(&it)?.time_passed(now));
+        reading
+            .into_iter()
+            .chain(self.list_asked_again(now))
+            .collect()
+    }
+
+    fn list_asked_again(&mut self, now: Timestamp) -> Option<MailEvent> {
         let shown = self.in_sight.clone()?;
         if let Some(list) = self.lists.get_mut(&shown) {
             list.time_passed(now);
@@ -348,8 +414,8 @@ impl MailState {
         }
     }
 
-    /// Has the list in sight and the view be made of what is known now.
-    fn renew(&mut self) {
+    /// Has the list in sight be made of what is known now.
+    fn renew_the_list(&mut self) {
         let Some(shown) = self.in_sight.clone() else {
             self.view = MailView::default();
             return;
@@ -382,6 +448,52 @@ impl MailState {
         });
     }
 
+    /// The list that is in sight.
+    fn list_in_sight(&self) -> Option<&List> {
+        self.lists.get(self.in_sight.as_ref()?)
+    }
+
+    fn open_in_sight(&self) -> Option<&SafehouseId> {
+        Some(self.list_in_sight()?.open()?.id())
+    }
+
+    /// Lets go of the messages of a safehouse that no list is at any more.
+    fn keep_what_is_open(&mut self) {
+        let selected: Vec<_> = self.lists.values().filter_map(List::selected).collect();
+        self.readings
+            .retain(|id, _| selected.iter().any(|it| it.id() == id));
+        if let Some(open) = self.open_in_sight().cloned() {
+            let reading = self.readings.entry(open.clone());
+            reading.or_insert_with(|| Reading::new(open));
+        }
+    }
+
+    /// Only what I chose, in a window that I look at, is read.
+    fn marks_what_i_look_at(&mut self) -> Option<MailEvent> {
+        if self.window == Attention::Behind {
+            return None;
+        }
+        let selected = self.list_in_sight()?.selected()?;
+        let (id, unread) = (selected.id().clone(), selected.unread_that_i_look_at());
+        self.readings.get_mut(&id)?.marks(unread)
+    }
+
+    fn open_view(&self) -> Option<OpenView> {
+        let safehouse = self.list_in_sight()?.selected()?.safehouse();
+        let reading = self.readings.get(&safehouse.id);
+        let waits = self.mine.iter().flat_map(|it| &it.waits);
+        let waits = waits.filter(|it| it.safehouse == safehouse.id);
+        Some(OpenView {
+            id: safehouse.id.clone(),
+            subject: safehouse.subject.clone(),
+            opened_by: safehouse.opened_by.clone(),
+            with: safehouse.with.clone(),
+            messages: reading.map(|it| it.messages().clone()).unwrap_or_default(),
+            waits: waits.map(|it| it.message.clone()).collect(),
+            contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
+        })
+    }
+
     fn says_what_waits(&mut self) -> Option<MailEvent> {
         let waits = self.mine.as_ref().map_or(&[][..], |it| &it.waits);
         (waits != self.waits).then(|| {
@@ -393,7 +505,9 @@ impl MailState {
     fn follows_what_is_in_sight(&mut self) -> Option<MailEvent> {
         let workspace = self.workspace_in_sight().cloned();
         let workspace = workspace.map(|address| Scope::Workspace { address });
-        let follows: BTreeSet<_> = workspace.into_iter().collect();
+        let open = self.open_in_sight().cloned();
+        let open = open.map(|id| Scope::Safehouse { id });
+        let follows: BTreeSet<_> = workspace.into_iter().chain(open).collect();
         (follows != self.follows).then(|| {
             self.follows = follows.clone();
             MailEvent::Follow(follows)

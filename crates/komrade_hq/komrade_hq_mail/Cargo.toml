@@ -5,7 +5,7 @@ edition.workspace = true
 authors.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "The Walkie Talkie in komrade HQ: my safehouses, those of a workspace, what waits for me, and the one that is selected"
+description = "The Walkie Talkie in komrade HQ: my safehouses, those of a workspace, what waits for me, and the one that is open"
 
 [dependencies]
 chrono.workspace = true
@@ -13,3 +13,4 @@ komrade_control_api.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_walkie_talkie_api.workspace = true
+komrade_walkie_talkie_listening.workspace = true

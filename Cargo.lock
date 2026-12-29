@@ -6567,6 +6567,7 @@ dependencies = [
  "komrade_hq_shell",
  "komrade_kernel",
  "komrade_walkie_talkie_api",
+ "komrade_walkie_talkie_listening",
 ]
 
 [[package]]

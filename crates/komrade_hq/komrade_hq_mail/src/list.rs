@@ -123,7 +123,7 @@ enum Chosen {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Selected {
+pub(crate) struct Selected {
     /// As it was last listed. It stays in the list though nothing is left in it any more, until I select another one.
     row: Row,
     /// Whether something was left in it since I selected it, by which it keeps its place.
@@ -140,8 +140,20 @@ impl Selected {
         }
     }
 
-    fn id(&self) -> &SafehouseId {
+    pub(crate) fn id(&self) -> &SafehouseId {
         &self.row.safehouse.id
+    }
+
+    pub(crate) fn safehouse(&self) -> &ListedSafehouse {
+        &self.row.safehouse
+    }
+
+    /// How many messages in it I read by looking at them: none before I chose it.
+    pub(crate) fn unread_that_i_look_at(&self) -> usize {
+        match self.chosen {
+            Chosen::ByMe => self.row.left.unread,
+            Chosen::Passing { .. } | Chosen::ByItself => 0,
+        }
     }
 }
 
@@ -315,6 +327,18 @@ impl List {
         if let Some(selected) = &mut self.selected {
             selected.chosen = Chosen::ByMe;
         }
+    }
+
+    /// The selected safehouse, once I do not only pass it.
+    pub(crate) fn open(&self) -> Option<&Selected> {
+        self.selected.as_ref().filter(|it| match it.chosen {
+            Chosen::ByMe | Chosen::ByItself => true,
+            Chosen::Passing { .. } => false,
+        })
+    }
+
+    pub(crate) fn selected(&self) -> Option<&Selected> {
+        self.selected.as_ref()
     }
 
     pub(crate) fn rests_at(&self) -> Option<Timestamp> {
