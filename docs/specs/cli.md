@@ -49,7 +49,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
 | `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone, which fails in a free session. |
 | `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skills, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
-| `komrade hook <cli>` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. Nobody types it. |
+| `komrade hook <cli> [--mail hand-over\|confirm]` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. It takes the mail of the agent only with `--mail`. Nobody types it. |
 
 - **`komrade agent` runs in a session of komrade's alone**, needs a daemon, and refuses while an agent that it started runs in that session.
 - **`komrade whoami` asks the daemon**, so it says what the daemon takes the caller for, and needs one that runs:
@@ -65,7 +65,7 @@ Every other command asks as me, also when an agent runs it, until [C2](plan.md#c
   In my shell the `address` is `tom`, and in a free session it is `null`; both leave the workspace, the project and the factory out.
   It fails when the token does not hold, and in an agent that komrade did not start.
 - **The one agent CLI is `claude`.**
-- *Not built yet*: `--brief-file`, `komrade agent list`, the dispatch in `komrade whoami`, and an answer to a hook.
+- *Not built yet*: `--brief-file`, `komrade agent list`, and the dispatch in `komrade whoami`.
   Next to the two variables above, an agent has `KOMRADE_SESSION`, the ID of its session, and `KOMRADE_AGENT_RUN`, that of its start, for its hooks.
 
 ## Factories

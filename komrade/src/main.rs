@@ -115,6 +115,9 @@ enum Commands {
         /// The agent CLI whose hook it is
         #[arg(value_enum)]
         cli: cmd::AgentCliArg,
+        /// What the hook may do with the mail of the agent [default: nothing]
+        #[arg(long, value_enum)]
+        mail: Option<cmd::MailOfHookArg>,
     },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
@@ -526,7 +529,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         },
         Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
-        Commands::Hook { cli } => cmd::hook(cli).await,
+        Commands::Hook { cli, mail } => cmd::hook(cli, mail).await,
         Commands::Daemon { args, command } => match command {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
@@ -695,6 +698,28 @@ mod tests {
         assert!(!is_taken("went-on 815"));
         assert!(!is_taken("went-on 815 --took 1"));
         assert!(!is_taken("went-on 815 --with --request"));
+    }
+
+    #[test]
+    fn each_hook_of_an_agent_runs_a_command_that_komrade_takes() {
+        let cli = komrade_agents::AgentCli::Claude;
+        let mut files = cli.plugin().iter();
+        let hooks = files.find(|it| it.path == "hooks/hooks.json").unwrap();
+        let commands: Vec<_> = (hooks.text.lines())
+            .filter_map(|line| line.trim().strip_prefix(r#""command": "\"$KOMRADE_BIN\" "#))
+            .map(|command| command.split(['>', '|']).next().unwrap())
+            .map(|command| command.trim_end_matches(" 2").trim())
+            .collect();
+
+        assert!(
+            commands.contains(&"hook claude --mail hand-over"),
+            "{commands:?}"
+        );
+        for command in commands {
+            let words = ["komrade"].into_iter().chain(command.split(' '));
+            let taken = Cli::try_parse_from(words);
+            assert!(taken.is_ok(), "`{command}`: {}", taken.err().unwrap());
+        }
     }
 
     #[test]

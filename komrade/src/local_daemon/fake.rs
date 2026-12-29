@@ -22,9 +22,9 @@ use komrade_sessions_api::{
     WhoAmI, WorkToLose,
 };
 use komrade_walkie_talkie_api::{
-    Ask, Check, CheckError, Checked, ListError, ListSafehouses, ListedSafehouses, MyMail,
-    MyMailChange, Reply as ReplyToMessage, Send, SendError, Sent, WalkieTalkie,
-    WalkieTalkieOperation,
+    Ask, Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
+    ListSafehouses, ListedSafehouses, MyMail, MyMailChange, Reply as ReplyToMessage, Send,
+    SendError, Sent, TakeDelivery, WalkieTalkie, WalkieTalkieOperation,
 };
 use komrade_workspaces_api::{
     ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
@@ -102,6 +102,7 @@ pub struct Mail {
     pub sent: Result<Sent, SendError>,
     pub checked: Result<Checked, CheckError>,
     pub listed: Result<ListedSafehouses, ListError>,
+    pub delivered: Result<Delivery, DeliveryError>,
 }
 
 impl Default for Mail {
@@ -110,6 +111,7 @@ impl Default for Mail {
             sent: Err(SendError::NoAddress),
             checked: Err(CheckError::NoAddress),
             listed: Err(ListError::NoAddress),
+            delivered: Err(DeliveryError::NotASession),
         }
     }
 }
@@ -492,6 +494,14 @@ impl FeatureServer for FakeMail {
             WalkieTalkieOperation::Safehouses(list) => {
                 ask(serde_json::to_string(&list).unwrap());
                 Reply::of::<ListSafehouses>(mail.listed.clone())
+            }
+            WalkieTalkieOperation::TakeDelivery(take) => {
+                ask(serde_json::to_string(&take).unwrap());
+                Reply::of::<TakeDelivery>(mail.delivered.clone())
+            }
+            WalkieTalkieOperation::DeliveryPrinted(printed) => {
+                ask(serde_json::to_string(&printed).unwrap());
+                Reply::of::<DeliveryPrinted>(Ok(()))
             }
             other @ (WalkieTalkieOperation::Read(_)
             | WalkieTalkieOperation::TakeBack(_)

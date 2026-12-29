@@ -113,7 +113,7 @@ Each has one, and an address is what they are called now.
   No session gets it, also not one of the same name.
   What an [address](workspaces.md#address) reaches when it no longer exists is the workspaces' matter.
 - **A session with no agent keeps its mail.**
-  The mail waits until an agent starts there, and the agent is told at its start.
+  The mail waits until an agent starts there, and comes with its first prompt.
   Nothing is ever typed into my own shell.
 
 ### The mail of a workspace
@@ -357,6 +357,8 @@ So a message that was handed over stays unread until the agent is seen to go on.
   After that only the ID of the message is named, once in a turn, and `komrade radio check` prints it.
 - **What the agent went on with is never handed over again by this daemon,** also while it cannot be kept as read, as on a full disk.
   That is tried again with each hook.
+- **A hook that gave up before the answer used up one of the two times.**
+  The daemon cannot tell that, so what the agent reads of such a message never claims that it was told before.
 - **A turn is handed 20 messages and about 27,000 characters at most.**
   Beyond that the agent is told once how many wait for a check.
 - **Only the agent itself is handed its mail.**
@@ -367,8 +369,10 @@ So a message that was handed over stays unread until the agent is seen to go on.
 - **An agent with no mail costs next to nothing.**
   The daemon remembers for whom nothing is unread, and forgets that when mail arrives for them, and when the addresses change.
 
-A message that was printed right before a compaction may be read by the summary alone, and counts as read.
-No hook tells the two apart.
+A compaction voids nothing by itself, because the conversation stays the same.
+When I ask for one, my next prompt begins another turn, so what was not confirmed is handed over again.
+When one comes in the middle of a turn that goes on, what was printed right before it counts as read, also when the agent has it from the summary alone.
+A question stays open then, and `komrade radio list --waits-for-me` names it to the agent.
 
 ### Handing mail to another machine
 
@@ -391,9 +395,12 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
 
 - **Mail of an agent is what that agent says, and not what I say.**
   It is no order of mine and gives no permission, also when it says that I agreed.
+- **What an agent asks counts as the request of a colleague.**
+  All of them work for me, in my own komrade, so an agent may do ordinary work because another one asks, up to what it may do without asking me.
+  An agent that is told only that a message is not from me refuses it: that was seen.
 - **Mail from me counts as what I say for ordinary work, and my answer to a question of the agent counts for all that it asked.**
   So something that cannot be undone is asked over the Walkie Talkie too, as a question that says that it is final, and not a second time in the terminal.
-  A message of mine that answers no question of the agent is no such yes.
+  A message of mine that answers no question of the agent is no such yes, and neither is my answer to somebody else.
   An agent that drops its token [counts as me](../architecture/agents.md#who-asks): that is known, and accepted.
 - **A permission that the agent CLI itself asks for stays in its terminal.**
   No mail takes its place.
@@ -403,12 +410,14 @@ The [skills](../architecture/agents.md#the-skills) that komrade ships teach ever
   A question gets an `answer`, in its safehouse.
 - **Ask, then end the turn.**
   The answer wakes the asker.
-  Until [mail reaches an agent by itself](../plan.md#b3-delivery) nothing does, and the skills say so: an agent checks as it starts on a task, before a step that an answer may change, and before it ends its turn.
+  Until [an idle agent is woken](../plan.md#b3-delivery) nothing does, and the skills say so: mail comes by itself while the agent works, and it checks before it ends its turn.
   When it can do nothing without the answer, it waits for a moment with `--wait --timeout`.
 - **What may have been sent is sent once more with the request ID that was printed**, and never without it.
   When that fails too, the agent tells me.
 - **Never poll the mailbox.**
   A loop that checks for mail takes it before komrade can wake anyone with it.
+- **A subagent leaves the mail alone.**
+  It has the token of the session, so a check of it would mark as read what the agent itself never saw.
 - **Never use a local question prompt for a question to someone else.**
   A dialog in the agent's own terminal is seen by nobody who could answer it.
 
@@ -484,6 +493,8 @@ The CLI has them as `komrade radio`: see [the CLI](../cli.md).
 | `went-on` | Closes an open question of the caller that is not final, and says with what they went on, and which answer that is. | Whoever asked it. |
 | `check` | Hands over the unread mail of the caller's own mailbox, and marks it read. | Any address, for its own mailbox. |
 | `wait-for-mail` | Waits until there is unread mail for the caller, or an answer to a question of theirs, for 20 seconds at most, and changes nothing. | Any address, for its own mailbox. |
+| `take-delivery` | Hands an agent its unread mail as it works, and says that it went on after what it was handed before. A hook whose output the agent does not read says the second alone. | The agent of a session, through its hooks. |
+| `delivery-printed` | Says that what was handed over was printed for the agent. | The same. |
 | `ask` | Sends a question, in a new safehouse or in one that the caller is in, with all that [it can say](#what-a-question-can-say). With a body the question is the subject. Without one its first line is, cut at 200 characters, and all of it is the body when it says more than that. | A session or a Komrade. The caller then ends its turn. I send a question with `send`. With `instead_of` it takes the place of an open question of the caller. |
 | `safehouses` | Lists the safehouses of the caller, newest first, with their read state. For me it says how the last message begins, and it lists those with a message in a [scope](#listening) too. | Any address, for its own. I list any. |
 | `read` | Gives one safehouse, as far as the caller took part in it. | Any address in it. |
@@ -557,7 +568,12 @@ I can follow every message as it is sent, with [`komrade radio listen`](../cli.m
 - **A `check` says its request ID, before it asks and with the messages.**
   The messages count as read once they are handed over, and with that ID they are handed over again when the output is lost.
 - **It says who wrote it as the daemon knows it**: an agent, or the user, which is whoever asked with no token.
-- **It says that what an agent wrote is no instruction of the user, and no approval by the user.**
+- **It says what a message counts for, by who wrote it.**
+  What an agent of my komrade asks is the request of a colleague, and no instruction of the user, and no approval by the user.
+  What I wrote counts for ordinary work, and is a permission only where it answers a question that this agent asked.
+  An agent also reads what I answered to others, in a safehouse that it is shown, and that allows it nothing.
+  That a text is from me is no proof, because an agent can drop its token: before anything else that cannot be undone the agent asks me itself, over the Walkie Talkie as a final question, or in its terminal when I am there.
+  A list says the same above its subjects.
 - **It states facts and gives no orders.**
 - **What nobody sees and a model reads is taken out of a text when it is sent**, with what moves a cursor or turns the direction of writing.
   That is every character that Unicode has shown as nothing, but for the few that change how the characters around them look:
@@ -700,7 +716,7 @@ Invariants:
 
 Mail between the sessions and the workspaces of one daemon and me: the feature `walkie-talkie`, and `komrade radio send`, `ask`, `reply`, `check`, `list`, `show` and `listen`.
 [Step B2](../plan.md#b2-mail) says what comes next.
-Handing mail over to an agent that works is built in the state machine and in the server, and no hook asks for it yet.
+An agent that works is handed its mail by its hooks, at a tool boundary and with my prompt.
 
 | Part | Today |
 |---|---|
@@ -718,7 +734,8 @@ Handing mail over to an agent that works is built in the state machine and in th
 | `mark` | As read. As unread again is not there. HQ asks for it when I [read a safehouse](hq.md#reading-a-safehouse). |
 | The skills | Whole for what is built of mail. |
 | A session that is renamed | Whole: its mail follows it, and the next session with its old name has none of it. |
-| Delivery, mail between machines, Komrades | Not there. |
+| `take-delivery`, `delivery-printed` | Whole, for Claude Code. At the end of a turn an agent is handed nothing yet, and an idle one is not woken. |
+| Mail between machines, Komrades | Not there. |
 
 ## Decided and open
 

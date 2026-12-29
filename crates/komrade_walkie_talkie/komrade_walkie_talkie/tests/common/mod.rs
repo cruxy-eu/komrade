@@ -16,7 +16,8 @@ use komrade_walkie_talkie::{
     MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
     ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Says,
     Scope, SendError, SendMessage, Sent, SettleQuestion, Settles, Sought, Speaks, Stands, Subject,
-    TakeDelivery, Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose, Why,
+    TakeDelivery, Takes, Then, Ticket, ToSend, Turn, WalkieTalkie, WalkieTalkieEvent, Wanted,
+    Whose, Why,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -174,6 +175,10 @@ pub fn at(moment: Moment, prompt: &str, order: u64) -> TakeDelivery {
             prompt: prompt.to_owned(),
         },
         moment,
+        takes: match moment {
+            Moment::Prompt | Moment::ToolBoundary => Takes::Mail,
+            Moment::TurnEnd => Takes::Nothing,
+        },
         order,
         characters: 9_000,
     }

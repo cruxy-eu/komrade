@@ -7,6 +7,7 @@
 //! | [`first_message`] | What an agent is told first about the work that a workspace is for, which may be a [`ForgeItem`]. |
 //! | [`with_text`] | The first message of an agent that starts on a pull request or an issue, with the [`ItemText`] of that. |
 //! | [`mail_text`] | The mail that a command prints, each a [`MailToRead`], with whose words they are. |
+//! | [`MailHandedOver`] | The mail that a hook hands an agent, for [`AgentCli::handed_over_text`]. [`AgentCli::read_mail_moment`] says when, and [`AgentCli::hook_answer`] is what the hook prints. |
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
@@ -30,6 +31,7 @@
 
 mod claude;
 mod conversation;
+mod delivery;
 pub mod environment;
 mod first_message;
 mod harmless;
@@ -38,10 +40,11 @@ mod mail;
 use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
+pub use delivery::{HandedOverText, MailHandedOver, RestOfMail};
 pub use first_message::{ForgeItem, ItemKind, ItemText, TextTold, first_message, with_text};
 pub use mail::{
     AdviceToRead, AsksToRead, ChoiceToRead, LineWidth, MailToRead, MailWriter, UndoingToRead,
-    mail_text, message_text, quoted_cell,
+    mail_text, message_text, quoted_cell, what_mail_counts_for,
 };
 
 /// An agent CLI that komrade starts.
@@ -109,6 +112,38 @@ pub enum Speaker {
     AgentAlone,
     /// A helper of the agent, which works by itself, by the ID that the agent CLI gave it.
     Helper { id: String },
+}
+
+/// What an agent is at when a hook of it can speak of its mail.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailMoment {
+    /// It was sent a prompt, which it did not read yet.
+    Prompt,
+    /// Its tools are done, and it goes on with what they brought.
+    ToolBoundary,
+    /// Its turn ends.
+    TurnEnd,
+}
+
+/// What a hook may do with the mail of its agent.
+///
+/// An agent reads its hooks as it starts, and goes on with them when komrade is updated. Those of before it handed over
+/// mail throw away what they print, so a hook takes no mail unless its command says that it reaches the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MailOfHook {
+    /// Hand it over: the agent reads what the hook prints, and waits for it.
+    HandOver,
+    /// Say that the agent went on after what it was handed before. What the hook prints reaches nobody.
+    Confirm,
+}
+
+/// A [`MailMoment`] in a turn of an agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MailMomentOfTurn {
+    pub moment: MailMoment,
+    pub conversation: ConversationId,
+    /// What the agent CLI calls the prompt that began the turn.
+    pub prompt: String,
 }
 
 /// A file of the plugin that hands an agent CLI its hooks.
@@ -209,6 +244,35 @@ impl AgentCli {
     pub fn read_conversation(self, input: &str) -> Option<ConversationId> {
         match self {
             Self::Claude => claude::read_conversation(input),
+        }
+    }
+
+    /// The moment that the hook was told of in `input`, when the agent itself is at one at which the hook does what it
+    /// `may`.
+    pub fn read_mail_moment(self, input: &str, may: MailOfHook) -> Option<MailMomentOfTurn> {
+        match self {
+            Self::Claude => claude::read_mail_moment(input, may),
+        }
+    }
+
+    /// How much of the [text](Self::handed_over_text) of a hook is for messages.
+    pub const fn mail_characters(self) -> usize {
+        match self {
+            Self::Claude => claude::MAIL_CHARACTERS,
+        }
+    }
+
+    /// The text with which a hook hands over `mail`.
+    pub fn handed_over_text(self, mail: &MailHandedOver<'_>) -> HandedOverText {
+        match self {
+            Self::Claude => delivery::handed_over_text(mail, claude::is_seen_whole),
+        }
+    }
+
+    /// What a hook prints at `moment` for the agent to read `text`. `None` when it says nothing to it there.
+    pub fn hook_answer(self, moment: MailMoment, text: &str) -> Option<String> {
+        match self {
+            Self::Claude => claude::hook_answer(moment, text),
         }
     }
 
