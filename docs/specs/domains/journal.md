@@ -48,12 +48,12 @@ How each proves who it is, is in [who asks](../architecture/agents.md#who-asks).
 
 ## Facts and traffic
 
-Every kind is of one of two classes, which differ only in how long they are kept.
+Every kind is of one of two classes, by which a reader tells them apart.
 
 - **A fact is something someone did**: an operation, a review, a session that started, a message, a pairing.
 - **Traffic is komrade's own chatter**: a call to a forge, a delivery of a source, a message handed to another machine.
 
-Facts are kept for months, and traffic for days: see [retention](#retention).
+Both are kept for as long: see [retention](#retention).
 
 ## Kinds
 
@@ -145,7 +145,7 @@ flowchart LR
 - **Later: the end of a session says whether it ever started**, in `SessionEnded` itself.
   Until then the host works it out, from the starts of its run and the records that were there as it began.
 - **The journal states nothing about itself.**
-  Reading the journal, following it and dropping old days are no entries.
+  Reading the journal, following it and letting old entries go are no entries.
 - **The journal records while nobody follows.**
   An entry asks nobody anything, so keeping it costs nothing that waits for a reader.
 
@@ -182,13 +182,19 @@ It names the branches, the sessions and the mail of every project, and no agent 
 | Setting | Default | What it keeps |
 |---|---|---|
 | `journal.tail` | 2000 | The entries held in memory, for the live stream. |
-| `journal.keep_facts` | 90 days | Facts on disk. |
-| `journal.keep_traffic` | 7 days | Traffic on disk. |
+| `journal.keep_days` | 90 | For how many days an entry is kept. |
+| `journal.keep_entries` | 100,000 | How many entries are kept, whatever their age. |
 
-- **Entries are kept as one file per day and class**, append only, as JSON lines in the state directory: `journal/facts/2026-12-11.jsonl`.
-  `jq` and scripts find them there.
-- **A day is dropped whole**, when the oldest entry of its file is older than its class keeps.
-  Numbers are never given again, so an entry that was dropped leaves a gap that a reader sees as such.
+- **Entries are kept in [the archive](reviewing.md#the-archive)**, one row for each, with every other thing that a daemon must not lose.
+  At some 275 bytes for an entry, 100,000 of them are 27 MB.
+- **There is one bound for every entry**, and facts and traffic have none of their own.
+  The oldest entries go once they are too old or too many, whichever comes first, a piece of 500 at a time, so that nothing that is kept meanwhile waits for long.
+- **An entry goes only when every one before it does**, so a clock that was set back leaves no hole in the middle.
+- **The newest entry always stays**, because the next number follows from it.
+  Numbers are never given again, so an entry that went leaves a gap that a reader sees as such.
+- **The space of what went is used again**, and the file does not shrink.
+- **A copy of the archive keeps what it held.**
+  The [copies that are made before a step](reviewing.md#the-version-of-the-archive) have the entries of then, and komrade removes none, so an entry can be in one for longer than 90 days.
 - **The first slice keeps entries in memory alone**, the last `journal.tail`, and loses them when the daemon stops.
 
 ## The fleet
@@ -258,8 +264,8 @@ An aggregate is a set of things that change together and are kept together, behi
 | **Root** | `Journal` |
 | **Identifier** | The `MachineName` of its daemon. |
 | **Entities** | None. |
-| **Value objects** | Each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
-| **Store** | `JournalStore`: append an entry, read a range of numbers, drop a day of one class. |
+| **Value objects** | The `JournalId`, which tells it from the journal of another daemon and from one that was begun anew; each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
+| **Store** | `JournalStore`: load the ID and the tail, append entries whole or not at all, read a page after a number, cut the oldest. |
 
 The store is the one that does not load and save its root whole.
 A journal only grows, so the store appends to it and reads ranges of it, and `Journal` holds the tail and the totals in memory.
@@ -269,7 +275,7 @@ Invariants:
 - Each entry has the number after the one before it; no number is given twice.
 - An entry never changes once it is kept.
 - An entry holds no token, no text of a message and no text of a comment.
-- Retention drops whole days of one class, and nothing else.
+- Retention takes the oldest entries, and never the newest one.
 
 | What is no aggregate | Why |
 |---|---|
@@ -286,10 +292,11 @@ Decided:
 - An entry says who did it, and the actor is one of me, komrade, a machine, a session or a Komrade.
 - Every daemon keeps its own journal, and a reader asks each for what comes after the number it holds.
 - The journal is no event sourcing, and `tracing` stays as it is.
+- Entries are kept in the archive, and not in files of one day each.
+  One store fewer has its own rights, copies and damage, and a transaction keeps several entries at once or none.
+- Entries are kept for 90 days and 100,000 of them at most, both settings, with no difference between facts and traffic.
 
 Open, and written here as [issue #111](https://github.com/cruxy-eu/komrade/issues/111) recommends:
 
-- Entries are kept in JSON-lines files, one per day and class, and in the archive only if queries outgrow them.
-- Facts are kept 90 days and traffic 7 days, both settings.
 - An entry holds no content: the text of a message stays with the Walkie Talkie.
 - OpenTelemetry comes later, if ever, as an export.

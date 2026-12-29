@@ -7,6 +7,7 @@ mod branch;
 mod commit;
 mod forge_host;
 mod item_reference;
+mod journal;
 mod machine;
 mod message;
 mod named_repository;
@@ -20,6 +21,7 @@ pub use branch::{BranchName, BranchNameError};
 pub use commit::{CommitId, CommitIdError};
 pub use forge_host::{ForgeHost, ForgeHostError};
 pub use item_reference::{ItemNumber, ItemNumberError, ItemReference, ItemReferenceError};
+pub use journal::{JournalId, JournalIdError};
 pub use machine::{MachineName, MachineNameError};
 pub use message::{
     MailMark, MailMarkError, MessageId, MessageIdError, SafehouseId, SafehouseIdError,

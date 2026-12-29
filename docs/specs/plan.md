@@ -886,7 +886,7 @@ Depends on: C1 and B1.
 Delivers:
 
 - The store of the journal, `JournalStore`, and `komrade_journal_conformance`, the check of every such store.
-- `komrade_journal_files`: entries kept as files, with retention.
+- The entries in the archive, with retention.
 - Reading from a number onward.
 
 Depends on: C1.

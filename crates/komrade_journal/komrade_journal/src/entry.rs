@@ -27,6 +27,10 @@ pub struct EntryNumber(NonZeroU64);
 impl EntryNumber {
     pub const FIRST: Self = Self(NonZeroU64::MIN);
 
+    pub const fn new(number: NonZeroU64) -> Self {
+        Self(number)
+    }
+
     pub const fn get(self) -> NonZeroU64 {
         self.0
     }
