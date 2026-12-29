@@ -152,6 +152,12 @@ pub struct AgentStanding {
     pub helpers: BTreeMap<String, HelperStanding>,
     /// Until when what a helper said counts no more.
     pub alone: u64,
+    /// Until when no helper of it can wait for me any more: the [`order`](Moment::order) of the last end of a turn after
+    /// which nothing of the agent ran on.
+    pub rested: u64,
+    /// The helpers that waited for me as I interrupted the agent, or as it began anew, by their ID. Whether that ended
+    /// them is not known. They count for no status, and are among [those that wait](Self::waiting).
+    pub in_doubt: BTreeMap<String, HelperStanding>,
     /// `None` while it runs.
     pub ended: Option<u64>,
     /// The [`order`](Moment::order) of the last thing of all this.
@@ -201,7 +207,7 @@ impl AgentStanding {
                 Speaker::Agent => standing.hear(state, moment),
                 Speaker::AgentAlone => {
                     standing.hear(state, moment);
-                    standing.leave_helpers(moment.order);
+                    standing.leave_helpers(state, moment.order);
                 }
                 Speaker::Helper { id } => standing.hear_of_helper(id, state, moment),
             },
@@ -236,6 +242,8 @@ impl AgentStanding {
             went_on: 0,
             helpers: BTreeMap::new(),
             alone: order,
+            rested: order,
+            in_doubt: BTreeMap::new(),
             ended: None,
             last: order,
             conversation: None,
@@ -284,8 +292,8 @@ impl AgentStanding {
         let went_on = match helper {
             None => self.went_on,
             Some(id) => {
-                let of_helper = self.helpers.get(id).map_or(0, |it| it.went_on);
-                of_helper.max(self.alone)
+                let known = self.helpers.get(id).or_else(|| self.in_doubt.get(id));
+                known.map_or(0, |it| it.went_on).max(self.rested)
             }
         };
         match went_on > order {
@@ -301,7 +309,7 @@ impl AgentStanding {
             return Vec::new();
         }
         let own = self.own_waited_for().map(|status| (None, status));
-        let helpers = self.helpers.iter();
+        let helpers = self.helpers.iter().chain(&self.in_doubt);
         let helpers = helpers.filter_map(|(id, it)| Some((Some(id.as_str()), it.waits()?)));
         let all = own.into_iter().chain(helpers);
         let waiting = all.filter_map(|(who, status)| match status.state {
@@ -335,15 +343,29 @@ impl AgentStanding {
 
     fn leave_what_it_finished(&mut self) {
         self.helpers.clear();
+        self.in_doubt.clear();
         self.own = self
             .own
             .filter(|own| matches!(own.state, AgentState::Done | AgentState::Error));
         self.asked = None;
     }
 
-    fn leave_helpers(&mut self, order: u64) {
+    /// The agent said at `order` that it does `state`, and names no helper that works on.
+    fn leave_helpers(&mut self, state: AgentState, order: u64) {
         self.alone = self.alone.max(order);
-        self.helpers.retain(|_, helper| helper.heard > order);
+        let left = self.helpers.extract_if(.., |_, it| it.heard <= order);
+        let left: Vec<_> = left.collect();
+        match state {
+            AgentState::Done | AgentState::Error => {
+                self.rested = self.rested.max(order);
+                self.in_doubt.retain(|_, it| it.heard > order);
+            }
+            // I stopped what the agent itself does. A helper in the background may not have noticed.
+            AgentState::Idle | AgentState::Working | AgentState::Blocked { .. } => {
+                let waited = left.into_iter().filter(|(_, it)| it.blocked.is_some());
+                self.in_doubt.extend(waited);
+            }
+        }
     }
 
     /// It takes no place in the order: the prompt that the agent was started with may be said first, with an earlier one.
@@ -393,12 +415,17 @@ impl AgentStanding {
         let heard = known.map_or(self.alone, |known| known.heard);
         let is_through = !matches!(state, AgentState::Blocked { .. } | AgentState::Working);
         if moment.order <= heard {
-            if is_through && let Some(helper) = self.helpers.get_mut(&id) {
-                helper.went_on = helper.went_on.max(moment.order);
+            if is_through {
+                if let Some(helper) = self.helpers.get_mut(&id) {
+                    helper.went_on = helper.went_on.max(moment.order);
+                }
+                self.in_doubt
+                    .retain(|it, helper| *it != id || helper.heard > moment.order);
             }
             return;
         }
-        let went_on = known.map_or(0, |known| known.went_on);
+        let doubted = self.in_doubt.remove(&id);
+        let went_on = known.or(doubted).map_or(0, |known| known.went_on);
         let went_on = if is_through { moment.order } else { went_on };
         let blocked = match state {
             AgentState::Blocked { on } => {
@@ -626,7 +653,7 @@ mod tests {
 
     #[test]
     fn who_asked_waits_until_they_say_later_that_they_go_on() {
-        use AgentState::{Done, Working};
+        use AgentState::{Done, Idle, Working};
         let run = AgentRun::new("one");
         let since = |events: &[(u32, AgentEvent)], helper, order| {
             let standing = after(events).unwrap();
@@ -661,6 +688,10 @@ mod tests {
             let ended = [&of_a_helper[..], &[(6, end)]].concat();
             assert_eq!(since(&ended, Some("a7"), 3), WaitsSince::WentOn);
         }
+        // Nor does it matter that I interrupted the agent before.
+        let later = [(6, alone(Idle)), (7, of_helper(Done))];
+        let ended = [&of_a_helper[..], &later].concat();
+        assert_eq!(since(&ended, Some("a7"), 3), WaitsSince::WentOn);
         let gone = [&twice[..], &[(7, AgentEvent::Ended)]].concat();
         assert_eq!(since(&gone, None, 6), WaitsSince::Gone);
     }
@@ -683,6 +714,30 @@ mod tests {
         let prompt = [&both[..], &[(4, PROMPT_WAITS)]].concat();
         let permission = (None, Some(BlockedOn::Permission));
         assert_eq!(waiting(&prompt), [permission, helper]);
+    }
+
+    #[test]
+    fn a_helper_that_waits_still_may_after_i_interrupted_its_agent_which_is_idle_all_the_same() {
+        let run = AgentRun::new("one");
+        let interrupted = [
+            (1, AgentEvent::Started),
+            (2, own(AgentState::Working)),
+            (3, of_helper(QUESTION)),
+            (4, alone(AgentState::Idle)),
+        ];
+        let waits = |more: &[(u32, AgentEvent)]| {
+            let standing = after([&interrupted[..], more].concat().as_slice()).unwrap();
+            let since = standing.waits_since(&run, Some(100), Some("a7"), 3);
+            (since, standing.waiting().len())
+        };
+        assert_eq!(status(&interrupted), Some((AgentState::Idle, 4)));
+        assert_eq!(waits(&[]), (WaitsSince::Waits, 1));
+        assert_eq!(waits(&[(5, own(AgentState::Working))]).1, 1);
+        let at_rest = (6, alone(AgentState::Done));
+        assert_eq!(waits(&[at_rest]), (WaitsSince::WentOn, 0));
+        // It works on, and its question may stand next to that.
+        let works = (6, of_helper(AgentState::Working));
+        assert_eq!(waits(&[works]), (WaitsSince::Waits, 0));
     }
 
     fn own(state: AgentState) -> AgentEvent {

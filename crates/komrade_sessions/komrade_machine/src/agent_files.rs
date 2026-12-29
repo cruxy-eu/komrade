@@ -316,6 +316,8 @@ struct Written {
     heard: u64,
     alone: u64,
     #[serde(default)]
+    rested: u64,
+    #[serde(default)]
     went_on: u64,
     last: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -328,6 +330,8 @@ struct Written {
     asked: Option<WrittenAsked>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     helpers: BTreeMap<String, WrittenHelper>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    in_doubt: BTreeMap<String, WrittenHelper>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     conversation: Option<WrittenConversation>,
 }
@@ -432,6 +436,36 @@ impl From<WrittenStatus> for AgentStatus {
     }
 }
 
+fn helpers_to(helpers: &BTreeMap<String, HelperStanding>) -> BTreeMap<String, WrittenHelper> {
+    let one = |helper: &HelperStanding| WrittenHelper {
+        heard: helper.heard,
+        works: helper.works,
+        went_on: helper.went_on,
+        blocked: helper.blocked.map(|blocked| WrittenBlocked {
+            on: blocked.on.map(on_to),
+            since: blocked.since,
+            asked: blocked.asked,
+        }),
+    };
+    let all = helpers.iter();
+    all.map(|(id, helper)| (id.clone(), one(helper))).collect()
+}
+
+fn helpers_from(written: BTreeMap<String, WrittenHelper>) -> BTreeMap<String, HelperStanding> {
+    let one = |helper: WrittenHelper| HelperStanding {
+        heard: helper.heard,
+        works: helper.works,
+        went_on: helper.went_on,
+        blocked: helper.blocked.map(|blocked| HelperBlocked {
+            on: blocked.on.map(on_from),
+            since: blocked.since,
+            asked: blocked.asked,
+        }),
+    };
+    let all = written.into_iter();
+    all.map(|(id, helper)| (id, one(helper))).collect()
+}
+
 impl From<&AgentStanding> for Written {
     fn from(standing: &AgentStanding) -> Self {
         Self {
@@ -440,6 +474,7 @@ impl From<&AgentStanding> for Written {
             process: standing.process,
             heard: standing.heard,
             alone: standing.alone,
+            rested: standing.rested,
             went_on: standing.went_on,
             last: standing.last,
             ended: standing.ended,
@@ -448,23 +483,8 @@ impl From<&AgentStanding> for Written {
                 order: asked.order,
                 before: asked.before.map(Into::into),
             }),
-            helpers: standing
-                .helpers
-                .iter()
-                .map(|(id, helper)| {
-                    let written = WrittenHelper {
-                        heard: helper.heard,
-                        works: helper.works,
-                        went_on: helper.went_on,
-                        blocked: helper.blocked.map(|blocked| WrittenBlocked {
-                            on: blocked.on.map(on_to),
-                            since: blocked.since,
-                            asked: blocked.asked,
-                        }),
-                    };
-                    (id.clone(), written)
-                })
-                .collect(),
+            helpers: helpers_to(&standing.helpers),
+            in_doubt: helpers_to(&standing.in_doubt),
             conversation: standing
                 .conversation
                 .as_ref()
@@ -494,6 +514,7 @@ impl From<Written> for AgentStanding {
             process: written.process,
             heard: written.heard,
             alone: written.alone,
+            rested: written.rested,
             went_on: written.went_on,
             last: written.last,
             ended: written.ended,
@@ -502,23 +523,8 @@ impl From<Written> for AgentStanding {
                 order: asked.order,
                 before: asked.before.map(Into::into),
             }),
-            helpers: written
-                .helpers
-                .into_iter()
-                .map(|(id, helper)| {
-                    let read = HelperStanding {
-                        heard: helper.heard,
-                        works: helper.works,
-                        went_on: helper.went_on,
-                        blocked: helper.blocked.map(|blocked| HelperBlocked {
-                            on: blocked.on.map(on_from),
-                            since: blocked.since,
-                            asked: blocked.asked,
-                        }),
-                    };
-                    (id, read)
-                })
-                .collect(),
+            helpers: helpers_from(written.helpers),
+            in_doubt: helpers_from(written.in_doubt),
         }
     }
 }
@@ -621,10 +627,12 @@ mod tests {
             (2, became(AgentState::Working, Speaker::Agent)),
             (3, became(on_permission, helper())),
             (4, became(AgentState::Blocked { on: None }, Speaker::Agent)),
-            (5, became(AgentState::Working, helper())),
-            (6, became(on_permission, Speaker::Agent)),
-            (7, became(AgentState::Done, Speaker::Agent)),
-            (8, AgentEvent::Ended),
+            // The helper that waits is in doubt then.
+            (5, became(AgentState::Idle, Speaker::AgentAlone)),
+            (6, became(AgentState::Working, helper())),
+            (7, became(on_permission, Speaker::Agent)),
+            (8, became(AgentState::Done, Speaker::Agent)),
+            (9, AgentEvent::Ended),
         ] {
             let report = report(second, event);
             known = AgentStanding::after(known, report.clone());
