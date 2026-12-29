@@ -50,6 +50,7 @@ It never changes once it is sent.
 - **A text is cleaned when it is sent.**
   Control characters but line breaks and tabs are dropped, and so are those that turn the direction of writing around, so nothing that is kept can move a cursor or colour a terminal.
   Characters that show as nothing and that a model reads are dropped too, so nobody hides an order from me in a message that an agent gets.
+  A braille blank in the body of a message becomes a space, so a chart keeps its columns.
 - **What a message says is in no log**, in no error and in no event.
 - **A message names no machine.**
   An address names no machine, and neither does anything a message holds.
