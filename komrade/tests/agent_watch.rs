@@ -5,10 +5,10 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use backon::{ConstantBuilder, Retryable as _};
+use komrade_agent_status::{AgentReport, AgentRun};
 use komrade_agents::{AgentCli, AgentEvent};
 use komrade_kernel::SessionId;
 use komrade_machine::agent_files::{AgentFiles, now};
-use komrade_session::{AgentReport, AgentRun};
 
 /// Starts the watcher as `komrade agent` does, and becomes a program that does not know of it.
 const AGENT: &str = r#"

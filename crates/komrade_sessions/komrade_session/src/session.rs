@@ -3,9 +3,9 @@
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
+use komrade_agent_status::Conversation;
 use komrade_kernel::{SessionId, SessionName};
 
-use crate::agent::Conversation;
 use crate::owner::Owner;
 use crate::place::Place;
 use crate::terminal::TerminalName;

@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use komrade_agent_status::AgentReport;
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::AgentFiles;
-use komrade_session::AgentReport;
 use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient};
 use tokio::time::Instant;
 
@@ -120,7 +120,7 @@ fn on_as_told(on: BlockedOn) -> wire::BlockedOn {
 
 #[cfg(test)]
 mod tests {
-    use komrade_session::{AgentRun, Moment};
+    use komrade_agent_status::{AgentRun, Moment};
     use komrade_sessions_client::Place;
 
     use super::*;

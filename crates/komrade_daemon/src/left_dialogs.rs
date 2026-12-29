@@ -120,6 +120,7 @@ fn not_known(error: &AgentFilesError) {
 
 #[cfg(test)]
 mod tests {
+    use komrade_agent_status::{AgentReport, AgentRun, Moment};
     use komrade_agents::{AgentCli, AgentEvent};
     use komrade_control_api::RunId;
     use komrade_control_server::FeatureServer as _;
@@ -133,7 +134,6 @@ mod tests {
         PartGiven, Pick, QuestionText, Speaker, Standing, question_of_dialog,
     };
     use komrade_questions_server::NoMail;
-    use komrade_session::{AgentReport, AgentRun, Moment};
 
     use super::*;
 

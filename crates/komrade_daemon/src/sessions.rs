@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
 
+use komrade_agent_status::AgentRun;
 use komrade_control_api::{Actor, Token};
 use komrade_control_server::{AttachError, NotProven, Output};
 use komrade_kernel::{SessionId, WorkspaceAddress};
@@ -16,11 +17,11 @@ use komrade_machine::{
     RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
-    AgentIs, AgentRun, AttachEnd, AttachTerminalError, AttachedTerminal as _,
-    EndSessionError as EndRefusal, ForgetSessionsError, FromTerminal, OpenSessionError as Refusal,
-    OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
-    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStoreError,
-    Sessions, Sizing, StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
+    ForgetSessionsError, FromTerminal, OpenSessionError as Refusal, OpenShellError as ShellRefusal,
+    OpenTerminalError as TerminalRefusal, OpenedShell, Place, ReadTerminalError,
+    RenameSessionError as RenameRefusal, SeatName, Session, SessionStoreError, Sessions, Sizing,
+    StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{

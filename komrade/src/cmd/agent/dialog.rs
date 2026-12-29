@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
+use komrade_agent_status::{AgentRun, Moment};
 use komrade_agents::{
     Dialog, DialogAnswer, DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogShows, DialogTakes,
     DialogText,
@@ -17,7 +18,6 @@ use komrade_questions_client::{
     Part, PartGiven, Pick, QuestionId, QuestionText, QuestionsClient, Speaker, Standing, Timestamp,
     Waited, question_of_dialog,
 };
-use komrade_session::{AgentRun, Moment};
 use komrade_sessions_client::SessionId;
 
 use crate::local_daemon::asking::{Asks, as_who_asks};

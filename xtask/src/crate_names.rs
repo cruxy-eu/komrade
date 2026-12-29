@@ -66,9 +66,9 @@ pub fn is_existing(name: &str) -> bool {
 }
 
 /// The groups that hold crates whose names do not start with the group's, as `crates.md` says under "Names": the
-/// only groups a crate may declare. `komrade_sessions` holds `komrade_session`, `komrade_session_files`,
-/// `komrade_session_conformance` and `komrade_machine`, and `komrade_fleet` holds `komrade_mesh` and
-/// `komrade_mesh_protocol`.
+/// only groups a crate may declare. `komrade_sessions` holds `komrade_session`, `komrade_agent_status`,
+/// `komrade_session_files`, `komrade_session_conformance` and `komrade_machine`, and `komrade_fleet` holds
+/// `komrade_mesh` and `komrade_mesh_protocol`.
 pub const GROUPS_OF_OTHER_NAMES: [&str; 2] = ["komrade_fleet", "komrade_sessions"];
 
 /// The directory that holds every library.

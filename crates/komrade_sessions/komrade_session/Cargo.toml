@@ -12,12 +12,13 @@ memory = []
 
 [dependencies]
 blake3.workspace = true
-komrade_agents.workspace = true
+komrade_agent_status.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true
 chrono.workspace = true
 
 [dev-dependencies]
+komrade_agents.workspace = true
 proptest.workspace = true
 
 [package.metadata.komrade]

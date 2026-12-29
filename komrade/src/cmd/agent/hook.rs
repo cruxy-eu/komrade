@@ -6,13 +6,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use komrade_agent_status::{AgentReport, AgentRun, Moment};
 use komrade_agents::environment::{RUN, SESSION};
 use komrade_agents::{
     AgentCli, AgentEvent, DialogHook, HookUse, Patience, SessionOfAgent, introduction_text,
 };
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::{AgentFiles, now};
-use komrade_session::{AgentReport, AgentRun, Moment};
 use komrade_sessions_client::{Actor, SessionId};
 use komrade_walkie_talkie_client::{AgentProcess, WalkieTalkieClient};
 use rustix::process::getppid;

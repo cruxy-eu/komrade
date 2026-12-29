@@ -12,6 +12,7 @@ description = "The komrade daemon: adapters and serving"
 sans_io_modules = ["event", "journal"]
 
 [dependencies]
+komrade_agent_status.workspace = true
 komrade_agents.workspace = true
 komrade-api-server.workspace = true
 komrade-api-spec.workspace = true

@@ -243,7 +243,7 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   `komrade_agents` reads the state that follows from the event, the IDs of the conversation and of the prompt, and that of the subagent that it is about.
   Of all else only these go to the daemon and to disk, with the session, the start and the process of the agent, and the time, and nothing is logged.
 - **The hook decides nothing.**
-  What a report changes is decided by `komrade_session`, and what to answer in the daemon, by the features the event concerns.
+  What a report changes is decided by `komrade_agent_status`, and what to answer in the daemon, by the features the event concerns.
   The hook is the same few lines for every agent CLI and every event.
 - **A report carries the moment at which its hook began.**
   Hooks that run in the background overtake each other, and the one that began later counts.

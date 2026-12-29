@@ -4,7 +4,7 @@
 //! ([`Output`]), and carries none of it out.
 //! What opening a session means, matching a loose query to a session ([`SessionMatch`]) and the names of the
 //! terminals it hands out ([`TerminalName`]) are decided here.
-//! What the agent of a session does follows from what its hooks report: [`AgentStanding`].
+//! What the agent of a session does is worked out in `komrade_agent_status`, and [`AgentIs`] is what a session makes of it.
 //! What proves that a request comes from a session is signed and read by a [`TokenKey`], which a [`TokenKeyStore`] keeps.
 //! [`SessionStore`], [`Terminals`] and [`Seat`] are its contracts, which the edge calls: `komrade_archive_sqlite` keeps
 //! the records, `komrade_machine` runs the terminals, and the terminal runtime knows where I sit. Behind the feature
@@ -12,7 +12,7 @@
 //!
 //! It reads no file, starts no process, asks no clock and names no tmux.
 
-mod agent;
+mod agent_is;
 mod contracts;
 mod lobby;
 mod matcher;
@@ -28,10 +28,7 @@ mod sessions;
 mod terminal;
 mod token;
 
-pub use agent::{
-    AgentIs, AgentReport, AgentRun, AgentStanding, AgentStatus, AgentStatusChange, Asked,
-    Conversation, HelperBlocked, HelperStanding, Interrupted, Moment, WaitsSince,
-};
+pub use agent_is::AgentIs;
 pub use contracts::{
     AttachEnd, AttachTerminalError, AttachedTerminal, EndTerminalError, FromTerminal,
     ListTerminalsError, LiveTerminal, ReadTerminalError, RenameTerminalError, ResizeTerminalError,
@@ -39,6 +36,7 @@ pub use contracts::{
     StartTerminalError, StartedBy, TerminalSize, TerminalWindow, Terminals, TokenKeyStore,
     TokenKeyStoreError, TypeBytesError,
 };
+pub use komrade_agent_status::{AgentStatusChange, Conversation};
 pub use komrade_kernel::{SessionId, SessionName, WorkspaceAddress};
 pub use lobby::{Bulletin, Lobby, Shift};
 pub use matcher::SessionMatch;
