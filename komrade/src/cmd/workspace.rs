@@ -201,9 +201,8 @@ pub async fn workspace_archive(
     let caller = Caller::at(seat).await;
     archive_from(
         args,
-        seat,
         caller.as_ref(),
-        asked_from(prompt::in_terminal(), caller.as_ref()),
+        asked_from(prompt::in_terminal(), caller.as_ref(), seat),
     )
     .await
 }
@@ -213,19 +212,23 @@ pub async fn workspace_rm(args: WorkspaceRmArgs, seat: &impl Seat) -> Result<(),
     let caller = Caller::at(seat).await;
     remove_from(
         args,
-        seat,
         caller.as_ref(),
-        asked_from(prompt::in_terminal(), caller.as_ref()),
+        asked_from(prompt::in_terminal(), caller.as_ref(), seat),
     )
     .await
 }
 
 /// How whoever runs this is asked: in their terminal when they can `agree` there, and otherwise over the terminal that they
-/// are in, that of `caller`.
-fn asked_from<'a>(agree: Option<Agree<'a>>, caller: Option<&Caller>) -> HowIAmAsked<'a> {
+/// are in, that of `caller`, at `seat`.
+fn asked_from<'a, S: Seat>(
+    agree: Option<Agree<'a>>,
+    caller: Option<&Caller>,
+    seat: &'a S,
+) -> HowIAmAsked<'a, S> {
     match (agree, caller) {
         (Some(agree), _) => HowIAmAsked::InTerminal { agree },
         (None, Some(caller)) => HowIAmAsked::InPopup {
+            seat,
             over: caller.terminal.clone(),
         },
         (None, None) => HowIAmAsked::NobodyIsThere,
@@ -234,19 +237,17 @@ fn asked_from<'a>(agree: Option<Agree<'a>>, caller: Option<&Caller>) -> HowIAmAs
 
 async fn archive_from(
     args: WorkspaceArchiveArgs,
-    seat: &impl Seat,
     caller: Option<&Caller>,
-    asked: HowIAmAsked<'_>,
+    asked: HowIAmAsked<'_, impl Seat>,
 ) -> Result<(), CmdError> {
     let caller = caller.map(Caller::of_workspaces);
-    end(args.workspace, seat, How::Archive { caller }, asked).await
+    end(args.workspace, How::Archive { caller }, asked).await
 }
 
 async fn remove_from(
     args: WorkspaceRmArgs,
-    seat: &impl Seat,
     caller: Option<&Caller>,
-    asked: HowIAmAsked<'_>,
+    asked: HowIAmAsked<'_, impl Seat>,
 ) -> Result<(), CmdError> {
     let caller = caller.map(Caller::of_workspaces);
     let asked = if args.force {
@@ -254,15 +255,14 @@ async fn remove_from(
     } else {
         asked
     };
-    end(args.workspace, seat, How::Remove { caller }, asked).await
+    end(args.workspace, How::Remove { caller }, asked).await
 }
 
 /// Ends the workspace that `of` names.
 async fn end(
     of: WorkspaceArg,
-    seat: &impl Seat,
     how: How,
-    asked: HowIAmAsked<'_>,
+    asked: HowIAmAsked<'_, impl Seat>,
 ) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(of.daemon)?;
     let words = of.workspace.join(" ");
@@ -283,7 +283,7 @@ async fn end(
             workspace
         }
     };
-    match end_workspace(&daemon, seat, &workspace, &how, asked).await? {
+    match end_workspace(&daemon, &workspace, &how, asked).await? {
         Outcome::Ended(ended) => {
             println!("The workspace `{workspace}` is {}.", how.done());
             for merged in &ended.merged {
@@ -544,19 +544,23 @@ mod tests {
     fn whoever_ends_a_workspace_is_asked_in_a_popup_when_only_tmux_can_reach_them() {
         let yes = |_: &str| true;
         let me = Caller::in_terminal("kp/login/claude");
+        let seat = MemorySeat::in_terminal("kp/login/claude");
 
         for caller in [None, Some(&me)] {
-            let asked = asked_from(Some(&yes), caller);
+            let asked = asked_from(Some(&yes), caller, &seat);
             assert!(
                 matches!(asked, HowIAmAsked::InTerminal { .. }),
                 "{caller:?}"
             );
         }
         assert!(matches!(
-            asked_from(None, Some(&me)),
-            HowIAmAsked::InPopup { over } if over == me.terminal
+            asked_from(None, Some(&me), &seat),
+            HowIAmAsked::InPopup { over, .. } if over == me.terminal
         ));
-        assert!(matches!(asked_from(None, None), HowIAmAsked::NobodyIsThere));
+        assert!(matches!(
+            asked_from(None, None, &seat),
+            HowIAmAsked::NobodyIsThere
+        ));
     }
 
     /// `komrade workspace archive` and `rm`.
@@ -609,15 +613,14 @@ mod tests {
             questions.borrow_mut().push(question.to_owned());
             agrees == Some(true)
         };
-        let asked = match agrees {
+        let asked: HowIAmAsked<'_, MemorySeat> = match agrees {
             Some(_) => HowIAmAsked::InTerminal { agree: &agree },
             None => HowIAmAsked::NobodyIsThere,
         };
-        let seat = MemorySeat::outside();
         let came = match does {
             Command::Archive => {
                 let args = WorkspaceArchiveArgs { workspace: of };
-                soon(archive_from(args, &seat, None, asked)).await
+                soon(archive_from(args, None, asked)).await
             }
             Command::Remove | Command::ForceRemove => {
                 let force = does == Command::ForceRemove;
@@ -625,7 +628,7 @@ mod tests {
                     workspace: of,
                     force,
                 };
-                soon(remove_from(args, &seat, None, asked)).await
+                soon(remove_from(args, None, asked)).await
             }
         };
         (came, daemon.asked(), questions.into_inner())

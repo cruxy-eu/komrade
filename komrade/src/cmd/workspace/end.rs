@@ -54,11 +54,11 @@ impl How {
 }
 
 /// How I am asked whether what the workspace holds may go with it: work, and agents that work.
-pub enum HowIAmAsked<'a> {
+pub enum HowIAmAsked<'a, S> {
     /// In the terminal that this runs in.
     InTerminal { agree: Agree<'a> },
-    /// In a popup over the terminal that this runs in.
-    InPopup { over: TerminalName },
+    /// In a popup at `seat`, over the terminal that this runs in.
+    InPopup { seat: &'a S, over: TerminalName },
     /// Nobody can be asked, so it is refused.
     NobodyIsThere,
     /// I am not: I agree to whatever the daemon just said.
@@ -80,13 +80,12 @@ pub enum Outcome {
 }
 
 /// Ends `workspace`, and asks as `asked` says before anything is lost or cut off: again when it holds more by the time I
-/// agreed. A popup is one at `seat`.
+/// agreed.
 pub async fn end_workspace(
     daemon: &ControlPlane,
-    seat: &impl Seat,
     workspace: &WorkspaceAddress,
     how: &How,
-    asked: HowIAmAsked<'_>,
+    asked: HowIAmAsked<'_, impl Seat>,
 ) -> Result<Outcome, CmdError> {
     let (mut to_give_up, mut begun) = match send(daemon, workspace, how, Consent::default()).await?
     {
@@ -95,7 +94,7 @@ pub async fn end_workspace(
     };
     if !matches!(asked, HowIAmAsked::NotAtAll) {
         loop {
-            if !is_agreed(seat, workspace, how, &asked, &held(&to_give_up, begun)).await? {
+            if !is_agreed(workspace, how, &asked, &held(&to_give_up, begun)).await? {
                 return Ok(Outcome::Spared);
             }
             // Consent names paths and not what is there, so what came while I read the question is looked for first.
@@ -124,10 +123,9 @@ pub async fn end_workspace(
 
 /// Whether I agree that what the workspace `holds` goes with it.
 async fn is_agreed(
-    seat: &impl Seat,
     workspace: &WorkspaceAddress,
     how: &How,
-    asked: &HowIAmAsked<'_>,
+    asked: &HowIAmAsked<'_, impl Seat>,
     holds: &Held,
 ) -> Result<bool, CmdError> {
     let why_not = match asked {
@@ -140,9 +138,9 @@ async fn is_agreed(
                 how.done()
             )));
         }
-        HowIAmAsked::InPopup { over } => {
+        HowIAmAsked::InPopup { seat, over } => {
             let what = format!("the workspace `{workspace}`");
-            match ask_in_popup(seat, over, &what, holds).await {
+            match ask_in_popup(*seat, over, &what, holds).await {
                 Ok(QuestionAnswer::Yes) => return Ok(true),
                 Ok(QuestionAnswer::No) => return Ok(false),
                 Ok(QuestionAnswer::NobodyToAsk) => "nobody is looking to answer".to_owned(),
@@ -382,16 +380,7 @@ mod tests {
     /// The end of `kp/authz` as `how` says, by a daemon that says once what it `needs`, and ends it when asked again.
     async fn ending(
         how: How,
-        how_asked: HowIAmAsked<'_>,
-        needs: ToGiveUp,
-    ) -> (Result<Outcome, CmdError>, Vec<String>) {
-        ending_at(&MemorySeat::outside(), how, how_asked, needs).await
-    }
-
-    async fn ending_at(
-        seat: &MemorySeat,
-        how: How,
-        how_asked: HowIAmAsked<'_>,
+        how_asked: HowIAmAsked<'_, MemorySeat>,
         needs: ToGiveUp,
     ) -> (Result<Outcome, CmdError>, Vec<String>) {
         let needed = EndWorkspaceError::ConsentNeeded {
@@ -408,17 +397,16 @@ mod tests {
         let answers = [Err(needed), Ok(ended)];
         let daemon = FakeDaemon::start(session_in(Place::Free), [], answers);
         let authz = "kp/authz".parse().unwrap();
-        let ended = soon(end_workspace(&daemon.plane, seat, &authz, &how, how_asked)).await;
+        let ended = soon(end_workspace(&daemon.plane, &authz, &how, how_asked)).await;
         (ended, daemon.asked())
     }
 
     /// What an archiving of `kp/authz` comes to that the daemon refuses as `refused` says.
-    async fn refused(refused: EndWorkspaceError, asked: HowIAmAsked<'_>) -> String {
+    async fn refused(refused: EndWorkspaceError, asked: HowIAmAsked<'_, MemorySeat>) -> String {
         let daemon = FakeDaemon::start(session_in(Place::Free), [], [Err(refused)]);
         let authz = "kp/authz".parse().unwrap();
         let how = How::Archive { caller: None };
-        let seat = MemorySeat::outside();
-        match soon(end_workspace(&daemon.plane, &seat, &authz, &how, asked)).await {
+        match soon(end_workspace(&daemon.plane, &authz, &how, asked)).await {
             Err(error) => error.to_string(),
             Ok(outcome) => format!("{outcome:?}"),
         }
@@ -443,10 +431,10 @@ mod tests {
         ] {
             let over = TerminalName::new("kp/login/claude");
             let seat = MemorySeat::in_terminal(over.clone()).answering(answer);
-            let popup = HowIAmAsked::InPopup { over };
+            let popup = HowIAmAsked::InPopup { seat: &seat, over };
 
             let how = How::Archive { caller: None };
-            let (outcome, asked) = ending_at(&seat, how, popup, holding(2, 0)).await;
+            let (outcome, asked) = ending(how, popup, holding(2, 0)).await;
 
             let outcome = match outcome {
                 Ok(outcome) => format!("{outcome:?}"),
@@ -586,8 +574,8 @@ mod tests {
         let workspace = "kp/authz".parse().unwrap();
 
         let how = How::Remove { caller: None };
-        let seat = MemorySeat::outside();
-        let ending = end_workspace(&daemon, &seat, &workspace, &how, HowIAmAsked::NotAtAll);
+        let asked = HowIAmAsked::<MemorySeat>::NotAtAll;
+        let ending = end_workspace(&daemon, &workspace, &how, asked);
         let ended = soon(ending).await;
 
         assert!(matches!(ended, Ok(Outcome::NotKnown { .. })), "{ended:?}");

@@ -12,11 +12,11 @@ use crate::cmd::stop::ask::{Held, NOT_ANSWERED, ask_in_popup, bullets};
 use crate::local_daemon::ControlPlane;
 
 /// What to do when the worktree holds work that would be lost.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum WhenWorkIsLost {
+pub enum WhenWorkIsLost<'a, S> {
     Refuse,
-    /// Ask in a popup over this terminal.
+    /// Ask in a popup at `seat`, over this terminal.
     AskInPopup {
+        seat: &'a S,
         over: TerminalName,
     },
     /// Agree to what the daemon just said, without asking.
@@ -35,14 +35,12 @@ pub enum Outcome {
     Spared,
 }
 
-/// Ends `session` and removes the worktree that was made for it, and does as `when` says before work is lost. Whoever is
-/// asked is so at `seat`.
+/// Ends `session` and removes the worktree that was made for it, and does as `when` says before work is lost.
 pub async fn end_with_worktree(
     daemon: &ControlPlane,
-    seat: &impl Seat,
     session: &Session,
     caller: Option<Caller>,
-    when: WhenWorkIsLost,
+    when: WhenWorkIsLost<'_, impl Seat>,
 ) -> Result<Outcome, CmdError> {
     let send = async |lose| {
         let end = EndSessionWithWorktree {
@@ -62,13 +60,13 @@ pub async fn end_with_worktree(
         let holds = held(lose);
         match &when {
             WhenWorkIsLost::LoseIt => {}
-            WhenWorkIsLost::AskInPopup { over } => {
+            WhenWorkIsLost::AskInPopup { seat, over } => {
                 let what = format!("the session `{}`", session.terminal);
                 let held = Held {
                     work: holds.clone(),
                     ..Held::default()
                 };
-                match ask_in_popup(seat, over, &what, &held).await {
+                match ask_in_popup(*seat, over, &what, &held).await {
                     Ok(QuestionAnswer::Yes) => {}
                     Ok(QuestionAnswer::No) => return Ok(Outcome::Spared),
                     Ok(QuestionAnswer::NobodyToAsk) => {
@@ -100,7 +98,9 @@ pub async fn end_with_worktree(
     }
     match ended {
         Ok(_) => Ok(Outcome::Ended),
-        Err(EndSessionError::WorktreeStays { reason, .. }) if when == WhenWorkIsLost::LoseIt => {
+        Err(EndSessionError::WorktreeStays { reason, .. })
+            if matches!(when, WhenWorkIsLost::LoseIt) =>
+        {
             let end = EndSession {
                 id: session.id.clone(),
                 caller,
@@ -188,8 +188,8 @@ mod tests {
         let session = session_in(Place::Free);
 
         let daemon = ControlPlane::at(at(&socket)).unwrap();
-        let seat = MemorySeat::outside();
-        let ending = end_with_worktree(&daemon, &seat, &session, None, WhenWorkIsLost::LoseIt);
+        let when = WhenWorkIsLost::<MemorySeat>::LoseIt;
+        let ending = end_with_worktree(&daemon, &session, None, when);
         let ended = soon(ending).await;
 
         let said = ended.unwrap_err().to_string();
@@ -226,25 +226,16 @@ mod tests {
     const ASKED: &str = "end `a1b2c3d4` and its worktree, losing 0";
     const AGREED: &str = "end `a1b2c3d4` and its worktree, losing 2";
 
-    async fn ended(daemon: &FakeDaemon, when: WhenWorkIsLost) -> Result<Outcome, CmdError> {
-        ended_at(&MemorySeat::outside(), daemon, when).await
-    }
-
-    async fn ended_at(
-        seat: &MemorySeat,
+    async fn ended(
         daemon: &FakeDaemon,
-        when: WhenWorkIsLost,
+        when: WhenWorkIsLost<'_, MemorySeat>,
     ) -> Result<Outcome, CmdError> {
         let session = session_in(Place::Free);
-        soon(end_with_worktree(&daemon.plane, seat, &session, None, when)).await
+        soon(end_with_worktree(&daemon.plane, &session, None, when)).await
     }
 
     #[tokio::test]
     async fn whoever_is_asked_in_a_popup_loses_the_work_only_with_a_yes() {
-        let asks = || WhenWorkIsLost::AskInPopup {
-            over: TerminalName::new("login"),
-        };
-        let seat = |answer| MemorySeat::in_terminal("login").answering(answer);
         for (answer, said) in [
             (QuestionAnswer::Yes, "Ended"),
             (QuestionAnswer::No, "Spared"),
@@ -260,7 +251,13 @@ mod tests {
         ] {
             let daemon = FakeDaemon::start(session_in(Place::Free), [Err(holding(2)), Ok(())], []);
 
-            let outcome = match ended_at(&seat(answer), &daemon, asks()).await {
+            let seat = MemorySeat::in_terminal("login").answering(answer);
+            let when = WhenWorkIsLost::AskInPopup {
+                seat: &seat,
+                over: TerminalName::new("login"),
+            };
+
+            let outcome = match ended(&daemon, when).await {
                 Ok(outcome) => format!("{outcome:?}"),
                 Err(error) => error.to_string(),
             };
@@ -282,13 +279,11 @@ mod tests {
         let seat = MemorySeat::in_terminal("login").refusing(error);
         let daemon = FakeDaemon::start(session_in(Place::Free), [Err(holding(2))], []);
         let when = WhenWorkIsLost::AskInPopup {
+            seat: &seat,
             over: TerminalName::new("login"),
         };
 
-        let said = ended_at(&seat, &daemon, when)
-            .await
-            .unwrap_err()
-            .to_string();
+        let said = ended(&daemon, when).await.unwrap_err().to_string();
 
         let why = "and the question could not be asked (Failed to execute tmux command: no).";
         assert!(said.contains(why), "{said}");

@@ -29,7 +29,7 @@ pub struct RmArgs {
 }
 
 /// Ends a session. The worktree that was made for it goes with it, unless somebody adopted that.
-pub async fn rm(args: RmArgs, seat: &impl Seat) -> Result<(), CmdError> {
+pub async fn rm<S: Seat>(args: RmArgs, seat: &S) -> Result<(), CmdError> {
     let daemon = ControlPlane::at(args.daemon.clone())?;
     let list = daemon.session_list().await?;
     let session = find(&list.sessions, &args.query.join(" "))?;
@@ -42,12 +42,12 @@ pub async fn rm(args: RmArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let caller = caller.map(|it| it.of_sessions()).transpose()?;
     let mut worktree_stays = None;
     if matches!(session.place, Place::Free) && session.branch.is_some() {
-        let when = if args.force {
+        let when: WhenWorkIsLost<'_, S> = if args.force {
             WhenWorkIsLost::LoseIt
         } else {
             WhenWorkIsLost::Refuse
         };
-        match end_with_worktree(&daemon, seat, session, caller, when).await? {
+        match end_with_worktree(&daemon, session, caller, when).await? {
             Outcome::Ended => {}
             Outcome::WorktreeStays { reason } => worktree_stays = Some(reason),
             Outcome::Spared => {

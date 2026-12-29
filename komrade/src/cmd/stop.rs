@@ -64,10 +64,11 @@ async fn stop_as(
             HowIAmAsked::NotAtAll
         } else {
             HowIAmAsked::InPopup {
+                seat,
                 over: caller.terminal.clone(),
             }
         };
-        match end_workspace(daemon, seat, workspace, &how, asked).await? {
+        match end_workspace(daemon, workspace, &how, asked).await? {
             Outcome::Ended(ended) => {
                 stopped_as(&session.terminal);
                 if let Some(left) = &ended.left {
@@ -90,10 +91,11 @@ async fn stop_as(
             WhenWorkIsLost::LoseIt
         } else {
             WhenWorkIsLost::AskInPopup {
+                seat,
                 over: caller.terminal.clone(),
             }
         };
-        match end_with_worktree(daemon, seat, &session, Some(caller.of_sessions()?), when).await? {
+        match end_with_worktree(daemon, &session, Some(caller.of_sessions()?), when).await? {
             end_with_worktree::Outcome::Ended => stopped_as(&session.terminal),
             end_with_worktree::Outcome::WorktreeStays { reason } => {
                 stopped_as(&session.terminal);
