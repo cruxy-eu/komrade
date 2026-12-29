@@ -278,12 +278,12 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::soon;
 
     /// Carries out `choice` for whoever sits at `seat`, and says what the daemon was asked for it.
     async fn chosen(seat: &MemorySeat, choice: Choice) -> Vec<String> {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let kept = tempfile::tempdir().unwrap();
         let picking = Picking {
             seat,

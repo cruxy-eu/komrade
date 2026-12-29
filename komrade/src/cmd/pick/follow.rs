@@ -191,7 +191,7 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::at;
 
     const LIMIT: Duration = Duration::from_secs(10);
@@ -222,7 +222,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_daemon_that_does_not_serve_everything_still_has_its_sessions_listed() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let plane = Arc::new(daemon.plane.clone());
         let (sender, inputs) = channel();
         let _following = Following::start(plane, sender);

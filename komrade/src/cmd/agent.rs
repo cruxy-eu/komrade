@@ -571,7 +571,7 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, session_in as session_of};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, session_in as session_of};
     use crate::local_daemon::tests::soon;
 
     #[test]
@@ -690,7 +690,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_session_that_nobody_asked_an_agent_for_has_none_to_start() {
-        let daemon = ScriptedDaemon::with(Scripted::default());
+        let daemon = FakeDaemon::with(Answers::default());
         let session = SessionId::from("a1b2c3d4");
         let asked = asked_for(
             &daemon.plane,

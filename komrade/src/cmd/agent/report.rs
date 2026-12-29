@@ -109,7 +109,7 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::soon;
 
     fn works() -> AgentReport {
@@ -144,7 +144,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_report_is_told_to_the_daemon_and_left_for_the_next_one() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let dir = tempfile::tempdir().unwrap();
         let socket = daemon.socket().socket.unwrap();
         let reports = Reports::to(&KomradeDirs::at(dir.path()), socket);

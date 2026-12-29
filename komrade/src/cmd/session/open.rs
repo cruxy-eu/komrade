@@ -106,12 +106,12 @@ mod tests {
     use komrade_sessions_client::Place;
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::soon;
 
     #[tokio::test]
     async fn from_inside_a_terminal_the_daemon_shows_the_session_at_my_seat() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let seat = MemorySeat::in_terminal("notes").called("/dev/ttys004");
 
         soon(show(&daemon.plane, &seat, &session_in(Place::Free)))
@@ -127,7 +127,7 @@ mod tests {
 
     #[tokio::test]
     async fn from_outside_the_daemon_starts_the_terminal_and_i_attach_to_it_here() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let seat = MemorySeat::outside();
 
         soon(show(&daemon.plane, &seat, &session_in(Place::Free)))

@@ -128,7 +128,7 @@ mod tests {
 
     use super::*;
     use crate::local_daemon::fake::{
-        Scripted, ScriptedDaemon, TOKEN_OF_THE_SESSION, empty_fleet, session_in,
+        Answers, FakeDaemon, TOKEN_OF_THE_SESSION, empty_fleet, session_in,
     };
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
@@ -149,11 +149,11 @@ mod tests {
         }
     }
 
-    fn daemon(place: Place) -> ScriptedDaemon {
-        ScriptedDaemon::with(Scripted {
+    fn daemon(place: Place) -> FakeDaemon {
+        FakeDaemon::with(Answers {
             session: session_in(place),
             fleet: fleet(),
-            ..Scripted::default()
+            ..Answers::default()
         })
     }
 

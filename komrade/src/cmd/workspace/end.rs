@@ -335,7 +335,7 @@ mod tests {
     use super::*;
     use crate::cmd::workspace::list::tests::workspace;
     use crate::here::Here;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[test]
@@ -406,7 +406,7 @@ mod tests {
             left: None,
         };
         let answers = [Err(needed), Ok(ended)];
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], answers);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], answers);
         let authz = "kp/authz".parse().unwrap();
         let ended = soon(end_workspace(&daemon.plane, seat, &authz, &how, how_asked)).await;
         (ended, daemon.asked())
@@ -414,7 +414,7 @@ mod tests {
 
     /// What an archiving of `kp/authz` comes to that the daemon refuses as `refused` says.
     async fn refused(refused: EndWorkspaceError, asked: HowIAmAsked<'_>) -> String {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], [Err(refused)]);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], [Err(refused)]);
         let authz = "kp/authz".parse().unwrap();
         let how = How::Archive { caller: None };
         let seat = MemorySeat::outside();

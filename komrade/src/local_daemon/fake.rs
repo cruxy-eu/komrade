@@ -81,7 +81,7 @@ pub fn empty_fleet() -> Directory {
 }
 
 /// What a daemon has, and what it answers to whoever starts a workspace.
-pub struct Scripted {
+pub struct Answers {
     pub session: Session,
     /// The sessions next to that one.
     pub others: Vec<Session>,
@@ -124,7 +124,7 @@ pub enum Terminals {
     WithoutAgent,
 }
 
-impl Default for Scripted {
+impl Default for Answers {
     fn default() -> Self {
         Self {
             session: session_in(Place::Free),
@@ -140,27 +140,27 @@ impl Default for Scripted {
     }
 }
 
-impl Scripted {
+impl Answers {
     fn sessions(&self) -> impl Iterator<Item = &Session> {
         std::iter::once(&self.session).chain(&self.others)
     }
 }
 
 /// What it answers, and what it was asked.
-struct Script {
-    has: Scripted,
+struct Exchange {
+    answers: Answers,
     with_worktree: Mutex<VecDeque<Result<(), EndSessionError>>>,
     of_workspace: Mutex<VecDeque<Result<Ended, EndWorkspaceError>>>,
     asked: Mutex<Vec<String>>,
 }
 
-impl Script {
+impl Exchange {
     fn ask(&self, asked: impl Into<String>) {
         self.asked.lock().unwrap().push(asked.into());
     }
 }
 
-struct ScriptedSessions(Arc<Script>, Publisher<SessionListChange>);
+struct FakeSessions(Arc<Exchange>, Publisher<SessionListChange>);
 
 /// The address of `session`, when it is in a workspace.
 fn address_of(session: &Session) -> Option<SessionAddress> {
@@ -173,16 +173,16 @@ fn address_of(session: &Session) -> Option<SessionAddress> {
     })
 }
 
-struct ScriptedProofs(Arc<Script>);
+struct FakeProofs(Arc<Exchange>);
 
-impl Proofs for ScriptedProofs {
+impl Proofs for FakeProofs {
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
         if token.reveal() != TOKEN_OF_THE_SESSION {
             return Err(NotProven {
-                reason: "the script knows another token".to_owned(),
+                reason: "the fake daemon knows another token".to_owned(),
             });
         }
-        let session = &self.0.has.session;
+        let session = &self.0.answers.session;
         Ok(Actor::Session {
             id: session.id.clone(),
             address: address_of(session),
@@ -190,19 +190,19 @@ impl Proofs for ScriptedProofs {
     }
 }
 
-impl FeatureServer for ScriptedSessions {
+impl FeatureServer for FakeSessions {
     type Feature = Sessions;
 
     async fn carry_out(&self, actor: Actor, operation: SessionsOperation) -> Reply {
-        let session = self.0.has.session.clone();
+        let session = self.0.answers.session.clone();
         let of = |id: &SessionId| {
-            let found = self.0.has.sessions().find(|it| it.id == *id);
-            found.expect("a session of the script").clone()
+            let found = self.0.answers.sessions().find(|it| it.id == *id);
+            found.expect("a session of the fake daemon").clone()
         };
         match operation {
             SessionsOperation::StartSession(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
-                match self.0.has.terminals {
+                match self.0.answers.terminals {
                     Terminals::Unavailable => Reply::unavailable(),
                     Terminals::Start | Terminals::WithoutAgent => {
                         Reply::of::<StartSession>(Ok(session))
@@ -211,7 +211,7 @@ impl FeatureServer for ScriptedSessions {
             }
             SessionsOperation::StartSessionWithAgent(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
-                match self.0.has.terminals {
+                match self.0.answers.terminals {
                     Terminals::Start => Reply::of::<StartSessionWithAgent>(Ok(session)),
                     Terminals::Unavailable => Reply::unavailable(),
                     Terminals::WithoutAgent => Reply::of::<StartSessionWithAgent>(Err(
@@ -270,7 +270,9 @@ impl FeatureServer for ScriptedSessions {
                     .ask(format!("end `{}` and its worktree, losing {lose}", end.id));
                 let answer = self.0.with_worktree.lock().unwrap().pop_front();
                 Reply::of::<EndSessionWithWorktree>(
-                    answer.expect("an answer in the script").map(|()| session),
+                    answer
+                        .expect("an answer that the test gave")
+                        .map(|()| session),
                 )
             }
             SessionsOperation::ReportAgent(report) => {
@@ -288,7 +290,7 @@ impl FeatureServer for ScriptedSessions {
                 }))
             }
             SessionsOperation::WhoAmI(_) => Reply::of::<WhoAmI>(Ok(actor)),
-            other => panic!("the script has no answer to {other:?}"),
+            other => panic!("the fake daemon has no answer to {other:?}"),
         }
     }
 
@@ -301,7 +303,7 @@ impl FeatureServer for ScriptedSessions {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
             state: SessionList {
-                sessions: self.0.has.sessions().cloned().collect(),
+                sessions: self.0.answers.sessions().cloned().collect(),
                 terminals: Vec::new(),
             },
         })
@@ -314,7 +316,7 @@ impl FeatureServer for ScriptedSessions {
     fn followers_changed(&self, _: usize) {}
 }
 
-struct ScriptedWorkspaces(Arc<Script>, Publisher<TreeChange>);
+struct FakeWorkspaces(Arc<Exchange>, Publisher<TreeChange>);
 
 /// The end of `workspace`, with what was agreed to for it.
 fn ending(does: &str, workspace: &WorkspaceAddress, consent: &Consent) -> String {
@@ -328,7 +330,7 @@ fn ending(does: &str, workspace: &WorkspaceAddress, consent: &Consent) -> String
     asked
 }
 
-impl FeatureServer for ScriptedWorkspaces {
+impl FeatureServer for FakeWorkspaces {
     type Feature = Workspaces;
 
     async fn carry_out(&self, _: Actor, operation: WorkspacesOperation) -> Reply {
@@ -337,18 +339,18 @@ impl FeatureServer for ScriptedWorkspaces {
                 self.0
                     .ask(ending("remove", &remove.workspace, &remove.consent));
                 let answer = self.0.of_workspace.lock().unwrap().pop_front();
-                Reply::of::<RemoveWorkspace>(answer.expect("an answer in the script"))
+                Reply::of::<RemoveWorkspace>(answer.expect("an answer that the test gave"))
             }
             WorkspacesOperation::ArchiveWorkspace(archive) => {
                 self.0
                     .ask(ending("archive", &archive.workspace, &archive.consent));
                 let answer = self.0.of_workspace.lock().unwrap().pop_front();
-                Reply::of::<ArchiveWorkspace>(answer.expect("an answer in the script"))
+                Reply::of::<ArchiveWorkspace>(answer.expect("an answer that the test gave"))
             }
             WorkspacesOperation::RenameWorkspace(rename) => {
                 let RenameWorkspace { workspace, title } = rename;
                 self.0.ask(format!("call `{workspace}` \"{title}\""));
-                let found = workspaces_of(&self.0.has.tree).find(|it| it.address == workspace);
+                let found = workspaces_of(&self.0.answers.tree).find(|it| it.address == workspace);
                 let renamed = match found {
                     None => Err(RenameWorkspaceError::UnknownWorkspace { workspace }),
                     Some(_) if title.is_empty() => Err(RenameWorkspaceError::NoTitle),
@@ -361,14 +363,14 @@ impl FeatureServer for ScriptedWorkspaces {
             }
             WorkspacesOperation::ProposeWorkspace(propose) => {
                 self.0.ask(serde_json::to_string(&propose).unwrap());
-                Reply::of::<ProposeWorkspace>(self.0.has.proposed.clone())
+                Reply::of::<ProposeWorkspace>(self.0.answers.proposed.clone())
             }
             WorkspacesOperation::StartWorkspace(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
-                let answer = self.0.has.started.clone();
-                Reply::of::<StartWorkspace>(answer.expect("an answer in the script"))
+                let answer = self.0.answers.started.clone();
+                Reply::of::<StartWorkspace>(answer.expect("an answer that the test gave"))
             }
-            other => panic!("the script has no answer to {other:?}"),
+            other => panic!("the fake daemon has no answer to {other:?}"),
         }
     }
 
@@ -380,7 +382,7 @@ impl FeatureServer for ScriptedWorkspaces {
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
-            state: self.0.has.tree.clone(),
+            state: self.0.answers.tree.clone(),
         })
     }
 
@@ -392,13 +394,13 @@ impl FeatureServer for ScriptedWorkspaces {
 }
 
 /// The fleet, which only says what is declared.
-struct ScriptedFleet(Arc<Script>, Publisher<DirectoryChange>);
+struct FakeFleet(Arc<Exchange>, Publisher<DirectoryChange>);
 
-impl FeatureServer for ScriptedFleet {
+impl FeatureServer for FakeFleet {
     type Feature = Fleet;
 
     async fn carry_out(&self, _: Actor, operation: <Fleet as Feature>::Operation) -> Reply {
-        panic!("the script has no answer to {operation:?}")
+        panic!("the fake daemon has no answer to {operation:?}")
     }
 
     fn may_follow(&self, _: &Actor) -> MayFollow {
@@ -409,7 +411,7 @@ impl FeatureServer for ScriptedFleet {
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
-            state: self.0.has.fleet.clone(),
+            state: self.0.answers.fleet.clone(),
         })
     }
 
@@ -421,9 +423,9 @@ impl FeatureServer for ScriptedFleet {
 }
 
 /// Review, which only says the text of a number.
-struct ScriptedReview(Arc<Script>, Publisher<InboxChange>);
+struct FakeReview(Arc<Exchange>, Publisher<InboxChange>);
 
-impl FeatureServer for ScriptedReview {
+impl FeatureServer for FakeReview {
     type Feature = Review;
 
     async fn carry_out(&self, _: Actor, operation: ReviewOperation) -> Reply {
@@ -431,10 +433,10 @@ impl FeatureServer for ScriptedReview {
             ReviewOperation::ReadItemText(read) => {
                 self.0
                     .ask(serde_json::to_string(&OperationRequest::new(&read)).unwrap());
-                let answer = self.0.has.text.clone();
-                Reply::of::<ReadItemText>(answer.expect("an answer in the script"))
+                let answer = self.0.answers.text.clone();
+                Reply::of::<ReadItemText>(answer.expect("an answer that the test gave"))
             }
-            other => panic!("the script has no answer to {other:?}"),
+            other => panic!("the fake daemon has no answer to {other:?}"),
         }
     }
 
@@ -458,13 +460,13 @@ impl FeatureServer for ScriptedReview {
 }
 
 /// The Walkie Talkie, which says who asked what.
-struct ScriptedMail(Arc<Script>, Publisher<MyMailChange>);
+struct FakeMail(Arc<Exchange>, Publisher<MyMailChange>);
 
-impl FeatureServer for ScriptedMail {
+impl FeatureServer for FakeMail {
     type Feature = WalkieTalkie;
 
     async fn carry_out(&self, actor: Actor, operation: WalkieTalkieOperation) -> Reply {
-        let mail = self.0.has.mail.as_ref().expect("the script has mail");
+        let mail = self.0.answers.mail.as_ref().expect("the test gave it mail");
         let who = match actor {
             Actor::Me => "me".to_owned(),
             Actor::Session { address, .. } => address.expect("an address").to_string(),
@@ -497,7 +499,7 @@ impl FeatureServer for ScriptedMail {
             | WalkieTalkieOperation::WaitForMail(_)
             | WalkieTalkieOperation::Messages(_)
             | WalkieTalkieOperation::Mark(_)) => {
-                panic!("the script has no answer to {other:?}")
+                panic!("the fake daemon has no answer to {other:?}")
             }
         }
     }
@@ -507,7 +509,7 @@ impl FeatureServer for ScriptedMail {
     }
 
     async fn snapshot(&self) -> exn::Result<Snapshot<MyMail>, SnapshotError> {
-        panic!("nobody follows the mail of the script")
+        panic!("nobody follows the mail of the fake daemon")
     }
 
     fn publisher(&self) -> &Publisher<MyMailChange> {
@@ -518,14 +520,14 @@ impl FeatureServer for ScriptedMail {
 }
 
 /// The daemon, for as long as it is held.
-pub struct ScriptedDaemon {
+pub struct FakeDaemon {
     pub plane: ControlPlane,
-    script: Arc<Script>,
+    exchange: Arc<Exchange>,
     _server: ControlServer,
     directory: tempfile::TempDir,
 }
 
-impl ScriptedDaemon {
+impl FakeDaemon {
     /// It has `session`, and gives these answers, in order, to whoever ends it with its worktree, and to whoever
     /// archives or removes a workspace.
     pub fn start(
@@ -533,26 +535,26 @@ impl ScriptedDaemon {
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,
     ) -> Self {
-        let has = Scripted {
+        let answers = Answers {
             session,
-            ..Scripted::default()
+            ..Answers::default()
         };
-        Self::serving(has, with_worktree, of_workspace)
+        Self::serving(answers, with_worktree, of_workspace)
     }
 
-    /// It has what `has` says, and nobody ends anything there.
-    pub fn with(has: Scripted) -> Self {
-        Self::serving(has, [], [])
+    /// It has what `answers` say, and nobody ends anything there.
+    pub fn with(answers: Answers) -> Self {
+        Self::serving(answers, [], [])
     }
 
-    /// It has what `has` says, and gives these answers, as [`start`](Self::start) does.
+    /// It has what `answers` say, and gives these answers, as [`start`](Self::start) does.
     pub fn serving(
-        has: Scripted,
+        answers: Answers,
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,
     ) -> Self {
-        let script = Arc::new(Script {
-            has,
+        let exchange = Arc::new(Exchange {
+            answers,
             with_worktree: Mutex::new(with_worktree.into_iter().collect()),
             of_workspace: Mutex::new(of_workspace.into_iter().collect()),
             asked: Mutex::default(),
@@ -560,25 +562,25 @@ impl ScriptedDaemon {
         let directory = tempfile::tempdir().unwrap();
         let socket = directory.path().join("daemon.sock");
         let mut served = Served::new(ControlServerConfiguration::default());
-        let sessions = ScriptedSessions(Arc::clone(&script), Publisher::new());
-        let workspaces = ScriptedWorkspaces(Arc::clone(&script), Publisher::new());
+        let sessions = FakeSessions(Arc::clone(&exchange), Publisher::new());
+        let workspaces = FakeWorkspaces(Arc::clone(&exchange), Publisher::new());
         served.mount(sessions).unwrap();
-        served.prove_with(ScriptedProofs(Arc::clone(&script)));
+        served.prove_with(FakeProofs(Arc::clone(&exchange)));
         served.mount(workspaces).unwrap();
         served
-            .mount(ScriptedFleet(Arc::clone(&script), Publisher::new()))
+            .mount(FakeFleet(Arc::clone(&exchange), Publisher::new()))
             .unwrap();
-        if script.has.text.is_some() {
-            let review = ScriptedReview(Arc::clone(&script), Publisher::new());
+        if exchange.answers.text.is_some() {
+            let review = FakeReview(Arc::clone(&exchange), Publisher::new());
             served.mount(review).unwrap();
         }
-        if script.has.mail.is_some() {
-            let mail = ScriptedMail(Arc::clone(&script), Publisher::new());
+        if exchange.answers.mail.is_some() {
+            let mail = FakeMail(Arc::clone(&exchange), Publisher::new());
             served.mount(mail).unwrap();
         }
         Self {
             plane: ControlPlane::at(at(&socket)).unwrap(),
-            script,
+            exchange,
             _server: ControlServer::start(served, UnixListener::bind(&socket).unwrap()),
             directory,
         }
@@ -591,6 +593,6 @@ impl ScriptedDaemon {
 
     /// What it was asked to do, in order.
     pub fn asked(&self) -> Vec<String> {
-        self.script.asked.lock().unwrap().clone()
+        self.exchange.asked.lock().unwrap().clone()
     }
 }

@@ -143,7 +143,7 @@ mod tests {
     use komrade_workspaces_api::{EndWorkspaceError, Ended, Placement, Workspace};
 
     use super::*;
-    use crate::local_daemon::fake::{ScriptedDaemon, holding, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, holding, session_in};
     use crate::local_daemon::tests::soon;
 
     #[test]
@@ -159,14 +159,14 @@ mod tests {
         );
     }
     /// Stopping the session of the daemon, from inside it.
-    async fn stopped(daemon: &ScriptedDaemon) -> Result<(), CmdError> {
+    async fn stopped(daemon: &FakeDaemon) -> Result<(), CmdError> {
         let (here, seat) = (Here::in_terminal("login"), MemorySeat::in_terminal("login"));
         soon(stop_as(&here, &seat, &daemon.plane, true)).await
     }
 
     #[tokio::test]
     async fn outside_of_a_terminal_there_is_nothing_to_stop_and_the_daemon_is_not_asked() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let args = StopArgs {
             force: false,
             daemon: daemon.socket(),
@@ -185,7 +185,7 @@ mod tests {
     #[tokio::test]
     async fn work_that_would_be_lost_is_asked_about_over_the_terminal_that_stops() {
         let answers = [Err(holding(2))];
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), answers, []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), answers, []);
         let seat = MemorySeat::in_terminal("login").answering(QuestionAnswer::No);
         let args = StopArgs {
             force: false,
@@ -234,7 +234,7 @@ mod tests {
             merged: Vec::new(),
             left: None,
         };
-        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Ok(ended)]);
+        let daemon = FakeDaemon::start(in_a_workspace(), [], [Ok(ended)]);
 
         stopped(&daemon).await.unwrap();
 
@@ -247,7 +247,7 @@ mod tests {
             workspace: "kp/login".parse().unwrap(),
             path: "/git/login".into(),
         };
-        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(is_clone)]);
+        let daemon = FakeDaemon::start(in_a_workspace(), [], [Err(is_clone)]);
 
         stopped(&daemon).await.unwrap();
 
@@ -262,7 +262,7 @@ mod tests {
         let unknown = EndWorkspaceError::UnknownWorkspace {
             workspace: "kp/login".parse().unwrap(),
         };
-        let daemon = ScriptedDaemon::start(in_a_workspace(), [], [Err(unknown)]);
+        let daemon = FakeDaemon::start(in_a_workspace(), [], [Err(unknown)]);
 
         let said = stopped(&daemon).await.unwrap_err().to_string();
 
@@ -272,7 +272,7 @@ mod tests {
 
     #[tokio::test]
     async fn in_a_worktree_that_nobody_adopted_the_session_goes_with_it() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [Ok(())], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [Ok(())], []);
 
         stopped(&daemon).await.unwrap();
 

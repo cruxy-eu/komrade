@@ -441,7 +441,7 @@ mod tests {
 
     use super::*;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon};
+    use crate::local_daemon::fake::{Answers, FakeDaemon};
     use crate::local_daemon::tests::soon;
 
     #[test]
@@ -499,9 +499,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspace_that_words_name_gets_the_title_only_when_i_agree_and_a_refusal_is_said() {
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
-            ..Scripted::default()
+            ..Answers::default()
         });
         let args = |words: &str, title: &str| WorkspaceRenameArgs {
             workspace: WorkspaceArg {
@@ -592,11 +592,11 @@ mod tests {
         // Whoever asked me looks again before it sends my consent.
         let looks_again = (does != Command::ForceRemove).then(held_back).flatten();
         let answers = held_back().into_iter().chain(looks_again).chain([ended]);
-        let has = Scripted {
+        let has = Answers {
             tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
-            ..Scripted::default()
+            ..Answers::default()
         };
-        let daemon = ScriptedDaemon::serving(has, [], answers);
+        let daemon = FakeDaemon::serving(has, [], answers);
         let of = WorkspaceArg {
             workspace: vec!["kp/login".to_owned()],
             daemon: daemon.socket(),

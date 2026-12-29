@@ -1392,7 +1392,7 @@ mod tests {
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
-    use crate::local_daemon::fake::{Mail, Scripted, ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     const MAIN: &str = "login@kp/main";
@@ -1473,16 +1473,16 @@ mod tests {
         }
     }
 
-    fn daemon(mail: Mail) -> ScriptedDaemon {
+    fn daemon(mail: Mail) -> FakeDaemon {
         let workspace = "kp/main".parse().unwrap();
-        ScriptedDaemon::with(Scripted {
+        FakeDaemon::with(Answers {
             session: session_in(Place::Workspace { workspace }),
             mail: Some(mail),
-            ..Scripted::default()
+            ..Answers::default()
         })
     }
 
-    async fn tuned(daemon: &ScriptedDaemon, asks: Asks) -> Radio {
+    async fn tuned(daemon: &FakeDaemon, asks: Asks) -> Radio {
         soon(Radio::tuned(daemon.socket(), asks)).await.unwrap()
     }
 

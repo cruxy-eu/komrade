@@ -74,7 +74,7 @@ mod tests {
 
     use super::*;
     use crate::cmd::workspace::list::tests::workspace;
-    use crate::local_daemon::fake::{ScriptedDaemon, session_in};
+    use crate::local_daemon::fake::{FakeDaemon, session_in};
     use crate::local_daemon::tests::soon;
 
     fn session(id: &str, workspace: &str, state: TerminalState, minute: u32) -> Session {
@@ -106,7 +106,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_terminal_is_started_in_a_workspace_and_none_in_an_archived_one() {
-        let daemon = ScriptedDaemon::start(session_in(Place::Free), [], []);
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let mut archived = workspace("kp/old");
         archived.archived_at = Some("2026-12-23T09:15:00Z".parse().unwrap());
 

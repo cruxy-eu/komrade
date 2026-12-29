@@ -590,7 +590,7 @@ mod tests {
     use super::*;
     use crate::cmd::agent::hook::AgentCliArg;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Scripted, ScriptedDaemon, Terminals, empty_fleet};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, Terminals, empty_fleet};
     use crate::local_daemon::tests::{at, soon};
 
     const GIZMOS: &str = "github.com/acme/gizmos";
@@ -674,14 +674,14 @@ mod tests {
         terminals: Terminals,
         args: WorkspaceStartArgs,
     ) -> (Vec<Value>, Result<(), CmdError>) {
-        let daemon = ScriptedDaemon::with(Scripted {
+        let daemon = FakeDaemon::with(Answers {
             text,
             fleet: fleet(),
             proposed: Ok(proposed),
             started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
             tree: tree_of(vec![workspace("kp/0.19/authz")]),
             terminals,
-            ..Scripted::default()
+            ..Answers::default()
         });
         let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
         let asked = daemon.asked();
