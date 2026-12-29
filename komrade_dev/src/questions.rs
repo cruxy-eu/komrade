@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use chrono::{TimeDelta, Utc};
-use komrade_kernel::{ItemNumber, QuestionId};
+use komrade_kernel::{ItemNumber, QuestionId, TicketKey};
 use komrade_questions::{
     Advice, AgentStart, AnsweredWhere, Ask, Asked, Asker, Choice, Facts, Given, How, KeptQuestion,
     OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, QuestionStore,
@@ -106,6 +106,7 @@ fn works_on() -> Ask {
         AnsweredWhere::Here,
     );
     ask.asker.standing = Standing::WorksOn;
+    ask.ticket = Some(TicketKey::new("SHOP-41").expect("a key"));
     ask.facts = Facts::new(
         Some("the release of 0.19"),
         Some("I put it on main, and go on with the tests."),
@@ -136,6 +137,7 @@ fn ask(
         facts: Facts::default(),
         asked_at: Utc::now(),
         answered,
+        ticket: None,
     }
 }
 

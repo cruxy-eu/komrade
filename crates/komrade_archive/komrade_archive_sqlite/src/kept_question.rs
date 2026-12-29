@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId};
+use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey};
 use komrade_questions::{
     Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, Line, Over,
     OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
@@ -82,6 +82,9 @@ enum KeptRef {
     PullRequest {
         repository: Repository,
         number: ItemNumber,
+    },
+    Ticket {
+        key: TicketKey,
     },
 }
 
@@ -198,6 +201,7 @@ fn kept_ref(of: &QuestionRef) -> KeptRef {
             repository: repository.clone(),
             number: *number,
         },
+        QuestionRef::Ticket { key } => KeptRef::Ticket { key: key.clone() },
     }
 }
 
@@ -206,6 +210,7 @@ fn question_ref(kept: KeptRef) -> QuestionRef {
         KeptRef::PullRequest { repository, number } => {
             QuestionRef::PullRequest { repository, number }
         }
+        KeptRef::Ticket { key } => QuestionRef::Ticket { key },
     }
 }
 

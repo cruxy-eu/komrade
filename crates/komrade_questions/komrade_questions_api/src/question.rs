@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
-use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId};
+use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey};
 use serde::{Deserialize, Serialize};
 
 use crate::Timestamp;
@@ -56,6 +56,8 @@ pub enum QuestionRef {
         repository: Repository,
         number: ItemNumber,
     },
+    /// `{ "kind": "ticket", "key": "SHOP-41" }`, as its asker names it.
+    Ticket { key: TicketKey },
     /// A kind that this client does not know. It shows nothing for it.
     #[serde(other)]
     Unknown,

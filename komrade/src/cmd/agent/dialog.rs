@@ -382,6 +382,7 @@ fn ask(id: QuestionId, speaker: Speaker, asked_at: Timestamp, dialog: &Dialog) -
             DialogTakes::Answers => AnsweredWhere::Here,
             DialogTakes::NoneFromElsewhere => AnsweredWhere::InItsTerminal,
         },
+        ticket: None,
     }
 }
 

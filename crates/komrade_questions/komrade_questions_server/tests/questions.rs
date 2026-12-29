@@ -260,6 +260,7 @@ fn ask() -> Ask {
         facts: Facts::default(),
         asked_at: "2026-06-25T13:58:02Z".parse().expect("a moment"),
         answered: AnsweredWhere::Here,
+        ticket: None,
     }
 }
 

@@ -1,7 +1,7 @@
 //! The JSON of the questions on the control plane, fixed.
 
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
-use komrade_kernel::{ItemNumber, QuestionId};
+use komrade_kernel::{ItemNumber, QuestionId, TicketKey};
 use komrade_questions_api::{
     Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
     DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping, LogPage, OpenQuestion,
@@ -199,6 +199,7 @@ fn what_a_session_asks_for() {
         facts: Facts::default(),
         asked_at: at(),
         answered: AnsweredWhere::Here,
+        ticket: None,
     };
     let json = json!({
         "operation": "ask",
@@ -209,6 +210,14 @@ fn what_a_session_asks_for() {
         "asked_at": AT,
         "answered": "here",
     });
+    is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
+
+    let ask = Ask {
+        ticket: Some(TicketKey::new("SHOP-41").expect("a key")),
+        ..ask
+    };
+    let mut json = json;
+    json["ticket"] = json!("SHOP-41");
     is_asked_as(&ask, &QuestionsOperation::Ask(ask.clone()), &json);
 
     let wait = WaitForAnswer { id: id() };
@@ -499,14 +508,20 @@ fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
 #[test]
 fn a_question_says_what_it_refers_to_and_a_kind_that_is_not_known_costs_nothing() {
     let asked = Question {
-        refs: vec![QuestionRef::PullRequest {
-            repository: "github.com/acme/widgets".parse().expect("a repository"),
-            number: ItemNumber::new(13).expect("a number"),
-        }],
+        refs: vec![
+            QuestionRef::PullRequest {
+                repository: "github.com/acme/widgets".parse().expect("a repository"),
+                number: ItemNumber::new(13).expect("a number"),
+            },
+            QuestionRef::Ticket {
+                key: TicketKey::new("SHOP-41").expect("a key"),
+            },
+        ],
         ..question()
     };
     let refs = json!([
         { "kind": "pull-request", "repository": "github.com/acme/widgets", "number": 13 },
+        { "kind": "ticket", "key": "SHOP-41" },
     ]);
     is_written_as(&asked, &with(&json!({ "refs": refs })));
     let later = with(&json!({ "refs": [{ "kind": "milestone", "name": "0.19" }] }));

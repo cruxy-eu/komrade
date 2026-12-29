@@ -16,6 +16,7 @@ mod question;
 mod remote_url;
 mod repository;
 mod session;
+mod ticket;
 
 pub use address::{Address, AddressError, SessionAddress, WorkspaceAddress};
 pub use branch::{BranchName, BranchNameError};
@@ -37,3 +38,4 @@ pub use question::{QuestionId, QuestionIdError};
 pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};
 pub use session::SessionId;
+pub use ticket::{TicketKey, TicketKeyError};

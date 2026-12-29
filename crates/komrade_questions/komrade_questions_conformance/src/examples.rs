@@ -1,6 +1,6 @@
 //! One example or more of everything that a question that is kept can hold.
 
-use komrade_kernel::ItemNumber;
+use komrade_kernel::{ItemNumber, TicketKey};
 use komrade_questions::{
     Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, OwnWords, Part,
     PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
@@ -62,12 +62,14 @@ fn whole(character: char) -> Question {
 /// One of each kind. It does not compile while there is a kind without one.
 fn refs() -> Vec<QuestionRef> {
     let _has_an_example = |it: &QuestionRef| match it {
-        QuestionRef::PullRequest { .. } => (),
+        QuestionRef::PullRequest { .. } | QuestionRef::Ticket { .. } => (),
     };
-    vec![QuestionRef::PullRequest {
+    let ticket = TicketKey::new("SHOP-41").expect("a key");
+    let pull_request = QuestionRef::PullRequest {
         repository: "github.com/acme/widgets".parse().expect("a repository"),
         number: ItemNumber::new(13).expect("a number"),
-    }]
+    };
+    vec![QuestionRef::Ticket { key: ticket }, pull_request]
 }
 
 /// A question of a free session, with nothing that may be left out.

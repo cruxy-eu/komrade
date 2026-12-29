@@ -760,6 +760,7 @@ mod tests {
             ),
             asked_at: Utc::now(),
             answered: core::AnsweredWhere::Here,
+            ticket: None,
         };
         questions.take(ask).unwrap();
         let mut plane = Served::new(ControlServerConfiguration::default());

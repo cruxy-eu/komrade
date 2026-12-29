@@ -1,5 +1,5 @@
 use komrade_control_api::{AnyOperation, Operation};
-use komrade_kernel::QuestionId;
+use komrade_kernel::{QuestionId, TicketKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -72,6 +72,9 @@ pub struct Ask {
     /// When it asked first, which is the same each time that it asks again.
     pub asked_at: Timestamp,
     pub answered: AnsweredWhere,
+    /// The ticket that it is about, by the key that its tracker uses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<TicketKey>,
 }
 
 impl Operation for Ask {

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use komrade_kernel::{ItemNumber, Repository};
+use komrade_kernel::{ItemNumber, Repository, TicketKey};
 use komrade_text::{is_blank, one_line, several_lines};
 
 /// What somebody wants of me.
@@ -20,6 +20,8 @@ pub enum QuestionRef {
         repository: Repository,
         number: ItemNumber,
     },
+    /// As its asker names it.
+    Ticket { key: TicketKey },
 }
 
 /// Where a question can be answered.

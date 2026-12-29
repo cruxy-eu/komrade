@@ -11,6 +11,7 @@ use clap::Args;
 use komrade_agents::AgentCli;
 use komrade_agents::environment::RUN;
 use komrade_control_client::SendError;
+use komrade_kernel::TicketKey;
 use komrade_machine::agent_files::now;
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
@@ -54,13 +55,17 @@ pub struct AskArgs {
     #[arg(long, value_name = "WHAT", allow_hyphen_values = true, value_parser = typed_question::text)]
     pub without_an_answer: Option<String>,
 
+    /// The ticket that it is about, by the key that its tracker uses, as `SHOP-41` or `#12`
+    #[arg(long, value_name = "KEY")]
+    pub ticket: Option<TicketKey>,
+
     /// Wait again for the answer to a question that you asked, by its ID or the beginning of it. It asks nothing
     #[arg(
         long,
         value_name = "QUESTION",
         conflicts_with_all = [
             "question", "body", "body_file", "options", "recommend", "no_recommendation", "can_undo", "is_final",
-            "holds_up", "as_it_is", "without_an_answer",
+            "holds_up", "as_it_is", "without_an_answer", "ticket",
         ]
     )]
     pub wait_for: Option<String>,
@@ -140,6 +145,7 @@ fn question(args: AskArgs, agent: Option<u32>) -> Result<Ask, CmdError> {
         body_file,
         asks,
         without_an_answer,
+        ticket,
         ..
     } = args;
     let part = part(question, body(typed_body, body_file)?, &asks)?;
@@ -155,6 +161,7 @@ fn question(args: AskArgs, agent: Option<u32>) -> Result<Ask, CmdError> {
         },
         asked_at: moment.at,
         answered: AnsweredWhere::Here,
+        ticket,
     })
 }
 
@@ -541,6 +548,7 @@ mod tests {
             facts: Facts::default(),
             asked_at: "2026-06-25T13:58:02Z".parse().unwrap(),
             answered: AnsweredWhere::Here,
+            ticket: None,
         }
     }
 

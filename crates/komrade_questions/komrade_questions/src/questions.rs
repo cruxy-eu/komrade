@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::time::Duration;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
 
 use crate::asked::{AnsweredWhere, Asked, Facts, Parts, QuestionRef};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, Standing, StandsStillOn, StillAsks};
@@ -131,6 +131,8 @@ pub struct Ask {
     /// When it asked first, which is before now when the daemon started since then.
     pub asked_at: DateTime<Utc>,
     pub answered: AnsweredWhere,
+    /// The one that it is about, when its asker says one.
+    pub ticket: Option<TicketKey>,
 }
 
 /// That a dialog of an agent opened and waits for me. An agent CLI does not say there which question it asks.
@@ -765,18 +767,23 @@ impl Questions {
         if refs.is_empty() {
             return;
         }
+        // What its asker named is there from the start.
+        let is_filled_in = |refs: &[QuestionRef]| {
+            let mut refs = refs.iter();
+            refs.any(|it| matches!(it, QuestionRef::PullRequest { .. }))
+        };
         let held = self.held.iter_mut().find(|it| it.open.question.id == *id);
         if let Some(Held { open, .. }) = held {
-            if !open.question.refs.is_empty() {
+            if is_filled_in(&open.question.refs) {
                 return;
             }
-            open.question.refs = refs;
+            open.question.refs.extend(refs);
             out.push(Output::Changed(Box::new(open.clone())));
         } else if let Some(over) = self.over.by_id.get_mut(id) {
-            if !over.question.refs.is_empty() {
+            if is_filled_in(&over.question.refs) {
                 return;
             }
-            over.question.refs = refs;
+            over.question.refs.extend(refs);
             out.push(Output::Left(Box::new(over.clone())));
         } else {
             return;
@@ -793,6 +800,7 @@ impl Questions {
             facts,
             asked_at,
             answered,
+            ticket,
         } = ask;
         // Whoever asks again may do so from another hook, at another moment.
         let is_the_same = |known: &Question| {
@@ -832,7 +840,10 @@ impl Questions {
             id: id.clone(),
             asker: asker.clone(),
             address: address.clone(),
-            refs: Vec::new(),
+            refs: ticket
+                .map(|key| QuestionRef::Ticket { key })
+                .into_iter()
+                .collect(),
             asked,
             facts,
             // A clock that was set back since then makes none that is still to come.
@@ -1342,6 +1353,7 @@ mod tests {
             facts: Facts::default(),
             asked_at: at(0).at,
             answered: AnsweredWhere::Here,
+            ticket: None,
         }))
     }
 
@@ -1524,6 +1536,34 @@ mod tests {
             Output::Mail { letter, .. } => Some(letter),
             _ => None,
         })
+    }
+
+    #[test]
+    fn a_ticket_that_its_asker_names_stays_next_to_the_pull_requests() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let ticket = TicketKey::new("SHOP-41").unwrap();
+        let Input::Ask(mut ask) = works_on('a') else {
+            panic!("it asks")
+        };
+        ask.ticket = Some(ticket.clone());
+        questions.handle(Input::Ask(ask), at(0));
+        let refs = |questions: &Questions| questions.open().next().unwrap().question.refs.clone();
+        let ticket = QuestionRef::Ticket { key: ticket };
+        assert_eq!(refs(&questions), [ticket.clone()]);
+
+        let pull_request = |number| QuestionRef::PullRequest {
+            repository: "github.com/acme/widgets".parse().unwrap(),
+            number: komrade_kernel::ItemNumber::new(number).unwrap(),
+        };
+        for number in [13, 14] {
+            let refs = vec![pull_request(number)];
+            questions.handle(Input::RefersTo { id: id('a'), refs }, at(1));
+        }
+        assert_eq!(
+            refs(&questions),
+            [ticket, pull_request(13)],
+            "the first ones stay"
+        );
     }
 
     #[test]

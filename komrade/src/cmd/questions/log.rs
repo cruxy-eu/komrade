@@ -74,6 +74,7 @@ fn refers_to(refs: &[QuestionRef]) -> Option<String> {
         QuestionRef::PullRequest { repository, number } => {
             Some(format!("pull request {repository}#{number}"))
         }
+        QuestionRef::Ticket { key } => Some(format!("ticket {key}")),
         QuestionRef::Unknown => None,
     });
     let named: Vec<_> = named.collect();

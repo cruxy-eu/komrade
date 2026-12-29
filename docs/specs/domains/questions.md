@@ -21,7 +21,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Parts** | 1 to 8, each with a text, a title, what is good to know for it, the answers to choose from with what each leads to, the one that the agent recommends and why, or that it recommends none and why, and whether I pick one or several. |
 | **Facts** | What waits for the answer, what happens when I say nothing, and whether what I decide can be undone. Each is there when its agent said it, and is its word alone. A dialog says none of them. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
-| **Refs** | What it is about besides its workspace, all of it optional: pull requests, and *next* a ticket. |
+| **Refs** | What it is about besides its workspace, all of it optional: pull requests, and a ticket. |
 | **Answered where** | Here, or in its terminal alone. |
 
 - **A dialog is taken as it comes.**
@@ -42,7 +42,8 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
   A free session has no workspace, so its questions refer to nothing.
 - **They are values, as they were then.**
   The same question that is asked again keeps its first ones, and they are still there when the workspace is gone.
-- *Next*: an agent that asks with a command of komrade names its ticket, by the key that its tracker uses, as `SHOP-41` or `#12`.
+- **An agent that asks with `komrade ask` may name its ticket**, by the key that its tracker uses, as `SHOP-41` or `#12`.
+  It is kept as it was typed, stands next to the pull requests, and is looked up nowhere.
   Nothing in komrade links a workspace to one, so a question of a dialog has none.
 - A client shows nothing for a kind that it does not know.
 

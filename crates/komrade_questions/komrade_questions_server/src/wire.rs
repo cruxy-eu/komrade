@@ -94,6 +94,7 @@ fn question_ref(of: &core::QuestionRef) -> api::QuestionRef {
             repository: repository.clone(),
             number: *number,
         },
+        core::QuestionRef::Ticket { key } => api::QuestionRef::Ticket { key: key.clone() },
     }
 }
 
@@ -217,6 +218,7 @@ pub(crate) fn ask(
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,
             api::AnsweredWhere::InItsTerminal => core::AnsweredWhere::InItsTerminal,
         },
+        ticket: ask.ticket,
     })
 }
 

@@ -50,6 +50,7 @@ komrade ask 'Which branch does the fix for the lost lock go on?' \
 - **`--final`** when what is decided cannot be taken back: deleted data, something published, a message to others. Say it too when you doubt. `--can-undo` when it can. Leave both out only when nothing would have to be undone.
 - **`--holds-up`** says what waits for the answer, when something does.
 - **`--without-an-answer`** says what you do when the user says nothing, when you would do something. Never something that is final.
+- **`--ticket SHOP-41`** names the ticket that you work on, by its key, when you know it.
 - **When nobody can decide it without reading the code, say so** in the body, and name the files, the lines and the commit. Otherwise the user should not have to look anything up.
 - **Background is a few sentences**, in `--body`. One with a quote in it goes over the standard input:
 
