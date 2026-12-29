@@ -228,6 +228,7 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
         on("s2", api::StandsStillOn::Login),
         on("s3", api::StandsStillOn::Question),
         on("s4", api::StandsStillOn::Unknown),
+        on("s5", api::StandsStillOn::Mail),
     ];
     let state = OpenQuestions {
         in_terminals,
@@ -236,11 +237,11 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let waiting = state.waiting().total();
     let questions = with(state);
     let view = questions.view();
-    assert_eq!((view.rows.len(), view.waits), (6, waiting));
+    assert_eq!((view.rows.len(), view.waits), (7, waiting));
     let kinds = view.rows.iter().map(|it| it.question.kind());
     let count = |kind| kinds.clone().filter(|it| *it == kind).count();
     assert_eq!(count(Kind::Permission), 2);
-    assert_eq!((count(Kind::Alarm), count(Kind::SomethingElse)), (1, 2));
+    assert_eq!((count(Kind::Alarm), count(Kind::SomethingElse)), (2, 2));
 }
 
 #[test]

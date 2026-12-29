@@ -13,9 +13,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Agents, Holder, KnownProject, KnownWorkspace,
-    KnownWorkspaces, MailStore, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
-    WalkieTalkieEvent,
+    AddressBook, Addresses, AddressesError, Agents, DeliveryLimits, Holder, KnownProject,
+    KnownWorkspace, KnownWorkspaces, MailConfig, MailStore, MailStores, MemoryMailStore, Placed,
+    Rests, Speaks, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, AgentProcess, Check, Delivery, DeliveryError, DeliveryPrinted, Field, HandedMail,
@@ -49,6 +49,18 @@ impl WalkieTalkieContext for InMemory {
 
     fn stores(&self) -> &Self {
         self
+    }
+
+    fn config(&self) -> MailConfig {
+        // No test waits to see that an agent begins no turn.
+        let delivery = DeliveryLimits {
+            begins_within: chrono::TimeDelta::zero(),
+            ..DeliveryLimits::default()
+        };
+        MailConfig {
+            delivery,
+            ..MailConfig::default()
+        }
     }
 
     fn waits_within(&self) -> Duration {
@@ -944,6 +956,26 @@ async fn an_agent_that_rests_is_woken_as_the_message_arrives() {
 
     let address = MAIN.parse().unwrap();
     assert_eq!(soon(waits).await.unwrap(), Ok(Wake::Now { address }));
+}
+
+#[tokio::test]
+async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
+    let served = Served::start();
+    let named = async || {
+        let seen = soon(served.mail.not_woken()).await.unwrap();
+        assert!(seen.not_known.is_empty());
+        let all = seen.all.into_iter().map(|it| it.address.to_string());
+        all.collect::<Vec<_>>()
+    };
+    let waits = served.wakes(1, 1);
+    assert_eq!(named().await, Vec::<String>::new());
+    served.escalate().await;
+    soon(waits).await.unwrap().unwrap();
+
+    assert_eq!(named().await, [MAIN]);
+
+    *served.addresses.works.lock().unwrap() = true;
+    assert_eq!(named().await, Vec::<String>::new());
 }
 
 #[tokio::test]

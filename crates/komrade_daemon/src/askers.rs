@@ -2,6 +2,7 @@
 //! questions ask for it.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use komrade_kernel::SessionAddress;
 use komrade_questions::{
@@ -9,6 +10,7 @@ use komrade_questions::{
 };
 use komrade_sessions_api::BlockedOn;
 use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
+use komrade_walkie_talkie::NotWoken;
 
 use crate::control::Mounted;
 use crate::question_refs;
@@ -54,10 +56,31 @@ impl Askers for AskersHere {
         let waiting = sessions.waiting().await.map_err(|error| AskersError {
             reason: error.to_string(),
         })?;
-        Ok(SeenInTerminals {
+        let mut seen = SeenInTerminals {
             all: waiting.all.into_iter().map(in_terminal).collect(),
             not_read: waiting.not_read,
-        })
+        };
+        // Without the mail nobody was to be woken.
+        if let Some(mail) = self.mounted.mail.get()
+            && let Some(not_woken) = mail.not_woken().await
+        {
+            let has_any = !not_woken.all.is_empty() || !not_woken.not_known.is_empty();
+            (self.mounted.names_not_woken).store(has_any, Ordering::Relaxed);
+            let all = not_woken.all.into_iter().map(could_not_be_woken);
+            seen.all.extend(all);
+            seen.not_read.extend(not_woken.not_known);
+        }
+        Ok(seen)
+    }
+}
+
+fn could_not_be_woken(agent: NotWoken) -> InTerminal {
+    InTerminal {
+        session: agent.session,
+        address: Some(agent.address),
+        helper: None,
+        on: StandsStillOn::Mail,
+        since: agent.since,
     }
 }
 

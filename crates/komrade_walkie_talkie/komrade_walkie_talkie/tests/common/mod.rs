@@ -335,6 +335,14 @@ impl Mail {
         }
     }
 
+    /// Whether mail that is worth a turn waits for `actor`.
+    pub async fn is_worth_a_turn(&mut self, actor: Actor) -> bool {
+        match self.ask(actor, Request::IsWorthATurn).await {
+            Answer::IsWorthATurn(is_worth_it) => is_worth_it.unwrap(),
+            other => panic!("{other:?}"),
+        }
+    }
+
     /// Takes the mail of an agent with addresses as they are now.
     pub async fn take(
         &mut self,

@@ -623,6 +623,7 @@ fn in_terminal(waits: &InTerminal, now: Timestamp) -> String {
         StandsStillOn::Question => "a question",
         StandsStillOn::Permission => "a permission",
         StandsStillOn::Login => "a login",
+        StandsStillOn::Mail => "its mail, for which it could not be woken",
         StandsStillOn::NotSaid | StandsStillOn::Unknown => "something that its agent does not say",
     };
     format!(
