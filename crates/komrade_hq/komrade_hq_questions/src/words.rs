@@ -6,7 +6,7 @@ use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{self as api, Over, PartGiven};
 
 use crate::question::{Asked, Asker, Ended, How, Part, Question, Reference, Standing, Undoing};
-use crate::state::{Filter, NotKnown, RowIs, RowView, Section, address_of};
+use crate::state::{Filter, Leaves, NotKnown, RowIs, RowView, Section, address_of};
 
 pub const SILENCE: &str = "Radio silence";
 pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
@@ -473,6 +473,16 @@ pub fn mine(
         _ => said_in_a_row(question, &mine.given),
     };
     Some((says, is))
+}
+
+/// What I said, in the line that tells of it wherever I am.
+pub fn leaves(leaves: &Leaves) -> String {
+    said_in_a_row(&leaves.question, &leaves.mine.given)
+}
+
+/// How many more did not leave yet, after the one that the line tells of.
+pub fn and_others(leaves: &Leaves) -> Option<String> {
+    (leaves.others > 0).then(|| format!("and {} more", leaves.others))
 }
 
 /// How my answer stands, under the question.
