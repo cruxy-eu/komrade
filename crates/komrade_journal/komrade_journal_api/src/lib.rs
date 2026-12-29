@@ -11,6 +11,7 @@
 //!
 //! A later version says more than this one knows. Each choice that may get another case has an `Unknown`, so the rest of
 //! the entry is read all the same. A kind that exists only ever gets keys that may be missing.
+//! No kind has a key that is named as a field of [`Entry`], because both stand on one map.
 
 mod entry;
 mod tail;

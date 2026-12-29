@@ -222,6 +222,76 @@ mod tests {
     }
 
     #[test]
+    fn each_choice_is_the_one_of_its_name() {
+        for (said, expected) in [
+            (core::Kind::ChangeAppeared, api::Kind::ChangeAppeared),
+            (core::Kind::ChangeLeft, api::Kind::ChangeLeft),
+            (core::Kind::WorkspacePlaced, api::Kind::WorkspacePlaced),
+            (core::Kind::WorkspaceAdopted, api::Kind::WorkspaceAdopted),
+            (core::Kind::WorkspaceArchived, api::Kind::WorkspaceArchived),
+            (core::Kind::WorkspaceRemoved, api::Kind::WorkspaceRemoved),
+            (
+                core::Kind::WorkspaceWithdrawn,
+                api::Kind::WorkspaceWithdrawn,
+            ),
+            (core::Kind::SessionStarted, api::Kind::SessionStarted),
+            (core::Kind::SessionEnded, api::Kind::SessionEnded),
+        ] {
+            assert_eq!(kind(&said), expected);
+        }
+        for (said, expected) in [
+            (core::PullRequestBecame::Came, api::PullRequestBecame::Came),
+            (core::PullRequestBecame::Went, api::PullRequestBecame::Went),
+        ] {
+            assert_eq!(pull_request(&said), expected);
+        }
+        for (said, expected) in [
+            (
+                core::AskedBecause::SomebodyLooks,
+                api::AskedBecause::SomebodyLooks,
+            ),
+            (
+                core::AskedBecause::PullRequestOpened,
+                api::AskedBecause::PullRequestOpened,
+            ),
+            (core::AskedBecause::ToldToAsk, api::AskedBecause::ToldToAsk),
+            (
+                core::AskedBecause::SomebodyWaits,
+                api::AskedBecause::SomebodyWaits,
+            ),
+        ] {
+            assert_eq!(reason(said), expected);
+        }
+        for (said, expected) in [
+            (core::AskOutcome::NotSignedIn, api::AskOutcome::NotSignedIn),
+            (core::AskOutcome::Unreachable, api::AskOutcome::Unreachable),
+        ] {
+            assert_eq!(outcome(said), expected);
+        }
+        for (said, expected) in [
+            (core::Actor::Me, api::Actor::Me),
+            (core::Actor::Daemon, api::Actor::Daemon),
+        ] {
+            assert_eq!(actor(&said), expected);
+        }
+        for (said, expected) in [
+            (core::MessageKind::Note, api::MessageKind::Note),
+            (core::MessageKind::Question, api::MessageKind::Question),
+            (core::MessageKind::Answer, api::MessageKind::Answer),
+            (core::MessageKind::Escalation, api::MessageKind::Escalation),
+        ] {
+            let to = || "tom".parse().unwrap();
+            assert_eq!(
+                kind(&core::Kind::MessageSent { to: to(), of: said }),
+                api::Kind::MessageSent {
+                    to: to(),
+                    of: expected
+                }
+            );
+        }
+    }
+
+    #[test]
     fn what_is_easily_mixed_up_stays_in_its_place() {
         let moved = core::Kind::ChangeMoved {
             head: core::Head::Pushed,

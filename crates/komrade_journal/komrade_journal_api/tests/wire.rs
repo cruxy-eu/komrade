@@ -433,6 +433,38 @@ fn what_a_later_version_says_is_read_with_the_rest_of_its_entry() {
 }
 
 #[test]
+fn a_kind_of_a_later_version_is_read_with_no_key_of_its_own() {
+    let entry: Entry =
+        serde_json::from_value(json!({ "number": 7, "at": AT, "kind": "journal-read" }))
+            .expect("read");
+
+    assert_eq!(entry, numbered(7, Kind::Unknown));
+}
+
+#[test]
+fn a_key_that_is_named_as_a_field_of_an_entry_is_that_field_whatever_the_kind() {
+    let entry: Entry = serde_json::from_value(json!({
+        "number": 7, "at": AT, "kind": "task-ready",
+        "actor": { "task": 4, "who": "worker" },
+        "subject": { "is": "task", "number": 4 },
+    }))
+    .expect("read");
+    // So a kind that had a number of its own could not say it next to that of its entry.
+    let twice = format!(r#"{{ "number": 7, "at": "{AT}", "kind": "task-ready", "number": 4 }}"#);
+    let twice = serde_json::from_str::<Entry>(&twice);
+
+    assert_eq!(
+        entry,
+        Entry {
+            actor: Some(Actor::Unknown),
+            subject: Some(Subject::Unknown),
+            ..numbered(7, Kind::Unknown)
+        }
+    );
+    assert!(twice.is_err(), "{twice:?}");
+}
+
+#[test]
 fn a_change_of_a_later_version_leaves_the_entries_as_they_are() {
     let change: JournalChange =
         serde_json::from_value(json!({ "change": "budget-changed", "left": 3 })).expect("read");

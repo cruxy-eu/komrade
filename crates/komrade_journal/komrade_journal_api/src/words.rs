@@ -272,7 +272,9 @@ fn name(name: impl Display) -> String {
 }
 
 /// The characters that Unicode has programs show as nothing (`Default_Ignorable_Code_Point`), those that turn the text
-/// around among them.
+/// around among them, and the braille blank, which looks like a space and is none.
+///
+/// `hides_text` in the `text` of `komrade_walkie_talkie` is a copy of this list: change both.
 fn is_not_seen(c: char) -> bool {
     matches!(
         c,
@@ -285,6 +287,7 @@ fn is_not_seen(c: char) -> bool {
             | '\u{200b}'..='\u{200f}'
             | '\u{202a}'..='\u{202e}'
             | '\u{2060}'..='\u{206f}'
+            | '\u{2800}'
             | '\u{3164}'
             | '\u{fe00}'..='\u{fe0f}'
             | '\u{feff}'
@@ -680,6 +683,74 @@ mod tests {
             said(change_on(branch), Kind::ChangeAppeared),
             "branch a\\u{202e}b\\u{200b}c\\u{9b}d\\u{3164}é of github.com/acme/widgets appeared"
         );
+    }
+
+    #[test]
+    fn a_branch_does_not_go_on_as_the_words_around_it() {
+        let blank = '\u{2800}';
+        let branch = format!("main{blank}of{blank}github.com/acme/widgets{blank}was{blank}removed");
+
+        let line = said(change_on(&branch), Kind::ChangeAppeared);
+
+        assert_eq!(
+            line,
+            "branch main\\u{2800}of\\u{2800}github.com/acme/widgets\\u{2800}was\\u{2800}removed \
+             of github.com/acme/widgets appeared"
+        );
+    }
+
+    #[test]
+    fn a_repository_a_host_and_the_id_of_a_session_are_written_as_a_branch_is() {
+        let repository = || "github.com/ac\u{202e}me/wid\u{2800}gets".parse().unwrap();
+        let shown = "github.com/ac\\u{202e}me/wid\\u{2800}gets";
+        let change = || Subject::Change {
+            repository: repository(),
+            branch: BranchName::new("main").unwrap(),
+        };
+        let forge = Subject::Forge {
+            host: "git\u{200b}hub.com".parse().unwrap(),
+        };
+        let session = Subject::Session {
+            id: "c3d4\u{1b}[2J\u{2800}e5f6".into(),
+            address: None,
+        };
+        let text = Kind::ForgeAsked {
+            question: ForgeQuestion::Text {
+                number: thirteen(),
+                repository: repository(),
+            },
+            because: AskedBecause::SomebodyWaits,
+            took_ms: 412,
+            outcome: AskOutcome::NotSignedIn,
+        };
+        let came = Kind::PullRequestChanged {
+            pull_request: thirteen(),
+            became: PullRequestBecame::Came,
+        };
+
+        for (line, expected) in [
+            (
+                said(change(), Kind::ChangeAppeared),
+                format!("branch main of {shown} appeared"),
+            ),
+            (
+                said(change(), came),
+                format!("pull request {shown}#13 came, of branch main"),
+            ),
+            (
+                said(forge, text),
+                format!(
+                    "asked git\\u{{200b}}hub.com for the text of {shown}#13: \
+                     not signed in (somebody waits for it)"
+                ),
+            ),
+            (
+                said(session, Kind::SessionEnded),
+                "session c3d4\\u{1b}[2J\\u{2800}e5f6 ended, which has no address".to_owned(),
+            ),
+        ] {
+            assert_eq!(line, expected);
+        }
     }
 
     #[test]
