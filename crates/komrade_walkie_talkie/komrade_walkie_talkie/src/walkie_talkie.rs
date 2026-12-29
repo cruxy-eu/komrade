@@ -712,7 +712,27 @@ impl Stage {
             Self::KeepSent { mine, .. } => *mine,
             Self::KeepRead { checking, .. } if checking.by == Writer::Me => Mine::Changed,
             Self::KeepMarked { .. } => Mine::Changed,
-            _ => Mine::Untouched,
+            Self::KeepRead { .. } | Self::KeepDelivered { .. } => Mine::Untouched,
+            // These save nothing.
+            Self::BeforeSending(_)
+            | Self::ToReply(_)
+            | Self::ToSend(_)
+            | Self::ToCheck(_)
+            | Self::ToHandOverAnswers { .. }
+            | Self::ToLook { .. }
+            | Self::ToLookForAnswers { .. }
+            | Self::ToHandOver { .. }
+            | Self::ToDeliver(_)
+            | Self::ToDeliverMessages { .. }
+            | Self::ToList(_)
+            | Self::List { .. }
+            | Self::ToRead { .. }
+            | Self::ToHear(_)
+            | Self::ToMark(_)
+            | Self::ToMine { .. }
+            | Self::MineThatWait { .. }
+            | Self::MineToDo { .. }
+            | Self::MineNewest { .. } => Mine::Untouched,
         }
     }
 

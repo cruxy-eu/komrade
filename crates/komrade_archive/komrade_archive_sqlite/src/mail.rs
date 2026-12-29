@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 
-use komrade_kernel::{Address, MailMark, MessageId, SafehouseId};
+use komrade_kernel::{Address, AddressError, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
     Among, Body, Holder, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf,
     MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary,
@@ -572,47 +572,64 @@ async fn kept_safehouse(
         let summary = summary_where(connection, "position", Value::Integer(position)).await?;
         summary.ok_or_else(|| failed("a message is gone from where it was"))
     };
-    let first = at(spans.first).await?;
-    let newest = if spans.last == spans.first {
-        Ok(first.clone())
-    } else {
-        at(spans.last).await
+    let newest = match wanted {
+        LastOf::LeftOut => None,
+        LastOf::Beginning { characters } => {
+            Some(newest_read(connection, id, spans.last, characters).await?)
+        }
     };
-    let (last_at, last) = match (newest, wanted) {
-        (Ok(newest), LastOf::LeftOut) => (newest.sent_at, None),
-        (Ok(newest), LastOf::Beginning { characters }) => {
-            let last_at = newest.sent_at;
-            let last = match body_at(connection, spans.last).await {
-                Ok(body) => LastMessage::Read {
-                    summary: Box::new(newest),
-                    beginning: body.beginning(characters),
-                },
-                Err(error @ MailStoreError::Unreadable { .. }) => damaged_last(id, &error),
-                Err(error) => return Err(error),
+    let (first, last_at, last) = match newest {
+        None => {
+            let first = at(spans.first).await?;
+            let last_at = if spans.last == spans.first {
+                first.sent_at
+            } else {
+                at(spans.last).await?.sent_at
             };
-            (last_at, Some(last))
+            (first, last_at, None)
         }
-        (Err(error @ MailStoreError::Unreadable { .. }), LastOf::Beginning { .. }) => {
-            let newest = newest_read(connection, id).await?;
-            let last_at = newest.map_or(first.sent_at, |it| it.sent_at);
-            (last_at, Some(damaged_last(id, &error)))
+        Some(Some(newest)) => {
+            let first = if newest.position == spans.first {
+                newest.summary.clone()
+            } else {
+                at(spans.first).await?
+            };
+            let last_at = newest.summary.sent_at;
+            let last = if newest.position == spans.last {
+                LastMessage::Read {
+                    summary: Box::new(newest.summary),
+                    beginning: newest.beginning,
+                }
+            } else {
+                LastMessage::Unreadable
+            };
+            (first, last_at, Some(last))
         }
-        (Err(error), _) => return Err(error),
+        Some(None) => {
+            let first = at(spans.first).await?;
+            let last_at = first.sent_at;
+            (first, last_at, Some(LastMessage::Unreadable))
+        }
     };
+    let is_named_as_damaged = last == Some(LastMessage::Unreadable);
     let mut with = BTreeSet::new();
     let mut rows = connection
         .query(
-            "SELECT sender, recipient FROM mail_messages WHERE safehouse = ?1",
+            "SELECT sender, recipient, position FROM mail_messages WHERE safehouse = ?1",
             [id.to_string()],
         )
         .await
         .map_err(failed)?;
     while let Some(row) = rows.next().await.map_err(failed)? {
+        let is_last = number(&row, 2)? == spans.last;
         for column in [0, 1] {
-            let what = || format!("the safehouse `{id}`");
-            let address = text(&row, column)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
-            let address = address.parse::<Address>();
-            with.insert(address.map_err(|error| unreadable(what(), error))?);
+            match address(&row, column)? {
+                Ok(address) => {
+                    with.insert(address);
+                }
+                Err(_) if is_last && is_named_as_damaged => {}
+                Err(reason) => return Err(unreadable(format!("the safehouse `{id}`"), reason)),
+            }
         }
     }
     let subject = first
@@ -630,41 +647,68 @@ async fn kept_safehouse(
     })
 }
 
-fn damaged_last(safehouse: &SafehouseId, error: &MailStoreError) -> LastMessage {
-    tracing::warn!(%safehouse, %error, "the last message of a safehouse in a list cannot be read");
-    LastMessage::Unreadable
+/// The address in a column, or why it is none.
+fn address(row: &Row, column: usize) -> Result<Result<Address, String>, MailStoreError> {
+    let address = text(row, column)?.ok_or_else(|| NO_TEXT.to_owned());
+    Ok(address.and_then(|it| it.parse().map_err(|error: AddressError| error.to_string())))
 }
 
-async fn body_at(connection: &Connection, position: i64) -> Result<Body, MailStoreError> {
-    let query = "SELECT id, body FROM mail_messages WHERE position = ?1";
-    let rows = connection.query(query, [Value::Integer(position)]).await;
-    let row = rows.map_err(failed)?.next().await.map_err(failed)?;
-    let row = row.ok_or_else(|| failed("a message is gone from where it was"))?;
-    let what = the_message(text(&row, 0)?);
-    let Some(body) = text(&row, 1)? else {
-        return Err(unreadable(what, NO_TEXT));
-    };
-    Body::new(&body).map_err(|error| unreadable(what, error))
+/// A message of which a list can say something, with how it begins.
+struct NewestRead {
+    position: i64,
+    summary: MessageSummary,
+    beginning: Body,
 }
 
-/// The newest message of the safehouse `id` of which a list can say something.
+/// The newest message of the safehouse `id` that can be read: the one at `last` when nothing is damaged. It reads no more
+/// of a body than its beginning, which takes `characters` at most.
 async fn newest_read(
     connection: &Connection,
     id: &SafehouseId,
-) -> Result<Option<MessageSummary>, MailStoreError> {
-    let query = format!(
-        "SELECT {SUMMARY_COLUMNS} FROM mail_messages WHERE safehouse = ?1 ORDER BY position DESC"
+    last: i64,
+    characters: usize,
+) -> Result<Option<NewestRead>, MailStoreError> {
+    // Each character of a body takes one at least where it is read.
+    let columns = format!("{SUMMARY_COLUMNS}, substr(body, 1, {characters}), position, recipient");
+    let at_the_end = format!("SELECT {columns} FROM mail_messages WHERE position = ?1");
+    let rows = connection.query(&at_the_end, [Value::Integer(last)]).await;
+    let row = rows.map_err(failed)?.next().await.map_err(failed)?;
+    let row = row.ok_or_else(|| failed("a message is gone from where it was"))?;
+    match read_newest(&row, characters)? {
+        Ok(newest) => return Ok(Some(newest)),
+        Err(reason) => {
+            tracing::warn!(safehouse = %id, reason, "the last message of a safehouse in a list cannot be read");
+        }
+    }
+    let before = format!(
+        "SELECT {columns} FROM mail_messages WHERE safehouse = ?1 AND position < ?2 ORDER BY position DESC"
     );
-    let rows = connection.query(&query, [id.to_string()]).await;
-    let mut rows = rows.map_err(failed)?;
+    let values = [Value::Text(id.to_string()), Value::Integer(last)];
+    let mut rows = connection.query(&before, values).await.map_err(failed)?;
     while let Some(row) = rows.next().await.map_err(failed)? {
-        let summary = summary_row(texts(&row, 5)?);
-        let summary = summary.and_then(|row| kept_message::read_summary(&row).ok());
-        if summary.is_some() {
-            return Ok(summary);
+        if let Ok(newest) = read_newest(&row, characters)? {
+            return Ok(Some(newest));
         }
     }
     Ok(None)
+}
+
+fn read_newest(row: &Row, characters: usize) -> Result<Result<NewestRead, String>, MailStoreError> {
+    let position = number(row, 6)?;
+    let (summary, body) = (summary_row(texts(row, 5)?), text(row, 5)?);
+    let recipient = address(row, 7)?;
+    let read = || {
+        recipient?;
+        let summary = summary.ok_or(NO_TEXT)?;
+        let summary = kept_message::read_summary(&summary).map_err(|error| error.to_string())?;
+        let body = Body::new(&body.ok_or(NO_TEXT)?).map_err(|error| error.to_string())?;
+        Ok(NewestRead {
+            position,
+            summary,
+            beginning: body.beginning(characters),
+        })
+    };
+    Ok(read())
 }
 
 /// The statements of a save, in the transaction that `connection` is.
@@ -842,6 +886,11 @@ mod tests {
             write(self.store(), &damage).await;
         }
 
+        async fn damage_body(&self, id: &MessageId) {
+            let damage = format!("UPDATE mail_messages SET body = x'00' WHERE id = '{id}'");
+            write(self.store(), &damage).await;
+        }
+
         async fn damage_mailbox(&self, holder: &Holder) {
             let holder = kept_message::write_holder(holder);
             let damage = format!("UPDATE mailboxes SET mailbox = '{{}}' WHERE holder = '{holder}'");
@@ -899,27 +948,39 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_last_message_without_a_body_that_can_be_read_hides_no_safehouse() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let archive = SqliteArchive::open(directory.path().join("archive.db"))
-            .await
-            .expect("it opens");
-        let store = archive.mail();
-        store.save(&note(1)).await.expect("kept");
-        write(store, "UPDATE mail_messages SET body = x'00'").await;
+    async fn a_last_message_with_a_damaged_column_hides_no_safehouse() {
+        for column in ["sender", "recipient", "message", "writer", "body"] {
+            let directory = tempfile::tempdir().expect("a temporary directory");
+            let archive = SqliteArchive::open(directory.path().join("archive.db"))
+                .await
+                .expect("it opens");
+            let store = archive.mail();
+            let first = note(1);
+            store.save(&first).await.expect("kept");
+            let first = first.sent.expect("a message").message;
+            let mut second = note(2);
+            let last = &mut second.sent.as_mut().expect("a message").message;
+            last.safehouse = first.safehouse.clone();
+            last.sent_at += chrono::TimeDelta::hours(1);
+            store.save(&second).await.expect("kept");
+            let damage = format!("UPDATE mail_messages SET {column} = x'00' WHERE position = 2");
+            write(store, &damage).await;
 
-        let listed = store.list(&ListFilter {
-            of: ListOf::Scope(Scope::Everything),
-            among: Among::All,
-            most: 10,
-            last: LastOf::Beginning { characters: 200 },
-        });
+            let listed = store.list(&ListFilter {
+                of: ListOf::Scope(Scope::Everything),
+                among: Among::All,
+                most: 10,
+                last: LastOf::Beginning { characters: 200 },
+            });
 
-        let listed = listed.await.expect("the store lists");
-        let [InList::Safehouse(safehouse)] = listed.as_slice() else {
-            panic!("it is there: {listed:?}")
-        };
-        assert_eq!(safehouse.last, Some(LastMessage::Unreadable));
+            let listed = listed.await.expect("the store lists");
+            let [InList::Safehouse(safehouse)] = listed.as_slice() else {
+                panic!("it is there: {listed:?}, {column}")
+            };
+            assert_eq!(safehouse.last, Some(LastMessage::Unreadable), "{column}");
+            assert_eq!(safehouse.last_at, first.sent_at, "{column}");
+            assert_eq!(safehouse.messages, 2, "{column}");
+        }
     }
 
     #[tokio::test]

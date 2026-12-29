@@ -28,6 +28,9 @@ pub trait StoreUnderTest {
     /// Has what is kept of the message `id` be nothing that this build reads. Who sent and received it is known still.
     fn damage_message(&self, id: &MessageId) -> impl Future<Output = ()>;
 
+    /// Has the body alone of the message `id` be nothing that this build reads.
+    fn damage_body(&self, id: &MessageId) -> impl Future<Output = ()>;
+
     /// Has the mailbox that is kept of `holder` be nothing that this build reads.
     fn damage_mailbox(&self, holder: &Holder) -> impl Future<Output = ()>;
 }
@@ -45,6 +48,7 @@ pub async fn check<T: StoreUnderTest>() {
     a_list_has_what_its_filter_lets_through::<T>().await;
     a_list_of_a_scope_has_each_safehouse_with_a_message_in_it::<T>().await;
     a_list_says_how_the_last_message_begins_when_it_is_asked::<T>().await;
+    a_last_message_without_its_body_is_a_damaged_one::<T>().await;
     mail_is_its_holders_whatever_they_are_called::<T>().await;
     a_workspace_holds_mail_apart_from_the_one_that_had_its_address::<T>().await;
     a_reply_is_kept_with_both_mailboxes_or_not_at_all::<T>().await;
@@ -573,6 +577,30 @@ async fn a_list_says_how_the_last_message_begins_when_it_is_asked<T: StoreUnderT
     assert_eq!(left_out, InList::Unreadable { id }, "it is said there too");
 }
 
+async fn a_last_message_without_its_body_is_a_damaged_one<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let first = message(1, API, ME, None);
+    let last = message(2, ME, API, Some(&first));
+    keep(store, &[&first, &last]).await;
+    under_test.damage_body(&last.id).await;
+
+    let asked = ListFilter {
+        last: LastOf::Beginning { characters: 8 },
+        ..all_of(ME)
+    };
+    let listed = store.list(&asked).await.expect("the store lists");
+
+    let [InList::Safehouse(safehouse)] = listed.as_slice() else {
+        panic!("the safehouse is there with a damaged last message")
+    };
+    assert_eq!(safehouse.last, Some(LastMessage::Unreadable));
+    assert_eq!(
+        safehouse.last_at, first.sent_at,
+        "of the newest that can be read"
+    );
+}
+
 async fn mail_is_its_holders_whatever_they_are_called<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
@@ -876,6 +904,10 @@ mod tests {
         }
 
         async fn damage_message(&self, id: &MessageId) {
+            self.0.make_unreadable(id.clone());
+        }
+
+        async fn damage_body(&self, id: &MessageId) {
             self.0.make_unreadable(id.clone());
         }
 
