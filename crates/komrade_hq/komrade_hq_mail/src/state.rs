@@ -12,7 +12,7 @@ use komrade_walkie_talkie_api::{
 };
 
 use crate::list::{Filter, List, Listed, Toward, Within};
-use crate::reading::Reading;
+use crate::reading::{QuestionId, Reading};
 use crate::view::{Contact, MailView, OpenView, Shown};
 
 /// How many safehouses of a workspace are listed.
@@ -48,11 +48,13 @@ pub enum MailInput {
     },
     /// The answer to a [`MailEvent::MessagesAsked`].
     Messages {
+        question: QuestionId,
         safehouse: SafehouseId,
         answer: Result<ListedMessages, NoAnswer>,
     },
     /// The answer to a [`MailEvent::MarkAsked`].
     Marked {
+        question: QuestionId,
         safehouse: SafehouseId,
         answer: Result<(), NoAnswer>,
     },
@@ -124,11 +126,12 @@ pub enum MailEvent {
     },
     /// Ask the daemon for messages of `safehouse`. What it says is taken in as [`MailInput::Messages`].
     MessagesAsked {
+        question: QuestionId,
         safehouse: SafehouseId,
         list: ListMessages,
     },
     /// Tell the daemon what I read. What it says is taken in as [`MailInput::Marked`].
-    MarkAsked(Mark),
+    MarkAsked { question: QuestionId, mark: Mark },
     /// This is all that waits for me now, the oldest first, wherever it is shown.
     WaitsForMe(Vec<Waiting>),
     /// The keys went into the search field.
@@ -233,6 +236,8 @@ pub struct MailState {
     workspaces: BTreeMap<WorkspaceAddress, OfWorkspace>,
     /// The safehouse that is selected in each list, once it was open.
     readings: BTreeMap<SafehouseId, Reading>,
+    /// How many safehouses were opened in this window.
+    opened: u64,
     follows: BTreeSet<Scope>,
     /// What was last said to wait for me.
     waits: Vec<Waiting>,
@@ -254,6 +259,7 @@ impl MailState {
             in_sight: None,
             window: Attention::InFront,
             readings: BTreeMap::new(),
+            opened: 0,
             lists: BTreeMap::new(),
             workspaces: BTreeMap::new(),
             follows: BTreeSet::new(),
@@ -318,14 +324,22 @@ impl MailState {
                 let of_workspace = self.workspaces.entry(workspace.clone()).or_default();
                 events.extend(of_workspace.answered(&workspace, answer, now));
             }
-            MailInput::Messages { safehouse, answer } => {
+            MailInput::Messages {
+                question,
+                safehouse,
+                answer,
+            } => {
                 if let Some(reading) = self.readings.get_mut(&safehouse) {
-                    events.extend(reading.answered(answer, now));
+                    events.extend(reading.answered(question, answer, now));
                 }
             }
-            MailInput::Marked { safehouse, answer } => {
+            MailInput::Marked {
+                question,
+                safehouse,
+                answer,
+            } => {
                 if let Some(reading) = self.readings.get_mut(&safehouse) {
-                    reading.marked(answer, now);
+                    reading.marked(question, answer, now);
                 }
             }
             MailInput::TimePassed => events.extend(self.time_passed(now)),
@@ -463,8 +477,11 @@ impl MailState {
         self.readings
             .retain(|id, _| selected.iter().any(|it| it.id() == id));
         if let Some(open) = self.open_in_sight().cloned() {
-            let reading = self.readings.entry(open.clone());
-            reading.or_insert_with(|| Reading::new(open));
+            let opened = &mut self.opened;
+            self.readings.entry(open.clone()).or_insert_with(|| {
+                *opened += 1;
+                Reading::new(open, *opened)
+            });
         }
     }
 

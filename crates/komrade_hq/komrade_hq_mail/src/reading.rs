@@ -16,15 +16,25 @@ use crate::view::Contact;
 /// How many messages are asked for at once.
 const AT_ONCE: usize = 100;
 
+/// Names something that the daemon was asked or told about an open safehouse. The answer comes back with it, so a late
+/// one never counts for what was asked since.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct QuestionId {
+    /// Which of the safehouses that were opened in this window it is about.
+    opened: u64,
+    number: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reading {
     safehouse: SafehouseId,
+    last_question: QuestionId,
     /// Missing until the first messages came.
     listening: Option<Listening>,
     messages: Arc<Vec<KeptMessage>>,
     contact: Contact,
-    /// The position after which messages are asked for, while the answer did not come.
-    asked: Option<u64>,
+    /// The question for messages whose answer did not come.
+    asked: Option<QuestionId>,
     /// Where the newest message is, as far as anybody said.
     newest: Option<u64>,
     asks_again_at: Option<Timestamp>,
@@ -36,15 +46,27 @@ pub(crate) struct Reading {
 struct Marked {
     /// The position up to which it knows.
     up_to: u64,
-    /// The one that it was told and did not answer.
-    telling: Option<u64>,
+    telling: Option<Telling>,
     tells_again_at: Option<Timestamp>,
 }
 
+/// What my mailbox was told and did not answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Telling {
+    question: QuestionId,
+    up_to: u64,
+}
+
 impl Reading {
-    pub(crate) fn new(safehouse: SafehouseId) -> Self {
+    /// The safehouse that is the one at `opened` of those that were opened in this window.
+    pub(crate) fn new(safehouse: SafehouseId, opened: u64) -> Self {
+        Self::after(safehouse, QuestionId { opened, number: 0 })
+    }
+
+    fn after(safehouse: SafehouseId, last_question: QuestionId) -> Self {
         Self {
             safehouse,
+            last_question,
             listening: None,
             messages: Arc::default(),
             contact: Contact::Connecting,
@@ -97,15 +119,14 @@ impl Reading {
     /// Takes the answer to a [`MailEvent::MessagesAsked`]. One that nobody waits for any more says nothing.
     pub(crate) fn answered(
         &mut self,
+        question: QuestionId,
         answer: Result<ListedMessages, NoAnswer>,
         now: Timestamp,
     ) -> Option<MailEvent> {
-        let asked = self.asked?;
+        self.asked.take_if(|asked| *asked == question)?;
         let listed = match answer {
-            Ok(listed) if listed.after != asked => return None,
             Ok(listed) => listed,
             Err(no_answer) => {
-                self.asked = None;
                 let reason = match no_answer {
                     NoAnswer::NotNow { reason } => {
                         self.asks_again_at = Some(now + ASKS_AGAIN_AFTER);
@@ -116,7 +137,6 @@ impl Reading {
                 return self.lost(reason);
             }
         };
-        self.asked = None;
         let event = match self.listening {
             Some(_) => self.hears(Heard::Messages(Box::new(listed))),
             None => {
@@ -160,16 +180,29 @@ impl Reading {
         if unread == 0 || is_waited_for || shown <= self.marked.up_to {
             return None;
         }
-        self.marked.telling = Some(shown);
-        Some(MailEvent::MarkAsked(Mark {
-            safehouse: self.safehouse.clone(),
+        let question = self.next_question();
+        self.marked.telling = Some(Telling {
+            question,
             up_to: shown,
-            r#as: MarkAs::Read,
-        }))
+        });
+        Some(MailEvent::MarkAsked {
+            question,
+            mark: Mark {
+                safehouse: self.safehouse.clone(),
+                up_to: shown,
+                r#as: MarkAs::Read,
+            },
+        })
     }
 
-    pub(crate) fn marked(&mut self, answer: Result<(), NoAnswer>, now: Timestamp) {
-        let Some(told) = self.marked.telling.take() else {
+    pub(crate) fn marked(
+        &mut self,
+        question: QuestionId,
+        answer: Result<(), NoAnswer>,
+        now: Timestamp,
+    ) {
+        let telling = &mut self.marked.telling;
+        let Some(told) = telling.take_if(|it| it.question == question) else {
             return;
         };
         match answer {
@@ -177,7 +210,7 @@ impl Reading {
                 self.marked.tells_again_at = Some(now + ASKS_AGAIN_AFTER);
             }
             // One that is refused is so until there is another message.
-            Ok(()) | Err(NoAnswer::Refused { .. }) => self.marked.up_to = told,
+            Ok(()) | Err(NoAnswer::Refused { .. }) => self.marked.up_to = told.up_to,
         }
     }
 
@@ -197,7 +230,7 @@ impl Reading {
                 Step::Say(Notice::Back { .. }) => self.contact = Contact::Live,
                 // What was shown may not be what the daemon has now.
                 Step::Say(Notice::Older) => {
-                    *self = Self::new(self.safehouse.clone());
+                    *self = Self::after(self.safehouse.clone(), self.last_question);
                     return Some(self.asks_for_all());
                 }
                 Step::Say(Notice::Renamed { .. }) => {}
@@ -224,13 +257,17 @@ impl Reading {
         })
     }
 
+    fn next_question(&mut self) -> QuestionId {
+        self.last_question.number += 1;
+        self.last_question
+    }
+
     fn asks(&mut self, list: ListMessages) -> MailEvent {
         self.asks_again_at = None;
-        self.asked = match list.since {
-            Since::After(position) => Some(position),
-            Since::Last(_) => None,
-        };
+        let question = self.next_question();
+        self.asked = Some(question);
         MailEvent::MessagesAsked {
+            question,
             safehouse: self.safehouse.clone(),
             list,
         }

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_mail::{
-    ListView, MailCommand, MailEvent, MailInput, MailState, OpenView, ScopeSaid, Shown,
+    ListView, MailCommand, MailEvent, MailInput, MailState, OpenView, QuestionId, ScopeSaid, Shown,
 };
 use komrade_hq_shell::Timestamp;
 use komrade_walkie_talkie_api::{
@@ -125,6 +125,8 @@ pub struct Mail {
     pub mine: MyMail,
     /// What it follows.
     pub follows: BTreeSet<Scope>,
+    asked: Option<QuestionId>,
+    marked: Option<QuestionId>,
     revision: u64,
 }
 
@@ -136,6 +138,8 @@ impl Mail {
             now: at(1_000),
             mine: mine.clone(),
             follows: BTreeSet::new(),
+            asked: None,
+            marked: None,
             revision: 1,
         };
         mail.takes(MailInput::Mine(StreamMessage::Snapshot(snapshot(mine))));
@@ -146,12 +150,26 @@ impl Mail {
     pub fn takes(&mut self, input: MailInput) -> Vec<MailEvent> {
         let mut others = Vec::new();
         for event in self.state.handle(input, self.now) {
+            match &event {
+                MailEvent::MessagesAsked { question, .. } => self.asked = Some(*question),
+                MailEvent::MarkAsked { question, .. } => self.marked = Some(*question),
+                _ => {}
+            }
             match event {
                 MailEvent::Follow(scopes) => self.follows = scopes,
                 other => others.push(other),
             }
         }
         others
+    }
+
+    /// The question for messages that was asked last.
+    pub fn last_asked(&self) -> QuestionId {
+        self.asked.expect("messages were asked for")
+    }
+
+    pub fn last_marked(&self) -> QuestionId {
+        self.marked.expect("something was marked")
     }
 
     /// What the daemon says once my mail is `later`.
