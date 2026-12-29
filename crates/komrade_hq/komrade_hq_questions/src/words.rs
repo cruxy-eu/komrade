@@ -6,7 +6,7 @@ use komrade_hq_shell::{Names, Timestamp};
 use komrade_questions_api::{self as api, Over, PartGiven};
 
 use crate::question::{Asked, Asker, Ended, How, Part, Question, Reference, Standing, Undoing};
-use crate::state::{NotKnown, RowView, address_of};
+use crate::state::{NotKnown, RowView, Section, address_of};
 
 pub const SILENCE: &str = "Radio silence";
 pub const NOTHING_WAITS: &str = "Nothing waits for you, Komrade.";
@@ -16,6 +16,8 @@ pub fn place(at: usize, of: usize) -> String {
     format!("{} of {of}", at + 1)
 }
 
+/// The way from a question back to the table.
+pub const ALL_OF_THEM: &str = "All questions";
 pub const GO_BACK: &str = "Go back";
 pub const NOT_READ_YET: &str = "The daemon did not say yet what you decided.";
 pub const NOT_READ: &str = "What you decided could not be read.";
@@ -56,16 +58,26 @@ pub const THAT_IS_ALL: &str = "That is all";
 pub const OWN_WORDS: &str = "In your own words, or “1, but …”";
 pub const SEVERAL: &str = "Choose as many as you like.";
 
-/// What is asked, on one line.
+/// What is asked, on one line, with how many parts it has.
 pub fn title(question: &Question) -> String {
+    match question.parts().len() {
+        0 | 1 => asks(question),
+        parts => format!("{} (1 of {parts})", asks(question)),
+    }
+}
+
+/// How many parts are asked with the one that [`asks`] says.
+pub fn more_parts(question: &Question) -> Option<String> {
+    let more = question.parts().len().saturating_sub(1);
+    (more > 0).then(|| format!("+{more}"))
+}
+
+/// What is asked, on one line, and the first part of it when it has several.
+pub fn asks(question: &Question) -> String {
     match &question.asked {
         Asked::Choice { parts } => {
             let first = parts.first().map(|it| on_one_line(it.text.as_str()));
-            let first = first.unwrap_or_else(|| "It asks something".to_owned());
-            match parts.len() {
-                0 | 1 => first,
-                more => format!("{first} (1 of {more})"),
-            }
+            first.unwrap_or_else(|| "It asks something".to_owned())
         }
         Asked::Plan { title, .. } | Asked::Alarm { title, .. } => on_one_line(title.as_str()),
         Asked::Permission { .. } => "May it run this?".to_owned(),
@@ -132,6 +144,56 @@ pub fn without_an_answer(ended: &Ended) -> Option<String> {
 /// That what is asked and answered now is lost when the daemon stops.
 pub fn is_not_kept(reason: &str) -> String {
     format!("What you decide now is not kept: {}", on_one_line(reason))
+}
+
+/// What a group of the list is called.
+pub fn section(section: Section) -> &'static str {
+    match section {
+        Section::HoldsSomethingUp => "Holds something up",
+        Section::StandsStill => "Its agent stands still",
+        Section::CanWait => "Can wait",
+        Section::CameSince => "Came since",
+    }
+}
+
+/// The answer that its agent recommends, to the first part when it has several.
+pub fn recommended(question: &Question) -> Option<String> {
+    let part = question.parts().first()?;
+    let (number, _) = part.recommends()?;
+    let choice = part.choices.get(number.checked_sub(1)?)?;
+    Some(on_one_line(choice.answer.as_str()))
+}
+
+/// What came of a question, on its row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// This is what I answered.
+    Answered(String),
+    /// I may have, and nobody knows it or with what.
+    NotKnown(String),
+    NotAnswered(String),
+}
+
+pub fn outcome(question: &Question, ended: &Ended) -> Outcome {
+    let Some(says) = without_an_answer(ended) else {
+        let said = said(Some(question), ended.given());
+        return Outcome::Answered(match said.is_empty() {
+            true => ended_by(&ended.how).to_owned(),
+            false => said,
+        });
+    };
+    match (&ended.how, &ended.sent) {
+        (How::WentOn | How::AskerGone, None) => Outcome::NotAnswered(says),
+        (
+            How::Answered
+            | How::InItsTerminal { .. }
+            | How::WentOn
+            | How::NotKnown
+            | How::AskerGone
+            | How::Unknown,
+            _,
+        ) => Outcome::NotKnown(says),
+    }
 }
 
 /// How many the daemon has and cannot read.
@@ -313,7 +375,7 @@ fn seconds(at: Timestamp, now: Timestamp) -> i64 {
     ((at - now).num_milliseconds().max(0) + 999) / 1000
 }
 
-fn on_one_line(text: &str) -> String {
+pub(crate) fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 

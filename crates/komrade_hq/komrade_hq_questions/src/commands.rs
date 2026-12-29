@@ -108,11 +108,11 @@ fn has_rows(state: &QuestionsState) -> bool {
 }
 
 fn takes_an_answer(state: &QuestionsState) -> bool {
-    state.selected().is_some_and(RowView::takes_an_answer)
+    state.shows_the_question() && state.selected().is_some_and(RowView::takes_an_answer)
 }
 
 fn has_one_part(state: &QuestionsState) -> bool {
-    let selected = state.selected().filter(|it| it.takes_an_answer());
+    let selected = state.selected().filter(|_| takes_an_answer(state));
     selected.is_some_and(|it| it.question.parts().len() == 1)
 }
 
@@ -152,6 +152,13 @@ impl QuestionsState {
             }
             (Shown::BehindAnotherPlace | Shown::Away, _) => None,
         }
+    }
+
+    /// The command that `key` runs when nobody else has it, before it leaves the screen: from a question back to the table.
+    pub fn goes_back_by(&self, key: &str) -> Option<QuestionsCommand> {
+        let is_at_one = self.shown() == Shown::List && self.selected().is_some();
+        let is_it = key == "escape" && is_at_one && self.shows_the_question();
+        is_it.then_some(QuestionsCommand::ShowTable)
     }
 
     /// The commands that can be done now, as the palette offers them.

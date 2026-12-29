@@ -1,4 +1,4 @@
-//! The view of the questions, drawn with gpui: the list at the left, and the question that I am at next to it.
+//! The view of the questions, drawn with gpui: the table, or the narrow list with the question that I am at next to it.
 //!
 //! It draws what [`QuestionsView`] shows and decides nothing: a click runs a command of the questions, through the [`Run`]
 //! that the app hands in.
@@ -7,6 +7,7 @@ mod briefing;
 mod list;
 mod question;
 mod row;
+mod table;
 
 use std::rc::Rc;
 
@@ -21,7 +22,7 @@ use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{QuestionText, Terminals};
 
-use crate::state::{Field, Filter, Kept, QuestionsCommand, QuestionsView, RowView};
+use crate::state::{Field, Filter, Kept, Look, QuestionsCommand, QuestionsView, RowView};
 use crate::wheel::{Distance, Turn};
 use crate::words;
 
@@ -188,6 +189,9 @@ impl QuestionsPane {
         run: &Run,
         leave: Leave,
     ) -> impl IntoElement + use<> {
+        if view.look == Look::Table {
+            return table::table(view, &self.rows, around, theme, run, leave);
+        }
         let list_width = list::width_in(around.width);
         let selected = view.selected.as_ref();
         let selected = view
@@ -245,8 +249,34 @@ impl QuestionsPane {
 
 /// The head over the question, with the way back.
 fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: Leave) -> Div {
+    let back = match view.selected {
+        Some(_) => {
+            let run = Rc::clone(run);
+            let to_the_table = Rc::new(move |window: &mut Window, cx: &mut App| {
+                run(QuestionsCommand::ShowTable, window, cx);
+            });
+            way_back(words::ALL_OF_THEM.into(), theme, to_the_table)
+        }
+        None => way_back(around.back_to.clone(), theme, leave),
+    };
+    div()
+        .h(px(HEAD_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_between()
+        .px(px(16.))
+        .text_color(theme.muted)
+        .child(back)
+        .children(to_the_briefing(view, theme, run))
+}
+
+/// The word that leads to the Briefing, where there is something for it.
+fn to_the_briefing(view: &QuestionsView, theme: &Theme, run: &Run) -> Option<Stateful<Div>> {
+    if view.filter != Filter::Open || view.selected.is_none() {
+        return None;
+    }
     let bright = theme.text;
-    let has_a_briefing = view.filter == Filter::Open && view.selected.is_some();
     let run = Rc::clone(run);
     let to_the_briefing = div()
         .id("to-the-briefing")
@@ -257,19 +287,10 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
             run(QuestionsCommand::ToggleBriefing, window, cx);
         }))
         .child("Briefing");
-    div()
-        .h(px(HEAD_HEIGHT))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_between()
-        .px(px(16.))
-        .text_color(theme.muted)
-        .child(way_back(around, theme, leave))
-        .children(has_a_briefing.then_some(to_the_briefing))
+    Some(to_the_briefing)
 }
 
-fn way_back(around: &Around, theme: &Theme, leave: Leave) -> Stateful<Div> {
+fn way_back(to: SharedString, theme: &Theme, leave: Leave) -> Stateful<Div> {
     let bright = theme.text;
     div()
         .id("back")
@@ -282,7 +303,7 @@ fn way_back(around: &Around, theme: &Theme, leave: Leave) -> Stateful<Div> {
         .hover(move |style| style.text_color(bright))
         .on_click(once(move |window, cx| leave(window, cx)))
         .child("‹")
-        .child(around.back_to.clone())
+        .child(to)
 }
 
 /// What stands in the place of a question when I am at none.

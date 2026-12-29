@@ -6,7 +6,7 @@ use std::cmp::Ordering;
 use crate::answers::{AnswerIs, MyAnswer, MyAnswers};
 
 use crate::question::{ItemId, OpenQuestion, Standing};
-use crate::state::{RowIs, RowView};
+use crate::state::{RowIs, RowView, Section};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct OpenRows {
@@ -67,7 +67,13 @@ impl OpenRows {
     pub(crate) fn go_on(&mut self, now: &[OpenQuestion], mine: &MyAnswers) {
         for row in &mut self.rows {
             match now.iter().find(|it| it.question.id == row.question.id) {
-                Some(same) => *row = RowView::from(same),
+                Some(same) => {
+                    let section = row.section;
+                    *row = RowView {
+                        section,
+                        ..RowView::from(same)
+                    };
+                }
                 None => row.is = RowIs::Left,
             }
         }
@@ -75,7 +81,12 @@ impl OpenRows {
             let mut rows = self.rows.iter();
             !rows.any(|row| row.question.id == it.question.id) && !is_for_later(it, mine)
         };
-        let came = in_order(now.iter().filter(is_new));
+        let mut came = in_order(now.iter().filter(is_new));
+        if !self.rows.is_empty() {
+            for row in &mut came {
+                row.section = Some(Section::CameSince);
+            }
+        }
         self.rows.extend(came);
         self.take(mine);
         self.counts_the_later(now, mine);
@@ -216,12 +227,12 @@ fn in_order<'a>(questions: impl Iterator<Item = &'a OpenQuestion>) -> Vec<RowVie
     questions.into_iter().map(RowView::from).collect()
 }
 
-/// Who stands still longest is first.
+/// What holds something up is first, and in each group who stands still longest.
 fn compare(one: &OpenQuestion, other: &OpenQuestion) -> Ordering {
     let weighs = |it: &OpenQuestion| match it.standing {
-        Standing::StandsStill { since } => (0, since),
-        Standing::WorksOn => (1, it.question.asked_at),
-        Standing::NotKnown => (2, it.question.asked_at),
+        Standing::StandsStill { since } => (Section::of(it), 0, since),
+        Standing::WorksOn => (Section::of(it), 1, it.question.asked_at),
+        Standing::NotKnown => (Section::of(it), 2, it.question.asked_at),
     };
     let by_weight = weighs(one).cmp(&weighs(other));
     by_weight.then_with(|| one.question.id.compare(&other.question.id))

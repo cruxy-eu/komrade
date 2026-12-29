@@ -1744,6 +1744,10 @@ impl Hq {
             .or_else(|| self.in_the_tab(key, focus))
             .or_else(|| self.takes_an_answer_back(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
+            .or_else(|| match self.is_in_the_place() {
+                true => self.questions.goes_back_by(key).map(Command::Questions),
+                false => None,
+            })
             .or_else(|| self.shell.left_by(key).map(Command::Shell))
     }
 

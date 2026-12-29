@@ -146,7 +146,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 #### What is assumed of the Hotline and the Briefing
 
 Tom chose [the two screens](domains/hq.md#the-hotline-and-the-briefing) with their names, and approved [their page](hotline-and-briefing.html) as a whole.
-He found the Hotline of that page too busy after, and chose a calm list with the question next to it, which is to become a table.
+He found the Hotline of that page too busy after, and chose a calm list with the question next to it, which begins as a table now.
 These parts of it he did not decide one by one.
 komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
 

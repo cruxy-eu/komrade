@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use crate::answers::{AnswerIs, Holds};
-use gpui::{Div, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui::{Div, Entity, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
 use komrade_hq_theme::bits::{kbd, once};
 use komrade_hq_theme::{Icon, Theme};
@@ -137,16 +137,7 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
         RowIs::Open { standing, .. } => words::standing(*standing, around.now),
         RowIs::Left | RowIs::Decided(_) => None,
     };
-    let ring = div()
-        .size(px(12.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .border_1()
-        .border_color(theme.blue)
-        .child(div().size(px(5.)).rounded_full().bg(theme.blue));
+    let ring = ring(theme.blue).child(dot(theme.blue));
     div()
         .flex()
         .items_center()
@@ -181,6 +172,23 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
                 .child(div().text_color(theme.blue).child(does))
                 .child(so_long)
         }))
+}
+
+/// What stands before who asks: with a dot in it, that one stands still.
+pub(super) fn ring(colour: Hsla) -> Div {
+    div()
+        .size(px(12.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(colour)
+}
+
+pub(super) fn dot(colour: Hsla) -> Div {
+    div().flex_none().size(px(5.)).rounded_full().bg(colour)
 }
 
 fn reference(it: &Reference, theme: &Theme) -> Div {

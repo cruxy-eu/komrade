@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, ItemId, Kind, PartGiven, Pick, QuestionText, QuestionsCommand, QuestionsEvent,
+    Field, ItemId, Kind, Look, PartGiven, Pick, QuestionText, QuestionsCommand, QuestionsEvent,
     QuestionsInput, QuestionsState, Saying, Shown, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
@@ -26,6 +26,9 @@ impl Desk {
         desk.opens(-10_000);
         desk.questions
             .handle(QuestionsInput::Shown(shown), at(-10_000));
+        if shown == Shown::List {
+            desk.does(QuestionsCommand::GoOn, -10_000);
+        }
         desk
     }
 
@@ -138,6 +141,9 @@ fn a_key_that_opens_the_screen_does_not_answer_the_question_that_it_shows() {
     for shown in [Shown::List, Shown::Briefing] {
         let mut desk = Desk::new(Shown::Away);
         desk.questions.handle(QuestionsInput::Shown(shown), at(0));
+        if shown == Shown::List {
+            assert_eq!(desk.key("enter", 0), None, "it opens the question");
+        }
         assert_eq!(desk.key("enter", 239), None);
         assert!(desk.key("enter", 240).is_some());
     }
@@ -266,6 +272,33 @@ fn the_answer_that_is_framed_is_the_one_that_enter_takes() {
     let says = komrade_hq_questions::words::by_its_number(question, part);
     assert_eq!(says, Some("Cannot be undone: press its number"));
     assert_eq!(framed(&desk), None);
+}
+
+#[test]
+fn no_key_answers_in_the_table_and_enter_opens_the_question() {
+    let mut desk = Desk::new(Shown::Briefing);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(0));
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::List), at(0));
+    assert_eq!(desk.questions.view().look, Look::Table);
+    assert!(desk.questions.view().writing.is_none());
+    for key in ["1", "d", "p", "0", "l", "m"] {
+        assert_eq!(desk.key(key, 5_000), None, "{key}");
+        assert_eq!(desk.questions.view().look, Look::Table, "{key}");
+        assert_eq!(desk.questions.view().field, Field::HasNot, "{key}");
+    }
+    assert!(desk.answers().is_empty());
+
+    assert_eq!(desk.key("enter", 6_000), None);
+    assert_eq!(desk.questions.view().look, Look::WithTheQuestion);
+    assert_eq!(desk.key("enter", 6_100), None, "it was pressed twice");
+    assert!(desk.key("1", 6_300).is_some());
+
+    let back = desk.questions.goes_back_by("escape");
+    desk.does(back.expect("it goes to the table"), 7_000);
+    assert_eq!(desk.questions.view().look, Look::Table);
+    assert_eq!(desk.questions.goes_back_by("escape"), None);
 }
 
 #[test]

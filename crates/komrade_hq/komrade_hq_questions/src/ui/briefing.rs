@@ -72,7 +72,7 @@ pub(super) fn screen(
                 .gap(px(14.))
                 .pl(px(LIGHTS + 8.))
                 .pr(px(16.))
-                .child(way_back(around, theme, leave))
+                .child(way_back(around.back_to.clone(), theme, leave))
                 .children(of.map(|of| div().text_color(theme.faint).child(of)))
                 .child(div().flex_1())
                 .children(answered_last(view, around, theme, run)),

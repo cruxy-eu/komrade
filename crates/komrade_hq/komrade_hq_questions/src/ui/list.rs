@@ -1,4 +1,4 @@
-//! The list at the left: its two filters, and a row for each question.
+//! The narrow list at the left of a question: its two filters, and a row for each question. The table has the same parts.
 
 use std::rc::Rc;
 
@@ -9,7 +9,7 @@ use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 
 use super::{Around, LIGHTS, Run, row};
-use crate::state::{Filter, QuestionsCommand, QuestionsView, RowIs, RowView};
+use crate::state::{Filter, QuestionsCommand, QuestionsView, RowIs, RowView, Section};
 use crate::words;
 
 const WIDTH: f32 = 300.;
@@ -36,7 +36,10 @@ pub(super) fn list(
 ) -> Div {
     let children = children(view, around.now, around.zone);
     let children = children.into_iter().map(|child| match child {
-        Child::Day(day) => heading(day, theme).into_any_element(),
+        Child::Group(section, _) => {
+            heading(words::section(section).to_owned(), theme).into_any_element()
+        }
+        Child::Day(day, _) => heading(day, theme).into_any_element(),
         Child::Row(it) => {
             let is_at = view.selected.as_ref() == Some(&it.question.id);
             row::row(it, is_at, view, around, theme, run).into_any_element()
@@ -64,7 +67,7 @@ pub(super) fn list(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child("Hotline"),
         )
-        .child(filters(view, theme, run))
+        .child(filters(view, theme, run).px(px(8.)).pt(px(4.)))
         .children(faults(view).into_iter().map(|says| fault(says, theme)))
         .child(
             div()
@@ -82,7 +85,7 @@ pub(super) fn list(
         )
 }
 
-fn filters(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
+pub(super) fn filters(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
     let filter = |name: &'static str, filter: Filter| -> Stateful<Div> {
         let is_it = view.filter == filter;
         let run = Rc::clone(run);
@@ -114,16 +117,16 @@ fn filters(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
         .flex_none()
         .flex()
         .gap(px(4.))
-        .px(px(8.))
-        .pt(px(4.))
         .child(filter("Open", Filter::Open).children(waits))
         .child(filter("Decided", Filter::Decided))
 }
 
 /// What the list has from top to bottom.
-enum Child<'a> {
-    /// What was decided on a day is under it.
-    Day(String),
+pub(super) enum Child<'a> {
+    /// So many of this group wait under it.
+    Group(Section, usize),
+    /// What was decided on a day is under it: so many, when they are all here.
+    Day(String, Option<usize>),
     Row(&'a RowView),
     /// More is kept than is here.
     Older,
@@ -131,16 +134,32 @@ enum Child<'a> {
     Later(usize),
 }
 
-fn children(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Child<'_>> {
+pub(super) fn children(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Child<'_>> {
     let mut before = None;
+    let mut group = None;
+    let day_of = |it: &RowView| match &it.is {
+        RowIs::Decided(ended) => Some(words::day(ended.at, now, zone)),
+        RowIs::Open { .. } | RowIs::Left => None,
+    };
+    let last_day = view.rows.last().and_then(day_of);
     let mut children = Vec::new();
     for it in &view.rows {
-        if let RowIs::Decided(ended) = &it.is {
-            let day = words::day(ended.at, now, zone);
-            if before.as_ref() != Some(&day) {
-                children.push(Child::Day(day.clone()));
-                before = Some(day);
-            }
+        if let Some(day) = day_of(it).filter(|it| before.as_ref() != Some(it)) {
+            // The older ones may have more of the last day.
+            let is_whole = !view.has_older || last_day.as_ref() != Some(&day);
+            let of_it = view
+                .rows
+                .iter()
+                .filter(|it| day_of(it).as_ref() == Some(&day));
+            let many = is_whole.then(|| of_it.count());
+            children.push(Child::Day(day.clone(), many));
+            before = Some(day);
+        }
+        if let Some(section) = it.section.filter(|it| group != Some(*it)) {
+            let of_it = view.rows.iter().filter(|it| it.section == Some(section));
+            let waits = of_it.filter(|it| it.is_open()).count();
+            children.push(Child::Group(section, waits));
+            group = Some(section);
         }
         children.push(Child::Row(it));
     }
@@ -163,13 +182,13 @@ pub(super) fn place_of_the_selected(
     let at = children.iter().position(|it| match it {
         Child::Row(row) => view.selected.as_ref() == Some(&row.question.id),
         Child::Later(_) => view.is_at_later,
-        Child::Day(_) | Child::Older => false,
+        Child::Group(..) | Child::Day(..) | Child::Older => false,
     })?;
     let is_the_first = !children[..at].iter().any(|it| matches!(it, Child::Row(_)));
     Some(if is_the_first { 0 } else { at })
 }
 
-fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
+pub(super) fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let (bright, hover) = (theme.text, theme.hover);
     div()
@@ -193,7 +212,7 @@ fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stateful<Div> {
 }
 
 /// What I should know of the list that no row of it says.
-fn faults(view: &QuestionsView) -> Vec<String> {
+pub(super) fn faults(view: &QuestionsView) -> Vec<String> {
     let not_kept = view.not_kept.as_deref().map(words::is_not_kept);
     // Without a row the place of the question says it.
     let not_read = view.not_read.clone().filter(|_| !view.rows.is_empty());
@@ -206,7 +225,7 @@ fn faults(view: &QuestionsView) -> Vec<String> {
         .collect()
 }
 
-fn fault(says: String, theme: &Theme) -> Div {
+pub(super) fn fault(says: String, theme: &Theme) -> Div {
     div()
         .flex_none()
         .px(px(18.))
@@ -216,7 +235,7 @@ fn fault(says: String, theme: &Theme) -> Div {
         .child(says)
 }
 
-fn older(theme: &Theme, run: &Run) -> Stateful<Div> {
+pub(super) fn older(theme: &Theme, run: &Run) -> Stateful<Div> {
     let run = Rc::clone(run);
     let bright = theme.text;
     div()

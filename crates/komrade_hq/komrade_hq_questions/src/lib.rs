@@ -48,9 +48,9 @@ pub use question::{
 };
 pub use said::QuestionsMessage;
 pub use state::{
-    ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, NotKnown, QuestionsCommand,
-    QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs, RowView, SessionsMessage,
-    Shown,
+    ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, Look, NotKnown, QuestionsCommand,
+    QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs, RowView, Section,
+    SessionsMessage, Shown,
 };
 pub use wheel::{Distance, Fingers, Taller, Turn};
 pub use writing::{Began, Saying, Writing};

@@ -84,6 +84,16 @@ pub enum Shown {
     Away,
 }
 
+/// How the list is shown.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Look {
+    /// A table that fills the window. No key answers there: what I would answer is not in sight.
+    #[default]
+    Table,
+    /// A narrow list, with the question that I am at next to it.
+    WithTheQuestion,
+}
+
 /// Which questions are listed.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Filter {
@@ -106,7 +116,10 @@ pub enum QuestionsCommand {
     ToggleDecided,
     /// Read more of what is decided.
     ShowOlder,
-    /// Answer with what I have, or else with what is recommended. When I am at no question, show the first of those that
+    /// Go back from the question to the table.
+    ShowTable,
+    /// Open the question that I am at in the table. At a question, answer with what I have, or else with what is
+    /// recommended. When I am at no question, show the first of those that
     /// came, or go back when none did.
     GoOn,
     /// Take the answer with this number.
@@ -181,6 +194,7 @@ pub struct QuestionsView {
     /// How many wait for me, as the daemon counts them, less those that I answered here since.
     pub waits: usize,
     pub filter: Filter,
+    pub look: Look,
     /// The rows of the list, from top to bottom.
     pub rows: Vec<RowView>,
     pub selected: Option<ItemId>,
@@ -219,6 +233,7 @@ impl Default for QuestionsView {
         Self {
             waits: 0,
             filter: Filter::Open,
+            look: Look::Table,
             rows: Vec::new(),
             selected: None,
             came: 0,
@@ -275,6 +290,28 @@ pub struct RowView {
     pub mine: Option<MyAnswer>,
     /// Why it waits no more, for one that left.
     pub ended: Option<&'static str>,
+    /// The group that it is listed in. What is decided has none.
+    pub section: Option<Section>,
+}
+
+/// The groups of what is open, in their order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    HoldsSomethingUp,
+    StandsStill,
+    CanWait,
+    /// It came while I was there, and no row moves then.
+    CameSince,
+}
+
+impl Section {
+    pub(crate) fn of(open: &OpenQuestion) -> Self {
+        match (&open.question.facts.holds_up, open.standing) {
+            (Some(_), _) => Self::HoldsSomethingUp,
+            (None, Standing::StandsStill { .. }) => Self::StandsStill,
+            (None, Standing::WorksOn | Standing::NotKnown) => Self::CanWait,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,6 +340,7 @@ impl From<&OpenQuestion> for RowView {
             },
             mine: None,
             ended: None,
+            section: Some(Section::of(open)),
         }
     }
 }
@@ -378,6 +416,7 @@ pub struct QuestionsState {
     moving: Moving,
     wheel: Wheel,
     filter: Filter,
+    look: Look,
     /// What I did that `⌘Z` takes back, the last one at the end.
     did: Vec<Did>,
     answers: Answers,
@@ -405,6 +444,15 @@ impl QuestionsState {
         self.shown
     }
 
+    /// Whether the question that I am at is there with its answers.
+    pub(crate) fn shows_the_question(&self) -> bool {
+        match self.shown {
+            Shown::Briefing => true,
+            Shown::List => self.look == Look::WithTheQuestion,
+            Shown::BehindAnotherPlace | Shown::Away => false,
+        }
+    }
+
     /// The question that I am at.
     pub fn selected(&self) -> Option<&RowView> {
         let selected = self.view.selected.as_ref()?;
@@ -428,7 +476,7 @@ impl QuestionsState {
         let was_in_the_briefing = self.shown == Shown::Briefing;
         let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         let (was_shown, was_field) = (self.shown, self.field);
-        let was_filter = self.filter;
+        let (was_filter, was_look) = (self.filter, self.look);
         let has_ended = matches!(&input, QuestionsInput::Said(message) if ends_something(message));
         // Only what the daemon says changes a question under me.
         let was_asked = match input {
@@ -476,6 +524,7 @@ impl QuestionsState {
                     list = Listing::Anew;
                     self.open.leaves();
                     self.filter = Filter::Open;
+                    self.look = Look::Table;
                     self.log.select_the_first();
                 }
                 self.comes_to(shown);
@@ -524,7 +573,7 @@ impl QuestionsState {
             self.moving.come(was_at.clone(), from, now);
         }
         self.view.motion = self.moving.motion().clone();
-        self.settles_the_keys(was_asked, was_at.as_ref(), was_shown, now);
+        self.settles_the_keys(was_asked, was_at.as_ref(), (was_shown, was_look), now);
         events.extend(match (was_field, self.field) {
             (Field::HasNot, Field::HasTheKeys) => Some(QuestionsEvent::FieldEntered),
             // Whoever brought another screen put the keys there.
@@ -548,10 +597,10 @@ impl QuestionsState {
         &mut self,
         was_asked: Option<Option<(ItemId, Asked)>>,
         was_at: Option<&ItemId>,
-        was_shown: Shown,
+        was_shown: (Shown, Look),
         now: Timestamp,
     ) {
-        let is_another = self.open.selected() != was_at || self.shown != was_shown;
+        let is_another = self.open.selected() != was_at || (self.shown, self.look) != was_shown;
         if was_asked.is_some_and(|before| before != self.asks_me()) {
             self.rests_until = Some(now + ANSWERS_REST_FOR);
         } else if is_another {
@@ -566,7 +615,7 @@ impl QuestionsState {
         let is_typing = self.is_typing() && !is_another && self.filter == Filter::Open;
         let writing = self
             .selected()
-            .filter(|it| it.takes_an_answer() || is_typing);
+            .filter(|it| self.shows_the_question() && (it.takes_an_answer() || is_typing));
         let writing = writing.and_then(|it| self.writing_to(&it.question));
         if is_another || writing.is_none() {
             self.field = Field::HasNot;
@@ -704,13 +753,12 @@ impl QuestionsState {
     fn takes_an_answer(&self, now: Timestamp) -> Option<&Question> {
         // A clock that was set back holds no key for longer than it should.
         let rests = |until: Timestamp, so_long| now < until && until <= now + so_long;
-        let is_in_front = matches!(self.shown, Shown::List | Shown::Briefing);
         let rests = self.moving.is_coming(now)
             || self
                 .rests_until
                 .is_some_and(|until| rests(until, ANSWERS_REST_FOR));
         let row = self.selected().filter(|it| it.takes_an_answer())?;
-        (is_in_front && !rests).then_some(&row.question)
+        (self.shows_the_question() && !rests).then_some(&row.question)
     }
 
     /// Whether I am at the question for long enough to take an answer that nothing takes back.
@@ -795,10 +843,14 @@ impl QuestionsState {
                 }
                 (Shown::List | Shown::BehindAnotherPlace | Shown::Away, _) => {}
             },
-            QuestionsCommand::GoTo(id) => match self.filter {
-                Filter::Open => self.open.select(&id),
-                Filter::Decided => self.log.select(id),
-            },
+            QuestionsCommand::GoTo(id) => {
+                match self.filter {
+                    Filter::Open => self.open.select(&id),
+                    Filter::Decided => self.log.select(id),
+                }
+                self.look = Look::WithTheQuestion;
+            }
+            QuestionsCommand::ShowTable => self.look = Look::Table,
             QuestionsCommand::Show(filter) => self.filter = filter,
             QuestionsCommand::ShowOlder => {
                 let older = self.log.read_older();
@@ -811,6 +863,11 @@ impl QuestionsState {
                 }
             }
             QuestionsCommand::GoOn => {
+                let is_in_the_table = self.shown == Shown::List && self.look == Look::Table;
+                if is_in_the_table && self.view.selected.is_some() {
+                    self.look = Look::WithTheQuestion;
+                    return None;
+                }
                 if self.filter == Filter::Open && self.open.is_at_later() {
                     return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
                 }
@@ -858,7 +915,8 @@ impl QuestionsState {
             }
             // A click has put the keys there already, so this waits for no rest: only sending does.
             QuestionsCommand::EnterField => {
-                self.selected().filter(|it| it.takes_an_answer())?;
+                let selected = self.selected().filter(|it| it.takes_an_answer());
+                selected.filter(|_| self.shows_the_question())?;
                 self.field = Field::HasTheKeys;
             }
             QuestionsCommand::LeaveField => self.field = Field::HasNot,
@@ -975,10 +1033,17 @@ impl QuestionsState {
         };
         let is_at_later = self.filter == Filter::Open && self.open.is_at_later();
         let is_at_none = self.filter == Filter::Open && selected.is_none() && !is_at_later;
+        // The silence, and how many came since, stand in the place of the question.
+        let is_over = selected.is_none() && !rows.is_empty() && !rows.iter().any(RowView::is_open);
+        let look = match is_over {
+            true => Look::WithTheQuestion,
+            false => self.look,
+        };
         let addresses: Vec<_> = rows.iter().filter_map(address_of).collect();
         self.view = QuestionsView {
             waits,
             filter: self.filter,
+            look,
             selected: selected.cloned(),
             came: match is_at_none {
                 true => rows.iter().filter(|it| it.is_open()).count(),
@@ -1120,6 +1185,7 @@ impl From<DecidedQuestion> for RowView {
             is: RowIs::Decided(decided.ended),
             mine: None,
             ended: None,
+            section: None,
         }
     }
 }

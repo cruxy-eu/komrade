@@ -20,7 +20,7 @@ use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_mail::ui::MailPane;
 use komrade_hq_questions::ui::QuestionsPane;
-use komrade_hq_questions::{Filter, ItemId, QuestionsInput};
+use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
 use komrade_hq_shell::{
     Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
     ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
@@ -443,14 +443,15 @@ impl HqWindow {
     }
 
     /// Whether the questions are in front, which of them are listed, and the one that I am at.
-    fn at_the_questions(&self) -> (Screen, Filter, Option<ItemId>) {
+    fn at_the_questions(&self) -> (Screen, Look, Filter, Option<ItemId>) {
         let view = self.hq.view();
         let questions = view.questions;
-        (view.front, questions.filter, questions.selected.clone())
+        let selected = questions.selected.clone();
+        (view.front, questions.look, questions.filter, selected)
     }
 
     /// Scrolls to the question that I am at, when it is another one than `before` or I come in.
-    fn keep_the_question_in_sight(&self, before: &(Screen, Filter, Option<ItemId>)) {
+    fn keep_the_question_in_sight(&self, before: &(Screen, Look, Filter, Option<ItemId>)) {
         let now = self.at_the_questions();
         if matches!(now.0, Screen::Questions | Screen::Briefing) && now != *before {
             let view = self.hq.view().questions;
@@ -1486,7 +1487,7 @@ mod tests {
         let scene = fixtures::QuestionsScene::EachKind;
         let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
         cx.simulate_resize(size(px(1440.), px(860.)));
-        cx.simulate_keystrokes("g h m");
+        cx.simulate_keystrokes("g h enter m");
         cx.run_until_parked();
         cx.simulate_input("do not ");
         cx.run_until_parked();

@@ -4,12 +4,12 @@ use chrono::{FixedOffset, TimeDelta};
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
     AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown, OpenQuestion,
-    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Shown, Standing,
-    fixtures, words,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section, Shown,
+    Standing, fixtures, words,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_kernel::SessionId;
-use komrade_questions_api::ReadLog;
+use komrade_questions_api::{QuestionText, ReadLog};
 use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
 
 fn at(minutes: i64) -> Timestamp {
@@ -73,6 +73,43 @@ fn who_stands_still_longest_is_first_and_who_works_on_is_last() {
     let order = ["a", "b", "works", "quiet"].map(id);
     assert_eq!(rows(&state), order);
     assert_eq!(selected(&state), Some(id("a")));
+}
+
+#[test]
+fn what_holds_something_up_is_the_first_group_and_one_that_comes_has_a_group_at_the_end() {
+    let holds_up = |name, since| {
+        let mut open = asked(name, since);
+        open.question.facts.holds_up = Some(QuestionText::new("#108 cannot be merged"));
+        open
+    };
+    let works_on = || OpenQuestion {
+        standing: Standing::WorksOn,
+        ..asked("w", 0)
+    };
+    let mut state = with(vec![works_on(), asked("a", 1), holds_up("h", 5)]);
+    let sections = |state: &QuestionsState| -> Vec<_> {
+        let rows = state.view().rows.iter();
+        rows.map(|it| it.section.expect("it is open")).collect()
+    };
+    let first = [
+        Section::HoldsSomethingUp,
+        Section::StandsStill,
+        Section::CanWait,
+    ];
+    assert_eq!(rows(&state), ["h", "a", "w"].map(id));
+    assert_eq!(sections(&state), first);
+
+    // Its agent stands still now, and its row stays where it is all the same.
+    let now = vec![
+        asked("w", 6),
+        asked("a", 1),
+        holds_up("h", 5),
+        holds_up("n", 0),
+    ];
+    state.handle(QuestionsInput::Open(now), at(7));
+    assert_eq!(rows(&state), ["h", "a", "w", "n"].map(id));
+    assert_eq!(sections(&state)[..3], first);
+    assert_eq!(sections(&state)[3], Section::CameSince);
 }
 
 #[test]

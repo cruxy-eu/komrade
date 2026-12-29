@@ -812,8 +812,15 @@ A question that reaches me by the [Walkie Talkie](walkie-talkie.md#a-question-an
 It is a [place](#places) with a list of its own, so the list of the workspaces is not next to it.
 `⌘L` and `\` do nothing there, and the way back at the top says where it leads.
 
-- **The list is calm**: each question is one line, with a sign for what is no plain question, and the workspace of who asks.
-  *Open*: Tom wants it as a table later, with columns and groups.
+- **It begins as a table that fills the window**, one line for each question: its kind, what is asked, what waits for it, what is recommended, who asks and for how long that one stands still.
+  In `Decided` the columns are what waited, my answer and the time.
+  A question that nobody answered says so there, and never looks like one that I answered.
+- **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
+  `esc` goes back to the table, and from there to where I came from.
+  *Assumed*: the design shows the table alone, and not how a question is opened.
+- **No key answers in the table**, since the answers are not in sight there.
+- **What is open is in groups**: what holds something up, whose agent stands still, and what can wait.
+  In each of them who stands still longest is first.
 - **`Open` has what waits for me, with its number, and `Decided` what is over.**
   `A` goes to the other one, and back to the question that I was at.
 - **The number is the one of the menu bar**, less what I answered in this window and the daemon has not said yet.
@@ -836,7 +843,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 - **It opens at its first question**, each time that I come in from the workspaces.
 - **No row moves while I am there.**
   One that waits no more stays in its place, dimmed, and says so.
-  A new one joins at the end, and has its place in the order the next time.
+  A new one joins at the end, under "Came since", and has its place in the order the next time.
 - **`T` goes to the session that asks.**
   *Assumed*: one that is in no workspace has no tab, so it opens in my terminal.
   When the session is gone, a [toast](#toasts) says so.
@@ -892,7 +899,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 
 | Key | Does |
 |---|---|
-| `⏎` | Takes what is recommended, and where I can choose several it says that this is all. In the field it sends my words |
+| `⏎` | Opens the question in [the table](#the-screen-of-the-questions). At a question it takes what is recommended, and where I can choose several it says that this is all. In the field it sends my words |
 | `1` … `8` | Takes that answer. Where I can choose several, the same key again leaves it out |
 | `0` | "None of these" |
 | `D` | "You decide" |
@@ -904,7 +911,7 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
-| `esc` | Leaves the field. Without one, goes back |
+| `esc` | Leaves the field. Without one, goes back, from a question in the Hotline to the table |
 
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
 - **A blue frame is around the answer that `⏎` takes**, and around none where `⏎` takes none: on what nothing takes back, on what is answered in its terminal, and while there is a draft.
