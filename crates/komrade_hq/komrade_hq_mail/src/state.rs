@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
 use komrade_hq_replies::{Drafts, ReplyCommand};
-use komrade_hq_shell::{Attention, RESTS_AFTER, Timestamp, Within};
+use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
@@ -14,7 +14,6 @@ use komrade_walkie_talkie_api::{
 
 use crate::answering::{Answering, Brings, ReplyTo};
 use crate::list::{Filter, List, Listed, Toward};
-use crate::names::Names;
 use crate::reading::{Knows, QuestionId, Reading};
 use crate::view::{Contact, MailView, Older, OpenView, ReplyAt, ReplyView, Shown};
 
@@ -23,6 +22,10 @@ const MOST_OF_A_WORKSPACE: usize = 50;
 
 /// How long after a question to the daemon that failed it is asked again.
 pub(crate) const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
+
+/// How long the keys that answer rest once another screen opened a safehouse. A quick run of keys down a list would
+/// otherwise answer a question that I did not read.
+const ANSWERS_REST_FOR: TimeDelta = TimeDelta::seconds(1);
 
 /// What a list says over a daemon of before the mail.
 const NOT_SERVED: &str = "the daemon does not serve mail";
@@ -40,6 +43,12 @@ pub enum MailInput {
     /// Mail is in sight there, or nowhere.
     InSight(Option<Shown>),
     Window(Attention),
+    /// Open `safehouse` at `message` in the place, which is in sight: another screen shows that message. The keys that
+    /// answer rest for a moment, so one that was meant for the screen before sends nothing.
+    OpenAt {
+        safehouse: SafehouseId,
+        message: MessageId,
+    },
     /// The keys went out of the mail that is in sight, to another part of the window.
     KeysLeft,
     /// The place lists what is within this alone.
@@ -187,6 +196,8 @@ pub enum MailEvent {
     WaitsForMe(Vec<Waiting>),
     /// What waits for me is not known any more: the daemon that answers does not serve mail.
     WaitsNotKnown,
+    /// [`MailInput::OpenAt`] named a safehouse that is not listed.
+    NotListed,
     /// I want to go to this workspace.
     WorkspaceAsked(WorkspaceAddress),
     /// I did this with a reply. The app holds what I have for each message, and hands it back as [`MailInput::Drafts`].
@@ -305,8 +316,14 @@ pub struct MailState {
     pub(crate) drafts: Drafts,
     /// The reply that I am at.
     pub(crate) answering: Option<Answering>,
-    /// The message that I asked for last by a key that did nothing else.
+    /// The message that has to come on the screen: a key asked for it that did nothing else, or another screen did.
     pub(crate) brings: Option<Brings>,
+    /// How many were asked for in this window.
+    pub(crate) brought: u64,
+    /// The message at which another screen opened its safehouse, until it is there.
+    opens_at: Option<(SafehouseId, MessageId)>,
+    /// Until when the keys that answer do nothing.
+    rests_until: Option<Timestamp>,
     view: MailView,
 }
 
@@ -334,6 +351,9 @@ impl MailState {
             drafts: Drafts::default(),
             answering: None,
             brings: None,
+            brought: 0,
+            opens_at: None,
+            rests_until: None,
             view: MailView::default(),
         }
     }
@@ -356,6 +376,8 @@ impl MailState {
     pub fn handle(&mut self, input: MailInput, now: Timestamp) -> Vec<MailEvent> {
         let mut events = Vec::new();
         match input {
+            MailInput::Command(MailCommand::ChooseOption { .. } | MailCommand::Send)
+                if self.rests_until.is_some_and(|it| now < it) => {}
             MailInput::Command(command) => match self.answers(&command) {
                 Some(done) => events.extend(done),
                 None => events.extend(self.command(command, now)),
@@ -374,6 +396,9 @@ impl MailState {
                 self.in_sight = shown;
             }
             MailInput::Window(attention) => self.window = attention,
+            MailInput::OpenAt { safehouse, message } => {
+                events.extend(self.opens_at(safehouse, message, now));
+            }
             MailInput::KeysLeft => self.keys_left(),
             MailInput::ListWithin(within) => {
                 self.within = within;
@@ -427,6 +452,7 @@ impl MailState {
         self.remember_what_waits();
         self.open_at_what_is_unread();
         events.extend(self.leaves_a_reply_that_is_over());
+        self.brings_what_it_opened_at();
         self.go_on_to_what_came();
         events.extend(self.marks_what_i_look_at());
         self.view.open = self.open_view();
@@ -450,6 +476,39 @@ impl MailState {
                     self.revision = change.revision;
                 }
             }
+        }
+    }
+
+    fn opens_at(
+        &mut self,
+        safehouse: SafehouseId,
+        message: MessageId,
+        now: Timestamp,
+    ) -> Option<MailEvent> {
+        let list = self.lists.get_mut(&Shown::Place);
+        let Some(list) = list.filter(|it| it.has(&safehouse)) else {
+            return Some(MailEvent::NotListed);
+        };
+        list.choose(&safehouse);
+        self.opens_at = Some((safehouse, message));
+        self.rests_until = Some(now + ANSWERS_REST_FOR);
+        self.leaves_the_reply()
+    }
+
+    fn brings_what_it_opened_at(&mut self) {
+        let opened = self.open_in_sight().cloned();
+        self.opens_at
+            .take_if(|(safehouse, _)| opened.as_ref() != Some(safehouse));
+        let is_there = |mail: &Self, id: &MessageId| mail.message(id).is_some();
+        let arrived = self.opens_at.as_ref();
+        if let Some((_, message)) = arrived.filter(|(_, it)| is_there(self, it)).cloned() {
+            self.opens_at = None;
+            self.brings_in_sight(message);
+        }
+        // One of a safehouse that I left would come on the screen again when I am back.
+        let brings = self.brings.as_ref();
+        if brings.is_some_and(|it| !is_there(self, &it.message)) {
+            self.brings = None;
         }
     }
 

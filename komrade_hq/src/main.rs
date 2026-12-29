@@ -98,10 +98,15 @@ mod mac {
         #[arg(long, requires = "screenshot")]
         factories: bool,
 
-        /// Open the Walkie Talkie on `unread`, `waits` or `all` of its safehouses before the window is drawn
+        /// Open the Walkie Talkie on `unread` or `all` of its safehouses before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILTER", requires = "screenshot", value_parser = mail_filter)]
         mail: Option<komrade_hq_mail::Filter>,
+
+        /// With `--fixtures`, open the Hotline before the window is drawn, with `silence`: nothing waits for an answer
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = hotline)]
+        hotline: Option<komrade_hq::hq::fixtures::HotlineScene>,
 
         /// Open the menu of the first session before the window is drawn
         #[cfg(feature = "screenshot")]
@@ -162,10 +167,9 @@ mod mac {
         use komrade_hq_mail::Filter;
         match written {
             "unread" => Ok(Filter::Unread),
-            "waits" => Ok(Filter::WaitsForMe),
             "all" => Ok(Filter::All),
             _ => Err(format!(
-                "`{written}` is no filter, as `unread`, `waits` and `all` are"
+                "`{written}` is no filter, as `unread` and `all` are"
             )),
         }
     }
@@ -223,6 +227,15 @@ mod mac {
             "lost" => Ok(TerminalScene::Lost),
             "ended" => Ok(TerminalScene::Ended),
             _ => Err(format!("`{written}` is no terminal, as `agent` is")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn hotline(written: &str) -> Result<komrade_hq::hq::fixtures::HotlineScene, String> {
+        use komrade_hq::hq::fixtures::HotlineScene;
+        match written {
+            "silence" => Ok(HotlineScene::Silence),
+            _ => Err(format!("`{written}` is no scene, as `silence` is")),
         }
     }
 
@@ -330,6 +343,11 @@ mod mac {
             None => source,
         };
         #[cfg(feature = "screenshot")]
+        let source = match args.hotline {
+            Some(scene) => Source::FixturesHotline(scene),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
             use komrade_hq::hq::Command;
             use komrade_hq_change::ChangeCommand;
@@ -359,6 +377,9 @@ mod mac {
                     Command::Mail(komrade_hq_mail::MailCommand::Show { filter }),
                 ]
             });
+            let hotline = args.hotline.map(|_| {
+                Command::Shell(ShellCommand::GoToOrLeave(komrade_hq_shell::Screen::Hotline))
+            });
             let collapsed = args
                 .collapse
                 .map(|heading| Command::Inbox(InboxCommand::ToggleHeading { heading }));
@@ -370,6 +391,7 @@ mod mac {
                 .chain(factories)
                 .chain(session_menu)
                 .chain(mail)
+                .chain(hotline)
                 .collect();
             let selected = args.select.into_iter().flat_map(|(from, to)| {
                 [

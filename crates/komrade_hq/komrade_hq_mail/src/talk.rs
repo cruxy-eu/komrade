@@ -4,11 +4,10 @@
 use std::collections::BTreeSet;
 
 use chrono::{FixedOffset, TimeDelta};
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Names, Timestamp};
 use komrade_kernel::{Address, MessageId};
 use komrade_walkie_talkie_api::{KeptMessage, Kind, Message};
 
-use crate::names::Names;
 use crate::words;
 
 /// How long after the message before it one still goes on from it.

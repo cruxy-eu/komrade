@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq::factories::{FactoriesCommand, FactoriesEvent};
 use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
@@ -11,6 +12,7 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
     Subject, TreeRow,
 };
+use komrade_hq_hotline::{Closer, Decided, HotlineCommand, ItemId};
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, Filter, InboxCommand, InboxEvent, InboxInput, SelectedRow,
     Sign,
@@ -1215,6 +1217,7 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
         .map(|it| it.0)
         .chain(of_the_terminal)
         .chain(of_the_mail)
+        .chain(komrade_hq_hotline::COMMANDS.iter().map(|it| it.name))
         .collect();
     for (at, name) in names.iter().enumerate() {
         assert!(!names[at + 1..].contains(name), "two are called `{name}`");
@@ -1262,11 +1265,12 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..11],
+        commands[..12],
         [
             "Filter: Inbox",
             "New workspace",
             "Walkie Talkie",
+            "Hotline",
             "Refresh",
             "New session",
             "Go to its session",
@@ -1438,7 +1442,8 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let keys = hq.view().keys.expect("the list of every key");
     let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.keys);
     let commands = every_command().into_iter().map(|it| it.1);
-    let with_a_key = commands.chain(of_the_mail);
+    let of_the_hotline = komrade_hq_hotline::COMMANDS.iter().map(|it| it.keys);
+    let with_a_key = commands.chain(of_the_mail).chain(of_the_hotline);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
@@ -2504,22 +2509,29 @@ fn g_and_w_go_to_the_workspace_of_the_open_safehouse() {
     assert_eq!(selected.title, "spike");
 }
 
-#[test]
-fn the_card_over_the_inbox_opens_the_place_on_what_waits_for_me() {
+/// The Hotline over the fixtures, with a question of each kind.
+fn at_the_hotline(made_up: &mut fixtures::MadeUp) -> Hq {
     let mut hq = over_the_fixtures();
-    hq.handle(Input::Mail(fixtures::mail_at(morning())), morning());
+    let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+    does(&mut hq, sessions, made_up);
+    let mail = Input::Mail(fixtures::mail_with_questions_at(morning()));
+    does(&mut hq, mail, made_up);
+    keys(&mut hq, &["g", "h"], morning(), made_up);
+    assert_eq!(hq.view().front, Screen::Hotline);
+    hq
+}
 
-    let open = Command::Inbox(InboxCommand::OpenMail);
-    hq.handle(Input::Command(open), morning());
-
-    assert_eq!(hq.view().front, Screen::WalkieTalkie);
-    let list = hq.view().mail.list.as_ref().expect("a list");
-    let on = list.filters.iter().find(|it| it.is_on);
-    assert_eq!(
-        on.map(|it| it.filter),
-        Some(komrade_hq_mail::Filter::WaitsForMe)
-    );
-    assert_eq!(list.rows.len(), 1);
+/// Presses each of `keys` at `now`, and takes in what comes of it.
+fn keys(hq: &mut Hq, keys: &[&str], now: Timestamp, made_up: &mut fixtures::MadeUp) {
+    for key in keys {
+        if let Pressed::Runs(command) = hq.key(key, now) {
+            for effect in hq.handle(Input::Command(command), now) {
+                for answer in made_up.answers(effect, now) {
+                    does(hq, answer, made_up);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -2536,7 +2548,8 @@ fn the_word_hotline_counts_what_waits_for_my_answer_and_leads_to_it() {
 
     let answer = Command::Inbox(InboxCommand::OpenHotline);
     hq.handle(Input::Command(answer), morning());
-    assert_eq!(hq.view().front, Screen::WalkieTalkie);
+    assert_eq!(hq.view().front, Screen::Hotline);
+    assert_eq!(hq.view().hotline.rows.len(), 2);
 
     hq.handle(Input::MailEnded, noon());
     hq.handle(Input::MailRefused(Refusal::Unreachable), noon());
@@ -2548,24 +2561,120 @@ fn the_word_hotline_counts_what_waits_for_my_answer_and_leads_to_it() {
 }
 
 #[test]
-fn the_card_over_the_inbox_ends_a_search_of_before() {
-    let mut hq = at_my_mail();
-    press(&mut hq, "/");
-    let query = "no such words".to_owned();
-    in_the_mail(&mut hq, MailCommand::Search { query });
-    in_the_mail(&mut hq, MailCommand::KeepSearch);
-    hq.handle(
-        Input::Command(Command::Shell(ShellCommand::Show(Screen::Workspace))),
-        morning(),
+fn the_scene_of_silence_has_nothing_that_waits() {
+    let mut hq = over_the_fixtures();
+    let scene = fixtures::HotlineScene::Silence;
+    hq.handle(Input::Sessions(scene.sessions_at(morning())), morning());
+    hq.handle(Input::Mail(scene.mail_at(morning())), morning());
+    let hotline = Command::Shell(ShellCommand::GoToOrLeave(Screen::Hotline));
+    hq.handle(Input::Command(hotline), morning());
+    assert_eq!(hq.view().inbox.hotline, 0);
+    assert_eq!(hq.view().hotline.came_since_the_silence, Some(0));
+}
+
+#[test]
+fn the_word_and_the_inbox_let_go_of_a_blocked_session_at_the_same_moment() {
+    let mut hq = Hq::new();
+    hq.handle(Input::Sessions(fixtures::sessions_at(morning())), morning());
+    hq.handle(Input::SessionsEnded, morning());
+    assert_eq!(hq.view().inbox.hotline, 1);
+
+    let later = morning() + komrade_hq_shell::SESSIONS_HOLD_FOR;
+    assert!(hq.wakes_at().is_some_and(|it| it <= later));
+    hq.handle(Input::TimePassed, later);
+    assert_eq!(hq.view().inbox.hotline, 0);
+}
+
+#[test]
+fn the_same_keys_and_escape_go_back_from_the_hotline() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_hotline(made_up);
+    keys(&mut hq, &["g", "h"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::Workspace);
+    keys(&mut hq, &["g", "h"], noon(), made_up);
+    keys(&mut hq, &["escape"], noon(), made_up);
+    assert_eq!(hq.view().front, Screen::Workspace);
+}
+
+#[test]
+fn enter_on_each_row_opens_its_safehouse_and_escape_comes_back_to_the_row() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_hotline(made_up);
+    let rows = hq.view().hotline.rows.clone();
+    let questions = rows.iter().filter_map(|it| it.item.question());
+    for question in questions {
+        let id = ItemId::Message(question.message.clone());
+        let select = Command::Hotline(HotlineCommand::Select(id));
+        does(&mut hq, Input::Command(select), made_up);
+        keys(&mut hq, &["enter"], noon(), made_up);
+
+        assert_eq!(hq.view().front, Screen::WalkieTalkie);
+        let open = hq.view().mail.open.as_ref().expect("a safehouse is open");
+        assert_eq!(open.id, question.safehouse);
+        let brings = open.brings.as_ref().map(|it| &it.message);
+        assert_eq!(brings, Some(&question.message));
+        let selected = hq.view().hotline.selected.clone();
+        keys(&mut hq, &["escape"], noon(), made_up);
+        assert_eq!(hq.view().front, Screen::Hotline);
+        assert_eq!(hq.view().hotline.selected, selected);
+        assert_eq!(hq.view().hotline.rows.len(), rows.len());
+    }
+}
+
+#[test]
+fn a_quick_digit_and_enter_send_nothing_for_a_final_question_that_a_row_opened() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_hotline(made_up);
+    let mut rows = hq.view().hotline.rows.iter();
+    let row = rows.find(|it| it.decided == Decided::Closer(Closer::Final));
+    let id = row.expect("one is final").item.id();
+    let open = Command::Hotline(HotlineCommand::Open(id));
+    does(&mut hq, Input::Command(open), made_up);
+    sees_the_last_message(&mut hq);
+
+    let quick = morning() + TimeDelta::milliseconds(900);
+    for key in ["1", "enter"] {
+        if let Pressed::Runs(command) = hq.key(key, quick) {
+            let effects = hq.handle(Input::Command(command), quick);
+            assert!(!effects.iter().any(|it| matches!(it, Effect::Reply { .. })));
+        }
+    }
+    let replies = &hq.view().mail.open.as_ref().unwrap().replies;
+    assert!(replies.iter().all(|it| it.draft.is_empty()));
+
+    let mut sent = 0;
+    for key in ["1", "enter"] {
+        if let Pressed::Runs(command) = hq.key(key, noon()) {
+            let effects = hq.handle(Input::Command(command), noon());
+            let replies = effects
+                .iter()
+                .filter(|it| matches!(it, Effect::Reply { .. }));
+            sent += replies.count();
+        }
+    }
+    assert_eq!(sent, 1, "after that second they answer");
+}
+
+#[test]
+fn t_on_the_hotline_goes_to_the_session_that_asks_and_not_to_the_one_in_front() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_hotline(made_up);
+    let selected = hq.view().hotline.selected.clone();
+    let mut rows = hq.view().hotline.rows.iter();
+    let row = rows.find(|it| Some(it.item.id()) == selected);
+    let session = row.and_then(|it| it.item.session()).cloned();
+
+    keys(&mut hq, &["t"], noon(), made_up);
+
+    let view = hq.view();
+    assert_eq!(view.front, Screen::Workspace);
+    let at = view.tabs.panes.iter().filter_map(|it| it.front());
+    let at = at.map(|it| it.tab.clone());
+    let at: Vec<_> = at.collect();
+    assert_eq!(
+        at,
+        session.map(Tab::Session).into_iter().collect::<Vec<_>>()
     );
-
-    let open = Command::Inbox(InboxCommand::OpenMail);
-    hq.handle(Input::Command(open), morning());
-
-    let list = hq.view().mail.list.as_ref().expect("a list");
-    assert_eq!(list.search, None);
-    assert_eq!((list.empty, list.rows.len()), (None, 1));
-    assert_eq!(hq.view().focus, Focus::Tab);
 }
 
 /// The request and the body of the one reply among `effects`.

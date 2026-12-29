@@ -13,6 +13,8 @@ pub enum Group {
     CloserLook,
     /// Nobody waits for my answer any more.
     WentOnWithoutMe,
+    /// It came while I was there, and stands in its own group the next time.
+    JustCame,
 }
 
 impl Group {

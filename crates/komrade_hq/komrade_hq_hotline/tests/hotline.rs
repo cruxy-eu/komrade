@@ -3,17 +3,18 @@
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_hotline::{
-    Closer, Decided, Group, HotlineEvent, HotlineInput, HotlineState, Item, ItemId, RowView,
-    Standing, fixtures,
+    Closer, Decided, Group, HotlineCommand, HotlineEvent, HotlineInput, HotlineState, Item, ItemId,
+    Left, NoText, RowView, Shown, Standing, Version, fixtures,
 };
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Focus, SESSIONS_HOLD_FOR, SessionName, Timestamp};
 use komrade_kernel::{MessageId, SessionId};
 use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
     TerminalState,
 };
 use komrade_walkie_talkie_api::{
-    Asks, Choice, Cut, Kind, MailText, MyMail, MyMailChange, Undoing, Waiting, WentOnWithoutMe,
+    Asks, Choice, Cut, KeptMessage, Kind, ListMessages, ListedMessages, MailText, Message,
+    MessagesOf, MyMail, MyMailChange, Scope, Since, Undoing, Waiting, WentOnWithoutMe, Writer,
 };
 
 const API: &str = "api";
@@ -140,10 +141,23 @@ fn sessions(sessions: Vec<Session>) -> HotlineInput {
     HotlineInput::Sessions(snapshot(1, list))
 }
 
+/// The moment of whatever happens in a test, unless it says another one.
+fn now() -> Timestamp {
+    at(600)
+}
+
+fn takes(hotline: &mut HotlineState, input: HotlineInput) -> Vec<HotlineEvent> {
+    hotline.handle(input, now())
+}
+
+fn does(hotline: &mut HotlineState, command: HotlineCommand) -> Vec<HotlineEvent> {
+    takes(hotline, HotlineInput::Command(command))
+}
+
 fn hotline(waits: Vec<Waiting>, runs: Vec<Session>) -> HotlineState {
     let mut hotline = HotlineState::default();
-    hotline.handle(sessions(runs));
-    hotline.handle(mine(waits, Vec::new()));
+    takes(&mut hotline, sessions(runs));
+    takes(&mut hotline, mine(waits, Vec::new()));
     hotline
 }
 
@@ -208,7 +222,10 @@ fn what_is_decided_here_comes_before_a_closer_look_and_what_went_on_without_me_i
         ..question(2, API)
     };
     let waits = vec![escalation, question(4, API)];
-    hotline.handle(mine(waits, vec![went_on(5, question(1, API))]));
+    takes(
+        &mut hotline,
+        mine(waits, vec![went_on(5, question(1, API))]),
+    );
 
     assert_eq!(ids(&hotline), messages([4, 2, 1]));
     let groups: Vec<_> = hotline.view().rows.iter().map(|it| it.group).collect();
@@ -299,27 +316,27 @@ fn the_number_is_said_when_it_changes_and_counts_nothing_that_went_on_without_me
     let two = vec![question(1, API), question(2, API)];
     let gone_on = vec![went_on(4, question(3, API))];
     assert_eq!(
-        hotline.handle(mine(two.clone(), gone_on)),
+        takes(&mut hotline, mine(two.clone(), gone_on)),
         [HotlineEvent::Waits(2)]
     );
     assert_eq!(hotline.view().rows.len(), 3);
 
     let blocked = session(DOCS, asks_for(BlockedOn::Permission));
-    let blocked = hotline.handle(sessions(vec![blocked]));
+    let blocked = takes(&mut hotline, sessions(vec![blocked]));
     assert_eq!(blocked, [HotlineEvent::Waits(3)]);
     let works = session(API, Some(AgentState::Working));
     let works = SessionListChange::SessionChanged {
         session: Box::new(works),
     };
-    let same = hotline.handle(HotlineInput::Sessions(change(2, works)));
+    let same = takes(&mut hotline, HotlineInput::Sessions(change(2, works)));
     assert_eq!(same, [], "as many wait as before");
 
     assert_eq!(
-        hotline.handle(HotlineInput::MailNotServed),
+        takes(&mut hotline, HotlineInput::MailNotServed),
         [HotlineEvent::Waits(1)]
     );
     assert_eq!(
-        hotline.handle(HotlineInput::SessionsNotServed),
+        takes(&mut hotline, HotlineInput::SessionsNotServed),
         [HotlineEvent::Waits(0)]
     );
     assert_eq!(hotline.view().rows, []);
@@ -333,11 +350,11 @@ fn a_question_keeps_its_name_when_its_agent_goes_on_without_me() {
     let left = MyMailChange::WaitingLeft {
         message: message(1),
     };
-    hotline.handle(HotlineInput::Mine(change(2, left)));
+    takes(&mut hotline, HotlineInput::Mine(change(2, left)));
     let went = MyMailChange::WentOnChanged {
         went_on: Box::new(went_on(9, question(1, API))),
     };
-    hotline.handle(HotlineInput::Mine(change(3, went)));
+    takes(&mut hotline, HotlineInput::Mine(change(3, went)));
 
     assert_eq!(ids(&hotline), before);
 }
@@ -373,25 +390,29 @@ fn a_question_keeps_the_longest_text_that_it_ever_had_whatever_my_mailbox_leaves
         waiting: Box::new(with_text(1, body)),
     };
     let more = change(2, told_again("0123456789"));
-    assert_eq!(hotline.handle(HotlineInput::Mine(more)), [], "none is new");
+    assert_eq!(
+        takes(&mut hotline, HotlineInput::Mine(more)),
+        [],
+        "none is new"
+    );
     assert_eq!(texts(&hotline), whole);
     let nothing = change(3, told_again(""));
-    assert_eq!(hotline.handle(HotlineInput::Mine(nothing)), []);
+    assert_eq!(takes(&mut hotline, HotlineInput::Mine(nothing)), []);
     assert_eq!(texts(&hotline), whole);
 
     // The daemon was away, and says all of it anew.
-    hotline.handle(HotlineInput::MailNotServed);
-    hotline.handle(mine(vec![with_text(1, "")], Vec::new()));
+    takes(&mut hotline, HotlineInput::MailNotServed);
+    takes(&mut hotline, mine(vec![with_text(1, "")], Vec::new()));
     assert_eq!(texts(&hotline), whole);
 
     let left = MyMailChange::WaitingLeft {
         message: message(1),
     };
-    hotline.handle(HotlineInput::Mine(change(4, left)));
+    takes(&mut hotline, HotlineInput::Mine(change(4, left)));
     let went = MyMailChange::WentOnChanged {
         went_on: Box::new(went_on(9, with_text(1, ""))),
     };
-    hotline.handle(HotlineInput::Mine(change(5, went)));
+    takes(&mut hotline, HotlineInput::Mine(change(5, went)));
     assert_eq!(texts(&hotline), whole);
 }
 
@@ -403,14 +424,14 @@ fn a_question_never_gets_the_text_of_another_one_that_had_its_id() {
         sent_at: at(7),
         ..with_text(1, body)
     };
-    hotline.handle(mine(vec![another("")], Vec::new()));
+    takes(&mut hotline, mine(vec![another("")], Vec::new()));
     assert_eq!(texts(&hotline), [(String::new(), Some(Cut { of: 10 }))]);
 
     let short_and_whole = Waiting {
         cut: None,
         ..another("abc")
     };
-    hotline.handle(mine(vec![short_and_whole], Vec::new()));
+    takes(&mut hotline, mine(vec![short_and_whole], Vec::new()));
     assert_eq!(texts(&hotline), [("abc".to_owned(), None)]);
 }
 
@@ -421,11 +442,11 @@ fn a_change_that_came_before_the_snapshot_counts_no_more() {
         message: message(1),
     };
     assert_eq!(
-        hotline.handle(HotlineInput::Mine(change(1, left.clone()))),
+        takes(&mut hotline, HotlineInput::Mine(change(1, left.clone()))),
         []
     );
     assert_eq!(
-        hotline.handle(HotlineInput::Mine(change(2, left))),
+        takes(&mut hotline, HotlineInput::Mine(change(2, left))),
         [HotlineEvent::Waits(0)]
     );
 }
@@ -434,7 +455,10 @@ fn a_change_that_came_before_the_snapshot_counts_no_more() {
 fn the_fixtures_have_a_row_of_each_group_and_a_reason_of_each_kind_that_a_message_has() {
     let mut hotline = HotlineState::default();
     let now = at(600);
-    hotline.handle(mine(fixtures::waiting_at(now), fixtures::went_on_at(now)));
+    takes(
+        &mut hotline,
+        mine(fixtures::waiting_at(now), fixtures::went_on_at(now)),
+    );
 
     let rows = &hotline.view().rows;
     let of = |group| rows.iter().filter(move |it| it.group == group);
@@ -449,4 +473,370 @@ fn the_fixtures_have_a_row_of_each_group_and_a_reason_of_each_kind_that_a_messag
     let went_on: Vec<&RowView> = of(Group::WentOnWithoutMe).collect();
     assert!(matches!(went_on.as_slice(), [row] if matches!(row.item, Item::WentOn(_))));
     assert_eq!(hotline.view().waits, 5);
+}
+
+/// The place over `waits`, which I am in.
+fn in_the_place(waits: Vec<Waiting>) -> HotlineState {
+    let mut hotline = hotline(waits, Vec::new());
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    hotline
+}
+
+fn comes(hotline: &mut HotlineState, revision: u64, waiting: Waiting) -> Vec<HotlineEvent> {
+    let waiting = Box::new(waiting);
+    let waits = MyMailChange::WaitingChanged { waiting };
+    takes(hotline, HotlineInput::Mine(change(revision, waits)))
+}
+
+fn goes(hotline: &mut HotlineState, revision: u64, number: u64) -> Vec<HotlineEvent> {
+    let left = MyMailChange::WaitingLeft {
+        message: message(number),
+    };
+    takes(hotline, HotlineInput::Mine(change(revision, left)))
+}
+
+fn left(hotline: &HotlineState) -> Vec<Option<Left>> {
+    hotline.view().rows.iter().map(|it| it.left).collect()
+}
+
+fn groups(hotline: &HotlineState) -> Vec<Group> {
+    hotline.view().rows.iter().map(|it| it.group).collect()
+}
+
+fn selected(hotline: &HotlineState) -> Option<ItemId> {
+    hotline.view().selected.clone()
+}
+
+fn opens(number: u64) -> HotlineEvent {
+    HotlineEvent::SafehouseAsked {
+        safehouse: format!("sh-7f3a9c-{number}").parse().unwrap(),
+        message: message(number),
+    }
+}
+
+#[test]
+fn no_row_moves_while_i_am_there_and_what_comes_joins_at_the_end_until_i_come_in_again() {
+    let mut hotline = in_the_place(vec![question(1, API), question(2, API)]);
+
+    comes(&mut hotline, 2, holding_up(3, API));
+    assert_eq!(ids(&hotline), messages([1, 2, 3]));
+    let every = [Group::DecideHere, Group::DecideHere, Group::JustCame];
+    assert_eq!(groups(&hotline), every);
+
+    let works = vec![session(API, Some(AgentState::Working))];
+    takes(&mut hotline, sessions(works));
+    assert_eq!(ids(&hotline), messages([1, 2, 3]));
+
+    takes(&mut hotline, HotlineInput::Place(Shown::BehindAnotherPlace));
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    assert_eq!(groups(&hotline), every, "a safehouse is no way out of it");
+
+    takes(&mut hotline, HotlineInput::Place(Shown::Away));
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    assert_eq!(ids(&hotline), messages([3, 1, 2]));
+    assert_eq!(groups(&hotline), [Group::DecideHere; 3]);
+}
+
+#[test]
+fn a_row_that_is_over_stays_where_it_is_until_i_come_in_again() {
+    let mut hotline = in_the_place(vec![question(1, API), question(2, API)]);
+
+    assert_eq!(goes(&mut hotline, 2, 1), [HotlineEvent::Waits(1)]);
+    assert_eq!(ids(&hotline), messages([1, 2]));
+    assert_eq!(left(&hotline), [Some(Left::WaitsNoMore), None]);
+
+    comes(&mut hotline, 3, question(1, API));
+    assert_eq!(left(&hotline), [None, None], "it waits again");
+
+    goes(&mut hotline, 4, 1);
+    takes(&mut hotline, HotlineInput::Place(Shown::Away));
+    assert_eq!(ids(&hotline), messages([2]));
+}
+
+#[test]
+fn nothing_can_be_done_with_a_row_that_is_over_and_the_keys_pass_it() {
+    let waits = vec![question(1, API), question(2, API), question(3, API)];
+    let mut hotline = in_the_place(waits);
+    goes(&mut hotline, 2, 2);
+
+    let over = ItemId::Message(message(2));
+    assert_eq!(
+        does(&mut hotline, HotlineCommand::Open(over.clone())),
+        [opens(1)]
+    );
+    does(&mut hotline, HotlineCommand::Select(over));
+    assert_eq!(selected(&hotline), Some(ItemId::Message(message(1))));
+    does(&mut hotline, HotlineCommand::Next);
+    assert_eq!(selected(&hotline), Some(ItemId::Message(message(3))));
+
+    goes(&mut hotline, 3, 3);
+    assert_eq!(does(&mut hotline, HotlineCommand::OpenSelected), []);
+    does(&mut hotline, HotlineCommand::Previous);
+    assert_eq!(selected(&hotline), Some(ItemId::Message(message(1))));
+}
+
+#[test]
+fn a_question_asked_in_the_place_of_another_one_takes_its_row_and_says_so() {
+    let mut hotline = in_the_place(vec![question(1, API), question(2, API)]);
+    let better = Waiting {
+        instead_of: Some(message(1)),
+        ..question(3, API)
+    };
+
+    // The daemon tells of the new one first, and for a moment the two wait next to one another.
+    let events = comes(&mut hotline, 2, better);
+    assert_eq!(events, [], "as many wait as before");
+    assert_eq!(ids(&hotline), messages([3, 2]));
+    assert_eq!(goes(&mut hotline, 3, 1), []);
+
+    assert_eq!(ids(&hotline), messages([3, 2]));
+    assert_eq!(selected(&hotline), Some(ItemId::Message(message(3))));
+    let versions: Vec<_> = hotline.view().rows.iter().map(|it| it.version).collect();
+    assert_eq!(versions, [Version::InPlaceOfAnother, Version::AsItWas]);
+}
+
+#[test]
+fn a_question_whose_agent_goes_on_stays_in_its_row() {
+    let mut hotline = in_the_place(vec![question(1, API), question(2, API)]);
+
+    goes(&mut hotline, 2, 1);
+    let went = MyMailChange::WentOnChanged {
+        went_on: Box::new(went_on(9, question(1, API))),
+    };
+    takes(&mut hotline, HotlineInput::Mine(change(3, went)));
+
+    assert_eq!(ids(&hotline), messages([1, 2]));
+    assert_eq!(left(&hotline), [None, None]);
+    assert!(matches!(hotline.view().rows[0].item, Item::WentOn(_)));
+}
+
+#[test]
+fn an_escalation_that_i_opened_says_that_i_read_it_and_another_one_does_not() {
+    let escalation = |number| Waiting {
+        kind: Kind::Escalation,
+        ..question(number, API)
+    };
+    let mut hotline = in_the_place(vec![escalation(1), escalation(2), question(3, API)]);
+    let first = ItemId::Message(message(1));
+    let waits = ItemId::Message(message(3));
+
+    assert_eq!(does(&mut hotline, HotlineCommand::Open(first)), [opens(1)]);
+    assert_eq!(does(&mut hotline, HotlineCommand::Open(waits)), [opens(3)]);
+    takes(&mut hotline, HotlineInput::Place(Shown::BehindAnotherPlace));
+    for (number, revision) in [(1, 2), (2, 3), (3, 4)] {
+        goes(&mut hotline, revision, number);
+    }
+
+    assert_eq!(ids(&hotline), messages([3, 1, 2]));
+    let every = [Left::WaitsNoMore, Left::Read, Left::WaitsNoMore];
+    assert_eq!(
+        left(&hotline),
+        every.map(Some),
+        "a question is not over once it is read"
+    );
+}
+
+#[test]
+fn when_nothing_waits_enter_goes_back_and_what_comes_then_waits_behind_another_one() {
+    let mut hotline = in_the_place(vec![question(1, API)]);
+    assert_eq!(hotline.view().came_since_the_silence, None);
+    goes(&mut hotline, 2, 1);
+    assert_eq!(hotline.view().came_since_the_silence, Some(0));
+    assert_eq!(
+        does(&mut hotline, HotlineCommand::OpenSelected),
+        [HotlineEvent::Done]
+    );
+
+    assert_eq!(
+        comes(&mut hotline, 3, question(2, API)),
+        [HotlineEvent::Waits(1)]
+    );
+    assert_eq!(hotline.view().came_since_the_silence, Some(1));
+    assert_eq!(ids(&hotline), messages([1]), "it is not listed yet");
+
+    assert_eq!(does(&mut hotline, HotlineCommand::OpenSelected), []);
+    assert_eq!(ids(&hotline), messages([1, 2]));
+    assert_eq!(selected(&hotline), Some(ItemId::Message(message(2))));
+    assert_eq!(hotline.view().came_since_the_silence, None);
+    assert_eq!(does(&mut hotline, HotlineCommand::OpenSelected), [opens(2)]);
+}
+
+#[test]
+fn nothing_is_silent_while_nobody_said_what_waits() {
+    let mut hotline = HotlineState::default();
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    assert_eq!(hotline.view().came_since_the_silence, None);
+    assert_eq!(does(&mut hotline, HotlineCommand::OpenSelected), []);
+
+    takes(&mut hotline, mine(Vec::new(), Vec::new()));
+    assert_eq!(hotline.view().came_since_the_silence, Some(0));
+
+    takes(&mut hotline, HotlineInput::MailNotServed);
+    assert_eq!(hotline.view().came_since_the_silence, None);
+    assert!(hotline.view().not_served.is_some());
+}
+
+#[test]
+fn a_permission_is_not_opened_and_only_t_goes_to_its_terminal() {
+    let blocked = session(API, asks_for(BlockedOn::Permission));
+    let mut hotline = hotline(Vec::new(), vec![blocked]);
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+
+    assert_eq!(does(&mut hotline, HotlineCommand::OpenSelected), []);
+    let t = hotline.command_for("t", Focus::Tab).expect("a command");
+    let terminal = SessionName {
+        id: SessionId::from(API),
+        name: "claude".to_owned(),
+    };
+    assert_eq!(
+        does(&mut hotline, t),
+        [HotlineEvent::TerminalAsked(terminal)],
+        "it is in no workspace, so it has no tab"
+    );
+}
+
+#[test]
+fn t_goes_to_the_session_of_a_question_in_its_workspace_and_nowhere_when_that_is_gone() {
+    let workspace = "gadgets/api".parse().unwrap();
+    let asks = Session {
+        place: Place::Workspace { workspace },
+        ..session(API, Some(AgentState::Idle))
+    };
+    let mut hotline = hotline(vec![question(1, API), question(2, "gone")], vec![asks]);
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+
+    let there = HotlineEvent::SessionAsked {
+        workspace: "gadgets/api".parse().unwrap(),
+        session: SessionId::from(API),
+    };
+    assert_eq!(does(&mut hotline, HotlineCommand::GoToSession), [there]);
+    does(&mut hotline, HotlineCommand::Next);
+    assert_eq!(does(&mut hotline, HotlineCommand::GoToSession), []);
+}
+
+#[test]
+fn the_keys_of_the_place_work_nowhere_else() {
+    let mut hotline = in_the_place(vec![question(1, API)]);
+    let enter = Some(HotlineCommand::OpenSelected);
+    assert_eq!(hotline.command_for("enter", Focus::Tab), enter);
+    for shown in [Shown::BehindAnotherPlace, Shown::Away] {
+        takes(&mut hotline, HotlineInput::Place(shown));
+        assert_eq!(hotline.command_for("enter", Focus::Tab), None);
+    }
+}
+
+#[test]
+fn a_session_goes_on_waiting_for_ten_seconds_after_its_stream_ended() {
+    let blocked = || vec![session(API, asks_for(BlockedOn::Permission))];
+    let mut hotline = hotline(Vec::new(), blocked());
+    takes(&mut hotline, mine(Vec::new(), Vec::new()));
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+
+    assert_eq!(takes(&mut hotline, HotlineInput::SessionsEnded), []);
+    let until = now() + SESSIONS_HOLD_FOR;
+    assert_eq!(hotline.wakes_at(), Some(until));
+    takes(&mut hotline, sessions(blocked()));
+    assert_eq!(hotline.wakes_at(), None, "it is back");
+
+    takes(&mut hotline, HotlineInput::SessionsEnded);
+    let let_go = hotline.handle(HotlineInput::TimePassed, until);
+    assert_eq!(let_go, [HotlineEvent::Waits(0)]);
+    assert_eq!(left(&hotline), [Some(Left::NotKnown)]);
+    assert_eq!(hotline.wakes_at(), None);
+}
+
+/// What the daemon lists of the safehouse of `with_text(number, body)`.
+fn listed(number: u64, body: &str) -> ListedMessages {
+    let question = with_text(number, body);
+    let message = Message {
+        id: question.message,
+        safehouse: question.safehouse.clone(),
+        kind: question.kind,
+        from: question.from,
+        written_by: Writer::Agent,
+        to: "dev".parse().unwrap(),
+        in_reply_to: None,
+        instead_of: None,
+        asked_by: None,
+        subject: question.subject,
+        body: question.body,
+        asks: question.asks,
+        sent_at: question.sent_at,
+        cut: question.cut,
+    };
+    ListedMessages {
+        scope: Scope::Safehouse {
+            id: question.safehouse,
+        },
+        address: None,
+        after: number - 1,
+        messages: vec![KeptMessage {
+            position: number,
+            message: Some(message),
+        }],
+        left: 0,
+        newest: Some(number),
+    }
+}
+
+fn asks_for_the_text(number: u64) -> HotlineEvent {
+    let id = format!("sh-7f3a9c-{number}").parse().unwrap();
+    HotlineEvent::TextAsked {
+        message: message(number),
+        list: ListMessages {
+            of: MessagesOf::Scope(Scope::Safehouse { id }),
+            since: Since::After(number - 1),
+            most: 1,
+        },
+    }
+}
+
+fn answers(number: u64, answer: Result<ListedMessages, NoText>) -> HotlineInput {
+    HotlineInput::Text {
+        message: message(number),
+        answer,
+    }
+}
+
+#[test]
+fn a_text_that_my_mailbox_left_out_is_asked_for_once_i_am_there_one_at_a_time() {
+    let waits = vec![with_text(1, ""), with_text(2, "")];
+    let mut hotline = hotline(waits, Vec::new());
+    let there = takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+    assert_eq!(there, [asks_for_the_text(1)]);
+    assert_eq!(does(&mut hotline, HotlineCommand::Next), []);
+
+    let next = takes(&mut hotline, answers(1, Ok(listed(1, "0123456789"))));
+    assert_eq!(next, [asks_for_the_text(2)]);
+    assert_eq!(texts(&hotline)[0], ("0123456789".to_owned(), None));
+
+    // The daemon does not have it.
+    assert_eq!(takes(&mut hotline, answers(2, Err(NoText::Never))), []);
+    assert_eq!(hotline.wakes_at(), None);
+}
+
+#[test]
+fn a_text_that_nobody_could_say_is_asked_for_again_after_a_while() {
+    let mut hotline = hotline(vec![with_text(1, "")], Vec::new());
+    takes(&mut hotline, HotlineInput::Place(Shown::InFront));
+
+    assert_eq!(takes(&mut hotline, answers(1, Err(NoText::NotNow))), []);
+    let again = hotline.wakes_at().expect("it asks again");
+    assert!(again > now());
+    let asks = hotline.handle(HotlineInput::TimePassed, again);
+    assert_eq!(asks, [asks_for_the_text(1)]);
+}
+
+#[test]
+fn the_fixtures_have_a_safehouse_for_each_question_with_that_question_in_it() {
+    let me = "dev".parse().unwrap();
+    let safehouses = fixtures::safehouses_at(now(), &me);
+    let went_on = fixtures::went_on_at(now());
+    let went_on = went_on.into_iter().map(|it| it.question);
+    for question in fixtures::waiting_at(now()).into_iter().chain(went_on) {
+        assert!(safehouses.iter().any(|it| it.id == question.safehouse));
+        let messages = fixtures::messages_at(&question.safehouse, now()).unwrap();
+        let mut messages = messages.messages.iter();
+        assert!(messages.any(|it| it.message.as_ref().unwrap().id == question.message));
+    }
 }

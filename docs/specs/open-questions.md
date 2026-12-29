@@ -153,6 +153,8 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 |---|---|
 | What can be decided on the row comes first, then what needs a closer look, then what went on without me. In each, who stands still is first, then who works on, then whom nobody knows of, and among them first what holds something else up. | [The order](domains/hq.md#the-order) |
 | A question that does not say whether it can be turned round is taken as one that can be. | [What is not decided on a row](domains/hq.md#what-is-not-decided-on-a-row) |
+| A question asked in the place of another one takes its row. | [The Hotline](domains/hq.md#the-hotline) |
+| `T` opens the session of an asker that is in no workspace in my terminal. | [The Hotline](domains/hq.md#the-hotline) |
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An answer that the daemon refuses puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 

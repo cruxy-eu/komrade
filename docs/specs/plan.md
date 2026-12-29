@@ -844,10 +844,9 @@ Delivers:
    It is first, because without it every row of the Hotline would send me to the Briefing.
    Built of it: what a question says, but for the code, that it goes back, that my mailbox has each question that waits whole, and that a reply to an escalation is an answer, which wakes once waking is there, and that its asker takes a question back, goes on without the answer or asks a better one in its place.
 2. The Hotline, and the state that both screens share: `komrade_hq_hotline`.
-   Built of it: that state with its order and why a question needs a closer look, and the word above the list with its number.
-   `komrade_hq_shell` gets the two places with the way back and their keys, `komrade_hq_inbox` the word above the list with its number and the click on "waits for you", and `komrade_hq` routes between them and sends the answers.
+   Built of it: that state with its order and why a question needs a closer look, the word above the list with its number, and the place with its rows to read, from which I go to the safehouse or to the session of a question.
+   `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
-   The filter `Waits for me` of [the safehouses](domains/hq.md#the-safehouses-in-a-list) goes.
 3. The Briefing, as a second view of the same crate, without code.
 4. My second answer names the first, which is "Change", and `A` lists what I answered, from my mail.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).

@@ -49,6 +49,7 @@
 //! assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 //! ```
 
+mod called;
 mod commands;
 mod keymap;
 mod layout;
@@ -64,6 +65,7 @@ mod toasts;
 pub mod words;
 mod zoom;
 
+pub use called::Names;
 pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
 };
@@ -83,8 +85,8 @@ pub use panes::{
 pub use shell::{
     Area, Attention, COMMANDS, Connection, LOADS_QUIETLY_FOR, NEXT_KEY_WITHIN, Over,
     PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER,
-    Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand, ShellEffect, ShellInput, Stream,
-    TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts, Within,
+    Refreshing, Refusal, SESSIONS_HOLD_FOR, Screen, SelectedBy, Shell, ShellCommand, ShellEffect,
+    ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts, Within,
 };
 pub use tabs::{
     DragCommand, DraggedTab, Failure, Loading, NewSession, OpenWorkspace, PaneView, SessionName,

@@ -49,6 +49,8 @@ pub enum Symbol {
     File,
     /// Messages.
     WalkieTalkie,
+    /// What waits for my answer.
+    Hotline,
     Search,
     /// List fewer things.
     Filter,

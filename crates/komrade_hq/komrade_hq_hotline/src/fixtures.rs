@@ -3,9 +3,10 @@
 
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
-use komrade_kernel::{MessageId, SafehouseId, SessionId};
+use komrade_kernel::{Address, MessageId, SafehouseId, SessionId};
 use komrade_walkie_talkie_api::{
-    Advice, Asks, Choice, Kind, MailText, Undoing, Waiting, WentOnWithoutMe,
+    Advice, Asks, Choice, KeptMessage, Kind, LastMessage, ListedMessages, ListedSafehouse,
+    MailText, Message, Opener, Scope, Undoing, Waiting, WentOnWithoutMe, Writer,
 };
 
 const OPERATIONS: (&str, &str) = ("claude@gadgets/operations", "a1b2c3d4");
@@ -130,6 +131,101 @@ pub fn went_on_at(now: Timestamp) -> Vec<WentOnWithoutMe> {
             )
         },
     }]
+}
+
+/// The safehouse of each of them, by ID, as the mailbox of `me` lists it.
+pub fn safehouses_at(now: Timestamp, me: &Address) -> Vec<ListedSafehouse> {
+    let mut safehouses: Vec<_> = all_at(now)
+        .map(|question| {
+            let messages = messages_of(&question, me, now);
+            let last = messages.last().expect("each has its question");
+            let waits = question.kind == Kind::Question && messages.len() == 1;
+            ListedSafehouse {
+                id: question.safehouse.clone(),
+                subject: question.subject.clone().expect("each has a subject"),
+                opened_by: Opener {
+                    from: question.from.clone(),
+                    written_by: Writer::Agent,
+                },
+                with: vec![question.from.clone(), me.clone()],
+                messages: messages.len(),
+                unread: messages.len(),
+                open_question: waits.then(|| question.message.clone()),
+                last_at: last.sent_at,
+                last: Some(LastMessage::Read {
+                    kind: last.kind,
+                    from: last.from.clone(),
+                    written_by: Writer::Agent,
+                    text: last.body.clone(),
+                }),
+            }
+        })
+        .collect();
+    safehouses.sort_by(|a, b| a.id.cmp(&b.id));
+    safehouses
+}
+
+/// The messages of `safehouse`, or none for one that these fixtures do not have.
+pub fn messages_at(safehouse: &SafehouseId, now: Timestamp) -> Option<ListedMessages> {
+    let question = all_at(now).find(|it| it.safehouse == *safehouse)?;
+    let me = "dev".parse().expect("the fixture is an address");
+    let messages = messages_of(&question, &me, now).into_iter();
+    let messages: Vec<_> = messages
+        .map(|message| KeptMessage {
+            position: message.id.number().get(),
+            message: Some(message),
+        })
+        .collect();
+    Some(ListedMessages {
+        scope: Scope::Safehouse {
+            id: safehouse.clone(),
+        },
+        address: None,
+        after: 0,
+        left: 0,
+        newest: messages.last().map(|it| it.position),
+        messages,
+    })
+}
+
+fn all_at(now: Timestamp) -> impl Iterator<Item = Waiting> {
+    let went_on = went_on_at(now).into_iter().map(|it| it.question);
+    waiting_at(now).into_iter().chain(went_on)
+}
+
+/// `question`, and what says that its agent went on, when it did.
+fn messages_of(question: &Waiting, me: &Address, now: Timestamp) -> Vec<Message> {
+    let asked = Message {
+        id: question.message.clone(),
+        safehouse: question.safehouse.clone(),
+        kind: question.kind,
+        written_by: Writer::Agent,
+        asked_by: None,
+        from: question.from.clone(),
+        to: me.clone(),
+        in_reply_to: None,
+        instead_of: None,
+        subject: question.subject.clone(),
+        body: question.body.clone(),
+        asks: question.asks.clone(),
+        sent_at: question.sent_at,
+        cut: None,
+    };
+    let went_on = went_on_at(now);
+    let went_on = went_on
+        .into_iter()
+        .find(|it| it.question.message == question.message);
+    let went_on = went_on.map(|it| Message {
+        id: it.message,
+        kind: Kind::WentOn,
+        in_reply_to: Some(asked.id.clone()),
+        subject: None,
+        body: it.with,
+        asks: None,
+        sent_at: it.sent_at,
+        ..asked.clone()
+    });
+    [asked].into_iter().chain(went_on).collect()
 }
 
 fn question(

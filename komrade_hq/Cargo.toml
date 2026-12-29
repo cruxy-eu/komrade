@@ -67,6 +67,7 @@ gpui-component.workspace = true
 gpui_platform.workspace = true
 # The views of the features are behind their feature `ui`, which only the window turns on.
 komrade_hq_change = { workspace = true, features = ["ui"] }
+komrade_hq_hotline = { workspace = true, features = ["ui"] }
 komrade_hq_inbox = { workspace = true, features = ["ui"] }
 komrade_hq_mail = { workspace = true, features = ["ui"] }
 komrade_hq_start = { workspace = true, features = ["ui"] }

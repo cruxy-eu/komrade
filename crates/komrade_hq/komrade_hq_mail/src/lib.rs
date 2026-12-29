@@ -16,7 +16,6 @@
 //! | [`QuestionId`] | Which question an answer is for. |
 //! | [`MailView`], [`ListView`], [`RowView`], [`OpenView`] | What the window shows, as plain values. |
 //! | [`ReplyView`], [`ReplyIs`], [`Over`], [`ReplyAt`], [`ReplyTo`] | What I can send to a message, and where the keys are. |
-//! | [`Names`] | What those who take part are called, as short as tells them apart. |
 //! | [`talk`] | Which messages go on from the one before, what is said over the others, and what of a text is code. |
 //! | [`COMMANDS`], [`FIELD_KEYS`] | The commands of the mail by their names, with their keys and when each can be done, and the keys that leave its search field. |
 //! | [`is_whole`] | Whether a message is in sight, by its place on the screen. |
@@ -29,7 +28,6 @@ mod answering;
 mod commands;
 pub mod fixtures;
 mod list;
-mod names;
 mod reading;
 mod state;
 pub mod talk;
@@ -41,10 +39,9 @@ pub mod words;
 pub use answering::{Brings, ReplyTo};
 pub use commands::{COMMANDS, FIELD_KEYS};
 pub use list::Filter;
-pub use names::Names;
 pub use reading::{QuestionId, is_whole};
 pub use state::{MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid};
 pub use view::{
-    AsksView, Contact, Empty, FilterView, ListView, MailView, Older, OpenView, OpensAt, Over,
-    ReplyAt, ReplyIs, ReplyView, RowView, Shown,
+    Contact, Empty, FilterView, ListView, MailView, Older, OpenView, OpensAt, Over, ReplyAt,
+    ReplyIs, ReplyView, RowView, Shown,
 };

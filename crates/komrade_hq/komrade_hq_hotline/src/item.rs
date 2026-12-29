@@ -105,6 +105,21 @@ impl Item {
         }
     }
 
+    /// The question or the escalation that it is about.
+    pub fn question(&self) -> Option<&Waiting> {
+        match self {
+            Self::Message(waiting) => Some(waiting),
+            Self::WentOn(went_on) => Some(&went_on.question),
+            Self::Permission(_) => None,
+        }
+    }
+
+    /// Whether nothing of the text of its question is there, though it has one.
+    pub fn lacks_its_text(&self) -> bool {
+        let question = self.question();
+        question.is_some_and(|it| it.cut.is_some() && it.body.as_str().is_empty())
+    }
+
     pub fn decided(&self) -> Decided {
         match self {
             Self::Message(waiting) => decided(waiting),
@@ -115,12 +130,7 @@ impl Item {
 
     /// Whether its agent says that something else waits for my answer too.
     pub(crate) fn holds_something_up(&self) -> bool {
-        let question = match self {
-            Self::Message(waiting) => waiting,
-            Self::WentOn(went_on) => &went_on.question,
-            Self::Permission(_) => return false,
-        };
-        let asks = question.asks.as_ref();
+        let asks = self.question().and_then(|it| it.asks.as_ref());
         asks.is_some_and(|it| it.holds_up.is_some())
     }
 }
