@@ -609,6 +609,8 @@ fn what_a_later_version_says_is_read_all_the_same() {
     assert_eq!(read, Asked::Unknown);
     let read: How = serde_json::from_value(json!({ "is": "taken-back", "why": "…" })).unwrap();
     assert_eq!(read, How::Unknown);
+    let mail = serde_json::to_value(StandsStillOn::Mail).unwrap();
+    assert_eq!(mail, json!("mail"));
     let read: StandsStillOn = serde_json::from_value(json!("plan")).unwrap();
     assert_eq!(read, StandsStillOn::Unknown);
     let read: Waited = serde_json::from_value(json!({ "is": "later" })).unwrap();

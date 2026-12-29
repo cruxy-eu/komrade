@@ -453,6 +453,11 @@ For a session, what the recipient is doing decides how and when.
 - **The waiter asks again for as long as its agent does nothing**, in rounds of 20 seconds, and also when the daemon was away.
   It ends when the daemon does not know the operation.
   Its timeout is a week.
+- **An agent that could not be woken is said to me**, on [the list of who waits for me](../domains/questions.md#who-stands-still-in-a-terminal).
+  It was told to begin a turn, nobody waits for it since, it does nothing for ten seconds, and mail that is worth a turn is unread.
+  Claude Code did not begin the turn, as at its limit, or that turn failed, after which no waiter begins.
+  Whatever I write to it begins a turn, and its mail comes with that.
+  A daemon that starts does not know of such an agent.
 - **The shell of the hook decides that there is a reason to wake**: a text of a komrade that ended well.
   Claude Code wakes for the exit code 2, which is also what a komrade says that does not know its arguments, and each turn would then begin the next one.
 - **An agent that ran before its komrade had the waiter has none** until it is started again, because Claude Code reads its hooks at the start.

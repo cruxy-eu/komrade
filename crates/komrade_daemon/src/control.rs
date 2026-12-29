@@ -2,6 +2,7 @@
 //! and the composition root of their events: the bus it is handed, and the one function that routes them.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
@@ -116,6 +117,8 @@ pub(crate) struct Mounted {
     /// What happened, in which every event that is kept has an entry.
     journal: OnceLock<JournalServer>,
     pub(crate) questions: OnceLock<QuestionsServer>,
+    /// Whether the list of the questions had an agent that could not be woken, as it was made last.
+    pub(crate) names_not_woken: AtomicBool,
 }
 
 /// A control plane that mounts no feature, with the default configuration.
@@ -641,6 +644,12 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             SessionsEvent::SessionStatusChanged { .. } => {
                 if let Some(mail) = mounted.mail.get() {
                     mail.agents_changed();
+                }
+                // It may be that one, which goes on now.
+                if mounted.names_not_woken.load(Ordering::Relaxed)
+                    && let Some(questions) = mounted.questions.get()
+                {
+                    questions.agents_changed();
                 }
             }
             // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.

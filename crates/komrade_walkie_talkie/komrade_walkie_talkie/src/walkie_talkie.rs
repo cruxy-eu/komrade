@@ -38,7 +38,7 @@ use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
-use waking::{Waking, begin_waking};
+use waking::{Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,6 +272,9 @@ enum Stage {
     ToLook {
         by: Writer,
     },
+    ToWeigh {
+        by: Writer,
+    },
     ToLookForReplies {
         message: MessageId,
         by: Writer,
@@ -414,7 +417,7 @@ impl WalkieTalkie {
             && let Some(asked) = self.waiting.pop_front()
         {
             let ticket = asked.ticket;
-            let step = self.begin(asked);
+            let step = self.begin(asked, now);
             self.take(ticket, step, &mut outputs);
         }
         outputs
@@ -445,7 +448,7 @@ impl WalkieTalkie {
         }
     }
 
-    fn begin(&mut self, asked: Asked) -> Step {
+    fn begin(&mut self, asked: Asked, now: DateTime<Utc>) -> Step {
         let Asked {
             actor,
             addresses,
@@ -470,7 +473,7 @@ impl WalkieTalkie {
                 speaks,
                 addresses: as_of,
             } => {
-                self.hears(&actor, &take, &speaks);
+                self.hears(&actor, &take, &speaks, now);
                 begin_delivery(actor, addresses, take, speaks, as_of)
             }
             Request::Printed(printed) => self.printed(&actor, &printed),
@@ -478,6 +481,7 @@ impl WalkieTalkie {
                 wait,
                 addresses: as_of,
             } => begin_waking(actor, addresses, wait, as_of),
+            Request::IsWorthATurn => begin_whether_it_is_worth_a_turn(&actor, addresses),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
@@ -527,6 +531,7 @@ impl WalkieTalkie {
             (Stage::ToWake(waking), Loaded::Mailboxes(mailboxes)) => {
                 self.wake(waking, mailboxes, now)
             }
+            (Stage::ToWeigh { by }, Loaded::Mailboxes(mailboxes)) => weighed(&by, mailboxes),
             (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {
                     Writer::Me => None,
@@ -701,6 +706,7 @@ impl Stage {
             | Self::ToCheck(_)
             | Self::ToHandOverReplies { .. }
             | Self::ToLook { .. }
+            | Self::ToWeigh { .. }
             | Self::ToLookForReplies { .. }
             | Self::ToHandOver { .. }
             | Self::ToDeliver(_)
@@ -765,6 +771,7 @@ impl Stage {
             Self::ToLook { .. } | Self::ToLookForReplies { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }
+            Self::ToWeigh { .. } => Answer::IsWorthATurn(Err(not_checked(reason))),
             Self::ToList(_) | Self::List { .. } => {
                 Answer::Listed(Err(ListError::NotRead { reason }))
             }

@@ -27,6 +27,9 @@ pub const NOT_KEPT: &str = "Nobody keeps what you decide yet.";
 pub const NOT_KEPT_WHY: &str = "The daemon does not write it down.";
 /// What an agent wants that is not logged in any more.
 pub const LOGIN: &str = "Its agent has to be logged in again";
+/// What an agent wants that began no turn for its mail.
+pub const NOT_WOKEN: &str = "Its agent has mail and could not be woken";
+pub const NOT_WOKEN_HELP: &str = "Write anything to it, and it has its mail.";
 pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
     "Nothing waits on the list, and nobody knows of every agent whether it waits.";
 pub const NOT_TAKEN: &str =

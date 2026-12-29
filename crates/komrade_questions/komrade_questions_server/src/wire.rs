@@ -61,6 +61,7 @@ pub(crate) fn in_terminals(all: &[core::InTerminal]) -> Vec<api::InTerminal> {
             core::StandsStillOn::Question => api::StandsStillOn::Question,
             core::StandsStillOn::Permission => api::StandsStillOn::Permission,
             core::StandsStillOn::Login => api::StandsStillOn::Login,
+            core::StandsStillOn::Mail => api::StandsStillOn::Mail,
             core::StandsStillOn::NotSaid => api::StandsStillOn::NotSaid,
         },
         since: it.since,

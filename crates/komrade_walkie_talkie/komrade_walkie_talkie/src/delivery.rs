@@ -192,7 +192,8 @@ pub struct DeliveryLimits {
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
     pub under_way: TimeDelta,
-    /// How long an agent that was told to begin a turn has for that, before another one may tell it.
+    /// How long an agent that was told to begin a turn has for that, before another one may tell it, and before it counts as
+    /// one that could not be woken.
     pub begins_within: TimeDelta,
 }
 

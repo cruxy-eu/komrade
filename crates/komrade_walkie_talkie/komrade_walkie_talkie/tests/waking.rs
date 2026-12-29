@@ -136,6 +136,60 @@ async fn two_that_ask_around_the_end_of_one_turn_wake_the_agent_once() {
     assert_eq!(wake(&mut mail, 3).await, now());
 }
 
+/// Who could not be woken, once some time went by without a word of any agent.
+fn not_woken(mail: &mut Mail) -> Vec<String> {
+    mail.wait(1);
+    let all = mail.walkie_talkie.not_woken(mail.now);
+    all.into_iter().map(|it| it.address.to_string()).collect()
+}
+
+#[tokio::test]
+async fn an_agent_that_was_told_and_began_no_turn_could_not_be_woken_until_somebody_waits_again() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+    assert_eq!(mail.walkie_talkie.not_woken(mail.now), [], "it may begin");
+    assert_eq!(not_woken(&mut mail), [MAIN]);
+
+    // I wrote something to it, and that turn ended.
+    let mine = at(Moment::Prompt, "mine", 10);
+    mail.take(agent(MAIN), mine).await.unwrap();
+    mail.printed(agent(MAIN), 10, 11).await;
+    wake(&mut mail, 2).await;
+    assert_eq!(not_woken(&mut mail), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_agent_whose_woken_turn_failed_could_not_be_woken_and_its_mail_still_waits() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    wake(&mut mail, 1).await;
+    let woken = at(Moment::Prompt, "woken", 10);
+    mail.take(agent(MAIN), woken).await.unwrap();
+    mail.printed(agent(MAIN), 10, 11).await;
+    assert_eq!(mail.walkie_talkie.not_woken(mail.now), []);
+
+    // Nobody waits after a turn that failed.
+    assert_eq!(not_woken(&mut mail), [MAIN]);
+    assert!(mail.is_worth_a_turn(agent(MAIN)).await);
+
+    // It went on with what it was handed before it failed.
+    let went_on = at(Moment::ToolBoundary, "woken", 12);
+    mail.take(agent(MAIN), went_on).await.unwrap();
+    assert!(!mail.is_worth_a_turn(agent(MAIN)).await);
+}
+
+#[tokio::test]
+async fn a_note_is_not_worth_a_turn_and_one_who_still_waits_can_be_woken() {
+    let mut mail = Mail::new();
+    wake(&mut mail, 1).await;
+    let sent = mail.send(agent(API), note("0", MAIN, "Something")).await;
+    sent.unwrap();
+    assert!(!mail.is_worth_a_turn(agent(MAIN)).await);
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+    assert_eq!(not_woken(&mut mail), Vec::<String>::new());
+}
+
 #[tokio::test]
 async fn what_the_agent_has_does_not_wake_it() {
     let mut mail = Mail::new();
