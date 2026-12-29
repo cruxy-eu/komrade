@@ -27,7 +27,7 @@ use komrade_hq_shell::{
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
-use komrade_kernel::{ItemNumber, ItemReference, Repository};
+use komrade_kernel::{ItemNumber, ItemReference, Repository, SafehouseId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FeedError,
     FetchSource, FileAtHead, ForgeHost, Looked, PullRequestNumber, PullRequestSummary, SourceId,
@@ -44,7 +44,7 @@ use komrade_sessions_client::{
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
 use komrade_walkie_talkie_client::{
-    Kind, MailText, MyMail, MyMailChange, Newest, Scope, Waiting, WalkieTalkie,
+    Kind, MailText, Messages, MyMail, MyMailChange, Newest, Scope, Waiting, WalkieTalkie,
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
@@ -2361,6 +2361,80 @@ async fn said_of_the_mail<T>(app: &mut App, wanted: impl Fn(&MailInput) -> Optio
     };
     let said = tokio::time::timeout(PATIENCE, waiting).await;
     said.expect("the question is answered")
+}
+
+/// Every scope of the mail, whose newest message is the first one.
+struct OneMessage(SubjectPublisher<Messages>);
+
+impl SubjectServer for OneMessage {
+    type Subject = Messages;
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::Yes
+    }
+
+    async fn snapshot(&self, _: &Scope) -> exn::Result<Snapshot<Newest>, SubjectSnapshotError> {
+        Ok(Snapshot {
+            run: RunId::from_random_bits(FIRST_RUN),
+            revision: Revision::new(1),
+            state: Newest { position: Some(1) },
+        })
+    }
+
+    fn publisher(&self) -> &SubjectPublisher<Messages> {
+        &self.0
+    }
+
+    fn followers_changed(&self, _: &Scope, _: usize) {}
+}
+
+#[tokio::test]
+async fn messages_that_one_daemon_does_not_serve_are_asked_for_again_when_my_mailbox_is_back() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let changes = Publisher::new();
+    let server = serve_my_mailbox(&socket, 1, &changes);
+    let mut app = App::open(&socket);
+    app.until(|view| view.inbox.mail.is_some()).await;
+    let safehouse: SafehouseId = "sh-7f3a9c-1".parse().unwrap();
+    let scopes = [Scope::Safehouse { id: safehouse }];
+    app.effects.run(Effect::FollowMessages {
+        scopes: scopes.into(),
+    });
+    let refused = said_of_the_mail(&mut app, |input| match input {
+        MailInput::Scope { said, .. } => Some(matches!(said, ScopeSaid::Ended { .. })),
+        _ => None,
+    });
+    assert!(refused.await);
+
+    server.stop().await;
+    std::fs::remove_file(&socket).unwrap();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let mailbox = MyMailbox {
+        questions: 1,
+        changes: Publisher::new(),
+    };
+    plane.mount(mailbox).unwrap();
+    plane
+        .mount_subject(OneMessage(SubjectPublisher::new()))
+        .unwrap();
+    let _server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+
+    let opened = async {
+        loop {
+            let arrived = app.inputs.next().await.expect("the tasks run");
+            if let Input::Messages(MailInput::Scope {
+                said: ScopeSaid::Message(_),
+                ..
+            }) = arrived.input
+            {
+                return;
+            }
+            app.take(arrived.input, arrived.at);
+        }
+    };
+    let opened = tokio::time::timeout(PATIENCE, opened).await;
+    opened.expect("the messages are followed again");
 }
 
 /// Until each is answered, the mail asks nothing more of that safehouse.

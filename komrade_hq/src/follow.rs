@@ -42,7 +42,7 @@ use komrade_workspaces_client::{
     FilesIn, RemoveWorkspace, UnfinishedEnd, WorkspaceAddress, WorkspacesClient,
     WorktreeFilesStream,
 };
-use tokio::sync::{OwnedSemaphorePermit, mpsc as from_the_window};
+use tokio::sync::{OwnedSemaphorePermit, mpsc as from_the_window, watch};
 use tokio::task::JoinHandle;
 
 use crate::attached::Attached;
@@ -233,6 +233,8 @@ async fn serve(
     let mut following_layouts: Option<JoinHandle<()>> = None;
     let mut looking: HashMap<Looked, JoinHandle<()>> = HashMap::new();
     let mut listing: HashMap<String, JoinHandle<()>> = HashMap::new();
+    // Told each time that the stream of my mailbox opens.
+    let my_mail_opens = watch::Sender::new(());
     let mut listening: BTreeMap<Scope, JoinHandle<()>> = BTreeMap::new();
     let mut attached = Attached::new(sessions.clone(), configuration.clone(), arrived.clone());
     while let Some(effect) = asked.recv().await {
@@ -343,6 +345,7 @@ async fn serve(
                             mail.clone(),
                             configuration.clone(),
                             scope.clone(),
+                            my_mail_opens.subscribe(),
                             arrived.clone(),
                         ))
                     });
@@ -394,11 +397,15 @@ async fn serve(
                 if let Some(stream) = following_mail.take() {
                     stream.abort();
                 }
-                let mail = mail.clone();
+                let (mail, opens) = (mail.clone(), my_mail_opens.clone());
                 following_mail = Some(tokio::spawn(follow_state(
                     move || {
-                        let mail = mail.clone();
-                        async move { Ok(mail.follow().await?) }
+                        let (mail, opens) = (mail.clone(), opens.clone());
+                        async move {
+                            let stream = mail.follow().await?;
+                            opens.send_replace(());
+                            Ok(stream)
+                        }
                     },
                     Says {
                         message: Input::Mail,
@@ -1069,11 +1076,13 @@ async fn follow_files(
     }
 }
 
-/// Follows where the newest message of `scope` is, and opens that stream again each time it ends.
+/// Follows where the newest message of `scope` is, and opens that stream again each time it ends. One that the daemon
+/// refuses is asked for again once the stream of my mailbox opens, because another daemon may serve it.
 async fn follow_messages(
     mail: WalkieTalkieClient,
     configuration: FollowConfiguration,
     scope: Scope,
+    mut my_mail_opens: watch::Receiver<()>,
     arrived: to_the_window::UnboundedSender<Arrived>,
 ) {
     let say = |said: ScopeSaid| {
@@ -1091,6 +1100,7 @@ async fn follow_messages(
         Ok((stream, first))
     };
     loop {
+        my_mail_opens.mark_unchanged();
         let opened = open
             .retry(configuration.waits())
             .when(may_open_later)
@@ -1103,7 +1113,10 @@ async fn follow_messages(
             Ok(opened) => opened,
             Err(error) => {
                 say(ended(&error));
-                return;
+                if my_mail_opens.changed().await.is_err() {
+                    return;
+                }
+                continue;
             }
         };
         say(ScopeSaid::Message(first));
