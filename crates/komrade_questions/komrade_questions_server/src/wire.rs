@@ -188,6 +188,51 @@ fn given(given: &core::Given) -> Vec<api::PartGiven> {
     given.iter().map(part).collect()
 }
 
+/// Whether `text` is shown whole. Whoever asks with a command can write it shorter, and is told so.
+fn is_short(what: &str, text: &api::QuestionText, most: usize) -> Result<(), String> {
+    match text.as_str().chars().count() {
+        given if given > most => Err(format!(
+            "{what} is at most {most} characters, and this one has {given}. Write it shorter"
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn fits(part: &api::Part) -> Result<(), String> {
+    is_short("the question", &part.text, core::Part::LONGEST)?;
+    if let Some(background) = &part.background {
+        is_short("the body", background, core::Part::BACKGROUND_LONGEST)?;
+    }
+    for choice in &part.choices {
+        is_short("an answer", &choice.answer, core::Choice::LONGEST)?;
+        if let Some(leads_to) = &choice.leads_to {
+            let what = "what an answer leads to";
+            is_short(what, leads_to, core::Choice::LEADS_TO_LONGEST)?;
+        }
+    }
+    match &part.advice {
+        Some(api::Advice::Recommends { why: Some(why), .. } | api::Advice::Nothing { why }) => {
+            is_short(
+                "the reason of what you recommend",
+                why,
+                core::Advice::WHY_LONGEST,
+            )
+        }
+        Some(api::Advice::Recommends { why: None, .. } | api::Advice::Unknown) | None => Ok(()),
+    }
+}
+
+fn facts_fit(facts: &api::Facts) -> Result<(), String> {
+    let said = [
+        ("what waits for the answer", &facts.holds_up),
+        ("what happens without an answer", &facts.without_an_answer),
+    ];
+    said.into_iter().try_for_each(|(what, text)| match text {
+        Some(text) => is_short(what, text, core::Facts::LONGEST),
+        None => Ok(()),
+    })
+}
+
 /// What `session` asks, or why it is no question.
 pub(crate) fn ask(
     session: SessionId,
@@ -195,7 +240,15 @@ pub(crate) fn ask(
     ask: api::Ask,
 ) -> Result<core::Ask, String> {
     let parts = match ask.asked {
-        api::Asked::Choice { parts } => core_parts(&parts)?,
+        api::Asked::Choice { parts } => {
+            let taken = core_parts(&parts)?;
+            // A dialog has the whole of it, and is taken all the same.
+            if ask.standing == api::Standing::WorksOn {
+                parts.iter().try_for_each(fits)?;
+                facts_fit(&ask.facts)?;
+            }
+            taken
+        }
         api::Asked::Unknown => return Err("this daemon does not know what it asks".to_owned()),
     };
     Ok(core::Ask {

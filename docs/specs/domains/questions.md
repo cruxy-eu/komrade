@@ -115,6 +115,7 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
 - One that is too many, or is no question here, is refused, and the command says so: it is in no terminal.
+  So is one with a text that is too long, with how long it may be, and nothing of it is cut.
 
 **The answer reaches it once**, printed by its command or as mail:
 

@@ -379,6 +379,25 @@ async fn an_answer_that_a_command_took_ends_the_question_of_an_agent_that_works_
 }
 
 #[tokio::test]
+async fn a_text_that_is_too_long_is_cut_in_a_dialog_and_refused_from_a_command() {
+    let served = Served::start().await;
+    let agent = served.session(API);
+    let mut parts = parts();
+    parts[0].background = Some(QuestionText::new("a".repeat(8_001)));
+    let asked = Asked::Choice { parts };
+    let too_long = Ask {
+        asked: asked.clone(),
+        ..ask_and_work_on()
+    };
+    let refused = agent.ask(too_long).await.unwrap().unwrap_err().to_string();
+    let says = "the body is at most 8000 characters, and this one has 8001";
+    assert!(refused.contains(says), "{refused}");
+    assert_eq!(served.me().list().await.unwrap().questions, []);
+
+    agent.ask(Ask { asked, ..ask() }).await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn an_answer_that_no_command_waits_for_goes_out_as_mail_and_ends_the_question() {
     let config = QuestionsConfig {
         mailed_after: Duration::from_millis(20),
