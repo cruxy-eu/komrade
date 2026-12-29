@@ -30,10 +30,10 @@ use komrade_walkie_talkie_client::{
 use serde::Serialize;
 use tokio::time::Instant;
 
-use crate::cmd::session::named::here;
 use crate::cmd::workspace::named::{Named, named};
 use crate::error::CmdError;
 use crate::fmt::table::Table;
+use crate::global::here;
 use crate::live::TextOrJson;
 use crate::local_daemon::asking::{Asks, as_who_asks, not_reached_by_an_agent};
 use crate::local_daemon::{ControlPlane, SocketArgs};

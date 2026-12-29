@@ -3,11 +3,12 @@
 
 use crate::caller::name_of;
 use crate::cmd::agent::{AgentArgs, not_started, start_session};
-use crate::cmd::session::named::{here, short_id};
+use crate::cmd::session::named::short_id;
 use crate::cmd::workspace::named::workspaces_of;
 use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
 use crate::error::CmdError;
+use crate::global::here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;

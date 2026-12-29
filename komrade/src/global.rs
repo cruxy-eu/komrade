@@ -9,6 +9,7 @@ use komrade_session::SessionsEvent;
 use std::path::{Path, PathBuf};
 use tokio::sync::mpsc;
 
+use crate::error::CmdError;
 use crate::runtime::{Machine, SessionRecords};
 
 /// Parse a git config option in the format "key=value".
@@ -67,4 +68,11 @@ impl GlobalArgs {
 /// The repository komrade runs in: the current directory.
 pub fn current_repo() -> RepoDir {
     RepoDir::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// The directory I am in, as it is on disk.
+pub fn here() -> Result<PathBuf, CmdError> {
+    std::env::current_dir()
+        .and_then(|here| here.canonicalize())
+        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))
 }

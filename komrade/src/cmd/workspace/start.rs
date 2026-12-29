@@ -20,10 +20,10 @@ use komrade_workspaces_client::{
 
 use crate::cmd::agent::{AgentArgs, not_started, start_session};
 use crate::cmd::project::project_around;
-use crate::cmd::session::named::here;
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
 use crate::error::CmdError;
+use crate::global::here;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::shell::quoted;
 

@@ -1,6 +1,6 @@
 //! What the session commands share: which session a query means, and how it is named.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use komrade_fleet_client::Directory;
 use komrade_machine::prelude::*;
@@ -51,13 +51,6 @@ impl Named {
             Self::Exactly(session) | Self::Loosely(session) => session,
         }
     }
-}
-
-/// The directory I am in, as it is on disk.
-pub fn here() -> Result<PathBuf, CmdError> {
-    std::env::current_dir()
-        .and_then(|here| here.canonicalize())
-        .or_raise(|| CmdError::failed("The directory you are in cannot be read"))
 }
 
 /// The session of `daemon` that `query` means for a command that runs in `here`. In `terminal@.`, the `.` is the
