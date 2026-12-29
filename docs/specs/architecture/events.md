@@ -87,6 +87,7 @@ What happened to a change:
 | `ChangeLeft` | The change. | The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. | A statement or a delivery that no longer holds it, once every source that stated its checkouts looked everywhere: before that a checkout may be there that was not found yet. A pull request that it had went first, with its number. | The inbox takes its item, and takes it out of the stacks. Review does not wait for the event with the rest: once no source and no forge has the change, it tells its followers `left` and notes the moment, from which `review.keep_marks` counts. |
 | `BaseChanged` | The change, and its base. | It is compared with another branch now, so a stack may have moved. | A forge points a pull request at another base, as it does when the one below merges. Or a source states another base. | The inbox hangs the stacks again. |
 | `ForgeStatusChanged` | The host, and its status. | How current a forge is changed: it delivered, or it could not be asked, and why. | A delivery, a failure of the feed, or what the archive kept. | The inbox writes its list of sources again: `GitHub · as of 14:02`. |
+| `ForgeAsked` | The host, what the question was about, why it was asked, how long it took, and how it ended: with what it cost and what is left, or why there is no answer. | A forge was asked something. It names no change, and holds no title, no word that I search with and nothing of what the forge said when it refused. | The feed says it of each question that it asked, also while it rests, and before what the answer brings. What somebody waits for is answered to them next to it. | Nobody yet. Later the [journal](../domains/journal.md). |
 | `HeadFetched` | The change, and the head. | Review's clone has this commit now: from its forge, or from my clone on this machine. | Its clones answer a fetch. | The inbox writes `new` on its item. In the same step review counts the new commits, from the read mark. |
 
 What I marked:
@@ -113,7 +114,7 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged`, `PullRequestMerged`, `MergeDescribed`, `UnmergedChanged` and `ChangeLeft` are built.
+  `ChangeAppeared`, `ChangeMoved`, `PullRequestChanged`, `PullRequestMerged`, `MergeDescribed`, `UnmergedChanged`, `ChangeLeft` and `ForgeAsked` are built.
   `BaseChanged` and `ForgeStatusChanged` come with step 29, `ChangeRead`, `ChangeMarkedUnread`, `HeadFetched` and the local head of `ChangeMoved` with step 17, the events of the seen mark and the viewed mark with step 18, and `ChangeReviewed` with step 23.
 
 ### What was there before the start
