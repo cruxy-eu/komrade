@@ -10,10 +10,9 @@
 //! | [`MailState`] | The state: [`MailState::handle`] takes a [`MailInput`] and returns [`MailEvent`]s. |
 //! | [`MailCommand`] | What I do in the list that is in sight. |
 //! | [`Shown`] | Where mail is in sight: in the place, or in the tab of a workspace. |
-//! | [`Filter`], [`Within`] | Which safehouses a list has: by what is left for me in them, and by the switch of factories. |
+//! | [`Filter`] | Which safehouses a list has, by what is left for me in them. |
 //! | [`ScopeSaid`], [`NoAnswer`] | What the stream of some messages said, and why a question has no answer. |
 //! | [`QuestionId`] | Which question an answer is for. |
-//! | [`Attention`] | Whether I look at the window: what is behind another one is not read. |
 //! | [`MailView`], [`ListView`], [`RowView`], [`OpenView`] | What the window shows, as plain values. |
 //! | [`fixtures`] | Mail to show without a daemon. |
 //! | [`Contact`] | Whether the messages of the open safehouse are as the daemon has them. |
@@ -24,9 +23,7 @@ mod reading;
 mod state;
 mod view;
 
-pub use list::{Filter, Within};
+pub use list::Filter;
 pub use reading::QuestionId;
-pub use state::{
-    Attention, MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid,
-};
+pub use state::{MailCommand, MailEvent, MailInput, MailMessage, MailState, NoAnswer, ScopeSaid};
 pub use view::{Contact, Empty, FilterView, ListView, MailView, Older, OpenView, RowView, Shown};

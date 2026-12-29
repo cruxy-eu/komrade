@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use komrade_control_api::{Revision, StreamMessage};
 use komrade_fleet_client::{Directory, DirectoryChange, FactoryName, ProjectName};
-use komrade_hq_inbox::{Waiting, Within};
-use komrade_hq_shell::{Kind, Offer, Symbol, Then};
+use komrade_hq_inbox::Waiting;
+use komrade_hq_shell::{Kind, Offer, Symbol, Then, Within};
 
 /// A message of the live stream of the fleet.
 pub type FleetMessage = StreamMessage<Directory, DirectoryChange>;

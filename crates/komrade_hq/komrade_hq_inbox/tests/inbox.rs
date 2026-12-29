@@ -8,13 +8,13 @@ use komrade_hq_inbox::{
     DisplayOptions, Dot, Empty, EndOutcome, FIELD_KEYS, Filter, Folding, Hangs, HeadingId,
     HeadingView, InboxCommand, InboxEvent, InboxInput, InboxMessage, InboxState, InboxView,
     LEFT_OUT, LeftOut, LineView, QuestionCommand, QuestionView, RowIcon, SearchView, SelectedRow,
-    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, Within,
-    WorkspaceEnd, fixtures, words,
+    SessionsMessage, Show, Sign, TerminalView, TileKind, TileView, Tone, Toward, WorkspaceEnd,
+    fixtures, words,
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
-    SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, WorkspaceKind,
-    WorkspaceLayout, bound_to, command_for,
+    SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, Within,
+    WorkspaceKind, WorkspaceLayout, bound_to, command_for,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{

@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
-use komrade_hq_shell::{RESTS_AFTER, Timestamp};
+use komrade_hq_shell::{Attention, RESTS_AFTER, Timestamp, Within};
 use komrade_kernel::{SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, Mark, MessagesOf, MyMail,
     MyMailChange, Newest, NewestChange, Scope, Waiting,
 };
 
-use crate::list::{Filter, List, Listed, Toward, Within};
+use crate::list::{Filter, List, Listed, Toward};
 use crate::reading::{QuestionId, Reading};
 use crate::view::{Contact, MailView, Older, OpenView, Shown};
 
@@ -60,15 +60,6 @@ pub enum MailInput {
     },
     /// The moment came that [`MailState::wakes_at`] named.
     TimePassed,
-}
-
-/// Whether I look at the window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Attention {
-    #[default]
-    InFront,
-    /// It is behind another one, or another app is in front.
-    Behind,
 }
 
 /// What the stream of the messages of a scope said.

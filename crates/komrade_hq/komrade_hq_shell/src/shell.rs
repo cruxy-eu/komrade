@@ -1,10 +1,10 @@
 //! The state of one window that no feature owns.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use komrade_control_api::StreamMessage;
-use komrade_kernel::{SessionId, WorkspaceAddress};
+use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces_api::{ChangeLayoutError, LayoutChange};
 
 use crate::commands::{Group, KeyLine, Kind, Named, command_for};
@@ -95,6 +95,36 @@ pub enum UnreadCounts {
 /// How long the selection stays on a row that I came to with a key before I chose it, and not only passed it. The
 /// session in sight is attached to at that same moment.
 pub const RESTS_AFTER: Duration = Duration::from_millis(250);
+
+/// Which projects a list is about, by the switch of factories.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Within {
+    /// Every one, and what is in no project.
+    #[default]
+    Everything,
+    /// These alone. What is in no project is not listed.
+    Projects(BTreeSet<ProjectName>),
+}
+
+impl Within {
+    /// Whether it has what is in `project`, or in none.
+    pub fn has(&self, project: Option<&ProjectName>) -> bool {
+        match self {
+            Self::Everything => true,
+            Self::Projects(projects) => project.is_some_and(|it| projects.contains(it)),
+        }
+    }
+}
+
+/// Whether I look at the window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Attention {
+    /// It is in front.
+    #[default]
+    InFront,
+    /// It is behind another one, or another app is in front.
+    Behind,
+}
 
 /// Who moved the selection to a row. Only what I select myself is opened, and opening a change reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

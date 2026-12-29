@@ -11,17 +11,17 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use komrade_hq_change::{
-    Attention, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
-    ChangeView, FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
+    ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
+    FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
     InboxMessage, InboxState, InboxView, QuestionView, SessionsMessage, Toward, WorkspaceEnd,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer, LayoutMessage,
-    LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand, PaletteView,
-    Panel, Refreshing, Refusal, Room, RowId, SelectedBy, SessionMenuView, SessionName,
+    Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
+    LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
+    PaletteView, Panel, Refreshing, Refusal, Room, RowId, SelectedBy, SessionMenuView, SessionName,
     SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast, StartAnswer, Stream,
     TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, UnreadCounts, bound_to,
     command_for, is_a_first_key, key_lines, offered, repeats,
@@ -826,15 +826,11 @@ impl Hq {
             Input::WindowActivated => vec![
                 Routed::Shell(ShellInput::WindowActivated),
                 Routed::Change(ChangeInput::Window(Attention::InFront)),
-                Routed::Terminal(TerminalInput::Window(
-                    komrade_hq_terminal::Attention::InFront,
-                )),
+                Routed::Terminal(TerminalInput::Window(Attention::InFront)),
             ],
             Input::WindowLeft => vec![
                 Routed::Change(ChangeInput::Window(Attention::Behind)),
-                Routed::Terminal(TerminalInput::Window(
-                    komrade_hq_terminal::Attention::Behind,
-                )),
+                Routed::Terminal(TerminalInput::Window(Attention::Behind)),
             ],
             Input::Command(Command::Shell(command)) => {
                 vec![Routed::Shell(ShellInput::Command(command))]

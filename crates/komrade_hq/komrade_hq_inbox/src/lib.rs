@@ -15,7 +15,7 @@
 //! | [`AdoptionOutcome`] | What came of adopting a worktree. |
 //! | [`WorkspaceEnd`], [`QuestionView`], [`EndOutcome`] | Archiving or removing the open workspace, the question before it, and what came of it. |
 //! | [`Filter`], [`DisplayOptions`], [`Show`], [`ChangedIn`] | `All`, or `Inbox` for what needs me, and the lines of Display options, which the app keeps. |
-//! | [`Within`], [`Waiting`] | Which projects the list is about, and how many things need me in each, also in the others. |
+//! | [`Waiting`] | How many things need me in each project, also in one that the list is not about. |
 //! | [`InboxView`] | What the window shows: the groups with their headings and tiles, and what the main area is about. |
 //! | [`COMMANDS`], [`FIELD_KEYS`] | The commands of the inbox by their names, with their keys and when each can be done, and the keys that leave its search field. |
 //! | [`words`] | What the view says in words. |
@@ -66,7 +66,7 @@ pub mod ui;
 
 pub use adding::AdditionOutcome;
 pub use adopting::AdoptionOutcome;
-pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show, Waiting, Within};
+pub use arrange::{ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Show, Waiting};
 pub use asked::Asked;
 pub use commands::{COMMANDS, FIELD_KEYS};
 pub use ending::{

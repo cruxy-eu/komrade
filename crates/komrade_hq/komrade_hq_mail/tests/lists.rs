@@ -9,9 +9,8 @@ use common::{
     workspace,
 };
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
-use komrade_hq_mail::{
-    Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, Shown, Within,
-};
+use komrade_hq_mail::{Empty, Filter, MailCommand, MailEvent, MailInput, NoAnswer, Older, Shown};
+use komrade_hq_shell::Within;
 use komrade_walkie_talkie_api::{ListSafehouses, MessagesOf, MyMailChange};
 
 const ALL: MailCommand = MailCommand::Show {

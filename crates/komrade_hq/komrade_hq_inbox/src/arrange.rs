@@ -7,7 +7,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts, by_number, by_path};
+use komrade_hq_shell::{ChangeRef, Timestamp, UnreadCounts, Within, by_number, by_path};
 use komrade_kernel::{FolderName, ProjectName, SessionId};
 use komrade_review_api::{Attachment, Group, Inbox, PullRequest, ReadState, Row};
 use komrade_sessions_api::Session;
@@ -80,25 +80,9 @@ impl ChangedIn {
     }
 }
 
-/// Which projects the list is about.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Within {
-    /// Every one, and what is in no project.
-    #[default]
-    Everything,
-    /// These alone. What is in no project is not listed.
-    Projects(BTreeSet<ProjectName>),
-}
-
-impl Within {
-    pub(crate) fn has(&self, group: &Group) -> bool {
-        match self {
-            Self::Everything => true,
-            Self::Projects(projects) => {
-                project_of(&group.id).is_some_and(|it| projects.contains(&it))
-            }
-        }
-    }
+/// Whether `group` is among those that the list is about.
+pub(crate) fn is_within(group: &Group, within: &Within) -> bool {
+    within.has(project_of(&group.id).as_ref())
 }
 
 /// The lines of Display options: settings of the app, which it keeps from one run to the next.
@@ -372,7 +356,11 @@ pub(crate) fn arranged<'a>(inbox: &'a Inbox, listing: Listing<'_>) -> Arranged<'
         need_me: 0,
         all: 0,
     };
-    for group in inbox.groups.iter().filter(|it| listing.within.has(it)) {
+    for group in inbox
+        .groups
+        .iter()
+        .filter(|it| is_within(it, listing.within))
+    {
         let mut items: Vec<&Row> = Vec::new();
         for item in &group.rows {
             let Some(kept) = listing.keeps(group, item) else {

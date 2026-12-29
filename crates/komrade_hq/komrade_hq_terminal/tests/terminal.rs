@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use komrade_hq_shell::{Focus, Timestamp, Zoom, command_for};
+use komrade_hq_shell::{Attention, Focus, Timestamp, Zoom, command_for};
 use komrade_hq_terminal::fixtures::Fixture;
 use komrade_hq_terminal::{
-    AttachId, Attention, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers,
-    MouseButton, MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen, ShownTerminal, Size,
-    SizeWeight, Stand, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent, TerminalInput,
+    AttachId, COMMANDS, CursorShape, End, Half, Key, KeyPress, KeysAt, Modifiers, MouseButton,
+    MouseDid, MouseInput, Palette, Place, Pointed, Rgb, Screen, ShownTerminal, Size, SizeWeight,
+    Stand, StreamSaid, TerminalCommand, TerminalConfig, TerminalEvent, TerminalInput,
     TerminalState, UnderlineShape, WhenDown, Width,
 };
 use komrade_kernel::SessionId;

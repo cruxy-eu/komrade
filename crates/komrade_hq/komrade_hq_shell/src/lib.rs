@@ -23,6 +23,8 @@
 //! | [`Screen`] | A screen of the app. There is one. |
 //! | [`UnreadCounts`] | Which head of a change counts as unread, which the streams of review are followed with. |
 //! | [`SelectedBy`] | Whether I selected a row or the selection came to it by itself. |
+//! | [`Within`] | Which projects a list is about, by the switch of factories. |
+//! | [`Attention`] | Whether I look at the window: what is behind another one is not read. |
 //! | [`Stream`], [`Connection`], [`Refusal`] | A live stream that the app follows, the inbox, the sessions, the fleet, the layouts or a change that the window looks at, how it stands, and why it did not open. |
 //! | [`RowId`], [`ChangeRef`], [`PullRequestRef`], [`FilePath`], [`ShownWorktree`], [`WorkspaceLayout`] | What names a row, a change, a pull request, a file of a change and a worktree, and how the worktrees of a workspace are in its directory, for whatever one feature tells another. |
 //! | [`Focus`] | Where the keys go. |
@@ -79,10 +81,10 @@ pub use panes::{
     Way,
 };
 pub use shell::{
-    Area, COMMANDS, Connection, LOADS_QUIETLY_FOR, NEXT_KEY_WITHIN, Over, PANES_BY_ARROW, Panel,
-    REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refreshing, Refusal, Screen,
-    SelectedBy, Shell, ShellCommand, ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR,
-    Timestamp, UnreadCounts,
+    Area, Attention, COMMANDS, Connection, LOADS_QUIETLY_FOR, NEXT_KEY_WITHIN, Over,
+    PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER,
+    Refreshing, Refusal, Screen, SelectedBy, Shell, ShellCommand, ShellEffect, ShellInput, Stream,
+    TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts, Within,
 };
 pub use tabs::{
     DragCommand, DraggedTab, Failure, Loading, NewSession, OpenWorkspace, PaneView, SessionName,

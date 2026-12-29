@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use komrade_hq_shell::{RESTS_AFTER, Timestamp, Zoom};
+use komrade_hq_shell::{Attention, RESTS_AFTER, Timestamp, Zoom};
 use komrade_kernel::SessionId;
 
 use crate::colour::Palette;
@@ -18,16 +18,6 @@ use crate::view::{End, Place, ShownTerminal, Stand, TerminalsView};
 /// What names one attach to a session, so that what a stream says after I left it is not taken for the next one's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AttachId(u64);
-
-/// Whether I look at the window.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Attention {
-    /// It is in front.
-    #[default]
-    InFront,
-    /// It is behind another one, or another app is in front.
-    Behind,
-}
 
 /// Where the keys go.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

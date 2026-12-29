@@ -348,9 +348,17 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
     let groups = groups(inbox, &arranged, listing);
     let rows_in_the_inbox = arrange::every_row(inbox.inbox()).count();
     let within = inbox.within();
-    let mut listed_groups = apart.inbox.groups.iter().filter(|it| within.has(it));
+    let mut listed_groups = apart
+        .inbox
+        .groups
+        .iter()
+        .filter(|it| arrange::is_within(it, within));
     let some_are_behind = listed_groups.any(|group| apart.count(&group.id) > 0);
-    let mut listed_groups = inbox.inbox().groups.iter().filter(|it| within.has(it));
+    let mut listed_groups = inbox
+        .inbox()
+        .groups
+        .iter()
+        .filter(|it| arrange::is_within(it, within));
     let nothing_is_here = listed_groups.all(|group| group.rows.is_empty());
     // The search and Display options keep something, or a line would, and they leave out nothing that needs me.
     let nothing_needs_me = inbox.filter() == Filter::Inbox
@@ -474,7 +482,7 @@ pub(crate) fn groups(
         .inbox
         .groups
         .iter()
-        .filter(|it| listing.within.has(it))
+        .filter(|it| arrange::is_within(it, listing.within))
     {
         let line = lines.remove(group.id.as_str());
         let holds_nothing = group.rows.is_empty() && apart.count(&group.id) == 0;

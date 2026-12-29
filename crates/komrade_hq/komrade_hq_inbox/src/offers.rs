@@ -4,13 +4,15 @@
 
 use std::borrow::Cow;
 
-use komrade_hq_shell::{Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts};
+use komrade_hq_shell::{
+    Mark, Offer, Page, RowId, Symbol, THIS_WORKSPACE, Then, UnreadCounts, Within,
+};
 use komrade_review_api::{Group, PullRequest, Row};
 use komrade_sessions_api::{AgentCli, Session};
 
 use crate::adding;
 use crate::apart::Worktree;
-use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show, Within};
+use crate::arrange::{self, Attached, ChangedIn, Filter, Listing, Show};
 use crate::state::{InboxCommand, InboxState};
 use crate::tiles::{self, Tile};
 use crate::view::{self, ChecksMark};

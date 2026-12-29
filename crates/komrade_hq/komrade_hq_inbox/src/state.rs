@@ -6,7 +6,8 @@ use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
     ChangeRef, Focus, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy, ShownWorktree,
-    Symbol, Timestamp, Toast, ToastSubject, UnreadCounts, WorkspaceLayout, bound_to, offered,
+    Symbol, Timestamp, Toast, ToastSubject, UnreadCounts, Within, WorkspaceLayout, bound_to,
+    offered,
 };
 use komrade_kernel::{
     FolderName, ProjectName, Repository, RepositoryCode, SessionId, WorkspaceAddress,
@@ -20,7 +21,6 @@ use crate::adopting::{AdoptionOutcome, Adoptions, Answered};
 use crate::apart::{Apart, Worktree};
 use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Sessions, Show,
-    Within,
 };
 use crate::asked::{Asked, asked, is_answer};
 use crate::commands::{self, COMMANDS};
@@ -1213,7 +1213,7 @@ impl InboxState {
             rows.any(|it| it.id == row)
         };
         if let Some(group) = groups.find(is_in)
-            && !self.within.has(group)
+            && !arrange::is_within(group, &self.within)
         {
             let project = arrange::project_of(&group.id);
             self.within = Within::Everything;

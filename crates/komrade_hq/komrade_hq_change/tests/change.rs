@@ -5,14 +5,14 @@ use std::sync::Arc;
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    About, AllFiles, AllFilesRow, Attention, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput,
-    ChangeMessage, ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow,
-    DiffScope, DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold,
-    FolderPath, HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part,
-    Place, Press, SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, fixtures,
+    About, AllFiles, AllFilesRow, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage,
+    ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, DiffScope,
+    DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
+    HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
+    SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, fixtures,
 };
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, Zoom, command_for,
+    Attention, ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, Zoom, command_for,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, Checks, Concern, ContentChange,

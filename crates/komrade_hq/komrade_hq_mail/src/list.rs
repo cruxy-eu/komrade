@@ -1,10 +1,9 @@
 //! One list of safehouses: which of them it has, in which order, and which one is selected.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 
-use komrade_hq_shell::Timestamp;
-use komrade_kernel::{ProjectName, SafehouseId};
+use komrade_hq_shell::{Timestamp, Within};
+use komrade_kernel::SafehouseId;
 use komrade_walkie_talkie_api::{LastMessage, ListedSafehouse, MyMail};
 
 use crate::view::{Empty, FilterView, ListView, Older, RowView, Shown};
@@ -20,28 +19,6 @@ pub enum Filter {
 
 impl Filter {
     pub const ALL: [Self; 3] = [Self::Unread, Self::WaitsForMe, Self::All];
-}
-
-/// Which safehouses the place is about, by the switch of factories.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub enum Within {
-    #[default]
-    Everything,
-    /// Those with somebody of these projects in them, and whatever waits for me.
-    Projects(BTreeSet<ProjectName>),
-}
-
-impl Within {
-    fn has(&self, row: &Row) -> bool {
-        match self {
-            Self::Everything => true,
-            Self::Projects(projects) => {
-                let mut with = row.safehouse.with.iter();
-                row.left.waits
-                    || with.any(|it| it.project().is_some_and(|it| projects.contains(it)))
-            }
-        }
-    }
 }
 
 /// What is left for me in a safehouse.
@@ -86,6 +63,12 @@ impl Row {
             safehouse: safehouse.clone(),
             left,
         }
+    }
+
+    /// Whether somebody of what the list is about is in it. What waits for me is, wherever it is from.
+    fn is_within(&self, within: &Within) -> bool {
+        let mut with = self.safehouse.with.iter();
+        *within == Within::Everything || self.left.waits || with.any(|it| within.has(it.project()))
     }
 
     fn passes(&self, filter: Filter) -> bool {
@@ -202,7 +185,7 @@ impl List {
     pub(crate) fn take(&mut self, listed: &Listed<'_>) {
         let rows = listed.safehouses.unwrap_or_default().iter();
         let rows = rows.map(|it| Row::new(it, listed.mine));
-        self.rows = rows.filter(|it| listed.within.has(it)).collect();
+        self.rows = rows.filter(|it| it.is_within(listed.within)).collect();
         if let Some(selected) = &mut self.selected {
             let id = selected.id().clone();
             match self.rows.iter().find(|it| it.safehouse.id == id) {
@@ -275,11 +258,11 @@ impl List {
 
     /// The list is about these alone now, and so is the selection.
     pub(crate) fn lists_within(&mut self, within: &Within) {
-        self.rows.retain(|it| within.has(it));
+        self.rows.retain(|it| it.is_within(within));
         if self
             .selected
             .as_ref()
-            .is_some_and(|it| !within.has(&it.row))
+            .is_some_and(|it| !it.row.is_within(within))
         {
             self.selected = None;
         }
