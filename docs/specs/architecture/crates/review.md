@@ -56,7 +56,9 @@ The sketch shows the shape of the interface, not its final names.
 | `BringUpToDate`, `ForgeSwitched` | The daemon: ask every forge now, or ask one nothing from now on, or again. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
-| `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, later `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. |
+| `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. A log that could not be loaded is not taken for an empty one, so nothing is written over it. |
+| `DraftAsked` | Someone who does something with my [draft](../../domains/reviewing.md#draft-review): a comment, what is sent, what is resolved. |
+| `FilesRead` | Review's clones: the text of the files that have threads, at the head and at its base, or why one was not read. |
 | `ContentArrived`, `ContentFailed` | The forge's part of the content of one pull request. |
 | `SessionsChanged`, later | The event of the feature `sessions`, which the host routes: it reaches the inbox as rows, and review not at all, since a session names no branch. |
 | An operation | A client, through the control plane. |
@@ -74,8 +76,10 @@ The sketch shows the shape of the interface, not its final names.
 | `PublishChange` | Sends what one change is now to the followers of that change, under its next revision. |
 | `Answer` | Answers the operation it belongs to. |
 | `Emit` | Hands on a `ReviewEvent`: something happened to a change. The server hands it to the inbox first, and then on, for another feature to react to. |
-| `SaveMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, later `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
-| `LoadDiff`, later `LoadReviewLog` | Loads one root that review does not hold in memory. |
+| `SaveMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
+| `LoadDiff`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
+| `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |
+| `AnswerDraft` | Answers the one who did something with my draft. A comment on a place waits for its file. |
 | `Merge`, later | Asks the forge of a pull request to merge it. |
 
 - **A call never waits.**
@@ -134,13 +138,13 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `RowSource`, of the inbox | The rows of one source, as a stream: the whole set and the moment it is as of, each time the source has something to say. It is told to work while someone follows the inbox, to rest while nobody does, and to read everything again on a refresh. A row with a branch says its head commit, the date of that commit and where git finds it, and a row says the moments its source knows of it. | The features `workspaces` and `sessions`, through the routing of the host. Until then: `komrade_daemon`, from the tree of the workspaces and the sessions of its machine. `komrade_review_memory`, from what it is told. |
 | `PullRequestFeed` | Rest, or work. These pull requests are open on a review screen. Look for what was merged from these branches. What was merged from this one, asked at once and answered. What has this number in these repositories, which open pull requests and issues have these words in their titles, and the text of what has this number, each asked at once and answered. Ask now. The next delivery, the next merges, what it asked its forge and what that cost, or a failure. | The adapter of each forge: `komrade_review_github`, later `komrade_review_forgejo`. |
 | `PullRequestContent` | The forge's part of the content of a pull request: its description, its checks and its timeline. | The adapter of each forge. |
-| `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. How many commits this head holds that this commit does not. The whole of the file at this path, as this head has it. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
+| `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. How many commits this head holds that this commit does not. The whole of the file at this path, as this head has it, or as the base of a head that was fetched has it. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
 | `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. |
 | `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `KnownContentStore` | Load what a forge last said of this pull request. Save it. Remove it. | `komrade_archive_sqlite`. |
-| `ReviewStore`, later | Load the review log of this change. Save it. Remove it. | `komrade_archive_sqlite`. |
+| `ReviewStore` | Load the review log of this change. Save it. Remove it. | `komrade_review_memory`, for as long as it lives. Later `komrade_archive_sqlite`, which has no table for it yet. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: step 10 of the first plan removed it.
 

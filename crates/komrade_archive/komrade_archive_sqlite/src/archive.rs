@@ -24,6 +24,7 @@ use crate::mail::SqliteMailStore;
 use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
 use crate::questions::SqliteQuestionStore;
+use crate::review_logs::NoReviewLogs;
 use crate::schema;
 use crate::sessions::SqliteSessionStore;
 use crate::token_key::SqliteTokenKeyStore;
@@ -213,6 +214,7 @@ fn make_directory(database: &Path) -> Result<(), OpenArchiveError> {
 impl ReviewStores for SqliteArchive {
     type KnownPullRequestsStore = SqliteKnownPullRequestsStore;
     type ChangeMarksStore = SqliteChangeMarksStore;
+    type ReviewStore = NoReviewLogs;
 
     fn known_pull_requests(&self) -> &SqliteKnownPullRequestsStore {
         &self.known_pull_requests
@@ -220,6 +222,10 @@ impl ReviewStores for SqliteArchive {
 
     fn change_marks(&self) -> &SqliteChangeMarksStore {
         &self.change_marks
+    }
+
+    fn review_logs(&self) -> &NoReviewLogs {
+        &NoReviewLogs
     }
 }
 

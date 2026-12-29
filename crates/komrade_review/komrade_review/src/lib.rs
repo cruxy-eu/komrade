@@ -23,6 +23,7 @@ mod checkout;
 mod commits;
 mod content;
 mod contracts;
+mod drafts;
 mod event;
 mod files;
 mod forge;
@@ -45,6 +46,7 @@ pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
 pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
+pub use drafts::{DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, ReviewLogNotLoaded};
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
@@ -71,7 +73,7 @@ pub use source::{Source, SourceStatus};
 pub use stamp::{Given, Says, Stamp, StampKind, Words, WordsError};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
-    ReviewStores,
+    ReviewStore, ReviewStoreError, ReviewStores,
 };
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,

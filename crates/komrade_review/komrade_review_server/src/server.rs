@@ -13,11 +13,12 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
-    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewStores,
-    SinceMark, SourceId, Ticket, TitleWords, TitlesKnown,
+    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
+    FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost, ForgeSwitch,
+    FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError, MergedAt,
+    MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
+    ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewStore, ReviewStores, SinceMark, SourceId,
+    Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -979,6 +980,46 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
                 }
             }
+            Output::LoadReviewLog { change } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let log = context.stores().review_logs().load(&change).await;
+                    let log = log.map_err(|error| {
+                        tracing::warn!(%change, %error, "what was written about a change could not be loaded");
+                        ReviewLogNotLoaded
+                    });
+                    let log = log.map(|log| log.map(Box::new));
+                    send(&messages, Input::ReviewLogLoaded { change, log });
+                });
+            }
+            Output::SaveReviewLog(log) => {
+                // Saved here, as a root of a forge is: in the order in which review said so.
+                if let Err(error) = context.stores().review_logs().save(&log).await {
+                    tracing::warn!(change = %log.change(), %error, "what was written about a change could not be kept");
+                }
+            }
+            Output::ReadFiles {
+                change,
+                range,
+                files,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let files = read_files(&*context, &change, &range, files).await;
+                    send(
+                        &messages,
+                        Input::FilesRead {
+                            change,
+                            range,
+                            files,
+                        },
+                    );
+                });
+            }
+            // No operation does anything with a draft yet, so nobody waits for it.
+            Output::AnswerDraft { .. } => {}
             Output::PublishChange {
                 change,
                 unread,
@@ -1132,6 +1173,36 @@ async fn fetch<C: ReviewContext>(
     };
     // Review may be gone by now, and then nobody waits for the answer.
     let _ = messages.send(Message::Input(input));
+}
+
+/// Hands `input` to review. It may be gone by now, and then nobody waits for it.
+fn send(messages: &mpsc::WeakUnboundedSender<Message>, input: Input) {
+    if let Some(messages) = messages.upgrade() {
+        let _ = messages.send(Message::Input(input));
+    }
+}
+
+/// Reads `files` of `change` one after the other, each at the base or at the head of `range`.
+async fn read_files<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    range: &CommitRange,
+    files: BTreeSet<FileOf>,
+) -> FilesRead {
+    let (clones, repository) = (context.clones(), &change.repository);
+    let mut read = FilesRead::new();
+    for file in files {
+        let text = match &file {
+            FileOf::Base { path } => clones.file_at_base(repository, range, path).await,
+            FileOf::Head { path } => clones.file(repository, &range.head, path).await,
+        };
+        let text = text.map_err(|error| {
+            tracing::warn!(%change, head = %range.head, ?error, "a file with threads could not be read");
+            (*error).clone()
+        });
+        read.insert(file, text);
+    }
+    read
 }
 
 /// What a forge is asked while someone waits: the branches, and the number of the one who waits.

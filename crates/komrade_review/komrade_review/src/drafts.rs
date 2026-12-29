@@ -1,0 +1,749 @@
+//! My drafts: the review log of each change, with where its threads sit in the files that the change has now.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
+
+use komrade_kernel::{Address, RequestId};
+use komrade_review_diff::{Anchor, AnchorError, FileSides, FileStatus, Patch, Sided, Span};
+
+use crate::change::ChangeId;
+use crate::commits::CommitRange;
+use crate::contracts::ReadError;
+use crate::files::{ChangedFile, FilesAtHead};
+use crate::request::Ticket;
+use crate::review::Output;
+use crate::review_log::{
+    Changed, CommentError, CommentId, FileHash, NewComment, NoSuchRequest, Places, ResolvedBy,
+    ReviewLog, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
+};
+use crate::stamp::Says;
+use crate::vocabulary::{CommitId, Timestamp};
+use crate::whole_file::FileAtHead;
+
+/// What someone does with my draft on a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftRequest {
+    /// Say something on a place of the file at `path`, as the change has it at `head`: what I had on the screen.
+    AddComment {
+        path: String,
+        place: Sided<Span>,
+        head: CommitId,
+        says: Says,
+    },
+    ChangeComment {
+        comment: CommentId,
+        says: Says,
+    },
+    DeleteComment {
+        comment: CommentId,
+    },
+    /// Put back a thread that went, as it was.
+    RestoreComment {
+        thread: Box<Thread>,
+    },
+    ResolveComment {
+        comment: CommentId,
+        by: ResolvedBy,
+    },
+    /// Ask again for what a resolved comment asked for.
+    AskAgain {
+        comment: CommentId,
+    },
+    /// Put what was not sent on its way to `to`, under `request`.
+    TakeCommentsToSend {
+        request: RequestId,
+        to: Address,
+    },
+    EndSending {
+        request: RequestId,
+        how: SendingEnded,
+    },
+}
+
+/// What became of a [`DraftRequest`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DraftAnswer {
+    Changed(Box<Changed>),
+    Deleted(Box<Thread>),
+    Resolved(Box<Thread>),
+    /// What is on its way now.
+    Taken(Sending),
+    /// The threads that were on their way.
+    Ended(Vec<Thread>),
+}
+
+/// Why nothing was done with my draft.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DraftError {
+    #[error("review knows no change `{change}`")]
+    UnknownChange { change: ChangeId },
+    /// What is kept stays as it is.
+    #[error("what I wrote about `{change}` could not be read where it is kept")]
+    NotLoaded { change: ChangeId },
+    #[error("review does not hold the files of `{change}` now")]
+    NoFiles { change: ChangeId },
+    #[error("the change is at `{now}` now, and not at `{head}` any more")]
+    AnotherHead { head: CommitId, now: CommitId },
+    #[error("the change has no file `{path}`")]
+    NoSuchFile { path: String },
+    #[error("`{path}` could not be read as text")]
+    FileNotRead { path: String },
+    #[error("{error}")]
+    NoPlace { error: AnchorError },
+    #[error("{error}")]
+    Comment { error: CommentError },
+    #[error("{error}")]
+    NotTaken { error: TakeError },
+    #[error("{error}")]
+    NoSuchRequest { error: NoSuchRequest },
+}
+
+/// A file of a change on one of its sides.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileOf {
+    /// At the commit that the head is compared with.
+    Base {
+        path: String,
+    },
+    Head {
+        path: String,
+    },
+}
+
+/// What the clones read of files: none when there is no file at its path.
+pub type FilesRead = BTreeMap<FileOf, Result<Option<FileAtHead>, ReadError>>;
+
+/// What becomes of a request that needs the files of a change while review holds none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WithoutFiles {
+    /// They were asked for: it waits.
+    Waits,
+    Refused,
+}
+
+/// What review knows of a change where its draft is about it.
+pub(crate) struct About<'a> {
+    /// The files that review holds at the head of its pull request.
+    pub(crate) files: Option<&'a Arc<FilesAtHead>>,
+    /// Whether they come, while it holds none.
+    pub(crate) without_files: WithoutFiles,
+    /// What the change is called where an agent reads it.
+    pub(crate) title: String,
+    pub(crate) longest_message: usize,
+}
+
+/// The review log of each change that review looked for.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Drafts {
+    held: BTreeMap<ChangeId, Held>,
+}
+
+#[derive(Debug, Clone)]
+enum Held {
+    /// The store was asked for it, and what came meanwhile waits.
+    Loading {
+        waiting: Vec<(Ticket, DraftRequest)>,
+    },
+    /// It could not be loaded. It is asked for again when somebody wants something of it, and nothing is written over
+    /// what is kept.
+    NotLoaded,
+    Loaded(Box<Draft>),
+}
+
+#[derive(Debug, Clone)]
+struct Draft {
+    log: ReviewLog,
+    placing: Placing,
+    /// What was asked and has no answer yet, in that order. None goes before another, so each finds what the ones
+    /// before it left.
+    queue: VecDeque<(Ticket, DraftRequest)>,
+    /// What the first of them waits for.
+    reading: Option<(CommitRange, BTreeSet<FileOf>)>,
+}
+
+/// Where the threads of a draft sit in the files of one range, as far as those were read. A place in the files of
+/// another head decides nothing, so none of them is here.
+#[derive(Debug, Clone, Default)]
+struct Placing {
+    /// Which files that are: the ones that review holds.
+    range: Option<CommitRange>,
+    places: Places,
+    /// The threads whose files were asked for.
+    asked: BTreeSet<ThreadId>,
+    /// The threads whose files could not be read.
+    not_read: BTreeSet<ThreadId>,
+}
+
+/// Whether threads got a place that had none.
+enum Newly {
+    Placed,
+    NonePlaced,
+}
+
+impl Placing {
+    /// Whether nothing more is to come of `thread`.
+    fn is_done(&self, thread: ThreadId) -> bool {
+        self.places.contains_key(&thread) || self.not_read.contains(&thread)
+    }
+
+    /// Has what could not be read asked for once more.
+    fn try_again(&mut self) {
+        for thread in std::mem::take(&mut self.not_read) {
+            self.asked.remove(&thread);
+        }
+    }
+
+    /// Notes where those of `threads` sit in the change of `patch` whose files are all in `read`.
+    fn place<'a>(
+        &mut self,
+        threads: impl Iterator<Item = &'a Thread>,
+        patch: &Patch,
+        read: &FilesRead,
+    ) -> Newly {
+        let mut placed = Newly::NonePlaced;
+        for thread in threads {
+            if self.places.contains_key(&thread.id) {
+                continue;
+            }
+            let mut files = files_at(paths_of(&thread.anchor, patch));
+            if !files.all(|file| read.contains_key(&file)) {
+                // It was not asked for with these.
+                continue;
+            }
+            match sits_in(&thread.anchor, thread.written_in, patch, read) {
+                Some(sits) => {
+                    self.not_read.remove(&thread.id);
+                    self.places.insert(thread.id, sits);
+                    placed = Newly::Placed;
+                }
+                None => {
+                    self.not_read.insert(thread.id);
+                }
+            }
+        }
+        placed
+    }
+}
+
+impl Drafts {
+    /// What is held of `change`: its log, and where its threads sit.
+    pub(crate) fn get(&self, change: &ChangeId) -> Option<(&ReviewLog, &Places)> {
+        match self.held.get(change)? {
+            Held::Loaded(draft) => Some((&draft.log, &draft.placing.places)),
+            Held::Loading { .. } | Held::NotLoaded => None,
+        }
+    }
+
+    /// Somebody asks something about `change`, which review knows.
+    pub(crate) fn asked(
+        &mut self,
+        id: Ticket,
+        change: &ChangeId,
+        request: DraftRequest,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        match self.held.get_mut(change) {
+            Some(Held::Loaded(draft)) => draft.asked(id, request, about, now, outputs),
+            Some(Held::Loading { waiting }) => waiting.push((id, request)),
+            Some(Held::NotLoaded) | None => {
+                let waiting = vec![(id, request)];
+                self.load(change, waiting, outputs);
+            }
+        }
+    }
+
+    fn load(
+        &mut self,
+        change: &ChangeId,
+        waiting: Vec<(Ticket, DraftRequest)>,
+        outputs: &mut Vec<Output>,
+    ) {
+        self.held.insert(change.clone(), Held::Loading { waiting });
+        let change = change.clone();
+        outputs.push(Output::LoadReviewLog { change });
+    }
+
+    /// The store answered what it keeps of `change`.
+    pub(crate) fn loaded(
+        &mut self,
+        change: &ChangeId,
+        log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        let Some(Held::Loading { waiting }) = self.held.get_mut(change) else {
+            return;
+        };
+        let waiting = std::mem::take(waiting);
+        let Ok(log) = log else {
+            self.held.insert(change.clone(), Held::NotLoaded);
+            outputs.extend(waiting.into_iter().map(|(id, _)| Output::AnswerDraft {
+                id,
+                answer: Err(DraftError::NotLoaded {
+                    change: change.clone(),
+                }),
+            }));
+            return;
+        };
+        let mut draft = Box::new(Draft {
+            log: log.map_or_else(|| ReviewLog::new(change.clone()), |log| *log),
+            placing: Placing::default(),
+            queue: waiting.into(),
+            reading: None,
+        });
+        draft.go_on(about, now, outputs);
+        self.held.insert(change.clone(), Held::Loaded(draft));
+    }
+
+    /// The clones read files of `change` at `range`.
+    pub(crate) fn files_read(
+        &mut self,
+        change: &ChangeId,
+        range: &CommitRange,
+        read: &FilesRead,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        if let Some(Held::Loaded(draft)) = self.held.get_mut(change) {
+            draft.files_read(range, read, about, now, outputs);
+        }
+    }
+
+    /// Every change whose log is held or was asked for.
+    pub(crate) fn changes(&self) -> impl Iterator<Item = &ChangeId> {
+        self.held.keys()
+    }
+
+    /// What review holds of `change` may be other files now: asks for its log, and for the files of the threads that
+    /// were not placed in them.
+    pub(crate) fn follow(
+        &mut self,
+        change: &ChangeId,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        match self.held.get_mut(change) {
+            None => self.load(change, Vec::new(), outputs),
+            Some(Held::Loaded(draft)) => draft.go_on(about, now, outputs),
+            Some(Held::Loading { .. } | Held::NotLoaded) => {}
+        }
+    }
+
+    /// Somebody looks at `change` again: what could not be read is asked for once more.
+    pub(crate) fn try_again(&mut self, change: &ChangeId) {
+        match self.held.get_mut(change) {
+            Some(Held::NotLoaded) => {
+                self.held.remove(change);
+            }
+            Some(Held::Loaded(draft)) => draft.placing.try_again(),
+            Some(Held::Loading { .. }) | None => {}
+        }
+    }
+}
+
+/// The store could not say what it keeps of a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewLogNotLoaded;
+
+/// Whether a request can be carried out.
+enum Next {
+    Now,
+    /// Once files are read that were asked for.
+    Later,
+}
+
+impl Draft {
+    fn asked(
+        &mut self,
+        id: Ticket,
+        request: DraftRequest,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        if self.queue.is_empty() {
+            self.placing.try_again();
+        }
+        self.queue.push_back((id, request));
+        self.go_on(about, now, outputs);
+    }
+
+    fn files_read(
+        &mut self,
+        range: &CommitRange,
+        read: &FilesRead,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        let of_the_first = self.reading.take_if(|(of, files)| {
+            *of == *range && files.iter().all(|file| read.contains_key(file))
+        });
+        self.follow_files(about.files, now, outputs);
+        let nothing = FilesRead::new();
+        let read = match about.files {
+            Some(files) if files.range == *range => {
+                self.place(&patch_of(files), read, now, outputs);
+                match of_the_first {
+                    Some(_) => read,
+                    None => &nothing,
+                }
+            }
+            // It is of another head, and is read again.
+            Some(_) | None => &nothing,
+        };
+        self.answer(read, about, now, outputs);
+    }
+
+    fn go_on(&mut self, about: &About<'_>, now: Timestamp, outputs: &mut Vec<Output>) {
+        self.follow_files(about.files, now, outputs);
+        self.answer(&FilesRead::new(), about, now, outputs);
+    }
+
+    /// Asks for the files of the threads that have no place in `files` yet, and places those at once that need none.
+    fn follow_files(
+        &mut self,
+        files: Option<&Arc<FilesAtHead>>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        let range = files.map(|files| &files.range);
+        if self.placing.range.as_ref() != range {
+            self.placing = Placing {
+                range: range.cloned(),
+                ..Placing::default()
+            };
+        }
+        let Some(files) = files else {
+            return;
+        };
+        let placing = &self.placing;
+        let threads = self.log.threads();
+        let threads: Vec<&Thread> = threads
+            .filter(|it| !placing.asked.contains(&it.id) && !placing.is_done(it.id))
+            .collect();
+        if threads.is_empty() {
+            return;
+        }
+        let patch = patch_of(files);
+        let wanted: BTreeSet<FileOf> = threads
+            .iter()
+            .flat_map(|it| files_at(paths_of(&it.anchor, &patch)))
+            .collect();
+        self.placing.asked.extend(threads.iter().map(|it| it.id));
+        if !wanted.is_empty() {
+            outputs.push(Output::ReadFiles {
+                change: self.log.change().clone(),
+                range: files.range.clone(),
+                files: wanted,
+            });
+        }
+        // Its file is not there any more on the side that it is on.
+        self.place(&patch, &FilesRead::new(), now, outputs);
+    }
+
+    /// Places the threads whose files are in `read`, and resolves what is done by that.
+    fn place(
+        &mut self,
+        patch: &Patch,
+        read: &FilesRead,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        match self.placing.place(self.log.threads(), patch, read) {
+            Newly::NonePlaced => {}
+            Newly::Placed => {
+                let before = self.log.clone();
+                self.log.settle(&mut self.placing.places, now);
+                self.save(&before, outputs);
+            }
+        }
+    }
+
+    /// Carries out what was asked, as far as the files for it are here: `read` are those that the first one waited for.
+    fn answer(
+        &mut self,
+        read: &FilesRead,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        while let Some((id, request)) = self.queue.pop_front() {
+            let before = self.log.clone();
+            let answer = match self.wait_for_files(&request, read, about, outputs) {
+                Ok(Next::Later) => {
+                    self.queue.push_front((id, request));
+                    return;
+                }
+                Ok(Next::Now) => self.carry_out(request, read, about, now),
+                Err(error) => Err(error),
+            };
+            self.save(&before, outputs);
+            outputs.push(Output::AnswerDraft { id, answer });
+        }
+    }
+
+    /// Saves the log when it is another one than `before`.
+    fn save(&self, before: &ReviewLog, outputs: &mut Vec<Output>) {
+        if self.log != *before {
+            outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
+        }
+    }
+
+    /// Whether `request` has every thread on its place and the files that it needs itself. Asks for those when it has not.
+    fn wait_for_files(
+        &mut self,
+        request: &DraftRequest,
+        read: &FilesRead,
+        about: &About<'_>,
+        outputs: &mut Vec<Output>,
+    ) -> Result<Next, DraftError> {
+        if matches!(request, DraftRequest::TakeCommentsToSend { .. })
+            && self.log.sending().is_some()
+        {
+            // Its text is written already. The files may never come back, and without it nobody can end the sending.
+            return Ok(Next::Now);
+        }
+        let wanted = match (self.files_for(request, about.files), about.without_files) {
+            (Err(DraftError::NoFiles { .. }), WithoutFiles::Waits) => return Ok(Next::Later),
+            (wanted, WithoutFiles::Waits | WithoutFiles::Refused) => wanted?,
+        };
+        let Some(files) = about.files else {
+            return Ok(Next::Now);
+        };
+        if !self.log.threads().all(|it| self.placing.is_done(it.id)) {
+            return Ok(Next::Later);
+        }
+        if wanted.iter().all(|file| read.contains_key(file)) {
+            return Ok(Next::Now);
+        }
+        let reading = Some((files.range.clone(), wanted));
+        if self.reading != reading {
+            self.reading.clone_from(&reading);
+            outputs.extend(reading.map(|(range, files)| Output::ReadFiles {
+                change: self.log.change().clone(),
+                range,
+                files,
+            }));
+        }
+        Ok(Next::Later)
+    }
+
+    /// The files that `request` puts a thread in, in the change as it is now.
+    fn files_for(
+        &self,
+        request: &DraftRequest,
+        files: Option<&Arc<FilesAtHead>>,
+    ) -> Result<BTreeSet<FileOf>, DraftError> {
+        let files = files.ok_or_else(|| DraftError::NoFiles {
+            change: self.log.change().clone(),
+        });
+        match request {
+            DraftRequest::AddComment {
+                path, place, head, ..
+            } => {
+                let files = files?;
+                let now = &files.range.head;
+                if head != now {
+                    return Err(DraftError::AnotherHead {
+                        head: head.clone(),
+                        now: now.clone(),
+                    });
+                }
+                Ok(files_at(sides_for(place, file_of(files, path)?)).collect())
+            }
+            DraftRequest::RestoreComment { thread } => {
+                Ok(files_at(paths_of(&thread.anchor, &patch_of(files?))).collect())
+            }
+            DraftRequest::TakeCommentsToSend { .. } => files.map(|_| BTreeSet::new()),
+            DraftRequest::ChangeComment { .. }
+            | DraftRequest::DeleteComment { .. }
+            | DraftRequest::ResolveComment { .. }
+            | DraftRequest::AskAgain { .. }
+            | DraftRequest::EndSending { .. } => Ok(BTreeSet::new()),
+        }
+    }
+
+    fn carry_out(
+        &mut self,
+        request: DraftRequest,
+        read: &FilesRead,
+        about: &About<'_>,
+        now: Timestamp,
+    ) -> Result<DraftAnswer, DraftError> {
+        let files = about.files.ok_or_else(|| DraftError::NoFiles {
+            change: self.log.change().clone(),
+        });
+        let not_done = |error| DraftError::Comment { error };
+        let changed = |it| DraftAnswer::Changed(Box::new(it));
+        let (log, places) = (&mut self.log, &mut self.placing.places);
+        match request {
+            DraftRequest::AddComment {
+                path, place, says, ..
+            } => {
+                let new = new_comment(files?, &path, place, says, read)?;
+                Ok(changed(log.add(new, places, now)))
+            }
+            DraftRequest::RestoreComment { thread } => {
+                let patch = patch_of(files?);
+                let sits = sits_in(&thread.anchor, thread.written_in, &patch, read);
+                let path = &thread.anchor.parts().path;
+                let sits = sits.ok_or_else(|| DraftError::FileNotRead { path: path.clone() })?;
+                let restored = log.restore(*thread, sits, places);
+                restored.map(changed).map_err(not_done)
+            }
+            DraftRequest::ChangeComment { comment, says } => {
+                let done = log.change_comment(comment, says, places);
+                done.map(changed).map_err(not_done)
+            }
+            DraftRequest::DeleteComment { comment } => {
+                let gone = log.delete(comment, places).map_err(not_done)?;
+                Ok(DraftAnswer::Deleted(Box::new(gone)))
+            }
+            DraftRequest::ResolveComment { comment, by } => {
+                let resolved = log.resolve(comment, by, now).map_err(not_done)?;
+                Ok(DraftAnswer::Resolved(Box::new(resolved)))
+            }
+            DraftRequest::AskAgain { comment } => {
+                let again = log.ask_again(comment, places, now);
+                again.map(changed).map_err(not_done)
+            }
+            DraftRequest::TakeCommentsToSend { request, to } => {
+                if let Some(sending) = log.sending() {
+                    return Ok(DraftAnswer::Taken(sending.clone()));
+                }
+                let send = ToSend {
+                    request,
+                    to,
+                    title: about.title.clone(),
+                    head: files?.range.head.clone(),
+                    most: about.longest_message,
+                };
+                let taken = log.take_to_send(send, places);
+                taken
+                    .map(DraftAnswer::Taken)
+                    .map_err(|error| DraftError::NotTaken { error })
+            }
+            DraftRequest::EndSending { request, how } => {
+                let ended = log.end_sending(&request, how, places, now);
+                ended
+                    .map(DraftAnswer::Ended)
+                    .map_err(|error| DraftError::NoSuchRequest { error })
+            }
+        }
+    }
+}
+
+/// A comment on `place` of the file at `path` of `files`, whose text is in `read`.
+fn new_comment(
+    files: &FilesAtHead,
+    path: &str,
+    place: Sided<Span>,
+    says: Says,
+    read: &FilesRead,
+) -> Result<NewComment, DraftError> {
+    let not_read = || DraftError::FileNotRead {
+        path: path.to_owned(),
+    };
+    let texts = texts(sides_for(&place, file_of(files, path)?), read).ok_or_else(not_read)?;
+    let patch = patch_of(files);
+    let mut in_patch = patch.files().iter();
+    let of_file = in_patch.find(|file| file.path() == path);
+    let anchor = Anchor::new(of_file.ok_or_else(not_read)?, place, texts)
+        .map_err(|error| DraftError::NoPlace { error })?;
+    let written_in = FileHash::of(&anchor, texts);
+    let sits = Sits::of(&anchor, written_in, &patch, texts);
+    Ok(NewComment {
+        anchor,
+        written_on: files.range.clone(),
+        written_in,
+        sits,
+        says,
+    })
+}
+
+fn file_of<'a>(files: &'a FilesAtHead, path: &str) -> Result<&'a ChangedFile, DraftError> {
+    let file = files.files.iter().find(|file| file.path == path);
+    file.ok_or_else(|| DraftError::NoSuchFile {
+        path: path.to_owned(),
+    })
+}
+
+/// The path of `file` on each side of the change.
+fn sides_of(file: &ChangedFile) -> FileSides<&str> {
+    let path = file.path.as_str();
+    let (old, new) = match &file.status {
+        FileStatus::Added => (None, Some(path)),
+        FileStatus::Deleted => (Some(path), None),
+        FileStatus::Modified => (Some(path), Some(path)),
+        FileStatus::Renamed { from } | FileStatus::Copied { from } => {
+            (Some(from.as_str()), Some(path))
+        }
+    };
+    FileSides { old, new }
+}
+
+/// The paths of `file` that writing on `place` of it takes. An old line that the change left is on the new side.
+fn sides_for<'a>(place: &Sided<Span>, file: &'a ChangedFile) -> FileSides<&'a str> {
+    let FileSides { old, new } = sides_of(file);
+    match place {
+        Sided::New(_) => FileSides { old: None, new },
+        Sided::Old(_) | Sided::Both { .. } => FileSides { old, new },
+    }
+}
+
+/// The paths of the file of `anchor` in the change of `patch`, on the sides that it is on.
+fn paths_of<'a>(anchor: &'a Anchor, patch: &'a Patch) -> FileSides<&'a str> {
+    let FileSides { old, new } = anchor.paths_in(patch);
+    match anchor.place() {
+        Sided::Old(_) => FileSides { old, new: None },
+        Sided::New(_) => FileSides { old: None, new },
+        Sided::Both { .. } => FileSides { old, new },
+    }
+}
+
+fn files_at(paths: FileSides<&str>) -> impl Iterator<Item = FileOf> {
+    let old = paths.old.map(|path| FileOf::Base { path: path.into() });
+    let new = paths.new.map(|path| FileOf::Head { path: path.into() });
+    old.into_iter().chain(new)
+}
+
+/// What the clones read under `paths`, or none when one of them is not there as text.
+fn texts<'a>(paths: FileSides<&str>, read: &'a FilesRead) -> Option<FileSides<&'a str>> {
+    let mut texts = FileSides::default();
+    for file in files_at(paths) {
+        let text = match read.get(&file)? {
+            Ok(Some(FileAtHead::Text(text))) => Some(text.as_str()),
+            Ok(None) => None,
+            Ok(Some(_)) | Err(_) => return None,
+        };
+        match file {
+            FileOf::Base { .. } => texts.old = text,
+            FileOf::Head { .. } => texts.new = text,
+        }
+    }
+    Some(texts)
+}
+
+/// Where `anchor` is in the change of `patch`, or none when its file could not be read.
+fn sits_in(
+    anchor: &Anchor,
+    written_in: FileSides<FileHash>,
+    patch: &Patch,
+    read: &FilesRead,
+) -> Option<Sits> {
+    let texts = texts(paths_of(anchor, patch), read)?;
+    Some(Sits::of(anchor, written_in, patch, texts))
+}
+
+/// The patch of the whole change.
+fn patch_of(files: &FilesAtHead) -> Patch {
+    let patches = files.files.iter().map(|file| file.patch.as_str());
+    // Each was cut out of one patch that was read, so they read as one again.
+    patches.collect::<String>().parse().unwrap_or_default()
+}
