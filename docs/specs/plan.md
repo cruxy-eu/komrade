@@ -1138,6 +1138,7 @@ Delivers:
   Review's clone keeps every head that a mark names, and `Clones` gains letting go of a head that no mark names and no pull request has.
   No diff is kept for a mark.
 - `komrade_review_diff` works out what is new between two diffs, and the hash of the patch of a file that a viewed mark keeps.
+  This is built.
 - In `komrade_review`: the diff at the seen mark is read in the clone again, and `files-changed` carries the lines of each file that are new, and which files are viewed.
 - In the app: a change opens on its first new file, `New` and `All`, the yellow edge, `2 of 3 new`, `R` for "I have seen this", `V`, and `6 of 14 viewed`.
 

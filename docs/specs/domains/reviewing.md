@@ -84,6 +84,8 @@ The seen mark is the state up to which I have looked.
 A file is viewed when I said so, with `V`.
 The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
+Where its lines are, the function that git finds around them and the names git gives to its content are no part of the hash of a text, so a file stays viewed on a newer base for as long as the lines around each change are the same.
+So does a file in which a change moved to another place that has the same lines around it.
 Review says `FileViewed` when I set it, and `FileMarkedUnviewed` when I take it back.
 
 Each mark has an event for setting it and one for taking it back, in one pattern.
@@ -166,6 +168,20 @@ Review works that out from two diffs: the diff at the seen mark, which it reads 
 A line that the second adds or removes and the first does not is new.
 It compares what the change holds, not the commits in between.
 A rebase onto a newer base therefore shows nothing as new, and a force-push by an agent shows only what the agent changed.
+
+- **Lines are compared within one file, and where they stand in it.**
+  A line that moved past others is new where it is now, whether the change made those or leaves them alone.
+  A line that is there twice now, and was there once, is new once.
+  A line whose line end changed is new, and so is a last one that lost its newline.
+- **On the same base, the numbers of its lines say where something stands.**
+  On a newer one, the lines around it do, above or below, up to the first with a word in it: a brace is everywhere.
+  When they are other ones on both sides, the line is new, since one line too many is better than one that nobody is shown.
+- **A file is the one with the same path at my seen mark**, or the one that was made out of the same file of the base when the change gave it another name since.
+- **What has no lines can be new too.**
+  A file is new, with no new line, when the change gave it another name or mode since, when it deletes what it had only emptied, or when the file is no text and has other content.
+  So is one that the change makes out of another file than before, or renames where it was a copy: the other file is gone then, and nothing else says so.
+- **A file is never compared for minutes.**
+  Its lines that are left when the work is too much count as new: a file of that size was made by a tool.
 
 | The app shows | Meaning |
 |---|---|

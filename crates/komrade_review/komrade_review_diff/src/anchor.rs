@@ -245,12 +245,7 @@ impl Anchor {
             AtBase::SamePath | AtBase::Nothing => (path, None),
             AtBase::RenamedFrom(from) => (from, Some(from.as_str())),
         };
-        let is_from_there = |file: &&FilePatch| match file.status() {
-            FileStatus::Renamed { from } => from == at_base,
-            FileStatus::Modified | FileStatus::Deleted => file.path() == at_base,
-            // A copy is another file.
-            FileStatus::Added | FileStatus::Copied { .. } => false,
-        };
+        let is_from_there = |file: &&FilePatch| file.path_at_base() == Some(at_base.as_str());
         let same_path = patch.files().iter().find(|file| file.path() == path);
         let file = same_path.or_else(|| patch.files().iter().find(is_from_there));
         let Some(file) = file else {
