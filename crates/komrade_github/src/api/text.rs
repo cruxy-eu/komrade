@@ -132,6 +132,7 @@ mod tests {
         let error = GraphError {
             kind: kind.map(str::to_owned),
             message: message.into(),
+            path: Value::Null,
         };
         found(Data { repository: None }, &[error])
     }

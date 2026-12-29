@@ -524,4 +524,19 @@ mod tests {
         assert_eq!(answer.spent, said_as_one_point());
         answer.found.unwrap_err();
     }
+
+    #[tokio::test]
+    async fn an_error_about_the_cost_alone_changes_no_answer() {
+        let no_cost = json!([{
+            "type": "INTERNAL",
+            "path": ["rateLimit"],
+            "message": "Something went wrong",
+        }]);
+        let (client, _) = GitHub::serve(Some(Value::Null), no_cost).await;
+
+        let answer = client.item_text(4, &widgets()).await;
+
+        assert_eq!(answer.found.expect("an answer"), None, "nothing has it");
+        assert_eq!(answer.spent, Spent::NotSaid);
+    }
 }

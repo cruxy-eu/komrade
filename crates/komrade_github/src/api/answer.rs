@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::spent::{Answer, Spent};
+use super::spent::{Answer, RATE_LIMIT_NAME, Spent};
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, OpenPullRequest, Pages,
     RepositoryName, StackPlace,
@@ -68,6 +68,9 @@ pub(super) struct GraphError {
     #[serde(rename = "type")]
     pub(super) kind: Option<String>,
     pub(super) message: String,
+    /// The names that lead to that part, from the top of the data. Any value is taken: an answer is not lost for it.
+    #[serde(default)]
+    pub(super) path: Value,
 }
 
 /// The data of an answer to the question for the lists.
@@ -178,7 +181,7 @@ impl Response {
         now: DateTime<Utc>,
         wait_when_unsaid: Duration,
     ) -> Answer<Said<T>> {
-        let (mut data, errors) = match self.data(now, wait_when_unsaid) {
+        let (mut data, mut errors) = match self.data(now, wait_when_unsaid) {
             Ok(it) => it,
             Err(error) => {
                 return Answer {
@@ -188,6 +191,7 @@ impl Response {
             }
         };
         let spent = Spent::take_from(&mut data);
+        errors.retain(|error| !error.is_about_the_cost());
         let data = serde_json::from_value(data)
             .or_raise(|| UnreadableBody::NotTheJson)
             .or_raise(unreadable);
@@ -298,6 +302,11 @@ fn answered(status: u16) -> AskError {
 }
 
 impl GraphError {
+    /// Whether it is the cost alone that went wrong, which nobody asked for.
+    fn is_about_the_cost(&self) -> bool {
+        self.path.get(0).and_then(Value::as_str) == Some(RATE_LIMIT_NAME)
+    }
+
     fn names_a_rate_limit(&self) -> bool {
         self.kind.as_deref() == Some(RATE_LIMITED)
             || self.message.to_lowercase().contains("rate limit")

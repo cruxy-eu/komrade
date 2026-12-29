@@ -13,7 +13,7 @@ use super::AskError;
 pub(super) const RATE_LIMIT: &str = "rateLimit { cost limit remaining resetAt }";
 
 /// The name of that field in the data of an answer.
-const RATE_LIMIT_NAME: &str = "rateLimit";
+pub(super) const RATE_LIMIT_NAME: &str = "rateLimit";
 
 /// What became of a question to GitHub, and what the question took.
 #[derive(Debug)]
