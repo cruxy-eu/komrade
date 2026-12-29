@@ -7,7 +7,7 @@
 //! | [`first_message`] | What an agent is told first about the work that a workspace is for, which may be a [`ForgeItem`]. |
 //! | [`with_text`] | The first message of an agent that starts on a pull request or an issue, with the [`ItemText`] of that. |
 //! | [`mail_text`] | The mail that a command prints, each a [`MailToRead`], with whose words they are. |
-//! | [`MailHandedOver`] | The mail that a hook hands an agent, for [`AgentCli::handed_over_text`]. [`AgentCli::read_mail_moment`] says when, and [`AgentCli::hook_answer`] is what the hook prints. |
+//! | [`MailHandedOver`] | The mail that a hook hands an agent, for [`AgentCli::handed_over_text`]. [`AgentCli::read_hook_use`] says when, and [`AgentCli::hook_answer`] is what the hook prints. |
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
@@ -155,6 +155,36 @@ pub enum MailOfHook {
     Confirm,
 }
 
+/// What a hook has to say to its agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HookUse {
+    /// Its mail, or that some waits.
+    Mail(MailMomentOfTurn),
+    /// [What session it is in](introduction_text): the agent itself begins a conversation, or goes on with one whose
+    /// beginning it may not have in front of it any more.
+    Beginning,
+    Nothing(Patience),
+}
+
+/// How long a hook may keep its agent waiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Patience {
+    /// The agent, or a helper of it, goes on only once the hook is done, and such a hook runs again and again.
+    Short,
+    /// It comes rarely, or nobody waits for it.
+    Long,
+}
+
+impl HookUse {
+    pub fn patience(&self) -> Patience {
+        match self {
+            Self::Mail(_) => Patience::Short,
+            Self::Beginning => Patience::Long,
+            Self::Nothing(patience) => *patience,
+        }
+    }
+}
+
 /// A [`MailMoment`] in a turn of an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailMomentOfTurn {
@@ -273,27 +303,10 @@ impl AgentCli {
         }
     }
 
-    /// Whether it goes on only once the hook that was told `input` is done, because such a hook may hand over mail. That
-    /// of a helper of the agent hands over none, and is waited for all the same. One at which a conversation
-    /// [begins](Self::begins_a_conversation) is waited for too, but only there, and so it may take longer.
-    pub fn waits_for_the_hook(self, input: &str) -> bool {
+    /// What a hook of it is for that was told `input`.
+    pub fn read_hook_use(self, input: &str) -> HookUse {
         match self {
-            Self::Claude => claude::waits_for_the_hook(input),
-        }
-    }
-
-    /// The moment that the hook was told of in `input`, when the agent itself is at one, with what the hook does there.
-    pub fn read_mail_moment(self, input: &str) -> Option<MailMomentOfTurn> {
-        match self {
-            Self::Claude => claude::read_mail_moment(input),
-        }
-    }
-
-    /// Whether a hook was told in `input` that the agent itself begins a conversation, or goes on with one whose beginning
-    /// it may not have in front of it any more.
-    pub fn begins_a_conversation(self, input: &str) -> bool {
-        match self {
-            Self::Claude => claude::begins_a_conversation(input),
+            Self::Claude => claude::read_hook_use(input),
         }
     }
 

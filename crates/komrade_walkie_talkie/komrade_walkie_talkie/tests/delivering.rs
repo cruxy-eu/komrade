@@ -32,7 +32,7 @@ async fn take(mail: &mut Mail, moment: Moment, prompt: &str, order: u64) -> Hand
 async fn held(mail: &mut Mail, prompt: &str, order: u64) -> Option<Unread> {
     let take = at(Moment::TurnEnd, prompt, order);
     match mail.take(agent(MAIN), take).await.unwrap() {
-        Delivery::Waits(unread) => Some(unread),
+        Delivery::Unread(unread) => Some(unread),
         Delivery::Mail(mail) => {
             assert_eq!(given(&mail), [], "no message is handed over there");
             None

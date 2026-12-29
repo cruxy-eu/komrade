@@ -91,7 +91,7 @@ pub struct DeliveryPrinted {
 pub enum Delivery {
     Mail(HandedMail),
     /// Its turn would end, and goes on for this.
-    Waits(Unread),
+    Unread(Unread),
 }
 
 /// Mail that an agent is handed, or none. It is unread until the agent is seen to go on with it.

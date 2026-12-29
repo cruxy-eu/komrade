@@ -166,7 +166,7 @@ fn a_delivery_leaves_out_what_there_is_not() {
         workspace_not_known: None,
     };
     travels(
-        &Delivery::Waits(Unread {
+        &Delivery::Unread(Unread {
             address: "claude@kp/0.19/main".parse().unwrap(),
             messages: vec![UnreadMessage {
                 id: "msg-7f3a9c-813".parse().unwrap(),
@@ -174,7 +174,7 @@ fn a_delivery_leaves_out_what_there_is_not() {
             }],
         }),
         json!({
-            "is": "waits", "address": "claude@kp/0.19/main",
+            "is": "unread", "address": "claude@kp/0.19/main",
             "messages": [{ "id": "msg-7f3a9c-813", "from": "claude@kp/0.19/api" }],
         }),
     );

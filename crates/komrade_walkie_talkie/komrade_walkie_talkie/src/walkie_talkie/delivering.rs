@@ -162,7 +162,7 @@ impl WalkieTalkie {
                 let unread = mailboxes.unread_with_senders();
                 let held = given.hold(&delivering.address, &unread, limits);
                 let nothing = || Delivery::nothing(delivering.address.clone());
-                let delivery = held.map_or_else(nothing, Delivery::Waits);
+                let delivery = held.map_or_else(nothing, Delivery::Unread);
                 return self.keep_seen(delivering, mailboxes, delivery);
             }
             (Takes::Nothing, _) => {

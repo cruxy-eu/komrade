@@ -170,7 +170,7 @@ pub fn process() -> AgentProcess {
 pub fn handed(delivery: Delivery) -> HandedMail {
     match delivery {
         Delivery::Mail(mail) => mail,
-        Delivery::Waits(unread) => panic!("the turn is held: {unread:?}"),
+        Delivery::Unread(unread) => panic!("the turn is held: {unread:?}"),
     }
 }
 

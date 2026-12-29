@@ -389,7 +389,7 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
 pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError>) -> Reply {
     let delivered = delivered.map(|delivery| match delivery {
         mail::Delivery::Mail(mail) => wire::Delivery::Mail(handed_mail_to(mail)),
-        mail::Delivery::Waits(unread) => wire::Delivery::Waits(wire::Unread {
+        mail::Delivery::Unread(unread) => wire::Delivery::Unread(wire::Unread {
             address: unread.address,
             messages: (unread.messages.into_iter())
                 .map(|mail::UnreadMessage { id, from }| wire::UnreadMessage { id, from })

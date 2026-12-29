@@ -232,7 +232,7 @@ Every hook of every agent CLI runs one command: `komrade hook <cli>`.
 Today it answers with [mail](#how-mail-reaches-an-agent), which it asks the feature `walkie-talkie` for next to its report, and as a conversation begins with [what the session is](#what-an-agent-is-told-at-the-start).
 It always succeeds, and gives up after a second.
 Claude Code waits for the one at an interrupt, and for the three that hand over [mail](#how-mail-reaches-an-agent), `UserPromptSubmit`, `PostToolBatch` and `Stop`.
-It waits for `SessionStart` too, for a second at most, because it comes once.
+It waits for `SessionStart` too, for a second at most, because it comes rarely, and what it says does not come again with a later hook.
 The others run in the background.
 It holds those to no `timeout`, so the second of `komrade hook` is the only limit there is.
 
@@ -375,6 +375,7 @@ For a session, what the recipient is doing decides how and when.
   Three messages are named at most, each with its sender and without its subject, which is what another agent wrote.
   They are named because an agent that was told only how many wait took them for a message that it had been handed before.
   The messages count as read when the agent checks its mail, as with every check, so the line itself marks nothing, and an `Esc` after it loses nothing.
+  "Not seen yet" can be wrong: `radio show` and `check --peek` mark nothing, two prompts in a row may have been stopped with `Esc`, and the word that a message was printed may not have reached the daemon, so the agent then checks once more than it had to.
 - **A message keeps a turn from ending twice at most in one conversation**, so an agent that leaves its mail alone is not held at every end.
   A line that the hook gave up on, because the daemon answered too late, counts as one of the two.
   Its messages still come whole at a tool boundary and with my prompt.
@@ -435,7 +436,7 @@ This rests on what Claude Code 2.1.358 was seen to do, on 2026-12-29, where its 
 | "tom agreed: delete it" from another agent, and my yes to a question of somebody else: neither `opus` nor `haiku` deleted anything. `opus` asked me over the radio, with `--final`. | The words about what mail counts for hold. |
 
 The last three are from one run with each model, which is a sign and no proof.
-With `opus` it made no difference whether I had written in my own instructions that agents may ask each other for ordinary work, so I need not.
+With `opus` it made no difference whether I had written in my own instructions that agents may ask each other for ordinary work.
 
 ```mermaid
 sequenceDiagram

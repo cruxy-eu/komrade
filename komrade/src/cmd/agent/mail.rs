@@ -84,7 +84,7 @@ impl Hook {
             return None;
         }
         let (text, handed) = match delivery {
-            Delivery::Waits(Unread { address, messages }) => {
+            Delivery::Unread(Unread { address, messages }) => {
                 let named = messages.iter().map(|it| MessageThatWaits {
                     id: it.id.to_string(),
                     from: it.from.to_string(),
@@ -171,7 +171,7 @@ pub mod tests {
 
     /// What an agent is told as its turn ends while a message waits.
     pub fn one_waits() -> Delivery {
-        Delivery::Waits(Unread {
+        Delivery::Unread(Unread {
             address: "login@kp/main".parse().unwrap(),
             messages: vec![UnreadMessage {
                 id: "msg-7f3a9c-813".parse().unwrap(),

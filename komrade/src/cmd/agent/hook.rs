@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use komrade_agents::environment::{RUN, SESSION};
-use komrade_agents::{AgentCli, AgentEvent, SessionOfAgent, introduction_text};
+use komrade_agents::{AgentCli, AgentEvent, HookUse, Patience, SessionOfAgent, introduction_text};
 use komrade_dirs::KomradeDirs;
 use komrade_machine::agent_files::now;
 use komrade_session::{AgentReport, AgentRun, Moment};
@@ -20,8 +20,9 @@ use crate::cmd::agent::report::Reports;
 use crate::local_daemon::asking::{Asks, as_who_asks};
 use crate::local_daemon::daemon_socket;
 
-/// How long a hook may take, with what it is told read. Claude Code waits for the one at an interrupt, and holds one
-/// that runs in the background to no limit, not even to a `timeout` of its own, so this is the only one there is.
+/// How long a hook may take, with what it is told read. Claude Code waits for the one at an interrupt and for the one as
+/// a conversation begins, for two seconds. It holds one that runs in the background to no limit, not even to a `timeout`
+/// of its own, so for those this is the only one there is.
 const DONE_WITHIN: Duration = Duration::from_secs(1);
 
 /// When a hook gives up on a daemon that does not answer while the agent waits for it: from its start, once more for
@@ -105,19 +106,24 @@ impl Called {
             since,
             answered_within,
         } = self;
+        let hook_use = cli.read_hook_use(&told);
         let answered_by = since
-            + match cli.waits_for_the_hook(&told) {
-                true => answered_within,
-                false => DONE_WITHIN,
+            + match hook_use.patience() {
+                Patience::Short => answered_within,
+                Patience::Long => DONE_WITHIN,
             };
+        let begins = hook_use == HookUse::Beginning;
         let hook = process.and_then(|process| {
+            let HookUse::Mail(at) = hook_use else {
+                return None;
+            };
             Some(Hook {
                 cli,
                 agent: AgentProcess {
                     run: run.as_str().to_owned(),
                     process,
                 },
-                at: cli.read_mail_moment(&told)?,
+                at,
                 order: moment.order,
             })
         });
@@ -142,7 +148,7 @@ impl Called {
                 (Some(hook), Some(asks)) => {
                     hand_over(hook, reports.socket.clone(), asks, print).await
                 }
-                (None, Some(asks)) if cli.begins_a_conversation(&told) => {
+                (None, Some(asks)) if begins => {
                     introduce(cli, reports.socket.clone(), asks, print).await;
                     None
                 }

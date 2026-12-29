@@ -900,7 +900,7 @@ impl Served {
         let delivery = soon(self.agent(MAIN).take_delivery(&take)).await.unwrap();
         delivery.map(|it| match it {
             Delivery::Mail(mail) => mail,
-            Delivery::Waits(_) => panic!("only the end of a turn is answered so"),
+            Delivery::Unread(_) => panic!("only the end of a turn is answered so"),
         })
     }
 }

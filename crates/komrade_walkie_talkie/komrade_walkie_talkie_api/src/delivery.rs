@@ -69,13 +69,13 @@ impl Operation for TakeDelivery {
 
 /// What an agent is answered that takes its mail.
 ///
-/// `{ "is": "waits", "address": "claude@kp/main", "messages": [{ "id": "msg-7f3a9c-813", "from": "claude@kp/api" }] }`
+/// `{ "is": "unread", "address": "claude@kp/main", "messages": [{ "id": "msg-7f3a9c-813", "from": "claude@kp/api" }] }`
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "is", rename_all = "kebab-case")]
 pub enum Delivery {
     Mail(HandedMail),
     /// Its turn would end, and goes on for this.
-    Waits(Unread),
+    Unread(Unread),
 }
 
 /// Mail that an agent is handed, or none.

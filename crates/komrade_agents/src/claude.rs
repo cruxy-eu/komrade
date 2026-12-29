@@ -6,13 +6,13 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::{
-    AgentEvent, AgentState, BlockedOn, ConversationId, MailMoment, MailMomentOfTurn, MailOfHook,
-    ModelSize, PluginFile, Speaker,
+    AgentEvent, AgentState, BlockedOn, ConversationId, HookUse, MailMoment, MailMomentOfTurn,
+    MailOfHook, ModelSize, Patience, PluginFile, Speaker,
 };
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for, and
-/// for the two that hand over mail, `UserPromptSubmit` and `PostToolBatch`: what a hook in the background prints comes
-/// too late for the request that follows. It holds a hook in the background to no `timeout`, so those name none:
+/// for those that say something to the agent, `SessionStart`, `UserPromptSubmit`, `PostToolBatch` and `Stop`: what a hook
+/// in the background prints comes too late for the request that follows. It holds a hook in the background to no `timeout`, so those name none:
 /// `komrade hook` ends itself.
 ///
 /// `PreToolUse` names one tool on purpose: a hook that may match `ExitPlanMode` changes what `/plan` does.
@@ -177,21 +177,25 @@ const MAIL_HOOKS: [(&str, MailMoment); 3] = [
     ("Stop", MailMoment::TurnEnd),
 ];
 
-pub fn waits_for_the_hook(input: &str) -> bool {
-    let told: Result<Told, _> = serde_json::from_str(input);
-    told.is_ok_and(|told| {
-        let mut hooks = MAIL_HOOKS.iter();
-        hooks.any(|(event, _)| *event == told.hook_event_name)
-    })
-}
-
 const BEGINS: &str = "SessionStart";
 
-/// A cleared conversation and a compacted one count too: what was said at the start is gone there. A resumed one is told
-/// again, because its session may have another address since.
-pub fn begins_a_conversation(input: &str) -> bool {
-    let told: Result<Told, _> = serde_json::from_str(input);
-    told.is_ok_and(|told| told.hook_event_name == BEGINS && !told.is_of_a_subagent())
+pub fn read_hook_use(input: &str) -> HookUse {
+    let Ok(told) = serde_json::from_str::<Told>(input) else {
+        return HookUse::Nothing(Patience::Long);
+    };
+    // A cleared conversation and a compacted one begin too: what was said at the start is gone there. A resumed one is
+    // told again, because its session may have another address since.
+    if told.hook_event_name == BEGINS && !told.is_of_a_subagent() {
+        return HookUse::Beginning;
+    }
+    let mut hooks = MAIL_HOOKS.into_iter();
+    match hooks.find(|(event, _)| *event == told.hook_event_name) {
+        // It hands over nothing in a subagent, and is waited for there all the same.
+        Some((_, moment)) => {
+            mail_moment(told, moment).map_or(HookUse::Nothing(Patience::Short), HookUse::Mail)
+        }
+        None => HookUse::Nothing(Patience::Long),
+    }
 }
 
 pub fn beginning_answer(text: &str) -> String {
@@ -200,13 +204,10 @@ pub fn beginning_answer(text: &str) -> String {
 
 /// The hooks of a plugin run in a subagent too, whose tool calls say so with its ID. That a batch of tools says it too
 /// was seen with 2.1.358. Without it a subagent would take the mail of its agent.
-pub fn read_mail_moment(input: &str) -> Option<MailMomentOfTurn> {
-    let told: Told = serde_json::from_str(input).ok()?;
+fn mail_moment(told: Told, moment: MailMoment) -> Option<MailMomentOfTurn> {
     if told.is_of_a_subagent() {
         return None;
     }
-    let mut hooks = MAIL_HOOKS.into_iter();
-    let (_, moment) = hooks.find(|(event, _)| *event == told.hook_event_name)?;
     // What a hook says at the end of a turn makes the agent go on, so mail that keeps coming would never let it end.
     let does = match told.stop_hook_active {
         Some(true) => MailOfHook::Confirm,
@@ -585,12 +586,16 @@ mod tests {
             let input = format!(
                 r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2", "prompt": "SECRET"{more} }}"#
             );
-            assert_eq!(
-                waits_for_the_hook(&input),
-                MAIL_HOOKS.iter().any(|(name, _)| *name == event),
-                "{event}"
-            );
-            read_mail_moment(&input)
+            let hook = read_hook_use(&input);
+            let patience = match MAIL_HOOKS.iter().any(|(name, _)| *name == event) {
+                true => Patience::Short,
+                false => Patience::Long,
+            };
+            assert_eq!(hook.patience(), patience, "{event}");
+            match hook {
+                HookUse::Mail(at) => Some(at),
+                HookUse::Beginning | HookUse::Nothing(_) => None,
+            }
         };
         let prompt = r#", "prompt_id": "550e8400""#;
         for (event, moment) in MAIL_HOOKS {
@@ -616,7 +621,9 @@ mod tests {
             let input = format!(
                 r#"{{ "hook_event_name": "Stop", "session_id": "7c41e0b2", "prompt_id": "550e8400"{active} }}"#
             );
-            let at = read_mail_moment(&input).unwrap();
+            let HookUse::Mail(at) = read_hook_use(&input) else {
+                panic!("{input}")
+            };
             (at.does, at.may_hold_the_turn())
         };
         let held = does(r#", "stop_hook_active": true"#);
@@ -687,14 +694,14 @@ mod tests {
     fn a_conversation_begins_for_the_agent_and_never_for_a_subagent() {
         for source in ["startup", "resume", "clear", "compact", "fork"] {
             let input = format!(r#"{{ "hook_event_name": "SessionStart", "source": "{source}" }}"#);
-            assert!(begins_a_conversation(&input), "{source}");
+            assert_eq!(read_hook_use(&input), HookUse::Beginning, "{source}");
         }
         for input in [
             r#"{ "hook_event_name": "SessionStart", "source": "startup", "agent_id": "a1" }"#,
             r#"{ "hook_event_name": "UserPromptSubmit" }"#,
             "no JSON",
         ] {
-            assert!(!begins_a_conversation(input), "{input}");
+            assert_ne!(read_hook_use(input), HookUse::Beginning, "{input}");
         }
         let groups: serde_json::Value = serde_json::from_str(PLUGIN[1].text).unwrap();
         let matcher = &groups["hooks"]["SessionStart"][0]["matcher"];

@@ -79,7 +79,7 @@ Go on with what does not depend on the answer.
 When nothing is left, end your turn, and say what you wait for.
 
 `komrade radio check` prints the answer once it is there. It hands you all your other mail too, and marks it read: the skill `mail` says what to do with that.
-Nothing tells you that it came, so check before a step that it may change and before you end your turn, and never in a loop.
+While you work, the answer comes by itself. Nothing reaches you once your turn has ended, so check before you end it, and never in a loop.
 
 A question that you leave open costs the user time, so close it when it is settled:
 
