@@ -155,6 +155,46 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | An answer leaves after 8 seconds, and can be taken back until then. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 | An answer that the daemon refuses puts its question back, and a toast says why. | [Taking an answer back](domains/hq.md#taking-an-answer-back) |
 
+#### What is assumed of the stamps
+
+Tom chose on 2026-12-29 the [eight stamps](domains/reviewing.md#stamps) with their letters, the thin ring, when the letters count, and that a stamp is on exactly the selection.
+These parts of it he did not decide.
+komrade is built on them until he says otherwise, and each is marked *Assumed* where it is specified.
+
+| Assumed | Spec |
+|---|---|
+| The sentence that the agent reads for each stamp. | [Stamps](domains/reviewing.md#stamps) |
+| Delete reads Put back on lines that the change took out. | [Stamps](domains/reviewing.md#stamps) |
+| Delete resolves itself once its code is gone, and Keep with the stamps it was sent with. Every other stamp waits for me. | [Stamps](domains/reviewing.md#stamps) |
+| A stamp on a name goes along to the new name. When its place is not clear, it is outdated and goes to no other word. | [Where a thread sits](domains/reviewing.md#where-a-thread-sits) |
+| The stamps go to the workspace, as one question. | [Sending stamps](domains/reviewing.md#sending-stamps) |
+| The selection stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
+| A stamp is on one file. The ring on the row of a hunk or the head of a file is about all of it. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
+| `⌫` works without the ring, on the stamp I point at, and `U` and `⌫` resolve one that was answered. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
+| `U`, `C` and `V` lie in a row under the ring, and are no way on it. `Z` opens it at the mouse. | [The ring](domains/hq.md#the-ring) |
+| In the list of stamps a stamp is changed through the ring, and not by its letter. The card and the tree say how many were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
+| A stamp that I name while I speak is proposed, and never set by itself. | [Voice](domains/hq.md#voice) |
+
+#### How an agent answers a stamp
+
+One message holds many stamps, and each wants an answer of its own under its code.
+Reading that out of one text goes wrong as soon as an agent words it another way.
+
+**Recommendation: a command for agents that answers one stamp by its number**: done, not done and why, or a text.
+It is the operation `reply` with a result, asked by the session that got the stamps.
+The question of the Walkie Talkie closes once every stamp that waits has its answer.
+
+It makes agents write into the [review log](domains/reviewing.md#review-log), which is one root that is saved whole.
+One answer for each stamp is few enough for that.
+A thread becomes a root of its own when agents start to talk in them.
+
+#### Which language I speak
+
+The dictation of macOS hears one language at a time, and has Dutch and English.
+
+**Recommendation: a setting, with English until I choose another.**
+A switch in the box where my words appear comes when I speak both on one day.
+
 #### What is assumed of projects
 
 Tom settled on 2026-12-27 that [a factory has projects](#by-tom-on-2026-12-27).

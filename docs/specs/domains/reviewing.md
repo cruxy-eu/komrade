@@ -5,7 +5,7 @@ Review remembers what I read and what I saw, gets what the change holds, works o
 
 It comes in two parts.
 Looking at a change comes first: its diff, its overview, and what is new since my last look.
-Writing about it comes after: comments, threads and verdicts, which are komrade's own.
+Writing about it comes after: stamps, comments, threads and verdicts, which are komrade's own.
 
 [Changes, stacks and the inbox](changes.md) covers what review knows about many changes at once.
 
@@ -215,9 +215,51 @@ There is one per change at most.
 
 ### Threads
 
-A thread is a conversation on one place of a change: a line or a range of lines of a file, or the change as a whole.
+A thread is a conversation on one place of a change: a part of a line, a line or a range of lines of a file, a file, or the change as a whole.
 It holds comments, and it is open or resolved.
 A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
+
+### Stamps
+
+A stamp is a comment whose words are ready: I press one key, and the agent reads a whole sentence.
+It is a comment of my [draft](#draft-review) like any other, on a thread of its own, so it is kept, placed and sent as every comment is.
+How I set one is in [HQ](hq.md#stamps).
+
+Tom chose the eight and their names.
+*Assumed*: the sentences.
+
+| Stamp | Asks for | What the agent reads |
+|---|---|---|
+| **Delete** | A change | Delete this, and what only it needed. Put nothing in its place. |
+| **Move** | A change | This does not belong here. Move it to where it fits. If it has to stay, leave it and say why in one sentence. |
+| **Bad** | A change | This is not good enough. Find out what is wrong with it, write it again, and say in one sentence what was wrong. |
+| **Overdone** | A change | This is more than the task needs. Do the same with less: fewer lines, no extra layer, no case that cannot happen. |
+| **Rename** | A change | The name here is wrong or unclear. Choose one that says what it is, and use it everywhere. |
+| **Prove it** | A change | Nothing shows that this works. Add a test that fails without it. If there is one already, name it. |
+| **Why?** | An answer | Why is this here, and why in this way? Answer in a few sentences. Do not change it. |
+| **Keep** | Nothing | This is right. Leave it as it is while you change the rest. |
+
+- **A stamp can have words of mine too**, typed or spoken.
+  On Rename, one word that can be a name is the name I want, and the agent reads "Call it: resync".
+- **Words without a stamp are a plain comment.**
+- **A place has one stamp of mine at most that was not sent**: another one takes its place.
+  The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
+- **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
+- *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
+
+A stamp is in one of these states:
+
+| State | Means |
+|---|---|
+| Not sent | I can change it and take it off. |
+| Sent | The agent has it, so it does not change any more. |
+| Answered | The agent said that it is done, that it is not and why, or what I asked. |
+| Resolved | It is dealt with, and leaves the code. |
+
+- **I resolve a stamp**, as every thread.
+- *Assumed*: **Delete resolves itself** once nothing of what it was on is left there, and Put back once the lines are there again.
+  No other stamp does: a new name can be a bad one too.
+- *Assumed*: **Keep waits for no answer**, and is resolved once the stamps it was sent with are.
 
 ### Where a thread sits
 
@@ -227,7 +269,8 @@ A thread is anchored to what I saw when I wrote it.
 |---|---|
 | The commit, and the state of the diff, it was written on | `4be1c07…` |
 | The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
-| The lines | 46 to 49 |
+| The lines, of each side that it is on | 46 to 49 |
+| The columns, when it is on a part of a line | 9 to 12 |
 | The text of those lines, and of a few lines around them | `Err(RecvError::Lagged(_)) => {` … |
 
 The code moves under a thread: an agent commits, amends or rebases.
@@ -241,7 +284,21 @@ Review places each thread again on every new diff, from the anchor and the diff 
    The overview lists it with the text it was written on, and the diff does not show it.
 
 An outdated thread is how I see that something was done about a comment.
-It stays open until I resolve it.
+It stays open until I resolve it, or until its [stamp](#stamps) does so itself.
+
+A thread on a part of a line needs one more answer when that line is another one now.
+The line that took its place is the one that stands between the same lines around it.
+*Assumed*: the first of these that fits decides.
+
+1. What stands before the part and after it is the same: the thread is on what stands between them now.
+   When the old text is in there once, it is on that alone.
+   So a stamp on a name goes along to the new name.
+2. The old text is in the line as often as before: the thread is on the same one of them, counted from the left.
+   When it is in there once, it is on that one.
+3. Otherwise the thread is outdated.
+   It goes to no other word, and not to its line.
+
+A thread that starts within one line and ends within another is placed as lines are, and is outdated when one of them changes.
 
 Placing a thread is a plain function over the anchor and a patch, in the same crate as the diff.
 
@@ -250,6 +307,7 @@ Placing a thread is a plain function over the anchor and a patch, in the same cr
 The comments of a review, with their files, lines and suggestions, are text that the session behind the change can act on.
 The app asks review for that text, and sends it as a message of the [Walkie Talkie](walkie-talkie.md) from me, `tom`, to the address of a session of the change's workspace: `claude@komrade/fix-inbox`.
 It can do so for a draft and for a finished review.
+The [stamps](#sending-stamps) of a draft go before it is finished.
 
 - **The message is kept first, and then delivered as its recipient allows**, as every message of the Walkie Talkie is.
   A session with no agent keeps it until one starts there, and a machine that is off gets it when it is back.
@@ -260,6 +318,49 @@ It can do so for a draft and for a finished review.
   Its verdict is stated, and nothing moves on it.
 
 That is the whole path from what I think to what the agent does, and no forge is on it.
+
+### Sending stamps
+
+I gather stamps, and `⇧T` sends all that were not sent, of the change I am at, in one message.
+The comments of the draft that have no stamp go along.
+
+- *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
+- *Assumed*: **it is a [question](walkie-talkie.md#types)**, so it waits until it is answered.
+- **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
+- **A part of a line is shown in its line**, with `^` under it.
+  Columns are counted in characters from 1, as an editor does.
+- **Of a long range the first lines are shown**, and how many more there are.
+- **Words that I spoke are marked as spoken**, because a name in them may be spelled wrong.
+- **A stamp whose code changed before I sent it** says the text it was on, and that it is not there any more.
+
+```
+2 stamps on komrade#104, at 4be1c07.
+Do what each stamp says, and change nothing else. Commit what you change.
+Answer each stamp by its number: done, not done and why, or what it asks.
+
+1. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
+   | let data = self.feed.snapshot();
+   |     ^^^^
+   On: data
+   The name here is wrong or unclear. Choose one that says what it is, and use it everywhere.
+   Call it: resync
+
+2. WHY?  komrade_control_server/src/stream.rs, lines 60 to 62
+   | if self.waiting.len() == self.limit {
+   |     return Err(BacklogFull);
+   | }
+   Why is this here, and why in this way? Answer in a few sentences. Do not change it.
+   I said: does anyone ever reach this
+```
+
+- **What was sent does not change, and is not sent twice.**
+  Finishing the review later hands over only what was not sent yet.
+- **Review keeps the [request](walkie-talkie.md#requests-that-can-be-sent-twice) of the message before it goes.**
+  The app asks review for the text, sends it, and then tells review that it went.
+  When the app quits in between, the stamps still count as not sent, and the same request sent again makes no second message.
+- **A change whose workspace is not there has nobody to send to.**
+  Its stamps are kept, and the app says why it cannot send them.
+- **How an agent answers one stamp** is [open](../open-questions.md#how-an-agent-answers-a-stamp).
 
 ### The review store
 
@@ -442,7 +543,7 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, side, lines and their text), `Suggestion`, the text of a comment, and when each was written. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the eight, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in with its request, and when each was written. |
 | **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
@@ -453,7 +554,11 @@ Invariants:
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
 - A review, a thread and a comment keep their numbers, and a number is not used again.
-- Every state that a review names is a kept diff.
+- A comment has a stamp, a text or both.
+- One place has one stamp at most that was not sent.
+- A comment that was sent does not change.
+- Every state that a finished review names is a kept diff.
+  A draft needs none: each anchor holds the text it was written on.
 
 The log is the root, and a single review is not, because the rules reach across reviews: one draft at a time, and threads that carry over from one review to the next.
 
@@ -487,6 +592,9 @@ Decided:
 - Each mark has an event for setting it and one for taking it back, and a finished review is one event, `ChangeReviewed`.
 - komrade is the source of truth for reviews: every review lives in komrade, anchored to commits, and is never posted to a forge.
 - Agents and orchestration act on komrade's reviews, not on a forge's.
+- Eight [stamps](#stamps) say the most frequent things with one key: Delete, Move, Bad, Overdone, Rename, Prove it, Why? and Keep.
+  They are gathered, and sent together.
+- A stamp is on exactly what I selected, also a single word.
 - Reviews are kept durably, in the archive: SQLite for now, behind contracts that one context defines for all stores.
 - Looking at changes comes first, and review feedback after it.
 
@@ -497,4 +605,6 @@ Open, and written here as its recommendation says:
 
 Open:
 
+- [What is assumed of the stamps.](../open-questions.md#what-is-assumed-of-the-stamps)
+- [How an agent answers a stamp.](../open-questions.md#how-an-agent-answers-a-stamp)
 - [What others wrote on a forge.](../open-questions.md#what-others-wrote-on-a-forge)
