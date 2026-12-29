@@ -325,7 +325,7 @@ fn a_pull_request_that_it_refers_to_is_shown_and_a_kind_that_is_not_known_is_not
 }
 
 #[test]
-fn what_waits_is_the_number_of_the_pull_request_when_it_names_one() {
+fn what_waits_is_the_number_of_the_pull_request_when_it_begins_with_it() {
     let says = |waits: &str| {
         let mut over = over("a", api::How::WentOn);
         over.question.facts.holds_up = Some(api::QuestionText::new(waits));
@@ -333,8 +333,13 @@ fn what_waits_is_the_number_of_the_pull_request_when_it_names_one() {
         words::holds_up(&question).expect("something waits")
     };
     assert_eq!(says("#108 cannot be merged"), "#108");
-    assert_eq!(says("Nobody can merge w#1694."), "w#1694");
-    for all in ["#108 and #109 wait", "Two tasks on the board", "Task #next"] {
+    assert_eq!(says("w#1694: nobody can merge it."), "w#1694");
+    for all in [
+        "The release and #108",
+        "#108 and #109 wait",
+        "Two tasks on the board",
+        "#next is a task",
+    ] {
         assert_eq!(says(all), all);
     }
     assert_eq!(says("The export stands still."), "The export stands still");

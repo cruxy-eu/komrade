@@ -774,7 +774,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 `⌘L` and `\` do nothing there, and the way back at the top says where it leads.
 
 - **It begins as a table that fills the window**, one line for each question: its kind, what is asked, what waits for it, what is recommended, who asks and for how long that one stands still.
-  What waits is the number of a pull request when it names one, and its words otherwise.
+  What waits is the number of a pull request when its words begin with that and name no other, and all its words otherwise.
   In `Decided` the columns are what waited, my answer and the time, with my own words in quotation marks.
   A question that nobody answered says so there, and never looks like one that I answered.
 - **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
