@@ -1812,6 +1812,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     assert_eq!(
         answered.recv().await,
         Some(Answer {
+            instead_of: None,
             id: question,
             given
         })

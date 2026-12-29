@@ -160,6 +160,7 @@ async fn saving_a_question_again_replaces_it<T: StoreUnderTest>() {
         sent: sent.clone(),
         how,
         at: later(9),
+        changes: Vec::new(),
     };
     for how in [How::NotKnown, How::Answered] {
         let over = KeptQuestion::Over(over(how));

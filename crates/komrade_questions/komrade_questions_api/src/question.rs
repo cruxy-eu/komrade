@@ -233,6 +233,47 @@ pub struct Over {
     pub sent: Option<Sent>,
     pub how: How,
     pub at: Timestamp,
+    /// What I answered after its agent was told `sent`, each in the place of the one before. The last one counts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub changes: Vec<Change>,
+}
+
+/// An answer that takes the place of the one before it, with whether its agent has it:
+/// `{ "given": [{ "answers": [1] }], "at": "2026-12-29T14:07:40Z", "reached": "its-session" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Change {
+    #[serde(flatten)]
+    pub sent: Sent,
+    pub reached: Reached,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Reached {
+    /// It is sent as soon as it can be.
+    NotYet,
+    /// The session has it as mail.
+    ItsSession,
+    /// The session ended before it had the mail, or takes none.
+    Nobody,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Over {
+    /// What I answered from here last, which counts. `None` when I did not, or when it was answered in its terminal: nothing
+    /// from here takes the place of that.
+    pub fn last_answer(&self) -> Option<&Sent> {
+        if let Some(change) = self.changes.last() {
+            return Some(&change.sent);
+        }
+        match self.how {
+            How::InItsTerminal { .. } => None,
+            How::Answered | How::WentOn | How::NotKnown | How::AskerGone | How::Unknown => {
+                self.sent.as_ref()
+            }
+        }
+    }
 }
 
 /// `{ "is": "in-its-terminal", "given": [{ "answers": [1] }] }`

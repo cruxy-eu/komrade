@@ -384,6 +384,7 @@ fn decided_at(now: Timestamp) -> Vec<Over> {
         words: words.map(text),
     };
     let asked = |id, asker: &str, asks, choices: &[(&str, &str)], how, at: Timestamp| Over {
+        changes: Vec::new(),
         question: api::Question {
             id: id_of(id),
             asker: api::Asker {

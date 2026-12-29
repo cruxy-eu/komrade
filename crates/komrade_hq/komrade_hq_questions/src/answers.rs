@@ -8,7 +8,7 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::QuestionId;
-use komrade_questions_api::{AnswerError, How, OpenQuestion, PartGiven};
+use komrade_questions_api::{AnswerError, Answered, How, PartGiven};
 
 /// How long an answer is held before it leaves.
 pub const LEAVES_AFTER: TimeDelta = TimeDelta::seconds(8);
@@ -118,7 +118,7 @@ pub enum AnswerOutcome {
 
 impl AnswerOutcome {
     /// What it means that the daemon `said` this when it was sent `given`.
-    pub fn of(given: &[PartGiven], said: &Result<OpenQuestion, AnswerError>) -> Self {
+    pub fn of(given: &[PartGiven], said: &Result<Answered, AnswerError>) -> Self {
         let Err(error) = said else {
             return Self::Sent;
         };
@@ -145,7 +145,17 @@ impl AnswerOutcome {
             AnswerError::NotGiven { reason, .. } => Self::Refused {
                 reason: format!("The daemon did not take it: {reason}."),
             },
-            AnswerError::NotYours | AnswerError::Unknown => Self::Refused {
+            AnswerError::NotTheLast { last, .. } => match last {
+                Some(last) if is_the_same(given, &last.given) => Self::Sent,
+                last => Self::EndedOtherwise {
+                    counts: last.as_ref().map(|it| it.given.clone()),
+                },
+            },
+            AnswerError::NotYours
+            | AnswerError::Final { .. }
+            | AnswerError::SessionEnded { .. }
+            | AnswerError::NoMailbox { .. }
+            | AnswerError::Unknown => Self::Refused {
                 reason: error.to_string(),
             },
         }

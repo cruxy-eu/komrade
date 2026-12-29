@@ -2634,6 +2634,7 @@ fn says_over(ids: &[&str], over: &str) -> Input {
         panic!("both are snapshots")
     };
     let ended = ended.state.questions.into_iter().map(|it| api::Over {
+        changes: Vec::new(),
         question: it.question,
         sent: None,
         how: api::How::WentOn,
