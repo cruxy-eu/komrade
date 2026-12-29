@@ -37,7 +37,7 @@ pub struct ListView {
     /// The safehouses that the daemon cannot read, which no filter hides.
     pub unreadable: Vec<SafehouseId>,
     pub older: Older,
-    /// Why the list may not be current, in the words of the daemon.
+    /// Why the list may not be current.
     pub trouble: Option<String>,
 }
 

@@ -21,6 +21,9 @@ const MOST_OF_A_WORKSPACE: usize = 50;
 /// How long after a question to the daemon that failed it is asked again.
 pub(crate) const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);
 
+/// What a list says over a daemon of before the mail.
+const NOT_SERVED: &str = "the daemon does not serve mail";
+
 /// A message of the live stream of my mailbox.
 pub type MailMessage = StreamMessage<MyMail, MyMailChange>;
 
@@ -115,13 +118,15 @@ pub enum MailEvent {
         workspace: WorkspaceAddress,
         list: ListSafehouses,
     },
-    /// Ask the daemon for messages of `safehouse`. What it says is taken in as [`MailInput::Messages`].
+    /// Ask the daemon for messages of `safehouse`. What it says is taken in as [`MailInput::Messages`], and nothing more is
+    /// asked until then: a question that the app gives up is answered too, with [`NoAnswer::NotNow`].
     MessagesAsked {
         question: QuestionId,
         safehouse: SafehouseId,
         list: ListMessages,
     },
-    /// Tell the daemon what I read. What it says is taken in as [`MailInput::Marked`].
+    /// Tell the daemon what I read. What it says is taken in as [`MailInput::Marked`], and nothing more of that safehouse is
+    /// marked until then: one that the app gives up is answered too, with [`NoAnswer::NotNow`].
     MarkAsked { question: QuestionId, mark: Mark },
     /// This is all that waits for me now, the oldest first, wherever it is shown.
     WaitsForMe(Vec<Waiting>),
@@ -218,6 +223,8 @@ impl OfWorkspace {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MailState {
     mine: Option<MyMail>,
+    /// Why nobody says what is in my mailbox, once a daemon said so.
+    not_served: Option<&'static str>,
     revision: Revision,
     within: Within,
     in_sight: Option<Shown>,
@@ -245,6 +252,7 @@ impl MailState {
     pub fn new() -> Self {
         Self {
             mine: None,
+            not_served: None,
             revision: Revision::INITIAL,
             within: Within::Everything,
             in_sight: None,
@@ -279,7 +287,10 @@ impl MailState {
         match input {
             MailInput::Command(command) => events.extend(self.command(command, now)),
             MailInput::Mine(message) => self.take_mine(message),
-            MailInput::NotServed => self.mine = None,
+            MailInput::NotServed => {
+                self.mine = None;
+                self.not_served = Some(NOT_SERVED);
+            }
             MailInput::InSight(shown) => {
                 if let Some(shown) = &shown {
                     let list = self.lists.entry(shown.clone());
@@ -348,6 +359,7 @@ impl MailState {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.mine = Some(snapshot.state);
+                self.not_served = None;
                 self.revision = snapshot.revision;
             }
             StreamMessage::Change(change) => {
@@ -452,6 +464,7 @@ impl MailState {
             }
         };
         let trouble = of_workspace.and_then(|it| it.trouble.clone());
+        let trouble = trouble.or_else(|| self.not_served.map(str::to_owned));
         self.view.list = self.lists.get_mut(&shown).map(|list| {
             list.take(&listed);
             list.view(shown, &listed, trouble)

@@ -260,6 +260,27 @@ fn an_empty_list_says_why() {
 }
 
 #[test]
+fn the_one_i_am_at_does_not_pass_for_current_mail_over_a_daemon_that_serves_none() {
+    let mut mail = four();
+    mail.shows(Shown::Place);
+
+    mail.takes(MailInput::NotServed);
+
+    assert_eq!(mail.rows(), [id(3)]);
+    let trouble = mail.list().trouble.as_deref();
+    assert_eq!(trouble, Some("the daemon does not serve mail"));
+
+    let mut later = mail.mine.clone();
+    later.safehouses.clear();
+    mail.takes(MailInput::Mine(StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(2),
+        revision: Revision::new(1),
+        state: later,
+    })));
+    assert_eq!(mail.list().trouble, None);
+}
+
+#[test]
 fn what_waits_for_me_is_said_when_it_is_something_else_wherever_i_am() {
     let mut mail = Mail::with(mine(&[], &[]));
     let one = mine(&[safehouse(1, API, 1)], &[waiting(1)]);
