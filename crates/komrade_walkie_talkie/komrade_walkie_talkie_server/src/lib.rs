@@ -44,17 +44,21 @@ use komrade_walkie_talkie::{
     LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
     MailStores, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since,
     Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
-    WalkieTalkieEvent, Wanted,
+    WalkieTalkieEvent, Wanted, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
     Messages, MyMail, MyMailChange, Newest, NewestChange, Scope, WalkieTalkieOperation,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
 /// How long the other features have to say which addresses there are, and who is an agent.
 const ADDRESSES_WITHIN: Duration = Duration::from_secs(5);
+
+/// How much news waits for one who waits. Whoever misses some looks again.
+const NEWS: usize = 64;
 
 /// The parts the mail of a daemon is handed.
 pub trait WalkieTalkieContext: Send + Sync + 'static {
@@ -81,8 +85,8 @@ pub struct WalkieTalkieServer<A> {
     heard: SubjectPublisher<Messages>,
     listened_to: ListenedTo,
     addresses: Arc<A>,
-    /// Changes when somebody who waits for mail has to look again. It ends with the task.
-    news: watch::Receiver<()>,
+    /// Who of those who wait for mail has to look again. It ends with the task.
+    news: broadcast::Receiver<LookAgain>,
     waits_within: Duration,
     run: RunId,
 }
@@ -96,9 +100,37 @@ impl<A> Clone for WalkieTalkieServer<A> {
             heard: self.heard.clone(),
             listened_to: self.listened_to.clone(),
             addresses: Arc::clone(&self.addresses),
-            news: self.news.clone(),
+            news: self.news.resubscribe(),
             waits_within: self.waits_within,
             run: self.run,
+        }
+    }
+}
+
+/// Who has to look again.
+#[derive(Debug, Clone)]
+enum LookAgain {
+    Everybody,
+    These(Vec<Writer>),
+}
+
+/// How a pause between two looks ended.
+enum Paused {
+    LookAgain,
+    TimeIsOver,
+    MailIsGone,
+}
+
+/// Pauses until there is `news` for `who`, or until the time is `over`.
+async fn pause(news: &mut broadcast::Receiver<LookAgain>, who: &Writer, over: Instant) -> Paused {
+    loop {
+        match tokio::time::timeout_at(over, news.recv()).await {
+            Ok(Ok(LookAgain::These(those))) if !those.contains(who) => {}
+            Ok(Ok(LookAgain::These(_) | LookAgain::Everybody) | Err(RecvError::Lagged(_))) => {
+                return Paused::LookAgain;
+            }
+            Ok(Err(RecvError::Closed)) => return Paused::MailIsGone,
+            Err(_) => return Paused::TimeIsOver,
         }
     }
 }
@@ -158,8 +190,8 @@ enum Message {
         resting: Vec<Resting>,
         reply: oneshot::Sender<Vec<(Resting, DateTime<Utc>)>>,
     },
-    /// An agent may do something else than before.
-    AgentsChanged,
+    /// The agent of a session may do something else than before.
+    AgentChanged(SessionId),
     Snapshot(SnapshotWanted),
     /// My mailbox may be another one.
     Look,
@@ -189,7 +221,7 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         let heard = SubjectPublisher::new();
         let listened_to = ListenedTo::default();
         let addresses = Arc::new(addresses);
-        let (tells, news) = watch::channel(());
+        let (tells, news) = broadcast::channel(NEWS);
         let waits_within = context.waits_within();
         let task = Task {
             walkie_talkie: WalkieTalkie::new(context.config(), fresh),
@@ -232,9 +264,10 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         let _ = self.messages.send(Message::AddressesChanged);
     }
 
-    /// The turn of an agent ended, or something else of what it does is another one: whoever waits to wake one looks again.
-    pub fn agents_changed(&self) {
-        let _ = self.messages.send(Message::AgentsChanged);
+    /// The turn of the agent of `session` ended, or something else of what it does is another one: whoever waits to wake it
+    /// looks again.
+    pub fn agent_changed(&self, session: SessionId) {
+        let _ = self.messages.send(Message::AgentChanged(session));
     }
 
     /// Those of the `resting` agents for which mail waits that is worth a turn, and nobody who would wake them, each with since
@@ -359,18 +392,20 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         wait: WaitToWake,
     ) -> Option<Result<Wake, DeliveryError>> {
         let over = Instant::now() + self.waits_within;
-        let mut news = self.news.clone();
+        let who = Writer::Session {
+            id: session.id.clone(),
+        };
         loop {
             // What comes while it looks has it look again.
-            news.mark_unchanged();
+            let mut news = self.news.resubscribe();
             match self.wake_now(&session, &wait).await? {
                 Ok(Wake::NotYet) => {}
                 known => return Some(known),
             }
-            match tokio::time::timeout_at(over, news.changed()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(_)) => return None,
-                Err(_) => return Some(Ok(Wake::NotYet)),
+            match pause(&mut news, &who, over).await {
+                Paused::LookAgain => {}
+                Paused::MailIsGone => return None,
+                Paused::TimeIsOver => return Some(Ok(Wake::NotYet)),
             }
         }
     }
@@ -420,20 +455,23 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         sought: Sought,
     ) -> Option<Answer> {
         let over = Instant::now() + self.waits_within;
-        let mut news = self.news.clone();
+        let who = match &actor {
+            komrade_walkie_talkie::Actor::Me => Writer::Me,
+            komrade_walkie_talkie::Actor::Session { id, .. } => Writer::Session { id: id.clone() },
+        };
         loop {
             // What comes while it looks has it look again.
-            news.mark_unchanged();
+            let mut news = self.news.resubscribe();
             let looked = self
                 .ask(actor.clone(), Request::LookFor(sought.clone()))
                 .await?;
             if !matches!(looked, Answer::LookedFor(Ok(Arrived::NotYet))) {
                 return Some(looked);
             }
-            match tokio::time::timeout_at(over, news.changed()).await {
-                Ok(Ok(())) => {}
-                Ok(Err(_)) => return None,
-                Err(_) => return Some(looked),
+            match pause(&mut news, &who, over).await {
+                Paused::LookAgain => {}
+                Paused::MailIsGone => return None,
+                Paused::TimeIsOver => return Some(looked),
             }
         }
     }
@@ -612,7 +650,7 @@ struct Task<C, A> {
     context: Arc<C>,
     addresses: Arc<A>,
     emitted: mpsc::UnboundedSender<WalkieTalkieEvent>,
-    tells: watch::Sender<()>,
+    tells: broadcast::Sender<LookAgain>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
     heard: SubjectPublisher<Messages>,
@@ -681,8 +719,8 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                     .cannot_be_woken(resting, up_for, Utc::now());
                 let _ = reply.send(all);
             }
-            Message::AgentsChanged => {
-                self.tells.send_replace(());
+            Message::AgentChanged(session) => {
+                self.tell(LookAgain::These(vec![Writer::Session { id: session }]));
             }
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
@@ -691,10 +729,15 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
         }
     }
 
+    fn tell(&self, again: LookAgain) {
+        // Nobody may wait.
+        let _ = self.tells.send(again);
+    }
+
     /// Who reads what may be another one, as `input` says.
     fn other_addresses(&mut self, input: Input) {
         self.handle(input);
-        self.tells.send_replace(());
+        self.tell(LookAgain::Everybody);
         if self.is_followed.load(Ordering::SeqCst) {
             self.look(None);
         }
@@ -764,12 +807,10 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                     }));
                 }
                 Output::Event(event) => {
-                    if matches!(event, WalkieTalkieEvent::MessageArrived(_)) {
-                        self.tells.send_replace(());
-                    }
                     // Nobody may take the events: the mail goes on.
                     let _ = self.emitted.send(event);
                 }
+                Output::LookAgain { who } => self.tell(LookAgain::These(who)),
                 Output::Filed { position, filed } => {
                     let scopes = self.listened_to.scopes();
                     let holds = |scope: &&Scope| wire::scope_from((*scope).clone()).holds(&filed);

@@ -106,6 +106,8 @@ impl WalkieTalkie {
     pub(super) fn other_addresses(&mut self) {
         self.addresses.0 += 1;
         self.nothing_for.clear();
+        // Everybody who waits looks again.
+        self.looked_at.clear();
     }
 
     pub(super) fn printed(&mut self, actor: &Actor, printed: &DeliveryPrinted) -> Step {

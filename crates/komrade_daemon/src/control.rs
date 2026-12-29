@@ -646,9 +646,9 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             // For whoever tells me of it: a window follows the sessions themselves.
             SessionsEvent::SessionStarted { .. } => {}
             // When it is lost, whoever waits to wake the agent looks again within 20 seconds.
-            SessionsEvent::SessionStatusChanged { .. } => {
+            SessionsEvent::SessionStatusChanged { session, .. } => {
                 if let Some(mail) = mounted.mail.get() {
-                    mail.agents_changed();
+                    mail.agent_changed(session.id);
                 }
             }
             // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.

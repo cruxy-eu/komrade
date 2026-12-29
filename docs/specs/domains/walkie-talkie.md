@@ -400,6 +400,9 @@ A command can [wait](../cli.md#the-walkie-talkie) for mail, or for a reply to th
   So nothing is lost with a command that was stopped, or whose agent went on.
 - **Whoever waits asks again** when the 20 seconds are over, and when the daemon starts again.
   The daemon keeps nothing of it.
+- **A message has only those look again whose mail it is**: whoever it is to, and for a workspace its main session.
+  Everybody else who waits goes on waiting, and nobody asks for their addresses.
+  What an agent does has whoever waits to wake that agent look again, and everybody looks again when the addresses change.
 - **Whoever waits for a reply is handed the replies to that message alone.**
   The other mail stays unread, and how much there is of it is said.
   A reply that another command of the same session took meanwhile is handed over all the same.
