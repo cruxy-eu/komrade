@@ -127,7 +127,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
    It is sent once [kept](#what-is-kept), repeats the question, and ends it as answered.
    From the moment it is sent, no other answer takes its place, and a command that waits is told that the question is open until the mail has arrived or failed.
    When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
-   It may have arrived by then, so no other answer takes its place either.
+   One that was surely not sent, as to a full mailbox, can be corrected meanwhile.
+   When nobody knows it, it may have arrived, so no other answer takes its place.
    A failure that lasts, such as a full mailbox, keeps the question open until the mail is through or the session has ended.
 3. A free session has no mail, so my answer stays on the list until a command waits for it again, or its agent is gone.
 

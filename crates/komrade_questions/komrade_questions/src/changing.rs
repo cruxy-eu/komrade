@@ -254,7 +254,7 @@ impl Telling {
         change.reached = match mailed {
             Mailed::Sent => Reached::ItsSession,
             Mailed::NoMailbox | Mailed::SessionEnded => Reached::Nobody,
-            Mailed::NotNow => {
+            Mailed::NotSent | Mailed::NotKnown => {
                 self.by_id.insert(id, Told::At(again_at));
                 return Becomes::TheSame;
             }

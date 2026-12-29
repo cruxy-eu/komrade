@@ -433,7 +433,7 @@ impl Post {
                 Box::pin(async move {
                     let mailed = couriers.mail(&session, &id, &letter);
                     let mailed = tokio::time::timeout(MAILS_WITHIN, mailed).await;
-                    mailed.unwrap_or(Mailed::NotNow)
+                    mailed.unwrap_or(Mailed::NotKnown)
                 })
             }),
         }

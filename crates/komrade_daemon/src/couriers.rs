@@ -20,10 +20,10 @@ impl Couriers for CouriersHere {
             return Mailed::NoMailbox;
         };
         let Some(sessions) = self.mounted.served_sessions.get() else {
-            return Mailed::NotNow;
+            return Mailed::NotSent;
         };
         let Ok(kept) = sessions.addresses().await else {
-            return Mailed::NotNow;
+            return Mailed::NotSent;
         };
         let address = match address_now(&kept, session) {
             Ok(address) => address.to_string(),
@@ -50,7 +50,7 @@ impl Couriers for CouriersHere {
         match mail.send(message).await {
             Some(Ok(_)) => Mailed::Sent,
             Some(Err(error)) => mailed(id, &error),
-            None => Mailed::NotNow,
+            None => Mailed::NotKnown,
         }
     }
 
@@ -67,7 +67,7 @@ impl Couriers for CouriersHere {
             Ok(_) => Reaches::ItsMailbox,
             Err(Mailed::NoMailbox) => Reaches::NoMailbox,
             Err(Mailed::SessionEnded) => Reaches::SessionEnded,
-            Err(Mailed::Sent | Mailed::NotNow) => Reaches::NotKnown,
+            Err(Mailed::Sent | Mailed::NotSent | Mailed::NotKnown) => Reaches::NotKnown,
         }
     }
 }
@@ -80,7 +80,7 @@ fn address_now<'a>(
     match kept.of.get(session) {
         Some(Some(address)) => Ok(address),
         Some(None) => Err(Mailed::NoMailbox),
-        None if kept.not_read.contains(session) => Err(Mailed::NotNow),
+        None if kept.not_read.contains(session) => Err(Mailed::NotSent),
         None => Err(Mailed::SessionEnded),
     }
 }
@@ -99,19 +99,44 @@ fn mailed(id: &LetterId, error: &SendError) -> Mailed {
         | SendError::SafehouseFull { .. }
         | SendError::MailboxFull { .. }
         | SendError::TooMany { .. }
-        | SendError::NotKept { .. }
-        | SendError::EarlierNotRead { .. }
-        | SendError::EarlierDamaged { .. }
         | SendError::NotRead { .. } => {
             tracing::warn!(%id, %error, "an answer was not sent as mail, and is tried again");
-            Mailed::NotNow
+            Mailed::NotSent
+        }
+        SendError::NotKept { .. }
+        | SendError::EarlierNotRead { .. }
+        | SendError::EarlierDamaged { .. } => {
+            tracing::warn!(%id, %error, "whether an answer was sent as mail is not known, and it is tried again");
+            Mailed::NotKnown
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use komrade_kernel::QuestionId;
+    use komrade_questions::WhichAnswer;
+
     use super::*;
+
+    #[test]
+    fn a_refused_letter_is_with_nobody_and_one_that_failed_may_have_arrived() {
+        let id = LetterId {
+            question: QuestionId::new(&format!("q-{}", "a".repeat(QuestionId::LENGTH))).unwrap(),
+            answer: WhichAnswer::First,
+        };
+        let request = RequestId::new(&id.to_string()).unwrap();
+
+        let full = SendError::SafehouseFull { most: 9 };
+        assert_eq!(mailed(&id, &full), Mailed::NotSent);
+        let failed = SendError::NotKept {
+            request: request.clone(),
+            reason: "the disk is full".to_owned(),
+        };
+        assert_eq!(mailed(&id, &failed), Mailed::NotKnown);
+        let used = SendError::RequestUsed { request };
+        assert_eq!(mailed(&id, &used), Mailed::Sent);
+    }
 
     #[test]
     fn only_a_session_of_which_nothing_is_kept_has_ended() {
@@ -129,7 +154,7 @@ mod tests {
         for (id, expected) in [
             ("a1b2c3d4", Ok(&address)),
             ("b1b2c3d4", Err(Mailed::NoMailbox)),
-            ("c1b2c3d4", Err(Mailed::NotNow)),
+            ("c1b2c3d4", Err(Mailed::NotSent)),
             ("d1b2c3d4", Err(Mailed::SessionEnded)),
         ] {
             assert_eq!(address_now(&kept, &session(id)), expected, "{id}");

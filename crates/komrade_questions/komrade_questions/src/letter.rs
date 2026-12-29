@@ -145,8 +145,10 @@ pub enum Mailed {
     NoMailbox,
     /// The session is no more, so nobody is left to have it.
     SessionEnded,
-    /// It was not sent, or that is not known. The same letter may be sent later.
-    NotNow,
+    /// It was not sent, so nobody has it. The same letter may be sent later.
+    NotSent,
+    /// Nobody knows whether it was sent. The same letter finds out.
+    NotKnown,
 }
 
 /// Who brings a letter to a session. Whoever hosts the questions fills it from the mail.

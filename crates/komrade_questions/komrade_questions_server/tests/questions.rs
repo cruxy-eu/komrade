@@ -119,7 +119,7 @@ struct Letterbox(tokio::sync::mpsc::UnboundedSender<(String, Letter)>);
 impl Couriers for Letterbox {
     async fn mail(&self, session: &SessionId, _: &LetterId, letter: &Letter) -> Mailed {
         let sent = self.0.send((session.to_string(), letter.clone()));
-        sent.map_or(Mailed::NotNow, |()| Mailed::Sent)
+        sent.map_or(Mailed::NotSent, |()| Mailed::Sent)
     }
 
     async fn reaches(&self, session: &SessionId) -> Reaches {
