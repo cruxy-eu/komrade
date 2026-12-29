@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Attention, Timestamp};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
 
@@ -102,6 +102,8 @@ pub struct OpenView {
     /// Those of them that wait for me, the oldest first.
     pub waits: Vec<MessageId>,
     pub contact: Contact,
+    /// Behind another window nothing is read, and the messages do not go on to a new one by themselves.
+    pub window: Attention,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -673,6 +673,7 @@ It opens at the first one that I did not read, and at its end when I read them a
   The first one of a list is selected by itself, and is shown and not read.
 - **Nothing is read behind another window**, or in a tab that is not in sight.
   It is read once I look at it again.
+  What came meanwhile stays below what I saw last, and counts once it was on the screen in front.
 - **What is read is what was on the screen**, up to the last message that was.
   A message was on the screen once its end was, so a long one is read when I scrolled through it.
   One that comes later is read once it was on the screen too: the messages go on to it by themselves only while I am at their end.

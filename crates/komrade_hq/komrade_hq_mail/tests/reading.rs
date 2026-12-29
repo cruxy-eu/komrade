@@ -281,6 +281,23 @@ fn nothing_is_read_in_a_window_that_i_do_not_look_at_or_that_shows_something_els
 }
 
 #[test]
+fn what_came_behind_another_window_is_read_once_it_was_on_the_screen_in_front() {
+    let mut mail = open();
+    assert_eq!(mail.does(choose(3)), [marks(&mail, 5)]);
+    mail.takes(marked(&mail, Ok(())));
+
+    mail.takes(MailInput::Window(Attention::Behind));
+    mail.said(in_safehouse(3), newest(8));
+    mail.mine_is(mine(&[safehouse(3, DOCS, 2)], &[]));
+    assert_eq!(mail.takes(answers(&mail, 5, &[7, 8], 8)), []);
+    assert_eq!(mail.open().window, Attention::Behind);
+
+    mail.has_room_up_to = 7;
+    let marks_the_first = mail.takes(MailInput::Window(Attention::InFront));
+    assert_eq!(marks_the_first, [marks(&mail, 7)]);
+}
+
+#[test]
 fn a_mark_that_failed_is_tried_again_and_a_refused_one_is_not() {
     let mut mail = open();
     mail.does(choose(3));

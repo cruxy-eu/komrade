@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, Div, FontWeight, ListAlignment, ListOffset, ListState, canvas, div, list,
     prelude::*, px, relative,
 };
+use komrade_hq_shell::Attention;
 use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_kernel::{Address, MessageId, SafehouseId};
@@ -33,8 +34,9 @@ struct Drawn {
     messages: Arc<Vec<KeptMessage>>,
     /// Whether it was scrolled to where the safehouse opens.
     is_placed: bool,
-    /// The position up to which the state was told that the messages were on the screen.
+    /// The position up to which the state was told that the messages were on the screen, since I look at the window.
     told: Option<u64>,
+    window: Attention,
 }
 
 impl Messages {
@@ -113,18 +115,24 @@ impl Messages {
             messages: Arc::clone(&open.messages),
             is_placed: false,
             told: None,
+            window: open.window,
         });
         let before = drawn.messages.len();
         if before < open.messages.len() {
-            // Messages that do not fill the room are never scrolled.
-            let is_at_the_end = self.state.is_scrolled_to_end() == Some(true);
+            // Messages that do not fill the room are never scrolled. What comes while I look elsewhere waits below.
+            let follows =
+                open.window == Attention::InFront && self.state.is_scrolled_to_end() == Some(true);
             self.state
                 .splice(before..before, open.messages.len() - before);
-            if is_at_the_end {
+            if follows {
                 self.state.scroll_to_end();
             }
         }
         drawn.messages = Arc::clone(&open.messages);
+        drawn.window = open.window;
+        if open.window == Attention::Behind {
+            drawn.told = None;
+        }
         if !drawn.is_placed
             && let Some(opens_at) = open.opens_at
         {
@@ -144,7 +152,10 @@ impl Messages {
         let (state, drawn, run) = (self.state.clone(), Rc::clone(&self.drawn), Rc::clone(run));
         let paint = move |_, (), window: &mut gpui::Window, cx: &mut gpui::App| {
             let mut drawn = drawn.borrow_mut();
-            let Some(drawn) = drawn.as_mut().filter(|it| it.is_placed) else {
+            let Some(drawn) = drawn
+                .as_mut()
+                .filter(|it| it.is_placed && it.window == Attention::InFront)
+            else {
                 return;
             };
             let bottom = state.viewport_bounds().bottom() + px(1.);

@@ -106,7 +106,8 @@ pub enum MailCommand {
     /// Put the keys back in the list, and keep what the search lists.
     KeepSearch,
     CloseSearch,
-    /// The messages of `safehouse` up to the one at `up_to` were on the screen, the last one to its end.
+    /// The messages of `safehouse` up to the one at `up_to` were on the screen, the last one to its end. It counts only
+    /// while I look at the window, so the view says it again once I do.
     InView {
         safehouse: SafehouseId,
         up_to: u64,
@@ -430,7 +431,9 @@ impl MailState {
                 }
             }
             MailCommand::InView { safehouse, up_to } => {
-                if let Some(reading) = self.readings.get_mut(&safehouse) {
+                if self.window == Attention::InFront
+                    && let Some(reading) = self.readings.get_mut(&safehouse)
+                {
                     reading.was_on_the_screen(up_to);
                 }
             }
@@ -567,6 +570,7 @@ impl MailState {
             opens_at: reading.and_then(Reading::opens_at),
             waits: waits.map(|it| it.message.clone()).collect(),
             contact: reading.map_or(Contact::Connecting, |it| it.contact().clone()),
+            window: self.window,
         })
     }
 

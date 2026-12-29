@@ -2513,7 +2513,8 @@ fn a_message_is_read_once_i_chose_it_and_it_was_on_the_screen_of_a_window_in_fro
     hq.handle(Input::WindowLeft, morning());
     assert_eq!(marks(&sees_the_last_message(&mut hq)), 0, "behind another");
 
-    assert_eq!(marks(&hq.handle(Input::WindowActivated, noon())), 1);
+    assert_eq!(marks(&hq.handle(Input::WindowActivated, noon())), 0);
+    assert_eq!(marks(&sees_the_last_message(&mut hq)), 1);
 }
 
 #[test]
