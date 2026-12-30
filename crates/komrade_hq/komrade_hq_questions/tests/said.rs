@@ -218,6 +218,7 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let on = |session: &str, on| api::InTerminal {
         asker: asker(session),
         on,
+        wants: None,
         since: at(0),
     };
     let mut helper = on("s1", api::StandsStillOn::Permission);
@@ -241,6 +242,28 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let count = |kind| kinds.clone().filter(|it| *it == kind).count();
     assert_eq!(count(Kind::Permission), 2);
     assert_eq!((count(Kind::Alarm), count(Kind::SomethingElse)), (1, 2));
+}
+
+#[test]
+fn a_permission_is_shown_with_the_whole_command_that_waits_for_it() {
+    let command = "cargo test \\\n  --all";
+    let waits = |wants: Option<&str>| api::InTerminal {
+        asker: asker("s1"),
+        on: api::StandsStillOn::Permission,
+        wants: wants.map(api::QuestionText::new),
+        since: at(0),
+    };
+    for wants in [Some(command), None] {
+        let state = OpenQuestions {
+            in_terminals: vec![waits(wants)],
+            ..all(Vec::new())
+        };
+        let questions = with(state);
+        let expected = Asked::Permission {
+            wants: wants.map(api::QuestionText::new),
+        };
+        assert_eq!(questions.view().rows[0].question.asked, expected);
+    }
 }
 
 #[test]

@@ -835,6 +835,10 @@ HQ shows these, and says that they are answered in the terminal of their session
 | Something to do that the agent cannot do | It goes on once I did it. |
 | Whatever else a session waits for in its terminal | Nobody says more of it. |
 
+- **A command to allow is shown**, or the tool and on what: on its row in one line, which is cut where the room ends, and whole in the question and in the Briefing, with its lines.
+  One that is longer than 8,000 characters ends with how many more there are.
+  When its agent does not say which one, neither does HQ.
+  The card of its session says "blocked" and no command, because every session can read what the cards show.
 - **`⏎` never goes to a terminal, and `T` alone does.**
 - Whether I can allow a command here is [open](../open-questions.md#allowing-a-command-without-its-terminal).
 

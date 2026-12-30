@@ -210,6 +210,12 @@ It stays there while its session cannot be read, and a clock that is set back hi
 The dialog of a helper may be on no screen: it can be answered from the list, and its terminal shows nothing.
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
+**A permission says what it is for**: the command that the agent wants to run, or the tool that it wants to use and on what, as `Edit(src/lib.rs)`.
+What a tool would write is not in it.
+Who asks for several at once has one row, with the last one that it asked for: nothing says which prompt is on the screen.
+A command may hold a secret.
+So it is in this list alone, which no session may follow, and never in the live state of the sessions, in a log, in the journal or in the decision log.
+
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
 For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
@@ -251,7 +257,7 @@ A question is told to other features by its ID and its session: that it was aske
 |---|---|
 | A question that is open | As soon as it is asked, and with my answer once I gave one. |
 | One that is over | In the same place, for good: that is the decision log. |
-| A permission, and that somebody stood still in a terminal | Never. Neither is a question here. |
+| A permission with its command, and that somebody stood still in a terminal | Never. Neither is a question here. |
 
 - **Each has one place under its ID**, from the moment it is asked until long after it is decided.
   So no new question ever writes over an old decision, also when I am shown both as the same.

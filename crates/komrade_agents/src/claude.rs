@@ -10,6 +10,7 @@ use crate::{
     AgentEvent, AgentState, BlockedOn, ConversationId, Dialog, DialogAnswer, DialogChoice,
     DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogQuestion, DialogShows, DialogText,
     HookUse, MailMoment, MailMomentOfTurn, MailOfHook, ModelSize, Patience, PluginFile, Speaker,
+    WantsToRun,
 };
 
 /// Its hooks run in the background, so Claude Code waits for none, but for `Interrupt`, which it always waits for, and
@@ -293,6 +294,47 @@ pub fn read_hook(input: &str) -> Option<AgentEvent> {
         None => Speaker::Agent,
     };
     Some(AgentEvent::Became { state, who })
+}
+
+/// What is read of the input of a hook at a tool that waits for a permission.
+#[derive(Deserialize)]
+struct ToldOfPermission {
+    hook_event_name: String,
+    tool_name: Option<String>,
+    #[serde(default)]
+    tool_input: Map<String, Value>,
+}
+
+const ASKS_FOR_ITS_PLAN: &str = "ExitPlanMode";
+
+/// Where the input of a tool says what it is about, the first that is there. What it writes there and what it asks of that is
+/// left out.
+const SAY_ON_WHAT: [&str; 6] = [
+    "file_path",
+    "notebook_path",
+    "url",
+    "query",
+    "pattern",
+    "path",
+];
+
+/// A command as it is, and any other tool as a rule of Claude Code names it: `Edit(src/lib.rs)`.
+pub fn read_wants(input: &str) -> Option<WantsToRun> {
+    let told: ToldOfPermission = serde_json::from_str(input).ok()?;
+    if told.hook_event_name != "PermissionRequest" {
+        return None;
+    }
+    let tool = told.tool_name.filter(|tool| !tool.is_empty())?;
+    let says = |key: &&str| told.tool_input.get(*key)?.as_str();
+    let wants = match tool.as_str() {
+        ASKS_ME | ASKS_FOR_ITS_PLAN => return None,
+        "Bash" | "PowerShell" => says(&"command").map(str::to_owned),
+        _ => SAY_ON_WHAT
+            .iter()
+            .find_map(says)
+            .map(|on| format!("{tool}({on})")),
+    };
+    Some(WantsToRun::new(wants.unwrap_or(tool)))
 }
 
 /// What is read of the input of a hook at the tool with which the agent asks me.
@@ -648,6 +690,54 @@ mod tests {
         for event in hooks["hooks"].as_object().unwrap().keys() {
             let read = format!("{:?}", told(event, secret));
             assert!(!read.contains("SECRET"), "{event}: {read}");
+        }
+    }
+
+    #[test]
+    fn a_permission_says_which_command_or_which_tool_on_what() {
+        let wants = |event: &str, tool: &str, input: &str| {
+            let told = format!(
+                r#"{{ "hook_event_name": "{event}", "tool_name": "{tool}", "tool_input": {input} }}"#
+            );
+            read_wants(&told).map(|it| it.as_str().to_owned())
+        };
+        let asked = |tool, input| wants("PermissionRequest", tool, input);
+        for (tool, input, expected) in [
+            (
+                "Bash",
+                r#"{ "command": "cargo test \\\n  --all", "description": "Run it" }"#,
+                "cargo test \\\n  --all",
+            ),
+            ("Bash", "{}", "Bash"),
+            (
+                "Write",
+                r#"{ "file_path": "/w/a.rs", "content": "SECRET" }"#,
+                "Write(/w/a.rs)",
+            ),
+            (
+                "WebFetch",
+                r#"{ "url": "https://example.com", "prompt": "SECRET" }"#,
+                "WebFetch(https://example.com)",
+            ),
+            (
+                "Grep",
+                r#"{ "pattern": "fn main", "path": "src" }"#,
+                "Grep(fn main)",
+            ),
+            (
+                "mcp__tracker__save",
+                r#"{ "title": "SECRET", "path": 3 }"#,
+                "mcp__tracker__save",
+            ),
+        ] {
+            assert_eq!(asked(tool, input).as_deref(), Some(expected), "{tool}");
+        }
+        // Each has words of its own.
+        assert_eq!(asked("AskUserQuestion", "{}"), None);
+        assert_eq!(asked("ExitPlanMode", r#"{ "plan": "SECRET" }"#), None);
+        for event in ["PreToolUse", "PostToolUse", "Notification"] {
+            let command = r#"{ "command": "ls" }"#;
+            assert_eq!(wants(event, "Bash", command), None, "{event}");
         }
     }
 

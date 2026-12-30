@@ -2189,6 +2189,7 @@ pub(crate) mod tests {
             at: nine(),
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let works = AgentEvent::Became {
@@ -2293,6 +2294,7 @@ pub(crate) mod tests {
                 at: nine(),
                 order,
                 conversation: None,
+                wants: None,
                 event,
             };
             served.sessions.report_agent(report).await.unwrap().unwrap();
@@ -2689,6 +2691,7 @@ pub(crate) mod tests {
             at: nine(),
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let works = komrade_sessions_client::AgentEvent::Became {

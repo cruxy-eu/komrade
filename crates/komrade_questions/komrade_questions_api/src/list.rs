@@ -1,7 +1,7 @@
 use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{Asker, Keeping, OpenQuestion, Over, Timestamp};
+use crate::{Asker, Keeping, OpenQuestion, Over, QuestionText, Timestamp};
 
 /// The live state: the whole list, as the daemon made it. Whoever shows it adds nothing.
 ///
@@ -36,11 +36,14 @@ pub enum Terminals {
 }
 
 /// An agent that waits for me in its terminal:
-/// `{ "asker": { "session": "a1b2c3d4" }, "on": "permission", "since": "2026-12-29T13:58:02Z" }`.
+/// `{ "asker": { "session": "a1b2c3d4" }, "on": "permission", "wants": "cargo test", "since": "2026-12-29T13:58:02Z" }`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InTerminal {
     pub asker: Asker,
     pub on: StandsStillOn,
+    /// The command that it asks me to allow, or the tool and on what. Missing when its agent CLI does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wants: Option<QuestionText>,
     pub since: Timestamp,
 }
 

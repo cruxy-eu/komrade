@@ -691,6 +691,7 @@ mod tests {
                 address: None,
                 helper: Some("a7".to_owned()),
                 on: core::StandsStillOn::Permission,
+                wants: None,
                 since: "2026-06-25T13:58:02Z".parse().unwrap(),
             }];
             Ok(core::SeenInTerminals {
@@ -1057,6 +1058,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                     helper: Some("a7".to_owned()),
                 },
                 on: StandsStillOn::Permission,
+                wants: None,
                 since: at,
             }],
             terminals: Terminals::Known,

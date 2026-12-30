@@ -7,7 +7,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use komrade_agent_status::{
     AgentReport, AgentRun, AgentStanding, AgentStatusChange, Conversation, Moment,
 };
-use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker};
+use komrade_agents::{
+    AgentCli, AgentEvent, AgentState, BlockedOn, ConversationId, Speaker, WantsToRun,
+};
 use komrade_kernel::{SessionAddress, SessionId};
 use komrade_machine::agent_files::{self, AgentFiles};
 use komrade_machine::{Client, Context};
@@ -249,12 +251,13 @@ impl AgentsSeen {
             };
         };
         let waiting = standing.waiting().into_iter();
-        let waiting = waiting.map(|(helper, on, since)| WaitsForMe {
+        let waiting = waiting.map(|waits| WaitsForMe {
             session: session.clone(),
             address: address.cloned(),
-            helper: helper.map(str::to_owned),
-            on: on.map(on_to),
-            since,
+            helper: waits.helper.map(str::to_owned),
+            on: waits.on.map(on_to),
+            wants: waits.wants.map(|it| api::WantsToRun::new(it.as_str())),
+            since: waits.since,
         });
         Ok(waiting.collect())
     }
@@ -330,6 +333,7 @@ pub(crate) fn report_from(report: api::ReportAgent) -> Option<(SessionId, AgentR
         conversation: report
             .conversation
             .and_then(|id| ConversationId::new(&id).ok()),
+        wants: report.wants.map(|it| WantsToRun::new(it.as_str())),
         event: match report.event {
             api::AgentEvent::Started => AgentEvent::Started,
             api::AgentEvent::Became { status, who } => AgentEvent::Became {
@@ -435,6 +439,7 @@ mod tests {
             process: None,
             moment: at(second),
             conversation: None,
+            wants: None,
             event,
         }
     }
@@ -617,6 +622,36 @@ mod tests {
         let next = AgentsSeen::over(files);
         next.take(id(), waits());
         assert_eq!(became(&next), [], "the daemon before said it");
+    }
+
+    #[test]
+    fn the_command_that_waits_for_me_outlives_the_daemon_and_is_gone_when_its_agent_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let _runs = files.run(&id()).unwrap();
+        let permission = Some(BlockedOn::Permission);
+        let asks = AgentReport {
+            wants: Some(WantsToRun::new("git push")),
+            ..report(2, own(AgentState::Blocked { on: permission }))
+        };
+        let on = BlockedOn::Permission;
+        for report in [
+            report(1, AgentEvent::Started),
+            asks,
+            report(8, AgentEvent::Waits { on }),
+        ] {
+            files.take(&id(), report).unwrap();
+        }
+        let agents = AgentsSeen::over(files.clone());
+        let wants = |second| {
+            let waiting = agents.waiting(&id(), None, at(second)).unwrap();
+            let wants = waiting.into_iter().map(|it| it.wants);
+            wants.collect::<Vec<_>>()
+        };
+        assert_eq!(wants(9), [Some(api::WantsToRun::new("git push"))]);
+
+        agents.take(id(), report(10, own(AgentState::Working)));
+        assert_eq!(wants(11), []);
     }
 
     #[test]

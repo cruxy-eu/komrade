@@ -14,7 +14,7 @@ use komrade_kernel::{ItemNumber, QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
     AgentStart, Asker, Askers, AskersError, Couriers, InTerminal, KeptQuestion, Letter, LetterId,
     Mailed, MemoryQuestionStore, Parts, QuestionRef, QuestionStore, QuestionsConfig,
-    QuestionsEvent, Reaches, SeenInTerminals, StandsStillOn, StillAsks,
+    QuestionsEvent, Reaches, SeenInTerminals, StandsStillOn, StillAsks, WantsToRun,
 };
 use komrade_questions_client::{
     Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened,
@@ -557,6 +557,7 @@ fn waits_for_a_permission() -> InTerminal {
         address: None,
         helper: None,
         on: StandsStillOn::Permission,
+        wants: WantsToRun::new("cargo test"),
         since: "2026-06-25T13:58:02Z".parse().unwrap(),
     }
 }

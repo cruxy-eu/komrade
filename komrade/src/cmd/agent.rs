@@ -265,6 +265,7 @@ async fn become_agent(
         process: None,
         moment,
         conversation: None,
+        wants: None,
         event: AgentEvent::Started,
     };
     let asks = match &proof {
@@ -502,6 +503,7 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
         process: None,
         moment: now(),
         conversation: None,
+        wants: None,
         event: AgentEvent::Ended,
     };
     reports.send(SessionId::from(args.session), ended).await;

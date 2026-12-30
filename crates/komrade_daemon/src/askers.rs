@@ -6,6 +6,7 @@ use std::sync::Arc;
 use komrade_kernel::SessionAddress;
 use komrade_questions::{
     Asker, Askers, AskersError, InTerminal, QuestionRef, SeenInTerminals, StandsStillOn, StillAsks,
+    WantsToRun,
 };
 use komrade_sessions_api::BlockedOn;
 use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
@@ -72,6 +73,7 @@ fn in_terminal(waits: WaitsForMe) -> InTerminal {
             Some(BlockedOn::Auth) => StandsStillOn::Login,
             None => StandsStillOn::NotSaid,
         },
+        wants: waits.wants.and_then(|it| WantsToRun::new(it.as_str())),
         since: waits.since,
     }
 }
