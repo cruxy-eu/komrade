@@ -207,7 +207,8 @@ impl fmt::Debug for Words {
     }
 }
 
-/// The lines that I would put in place of the ones that a comment is on, as they are, blanks too. Its `Debug` does not say
+/// The lines that I would put in place of the ones that a comment is on, with their blanks and their tabs, and without
+/// what does not show: the agent puts in what I see. Its `Debug` does not say
 /// them.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Suggestion(Vec<String>);
@@ -226,11 +227,11 @@ impl Suggestion {
     pub const LONGEST: usize = 4_000;
 
     pub fn new(lines: &[String]) -> Result<Self, SuggestionError> {
+        let lines = lines.iter().map(|it| it.strip_suffix('\r').unwrap_or(it));
         // One that has the end of a line in it is several.
-        let lines = lines.iter().flat_map(|it| it.split('\n'));
-        let lines = lines.map(|it| it.strip_suffix('\r').unwrap_or(it).to_owned());
-        let lines: Vec<String> = lines.collect();
-        if lines.is_empty() || lines == [""] {
+        let text = several_lines(&lines.collect::<Vec<_>>().join("\n"));
+        let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+        if lines == [""] {
             return Err(SuggestionError::Empty);
         }
         let characters = lines.iter().map(|it| it.chars().count() + 1).sum();
@@ -397,7 +398,9 @@ mod tests {
         let lines = ["\tlet a = 1;  \r\n".to_owned(), "}".to_owned()];
         let suggestion = Suggestion::new(&lines).unwrap();
         assert_eq!(suggestion.lines(), ["\tlet a = 1;  ", "", "}"]);
-        for none in [Vec::new(), vec![String::new()]] {
+        let hidden = Suggestion::new(&["let\u{202e} b;\u{200b}".to_owned()]).unwrap();
+        assert_eq!(hidden.lines(), ["let b;"]);
+        for none in [Vec::new(), vec![String::new()], vec!["\u{200b}".to_owned()]] {
             assert_eq!(Suggestion::new(&none), Err(SuggestionError::Empty));
         }
         let most = Suggestion::LONGEST;

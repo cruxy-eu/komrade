@@ -452,6 +452,31 @@ fn a_refused_comment_and_the_one_that_came_meanwhile_both_stay_when_one_would_be
 }
 
 #[test]
+fn a_refused_suggestion_and_words_on_old_and_new_lines_both_stay_and_the_log_reads_again() {
+    let suggests = Says::Suggests {
+        suggestion: Suggestion::new(&["\tsync();".to_owned()]).unwrap(),
+        words: None,
+    };
+    let mut draft = Draft::new();
+    let first = draft.add(Sided::New(line(2)), suggests.clone()).thread;
+    draft.take(1).unwrap();
+    let on_both = Sided::Both {
+        old: line(2),
+        new: line(2),
+    };
+    let other = draft.add(on_both, words("why?")).thread;
+    // The old line left the base meanwhile, so both sit on the same one.
+    let sits = draft.places[&first.id].clone();
+    draft.places.insert(other.id, sits);
+
+    draft.end(1, SendingEnded::Refused);
+    assert_eq!(draft.says(first.comment.id), suggests);
+    assert_eq!(draft.says(other.comment.id), words("why?"));
+    let parts = draft.log.parts();
+    assert_eq!(ReviewLog::from_parts(parts), Ok(draft.log));
+}
+
+#[test]
 fn a_request_that_ended_is_not_used_again() {
     let mut draft = Draft::new();
     draft.stamp(data(), StampKind::Bad);

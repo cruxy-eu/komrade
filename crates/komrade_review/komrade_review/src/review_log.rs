@@ -509,15 +509,15 @@ impl ReviewLog {
         }
     }
 
+    /// As many characters as the answers of sessions have at most in one log. What I write does not count: it is never
+    /// refused because agents wrote so much.
+    pub const MOST_ANSWERED: usize = 200_000;
+
     /// The log that `parts` are of.
     ///
     /// # Errors
     ///
     /// A [`ReviewLogError`] when they are of none.
-    /// As many characters as the answers of sessions have at most in one log. What I write does not count: it is never
-    /// refused because agents wrote so much.
-    pub const MOST_ANSWERED: usize = 200_000;
-
     pub fn from_parts(parts: ReviewLogParts) -> Result<Self, ReviewLogError> {
         let ReviewLogParts {
             change,
@@ -527,16 +527,38 @@ impl ReviewLog {
             sending,
             ended,
         } = parts;
-        let (mut threads, mut comments) = (BTreeMap::new(), BTreeSet::new());
+        let mut threads = BTreeMap::new();
         for it in all {
+            let thread = it.id;
+            if threads.insert(thread, it).is_some() {
+                return Err(ReviewLogError::Number { thread });
+            }
+        }
+        let log = Self {
+            change,
+            last_thread,
+            last_comment,
+            threads,
+            sending,
+            ended,
+        };
+        log.check()?;
+        Ok(log)
+    }
+
+    /// Whether it is a log that [its parts](Self::from_parts) make again. One that is not is never kept, because nobody
+    /// could read it after a restart.
+    pub(crate) fn check(&self) -> Result<(), ReviewLogError> {
+        let mut comments = BTreeSet::new();
+        for it in self.threads.values() {
             let (thread, comment) = (it.id, it.comment.id);
             let mut last = CommentId(0);
             let were_handed_out = it.numbers().all(|number| {
                 let is_later = number > last;
                 last = number;
-                is_later && number.0 <= last_comment && comments.insert(number)
+                is_later && number.0 <= self.last_comment && comments.insert(number)
             });
-            let was_handed_out = (1..=last_thread).contains(&thread.0)
+            let was_handed_out = (1..=self.last_thread).contains(&thread.0)
                 && it.again.is_none_or(|again| again < comment)
                 && were_handed_out;
             let waiting = it.replies.iter().filter(|it| it.waits()).count();
@@ -549,26 +571,18 @@ impl ReviewLog {
             if !it.comment.says.fits(it.anchor.place()) {
                 return Err(ReviewLogError::Suggestion { thread });
             }
-            if !was_handed_out || threads.insert(thread, it).is_some() {
+            if !was_handed_out {
                 return Err(ReviewLogError::Number { thread });
             }
         }
-        let log = Self {
-            change,
-            last_thread,
-            last_comment,
-            threads,
-            sending,
-            ended,
-        };
-        let on_its_way = log.sending.iter().flat_map(|it| &it.comments);
+        let on_its_way = self.sending.iter().flat_map(|it| &it.comments);
         for comment in on_its_way.copied() {
-            let thread = log.thread_of(comment);
+            let thread = self.thread_of(comment);
             if thread.is_none_or(|it| !it.waits(comment)) {
                 return Err(ReviewLogError::NotOnItsWay { comment });
             }
         }
-        Ok(log)
+        Ok(())
     }
 
     pub fn parts(&self) -> ReviewLogParts {
@@ -1215,8 +1229,8 @@ impl ReviewLog {
         }
     }
 
-    /// The mail refused `comment`. When its place got another one meanwhile, the two become one, unless a stamp or words
-    /// would be lost by that: then both stay.
+    /// The mail refused `comment`. When its place got another one meanwhile, the two become one, unless something
+    /// would be lost by that, or a suggestion does not fit there: then both stay.
     fn give_way(&mut self, comment: CommentId, places: &mut Places) {
         let refused = self.thread_of(comment);
         // A reply has no place that another one could take.
@@ -1233,6 +1247,10 @@ impl ReviewLog {
             return;
         };
         let says = on_these_lines(says, sits);
+        // The other one was written on lines of both sides, and only its new ones are left.
+        if !says.fits(other.anchor.place()) {
+            return;
+        }
         let (refused, other) = (refused.id, other.id);
         if let Some(other) = self.threads.get_mut(&other) {
             other.comment.says = says;
