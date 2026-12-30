@@ -137,6 +137,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | Review knows changes and no rows, and `komrade_review_inbox` maps changes and checkouts to items, so a pull request with no worktree here is an item too. | Step 29 of the first plan. |
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
 | Fetching ahead: while someone follows the inbox, the pushed heads of the unread changes that changed last, as many as `review.fetch_ahead` says, and every unread local head. An unread change then opens at once, also without the internet. | Step 19 of the first plan. |
+| A branch with no pull request: the files of a change at its local head, read in review's own clone against the base that its checkout states, for whoever follows it with that head, and fetched again by a refresh. A stamp keeps which head it was written at. In HQ, the diff of such a branch, the moment that the files of a checkout are as of, and that a branch with no base has nothing to be compared with. | Step 22 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the command palette behind `⌘K` and every key behind `?`, made from the commands that the shell and each feature state, with Display options and the worktrees that nobody adopted in it, `⌘[`, `⌘]`, `\` and `G` `I`. | H2. |
 | In HQ: the files at the right side of the window, under folders that nest and collapse, which `⌥F` hides, and Changes in the whole main area, with a head for each repository of a workspace. | H3. |
@@ -1119,7 +1120,7 @@ Depends on: F2 and C3.
 These are the steps of the first plan that are not built.
 They keep their numbers, and they build on what is there.
 Steps 4 and 5 of the first plan are in A6 and A1.
-Steps 17, 19, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
+Steps 17, 19, 22, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
 Steps 18 and 23 are due before [step D5](#d5-review-closes-the-loop), and the others at any moment that what they depend on allows.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
 What steps 24 and 25 built ahead of themselves, `open-terminal` and `T`, is [built](#what-is-built), and phase A takes it in.
@@ -1183,36 +1184,6 @@ Delivers:
 A change with no pull request has an overview with its stack, and says that no forge knows it.
 
 Depends on: 15 and 16, and on [H3](#h3-the-files-at-the-side) for its panel.
-
-### 22. A branch with no pull request
-
-Tom decided that [a branch with no pull request](domains/changes.md#a-branch-with-no-pull-request) shows its diff: see [what he settled](open-questions.md#by-tom).
-It revises "nothing reads the git state of a worktree": review reads the commits of a branch, in the git directory of its clone, and never a working tree.
-
-Step 17, which is [built](#what-is-built), took two parts of this step: a source says where git finds the branch of a checkout, and review's clones fetch a local head from there.
-It also took one sentence away: such a change is unread like any other, because its source says when its branch moved.
-
-The daemon reads the files of a change at its local head and shows each follower the head that it follows with, so an app shows the diff of such a row.
-A refresh fetches that head again, and the stream says the moment that the diff is as of.
-What I write keeps which head it was written at, and only that one settles it.
-What is left is the app: that moment, and the words for a branch with no base, where it says that no forge knows a pull request.
-
-Delivers:
-
-- In `komrade_review`: the files of a change at its local head, read in review's own clone against the base that its checkout states.
-  A checkout that states no base says that there is nothing to compare its branch with.
-- The stream of a change shows the head that it is followed with: on what is here, the commits of my clone, the ones not pushed among them, and on what is pushed, what the forge has.
-  A change that has only the other head shows that one.
-- The local head of a followed change is fetched when it gets its first follower, when a source states another commit for it, and when I refresh while it is followed.
-- In the app: the diff of such a row, and the moment it is as of.
-
-This revises "a pull request takes over once there is one": with both heads, the screen shows the one that the option "Unread counts" names, so what I read is what the dot counted.
-No working tree is read, nothing is written into a clone of mine, and nothing is read while I do not look.
-
-With it, the review screen works for the branches that have no pull request, and for a repository that no forge knows.
-
-Depends on: 17.
-It can be built at any moment after that, and nothing waits for it.
 
 ### 23. Reviews
 

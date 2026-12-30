@@ -2562,7 +2562,8 @@ pub mod fixtures {
 
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a
     /// change by the same value, so what the change holds of one is shown under the row that names it.
-    /// A row that names a change that the change holds nothing of has no pull request, and its stream says so.
+    /// A row that names a change that the change holds nothing of has a branch alone, and its stream says that nobody knows
+    /// what to compare it with.
     pub fn changes() -> Vec<Input> {
         let held = komrade_hq_change::fixtures::changes();
         let named = komrade_hq_inbox::fixtures::changes();
@@ -2572,11 +2573,11 @@ pub mod fixtures {
             row.map(|row| (row.summary.clone(), row.heads.clone()))
                 .unwrap_or_default()
         };
-        let without_pull_request = named
+        let without_base = named
             .iter()
             .filter(|row| held.iter().all(|fixture| fixture.change != row.change))
             .map(|row| {
-                let said = komrade_hq_change::fixtures::without_pull_request();
+                let said = komrade_hq_change::fixtures::without_base();
                 Input::Change {
                     change: row.change.clone(),
                     message: Box::new(komrade_hq_change::fixtures::about(
@@ -2603,7 +2604,7 @@ pub mod fixtures {
             });
             std::iter::once(content).chain(marked)
         });
-        said.chain(without_pull_request).collect()
+        said.chain(without_base).collect()
     }
 
     /// The same, with the first change that the change holds as large as a pull request gets:

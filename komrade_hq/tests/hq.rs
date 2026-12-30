@@ -433,7 +433,7 @@ fn a_stream_that_does_not_open_says_why_and_keeps_what_the_window_held() {
 }
 
 #[test]
-fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has() {
+fn every_pull_request_of_the_fixtures_has_files_that_read_and_so_has_the_one_branch_without() {
     let mut hq = over_the_fixtures();
 
     let rows: Vec<(RowId, bool)> = hq
@@ -450,15 +450,20 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
                 .collect(),
         })
         .collect();
+    let mut without = 0;
     for (row, has_pull_request) in &rows {
         in_the_inbox(&mut hq, InboxCommand::SelectRow { row: row.clone() });
         match (hq.view().change, has_pull_request) {
             (ChangeView::Files(files), true) => assert!(files.count > 0, "`{row}` changes a file"),
-            (ChangeView::NoPullRequest | ChangeView::NoBranch, false) => {}
+            (ChangeView::Files(files), false) => {
+                assert!(files.count > 0, "`{row}` changes a file");
+                without += 1;
+            }
+            (ChangeView::NoBase | ChangeView::NoBranch, false) => {}
             (change, _) => panic!("`{row}` shows {change:?}"),
         }
     }
-    assert!(rows.iter().any(|(_, has_pull_request)| !has_pull_request));
+    assert_eq!(without, 1);
 }
 
 #[test]

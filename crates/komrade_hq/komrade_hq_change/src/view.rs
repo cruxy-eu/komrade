@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure, WrittenText};
+use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure, Timestamp, WrittenText};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::all_files::{AllFiles, row_at};
@@ -26,8 +26,10 @@ pub enum ChangeView {
     NoBranch,
     /// Review said nothing yet of the change that the shown row names.
     Waiting,
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// No forge knows a pull request of the change, and no checkout says the commit that it is at.
     NoPullRequest,
+    /// The change has no pull request, and nobody says which branch to compare it with.
+    NoBase,
     /// The commits of the change are on their way.
     Fetching,
     /// The commits of the change cannot be fetched, and why.
@@ -43,8 +45,10 @@ pub enum ChangeView {
 pub enum Missing {
     /// Review said nothing of the change yet.
     NotSaid,
-    /// No forge knows a pull request of it.
+    /// No forge knows a pull request of it, and no checkout says the commit that it is at.
     NoPullRequest,
+    /// It has no pull request, and nobody says which branch to compare it with.
+    NoBase,
     /// Its commits are on their way.
     Fetching,
     /// Its commits cannot be fetched, and why.
@@ -58,6 +62,7 @@ impl From<Missing> for ChangeView {
         match missing {
             Missing::NotSaid => Self::Waiting,
             Missing::NoPullRequest => Self::NoPullRequest,
+            Missing::NoBase => Self::NoBase,
             Missing::Fetching => Self::Fetching,
             Missing::Unavailable(why) => Self::Unavailable(why),
             Missing::Unreadable => Self::Unreadable,
@@ -85,6 +90,8 @@ pub struct ChangeHead {
     /// The code of its repository, when a project gives it one: `w`, which makes its pull request `w#12`.
     pub code: Option<RepositoryCode>,
     pub about: About,
+    /// When its files were fetched from its checkout. None when they are the ones that were pushed, or are not there.
+    pub fetched_at: Option<Timestamp>,
 }
 
 /// What review says of a change next to its files.

@@ -1115,6 +1115,10 @@ impl Render for HqWindow {
                     stamps: view.stamps,
                     head: view.change_head.as_ref(),
                     streams: &Streams::new(view.streams.clone()),
+                    around: komrade_hq_change::ui::Around {
+                        now: around.now,
+                        zone: around.zone,
+                    },
                 };
                 let run = &run_in_the_change;
                 self.change
@@ -2356,6 +2360,42 @@ mod tests {
 
         cx.simulate_keystrokes("enter");
         assert_ne!(palette(&mut cx), opened);
+    }
+
+    #[gpui::test]
+    fn a_branch_with_no_pull_request_says_so_where_the_number_would_be_and_as_of_when_its_files_are(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let open = |branch: &str, cx: &mut VisualTestContext| {
+            let mut named = komrade_hq_inbox::fixtures::changes().into_iter();
+            let row = named.find(|it| it.change.branch == branch);
+            let row = row.expect("a row of that branch").row;
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Inbox(InboxCommand::SelectRow { row }), window, cx);
+                    let changes = ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes));
+                    hq.command(Command::Shell(changes), window, cx);
+                });
+            });
+            cx.run_until_parked();
+            ["no-pull-request", "the-branch", "as-of"].map(|part| cx.debug_bounds(part))
+        };
+
+        let [none, branch, as_of] = open("spike/partitions", &mut cx).map(|it| it.expect("it"));
+        assert!(none.right() < branch.left() && branch.right() < as_of.left());
+        assert_eq!((none.top(), as_of.top()), (branch.top(), branch.top()));
+        assert!(files_in(&hq, &mut cx).count > 0);
+
+        // Nobody says what this one was started from, so it has no files.
+        let [none, branch, as_of] = open("scratch", &mut cx);
+        assert!(none.is_some() && branch.is_some() && as_of.is_none());
+        let shows = cx.update(|_, cx| hq.read(cx).hq.view().change.clone());
+        assert_eq!(shows, komrade_hq_change::ChangeView::NoBase);
+
+        let of_a_pull_request = open("feature/api/operations", &mut cx);
+        assert_eq!(of_a_pull_request, [None; 3]);
     }
 
     #[gpui::test]

@@ -3,11 +3,12 @@
 use std::rc::Rc;
 
 use gpui::{Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use komrade_hq_shell::words::moment;
 use komrade_hq_theme::bits::icon_button;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::Layout;
 
-use super::{Run, list};
+use super::{Around, Run, list};
 use crate::files::DiffStyle;
 use crate::list::StampsView;
 use crate::options::FileTree;
@@ -20,6 +21,7 @@ pub(super) fn head(
     head: Option<&ChangeHead>,
     view: &ChangeView,
     stamps: &StampsView,
+    around: Around,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -43,7 +45,7 @@ pub(super) fn head(
         .child(
             div()
                 .min_w_0()
-                .children(head.map(|head| named(head, theme))),
+                .children(head.map(|head| named(head, around, theme))),
         )
         .child(
             div()
@@ -57,9 +59,10 @@ pub(super) fn head(
 }
 
 /// What names a change: the number, the title and the checks of its pull request, with who opened it when I did not and
-/// what it merges into when that is no default branch, or its branch and what that is
-/// compared with. In a workspace of several repositories its repository comes first.
-pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
+/// what it merges into when that is no default branch, or that it has none, its branch and what that is
+/// compared with. In a workspace of several repositories its repository comes first, and when its files are the ones of
+/// its checkout, the moment that they are as of comes last.
+pub(super) fn named(head: &ChangeHead, around: Around, theme: &Theme) -> Div {
     let quiet = |words: String| div().flex_none().text_color(theme.muted).child(words);
     let strong = |words: String| {
         div()
@@ -74,7 +77,11 @@ pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
         .items_center()
         .gap(px(10.))
         .children(head.repository.clone().map(quiet));
-    match &head.about {
+    let as_of = head.fetched_at.map(|at| {
+        let moment = moment(at, around.now, around.zone);
+        quiet(words::as_of(&head.about, &moment)).debug_selector(|| "as-of".to_owned())
+    });
+    let row = match &head.about {
         About::PullRequest {
             number,
             title,
@@ -101,10 +108,16 @@ pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
                     .child(icon.in_colour(colour))
                     .child(quiet(words::checks(checks).to_owned()))
             })),
-        about @ (About::NotSaid | About::NoPullRequest { .. }) => row
-            .child(strong(head.change.branch.clone()))
-            .children(words::compared(about).map(quiet)),
-    }
+        About::NotSaid => row.child(strong(head.change.branch.clone())),
+        About::NoPullRequest { base } => row
+            .child(
+                quiet(words::NO_PULL_REQUEST.to_owned())
+                    .debug_selector(|| "no-pull-request".to_owned()),
+            )
+            .child(strong(head.change.branch.clone()).debug_selector(|| "the-branch".to_owned()))
+            .children(base.as_deref().map(words::compared_with).map(quiet)),
+    };
+    row.children(as_of)
 }
 
 /// The switch between one column and two: it says the one that a click goes to.

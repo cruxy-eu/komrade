@@ -39,6 +39,7 @@ pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str
         )),
         ChangeView::Waiting => Some(missing(Missing::NotSaid, stream)),
         ChangeView::NoPullRequest => Some(missing(Missing::NoPullRequest, stream)),
+        ChangeView::NoBase => Some(missing(Missing::NoBase, stream)),
         ChangeView::Fetching => Some(missing(Missing::Fetching, stream)),
         ChangeView::Unavailable(why) => Some(missing(Missing::Unavailable(*why), stream)),
         ChangeView::Unreadable => Some(missing(Missing::Unreadable, stream)),
@@ -68,7 +69,11 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
         },
         Missing::NoPullRequest => (
             "No pull request",
-            "No forge knows a pull request of this branch, so there is no head to compare.",
+            "No forge knows a pull request of this branch, and no checkout says which commit it is at.",
+        ),
+        Missing::NoBase => (
+            "Nothing to compare with",
+            "Nothing says which branch this one was started from.",
         ),
         Missing::Fetching => ("Fetching", "The commits of this change are on their way."),
         Missing::Unavailable(why) => ("No diff", unavailable(why)),
@@ -88,14 +93,20 @@ pub fn no_files_of(why: NoFiles, stream: Connection) -> (&'static str, &'static 
     }
 }
 
-/// What stands behind the branch of a change that has no pull request, or of which review said nothing yet.
-pub fn compared(about: &About) -> Option<String> {
+/// What stands before the branch of a change that has no pull request, where the number of one would be.
+pub const NO_PULL_REQUEST: &str = "no pull request";
+
+/// What stands behind that branch: what it is compared with.
+pub fn compared_with(base: &str) -> String {
+    format!("against {base}")
+}
+
+/// That the files of a change are the ones of its checkout, as it was at `moment`. A change that has a pull request says
+/// so in words, as its files could be the ones that were pushed.
+pub fn as_of(about: &About, moment: &str) -> String {
     match about {
-        About::NotSaid | About::PullRequest { .. } => None,
-        About::NoPullRequest { base: Some(base) } => {
-            Some(format!("against {base}, no pull request"))
-        }
-        About::NoPullRequest { base: None } => Some("no pull request".to_owned()),
+        About::PullRequest { .. } => format!("what is here, as of {moment}"),
+        About::NotSaid | About::NoPullRequest { .. } => format!("as of {moment}"),
     }
 }
 
@@ -775,6 +786,24 @@ mod tests {
     }
 
     #[test]
+    fn a_change_with_a_pull_request_says_in_words_that_its_files_are_the_ones_of_its_checkout() {
+        let without = About::NoPullRequest {
+            base: Some("main".to_owned()),
+        };
+        let with = About::PullRequest {
+            number: 12,
+            title: "Links".to_owned(),
+            draft: false,
+            author: None,
+            base: None,
+            checks: None,
+        };
+        assert_eq!(compared_with("main"), "against main");
+        assert_eq!(as_of(&without, "14:02"), "as of 14:02");
+        assert_eq!(as_of(&with, "14:02"), "what is here, as of 14:02");
+    }
+
+    #[test]
     fn files_and_their_lines_are_counted() {
         assert_eq!(files(1), "1 file");
         assert_eq!(files(14), "14 files");
@@ -809,6 +838,7 @@ mod tests {
             ChangeView::NoBranch,
             ChangeView::Waiting,
             ChangeView::NoPullRequest,
+            ChangeView::NoBase,
             ChangeView::Fetching,
             ChangeView::Unavailable(FetchFailure::Unreachable),
             ChangeView::Unreadable,
@@ -822,6 +852,7 @@ mod tests {
                 Some("No branch"),
                 Some("No diff yet"),
                 Some("No pull request"),
+                Some("Nothing to compare with"),
                 Some("Fetching"),
                 Some("No diff"),
                 Some("No diff"),
