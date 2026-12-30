@@ -55,6 +55,7 @@ pub struct DevReview {
 impl ReviewContext for DevReview {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Merging = MemoryFeed;
     type Clones = MemoryClones;
     /// The archive context of `komrade-dev`, of which review sees its own stores.
     type Stores = DevArchive;
@@ -73,6 +74,10 @@ impl ReviewContext for DevReview {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+        self.forges.get(host).map(|forge| &forge.source)
     }
 }
 

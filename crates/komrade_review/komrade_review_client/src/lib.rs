@@ -27,24 +27,25 @@ use komrade_control_client::{
 };
 
 pub use komrade_review_api::{
-    AddComment, AtBase, Attachment, BranchToCheck, Change, ChangeComment, ChangeContent,
-    ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, Check, CheckPullRequests,
-    CheckPullRequestsError, CheckState, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks,
-    Clue, CodeLines, Columns, Comment, Commit, Concern, ContentChange, ContentNow, ContentState,
-    CountedInbox, DeleteComment, DraftError, EndSending, FetchFailure, FileAtHead, FileMarks,
-    FileSince, FileStatus, FileText, FilesAtHead, FilesMarked, FinishReview, FinishedReview,
-    ForgeError, ForgeVerdict, Given, Group, Happened, HeadAt, HeadChecks, Heads, HeadsNow, Inbox,
-    InboxChange, InboxName, ItemText, LastSaid, LastVerdict, LineRange, LongText, MarkError,
-    MarkMoves, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError,
-    MarkedRead, MergedDetails, NamedThread, Opened, Place, PullRequest, PullRequestContent, Pushed,
-    ReadContent, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh,
-    RefreshError, ReopenThread, Reply, ReplyBy, ReplyStands, ReplyToThread, ResolveThread,
-    ResolvedBy, RestoreComment, Review, ReviewAsText, ReviewedDiff, Row, Says, SeenMark, Sending,
-    SendingEnded, Shown, SinceSeen, SinceVerdict, Sits, Source, SourceStatus, Span, StackPlace,
-    StackedChange, StackedPullRequest, Stamp, StampKind, Stands, TakeCommentsToSend, Thread,
-    ThreadNow, Threads, Timeline, TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed,
-    UnmergedState, Unread, Verdict, ViewState, WhyNotRead, Words, Written, WrittenLines,
-    WrittenText,
+    AddComment, AtBase, Attachment, BranchToCheck, CanMerge, CanMergeError, Change, ChangeComment,
+    ChangeContent, ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, Check,
+    CheckPullRequests, CheckPullRequestsError, CheckState, CheckedBranch, CheckedPullRequest,
+    CheckoutAt, Checks, ChecksAtMerge, Clue, CodeLines, Columns, Comment, Commit, Concern,
+    ContentChange, ContentNow, ContentState, CountedInbox, DeleteComment, DraftError, EndSending,
+    FailedChecks, FetchFailure, FileAtHead, FileMarks, FileSince, FileStatus, FileText,
+    FilesAtHead, FilesMarked, FinishReview, FinishedReview, ForgeError, ForgeVerdict, Given, Group,
+    Happened, HeadAt, HeadChecks, Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText,
+    LastSaid, LastVerdict, LineRange, LongText, MarkError, MarkMoves, MarkRead, MarkSeen,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, Merge, MergeError,
+    MergeMethod, MergeStands, Mergeable, MergedDetails, NamedThread, Opened, Place, PullRequest,
+    PullRequestContent, Pushed, ReadContent, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, Reply, ReplyBy, ReplyStands,
+    ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText, ReviewedDiff,
+    ReviewsAtMerge, Row, Says, SeenMark, Sending, SendingEnded, Shown, SinceSeen, SinceVerdict,
+    Sits, Source, SourceStatus, Span, StackPlace, StackedChange, StackedPullRequest, Stamp,
+    StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline,
+    TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, Verdict, ViewState,
+    WhyNotRead, Words, Written, WrittenLines, WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -319,6 +320,27 @@ impl ReviewClient {
         read: ReviewAsText,
     ) -> exn::Result<Result<WrittenText, DraftError>, SendError> {
         self.control.send(read).await
+    }
+
+    /// Has the forge asked now whether the open pull request of a change can be merged, and how.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn can_merge(
+        &self,
+        ask: CanMerge,
+    ) -> exn::Result<Result<Mergeable, CanMergeError>, SendError> {
+        self.control.send(ask).await
+    }
+
+    /// Has the forge merge the open pull request of a change, as it was on the screen.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says: it may be merged then.
+    pub async fn merge(&self, merge: Merge) -> exn::Result<Result<(), MergeError>, SendError> {
+        self.control.send(merge).await
     }
 
     /// How long [`read_item_text`](Self::read_item_text) waits. The daemon gives the forge five seconds, and its answer

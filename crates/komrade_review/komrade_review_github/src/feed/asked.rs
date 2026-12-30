@@ -1,7 +1,7 @@
 //! How a question to GitHub ended, in the words of review.
 
 use komrade_github::{Answer, AskError, Spent};
-use komrade_review::{AskOutcome, Points};
+use komrade_review::{AskOutcome, FeedError, Points};
 
 /// How the question ended that `answer` answers, or `None` when GitHub was not asked.
 ///
@@ -25,6 +25,15 @@ pub(crate) fn outcome<T>(answer: &Answer<T>) -> Option<AskOutcome> {
         AskError::AskedToWait { until } => AskOutcome::MustWait { until },
         AskError::Unreachable { .. } => AskOutcome::Unreachable { points },
     })
+}
+
+/// Why GitHub gave no answer, in the words of review.
+pub(crate) fn feed_error(error: AskError) -> FeedError {
+    match error {
+        AskError::NotSignedIn => FeedError::NotSignedIn,
+        AskError::AskedToWait { until } => FeedError::AskedToWait { until },
+        AskError::Unreachable { reason } => FeedError::Unreachable { reason },
+    }
 }
 
 #[cfg(test)]

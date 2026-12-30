@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::spent::{Answer, RATE_LIMIT_NAME, Spent};
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, MergeError, OpenPullRequest,
-    Pages, RepositoryName, StackPlace, StopsMerge,
+    Pages, RepositoryName, StackPlace,
 };
 
 /// An answer of GitHub as it arrived, with the headers that are read.
@@ -164,7 +164,7 @@ struct Rollup {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Contexts {
+pub(super) struct Contexts {
     #[serde(default)]
     check_run_counts_by_state: Option<Vec<Count>>,
     #[serde(default)]
@@ -232,9 +232,7 @@ impl Response {
                 let for_a_limit = status == TOO_MANY_REQUESTS
                     || refusal.is_some_and(|it| it.names_a_rate_limit());
                 let wait = self.wait(now, wait_when_unsaid, for_a_limit);
-                let no_right = MergeError::Stopped {
-                    by: StopsMerge::NoRight,
-                };
+                let no_right = MergeError::NoRight;
                 Err(wait.map_or(no_right, |error| MergeError::NotAsked { error }))
             }
             NOT_FOUND => Err(MergeError::NotThere),
@@ -409,7 +407,10 @@ fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
         updated_at: node.updated_at,
         url: node.url,
         clone_url: format!("{}.git", node.repository.url),
-        checks: node.status_check_rollup.map(checks).unwrap_or_default(),
+        checks: node
+            .status_check_rollup
+            .map(|it| checks(it.contexts))
+            .unwrap_or_default(),
         stack: node
             .stack
             .zip(node.stack_entry)
@@ -422,11 +423,11 @@ fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
 }
 
 /// How the checks stand, from how many check runs and how many statuses are in each state.
-fn checks(rollup: Rollup) -> CommitChecks {
+pub(super) fn checks(contexts: Contexts) -> CommitChecks {
     let mut checks = CommitChecks::default();
     let counts = [
-        rollup.contexts.check_run_counts_by_state,
-        rollup.contexts.status_context_counts_by_state,
+        contexts.check_run_counts_by_state,
+        contexts.status_context_counts_by_state,
     ];
     for Count { state, count } in counts.into_iter().flatten().flatten() {
         let of_this_state = match check_state(&state) {
@@ -659,9 +660,7 @@ mod tests {
             (
                 403,
                 r#"{ "message": "Must have push access" }"#,
-                Err(MergeError::Stopped {
-                    by: StopsMerge::NoRight,
-                }),
+                Err(MergeError::NoRight),
             ),
             (
                 403,

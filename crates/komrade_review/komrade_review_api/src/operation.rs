@@ -7,9 +7,9 @@ use komrade_kernel::{ItemNumber, Repository};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AddComment, ChangeComment, DeleteComment, EndSending, FinishReview, ForgeError, Inbox,
-    InboxChange, ReopenThread, ReplyToThread, ResolveThread, RestoreComment, ReviewAsText,
-    TakeCommentsToSend,
+    AddComment, CanMerge, ChangeComment, DeleteComment, EndSending, FinishReview, ForgeError,
+    Inbox, InboxChange, Merge, ReopenThread, ReplyToThread, ResolveThread, RestoreComment,
+    ReviewAsText, TakeCommentsToSend,
 };
 
 /// Review, as a feature of the control plane: `/api/review/operations` and `/api/review/stream`.
@@ -37,6 +37,8 @@ pub enum ReviewOperation {
     CheckPullRequests(CheckPullRequests),
     ReadItemText(ReadItemText),
     ReadFile(ReadFile),
+    CanMerge(CanMerge),
+    Merge(Merge),
     AddComment(AddComment),
     ChangeComment(ChangeComment),
     DeleteComment(DeleteComment),
@@ -63,6 +65,8 @@ impl AnyOperation for ReviewOperation {
         CheckPullRequests::NAME,
         ReadItemText::NAME,
         ReadFile::NAME,
+        CanMerge::NAME,
+        Merge::NAME,
         AddComment::NAME,
         ChangeComment::NAME,
         DeleteComment::NAME,

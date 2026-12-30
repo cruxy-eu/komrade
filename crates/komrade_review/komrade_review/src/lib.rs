@@ -33,6 +33,7 @@ mod gone;
 mod item;
 mod kept_diff;
 mod marks;
+mod merging;
 mod pull_request;
 mod request;
 mod review;
@@ -53,7 +54,8 @@ pub use content::{
     VerdictNow,
 };
 pub use contracts::{
-    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed, ReadError,
+    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed,
+    PullRequestMerge, ReadError,
 };
 pub use drafts::{
     DiffNotSaved, DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog,
@@ -80,6 +82,10 @@ pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 pub use komrade_review_diff::{PatchHash, PatchHashError};
 pub use marks::{
     ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, SinceVerdict, ViewState,
+};
+pub use merging::{
+    CanMergeError, ChecksAtMerge, FailedChecks, MergeEnded, MergeError, MergeMethod, MergeStands,
+    MergeWhat, Mergeable, MergeableError, NotMerged, ReviewsAtMerge, StopsMerge,
 };
 pub use pull_request::{
     CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,

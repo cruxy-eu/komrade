@@ -156,7 +156,7 @@ struct Rollup {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Contexts {
+pub(super) struct Contexts {
     total_count: u32,
     /// One that the login may not read is `null`.
     nodes: Vec<Option<CheckNode>>,
@@ -339,19 +339,29 @@ fn left_out(all: u32, listed: usize) -> u32 {
 
 /// The checks of `contexts` that can be read. When there are some and none can, GitHub did not say them.
 fn head_checks(contexts: Contexts) -> HeadChecks {
-    let read: Vec<Run> = contexts
-        .nodes
-        .into_iter()
-        .flatten()
-        .filter_map(run)
-        .collect();
-    if read.is_empty() && contexts.total_count > 0 {
+    let total_count = contexts.total_count;
+    let read = runs(contexts);
+    if read.is_empty() && total_count > 0 {
         return HeadChecks::NotSaid;
     }
     HeadChecks::Known {
-        left_out: left_out(contexts.total_count, read.len()),
+        left_out: left_out(total_count, read.len()),
         checks: last_runs(read),
     }
+}
+
+/// The checks of `contexts` that failed, without those that ran again, and how many failed runs were read for that.
+pub(super) fn failed_checks(contexts: Contexts) -> (Vec<Check>, usize) {
+    let has_failed = |check: &Check| check.state == CheckState::Failed;
+    let read = runs(contexts);
+    let failed = read.iter().filter(|it| has_failed(&it.check)).count();
+    let checks = last_runs(read).into_iter().filter(has_failed);
+    (checks.collect(), failed)
+}
+
+fn runs(contexts: Contexts) -> Vec<Run> {
+    let nodes = contexts.nodes.into_iter().flatten();
+    nodes.filter_map(run).collect()
 }
 
 /// One run of a check, with what tells the runs of one check apart from those of another.

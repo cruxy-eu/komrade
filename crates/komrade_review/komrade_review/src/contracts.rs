@@ -14,6 +14,7 @@ use crate::commits::{ChangeDiff, CommitRange, FetchedHead, HeadToFetch, PatchUpT
 use crate::forge_content::ForgeContent;
 use crate::item::{ForgeItem, FoundTitles, ItemText, TitleWords};
 use crate::marks::CommitsSince;
+use crate::merging::{MergeEnded, MergeWhat, Mergeable, MergeableError};
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
 use crate::vocabulary::{CommitId, Timestamp};
 use crate::whole_file::FileAtHead;
@@ -119,6 +120,29 @@ pub enum ContentError {
     NoPullRequest,
     #[error("{error}")]
     NotAnswered { error: FeedError },
+}
+
+/// Merging on one forge: the one thing that review asks a forge to do. The adapter of a forge may leave it out.
+pub trait PullRequestMerge: Send + Sync {
+    /// Whether `pull_request` can be merged now, how, and what stands in the way. It changes nothing.
+    fn mergeable(
+        &self,
+        pull_request: PullRequestId,
+    ) -> impl Future<Output = Result<Mergeable, MergeableError>> + Send;
+
+    /// Merges `pull_request` when it is still `what` I saw, and only then. A forge may let me merge past a rule by the same
+    /// request, so an adapter asks [once more](Self::mergeable) right before, and sends it only when
+    /// [that is so](MergeWhat::may_be_merged). It is sent once: what came of a merge that got no answer is
+    /// [not known](crate::merging::NotMerged::NotKnown), and no adapter sends it again. After one that
+    /// [leaves it open](crate::merging::NotMerged::leaves_open_whether_it_is_merged) it asks
+    /// [what came of it](MergeWhat::came_to), and says when the forge asks to wait there.
+    ///
+    /// It ends in a time of the adapter's own. Whoever calls it lets it end, however long nobody waits any more.
+    fn merge(
+        &self,
+        pull_request: PullRequestId,
+        what: MergeWhat,
+    ) -> impl Future<Output = MergeEnded> + Send;
 }
 
 /// Review's own clones: one for each repository, which review alone writes, and in which every diff is read.

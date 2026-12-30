@@ -272,12 +272,6 @@ impl GitHubMerges for GitHubClient {
     }
 
     async fn merge(&self, merge: &Merge) -> Result<(), MergeError> {
-        let not_asked = |error: &Exn<AskError>| MergeError::NotAsked {
-            error: (**error).clone(),
-        };
-        let asked = self.mergeable(merge.number, &merge.repository).await;
-        let found = asked.found.map_err(|error| not_asked(&error))?;
-        merging::may_be_sent(merge, found.ok_or(MergeError::NotThere)?)?;
         let token = self.token().await.map_err(|error| not_asked(&error))?;
         let (path, body) = merging::request(merge);
         let sent = self
@@ -308,6 +302,13 @@ impl GitHubMerges for GitHubClient {
             *self.token.lock().await = None;
         }
         merged
+    }
+}
+
+/// GitHub got no merge, because of `error`.
+fn not_asked(error: &Exn<AskError>) -> MergeError {
+    MergeError::NotAsked {
+        error: (**error).clone(),
     }
 }
 
@@ -417,7 +418,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::super::spent::RATE_LIMIT;
-    use super::super::{Budget, FullCommitId, MergeMethod, StopsMerge};
+    use super::super::{Budget, FullCommitId, MergeMethod};
     use super::*;
 
     /// GitHub that finds nothing, whatever it is asked, says `cost` where it is asked for that and `errors` next to it,
@@ -554,13 +555,14 @@ mod tests {
             "mergeStateStatus": "CLEAN",
             "isMergeQueueEnabled": false,
             "reviewDecision": null,
-            "latestOpinionatedReviews": { "nodes": [] },
+            "latestOpinionatedReviews": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
             "statusCheckRollup": null,
         });
         for (name, value) in changes.as_object().expect("an object") {
             pull_request[name] = value.clone();
         }
         json!({ "data": { "repository": {
+            "nameWithOwner": "acme/widgets",
             "viewerPermission": "ADMIN",
             "viewerDefaultMergeMethod": "SQUASH",
             "pullRequest": pull_request,
@@ -617,7 +619,6 @@ mod tests {
             repository: widgets(),
             number: 4,
             head: FullCommitId::new(HEAD).expect("a whole name"),
-            base: "main".into(),
             method: MergeMethod::Squash,
         }
     }
@@ -646,36 +647,6 @@ mod tests {
             assert_eq!(client.merge(&merge()).await, expected, "{takes:?}");
             let body = json!({ "sha": HEAD, "merge_method": "squash" });
             assert_eq!(*sent.lock().expect("nothing panicked"), [body], "{takes:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn nothing_is_sent_when_something_changed_since_or_github_does_not_say() {
-        let blocked = json!({ "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED" });
-        let by = StopsMerge::ReviewMissing;
-        let now = "release".to_owned();
-        for (question, expected) in [
-            (mergeable(&blocked), MergeError::Stopped { by }),
-            (
-                mergeable(&json!({ "baseRefName": "release" })),
-                MergeError::AnotherBase { now },
-            ),
-            (
-                json!({ "data": { "repository": null } }),
-                MergeError::NotThere,
-            ),
-            (
-                json!({ "errors": [{ "message": "Something" }] }),
-                MergeError::NotAsked {
-                    error: AskError::Unreachable {
-                        reason: "GitHub refused the question".into(),
-                    },
-                },
-            ),
-        ] {
-            let (client, sent) = that_merges(question, Takes::Answers(200)).await;
-            assert_eq!(client.merge(&merge()).await, Err(expected));
-            assert_eq!(*sent.lock().expect("nothing panicked"), Vec::<Value>::new());
         }
     }
 
@@ -712,6 +683,88 @@ mod tests {
         let is_not_known = matches!(merged, Err(MergeError::NotKnown { .. }));
         assert!(is_not_known, "{merged:?}");
         assert_eq!(*merges.lock().expect("nothing panicked"), 1);
+    }
+
+    /// Answers the one request that is read from `stream`, and says whether that was a merge.
+    async fn take_one(stream: &mut tokio::net::TcpStream) -> Option<bool> {
+        let mut request = vec![0; 8192];
+        let read = stream.read(&mut request).await.ok()?;
+        let is_merge = match read {
+            0 => return None,
+            read => request[..read].starts_with(b"PUT"),
+        };
+        let body = match is_merge {
+            true => json!({ "merged": true }).to_string(),
+            false => mergeable(&json!({})).to_string(),
+        };
+        let length = body.len();
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n");
+        stream.write_all((head + &body).as_bytes()).await.ok()?;
+        Some(is_merge)
+    }
+
+    async fn client_of(address: std::net::SocketAddr) -> GitHubClient {
+        let client = GitHubClient::new(GitHubClientConfig {
+            api_url: format!("http://{address}"),
+            ..GitHubClientConfig::default()
+        })
+        .expect("a client");
+        *client.token.lock().await = Some("a token".into());
+        client
+    }
+
+    #[tokio::test]
+    async fn no_merge_goes_over_a_connection_that_was_used_before() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("it is bound");
+        // What each connection that carried a merge had carried when it came.
+        let before = Arc::new(Shared::new(Vec::new()));
+        let seen = Arc::clone(&before);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let seen = Arc::clone(&seen);
+                tokio::spawn(async move {
+                    let mut carried = 0;
+                    while let Some(is_merge) = take_one(&mut stream).await {
+                        if is_merge {
+                            seen.lock().expect("nothing panicked").push(carried);
+                        }
+                        carried += 1;
+                    }
+                });
+            }
+        });
+        let client = client_of(address).await;
+
+        for _ in 0..3 {
+            let asked = client.mergeable(4, &widgets()).await;
+            assert!(asked.found.is_ok(), "it answers");
+            assert_eq!(client.merge(&merge()).await, Ok(()));
+        }
+
+        assert_eq!(*before.lock().expect("nothing panicked"), [0, 0, 0]);
+    }
+
+    #[tokio::test]
+    async fn a_merge_that_reaches_nobody_was_not_asked_for() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("it is bound");
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("the question comes");
+            // Nobody listens any more once the question is answered.
+            drop(listener);
+            take_one(&mut stream).await;
+        });
+        let client = client_of(address).await;
+        let asked = client.mergeable(4, &widgets()).await;
+        assert!(asked.found.is_ok(), "it answers");
+
+        let merged = client.merge(&merge()).await;
+
+        assert!(
+            matches!(merged, Err(MergeError::NotAsked { .. })),
+            "{merged:?}"
+        );
     }
 
     #[tokio::test]
