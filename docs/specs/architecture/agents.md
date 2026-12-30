@@ -257,7 +257,8 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
 - **A hook leaves what is known in a file, before it tells the daemon.**
   The file is what a daemon reads that did not hear the hook, because it was down or started again since.
   It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and the command that waits for a permission for as long as it does, and never counts over something that the daemon heard later.
-  It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
+  It is replaced whole, and no other user can read it, but an agent runs as me and can.
+  It is removed when the daemon next lists its sessions after that session ended.
 - **What an agent asks me in a dialog, and what I answered there, is left in `dialogs` of the state directory.**
   The runtime directory may be memory, gone with the machine or my last login, and until a daemon has them they are nowhere else.
   There is one file for each session, in a directory that is only mine, with the texts until the decision log has how the dialog ended.

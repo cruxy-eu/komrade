@@ -88,6 +88,16 @@ pub fn asks(question: &Question) -> String {
     }
 }
 
+/// What an agent wants to run, on one line, next to what [`asks`] says.
+pub fn wants(question: &Question) -> Option<String> {
+    match &question.asked {
+        Asked::Permission { wants } => wants.as_ref().map(|it| command_on_one_line(it.as_str())),
+        Asked::Choice { .. } | Asked::Plan { .. } | Asked::Alarm { .. } | Asked::SomethingElse => {
+            None
+        }
+    }
+}
+
 /// What the one is called that asks, on the row, among the `names` that are there.
 pub fn who(row: &RowView, names: &Names) -> String {
     address_of(row).map_or_else(|| "a session".to_owned(), |it| names.of(&it))
@@ -280,8 +290,6 @@ pub fn columns(filter: Filter) -> Columns {
 pub enum InTheAnswer<'a> {
     Nothing,
     Recommended(String),
-    /// What its agent wants to run.
-    Command(String),
     /// What I answered here, and how that says it.
     Mine(&'a MyAnswer, String),
     CameOfIt(Outcome),
@@ -301,18 +309,7 @@ pub fn answer_and_when(
     }
     match &row.is {
         RowIs::Open { standing: is, .. } => {
-            let says = match &question.asked {
-                Asked::Permission { wants: Some(wants) } => {
-                    InTheAnswer::Command(on_one_line(wants.as_str()))
-                }
-                Asked::Choice { .. }
-                | Asked::Plan { .. }
-                | Asked::Permission { wants: None }
-                | Asked::Alarm { .. }
-                | Asked::SomethingElse => {
-                    recommended(question).map_or(InTheAnswer::Nothing, InTheAnswer::Recommended)
-                }
-            };
+            let says = recommended(question).map_or(InTheAnswer::Nothing, InTheAnswer::Recommended);
             let when = standing(*is, now).map(|(does, so_long)| match so_long.is_empty() {
                 true => does.to_owned(),
                 false => so_long,
@@ -611,6 +608,13 @@ fn seconds(at: Timestamp, now: Timestamp) -> i64 {
 
 pub(crate) fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `command` on one line, with a mark where each of its lines ended: with a space there, two commands read as one.
+fn command_on_one_line(command: &str) -> String {
+    let lines = command.split(['\n', '\r']).map(on_one_line);
+    let lines: Vec<String> = lines.filter(|it| !it.is_empty()).collect();
+    lines.join(" ⏎ ")
 }
 
 /// What an answer is held for at `now`.

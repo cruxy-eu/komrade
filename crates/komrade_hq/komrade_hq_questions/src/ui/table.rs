@@ -273,12 +273,27 @@ fn kind(row: &RowView, theme: &Theme) -> gpui::Svg {
 fn asks(row: &RowView, theme: &Theme) -> Div {
     let more = words::more_parts(&row.question);
     let is_final = row.question.kind() == Kind::Final;
+    let says = div().child(words::asks(&row.question));
+    let wants = words::wants(&row.question);
     div()
         .flex()
         .items_center()
         .gap(px(9.))
         .text_color(theme.text)
-        .child(div().min_w_0().truncate().child(words::asks(&row.question)))
+        .child(match wants {
+            // The command alone is cut.
+            Some(_) => says.flex_none(),
+            None => says.min_w_0().truncate(),
+        })
+        .children(wants.map(|it| {
+            div()
+                .min_w_0()
+                .truncate()
+                .font_family(theme.mono.clone())
+                .text_size(theme.code_size)
+                .text_color(theme.muted)
+                .child(it)
+        }))
         .children(more.map(|it| div().flex_none().text_color(theme.faint).child(it)))
         .children(is_final.then(|| Icon::Lock.in_colour(theme.muted)))
 }
@@ -354,10 +369,6 @@ fn answer_and_when(
     let cell = match says {
         InTheAnswer::Nothing => div(),
         InTheAnswer::Recommended(says) => quiet.child(says),
-        InTheAnswer::Command(says) => quiet
-            .font_family(theme.mono.clone())
-            .text_size(theme.code_size)
-            .child(says),
         InTheAnswer::Mine(mine, says) => {
             let undo = row::undo(row, mine, theme, run);
             answer(None, says, colour_of(mine, theme))

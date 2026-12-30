@@ -212,9 +212,12 @@ Where its text is not known, the list says so, and `T` in HQ goes there.
 
 **A permission says what it is for**: the command that the agent wants to run, or the tool that it wants to use and on what, as `Edit(src/lib.rs)`.
 What a tool would write is not in it.
+A command that asks to run outside the sandbox of its agent begins with `[outside the sandbox]`, since that is more to allow than the command alone.
 Who asks for several at once has one row, with the last one that it asked for: nothing says which prompt is on the screen.
 A command may hold a secret.
-So it is in this list alone, which no session may follow, and never in the live state of the sessions, in a log, in the journal or in the decision log.
+So it is in this list, which no session may follow, and never in the live state of the sessions, in a log, in the journal or in the decision log.
+While the permission waits it is also in the [file of its session](../architecture/agents.md#komrade-hook) in the runtime directory.
+No other user can open that file, but an agent runs as me and can.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.

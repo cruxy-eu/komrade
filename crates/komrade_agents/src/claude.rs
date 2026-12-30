@@ -318,7 +318,10 @@ const SAY_ON_WHAT: [&str; 6] = [
     "path",
 ];
 
-/// A command as it is, and any other tool as a rule of Claude Code names it: `Edit(src/lib.rs)`.
+/// The field with which Claude asks to run a command outside the sandbox.
+const OUTSIDE_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
+
+/// A command as it is, after a note when it is to run outside the sandbox, and any other tool as a rule of Claude Code names it: `Edit(src/lib.rs)`.
 pub fn read_wants(input: &str) -> Option<WantsToRun> {
     let told: ToldOfPermission = serde_json::from_str(input).ok()?;
     if told.hook_event_name != "PermissionRequest" {
@@ -328,7 +331,12 @@ pub fn read_wants(input: &str) -> Option<WantsToRun> {
     let says = |key: &&str| told.tool_input.get(*key)?.as_str();
     let wants = match tool.as_str() {
         ASKS_ME | ASKS_FOR_ITS_PLAN => return None,
-        "Bash" | "PowerShell" => says(&"command").map(str::to_owned),
+        "Bash" | "PowerShell" => {
+            says(&"command").map(|command| match told.tool_input.get(OUTSIDE_THE_SANDBOX) {
+                Some(Value::Bool(true)) => format!("[outside the sandbox] {command}"),
+                _ => command.to_owned(),
+            })
+        }
         _ => SAY_ON_WHAT
             .iter()
             .find_map(says)
@@ -707,6 +715,16 @@ mod tests {
                 "Bash",
                 r#"{ "command": "cargo test \\\n  --all", "description": "Run it" }"#,
                 "cargo test \\\n  --all",
+            ),
+            (
+                "Bash",
+                r#"{ "command": "rm -rf x", "dangerouslyDisableSandbox": true }"#,
+                "[outside the sandbox] rm -rf x",
+            ),
+            (
+                "Bash",
+                r#"{ "command": "rm -rf x", "dangerouslyDisableSandbox": false }"#,
+                "rm -rf x",
             ),
             ("Bash", "{}", "Bash"),
             (
