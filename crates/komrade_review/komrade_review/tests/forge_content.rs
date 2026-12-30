@@ -140,8 +140,8 @@ fn last(now: Option<&ContentNow>) -> Option<(String, Timestamp)> {
         ContentNow::Reading { known } | ContentNow::NotRead { known, .. } => known.as_ref()?,
         ContentNow::Read(known) => known,
     };
-    let text = known.content.description.text.clone().into_string();
-    Some((text, known.at))
+    let text = known.content().description.text.clone().into_string();
+    Some((text, known.at()))
 }
 
 fn unreachable() -> FeedError {
@@ -166,8 +166,8 @@ fn the_first_follower_has_the_forge_asked_and_every_follower_is_told_what_it_sai
     let [Some(ContentNow::Read(known))] = told.as_slice() else {
         panic!("it was read, and told once");
     };
-    assert_eq!(known.content, says("It stops."));
-    assert_eq!(known.at, stage.now());
+    assert_eq!(known.content(), &says("It stops."));
+    assert_eq!(known.at(), stage.now());
     assert_eq!(stage.content(1), Some(ContentNow::Read(known.clone())));
 }
 
@@ -317,8 +317,8 @@ fn a_text_that_is_too_long_is_cut_at_a_character_and_says_so() {
         shown: Shown::Cut,
         ..LongText::whole(text)
     };
-    assert_eq!(known.content.description, cut("hé"));
-    let entries = known.content.timeline.entries.iter();
+    assert_eq!(known.content().description, cut("hé"));
+    let entries = known.content().timeline.entries.iter();
     let texts: Vec<_> = entries.map(|it| it.what.clone()).collect();
     assert_eq!(
         texts,
@@ -399,7 +399,7 @@ fn stored(outputs: &[Output]) -> Vec<String> {
             Some(format!("load {}", pull_request.number.get()))
         }
         Output::SaveKnownContent(known) => {
-            Some(format!("save {}", known.pull_request.number.get()))
+            Some(format!("save {}", known.pull_request().number.get()))
         }
         Output::NoteSaidAgain { kept, .. } => {
             Some(format!("again {}", kept.pull_request.number.get()))
@@ -417,11 +417,7 @@ fn what_was_kept_is_shown_until_the_forge_says_more_and_never_over_that() {
     let mut stage = Stage::new(Scene::config());
     let id = stage.pull_request(1).id();
     let at = stage.now();
-    let kept = KnownContent {
-        pull_request: id.clone(),
-        at,
-        content: says("It stops."),
-    };
+    let kept = KnownContent::new(id.clone(), at, says("It stops."));
     let listed = KeptContent {
         pull_request: id.clone(),
         at,
@@ -455,25 +451,21 @@ fn what_was_kept_is_shown_until_the_forge_says_more_and_never_over_that() {
 #[test]
 fn what_was_kept_is_shown_while_its_forge_is_off() {
     let mut stage = Stage::new(Scene::config());
-    let kept = KnownContent {
-        pull_request: stage.pull_request(1).id(),
-        at: stage.now(),
-        content: says("It stops."),
-    };
+    let kept = KnownContent::new(stage.pull_request(1).id(), stage.now(), says("It stops."));
     stage.handle(Input::ForgeSwitched {
         host: Scene::host(),
         switch: ForgeSwitch::Off,
     });
     stage.handle(Input::KnownContentListed {
         kept: vec![KeptContent {
-            pull_request: kept.pull_request.clone(),
-            at: kept.at,
+            pull_request: kept.pull_request().clone(),
+            at: kept.at(),
         }],
     });
 
     assert_eq!(stored(&stage.follow(1, 1)), ["load 1"]);
     stage.handle(Input::KnownContentLoaded {
-        pull_request: kept.pull_request.clone(),
+        pull_request: kept.pull_request().clone(),
         content: Some(Box::new(kept)),
     });
 

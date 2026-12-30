@@ -117,23 +117,20 @@ impl KnownContentStore for SqliteKnownContentStore {
         };
         let at = moment(&row, 0).ok_or_else(|| failed("it does not say when it was read"))?;
         let root = text(&row, 1).ok_or_else(|| failed("it is no text"))?;
-        Ok(Some(KnownContent {
-            pull_request: pull_request.clone(),
-            at,
-            content: kept_content::read(&root).map_err(failed)?,
-        }))
+        let content = kept_content::read(&root).map_err(failed)?;
+        Ok(Some(KnownContent::new(pull_request.clone(), at, content)))
     }
 
     async fn save(&self, content: &KnownContent) -> Result<(), KnownContentStoreError> {
-        let root = kept_content::write(&content.content).map_err(failed)?;
-        let (repository, number) = key(&content.pull_request)?;
+        let root = kept_content::write(content.content()).map_err(failed)?;
+        let (repository, number) = key(content.pull_request())?;
         let connection = self.database.connect_to_write().await.map_err(failed)?;
         connection
             .execute(
                 "INSERT INTO review_known_content (repository, number, read_at, root) \
                  VALUES (?1, ?2, ?3, ?4) ON CONFLICT(repository, number) \
                  DO UPDATE SET read_at = excluded.read_at, root = excluded.root",
-                (repository, number, content.at.to_rfc3339(), root),
+                (repository, number, content.at().to_rfc3339(), root),
             )
             .await
             .map_err(failed)?;
@@ -180,14 +177,12 @@ mod tests {
 
     fn known(number: u64, minute: u32) -> KnownContent {
         let at = format!("2026-12-30T09:{minute:02}:00.123456789Z");
-        KnownContent {
-            pull_request: PullRequestId {
-                repository: "example.com/acme/widgets".parse().expect("a repository"),
-                number: PullRequestNumber::new(number).expect("a number"),
-            },
-            at: at.parse().expect("a moment"),
-            content: kept_content::tests::content(),
-        }
+        let pull_request = PullRequestId {
+            repository: "example.com/acme/widgets".parse().expect("a repository"),
+            number: PullRequestNumber::new(number).expect("a number"),
+        };
+        let at = at.parse().expect("a moment");
+        KnownContent::new(pull_request, at, kept_content::tests::content())
     }
 
     #[tokio::test]
@@ -197,32 +192,35 @@ mod tests {
         let archive = SqliteArchive::open(path.clone()).await.expect("it opens");
         let store = archive.known_content();
         let (first, last, other) = (known(1, 1), known(1, 2), known(2, 1));
-        assert_eq!(store.load(&first.pull_request).await, Ok(None));
+        assert_eq!(store.load(first.pull_request()).await, Ok(None));
         for content in [&first, &other, &last] {
             store.save(content).await.expect("saved");
         }
         for _ in 0..2 {
-            store.remove(&other.pull_request).await.expect("removed");
+            store.remove(other.pull_request()).await.expect("removed");
         }
         drop(archive);
 
         let archive = SqliteArchive::open(path).await.expect("it opens again");
         let store = archive.known_content();
         let listed = KeptContent {
-            pull_request: last.pull_request.clone(),
-            at: last.at,
+            pull_request: last.pull_request().clone(),
+            at: last.at(),
         };
         assert_eq!(store.list().await, Ok(vec![listed]));
-        assert_eq!(store.load(&last.pull_request).await, Ok(Some(last.clone())));
-        assert_eq!(store.load(&other.pull_request).await, Ok(None));
+        assert_eq!(
+            store.load(last.pull_request()).await,
+            Ok(Some(last.clone()))
+        );
+        assert_eq!(store.load(other.pull_request()).await, Ok(None));
 
         let connection = store.database.connect_to_write().await.expect("open");
         let damage = "UPDATE review_known_content SET root = '{}'";
         connection.execute(damage, ()).await.expect("damaged");
         drop(connection);
-        assert!(store.load(&last.pull_request).await.is_err());
+        assert!(store.load(last.pull_request()).await.is_err());
         store.save(&last).await.expect("it takes the place of that");
-        assert_eq!(store.load(&last.pull_request).await, Ok(Some(last)));
+        assert_eq!(store.load(last.pull_request()).await, Ok(Some(last)));
     }
 
     #[tokio::test]

@@ -36,8 +36,8 @@ A crate that depends on `exn` and is not on the first list fails, and so does a 
 It lets off `komrade_sessions_server` too, which does not name `komrade_session` until it owns the core of [the sessions](../architecture/crates/sessions.md).
 Its lists only shrink as well: what is on them and gone fails.
 
-`marked-roots` lets off six roots that a store saves and that are not marked yet, in a list that only shrinks.
-A seventh is open, `MailBook`: no `save` takes it itself, so the check does not see it.
+`marked-roots` lets off five roots that a store saves and that are not marked yet, in a list that only shrinks.
+A sixth is open, `MailBook`: no `save` takes it itself, so the check does not see it.
 What one request writes over several roots, `MailChanges`, is no root, and the check names it as that.
 
 No other check has an exception for one crate.

@@ -26,11 +26,9 @@ use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::Workspace;
 
 /// The roots that a store saves and that are not marked yet. No name joins this list.
-const LET_OFF: [&str; 6] = [
+const LET_OFF: [&str; 5] = [
     // All that an enum holds is public.
     "KeptQuestion",
-    // Its fields are `pub`.
-    "KnownContent",
     // Its fields are `pub`, and two `bool`s, and a constructor takes none: it needs words for them first.
     "PollingChoice",
     // Its fields are `pub`.

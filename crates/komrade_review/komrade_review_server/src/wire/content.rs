@@ -21,7 +21,7 @@ pub(super) fn content_now(now: Option<&ContentNow>, last: LastSaid) -> api::Cont
         state: state(now),
         last: match (known, last) {
             (None, _) => api::LastSaid::Nothing,
-            (Some(known), LastSaid::AsBefore) => api::LastSaid::Same { at: known.at },
+            (Some(known), LastSaid::AsBefore) => api::LastSaid::Same { at: known.at() },
             (Some(known), LastSaid::Another) => api::LastSaid::Another(read(known)),
         },
     }
@@ -44,9 +44,9 @@ fn state(now: Option<&ContentNow>) -> api::ContentState {
 }
 
 fn read(known: &KnownContent) -> api::ReadContent {
-    let content = &known.content;
+    let content = known.content();
     api::ReadContent {
-        at: known.at,
+        at: known.at(),
         head_commit: content.head_commit.to_string(),
         opened: api::Opened {
             by: content.opened.by.clone(),

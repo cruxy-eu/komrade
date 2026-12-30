@@ -195,8 +195,8 @@ impl KnownContentStore for MemoryKnownContentStore {
     async fn list(&self) -> Result<Vec<KeptContent>, KnownContentStoreError> {
         let held = self.held()?;
         let kept = held.values().map(|content| KeptContent {
-            pull_request: content.pull_request.clone(),
-            at: content.at,
+            pull_request: content.pull_request().clone(),
+            at: content.at(),
         });
         Ok(kept.collect())
     }
@@ -210,7 +210,7 @@ impl KnownContentStore for MemoryKnownContentStore {
 
     async fn save(&self, content: &KnownContent) -> Result<(), KnownContentStoreError> {
         self.held()?
-            .insert(content.pull_request.clone(), content.clone());
+            .insert(content.pull_request().clone(), content.clone());
         Ok(())
     }
 
@@ -220,9 +220,9 @@ impl KnownContentStore for MemoryKnownContentStore {
         now: Timestamp,
     ) -> Result<(), KnownContentStoreError> {
         if let Some(content) = self.held()?.get_mut(&kept.pull_request)
-            && content.at == kept.at
+            && content.at() == kept.at
         {
-            content.at = now;
+            content.said_again(now);
         }
         Ok(())
     }
