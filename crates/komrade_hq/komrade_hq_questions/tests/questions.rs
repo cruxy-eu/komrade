@@ -34,6 +34,7 @@ fn asked(name: &str, since: i64) -> OpenQuestion {
 /// The screen in front, with these.
 fn with(open: Vec<OpenQuestion>) -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Open(open), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     state
@@ -181,6 +182,7 @@ fn enter_goes_back_from_the_silence_and_not_while_nobody_says_what_is_open() {
     assert_eq!(does(&mut with(Vec::new()), go_on()), [QuestionsEvent::Done]);
 
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(state.view().not_known, Some(NotKnown::NotSaidYet));
     assert_eq!(does(&mut state, go_on()), []);
@@ -205,6 +207,7 @@ fn nobody_says_that_nothing_waits_while_the_daemon_is_away() {
     assert_eq!(enter, [], "it is no silence to go back from");
 
     state.handle(QuestionsInput::Open(Vec::new()), at(9));
+    stands(&mut state, Connection::Live, 9);
     assert_eq!(state.view().not_known, None);
     let enter = does(&mut state, QuestionsCommand::GoOn);
     assert_eq!(enter, [QuestionsEvent::Done]);
@@ -216,6 +219,7 @@ fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
     stands(&mut state, Connection::NoDaemon, 5);
     assert_eq!(rows(&state), ["a", "b"].map(id));
     assert_eq!(selected(&state), Some(id("a")));
+    state.handle(QuestionsInput::TimePassed, at(6));
     let as_of = Some(at(5));
     assert_eq!(
         state.view().may_be_old(),
@@ -224,6 +228,7 @@ fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
     assert_eq!(state.view().instead_of_the_silence(), None);
 
     state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(9));
+    stands(&mut state, Connection::Live, 9);
     assert_eq!(state.view().may_be_old(), None);
 }
 
@@ -236,13 +241,33 @@ fn a_click_that_the_line_over_the_question_moved_answers_nothing() {
     };
     does(&mut state, QuestionsCommand::GoOn);
     stands(&mut state, Connection::Connecting, 5);
-    assert!(!clicks(&mut state, at(5)));
+    let comes = state.wakes_at().expect("the line comes by itself");
+    state.handle(QuestionsInput::TimePassed, comes);
+    assert!(state.view().may_be_old().is_some());
+    assert!(!clicks(&mut state, comes));
 
     stands(&mut state, Connection::NoDaemon, 5);
+    state.handle(QuestionsInput::TimePassed, comes);
     assert!(
-        clicks(&mut state, at(5) + ANSWERS_REST_FOR),
+        clicks(&mut state, comes + ANSWERS_REST_FOR),
         "it is one line still"
     );
+}
+
+#[test]
+fn a_stream_that_ends_and_is_back_at_once_brings_no_line_and_keeps_no_click_from_answering() {
+    let mut state = with(vec![asked("a", 1)]);
+    does(&mut state, QuestionsCommand::GoOn);
+    for minute in 5..9 {
+        stands(&mut state, Connection::Connecting, minute);
+        assert_eq!(state.view().may_be_old(), None);
+        state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(minute));
+        stands(&mut state, Connection::Live, minute);
+        assert_eq!(state.view().may_be_old(), None);
+    }
+    let choose = QuestionsInput::Command(QuestionsCommand::Choose(1));
+    state.handle(choose, at(8));
+    assert!(state.view().rows[0].mine.is_some());
 }
 
 #[test]

@@ -110,6 +110,7 @@ fn in_a_workspace() -> Place {
 /// I am at this question in `Decided`, and its session is there.
 fn at_it(over: Over) -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     let all = StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
@@ -249,6 +250,7 @@ fn that_no_agent_reads_my_answer_is_said_once_for_each_answer() {
         }))
     };
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(
         QuestionsInput::Said(StreamMessage::Snapshot(Snapshot {
             run: RunId::from_random_bits(1),
@@ -283,6 +285,7 @@ fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
         open
     };
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(-100)), at(-100));
     state.handle(
         QuestionsInput::Open(vec![is_open("a"), is_open("b")]),
         at(-100),

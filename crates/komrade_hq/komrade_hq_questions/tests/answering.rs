@@ -37,6 +37,7 @@ impl Desk {
 
     fn opens(&mut self, now: i64) {
         let open = fixtures::open_at(at(0));
+        self.questions.handle(fixtures::live_at(at(now)), at(now));
         self.questions.handle(QuestionsInput::Open(open), at(now));
     }
 
@@ -744,6 +745,7 @@ fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
 #[test]
 fn enter_opens_what_came_after_all_was_over_and_does_not_stop_at_the_table() {
     let mut questions = QuestionsState::default();
+    questions.handle(fixtures::live_at(at(0)), at(0));
     questions.handle(QuestionsInput::Open(Vec::new()), at(0));
     questions.handle(QuestionsInput::Shown(Shown::List), at(0));
     let open = fixtures::open_at(at(0));

@@ -125,6 +125,7 @@ mod tests {
     #[test]
     fn each_group_says_how_many_wait_in_it_and_one_that_i_answered_waits_no_more() {
         let mut state = QuestionsState::default();
+        state.handle(fixtures::live_at(now()), now());
         let open = fixtures::open_at(now());
         state.handle(QuestionsInput::Open(open), now());
         state.handle(QuestionsInput::Shown(Shown::List), now());
@@ -154,6 +155,7 @@ mod tests {
     #[test]
     fn a_day_says_how_many_it_has_once_all_of_them_are_here() {
         let mut state = QuestionsState::default();
+        state.handle(fixtures::live_at(now()), now());
         state.handle(QuestionsInput::Open(Vec::new()), now());
         state.handle(QuestionsInput::Shown(Shown::List), now());
         does(&mut state, QuestionsCommand::Show(Filter::Decided));
