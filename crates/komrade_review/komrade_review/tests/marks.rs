@@ -303,28 +303,37 @@ fn a_push_past_the_mark_of_a_followed_change_is_counted_with_its_fetch() {
     assert_eq!(told, [Some(unread)]);
 }
 
-#[test]
-fn what_came_after_my_last_verdict_is_counted_with_the_same_fetch() {
-    let mut stage = Stage::new();
-    let last = LastVerdict {
-        verdict: Verdict::Approve,
-        head: commit(HEAD),
-        at: Scene::new().at(1),
-    };
+/// The logs that are kept, when I approved `change` at `head`.
+fn decided_on(change: &ChangeId, head: &str) -> ListedReviewLogs {
     let listed = ListedReviewLog {
         log: KeptReviewLog {
-            change: stage.one.clone(),
+            change: change.clone(),
             gone_since: None,
         },
         says: Some(ReviewLogSummary {
-            last_verdict: Some(last.clone()),
+            last_verdict: Some(approved(head)),
             ..ReviewLogSummary::default()
         }),
     };
-    let logs = ListedReviewLogs {
+    ListedReviewLogs {
         logs: vec![listed],
         nameless: 0,
-    };
+    }
+}
+
+fn approved(head: &str) -> LastVerdict {
+    LastVerdict {
+        verdict: Verdict::Approve,
+        head: commit(head),
+        at: Scene::new().at(1),
+    }
+}
+
+#[test]
+fn what_came_after_my_last_verdict_is_counted_with_the_same_fetch() {
+    let mut stage = Stage::new();
+    let last = approved(HEAD);
+    let logs = decided_on(&stage.one, HEAD);
     let verdict = |stage: &Stage| {
         let now = stage.review.changes();
         now.verdict(&stage.one, ChangeHead::Pushed)
@@ -376,6 +385,39 @@ fn what_came_after_my_last_verdict_is_counted_with_the_same_fetch() {
         _ => None,
     });
     assert_eq!(told, Some(now));
+}
+
+#[test]
+fn a_count_that_is_missing_is_asked_for_again_and_the_one_beside_it_stays() {
+    let mut stage = Stage::new();
+    let logs = decided_on(&stage.one, HEAD);
+    stage.handle(1, Input::ReviewLogsListed(logs));
+    stage.mark_read(1, LOCAL_HEAD);
+    stage.follow(2);
+    stage.deliver(3, NEXT_HEAD);
+    let counted = SinceMark {
+        mark: commit(LOCAL_HEAD),
+        commits: CommitsSince::Counted(PUSHED_COMMITS),
+    };
+    stage.fetched(4, NEXT_HEAD, vec![counted]);
+    let read = ReadState::Unread {
+        new: Some(PUSHED_COMMITS),
+    };
+    assert_eq!(stage.state(), Some(read));
+
+    let nobody = Input::ChangeFollowersChanged {
+        change: stage.one.clone(),
+        unread: ChangeHead::Pushed,
+        followers: 0,
+    };
+    stage.handle(5, nobody);
+    let asked = stage.follow(6);
+    let asked = asked.iter().find_map(|output| match output {
+        Output::Fetch { count_from, .. } => Some(count_from.clone()),
+        _ => None,
+    });
+    assert_eq!(asked, Some([commit(HEAD)].into()));
+    assert_eq!(stage.state(), Some(read));
 }
 
 #[test]

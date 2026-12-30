@@ -7,6 +7,7 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
+use crate::review::known_verdict;
 use crate::{
     ContentNow, LastVerdict, PullRequest, PullRequestContent, ReadState, Review, Source, Threads,
     Timestamp, Unread,
@@ -54,7 +55,12 @@ pub struct ChangeContent {
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
     /// My last verdict on it, for the same head as `state`. Missing when I gave none, and from an older daemon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What this client does not know reads as missing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_verdict"
+    )]
     pub last_verdict: Option<LastVerdict>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
@@ -87,7 +93,12 @@ pub struct HeadsNow {
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
     /// My last verdict on it, for the same head as `state`. Missing when I gave none, and from an older daemon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// What this client does not know reads as missing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_verdict"
+    )]
     pub last_verdict: Option<LastVerdict>,
 }
 

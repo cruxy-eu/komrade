@@ -129,7 +129,8 @@ fn kind(kind: &core::Kind) -> api::Kind {
             to: to.clone(),
         },
         core::Kind::ChangeLeft => api::Kind::ChangeLeft,
-        core::Kind::VerdictGiven { verdict } => api::Kind::VerdictGiven {
+        core::Kind::VerdictGiven { review, verdict } => api::Kind::VerdictGiven {
+            review: review.0,
             verdict: match verdict {
                 core::Verdict::Comment => api::Verdict::Comment,
                 core::Verdict::Approve => api::Verdict::Approve,
@@ -322,9 +323,11 @@ mod tests {
             (core::Kind::ChangeLeft, api::Kind::ChangeLeft),
             (
                 core::Kind::VerdictGiven {
+                    review: core::ReviewNumber(2),
                     verdict: core::Verdict::RequestChanges,
                 },
                 api::Kind::VerdictGiven {
+                    review: 2,
                     verdict: api::Verdict::RequestChanges,
                 },
             ),

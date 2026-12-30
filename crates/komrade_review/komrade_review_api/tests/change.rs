@@ -547,6 +547,28 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
 }
 
 #[test]
+fn a_last_verdict_in_words_that_a_client_does_not_know_is_missing_and_the_rest_is_read() {
+    let known = json!({
+        "verdict": "approve",
+        "head": last_verdict().head,
+        "at": last_verdict().at,
+        "since": "nothing",
+    });
+    let read = |last: &serde_json::Value| {
+        let json = json!({ "heads": heads_json(), "state": "read", "last_verdict": last });
+        let now: HeadsNow = serde_json::from_value(json).unwrap();
+        assert_eq!((now.heads, now.state), (heads(), Some(ReadState::Read)));
+        now.last_verdict
+    };
+    assert_eq!(read(&known), Some(last_verdict()));
+    for (key, word) in [("verdict", "dismiss"), ("since", "a-new-base")] {
+        let mut later = known.clone();
+        later[key] = word.into();
+        assert_eq!(read(&later), None, "{key}");
+    }
+}
+
+#[test]
 fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
     let mut content = ChangeContent::default();
 

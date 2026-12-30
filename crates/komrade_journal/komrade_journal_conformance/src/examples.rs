@@ -2,7 +2,7 @@
 
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
-    Points, PullRequestBecame, Subject, Verdict, WaitsFor,
+    Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{CommitId, ItemNumber, Repository, SessionAddress};
 
@@ -194,6 +194,7 @@ fn kinds() -> Vec<Kind> {
         },
         Kind::ChangeLeft => Kind::ChangeLeft,
         Kind::VerdictGiven { .. } => Kind::VerdictGiven {
+            review: ReviewNumber(2),
             verdict: Verdict::RequestChanges,
         },
         Kind::PullRequestChanged { .. } => Kind::PullRequestChanged {

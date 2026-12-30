@@ -63,7 +63,7 @@ where
         Kind::ChangeLeft => {
             format!("{it} left: no worktree has it, and no open pull request of concern")
         }
-        Kind::VerdictGiven { verdict } => {
+        Kind::VerdictGiven { verdict, .. } => {
             let verdict = match verdict {
                 Verdict::Comment => "commented on, with no decision",
                 Verdict::Approve => "approved",
@@ -613,12 +613,14 @@ mod tests {
             ),
             (
                 Kind::VerdictGiven {
+                    review: 1,
                     verdict: Verdict::Approve,
                 },
                 "was reviewed: approved",
             ),
             (
                 Kind::VerdictGiven {
+                    review: 1,
                     verdict: Verdict::RequestChanges,
                 },
                 "was reviewed: changes requested",

@@ -323,8 +323,8 @@ The host routes it to orchestration, which finds the task whose dispatch made th
 - **The review is kept before the event goes out.**
   Review says it once it is known that the review log is kept, so whoever hears the event can ask for the review itself.
 - **Orchestration does not hang on the event alone.**
-  It is said once, and a daemon that ends right after the review was kept never says it.
-  So orchestration reads the last review of each change that it waits for as it starts, and knows by the number which one it acted on.
+  It is said once, and a daemon that ends right after the review was kept never says it, and the bus can drop it.
+  So orchestration reads the last review of each change that it waits for as it starts and [after missed events](#after-missed-events), and knows by the number which one it acted on.
 - *Assumed*: **the journal can miss a verdict** in the same way, and reads nothing back.
   It says what went on, and the review log has every review.
 - **Finishing a review is not undone**, because the event tells others.

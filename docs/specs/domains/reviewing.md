@@ -485,7 +485,7 @@ The comments of the draft that have no stamp go along.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
-- **One message has as many as it has room for**, in their order.
+- **[One message](walkie-talkie.md#limits) has as many as it has room for**, in their order.
   The others wait for the next `⇧T`, and I hear how many those are.
   Nothing goes only when the first one alone is too long.
   A Keep goes along when there is room, takes none from one that asks for something, and is not counted.
@@ -537,8 +537,8 @@ Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it 
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
 - **One comment whose file cannot be read holds up the message of its change**, because nobody knows where it is now.
   The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
+  One of a finished review, which I cannot take off, goes all the same: as one whose code is not there any more, with the code that it was written on.
   The other changes of the workspace go all the same.
-- **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**

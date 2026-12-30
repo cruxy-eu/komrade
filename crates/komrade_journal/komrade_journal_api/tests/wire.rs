@@ -262,6 +262,7 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
         },
         Kind::ChangeLeft => Kind::ChangeLeft,
         Kind::VerdictGiven { .. } => Kind::VerdictGiven {
+            review: 1,
             verdict: Verdict::Approve,
         },
         Kind::PullRequestChanged { .. } => Kind::PullRequestChanged {
@@ -558,8 +559,8 @@ fn a_verdict_is_one_word() {
         (Verdict::RequestChanges, "request-changes"),
     ] {
         kind_is_written_as(
-            Kind::VerdictGiven { verdict },
-            json!({ "kind": "verdict-given", "verdict": json }),
+            Kind::VerdictGiven { review: 2, verdict },
+            json!({ "kind": "verdict-given", "review": 2, "verdict": json }),
         );
     }
 }

@@ -19,6 +19,10 @@ pub struct Entry {
     pub happened: Happened,
 }
 
+/// The number of a finished review among those of its change, from 1: what review calls its ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewNumber(pub u32);
+
 /// The place of an entry in its journal: one more than that of the entry before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntryNumber(NonZeroU64);
@@ -110,6 +114,7 @@ pub enum Kind {
     ChangeLeft,
     /// I finished a review of the change.
     VerdictGiven {
+        review: ReviewNumber,
         verdict: Verdict,
     },
     PullRequestChanged {

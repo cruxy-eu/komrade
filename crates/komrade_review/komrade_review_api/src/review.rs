@@ -2,7 +2,8 @@
 
 use komrade_control_api::Operation;
 use komrade_kernel::Repository;
-use serde::{Deserialize, Serialize};
+use serde::de::IgnoredAny;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{DraftError, Review, Timestamp, Words, WrittenText};
 
@@ -94,6 +95,22 @@ pub struct LastVerdict {
     pub at: Timestamp,
     #[serde(flatten)]
     pub since: SinceVerdict,
+}
+
+/// The last verdict that a later daemon may say in words of its own, which reads as none: the row or the change stays.
+pub(crate) fn known_verdict<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<LastVerdict>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Said {
+        Known(LastVerdict),
+        NotKnown(IgnoredAny),
+    }
+    Ok(match Said::deserialize(deserializer)? {
+        Said::Known(last) => Some(last),
+        Said::NotKnown(IgnoredAny) => None,
+    })
 }
 
 /// What came after my last verdict, for the head that the stream was followed with.

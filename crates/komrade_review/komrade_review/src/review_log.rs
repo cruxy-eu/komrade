@@ -5,6 +5,7 @@
 mod finished;
 mod for_agent;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::str::FromStr;
@@ -1133,9 +1134,19 @@ impl ReviewLog {
             return Err(TakeError::OnlyKeep);
         }
         let placed = threads.iter().map(|(it, comment)| {
-            let sits = places.get(&it.id);
             let comment = *comment;
-            Ok((*it, sits.ok_or(TakeError::NotPlaced { comment })?))
+            let sits = match places.get(&it.id) {
+                Some(sits) => Cow::Borrowed(sits),
+                // I cannot take it off any more, so it would hold up the change for good.
+                None if self.review_of(comment).is_some() => Cow::Owned(Sits {
+                    path: it.anchor.parts().path.clone(),
+                    placed: Placed::Outdated,
+                    line: None,
+                    old_lines: OldLines::Stay,
+                }),
+                None => return Err(TakeError::NotPlaced { comment }),
+            };
+            Ok((*it, sits))
         });
         let placed = placed.collect::<Result<Vec<_>, _>>()?;
         // A Keep goes along when there is room, and takes none from what asks for something.
@@ -1147,7 +1158,8 @@ impl ReviewLog {
             chosen
         };
         let text_of = |count: usize| {
-            let chosen: Vec<_> = chosen(count).into_iter().map(|at| placed[at]).collect();
+            let chosen = chosen(count).into_iter().map(|at| &placed[at]);
+            let chosen: Vec<_> = chosen.map(|(it, sits)| (*it, &**sits)).collect();
             for_agent::text(&self.change, &send, &chosen)
         };
         let mut text = text_of(placed.len());

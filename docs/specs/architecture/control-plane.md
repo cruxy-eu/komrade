@@ -648,6 +648,7 @@ A client that does not know the key shows the number alone, as it does with a da
 - **`last_verdict` beside it is [my last verdict](../domains/reviewing.md#reviews) on the change**: `{ "verdict": "approve", "head": "9f86d081…", "at": "…", "since": "commits", "new": 2 }`.
   `since` is `nothing`, or `commits` with how many are `new` for the head that counts, when that is known.
   It is not there on a change that I gave none.
+  A verdict, or a word of `since`, that a client does not know reads as no `last_verdict`, and the row stays.
 - **`answered` beside it says how many threads on the change [wait for me](../domains/reviewing.md#threads)**: `"answered": 2`.
   It is missing when there is none, and it changes no `state`.
 - **A row with nothing to read has no `state` at all**: a worktree with no branch.

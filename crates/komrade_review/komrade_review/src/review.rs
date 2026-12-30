@@ -629,10 +629,6 @@ pub struct Review {
 /// What the clones counted to a head, by the commit it is counted from. None while they were only asked, or could not.
 type CountedFrom = BTreeMap<CommitId, Option<CommitsSince>>;
 
-fn all_counted(from: &CountedFrom) -> bool {
-    from.values().all(Option::is_some)
-}
-
 /// A request that asks the forges how the pull requests of some branches stand, until each of them answered.
 #[derive(Debug, Clone)]
 struct Check {
@@ -1273,8 +1269,7 @@ impl Review {
                 }
                 self.compare_again(|compared| *compared == change);
                 self.read_contents_again(|read| *read == change);
-                self.counted
-                    .retain(|(counted, _), from| *counted != change || all_counted(from));
+                self.count_again(|counted| *counted == change);
             }
             if !self.change_followers.contains_key(&key)
                 && let Some(content) = self.content(&change, unread)
@@ -1398,9 +1393,17 @@ impl Review {
         self.files.retain(|change, files| {
             !(asked(change) && matches!(files, ChangeFiles::Unavailable { .. }))
         });
-        self.counted
-            .retain(|(change, _), from| !asked(change) || all_counted(from));
+        self.count_again(asked);
         self.compare_again(asked);
+    }
+
+    /// The commits of the changes that `are_meant` are counted again where the clones could not. What they counted stays.
+    fn count_again(&mut self, are_meant: impl Fn(&ChangeId) -> bool) {
+        for ((change, _), from) in &mut self.counted {
+            if are_meant(change) {
+                from.retain(|_, commits| commits.is_some());
+            }
+        }
     }
 
     /// Whether anyone follows `change`, whichever head counts for them.

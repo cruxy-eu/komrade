@@ -466,6 +466,19 @@ fn my_last_verdict_says_what_came_after_it() {
 }
 
 #[test]
+fn a_row_stays_when_a_client_does_not_know_the_verdict_on_it() {
+    let mut json = widgets_json();
+    json["rows"][0]["last_verdict"] = json!({
+        "verdict": "dismiss",
+        "head": HEAD,
+        "at": NINE_O_CLOCK,
+        "since": "nothing",
+    });
+    let read: Group = serde_json::from_value(json).unwrap();
+    assert_eq!(read, widgets(), "with no verdict on it");
+}
+
+#[test]
 fn a_suggestion_travels_as_its_lines_and_its_debug_does_not_say_them() {
     let json = json!({ "suggestion": ["    let a = 1;", ""] });
     let says: Says = serde_json::from_value(json.clone()).unwrap();

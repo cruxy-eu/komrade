@@ -100,6 +100,8 @@ pub enum Kind {
     ChangeLeft,
     /// I finished a review of the change.
     VerdictGiven {
+        /// Its number among those of the change, from 1, which `review-as-text` takes.
+        review: u32,
         verdict: Verdict,
     },
     PullRequestChanged {

@@ -116,9 +116,9 @@ impl ChangeMarks {
         self.seen.replace(seen)
     }
 
-    /// The seen mark is as `review` left it.
+    /// The seen mark is as `review` left it, or as a later one did: the number never goes down.
     pub(crate) fn note_reviewed(&mut self, review: ReviewId) {
-        self.reviewed = Some(review);
+        self.reviewed = self.reviewed.max(Some(review));
     }
 
     /// Removes the seen mark, and returns it.

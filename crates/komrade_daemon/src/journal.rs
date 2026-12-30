@@ -9,7 +9,7 @@ use komrade_agents::{AgentState, BlockedOn};
 use komrade_fleet::FleetEvent;
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
-    Points, PullRequestBecame, Subject, Verdict, WaitsFor,
+    Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{Address, AskedBy, ItemNumber, SessionAddress, SessionId};
 use komrade_questions::QuestionsEvent;
@@ -212,7 +212,10 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         // Said each time I look at a change.
         ReviewEvent::ChangeRead { .. } | ReviewEvent::ChangeMarkedUnread { .. } => None,
         ReviewEvent::ChangeReviewed {
-            change, verdict, ..
+            change,
+            review,
+            verdict,
+            ..
         } => {
             let verdict = match verdict {
                 review::Verdict::Comment => Verdict::Comment,
@@ -221,7 +224,13 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
             };
             Some(Happened {
                 actor: Some(Actor::Me),
-                ..about_change(change, Kind::VerdictGiven { verdict })
+                ..about_change(
+                    change,
+                    Kind::VerdictGiven {
+                        review: ReviewNumber(review.0),
+                        verdict,
+                    },
+                )
             })
         }
         // What `ChangeReviewed` said, also at a start.
@@ -655,7 +664,7 @@ mod tests {
             (review::Verdict::RequestChanges, Verdict::RequestChanges),
         ] {
             let reviewed = ReviewEvent::ChangeReviewed {
-                review: komrade_review::ReviewId(1),
+                review: komrade_review::ReviewId(3),
                 change: change(),
                 head: commit("a"),
                 verdict: given,
@@ -663,7 +672,13 @@ mod tests {
             };
             let entry = entry(FeatureEvent::Review(reviewed)).unwrap();
             assert_eq!(entry.actor, Some(Actor::Me));
-            assert_eq!(entry.kind, Kind::VerdictGiven { verdict });
+            assert_eq!(
+                entry.kind,
+                Kind::VerdictGiven {
+                    review: ReviewNumber(3),
+                    verdict
+                }
+            );
         }
     }
 

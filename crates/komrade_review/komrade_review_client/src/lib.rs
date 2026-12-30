@@ -295,6 +295,9 @@ impl ReviewClient {
 
     /// Finishes my draft with a verdict.
     ///
+    /// Until there is an answer, the request ID stays with exactly this verdict, text and commits, and another try sends
+    /// those: with anything else the daemon refuses it, when the first try made a review.
+    ///
     /// # Errors
     ///
     /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.

@@ -536,8 +536,8 @@ impl Drafts {
         }
     }
 
-    /// The heads that reviews of the changes of `repository` have to be read at: those whose diff was too large to keep, and
-    /// the one of a review that is being finished.
+    /// The heads that reviews of the changes of `repository` have to be read at, or are counted from: those whose diff was
+    /// too large to keep, the one of a review that is being finished, and the one of my last verdict.
     pub(crate) fn heads_of(&self, repository: &Repository) -> impl Iterator<Item = &CommitId> {
         let listed = match &self.listed {
             Listed::Not => None,
@@ -560,7 +560,13 @@ impl Drafts {
             });
             draft.log.heads_without_diff().chain(asked)
         });
-        listed.flat_map(|(_, heads)| heads).chain(held)
+        let decided = self.verdicts.iter();
+        let decided = decided.filter(move |(change, _)| change.repository == *repository);
+        let decided = decided.map(|(_, last)| &last.head);
+        listed
+            .flat_map(|(_, heads)| heads)
+            .chain(held)
+            .chain(decided)
     }
 
     /// The clones read the diff of `change` at `range`, or could not.

@@ -74,7 +74,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
 | `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
 | `pull-request-changed` | fact | The pull request, and what became of it: it came, it went, it was merged, or its checks ended | `komrade_review` |
-| `verdict-given` | fact | The change, the verdict | `komrade_review` |
+| `verdict-given` | fact | The change, the number of the review, the verdict | `komrade_review` |
 | `operation-received` | fact | The feature, the operation, the outcome, how long | `komrade_control_server` |
 | `follower-joined`, `follower-left` | traffic | The feature, or the subject | `komrade_control_server` |
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |

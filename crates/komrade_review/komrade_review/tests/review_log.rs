@@ -1475,6 +1475,33 @@ fn a_finished_review_has_what_i_wrote_since_the_one_before() {
 }
 
 #[test]
+fn a_finished_comment_whose_file_cannot_be_read_goes_with_the_code_that_it_was_written_on() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(data(), StampKind::Bad);
+    let on = CommitRange {
+        base: commit('1'),
+        head: commit('2'),
+    };
+    let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+    let review = draft
+        .log
+        .finish(request(9), Verdict::Comment, None, (on, diff), now());
+    review.unwrap();
+    let places = std::mem::take(&mut draft.places);
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("This is not there any more."), "{text}");
+    assert!(text.contains("let data = feed.snapshot();"), "{text}");
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.stands(finished), Some(Stands::Sent));
+
+    // One of the draft can be taken off, and still holds up the message.
+    draft.places = places;
+    let comment = draft.stamp(Sided::New(line(3)), StampKind::Why);
+    draft.places = Places::new();
+    assert_eq!(draft.take(2), Err(TakeError::NotPlaced { comment }));
+}
+
+#[test]
 fn a_review_reads_as_what_i_said_with_the_code_that_i_said_it_on() {
     let mut draft = Draft::new();
     assert_eq!(draft.log.as_text(None, "komrade#104"), None);
