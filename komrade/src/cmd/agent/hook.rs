@@ -221,7 +221,7 @@ impl Called {
         let answered_by = since
             + match hook_use.patience() {
                 Patience::Short => answered_within,
-                Patience::Long => DONE_WITHIN,
+                Patience::Long => answered_within.max(DONE_WITHIN),
             };
         let begins = hook_use == HookUse::Beginning;
         let hook = process.and_then(|process| {
@@ -440,7 +440,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let socket = daemon.socket().socket.unwrap();
         let asks = Asks::WithToken(Token::new(TOKEN_OF_THE_SESSION).unwrap());
-        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket, asks.clone());
+        let within = Duration::from_secs(20);
+        let reports = Reports {
+            within,
+            ..Reports::to(&KomradeDirs::at(dir.path()), socket, asks.clone())
+        };
         let called = Called {
             cli: AgentCli::Claude,
             session: "a1b2c3d4".into(),
@@ -449,7 +453,7 @@ mod tests {
             told,
             moment: now(),
             since: Instant::now(),
-            answered_within: Duration::from_secs(20),
+            answered_within: within,
         };
         let mut printed = None;
         let print = |text: &str| {
