@@ -696,7 +696,6 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
     let mut machine = Machine::with(on_the_platform());
 
     let has_it = machine.refuses(PLATFORM);
-    let other = machine.refuses("github.com/tom/notes");
 
     assert_eq!(
         has_it,
@@ -705,11 +704,14 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
             repository: Box::new(repository(PLATFORM)),
         }
     );
-    let not_of_project = StartWorkspaceError::NotOfProject {
-        repository: repository("github.com/tom/notes"),
-        project: kp(),
-    };
-    assert_eq!(other, refused(not_of_project));
+    // The second would have the directory of the platform too.
+    for other in ["github.com/tom/notes", "github.com/tom/platform"] {
+        let not_of_project = StartWorkspaceError::NotOfProject {
+            repository: repository(other),
+            project: kp(),
+        };
+        assert_eq!(machine.refuses(other), refused(not_of_project));
+    }
 }
 
 #[test]

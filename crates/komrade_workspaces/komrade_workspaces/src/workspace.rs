@@ -63,6 +63,7 @@ pub(crate) struct ToStart {
     pub(crate) address: WorkspaceAddress,
     pub(crate) machine: MachineName,
     pub(crate) directory: WorkspaceDir,
+    /// What its directory is when it touches one repository. That of several always holds their worktrees.
     pub(crate) layout: Layout,
     pub(crate) title: String,
     pub(crate) prompt: String,
@@ -93,6 +94,20 @@ pub enum WorkspaceError {
     /// The worktree of each is named after its repository.
     #[error("two of its repositories would have one directory, called `{name}`")]
     SameDirectory { name: String },
+}
+
+/// Why a repository cannot join a workspace.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum JoinError {
+    #[error("the workspace is archived, or is being removed")]
+    Ended,
+    #[error("the directory of the workspace is a worktree itself")]
+    IsWorktree,
+    /// Its worktrees are being made, or another repository is joining it.
+    #[error("the worktrees of the workspace are not all made yet")]
+    Unfinished,
+    #[error("{error}")]
+    DoesNotFit { error: WorkspaceError },
 }
 
 /// What the directory of a workspace is.
@@ -150,13 +165,17 @@ impl Workspace {
     ///
     /// [`WorkspaceError`] when it cannot touch those repositories together.
     pub(crate) fn started(with: ToStart) -> Result<Self, WorkspaceError> {
+        let layout = match with.repositories.as_slice() {
+            [] | [_] => with.layout,
+            [_, _, ..] => Layout::HoldsWorktrees,
+        };
         Self::from_parts(WorkspaceParts {
             metadata: Self::with_worktrees(),
             address: with.address,
             placed_at: None,
             machine: with.machine,
             directory: with.directory,
-            layout: with.layout,
+            layout,
             title: with.title,
             prompt: Some(with.prompt),
             placement: with.placement,
@@ -233,18 +252,38 @@ impl Workspace {
             .collect()
     }
 
-    /// Whether it has a worktree of `repository`, or is to have one.
-    pub fn touches(&self, repository: &Repository) -> bool {
-        self.parts
-            .repositories
-            .iter()
-            .any(|touched| touched.repository == *repository)
+    /// Whether `repository` can join it now, as far as the workspace itself can say.
+    ///
+    /// # Errors
+    ///
+    /// [`JoinError`] with why not. What holds for every repository is said first.
+    pub(crate) fn can_join(&self, repository: &Repository) -> Result<(), JoinError> {
+        if self.is_ending() || !self.may_have_worktrees() {
+            return Err(JoinError::Ended);
+        }
+        if !self.has_directory_above() {
+            return Err(JoinError::IsWorktree);
+        }
+        if self.parts.unfinished.is_some() {
+            return Err(JoinError::Unfinished);
+        }
+        let mut touched = self.parts.repositories.iter();
+        touched
+            .try_for_each(|it| fits_beside(&it.repository, repository))
+            .map_err(|error| JoinError::DoesNotFit { error })
     }
 
-    /// Whether `repository` can join the ones that it touches.
-    pub(crate) fn has_room_for(&self, repository: &Repository) -> Result<(), WorkspaceError> {
-        let mut touched = self.parts.repositories.iter();
-        touched.try_for_each(|it| fits_beside(&it.repository, repository))
+    /// The repository that is joining it, whose worktree is not made yet.
+    pub(crate) fn joining(&self) -> Option<&Repository> {
+        match &self.parts.unfinished {
+            Some(Unfinished::Adding { repository })
+                if !self.is_ending() && self.has_directory_above() =>
+            {
+                Some(repository)
+            }
+            Some(Unfinished::Adding { .. } | Unfinished::Making | Unfinished::Ending { .. })
+            | None => None,
+        }
     }
 
     /// It got its place `at` that moment.
@@ -256,9 +295,9 @@ impl Workspace {
     ///
     /// # Errors
     ///
-    /// [`WorkspaceError`] when it [has no room](Self::has_room_for) for that, and then nothing changed.
-    pub(crate) fn add(&mut self, joins: WorkspaceRepository) -> Result<(), WorkspaceError> {
-        self.has_room_for(&joins.repository)?;
+    /// [`JoinError`] when it [cannot join](Self::can_join), and then nothing changed.
+    pub(crate) fn add(&mut self, joins: WorkspaceRepository) -> Result<(), JoinError> {
+        self.can_join(&joins.repository)?;
         self.parts.unfinished = Some(Unfinished::Adding {
             repository: joins.repository.clone(),
         });
@@ -464,36 +503,97 @@ impl fmt::Display for WorkspaceDir {
 mod tests {
     use super::*;
 
+    const PLATFORM: &str = "github.com/acme/platform";
+    const DOCS: &str = "github.com/acme/docs";
+    const WIDGETS: &str = "github.com/acme/widgets";
+
+    fn on(repository: &str) -> WorkspaceRepository {
+        WorkspaceRepository {
+            repository: repository.parse().expect("a repository"),
+            branches: vec!["fix/links".parse().expect("a branch")],
+            base: None,
+        }
+    }
+
+    /// `kp/fix-links` on `repositories`, whose worktrees are being made.
+    fn started(layout: Layout, repositories: &[&str]) -> Result<Workspace, WorkspaceError> {
+        Workspace::started(ToStart {
+            address: "kp/fix-links".parse().expect("an address"),
+            machine: "laptop".parse().expect("a machine name"),
+            directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
+            layout,
+            title: "fix links".into(),
+            prompt: "fix links".into(),
+            placement: Placement::Anywhere,
+            parent: None,
+            first_session: None,
+            repositories: repositories.iter().copied().map(on).collect(),
+        })
+    }
+
+    /// `kp/fix-links` on the platform, whose worktree is there.
+    fn made(layout: Layout) -> Workspace {
+        let mut workspace = started(layout, &[PLATFORM]).expect("a workspace");
+        workspace.worktrees_made();
+        workspace
+    }
+
     #[test]
     fn a_workspace_does_not_start_on_two_repositories_that_would_have_one_directory() {
-        let start_on = |repositories: &[&str]| {
-            let repositories = repositories.iter().map(|it| WorkspaceRepository {
-                repository: it.parse().expect("a repository"),
-                branches: vec!["fix/links".parse().expect("a branch")],
-                base: None,
-            });
-            Workspace::started(ToStart {
-                address: "kp/fix-links".parse().expect("an address"),
-                machine: "laptop".parse().expect("a machine name"),
-                directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
-                layout: Layout::HoldsWorktrees,
-                title: "fix links".into(),
-                prompt: "fix links".into(),
-                placement: Placement::Anywhere,
-                parent: None,
-                first_session: None,
-                repositories: repositories.collect(),
-            })
-        };
+        let both = started(Layout::HoldsWorktrees, &[PLATFORM, DOCS]);
+        let refused = started(
+            Layout::HoldsWorktrees,
+            &[PLATFORM, "github.com/tom/Platform"],
+        );
 
-        let started = start_on(&["github.com/acme/platform", "github.com/acme/docs"]);
-        let refused = start_on(&["github.com/acme/platform", "github.com/tom/Platform"]);
-
-        let parts = started.expect("started").into_parts();
+        let parts = both.expect("started").into_parts();
         assert_eq!(parts.unfinished, Some(Unfinished::Making));
         assert_eq!(parts.placed_at, None, "it has no place yet");
         let name = "platform".to_owned();
         assert_eq!(refused, Err(WorkspaceError::SameDirectory { name }));
+    }
+
+    #[test]
+    fn a_workspace_that_starts_on_several_repositories_is_no_worktree_itself() {
+        let layout_on = |repositories: &[&str]| {
+            let workspace = started(Layout::IsWorktree, repositories);
+            workspace.expect("a workspace").into_parts().layout
+        };
+
+        assert_eq!(layout_on(&[PLATFORM]), Layout::IsWorktree);
+        assert_eq!(layout_on(&[PLATFORM, DOCS]), Layout::HoldsWorktrees);
+    }
+
+    #[test]
+    fn a_repository_joins_only_a_workspace_that_has_a_place_for_it_and_nothing_else_to_finish() {
+        let holds = Layout::HoldsWorktrees;
+        let ends = |how| {
+            let mut workspace = made(holds);
+            workspace.end(how, IfWorkIsLost::Refuse, DateTime::UNIX_EPOCH);
+            workspace
+        };
+        let mut archived = ends(End::Archive);
+        archived.worktrees_removed(End::Archive);
+        let mut docs_join = made(holds);
+        docs_join.add(on(DOCS)).expect("the docs join");
+        let making = started(holds, &[PLATFORM]).expect("a workspace");
+
+        for (what, before, why) in [
+            ("archiving", ends(End::Archive), JoinError::Ended),
+            ("removing", ends(End::Remove), JoinError::Ended),
+            ("archived", archived, JoinError::Ended),
+            (
+                "a worktree itself",
+                made(Layout::IsWorktree),
+                JoinError::IsWorktree,
+            ),
+            ("being made", making, JoinError::Unfinished),
+            ("joined by another one", docs_join, JoinError::Unfinished),
+        ] {
+            let mut workspace = before.clone();
+            assert_eq!(workspace.add(on(WIDGETS)), Err(why), "{what}");
+            assert_eq!(workspace, before, "{what}: nothing changed");
+        }
     }
 
     #[test]
