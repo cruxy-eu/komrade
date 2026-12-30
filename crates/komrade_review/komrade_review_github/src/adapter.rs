@@ -647,6 +647,14 @@ mod tests {
         ) -> Answer<Option<komrade_github::ItemText>> {
             of_unknown_cost(Ok(None))
         }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
+        }
     }
 
     /// GitHub for a login that `gh` hands out no token for.
@@ -685,6 +693,14 @@ mod tests {
             _number: u64,
             _repository: &RepositoryName,
         ) -> Answer<Option<komrade_github::ItemText>> {
+            signed_out()
+        }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             signed_out()
         }
     }
@@ -835,6 +851,14 @@ mod tests {
         ) -> Answer<Option<komrade_github::ItemText>> {
             panic!("no text is asked for");
         }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
+        }
     }
 
     /// GitHub that has issue [`NUMBER`] in `acme/widgets`, and lets its login read no other repository.
@@ -904,6 +928,14 @@ mod tests {
         ) -> Answer<Option<komrade_github::ItemText>> {
             let text = komrade_github::ItemText("It stops.".into());
             of_unknown_cost(Ok(Some(text)))
+        }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
         }
     }
 
@@ -1118,6 +1150,14 @@ mod tests {
             _repository: &RepositoryName,
         ) -> Answer<Option<komrade_github::ItemText>> {
             panic!("no text is asked for");
+        }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
         }
     }
 
