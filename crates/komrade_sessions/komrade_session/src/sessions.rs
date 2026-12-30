@@ -558,20 +558,12 @@ pub enum RenameSessionError {
 pub enum EndSessionError {
     #[error("no session has the ID `{id}`")]
     NotKnown { id: SessionId },
+    /// Its terminal ended, and the session is kept, so it can be ended again.
     #[error("the session `{id}` could not be forgotten: {reason}")]
     NotForgotten { id: SessionId, reason: String },
     /// The session is kept, so it can be ended again.
     #[error("the terminal `{name}` did not end, so its session stays: {reason}")]
     TerminalLeft { name: TerminalName, reason: String },
-    /// The session was forgotten before its terminal failed to end, and could not be kept again.
-    #[error(
-        "the terminal `{name}` did not end: {reason}; its session is forgotten, and could not be kept again: {not_kept}"
-    )]
-    TerminalLeftForgotten {
-        name: TerminalName,
-        reason: String,
-        not_kept: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -737,12 +729,6 @@ enum About {
         reason: String,
     },
     End(Addressed),
-    /// The terminal `name` did not end, and its session, which was forgotten, is kept again.
-    EndUndone {
-        ended: Addressed,
-        name: TerminalName,
-        reason: String,
-    },
     /// The sessions forgotten so far.
     Forget {
         forgotten: Vec<Addressed>,
@@ -1510,13 +1496,13 @@ impl Sessions {
         };
         let name = session.terminal();
         let ending = self.addressed(session, asked_by);
-        let mut steps = vec![Step::Remove(ending.clone())];
-        // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
-        // cleaned up. When it does not end, its record is kept again: nothing else says whose what runs on there is.
+        let mut steps = Vec::new();
+        // The record outlives the terminal: nothing else says whose what runs there is when this is cut off.
         if self.live.may_have(&name) {
             steps.extend(self.lobby_for(session, caller));
             steps.push(Step::End(name));
         }
+        steps.push(Step::Remove(ending.clone()));
         Plan::steps(Pending::of(About::End(ending), steps))
     }
 
@@ -1915,7 +1901,7 @@ impl Pending {
     }
 
     /// Takes back what was done before `step` failed with `reason`, when that leaves a terminal without its record:
-    /// a rename leaves one with a name that no record has, and an end one whose record is removed.
+    /// a rename leaves one with a name that no record has.
     fn undo(&mut self, step: &Step, reason: String) -> Undo {
         match (&self.about, step) {
             (About::Rename { session, from }, Step::Save(_)) if session.terminal() != *from => {
@@ -1925,15 +1911,6 @@ impl Pending {
                 }]);
                 self.about = About::RenameUndone {
                     id: session.id.clone(),
-                    reason,
-                };
-                Undo::Steps
-            }
-            (About::End(ended), Step::End(name)) => {
-                self.steps = VecDeque::from([Step::Save(ended.session.clone())]);
-                self.about = About::EndUndone {
-                    ended: ended.clone(),
-                    name: name.clone(),
                     reason,
                 };
                 Undo::Steps
@@ -2023,12 +2000,6 @@ impl About {
                 })))]
             }
             About::End(ended) => vec![ended.ended(), answer(Answer::Ended(Ok(ended.session)))],
-            About::EndUndone { name, reason, .. } => {
-                vec![answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
-                    name,
-                    reason,
-                })))]
-            }
             About::Forget { forgotten } => {
                 let mut outputs = ended(&forgotten);
                 let forgotten = forgotten.into_iter().map(|it| it.session).collect();
@@ -2160,27 +2131,18 @@ impl About {
                     reason,
                 })))]
             }
+            (About::End(_), Step::End(name)) => {
+                vec![answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
+                    name: name.clone(),
+                    reason,
+                })))]
+            }
             (About::End(Addressed { session, .. }), _) => {
                 vec![answer(Answer::Ended(Err(EndSessionError::NotForgotten {
                     id: session.id,
                     reason,
                 })))]
             }
-            (
-                About::EndUndone {
-                    ended,
-                    name,
-                    reason: left,
-                },
-                _,
-            ) => vec![
-                ended.ended(),
-                answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
-                    name,
-                    reason: left,
-                    not_kept: reason,
-                }))),
-            ],
             (About::Forget { forgotten: gone }, step) => {
                 let forgotten = gone.iter().map(|it| it.session.id.clone()).collect();
                 let error = match step {

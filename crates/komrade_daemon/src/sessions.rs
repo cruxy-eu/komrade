@@ -1521,12 +1521,6 @@ async fn end_session<C: Context>(
             terminal: name.to_string(),
             reason,
         }),
-        Err(EndSessionError::Refused {
-            error: EndRefusal::TerminalLeftForgotten { name, reason, .. },
-        }) => Err(api::EndSessionError::TerminalLeftForgotten {
-            terminal: name.to_string(),
-            reason,
-        }),
         Err(error) => Err(not_ended(error.to_string())),
     }
 }
