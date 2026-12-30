@@ -53,6 +53,9 @@ impl Workspaces {
   See [events](../architecture/events.md).
 - **Nothing else changes the state.**
   No method besides `handle` mutates, so every change has one order, and a test replays it.
+- **A core of the daemon has one owner, the `_server` of its feature.**
+  No other crate that ships names it.
+  The [`core-owner` check](checks.md) holds both, for the domain crates.
 - **A value object only holds valid values.**
   A name, an address and an ID are checked where they are made, each with [its own error](errors.md#a-value-object-owns-its-error).
 
