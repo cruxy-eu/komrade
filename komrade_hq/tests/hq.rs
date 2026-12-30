@@ -3296,6 +3296,52 @@ fn the_hotline_and_the_briefing_say_no_silence_while_no_daemon_answers() {
     }
 }
 
+/// The daemon slept as well, so its stream is alive and has nothing to say.
+#[test]
+fn an_answer_that_a_sleeping_machine_held_leaves_with_a_new_word_of_the_daemon() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(says_open(&["a"]), morning());
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
+    keys(&mut hq, &["1"], noon(), made_up);
+
+    let awake = noon() + TimeDelta::hours(1);
+    assert_eq!(
+        hq.handle(Input::TimePassed, awake),
+        [Effect::FollowQuestions]
+    );
+    let again = hq.handle(Input::TimePassed, awake + TimeDelta::seconds(1));
+    assert_eq!(again, [], "it is asked for once");
+
+    let said = hq.handle(says_open(&["a"]), awake + TimeDelta::seconds(2));
+    assert!(said.iter().any(|it| matches!(it, Effect::Answer { .. })));
+}
+
+#[test]
+fn after_a_sleep_a_stream_that_is_being_opened_is_not_opened_again_and_its_first_word_sends_once() {
+    for refused in [None, Some(Refusal::Unreachable)] {
+        let made_up = &mut fixtures::MadeUp::default();
+        let mut hq = Hq::new();
+        hq.handle(Input::WindowOpened, morning());
+        hq.handle(says_open(&["a"]), morning());
+        keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
+        keys(&mut hq, &["1"], noon(), made_up);
+        hq.handle(Input::QuestionsEnded, noon());
+        if let Some(refusal) = refused {
+            hq.handle(Input::QuestionsRefused(refusal), noon());
+        }
+
+        let awake = noon() + TimeDelta::hours(1);
+        assert_eq!(hq.handle(Input::TimePassed, awake), [], "{refused:?}");
+        let said = hq.handle(says_open(&["a"]), awake + TimeDelta::seconds(1));
+        let is_once = matches!(said.as_slice(), [Effect::Answer { .. }]);
+        assert!(is_once, "{refused:?}: {said:?}");
+        let after = hq.handle(Input::TimePassed, awake + TimeDelta::seconds(2));
+        assert_eq!(after, [], "{refused:?}");
+    }
+}
+
 /// The same, of which `over` ended without an answer.
 fn says_over(ids: &[&str], over: &str) -> Input {
     let mut said = says_open(ids);
