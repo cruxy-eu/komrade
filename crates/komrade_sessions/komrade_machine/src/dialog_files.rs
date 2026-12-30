@@ -3,7 +3,7 @@
 //!
 //! There is a file for each session, `<id>.dialogs`, a list in JSON of what the feature that has such dialogs writes there.
 //! Until it is kept it may be nowhere else, so unlike the [agent files](crate::agent_files) it lies in a directory that a
-//! restart of the machine leaves alone, and stays when its session ends.
+//! restart of the machine leaves alone, is on disk before the hook goes on, and stays when its session ends.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::agent_files::{AgentFiles, AgentFilesError, disk, replace};
+use crate::agent_files::{AgentFiles, AgentFilesError, Keeps, disk, replace};
 
 /// The files in one directory, which only I can read. Every call waits for the disk.
 #[derive(Debug, Clone)]
@@ -119,7 +119,8 @@ impl DialogFiles {
                 _ => Ok(()),
             };
         }
-        replace(&path, &serde_json::to_string(&after).map_err(not_written)?)
+        let text = serde_json::to_string(&after).map_err(not_written)?;
+        replace(&path, &text, Keeps::WithoutPower)
     }
 
     /// Every session of which dialogs are left, also one that ended.
