@@ -278,8 +278,15 @@ pub enum DraftError {
     IsAReply { comment: u32 },
     #[error("your reply {comment} there was not sent yet. Send it or take it off first")]
     ReplyWaits { comment: u32 },
+    #[error("your reply {comment} there is on its way to an agent. Wait until it was sent")]
+    ReplyOnItsWay { comment: u32 },
     #[error("a thread has at most {most} replies, and that of comment {comment} has them")]
     TooManyReplies { comment: u32, most: u32 },
+    /// A session replied, and those on this change said all that a review log takes of them.
+    #[error(
+        "the answers on one change have at most {most} characters together. Say the rest in the mail"
+    )]
+    AnswersFull { most: u32 },
     #[error("comment {comment} did not go from this change, so it cannot come back")]
     NeverWent { comment: u32 },
     #[error("the file of comment {comment} could not be read, so it is not known where it is now")]

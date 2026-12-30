@@ -240,6 +240,12 @@ fn comment_error(error: CommentError) -> api::DraftError {
         CommentError::IsResolved { comment } => api::DraftError::IsResolved { comment: comment.0 },
         CommentError::IsAReply { comment } => api::DraftError::IsAReply { comment: comment.0 },
         CommentError::ReplyWaits { comment } => api::DraftError::ReplyWaits { comment: comment.0 },
+        CommentError::ReplyOnItsWay { comment } => {
+            api::DraftError::ReplyOnItsWay { comment: comment.0 }
+        }
+        CommentError::AnswersFull { most } => api::DraftError::AnswersFull {
+            most: u32::try_from(most).unwrap_or(u32::MAX),
+        },
         CommentError::TooManyReplies { comment, most } => api::DraftError::TooManyReplies {
             comment: comment.0,
             most: u32::try_from(most).unwrap_or(u32::MAX),
@@ -344,7 +350,9 @@ fn words(words: &Words) -> api::Words {
 /// `waits` is of the one of mine that was not sent.
 fn reply(reply: &komrade_review::Reply, waits: Option<ReplyWaits>) -> api::Reply {
     let by = match &reply.by {
-        ReplyBy::Session(session) => api::ReplyBy::Session(session.clone()),
+        ReplyBy::Session(session) => api::ReplyBy::Session {
+            session: session.clone(),
+        },
         ReplyBy::Me { sent } => api::ReplyBy::Me(match (sent, waits) {
             (Some(sent), _) => api::ReplyStands::Sent {
                 message: sent.message.clone(),

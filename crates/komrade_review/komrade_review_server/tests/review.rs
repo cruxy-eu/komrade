@@ -1785,7 +1785,9 @@ mod changes {
         let taken = sent("r-00000002").await;
         assert_eq!(taken.comments, [waits.number]);
         assert!(taken.text.as_str().contains("When is that?"));
-        let by_the_session = wire::ReplyBy::Session(SessionId::from(SESSION));
+        let by_the_session = wire::ReplyBy::Session {
+            session: SessionId::from(SESSION),
+        };
         let was_sent = wire::ReplyBy::Me(wire::ReplyStands::Sent { message: None });
         follower
             .until(|it| {

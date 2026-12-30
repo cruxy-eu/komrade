@@ -61,6 +61,7 @@ use crate::factories::{
 use crate::fronts::{Fronts, LeftInFront};
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
+use crate::unread;
 
 /// What reaches the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -760,11 +761,11 @@ pub fn route(event: Event) -> Vec<Routed> {
             }))]
         }
         Event::Questions(QuestionsEvent::NobodyReads { question, address }) => {
-            let reason = komrade_hq_shell::words::no_agent_runs_in(address.as_ref());
+            let reason = unread::no_agent_runs_in(address.as_ref());
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("question:{}", question.as_str())),
                 tone: ToastTone::Warning,
-                title: komrade_hq_shell::words::NOBODY_READS.to_owned(),
+                title: unread::NOBODY_READS.to_owned(),
                 reason,
                 button: None,
             }))]
@@ -786,12 +787,12 @@ pub fn route(event: Event) -> Vec<Routed> {
         })],
         Event::Replies(RepliesEvent::Sent { message, came }) => match came {
             Came::AsSent { reaches } => {
-                let nobody = komrade_hq_shell::words::nobody_reads(&reaches);
+                let nobody = unread::nobody_reads(&reaches);
                 let says = nobody.map(|reason| {
                     Routed::Shell(ShellInput::Say(Toast {
                         about: ToastSubject::new(format!("answer:{message}")),
                         tone: ToastTone::Warning,
-                        title: komrade_hq_shell::words::NOBODY_READS.to_owned(),
+                        title: unread::NOBODY_READS.to_owned(),
                         reason,
                         button: None,
                     }))

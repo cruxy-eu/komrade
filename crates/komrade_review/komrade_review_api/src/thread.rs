@@ -119,12 +119,19 @@ pub struct Reply {
     pub at: Timestamp,
 }
 
-/// Who said it: `{ "session": "a1b2c3d4" }`, or `{ "me": { "state": "not-sent" } }`.
+/// Who said it: `{ "who": "session", "session": "a1b2c3d4" }`, or `{ "who": "me", "state": "not-sent" }`.
+///
+/// The set is open: a writer that a client does not know reads as [`Unknown`](Self::Unknown), and the reply stays.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+#[serde(tag = "who", rename_all = "kebab-case")]
 pub enum ReplyBy {
     Me(ReplyStands),
-    Session(SessionId),
+    Session {
+        session: SessionId,
+    },
+    /// Somebody that this client does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How a reply of mine stands. With `serde`, its `state` key names it.

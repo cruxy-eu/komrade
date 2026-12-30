@@ -1224,6 +1224,69 @@ impl Draft {
 }
 
 #[test]
+fn an_agent_that_says_the_same_to_my_reply_is_heard_also_when_i_wrote_that_before_its_first_answer()
+{
+    let (mut draft, bad) = Draft::with_one_sent(StampKind::Bad);
+    let written = draft.reply(bad, &Caller::Me, "The test too").unwrap();
+    let written = written.thread.waiting_reply().unwrap().id;
+    draft.reply(bad, &agent(), "Done.").unwrap();
+
+    draft.take(2).unwrap();
+    assert_eq!(draft.said_under(bad), ["Done.", "The test too"]);
+    let thread = draft.log.thread_of(bad).unwrap();
+    let taken = thread.waiting_reply().unwrap().id;
+    assert!(taken > written, "a number of its own");
+    assert!(draft.log.thread_of(written).is_none());
+    let on_its_way = Err(CommentError::ReplyOnItsWay { comment: taken });
+    assert_eq!(draft.resolve(bad, &Caller::Me), on_its_way);
+
+    draft.end(2, SendingEnded::Sent { message: None });
+    draft.reply(taken, &agent(), "Done.").unwrap();
+    draft.reply(taken, &agent(), "Done.").unwrap();
+    assert_eq!(draft.said_under(bad), ["Done.", "The test too", "Done."]);
+    let parts = draft.log.parts();
+    assert_eq!(ReviewLog::from_parts(parts), Ok(draft.log));
+}
+
+#[test]
+fn a_reply_that_is_not_taken_or_is_refused_loses_no_place_and_goes_with_the_next_one() {
+    let (mut draft, bad) = Draft::with_one_sent(StampKind::Bad);
+    draft.reply(bad, &Caller::Me, "The test too").unwrap();
+    draft.reply(bad, &agent(), "Done.").unwrap();
+    let before = draft.log.clone();
+    let mut short = draft.send(2);
+    short.most = 1;
+    let taken = draft.log.take_to_send(short, &draft.places);
+    assert!(matches!(taken, Err(TakeError::TooLong { .. })));
+    assert_eq!(draft.log, before);
+
+    draft.take(2).unwrap();
+    draft.end(2, SendingEnded::Refused);
+    draft.reply(bad, &agent(), "And the docs.").unwrap();
+    let next = draft.log.clone().take_to_send(draft.send(3), &draft.places);
+    assert_eq!(next.map(|it| it.comments.len()), Ok(1));
+
+    // I write the same again, and only then the other window says that it did send it.
+    draft.reply(bad, &Caller::Me, "The test too").unwrap();
+    let said = ["Done.", "And the docs.", "The test too"];
+    assert_eq!(draft.said_under(bad), said);
+    draft.end(2, SendingEnded::Sent { message: None });
+    let thread = draft.log.thread_of(bad).unwrap();
+    assert_eq!(thread.waiting_reply(), None);
+}
+
+#[test]
+fn a_reply_that_i_write_again_after_an_answer_stands_below_it() {
+    let (mut draft, bad) = Draft::with_one_sent(StampKind::Bad);
+    draft.reply(bad, &Caller::Me, "The test too").unwrap();
+    draft.reply(bad, &agent(), "Done.").unwrap();
+
+    let again = draft.reply(bad, &Caller::Me, "And the test?").unwrap();
+    assert_eq!(draft.said_under(bad), ["Done.", "And the test?"]);
+    assert_eq!(draft.log.thread_of(bad), Some(&again.thread));
+}
+
+#[test]
 fn a_thread_takes_so_many_replies_and_no_more() {
     let (mut draft, why) = Draft::with_one_sent(StampKind::Why);
     let most = Thread::MOST_REPLIES;
@@ -1236,6 +1299,32 @@ fn a_thread_takes_so_many_replies_and_no_more() {
     draft
         .reply(why, &agent(), &format!("{}", most - 1))
         .unwrap();
+}
+
+#[test]
+fn the_answers_on_a_change_have_an_end_together_and_my_words_go_on() {
+    let mut draft = Draft::new();
+    let first = draft.stamp(data(), StampKind::Why);
+    let second = draft.stamp(Sided::New(line(3)), StampKind::Why);
+    draft.sent(1);
+    let long = "x".repeat(Words::LONGEST - 4);
+    let fit = ReviewLog::MOST_ANSWERED / Words::LONGEST;
+    for (number, on) in (0..fit).zip([first, second].into_iter().cycle()) {
+        let words = format!("{number:04}{long}");
+        draft.reply(on, &agent(), &words).unwrap();
+    }
+
+    let full = Err(CommentError::AnswersFull {
+        most: ReviewLog::MOST_ANSWERED,
+    });
+    assert_eq!(draft.reply(first, &agent(), "one more"), full);
+    assert_eq!(draft.reply(second, &agent(), "one more"), full);
+    let last = [second, first][fit % 2];
+    let again = format!("{:04}{long}", fit - 1);
+    draft
+        .reply(last, &agent(), &again)
+        .expect("it is there already");
+    draft.reply(first, &Caller::Me, "Stop").unwrap();
 }
 
 #[test]

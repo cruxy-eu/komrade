@@ -1018,3 +1018,42 @@ fn a_suggestion_that_was_sent_does_not_resolve_itself() {
     assert!(log.threads().all(|it| it.resolved.is_none()));
     assert_eq!(log.threads().count(), 1);
 }
+
+#[test]
+fn no_reply_of_mine_is_stuck_when_the_change_is_gone() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let thread = NamedThread::Thread(desk.add(line(2), StampKind::Why).id);
+    desk.ask(send()).unwrap();
+    desk.ask(DraftRequest::EndSending {
+        request: RequestId::new("r-00000001").unwrap(),
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+    let reply = |by| DraftRequest::Reply {
+        thread,
+        by,
+        words: Words::new("And now?", Given::Typed).unwrap(),
+    };
+    let resolve = || DraftRequest::ResolveThread {
+        thread,
+        by: Caller::Me,
+    };
+    let Ok(DraftAnswer::Changed(replied)) = desk.ask(reply(Caller::Me)) else {
+        panic!("it was sent")
+    };
+    let waits = replied.thread.replies[0].id;
+
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    desk.take(Input::Delivered(scene.delivery(Vec::new())));
+
+    let unknown = DraftError::UnknownChange {
+        change: desk.change.clone(),
+    };
+    assert_eq!(desk.ask(reply(Caller::Me)), Err(unknown));
+    let error = CommentError::ReplyWaits { comment: waits };
+    assert_eq!(desk.ask(resolve()), Err(DraftError::Comment { error }));
+    desk.ask(DraftRequest::DeleteComment { comment: waits })
+        .expect("I take it off");
+    desk.ask(resolve()).expect("and then nothing holds it");
+}

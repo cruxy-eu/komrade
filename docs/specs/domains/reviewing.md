@@ -297,7 +297,13 @@ The first comment is mine, and what comes after it is a **reply**: words of mine
   I change its words instead.
 - **A session replies only where it may [resolve](#what-an-agent-does-with-stamps).**
   What it says twice in a row is there once, so a command whose answer was lost can run again.
+- **My reply stands after the answers that came before it was sent.**
+  When it goes out or I write it again, and answers came since, it moves below them and has a new number.
 - **A thread takes 100 replies at most**, and one has 4,000 characters, as my own words have.
+  The answers of sessions on one change have 200,000 characters together, and then a session is told to say the rest in the mail.
+  My replies do not count for that, so agents never use up what I can write.
+- **On a change that is gone, a session still replies, and I do not**: mine would not be sent.
+  One that I wrote before and did not send can be taken off there.
 - **Where an agent reads what another one answered, it says that these are no words of mine.**
   It reads the first comment, the last reply before mine and how many are left out.
 
@@ -769,7 +775,7 @@ A log is small, so loading and saving it whole costs nothing that matters.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
 Orchestration that writes its own notes there would be the first.
-Agents that answer in threads are held by the [most that a thread takes](#threads), so a log stays small.
+Agents that answer in threads are held by the [most that their answers on a change have together](#threads), which bounds what a log grows by without me.
 The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
 Nothing outside review would notice, because the store is the only thing that changes shape.
 

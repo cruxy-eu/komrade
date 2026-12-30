@@ -178,7 +178,7 @@ impl Reply {
 }
 
 impl Thread {
-    /// As many replies as one has at most, so that the log of a change stays small.
+    /// As many replies as one has at most.
     pub const MOST_REPLIES: usize = 100;
 
     /// The one reply of mine that was not sent yet, if there is one.
@@ -438,8 +438,16 @@ pub enum CommentError {
     /// My words there would be lost, or come after I was done with it.
     #[error("your reply {} there was not sent yet. Send it or take it off first", comment.0)]
     ReplyWaits { comment: CommentId },
+    /// The same, and I cannot take it off now.
+    #[error("your reply {} there is on its way to an agent. Wait until it was sent", comment.0)]
+    ReplyOnItsWay { comment: CommentId },
     #[error("a thread has at most {most} replies, and that of comment {} has them", comment.0)]
     TooManyReplies { comment: CommentId, most: usize },
+    /// The whole log is saved and sent with each reply.
+    #[error(
+        "the answers on one change have at most {most} characters together. Say the rest in the mail"
+    )]
+    AnswersFull { most: usize },
     #[error("comment {} did not go from this change, so it cannot come back", comment.0)]
     NeverWent { comment: CommentId },
     #[error(
@@ -506,6 +514,10 @@ impl ReviewLog {
     /// # Errors
     ///
     /// A [`ReviewLogError`] when they are of none.
+    /// As many characters as the answers of sessions have at most in one log. What I write does not count: it is never
+    /// refused because agents wrote so much.
+    pub const MOST_ANSWERED: usize = 200_000;
+
     pub fn from_parts(parts: ReviewLogParts) -> Result<Self, ReviewLogError> {
         let ReviewLogParts {
             change,
@@ -622,6 +634,14 @@ impl ReviewLog {
             true => ReplyWaits::OnItsWay,
             false => ReplyWaits::NotSent,
         })
+    }
+
+    /// Why nothing ends the thread of `reply`, which was not sent yet.
+    fn holds_back(&self, reply: CommentId) -> CommentError {
+        match self.is_on_its_way(reply) {
+            true => CommentError::ReplyOnItsWay { comment: reply },
+            false => CommentError::ReplyWaits { comment: reply },
+        }
     }
 
     fn is_on_its_way(&self, comment: CommentId) -> bool {
@@ -789,6 +809,12 @@ impl ReviewLog {
             return Err(too_many);
         }
         if let ReplyBy::Session(_) = by {
+            let more = words.as_str().chars().count();
+            if !is_said && self.answered() + more > Self::MOST_ANSWERED {
+                return Err(CommentError::AnswersFull {
+                    most: Self::MOST_ANSWERED,
+                });
+            }
             self.arrived(before.id, thread);
         }
         if !is_said {
@@ -810,6 +836,13 @@ impl ReviewLog {
         })
     }
 
+    /// How many characters the answers of all sessions have.
+    fn answered(&self) -> usize {
+        let replies = self.threads.values().flat_map(|it| &it.replies);
+        let answers = replies.filter(|it| matches!(it.by, ReplyBy::Session(_)));
+        answers.map(|it| it.words.as_str().chars().count()).sum()
+    }
+
     /// Has `reply` of `before`, which was not sent, say `words`.
     fn reply_says(&mut self, before: Thread, reply: CommentId, words: Words) -> Changed {
         let mut thread = before.clone();
@@ -822,9 +855,36 @@ impl ReviewLog {
             ended.comments.remove(&reply);
         }
         self.threads.insert(thread.id, thread.clone());
+        self.goes_last(thread.id);
+        let held = self.threads.get(&thread.id).cloned();
         Changed {
-            thread,
+            thread: held.unwrap_or(thread),
             before: Some(before),
+        }
+    }
+
+    /// Has the reply of mine in `thread` that was not sent stand after the answers that came since I wrote it, under a
+    /// new number: they are no answers to it. What an agent says to it is new then, also in the same words.
+    fn goes_last(&mut self, thread: ThreadId) {
+        let Some(held) = self.threads.get_mut(&thread) else {
+            return;
+        };
+        let Some(at) = held.replies.iter().position(Reply::waits) else {
+            return;
+        };
+        if at + 1 == held.replies.len() {
+            return;
+        }
+        self.last_comment += 1;
+        let mut reply = held.replies.remove(at);
+        let was = std::mem::replace(&mut reply.id, CommentId(self.last_comment));
+        let now = reply.id;
+        held.replies.push(reply);
+        // Another window may still say that the request which was refused did go out.
+        if let Some(ended) = &mut self.ended
+            && ended.comments.remove(&was)
+        {
+            ended.comments.insert(now);
         }
     }
 
@@ -843,7 +903,7 @@ impl ReviewLog {
         let by = match by {
             Caller::Me => {
                 if let (Some(reply), None) = (held.waiting_reply(), &held.resolved) {
-                    return Err(CommentError::ReplyWaits { comment: reply.id });
+                    return Err(self.holds_back(reply.id));
                 }
                 ResolvedBy::Me
             }
@@ -926,7 +986,7 @@ impl ReviewLog {
             return Err(CommentError::NotResolved { comment });
         }
         if let Some(reply) = old.waiting_reply() {
-            return Err(CommentError::ReplyWaits { comment: reply.id });
+            return Err(self.holds_back(reply.id));
         }
         let mut threads = self.threads.values();
         let asked = threads.find(|it| it.again == Some(comment) && it.resolved.is_none());
@@ -961,11 +1021,16 @@ impl ReviewLog {
         if self.ended.as_ref().is_some_and(|it| it.request == request) {
             return Err(TakeError::RequestUsed { request });
         }
-        let threads = self.threads.values();
+        // Nothing moves when it is not taken.
+        let mut next = self.clone();
+        for thread in self.threads.keys() {
+            next.goes_last(*thread);
+        }
+        let threads = next.threads.values();
         // A reply goes out from a thread that is resolved too.
         let threads = threads.filter_map(|it| match it.waiting_reply() {
             Some(reply) => Some((it, reply.id)),
-            None => (self.stands(it) == Stands::NotSent).then_some((it, it.comment.id)),
+            None => (next.stands(it) == Stands::NotSent).then_some((it, it.comment.id)),
         });
         let threads: Vec<(&Thread, CommentId)> = threads.collect();
         if threads.is_empty() {
@@ -995,7 +1060,8 @@ impl ReviewLog {
             text,
             comments: threads.iter().map(|(_, comment)| *comment).collect(),
         };
-        self.sending = Some(sending.clone());
+        next.sending = Some(sending.clone());
+        *self = next;
         Ok(sending)
     }
 
