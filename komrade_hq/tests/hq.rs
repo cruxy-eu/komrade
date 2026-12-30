@@ -25,9 +25,10 @@ use komrade_hq_replies::{
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
-    Named, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER,
-    Refusal, RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand,
-    TabsEvent, Timestamp, ToastButton, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
+    Named, NewSession, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR,
+    RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput,
+    StartAnswer, Tab, TabCommand, TabsEvent, Timestamp, ToastButton, ToastCommand, UnreadCounts,
+    Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -1464,6 +1465,44 @@ fn a_letter_is_a_stamp_while_a_line_is_marked_and_what_the_table_says_at_any_oth
     open_changes(&mut hq);
     press(&mut hq, "escape");
     assert_eq!(of_the_table(&hq), before);
+}
+
+/// A push would say that the code changed and that the keys wait.
+#[test]
+fn a_field_on_the_code_that_i_leave_for_another_tab_a_new_shell_or_a_place_says_nothing() {
+    for goes in [
+        ShellCommand::Tabs(TabCommand::Next),
+        ShellCommand::Tabs(TabCommand::Start(NewSession::Shell)),
+        ShellCommand::Show(Screen::WalkieTalkie),
+        ShellCommand::Show(Screen::Questions),
+    ] {
+        let mut hq = over_the_fixtures();
+        has_room(&mut hq);
+        open_changes(&mut hq);
+        mark(&mut hq, 3);
+        press(&mut hq, "c");
+        assert_eq!(hq.focus(), Focus::TextInPlace);
+
+        let effects = hq.handle(Input::Command(Command::Shell(goes.clone())), morning());
+        for effect in effects {
+            // A new session is in front once the daemon started it, and the list has it.
+            if let Effect::StartInTabs(start) = effect {
+                let started = StartAnswer::Started(another_session());
+                let answer = Input::StartAnswered {
+                    start,
+                    answer: started,
+                };
+                hq.handle(answer, morning());
+                hq.handle(
+                    Input::Review(with_another_session(&another_session())),
+                    morning(),
+                );
+            }
+        }
+
+        assert_eq!(hq.view().toasts.len(), 0, "{goes:?}");
+        assert_ne!(hq.focus(), Focus::TextInPlace, "{goes:?}");
+    }
 }
 
 #[test]

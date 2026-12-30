@@ -259,11 +259,7 @@ impl ChangeInput {
     fn by(&self) -> SelectedBy {
         match self {
             Self::Show { by, .. } | Self::Tab { by, .. } => *by,
-            // I made the window or its text another size.
-            Self::Command(_)
-            | Self::ShowWhatIsSaid(_)
-            | Self::Dismissed(_)
-            | Self::CodeResized { .. } => SelectedBy::Me,
+            Self::Command(_) | Self::ShowWhatIsSaid(_) | Self::Dismissed(_) => SelectedBy::Me,
             Self::Window(_)
             | Self::Coded(_)
             | Self::Content { .. }
@@ -274,6 +270,7 @@ impl ChangeInput {
             | Self::FileRead { .. }
             | Self::Agents(_)
             | Self::Written(_)
+            | Self::CodeResized { .. }
             | Self::Counted(_) => SelectedBy::Itself,
         }
     }
@@ -283,7 +280,6 @@ impl ChangeInput {
         match self {
             Self::Command(command) => command.says_that_i_look(),
             Self::Dismissed(about) => *about == stamping::about_the_field(),
-            Self::CodeResized { .. } => false,
             other => other.by() == SelectedBy::Me,
         }
     }
@@ -693,6 +689,35 @@ impl ChangeState {
         self.options
     }
 
+    /// What the keys are meant for once `input` closed the field for my words. A push alone does that under my hands. Whatever
+    /// else takes the field away is my own doing, also where nobody says so, as when I go to another tab.
+    fn keys_when_closed_by(&self, input: &ChangeInput) -> KeysAre {
+        match input {
+            ChangeInput::Content { .. }
+            | ChangeInput::Unseen { .. }
+            | ChangeInput::Worktrees { .. }
+            | ChangeInput::Files { .. }
+            | ChangeInput::FilesRefused { .. }
+            | ChangeInput::FileRead { .. }
+            | ChangeInput::Coded(_)
+            | ChangeInput::Agents(_)
+            | ChangeInput::Written(_)
+            | ChangeInput::Counted(_) => KeysAre::MyWords,
+            // The row that I am at has other changes now, as when another branch of its stack was pushed.
+            ChangeInput::Show {
+                subject,
+                by: SelectedBy::Itself,
+            } if subject.row() == self.subject.row() => KeysAre::MyWords,
+            ChangeInput::Show { .. }
+            | ChangeInput::Tab { .. }
+            | ChangeInput::Window(_)
+            | ChangeInput::Command(_)
+            | ChangeInput::ShowWhatIsSaid(_)
+            | ChangeInput::Dismissed(_)
+            | ChangeInput::CodeResized { .. } => KeysAre::Commands,
+        }
+    }
+
     /// Takes in one input, and returns what happened that the rest of the app may care about.
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
@@ -700,7 +725,7 @@ impl ChangeState {
             ChangeInput::Command(_) => MovedBy::Me,
             _ => MovedBy::TheFiles,
         };
-        let by = input.by();
+        let when_closed = self.keys_when_closed_by(&input);
         let were = self.stamping.keys();
         if input.says_that_i_look() {
             self.stamping.i_am_here();
@@ -802,7 +827,11 @@ impl ChangeState {
         self.stamping.stays_at(seen);
         self.stamping.open_what_i_want_to_see(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
-        self.stamping.follow_the_words(there, moved_by, by);
+        self.stamping.follow_the_words(there, moved_by, when_closed);
+        // What I type goes somewhere else now.
+        if !self.is_in_front() {
+            self.stamping.i_am_here();
+        }
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 use komrade_hq_shell::{
-    ChangeRef, CopyButton, FilePath, RowId, SelectedBy, Toast, ToastButton, ToastSubject, ToastTone,
+    ChangeRef, CopyButton, FilePath, RowId, Toast, ToastButton, ToastSubject, ToastTone,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
@@ -273,12 +273,12 @@ impl Stamping {
     }
 
     /// The field for my words goes along with what it is about. When that ends, or another place comes in front, the
-    /// words are kept. `there` is what I selected, while Changes is in front, and `by` whose doing it is when it ends now.
+    /// words are kept. `there` is what I selected, while Changes is in front, and `when_closed` what the keys are meant for when it ends now.
     pub(crate) fn follow_the_words(
         &mut self,
         there: Option<There>,
         moved_by: MovedBy,
-        by: SelectedBy,
+        when_closed: KeysAre,
     ) {
         let Some(writing) = &mut self.writing else {
             return;
@@ -291,7 +291,7 @@ impl Stamping {
         else {
             // What says that they cannot be kept has them to copy. In the row of another one they would be about that.
             if self.listed.is_none() || !self.is_written_in_a_row() {
-                self.closes_the_field(by);
+                self.closes_the_field(when_closed);
             }
             return;
         };
@@ -300,7 +300,7 @@ impl Stamping {
             MovedBy::TheFiles => true,
         });
         let Some(there) = there else {
-            self.closes_the_field(by);
+            self.closes_the_field(when_closed);
             return;
         };
         *selection = there.selection;
@@ -308,11 +308,8 @@ impl Stamping {
         *rows = there.rows;
     }
 
-    fn closes_the_field(&mut self, by: SelectedBy) {
-        self.keys = match by {
-            SelectedBy::Me => KeysAre::Commands,
-            SelectedBy::Itself => KeysAre::MyWords,
-        };
+    fn closes_the_field(&mut self, keys: KeysAre) {
+        self.keys = keys;
         self.keep_the_words();
     }
 
