@@ -405,12 +405,29 @@ fn a_change_that_a_daemon_did_not_know_yet_is_asked_for_again_once_the_inbox_say
 
     assert_eq!(branches, [ShellEffect::LookAt(looked)]);
     let stands = |shell: &Shell, name| shell.connection(&Stream::Change(change(name)));
-    assert_eq!(stands(&shell, "one"), Connection::Connecting);
     assert_eq!(stands(&shell, "two"), Connection::Live);
 
     shell.handle(ShellInput::Heard(Stream::Change(change("one"))), noon());
     assert_eq!(stands(&shell, "one"), Connection::Live);
     assert_eq!(shell.handle(ShellInput::Heard(Stream::Inbox), noon()), []);
+}
+
+#[test]
+fn a_change_that_is_gone_says_so_all_the_while_it_is_asked_for_again() {
+    let mut shell = live();
+    let looked = vec![change("one")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    shell.handle(not_known(), morning());
+
+    for _ in 0..2 {
+        let asked = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+        assert_eq!(asked, [ShellEffect::LookAt(looked.clone())]);
+        let of_it = Stream::Change(change("one"));
+        assert_eq!(shell.connection(&of_it), Connection::NotKnown);
+
+        assert_eq!(shell.handle(not_known(), noon()), []);
+        assert_eq!(shell.connection(&of_it), Connection::NotKnown);
+    }
 }
 
 #[test]

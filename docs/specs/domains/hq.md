@@ -2016,6 +2016,7 @@ Review's are the first two kinds:
   A change that review does not know is asked for again when the inbox says something new, and when I select its row anew.
   A daemon that just started may be asked for the change before it has read which branches are there, and the inbox says them later.
   It is one question at a time: what the inbox says while there is no answer yet asks once more after that answer, and only when it is "not known".
+  The pane goes on saying "Not known" until there is another answer.
 - **Following a change does not read it.**
   The app sends `mark-read` only when [Changes is in sight](#changes).
 - **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
