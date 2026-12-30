@@ -123,6 +123,11 @@ mod mac {
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = sending)]
         sending: Option<komrade_hq_change::fixtures::SendingScene>,
 
+        /// With `--fixtures`, what comes of putting back a stamp that I took off: `no-files`, which passes, or `refused` for good. It comes back otherwise
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project", "sending"], value_parser = restoring)]
+        restoring: Option<komrade_hq_change::fixtures::RestoringScene>,
+
         /// With `--three-sessions`, pick the one called `codex` to send the stamps to, after the keys, before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot", requires = "three_sessions")]
@@ -298,6 +303,18 @@ mod mac {
     }
 
     #[cfg(feature = "screenshot")]
+    fn restoring(written: &str) -> Result<komrade_hq_change::fixtures::RestoringScene, String> {
+        use komrade_hq_change::fixtures::RestoringScene;
+        match written {
+            "no-files" => Ok(RestoringScene::NoFiles),
+            "refused" => Ok(RestoringScene::Refused),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `no-files` and `refused` are"
+            )),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
     fn questions(written: &str) -> Result<komrade_hq::hq::fixtures::QuestionsScene, String> {
         use komrade_hq::hq::fixtures::QuestionsScene;
         match written {
@@ -419,6 +436,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         let source = match args.sending {
             Some(scene) => Source::FixturesSending(scene),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
+        let source = match args.restoring {
+            Some(scene) => Source::FixturesRestoring(scene),
             None => source,
         };
         #[cfg(feature = "screenshot")]

@@ -45,7 +45,7 @@ impl DiffStyle {
 /// What the state holds of the files of a change at one head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Files {
-    Read(Listings),
+    Read(Box<Listings>),
     /// What was said is no patch.
     Unreadable,
 }
@@ -56,7 +56,7 @@ impl Files {
     pub(crate) fn read(files: &[ChangedFile], marks: Marks) -> Self {
         let diff: String = files.iter().map(|file| file.patch.as_str()).collect();
         match diff.parse() {
-            Ok(patch) => Self::Read(Listings::of(Arc::new(patch), marks)),
+            Ok(patch) => Self::Read(Box::new(Listings::of(Arc::new(patch), marks))),
             Err(_) => Self::Unreadable,
         }
     }

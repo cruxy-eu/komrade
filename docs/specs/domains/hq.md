@@ -134,6 +134,7 @@ Each workspace is a card, always drawn as one, with a border.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.
 - **A session is a line**: its name, its title, its [status](sessions.md#status) in a word, in the colour of its sign, and its age, which is the time since its agent came to that status.
+  In a narrow list its title goes first, and then the word for its status is cut: a short name such as `claude` is always whole, and so is the age.
   An agent that is idle has no word here, only its age: the word `idle` is for the [CLI](sessions.md#status).
 - **A session with no agent is a plain shell, and has no status**: its line has the time since it started, and no word while it runs.
   *Assumed*: one that does not run says `stopped`.
@@ -556,8 +557,15 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 ## Changes
 
 Changes is the diff of the open workspace, for each branch of its stack in each repository.
-Its head names the pull request, its number with the code of its repository as on the card (`w#1695`), its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+Its head names the pull request, its number with the code of its repository as on the card (`w#1695`), its title and its checks, and has the switch between one column and two.
 Quietly behind the title it says who opened the pull request when I did not, and the branch it merges into unless that is `main` or `master`: review does not say which branch is the default one.
+
+A [branch with no pull request](changes.md#a-branch-with-no-pull-request) has "no pull request" where the number would be, then its name and the branch that it is compared with: "against main".
+When the files are the ones of its checkout, the head ends with the moment that review fetched them: "as of 14:02", and a [refresh](#connection) moves it.
+*Assumed*: a change that has a pull request says "what is here, as of 14:02" then, when I follow it with [what is here](#display-options).
+What was pushed has no moment there: the list says how old it is.
+In a narrow window the moment goes first, then the branch that it is compared with, and only then the name or the title is cut.
+The tooltip has the whole line.
 
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
   The head above the code is the one of the repository I am at, and a repository that has no files to show says why.
@@ -597,12 +605,29 @@ Every session and every tab has them next to it.
   *Assumed*: in a project of several repositories a workspace with one of them has that folder too, as it has on the disk, and a worktree that I adopted there has none.
 - **A click on a file that changed goes to it in Changes**, and opens that tab when it is not there.
   A click on any other file selects it and opens nothing: HQ shows no file that did not change.
+- **[`⌘P` finds a file by its name](#a-file-by-its-name)**, also while the files are hidden.
 - **It hides with `⌥F`** or with its button, and the choice is a [setting](#settings).
   While they are hidden, the head of Changes has the button that brings them back.
 - **The files are the ones that [git tracks](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree)**, as the daemon lists them.
   A file that changed is there also when git does not track it in the worktree.
   A line under the tree says when the daemon has not read them yet, cannot read them, or leaves some out, and the changed ones are there all the same.
   When the daemon is gone the files that it listed last stay, and the line says that first.
+
+### A file by its name
+
+`⌘P` lists the files of the open workspace in the [command palette](#command-palette), also from a session.
+
+- **It searches by words in any order**, over the whole path of a file.
+- **The files that changed come first**, with their `M`, `A` or `D`, and then every other one.
+  One that was deleted is struck through, and one that I viewed has its tick, as at the side.
+  Among each, a file whose name has all my words comes before one that needs its folders for them, and then the order is that of the tree.
+- **Nothing moves until I press `⏎`**, and `esc` or `⌘P` again leaves everything as it was: the files at the side, the code and where the keys are.
+- **`⏎` does what a click on the file in the tree does.**
+  One that changed opens in Changes, and any other is selected at the side.
+  *Assumed*: for that one the side goes to `Files`, comes back when it is hidden, and expands the folders around it.
+- *Assumed*: **it lists 200 files at most**, and a line under them says when there are more.
+  That line also says when the daemon has not read the files yet, cannot read them, or leaves some out.
+- *Assumed*: **of a pull request that has no workspace, it lists the files that changed.**
 
 ## Places
 
@@ -952,7 +977,9 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
-  What did not leave yet comes before a question that I left for later, and before a part while the line at the top says what leaves, so that the key takes back what the line names.
+  An answer and a question for later are steps of [the one history of the window](#undo-and-redo), and a part is taken back only at its question.
+  What did not leave yet comes before a question that I left for later, and before a part while the line at the top names it, so that the key takes back what the line names.
+  "Undo" next to an answer takes back that answer, whatever I did after it.
   I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
   Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
@@ -1267,7 +1294,12 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **`R` says that I have seen the change I am at**, at the head and against the base that are on the screen.
   In a workspace of several repositories it is about the one I am at, as `E` goes from one to the next.
   It does so also when nothing of it is new: what I saw last may be an earlier head.
-  Taking it back comes with [undo](#undo-and-redo).
+- **`R` marks the change as read as well**, up to the same head, so its card says nothing of new commits that I have seen.
+  A mark that is past that head already stays.
+  When review does not set the seen mark, it is not asked for the read mark either.
+  It is asked also when the change counts as read, because what HQ heard last may be from before an undo.
+- **`R` only ever sets.**
+  Pressed again it takes nothing back: [undo](#undo-and-redo) does, with both marks in one step.
 - **A mark is shown once review says that it is there**, and a toast says why when it is not.
 
 ### Every file
@@ -1564,7 +1596,6 @@ Each one toggles with a key.
 - **A setting decides the default, a key overrides it on the spot.**
 - **The overview is a part of Changes, and remembers where I was.**
   `I` slides it over the code, and `I` again drops back into the diff at the same line.
-- **`⌘P` finds a file by name**, also while the files are hidden.
 
 ## The overview
 
@@ -1667,7 +1698,7 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 - *Assumed*: **a workspace counts as opened when it is on the screen for two seconds**, and at once when I chose it in the palette, so one that I pass with `J` does not count.
 - **[Display options](#display-options) open in it too**, one line for each, with its value.
   `⏎` goes to the next value, and the palette stays open.
-- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted).
+- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted), and so do [the files](#a-file-by-its-name).
 - **A page with nothing left in it closes**, as the one of those worktrees does when the last one goes.
 
 ## Keymap
@@ -1722,6 +1753,7 @@ The bindings are fixed in the first version.
 | `N` | New workspace: in the project and the folder of the selected heading or card, and from Changes in those of the open workspace |
 | `⌘N` | New workspace in the project and the folder of the open workspace, from anywhere |
 | `⌘T` | New session, or a tab for one that runs |
+| `⌘P` | [Go to a file](#a-file-by-its-name), also from a session |
 | `U` | [The worktrees that are not adopted](#worktrees-that-are-not-adopted) |
 | `⌘R` | [Refresh](#connection): ask review to ask its forges now |
 | `⌘1` … `⌘9` | A tab of the pane |
@@ -1740,7 +1772,7 @@ The bindings are fixed in the first version.
 | `I` | Hide or show [the overview](#the-overview) |
 | `S` | Go to the stack, in the overview |
 | `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
-| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark. Later, finish the review |
+| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark and the read mark. Later, finish the review |
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
@@ -1769,7 +1801,6 @@ These come with what they are about, and are not on the main screen yet:
 
 | Key | Command |
 |---|---|
-| `⌘P` | Go to a file |
 | `F` | [Focus mode](#focus-mode) |
 | The right button on the code | [The ring](#the-ring) of the stamps |
 | `W` `T` `K` `R` `B` `O` `D` `M` `P` | [A stamp](#the-keys-of-the-stamps), with a marked line, a selection or the ring |
@@ -1829,34 +1860,65 @@ Undo reverses what I set, and never what happened.
 | Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
 | An answer to a question, [until it leaves](#taking-an-answer-back). | An answer that left. | Its agent may have read it. I send another one after it. |
 | Changing a setting. | Moving through the list or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
-| Later, in a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
+| In a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, opening a thread again. | Resolving a thread. | Its agent has it already. "Open again" makes [a new stamp of it](reviewing.md#what-an-agent-does-with-stamps). |
+| | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
   `komrade_hq_shell` holds it, because a step may be about any feature.
   It is lost when the app quits, and nothing of it is kept or sent anywhere.
 - **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
   The oldest step goes when a new one would be one too many.
-- **One gesture is one step**, because one gesture is one operation.
+- **One gesture is one step**, also `R`, which sets two marks.
+  `⌘Z` takes back the seen mark and the read mark together, and `⇧⌘Z` sets both again.
+  A read mark that `R` did not move stays: it was at that head already, or past it.
+  So does one that moved on since, as when I opened the change again at a later head: undo takes it back only from where `R` left it.
+  When nobody answers for the second of the two, the step stays, and the same key asks for both once more.
 - **A step is an operation and its inverse.**
   The app does not guess the inverse.
-  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
+  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, with the one that is there now, and the seen mark that a `mark-seen` replaced.
   Undo sends the operation that puts that back.
-  An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes when it leaves.
+  An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes five seconds after it left.
+  Until then `⌘Z` says that it is [too late](#taking-an-answer-back), unless I set something after it.
+- **A step is in the history from the key on**, and waits there for what its answer says was there before.
+  `⌘Z` right after a key takes back what that key did, and never the step before it: its undo is asked for as soon as the answer is there, before whatever I do next.
 - **A stamp that I took off or replaced comes back as it was**, with its number and its words, in one step.
+  So does a new stamp that I take back and set again: it keeps its number.
 - **Sending drops the steps of what was sent**, so `⌘Z` leaves a stamp that is on its way.
-- **A step that is refused goes**, and a [toast](#toasts) says so.
+  The steps of a stamp that it had replaced go with it.
+  An undo or a redo that waits while its stamp is taken to be sent is not done, and a toast says so: the mail may refuse the stamp, and then it is mine again as it was.
+- **A step that is refused goes**, and a [toast](#toasts) says "It was not taken back" or "It was not set again", with why.
+  For a stamp it begins with which one and where, as in "Rename on revision.rs:12", and never with its number.
+- **A step stays when what stands in its way passes**: review holds no files of the change now, could not read the file or what I wrote, or could not save.
+  So does one that nobody answered, and one whose stamp is on its way from another window.
+  That review does not know the change passes too, until the change left the inbox: a daemon that just started has yet to find it.
+  It is the same for a mark and for a stamp.
+  The toast says why, and that the same key tries it once more.
+- **A step that is refused twice in a row for the same reason goes all the same**, so it does not hold up the ones before it for ever.
+  Its toast says why, with my words if it has some.
+  A daemon that does not answer refuses nothing, and neither does a stamp that is on its way, so the step stays then.
+- **An undo never loses my words.**
+  When a step that has some goes because it was refused, its toast has their first line over "Copy my words", and nothing that is said later takes its place.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
-- **A new change ends what could be redone.**
+- **Whatever new I set ends what could be redone**, also while a redo waits for its answer: without one it cannot be tried again then.
 - **One undo or redo goes out at a time.**
   While one waits for its answer, `⌘Z` and `⇧⌘Z` do nothing.
 - **A step goes with its change.**
-  When a change leaves the inbox, the steps about it are dropped.
+  When a change leaves the inbox, the steps about it are dropped, except those that have words of mine: undoing one of these hands me the words.
+  One that only goes to another row, or that a daemon that just started has yet to say, did not leave.
 - **It survives a stream that drops, and a daemon that starts again.**
   Marks are kept by the daemon, so a step still fits what the daemon holds.
 - **Undo puts back what I had set, even if the change moved on.**
   Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
-- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text.**
+- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text**, and while I am in a terminal they are none of the window's.
+- **An answer that the line at the top names comes first**, whatever I set after it, so `⌘Z` takes back what the line names.
+  One that did not leave yet and that its own row tells of comes before what I set after it too, but not before a part of a question that I answered after it.
+- **A part of a question that I answered has its place among the steps**, the last thing first.
+  It is taken back only [at its question](#taking-an-answer-back): elsewhere it is passed over and stays, and in the table of the questions `⌘Z` does nothing while it is the last.
+  It is taken back also while an undo or a redo waits for its answer, since it leaves by itself.
+- *Assumed*: **an answer that I took back is not set again by `⇧⌘Z`.**
+  What I said is a draft at its question then, and `⏎` gives it again.
+- *Assumed*: **an undo that nobody answered stays where it was**, also when I set something new meanwhile, so I can try it again.
 
 The sidebar has no "dismiss": a workspace leaves it when it is archived or removed, a pull request when it is merged or closed, and nothing I press in it removes one.
 
@@ -1953,7 +2015,8 @@ Where the files of the selected row would be, the window says why there are none
 |---|---|
 | Names no branch | That it names no branch, so there is nothing to compare. |
 | Names a change that review said nothing of yet | That it waits for review, or how the stream of that change stands when it is not open. |
-| Names a change with no pull request | That no forge knows a pull request of its branch. |
+| Names a change that nobody says a commit of | That no forge knows a pull request of its branch, and no checkout says which commit it is at. |
+| Names a branch with no pull request and no base | That there is nothing to compare it with, because nothing says which branch it was started from. |
 | Names a change whose commits are on their way | That they are being fetched. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
@@ -2022,7 +2085,7 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, and later focus mode and the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, the [undo history](#undo-and-redo), and later focus mode. In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Three small things outlive the window, and each is a root of its own:
@@ -2072,7 +2135,7 @@ Decided:
 - Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
 - Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
 - The time filter narrows `Workspaces` and `Inbox` alike, the last line of the list says what it leaves out, and a search looks past it.
-- Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
+- Undo and redo work in memory, in the app, for what I set: my answers, the marks and what I write in a draft, and later the settings.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.
 

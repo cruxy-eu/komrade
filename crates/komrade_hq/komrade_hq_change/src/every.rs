@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 use komrade_hq_shell::FilePath;
 
@@ -30,6 +31,13 @@ struct Folder {
 struct Entry {
     is_listed: bool,
     has_changed: bool,
+}
+
+/// Which files are gone over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Which {
+    Changed,
+    Unchanged,
 }
 
 /// A name in a folder, in the order of its letters whatever their case.
@@ -90,6 +98,49 @@ impl EveryFile {
         self.changed = now;
     }
 
+    /// Shows `see` the path of each file among `which` in the repository, in the order of the tree, with what is known of
+    /// it when it changed, until `see` breaks off.
+    pub(crate) fn each(
+        &self,
+        which: Which,
+        see: &mut impl FnMut(&str, Option<&FileView>) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        self.root.each(which, &mut String::new(), &mut |path| {
+            see(path, self.changed.get(path))
+        })
+    }
+
+    /// The folders around the file at `path` that are collapsed, by their path in the repository, with the folders as
+    /// `folds` says. The repository is one of them when it is a folder called `folder`.
+    pub(crate) fn collapsed_around(
+        &self,
+        path: &str,
+        folder: Option<&str>,
+        folds: &BTreeMap<&str, Fold>,
+    ) -> Vec<String> {
+        let mut collapsed = Vec::new();
+        let is_collapsed = |path: &str, folder: &Folder| {
+            folds.get(path).copied().unwrap_or(folder.fold()) == Fold::Collapsed
+        };
+        if folder.is_some() && is_collapsed("", &self.root) {
+            collapsed.push(String::new());
+        }
+        let mut folder = &self.root;
+        for (end, _) in path.match_indices('/') {
+            let around = &path[..end];
+            let name = around.rsplit('/').next().unwrap_or(around);
+            let Some(inner) = folder.folders.get(&ByName(name.to_owned())) else {
+                break;
+            };
+            folder = inner;
+            // One that holds a folder alone has no row: the row of that one stands for both.
+            if folder.only_folder().is_none() && is_collapsed(around, folder) {
+                collapsed.push(around.to_owned());
+            }
+        }
+        collapsed
+    }
+
     /// Whether the file at `path` is there and did not change.
     pub(crate) fn has_unchanged(&self, path: &str) -> bool {
         let mut names = path.split('/');
@@ -115,6 +166,45 @@ impl Folder {
             0 => Holds::Files,
             _ => Holds::Changes,
         }
+    }
+
+    /// Whether its row is expanded until I say otherwise: when something in it changed.
+    fn fold(&self) -> Fold {
+        match self.holds() {
+            Holds::Changes => Fold::Expanded,
+            Holds::Files | Holds::Nothing => Fold::Collapsed,
+        }
+    }
+
+    /// Shows `see` the path of each file among `which` below it, which is itself at `path`.
+    fn each(
+        &self,
+        which: Which,
+        path: &mut String,
+        see: &mut impl FnMut(&str) -> ControlFlow<()>,
+    ) -> ControlFlow<()> {
+        let here = path.len();
+        let folders = self.folders.iter().filter(|(_, folder)| match which {
+            Which::Changed => folder.changed > 0,
+            Which::Unchanged => true,
+        });
+        for (ByName(name), folder) in folders {
+            path.push_str(name);
+            path.push('/');
+            folder.each(which, path, see)?;
+            path.truncate(here);
+        }
+        for (ByName(name), file) in &self.files {
+            #[cfg(test)]
+            steps::take_one();
+            if file.has_changed != (which == Which::Changed) {
+                continue;
+            }
+            path.push_str(name);
+            see(path)?;
+            path.truncate(here);
+        }
+        ControlFlow::Continue(())
     }
 
     /// Runs `edit` on the file at `path` below it, which is there from then on, or no longer when nothing says it is.
@@ -203,10 +293,7 @@ impl Laying {
         depth: usize,
     ) {
         let holds = folder.holds();
-        let fold = of.folds.get(path).copied().unwrap_or(match holds {
-            Holds::Changes => Fold::Expanded,
-            Holds::Files | Holds::Nothing => Fold::Collapsed,
-        });
+        let fold = of.folds.get(path).copied().unwrap_or(folder.fold());
         let at = self.rows.len();
         self.push(TreeRow::Folder(FolderView {
             path: FolderPath::new(of.in_the_tree(path)),
