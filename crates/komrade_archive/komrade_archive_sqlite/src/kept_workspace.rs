@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     Finalizer, FirstSession, IfWorkIsLost, Layout, ObjectMeta, Placement, Unfinished, Workspace,
-    WorkspaceDir, WorkspaceRepository,
+    WorkspaceDir, WorkspaceParts, WorkspaceRepository,
 };
 use serde::{Deserialize, Serialize};
 
@@ -150,7 +150,7 @@ pub(crate) fn read(
             if_work_is_lost: IfWorkIsLost::LoseIt,
         }),
     };
-    Ok(Workspace {
+    Ok(Workspace::restore(WorkspaceParts {
         metadata: ObjectMeta {
             deletion_timestamp: document.deletion_requested_at,
             finalizers: document
@@ -188,7 +188,7 @@ pub(crate) fn read(
             KeptLayout::HoldsWorktrees => Layout::HoldsWorktrees,
         },
         repositories,
-    })
+    }))
 }
 
 /// The directory that `document` says, also when it is no workspace that this build reads.
