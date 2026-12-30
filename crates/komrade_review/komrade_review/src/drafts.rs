@@ -161,6 +161,17 @@ pub(crate) struct Drafts {
     kept: BTreeMap<ChangeId, Option<Timestamp>>,
     /// How many threads of a change wait for me, as was last said. Changes with none are not in it.
     answered: BTreeMap<ChangeId, usize>,
+    listing: Listing,
+}
+
+/// Whether the store said which logs it keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Listing {
+    /// It did, or was asked.
+    #[default]
+    Asked,
+    /// It could not, so the threads that wait in logs nobody opened are not known.
+    Failed,
 }
 
 /// A review log that is kept.
@@ -324,6 +335,18 @@ impl Drafts {
         }
     }
 
+    /// The store could not say which logs it keeps.
+    pub(crate) fn not_listed(&mut self) {
+        self.listing = Listing::Failed;
+    }
+
+    /// The store may answer now: asks once more which logs it keeps, when it could not say.
+    pub(crate) fn list_again(&mut self, outputs: &mut Vec<Output>) {
+        if std::mem::take(&mut self.listing) == Listing::Failed {
+            outputs.push(Output::ListReviewLogs);
+        }
+    }
+
     /// How many threads of `change` wait for me, also when nobody looked at it in this run.
     pub(crate) fn answered(&self, change: &ChangeId) -> usize {
         self.answered.get(change).copied().unwrap_or_default()
@@ -415,6 +438,9 @@ impl Drafts {
         now: Timestamp,
         outputs: &mut Vec<Output>,
     ) {
+        if saved.is_ok() {
+            self.list_again(outputs);
+        }
         if let Some(Held::Loaded(draft)) = self.held.get_mut(change) {
             if saved.is_ok() {
                 self.kept.entry(change.clone()).or_insert(None);
@@ -478,6 +504,7 @@ impl Drafts {
             }));
             return;
         };
+        self.list_again(outputs);
         if log.is_none() && about.change == KnownChange::Unknown {
             self.forget_unknown(change, waiting, outputs);
             return;

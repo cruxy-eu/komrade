@@ -1133,3 +1133,31 @@ fn how_many_threads_wait_for_me_is_said_when_an_answer_is_kept_and_when_i_reply_
     desk.take(listed(2));
     assert_eq!(desk.answered, [1, 0], "what is held is newer");
 }
+
+#[test]
+fn a_list_of_the_logs_that_failed_is_asked_for_again_once_the_store_answers_or_i_refresh() {
+    let refresh = |desk: &mut Desk| {
+        desk.review.handle(
+            Input::Requested {
+                id: Ticket::new(99),
+                request: Request::Refresh { repository: None },
+            },
+            Scene::new().at(5),
+        )
+    };
+    let lists = |outputs: &[Output]| outputs.contains(&Output::ListReviewLogs);
+    let mut desk = Desk::new();
+    assert!(!lists(&refresh(&mut desk)), "nothing failed");
+
+    desk.take(Input::ReviewLogsNotListed);
+    assert!(lists(&refresh(&mut desk)));
+    assert!(!lists(&refresh(&mut desk)), "once");
+
+    desk.take(Input::ReviewLogsNotListed);
+    let change = desk.change.clone();
+    let saved = Input::ReviewLogSaved {
+        change,
+        saved: Ok(()),
+    };
+    assert!(lists(&desk.review.handle(saved, Scene::new().at(5))));
+}

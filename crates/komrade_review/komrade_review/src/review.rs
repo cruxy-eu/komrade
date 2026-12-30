@@ -257,6 +257,8 @@ pub enum Input {
     },
     /// Which review logs the store keeps, once, when review starts.
     ReviewLogsListed { logs: Vec<ListedReviewLog> },
+    /// It could not be read which review logs are kept.
+    ReviewLogsNotListed,
     /// The store kept what it was [handed](Output::SaveReviewLog) of `change`, or could not.
     ReviewLogSaved {
         change: ChangeId,
@@ -390,6 +392,8 @@ pub enum Output {
     SaveChangeMarks(ChangeMarks),
     /// The change has no marks any more: remove the ones that are kept of it.
     RemoveChangeMarks(ChangeId),
+    /// Say which review logs are kept, as [`Input::ReviewLogsListed`] or [`Input::ReviewLogsNotListed`].
+    ListReviewLogs,
     /// Load what is kept of what I wrote about `change`, and hand it back as [`Input::ReviewLogLoaded`].
     LoadReviewLog { change: ChangeId },
     /// Keep this review log in place of the one that is kept of its change, and say how that went as
@@ -882,6 +886,7 @@ impl Review {
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
             }
+            Input::ReviewLogsNotListed => self.drafts.not_listed(),
             Input::ReviewLogsListed { logs } => self.drafts.listed(logs, &mut outputs),
             Input::ReviewLogSaved { change, saved } => {
                 let about = about(&self.config, &self.contents, &self.files, &change);
@@ -914,6 +919,7 @@ impl Review {
                 let answer =
                     match request {
                         Request::Refresh { repository } => {
+                            self.drafts.list_again(&mut outputs);
                             let refreshed = self.refresh(repository.clone(), &mut outputs);
                             if refreshed.is_ok() {
                                 self.ask_again_for_missing_files(|change| {

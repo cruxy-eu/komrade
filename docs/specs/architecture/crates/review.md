@@ -84,6 +84,7 @@ The sketch shows the shape of the interface, not its final names.
 | `Answer` | Answers the operation it belongs to. |
 | `Emit` | Hands on a `ReviewEvent`: something happened to a change. The server hands it to the inbox first, and then on, for another feature to react to. |
 | `SaveMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
+| `ListReviewLogs` | Says which review logs are kept, once more, when that could not be read at the start: once the store answers again, or with a refresh. |
 | `NoteReviewLogGone`, `RemoveReviewLog` | Notes since when the change of a log is gone, or that it is back, and removes the log of one that is gone for good. |
 | `LoadDiff`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
 | `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |

@@ -938,10 +938,16 @@ impl<C: ReviewContext> Task<C> {
                 self.handle(Input::ChangeMarksNotLoaded).await;
             }
         }
+        let logs = self.list_review_logs().await;
+        self.handle(logs).await;
+    }
+
+    async fn list_review_logs(&self) -> Input {
         match self.context.stores().review_logs().list().await {
-            Ok(logs) => self.handle(Input::ReviewLogsListed { logs }).await,
+            Ok(logs) => Input::ReviewLogsListed { logs },
             Err(error) => {
                 tracing::warn!(%error, "it could not be read which changes something was written about");
+                Input::ReviewLogsNotListed
             }
         }
     }
@@ -1166,6 +1172,10 @@ impl<C: ReviewContext> Task<C> {
                 });
                 let change = log.change().clone();
                 self.next.push_back(Input::ReviewLogSaved { change, saved });
+            }
+            Output::ListReviewLogs => {
+                let logs = self.list_review_logs().await;
+                self.next.push_back(logs);
             }
             Output::NoteReviewLogGone(log) => {
                 if let Err(error) = context.stores().review_logs().note_gone(&log).await {
