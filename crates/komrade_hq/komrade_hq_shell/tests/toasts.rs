@@ -43,8 +43,14 @@ fn a_failure_stays_until_i_dismiss_it() {
     shell.handle(ShellInput::TimePassed, nine() + TimeDelta::days(1));
     assert_eq!(titles(&shell), ["failed"]);
 
-    run(&mut shell, failed, ToastCommand::Dismiss, nine());
+    let told = run(&mut shell, failed, ToastCommand::Dismiss, nine());
     assert_eq!(titles(&shell), Vec::<&str>::new());
+    let about = ToastSubject::new("failed");
+    assert_eq!(
+        told,
+        [ShellEffect::Dismissed(about)],
+        "who said it hears so"
+    );
 }
 
 #[test]

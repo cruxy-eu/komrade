@@ -1417,6 +1417,9 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **My words are never lost with their row**: when it goes while I write them, or can no longer change, the field closes and a toast has "Copy my words".
 - **What I go on typing after a field closed by itself is no command**, in the list and on the code, until I press an arrow or `esc`, or click.
   On the code the arrow or `esc` does nothing else.
+  A toast says so for as long as that lasts, also when I had typed nothing yet, and taking it away gives the keys back too.
+- **A field on the code stays when the code gets another width**, unless what it is on has no place in the new layout.
+  Then my words are kept, and the keys are commands at once: that was my own doing.
 - *Assumed*: **going to the code closes the list.**
   When the diff does not have that code, the whole file opens.
 - *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.

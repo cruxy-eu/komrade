@@ -671,6 +671,8 @@ pub enum ShellEffect {
     Copy { text: String },
     /// Go to what a toast about this says. Whoever said it knows where that is.
     ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
     /// Tell the features whose views the tabs show.
     Tell(TabsEvent),
     /// Another screen came to the front.
@@ -836,6 +838,7 @@ impl Shell {
             ShellInput::Command(ShellCommand::Toast { id, command }) => {
                 let asks = self.toasts.run(id, command, now);
                 let asked = asks.map(|asks| match asks {
+                    Asks::Seen(about) => ShellEffect::Dismissed(about),
                     Asks::Copy(text) => ShellEffect::Copy { text },
                     Asks::Show(about) => ShellEffect::ShowWhatIsSaid(about),
                 });

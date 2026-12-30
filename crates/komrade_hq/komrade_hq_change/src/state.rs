@@ -25,7 +25,7 @@ use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlast
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
-use crate::stamping::{KeysAre, MovedBy, Stamping, There};
+use crate::stamping::{self, KeysAre, MovedBy, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
@@ -151,6 +151,8 @@ pub enum ChangeInput {
     Agents(Agents),
     /// I pressed the button of a toast about this, which goes to what it says.
     ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
     /// The code has room for `columns` columns of its font.
@@ -257,7 +259,11 @@ impl ChangeInput {
     fn by(&self) -> SelectedBy {
         match self {
             Self::Show { by, .. } | Self::Tab { by, .. } => *by,
-            Self::Command(_) | Self::ShowWhatIsSaid(_) => SelectedBy::Me,
+            // I made the window or its text another size.
+            Self::Command(_)
+            | Self::ShowWhatIsSaid(_)
+            | Self::Dismissed(_)
+            | Self::CodeResized { .. } => SelectedBy::Me,
             Self::Window(_)
             | Self::Coded(_)
             | Self::Content { .. }
@@ -268,7 +274,6 @@ impl ChangeInput {
             | Self::FileRead { .. }
             | Self::Agents(_)
             | Self::Written(_)
-            | Self::CodeResized { .. }
             | Self::Counted(_) => SelectedBy::Itself,
         }
     }
@@ -277,6 +282,8 @@ impl ChangeInput {
     fn says_that_i_look(&self) -> bool {
         match self {
             Self::Command(command) => command.says_that_i_look(),
+            Self::Dismissed(about) => *about == stamping::about_the_field(),
+            Self::CodeResized { .. } => false,
             other => other.by() == SelectedBy::Me,
         }
     }
@@ -694,6 +701,7 @@ impl ChangeState {
             _ => MovedBy::TheFiles,
         };
         let by = input.by();
+        let were = self.stamping.keys();
         if input.says_that_i_look() {
             self.stamping.i_am_here();
         }
@@ -709,6 +717,8 @@ impl ChangeState {
                 let row = self.stamping.shows(&about);
                 events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
             }
+            // It said that I look.
+            ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 self.stamping.goes_to(subject.row());
                 self.show(subject, by);
@@ -764,6 +774,7 @@ impl ChangeState {
             } => events.extend(self.file_was_read(change, &head, path, read)),
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
+                self.select_what_i_write_on();
             }
             ChangeInput::Counted(counting) => self.counting = counting,
             ChangeInput::Command(command) => {
@@ -796,6 +807,7 @@ impl ChangeState {
         let head_of = |change: &ChangeRef| held.get(change)?.head();
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));
         events.extend(self.stamping.what_ended_since());
+        events.extend(self.stamping.says_what_the_keys_are(were));
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {
@@ -2010,6 +2022,24 @@ impl ChangeState {
             ChangeView::Files(files) if !matches!(files.code, Code::NoFile) => Some(files),
             _ => None,
         }
+    }
+
+    /// Selects what the field for my words is on, when that is still the same place in the code as it is laid out now.
+    fn select_what_i_write_on(&mut self) {
+        let Some(at) = self.stamping.writes_on().cloned() else {
+            return;
+        };
+        let Some(files) = self.showing_code() else {
+            return;
+        };
+        if files.selection.is_some() {
+            return;
+        }
+        let selection = stamps::selects(&files.code, &at.change, &at.path, &at.place);
+        // In two columns a selection is on one side alone.
+        files.selection = selection.filter(|selection| {
+            stamps::place_of(&files.code, *selection).is_ok_and(|it| it.place == at.place)
+        });
     }
 
     /// Changes the selection as `change` says, when there is one.

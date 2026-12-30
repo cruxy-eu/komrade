@@ -321,6 +321,34 @@ impl Stamping {
         self.keys
     }
 
+    /// The place of the code that I write words on.
+    pub(crate) fn writes_on(&self) -> Option<&Spot> {
+        match &self.writing.as_ref()?.about {
+            About::Code { at, .. } => Some(at),
+            About::Thread { .. } => None,
+        }
+    }
+
+    /// The window says for as long as the keys wait for me that they do. They were `were` before.
+    pub(crate) fn says_what_the_keys_are(&self, were: KeysAre) -> Option<ChangeEvent> {
+        match (were, self.keys) {
+            (KeysAre::Commands, KeysAre::MyWords) => Some(ChangeEvent::Say(Toast {
+                about: about_the_field(),
+                // It stays until I saw it.
+                tone: ToastTone::Failed,
+                title: words::FIELD_CLOSED.to_owned(),
+                reason: match self.is_listed() {
+                    true => words::KEYS_WAIT_IN_THE_LIST,
+                    false => words::KEYS_WAIT_ON_THE_CODE,
+                }
+                .to_owned(),
+                button: None,
+            })),
+            (KeysAre::MyWords, KeysAre::Commands) => Some(ChangeEvent::Unsay(about_the_field())),
+            (KeysAre::Commands, KeysAre::Commands) | (KeysAre::MyWords, KeysAre::MyWords) => None,
+        }
+    }
+
     /// I did something that nobody types.
     pub(crate) fn i_am_here(&mut self) {
         self.keys = KeysAre::Commands;
@@ -901,6 +929,11 @@ impl Stamping {
                 About::Thread { .. } => None,
             });
     }
+}
+
+/// What names what the window says of a field for my words that closed by itself.
+pub(crate) fn about_the_field() -> ToastSubject {
+    ToastSubject::new("stamps:field")
 }
 
 /// What names what the window says of the stamps.
