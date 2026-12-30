@@ -1169,7 +1169,10 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
-            ChangeInput::NotListed(change) => self.stamping.cannot_see(&change),
+            ChangeInput::NotListed(change) => {
+                self.going.take_if(|it| it.to == change);
+                self.stamping.cannot_see(&change);
+            }
             ChangeInput::Gone(changes) => {
                 self.refusals.left(changes);
                 self.let_go_of_what_is_gone();
