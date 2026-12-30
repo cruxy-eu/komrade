@@ -141,6 +141,12 @@ impl AgentFiles {
         Ok(lock)
     }
 
+    /// Has the names that the files have now outlast a loss of power.
+    pub(crate) fn keep_names(&self) -> Result<(), AgentFilesError> {
+        let synced = File::open(&self.directory).and_then(|directory| directory.sync_all());
+        synced.map_err(|error| disk(&self.directory, &error))
+    }
+
     /// What is known of the agent of `session`.
     ///
     /// # Errors
@@ -317,7 +323,8 @@ fn replace_standing(path: &Path, standing: &AgentStanding) -> Result<(), AgentFi
 pub(crate) enum Keeps {
     /// It is written with every hook, and says nothing any more once the machine started again.
     WhileTheMachineRuns,
-    /// It is on disk before anybody goes on.
+    /// It is on disk before it has its name. The name is there without power once its
+    /// [directory](AgentFiles::keep_names) is.
     WithoutPower,
 }
 
@@ -337,12 +344,7 @@ pub(crate) fn replace(path: &Path, text: &str, keeps: Keeps) -> Result<(), Agent
                 Keeps::WithoutPower => file.sync_all(),
             }
         })
-        .and_then(|()| std::fs::rename(&next, path))
-        .and_then(|()| match (keeps, path.parent()) {
-            // The new name is in the directory.
-            (Keeps::WithoutPower, Some(directory)) => File::open(directory)?.sync_all(),
-            (Keeps::WithoutPower, None) | (Keeps::WhileTheMachineRuns, _) => Ok(()),
-        });
+        .and_then(|()| std::fs::rename(&next, path));
     written.map_err(|error| disk(path, &error))
 }
 

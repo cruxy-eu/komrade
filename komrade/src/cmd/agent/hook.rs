@@ -267,9 +267,22 @@ impl Called {
                 sent.await;
             }
         };
-        if let Some((agent, hook)) = &dialog {
-            dialog::leave(&reports.dialogs, agent, hook).await;
-        }
+        let of_dialog = {
+            let asks = asks.clone().filter(|_| hook.is_none());
+            async move {
+                let Some((agent, hook)) = dialog else {
+                    return;
+                };
+                // The daemon is told once it is on disk: the hook that waits for my answer reads there that its dialog is
+                // over, and would ask the daemon again. What the agent does waits for neither.
+                dialog::leave(&reports.dialogs, &agent, &hook).await;
+                let told_by = answered_by.max(Instant::now() + answered_within);
+                if let Some(asks) = asks {
+                    let said = say_of_dialog(&agent, &hook, reports.socket.clone(), asks);
+                    let _ = tokio::time::timeout_at(told_by, said).await;
+                }
+            }
+        };
         let mail = async {
             match (hook, asks) {
                 (Some(hook), Some(asks)) => {
@@ -279,32 +292,29 @@ impl Called {
                     introduce(cli, reports.socket.clone(), asks, print).await;
                     None
                 }
-                (None, Some(asks)) => {
-                    if let Some((agent, hook)) = dialog {
-                        say_of_dialog(&agent, &hook, reports.socket.clone(), asks).await;
-                    }
-                    None
-                }
                 _ => None,
             }
         };
-        let handed = match may_hold_the_turn {
-            true => {
-                let report = async |turn| {
-                    let event = match turn {
-                        Turn::Held => event.map(AgentEvent::held),
-                        Turn::Ends => event,
+        let of_agent = async {
+            let handed = match may_hold_the_turn {
+                true => {
+                    let report = async |turn| {
+                        let event = match turn {
+                            Turn::Held => event.map(AgentEvent::held),
+                            Turn::Ends => event,
+                        };
+                        report(event, Instant::now() + answered_within).await;
                     };
-                    report(event, Instant::now() + answered_within).await;
-                };
-                mail_then_report(report, mail, answered_by).await
+                    mail_then_report(report, mail, answered_by).await
+                }
+                false => side_by_side(report(event, answered_by), mail, answered_by).await,
+            };
+            if let Some((radio, Handed::Mail(printed))) = handed {
+                let said = printed.say(&radio, now().order);
+                let _ = tokio::time::timeout(answered_within, said).await;
             }
-            false => side_by_side(report(event, answered_by), mail, answered_by).await,
         };
-        if let Some((radio, Handed::Mail(printed))) = handed {
-            let said = printed.say(&radio, now().order);
-            let _ = tokio::time::timeout(answered_within, said).await;
-        }
+        tokio::join!(of_dialog, of_agent);
     }
 }
 
@@ -441,7 +451,18 @@ mod tests {
         let socket = daemon.socket().socket.unwrap();
         let asks = Asks::WithToken(Token::new(TOKEN_OF_THE_SESSION).unwrap());
         let reports = Reports::to(&KomradeDirs::at(dir.path()), socket, asks.clone());
-        let called = Called {
+        let called = called(told);
+        let mut printed = None;
+        let print = |text: &str| {
+            printed = Some(text.to_owned());
+            Ok(())
+        };
+        soon(called.answer(&reports, Some(asks), print)).await;
+        (printed, daemon.asked())
+    }
+
+    fn called(told: String) -> Called {
+        Called {
             cli: AgentCli::Claude,
             session: "a1b2c3d4".into(),
             run: AgentRun::new("one"),
@@ -450,14 +471,49 @@ mod tests {
             moment: now(),
             since: Instant::now(),
             answered_within: Duration::from_secs(20),
+        }
+    }
+
+    #[tokio::test]
+    async fn what_an_agent_does_is_known_while_the_file_of_its_dialogs_stands_still() {
+        let told = r#"{ "hook_event_name": "PreToolUse", "session_id": "7c41e0b2", "prompt_id": "p1",
+            "tool_name": "AskUserQuestion", "tool_use_id": "toolu_1", "tool_input": { "questions": [
+            { "question": "Which colour?", "options": [{ "label": "Red" }, { "label": "Blue" }] }] } }"#;
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = KomradeDirs::at(dir.path());
+        let reports = Reports::to(&dirs, dir.path().join("no.sock"), Asks::Me);
+        std::fs::create_dir_all(dirs.dialogs()).unwrap();
+        let lock = std::fs::File::create(dirs.dialogs().join("writing.lock")).unwrap();
+        lock.lock().unwrap();
+        let id = "a1b2c3d4".into();
+        let starts = AgentReport {
+            cli: AgentCli::Claude,
+            run: AgentRun::new("one"),
+            process: Some(31),
+            moment: now(),
+            conversation: None,
+            wants: None,
+            event: AgentEvent::Started,
         };
-        let mut printed = None;
-        let print = |text: &str| {
-            printed = Some(text.to_owned());
-            Ok(())
+        reports.files.take(&id, starts).unwrap();
+        let started = reports.files.read(&id).unwrap();
+
+        let known = async {
+            while reports.files.read(&id).unwrap() == started {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let left = reports.dialogs.sessions().unwrap();
+            assert!(left.is_empty(), "it still waits for the file");
+            lock.unlock().unwrap();
         };
-        soon(called.answer(&reports, Some(asks), print)).await;
-        (printed, daemon.asked())
+        let answered = called(told.to_owned()).answer(&reports, Some(Asks::Me), |_| Ok(()));
+        soon(async { tokio::join!(known, answered) }).await;
+
+        assert_eq!(
+            reports.dialogs.sessions().unwrap(),
+            [id],
+            "it is left all the same"
+        );
     }
 
     #[tokio::test]
