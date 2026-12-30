@@ -9,16 +9,9 @@ use komrade_review_api::ChangedFile;
 use komrade_review_diff::{FilePatch, FileStatus, Layout, Patch};
 
 use crate::generated::is_generated;
+use crate::since::{FileStands, Known, Marks, NewLines, NthNew, Shows};
 use crate::tree::{FolderPath, FolderView, Tree, TreeRow, TreeView};
 use crate::view::{Extent, FileView, Fold, Gutter};
-
-/// A run of lines of one file that are new since my last look, by their numbers in the file after the change.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnseenLines {
-    pub path: FilePath,
-    pub first: u32,
-    pub last: u32,
-}
 
 /// How I want a diff laid out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,32 +45,122 @@ impl DiffStyle {
 /// What the state holds of the files of a change at one head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Files {
-    /// Shared with the view that shows every file, which lays them out as they come in sight.
-    Read(Arc<ReadFiles>),
+    Read(Listings),
     /// What was said is no patch.
     Unreadable,
 }
 
 impl Files {
     /// Reads the files of a change as review says them: the patches of its files, one after the other, are its
-    /// diff. `unseen` are its lines that are new since my last look.
-    pub(crate) fn read(files: &[ChangedFile], unseen: Vec<UnseenLines>) -> Self {
+    /// diff. `marks` say how I stand with them.
+    pub(crate) fn read(files: &[ChangedFile], marks: Marks) -> Self {
         let diff: String = files.iter().map(|file| file.patch.as_str()).collect();
         match diff.parse() {
-            Ok(patch) => Self::Read(Arc::new(ReadFiles::of(Arc::new(patch), unseen))),
+            Ok(patch) => Self::Read(Listings::of(Arc::new(patch), marks)),
             Err(_) => Self::Unreadable,
         }
     }
+}
 
-    /// The same files, with other lines that are new since my last look.
-    pub(crate) fn with_unseen(self, unseen: Vec<UnseenLines>) -> Self {
-        match self {
-            Self::Read(read) => {
-                let patch = read.patches.first().cloned().unwrap_or_default();
-                Self::Read(Arc::new(ReadFiles::of(patch, unseen)))
-            }
-            Self::Unreadable => Self::Unreadable,
+/// The files of a change at one head, listed as each of [`Shows`] has them. Each list is shared with the view that shows
+/// every file, which lays them out as they come in sight.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Listings {
+    patch: Arc<Patch>,
+    /// What is counted of each file of the patch, in the order of that, so a mark counts nothing again.
+    counted: Arc<[Listed]>,
+    marks: Marks,
+    /// The files of the patch that are not new, and have something of mine that was not sent.
+    unsent: BTreeSet<usize>,
+    all: Arc<ReadFiles>,
+    /// The ones that are new, and those of `unsent`. The same as `all` while nothing is told apart.
+    new: Arc<ReadFiles>,
+}
+
+impl Listings {
+    fn of(patch: Arc<Patch>, marks: Marks) -> Self {
+        let files = patch.files().iter().enumerate();
+        let counted = files.map(|(at, file)| Listed::of(file, 0, at, 0)).collect();
+        Self::listed(patch, counted, marks, BTreeSet::new())
+    }
+
+    fn listed(
+        patch: Arc<Patch>,
+        counted: Arc<[Listed]>,
+        marks: Marks,
+        unsent: BTreeSet<usize>,
+    ) -> Self {
+        let every = 0..counted.len();
+        let all = Arc::new(ReadFiles::of(
+            &patch,
+            &counted,
+            &marks,
+            &BTreeSet::new(),
+            every.clone().collect(),
+        ));
+        let is_told_apart = |file: &usize| marks.is_new(*file) || unsent.contains(file);
+        let new: Vec<usize> = every.filter(is_told_apart).collect();
+        let is_every_one = new.len() == counted.len() && unsent.is_empty();
+        let new = match is_every_one {
+            true => Arc::clone(&all),
+            false => Arc::new(ReadFiles::of(&patch, &counted, &marks, &unsent, new)),
+        };
+        Self {
+            patch,
+            counted,
+            marks,
+            unsent,
+            all,
+            new,
         }
+    }
+
+    /// The same files, now that I stand with them as `marks` says. Which of them have something that was not sent is said
+    /// [again](Self::with_unsent).
+    pub(crate) fn marked(&self, marks: Marks) -> Self {
+        Self::listed(
+            Arc::clone(&self.patch),
+            Arc::clone(&self.counted),
+            marks,
+            BTreeSet::new(),
+        )
+    }
+
+    /// The same files, now that the ones at `paths` have something of mine that was not sent, so that they are listed among
+    /// the new ones. None when they are listed already.
+    pub(crate) fn with_unsent(&self, paths: &BTreeSet<FilePath>) -> Option<Self> {
+        let files = self.patch.files().iter().enumerate();
+        let has_some = |path: &str| paths.iter().any(|it| it.as_str() == path);
+        let unsent = files.filter(|(at, file)| !self.marks.is_new(*at) && has_some(file.path()));
+        let unsent: BTreeSet<usize> = unsent.map(|(at, _)| at).collect();
+        (unsent != self.unsent).then(|| {
+            Self::listed(
+                Arc::clone(&self.patch),
+                Arc::clone(&self.counted),
+                self.marks.clone(),
+                unsent,
+            )
+        })
+    }
+
+    /// Where the first new file is in the list of the new ones: one that is there for what was not sent may come before it.
+    pub(crate) fn first_new(&self) -> Option<usize> {
+        match self.marks.known() {
+            Known::NotYet => None,
+            Known::AllNew(_) => (self.new.count() > 0).then_some(0),
+            Known::New(_) => self.new.news.keys().next().copied(),
+        }
+    }
+
+    pub(crate) fn as_shown(&self, shows: Shows) -> &Arc<ReadFiles> {
+        match shows {
+            Shows::New => &self.new,
+            Shows::All => &self.all,
+        }
+    }
+
+    pub(crate) fn marks(&self) -> &Marks {
+        &self.marks
     }
 }
 
@@ -92,11 +175,13 @@ pub(crate) struct ReadFiles {
     /// The name that the files of each change are under in the tree. The change of a workspace that is its worktree has
     /// none.
     names: Vec<Option<String>>,
-    unseen: Vec<UnseenLines>,
+    /// The lines that are new since my last look, of each file that is told apart as new, by where it is in `listed`.
+    news: BTreeMap<usize, NewLines>,
     /// How many lines the change adds, over all its files.
     added: u32,
     /// How many lines the change removes, over all its files.
     removed: u32,
+    viewed: usize,
     /// The folders and their files, nested, in the order they are drawn.
     tree: Tree,
     /// The files in the order they are listed.
@@ -152,18 +237,44 @@ impl Listed {
 }
 
 impl ReadFiles {
-    fn of(patch: Arc<Patch>, unseen: Vec<UnseenLines>) -> Self {
-        let with_unseen: BTreeSet<&str> = unseen.iter().map(|lines| lines.path.as_str()).collect();
-        let tree = Tree::grow(patch.files().iter().map(FilePatch::path), |at, depth| {
-            let file = &patch.files()[at];
-            file_view(file, depth, with_unseen.contains(file.path()))
+    /// The `files` of `patch`, as `marks` say how I stand with them, of which the ones in `kept` are listed for what I did not
+    /// send. `counted` is what is counted of each file of it.
+    fn of(
+        patch: &Arc<Patch>,
+        counted: &[Listed],
+        marks: &Marks,
+        kept: &BTreeSet<usize>,
+        files: Vec<usize>,
+    ) -> Self {
+        let paths = files.iter().map(|&file| patch.files()[file].path());
+        let tree = Tree::grow(paths, |at, depth| {
+            let file = files[at];
+            let stands = FileStands {
+                is_kept: kept.contains(&file),
+                ..marks.of_file(file, patch.files()[file].path())
+            };
+            file_view(&patch.files()[file], depth, stands)
         });
         let mut listed = Vec::new();
+        let mut news = BTreeMap::new();
         for &(row, at) in tree.files() {
-            listed.push(Listed::of(&patch.files()[at], 0, at, row));
+            let file = files[at];
+            if let Some(lines) = marks.news_of(file) {
+                news.insert(listed.len(), lines.clone());
+            }
+            listed.push(Listed {
+                row,
+                ..counted[file]
+            });
         }
         let whole = 0..listed.len();
-        Self::with(vec![patch], vec![(None, whole)], unseen, tree, listed)
+        Self::with(
+            vec![Arc::clone(patch)],
+            vec![(None, whole)],
+            news,
+            tree,
+            listed,
+        )
     }
 
     /// The changes of a workspace that has a folder for each repository, one after the other: each with the name that its files are
@@ -171,33 +282,29 @@ impl ReadFiles {
     pub(crate) fn in_folders(changes: &[(String, Option<Arc<ReadFiles>>)]) -> Self {
         let mut patches = Vec::new();
         let mut of_changes = Vec::new();
-        let mut unseen = Vec::new();
-        // Each file as its own change lists it, with the name of its repository.
-        let mut files: Vec<(&str, &FileView, Listed)> = Vec::new();
+        // Each file as its own change lists it, with the name of its repository and what is new in it.
+        let mut files: Vec<(&str, &FileView, Listed, Option<&NewLines>)> = Vec::new();
         for (name, read) in changes {
             let first = files.len();
             if let Some(read) = read {
                 let patch = patches.len();
                 patches.extend(read.patches.iter().cloned());
-                unseen.extend(read.unseen.iter().map(|lines| UnseenLines {
-                    path: below(name, &lines.path),
-                    ..lines.clone()
-                }));
-                files.extend(read.listed.iter().filter_map(|listed| {
+                files.extend(read.listed.iter().enumerate().filter_map(|(at, listed)| {
                     let TreeRow::File(view) = &read.tree.rows()[listed.row] else {
                         return None;
                     };
-                    Some((name.as_str(), view, Listed { patch, ..*listed }))
+                    let listed = Listed { patch, ..*listed };
+                    Some((name.as_str(), view, listed, read.news.get(&at)))
                 }));
             }
             of_changes.push((Some(name.clone()), first..files.len()));
         }
         let paths = files
             .iter()
-            .map(|(name, view, _)| (*name, view.path.as_str()));
+            .map(|(name, view, ..)| (*name, view.path.as_str()));
         let names = changes.iter().map(|(name, _)| name.as_str());
         let tree = Tree::grow_in_repositories(names, paths, |at, depth| {
-            let (name, view, _) = files[at];
+            let (name, view, ..) = files[at];
             FileView {
                 path: below(name, &view.path),
                 depth,
@@ -209,24 +316,28 @@ impl ReadFiles {
             .iter()
             .map(|&(row, at)| Listed { row, ..files[at].2 })
             .collect();
-        Self::with(patches, of_changes, unseen, tree, listed)
+        let news = tree.files().iter().enumerate();
+        let news = news.filter_map(|(position, &(_, at))| Some((position, files[at].3?.clone())));
+        let news = news.collect();
+        Self::with(patches, of_changes, news, tree, listed)
     }
 
     /// The files `listed` of `patches`, with what is worked out over all of them.
     fn with(
         patches: Vec<Arc<Patch>>,
         changes: Vec<(Option<String>, Range<usize>)>,
-        unseen: Vec<UnseenLines>,
+        news: BTreeMap<usize, NewLines>,
         tree: Tree,
         listed: Vec<Listed>,
     ) -> Self {
         let (names, of_changes) = changes.into_iter().unzip();
         let mut by_path = BTreeMap::new();
-        let (mut added, mut removed) = (0, 0);
+        let (mut added, mut removed, mut viewed) = (0, 0, 0);
         for (position, listed) in listed.iter().enumerate() {
             if let TreeRow::File(view) = &tree.rows()[listed.row] {
                 added += view.added;
                 removed += view.removed;
+                viewed += usize::from(view.stands.is_viewed);
                 by_path.entry(view.path.clone()).or_insert(position);
             }
         }
@@ -234,9 +345,10 @@ impl ReadFiles {
             patches,
             of_changes,
             names,
-            unseen,
+            news,
             added,
             removed,
+            viewed,
             tree,
             widest: widest_line(&listed),
             widest_gutter: widest_gutter(&listed),
@@ -279,6 +391,16 @@ impl ReadFiles {
     /// How many changes these are the files of.
     pub(crate) fn changes(&self) -> usize {
         self.of_changes.len()
+    }
+
+    /// Whether each change has a folder of its own at the root of the tree.
+    pub(crate) fn is_in_folders(&self) -> bool {
+        self.names.iter().any(Option::is_some)
+    }
+
+    /// How many of the files I viewed as they are now.
+    pub(crate) fn viewed(&self) -> usize {
+        self.viewed
     }
 
     /// How many files the change has.
@@ -350,6 +472,16 @@ impl ReadFiles {
             row: listed.row,
             lines: listed.lines,
             gutter: listed.gutter,
+            nth: self.nth_new(position),
+        })
+    }
+
+    /// Where the file at `position` is among the new ones, when it is told apart as one.
+    fn nth_new(&self, position: usize) -> Option<NthNew> {
+        self.news.get(&position)?;
+        Some(NthNew {
+            nth: self.news.range(..=position).count(),
+            of: self.news.len(),
         })
     }
 
@@ -376,12 +508,9 @@ impl ReadFiles {
         self.widest_gutter
     }
 
-    /// The lines of the file at `path` that are new since my last look.
-    pub(crate) fn unseen_in<'a>(
-        &'a self,
-        path: &'a FilePath,
-    ) -> impl Iterator<Item = &'a UnseenLines> {
-        self.unseen.iter().filter(move |lines| lines.path == *path)
+    /// The lines of the file at `position` that are new since my last look, when it is told apart as new.
+    pub(crate) fn news_of(&self, position: usize) -> Option<&NewLines> {
+        self.news.get(&position)
     }
 }
 
@@ -395,6 +524,7 @@ pub(crate) struct ListedFile<'a> {
     /// How many lines its hunks have.
     pub(crate) lines: usize,
     pub(crate) gutter: Gutter,
+    pub(crate) nth: Option<NthNew>,
 }
 
 /// How many characters the longest line of `listed` has.
@@ -454,7 +584,7 @@ pub(crate) fn below(name: &str, path: &FilePath) -> FilePath {
     FilePath::new(format!("{name}/{path}"))
 }
 
-fn file_view(file: &FilePatch, depth: usize, unseen: bool) -> FileView {
+fn file_view(file: &FilePatch, depth: usize, stands: FileStands) -> FileView {
     let name = file.path().rsplit('/').next().unwrap_or(file.path());
     FileView {
         path: FilePath::new(file.path()),
@@ -464,7 +594,7 @@ fn file_view(file: &FilePatch, depth: usize, unseen: bool) -> FileView {
         status: file.status().clone(),
         added: file.added(),
         removed: file.removed(),
-        unseen,
+        stands,
         generated: is_generated(file.path()),
     }
 }

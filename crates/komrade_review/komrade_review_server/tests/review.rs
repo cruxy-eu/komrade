@@ -1593,7 +1593,7 @@ mod changes {
             repository: repository.clone(),
             branch: branch.clone(),
             request: "r-00000001".into(),
-            address: "claude@widgets/one".parse().unwrap(),
+            address: Some("claude@widgets/one".parse().unwrap()),
         };
         let taken = client.take_comments_to_send(take).await.unwrap().unwrap();
         assert_eq!(taken.comments, [number]);
@@ -1734,7 +1734,7 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.to_owned(),
             request: "r-00000001".into(),
-            address: "widgets/one".parse().unwrap(),
+            address: Some("widgets/one".parse().unwrap()),
         };
         client.take_comments_to_send(take).await.unwrap().unwrap();
         let another = wire::DraftError::SentToAnother { comment: number };
@@ -1773,7 +1773,7 @@ mod changes {
             repository: widgets(),
             branch: "never-was".into(),
             request: "r-00000001".into(),
-            address: "claude@widgets/one".parse().unwrap(),
+            address: Some("claude@widgets/one".parse().unwrap()),
         };
         let refused = served.client.take_comments_to_send(take.clone()).await;
         let unknown = wire::DraftError::UnknownChange {

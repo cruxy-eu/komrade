@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure};
+use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure, WrittenText};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::all_files::{AllFiles, row_at};
-use crate::files::{ListedFile, UnseenLines};
+use crate::files::ListedFile;
 use crate::options::ChangeOptions;
 use crate::selection::{self, CodePoint, Selection, SharedLine, Side};
+use crate::since::{FileStands, NewLines, NthNew};
+use crate::stamps::StampView;
 use crate::tree::TreeView;
 
 /// What the window shows of what the shown row changes.
@@ -61,6 +63,17 @@ impl From<Missing> for ChangeView {
             Missing::Unreadable => Self::Unreadable,
         }
     }
+}
+
+/// Why one change of several shows no files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoFiles {
+    /// There are none to show.
+    Missing(Missing),
+    /// It has none.
+    HasNone,
+    /// Only the new files are listed, and none of its files is new.
+    NothingNew,
 }
 
 /// What heads a change in Changes.
@@ -144,7 +157,7 @@ impl ChecksMark {
 pub struct ChangePart {
     pub head: ChangeHead,
     /// Why it shows no files, when it shows none.
-    pub missing: Option<Missing>,
+    pub no_files: Option<NoFiles>,
 }
 
 /// The files of the shown row.
@@ -176,6 +189,34 @@ pub struct FilesView {
     pub selection: Option<Selection>,
     /// The line that I clicked last to open a file whole or to go back to its diff.
     pub clicked: Option<ClickedLine>,
+    /// What I wrote on the code of these files, and is on it now.
+    pub stamps: Arc<[StampView]>,
+    /// The field for my own words, while I write some.
+    pub words: Option<WordsField>,
+    /// What I did last somewhere in the code.
+    pub acted: Option<Acted>,
+    /// Whether I did nothing among the files since they opened: what is listed may change by itself until I do.
+    pub i_did_nothing: bool,
+}
+
+/// The field for my own words on a place of the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordsField {
+    /// What tells it from the field before it.
+    pub key: u64,
+    /// What it starts with.
+    pub words: WrittenText,
+    /// The rows of the code that it is about. The field is next to them, and never over them.
+    pub rows: Range<usize>,
+    pub side: Side,
+}
+
+/// Something that I did at a place of the code, which has to be in sight then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Acted {
+    /// What tells it from what I did before it.
+    pub key: u64,
+    pub row: usize,
 }
 
 /// A line of the code, in the layout that it had when I clicked it.
@@ -243,6 +284,17 @@ impl FilesView {
 }
 
 impl InSight {
+    /// How far the code has to be scrolled down for `row` to be in sight, in lines that are `line` high, or nothing when it
+    /// is. The first `covered` rows are under a head that stays at the top.
+    pub fn to_see(self, row: usize, line: f32, covered: usize) -> Option<f32> {
+        let top = row as f32 * line;
+        let is_in_sight = top >= self.scrolled + covered as f32 * line
+            && top + line <= self.scrolled + self.height;
+        // What is around it is in sight too then.
+        let above = (self.height / 3.).max(covered as f32 * line);
+        (!is_in_sight).then(|| (top - above).max(0.))
+    }
+
     /// The rows that are in sight, of lines that are `line` high.
     pub(crate) fn rows(self, line: f32) -> Range<usize> {
         row_at(self.scrolled, line)..row_at(self.scrolled + self.height, line)
@@ -334,6 +386,27 @@ impl Code {
         }
     }
 
+    /// The selection `selection` of `before`, at the same lines of this. None when they are not there any more, or when it is
+    /// not certain which ones they are: what a stamp is on is never another thing than I selected.
+    pub(crate) fn selection_from(&self, before: &Self, selection: Selection) -> Option<Selection> {
+        let (rows, side) = (selection.rows(), selection.side());
+        let start = match (self, before) {
+            (Self::AllFiles(now), Self::AllFiles(before)) => {
+                now.rows_from(before, rows.clone(), side)?
+            }
+            (Self::File(now), Self::File(before))
+                if now.head.path_in_repository == before.head.path_in_repository =>
+            {
+                match now.layout == before.layout && now.hunks == before.hunks {
+                    true => rows.start,
+                    false => selection::same_lines(before, now, rows.clone(), side)?,
+                }
+            }
+            _ => return None,
+        };
+        selection.moved(|point| Some(start + (point.row - rows.start)))
+    }
+
     /// The head of the file I am at.
     pub fn head(&self) -> Option<FileHead> {
         match self {
@@ -358,8 +431,8 @@ pub struct FileView {
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
-    /// Whether it has a line that is new since my last look.
-    pub unseen: bool,
+    /// How I stand with it.
+    pub stands: FileStands,
     /// Whether a tool wrote it, as its path tells. The diff of such a file starts collapsed.
     pub generated: bool,
 }
@@ -409,6 +482,10 @@ pub struct FileHead {
     pub syntax: Syntax,
     /// How wide the numbers of its lines are, on each side it has.
     pub gutter: Gutter,
+    /// How I stand with the file.
+    pub stands: FileStands,
+    /// Where it is among the files that are new, when it is told apart as one.
+    pub nth: Option<NthNew>,
 }
 
 /// How many digits the numbers of the lines of a file have, on each side: a file that a change made has no old
@@ -547,25 +624,26 @@ pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
         extent: file.extent,
         syntax: Syntax::of(file.lines),
         gutter: file.gutter,
+        stands: file.view.stands,
+        nth: file.nth,
     }
 }
 
 /// The diff of `file` in `layout`, under `key`, with its lines shown or not as `fold` says.
-pub(crate) fn diff_view<'a>(
+pub(crate) fn diff_view(
     file: ListedFile<'_>,
-    unseen: impl Iterator<Item = &'a UnseenLines>,
+    news: Option<&NewLines>,
     layout: Layout,
     fold: Fold,
     key: DiffKey,
 ) -> DiffView {
-    let unseen: Vec<&UnseenLines> = unseen.collect();
     let hunks = match fold {
         Fold::Collapsed => Vec::new(),
         Fold::Expanded => file
             .patch
             .hunks()
             .iter()
-            .map(|hunk| hunk_view(hunk, layout, &unseen))
+            .map(|hunk| hunk_view(hunk, layout, news))
             .collect(),
     };
     DiffView {
@@ -576,15 +654,12 @@ pub(crate) fn diff_view<'a>(
     }
 }
 
-fn hunk_view(hunk: &Hunk, layout: Layout, unseen: &[&UnseenLines]) -> HunkView {
-    let seen = |cell: Cell<'_>| code_cell(cell, false);
-    // What is new since my last look is told by the lines of the new file, so a line of the old one is never new.
-    let perhaps_unseen = |cell: Cell<'_>| {
-        let added = cell.kind == LineKind::Added;
-        let unseen = unseen
-            .iter()
-            .any(|lines| (lines.first..=lines.last).contains(&cell.number));
-        code_cell(cell, added && unseen)
+fn hunk_view(hunk: &Hunk, layout: Layout, news: Option<&NewLines>) -> HunkView {
+    let cell = |cell: Cell<'_>| CodeCell {
+        number: cell.number,
+        kind: cell.kind,
+        unseen: news.is_some_and(|lines| lines.have(cell.kind, cell.number)),
+        text: cell.text.into(),
     };
     HunkView {
         old: hunk.old_lines(),
@@ -594,18 +669,9 @@ fn hunk_view(hunk: &Hunk, layout: Layout, unseen: &[&UnseenLines]) -> HunkView {
             .laid_out(layout)
             .into_iter()
             .map(|row| CodeRow {
-                old: row.old.map(seen),
-                new: row.new.map(perhaps_unseen),
+                old: row.old.map(cell),
+                new: row.new.map(cell),
             })
             .collect(),
-    }
-}
-
-fn code_cell(cell: Cell<'_>, unseen: bool) -> CodeCell {
-    CodeCell {
-        number: cell.number,
-        kind: cell.kind,
-        unseen,
-        text: cell.text.into(),
     }
 }

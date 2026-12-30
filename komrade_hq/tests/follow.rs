@@ -19,13 +19,16 @@ use komrade_control_server::{
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
-use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
+use komrade_hq_change::{
+    ChangeCommand, ChangeView, Extent, FetchFailure, MarksNote, Shows, TreeRow,
+};
 use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
-    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
+    ToastButton, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -66,6 +69,9 @@ use komrade_workspaces_api::{
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
+
+#[path = "follow/stamps.rs"]
+mod stamps;
 
 /// No agent runs the app.
 struct NoAgentAsks;
@@ -545,6 +551,63 @@ async fn a_file_that_i_open_whole_is_read_in_the_clone_of_review() {
         _ => false,
     };
     app.until(is_whole).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn after_i_have_seen_a_change_only_what_a_push_made_new_is_listed_and_a_viewed_file_stays_so()
+{
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let pushed = CommitId::new(&"2".repeat(40)).unwrap();
+    // As git writes it: the names of the contents say that both heads are compared with the same base.
+    let mode = "new file mode 100644\n";
+    let mut seen = held_head();
+    let named = format!("{mode}index 0000000..1234567\n");
+    seen.diff.patch = seen.diff.patch.replace(mode, &named);
+    let mut next = seen.clone();
+    next.range.head = pushed.clone();
+    let more = seen.diff.patch.replace("NOTES.md", "MORE.md");
+    next.diff.patch.push_str(&more);
+    let clones = MemoryClones::new([seen, next]);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    let mut app = App::open(&socket);
+    let marks = |view: &View| view.side.marks.clone();
+    app.until(|view| marks(view).is_some()).await;
+
+    let viewed = Command::Change(ChangeCommand::ToggleViewed);
+    app.take(Input::Command(viewed), nine());
+    app.until(|view| marks(view).is_some_and(|it| it.viewed == 1))
+        .await;
+    let seen = Command::Change(ChangeCommand::MarkSeen);
+    app.take(Input::Command(seen), nine());
+    let nothing_new = Some(MarksNote::NothingNew);
+    app.until(|view| marks(view).is_some_and(|it| it.note == nothing_new))
+        .await;
+
+    feed.set([PullRequestSummary {
+        head_commit: pushed,
+        ..pull_request()
+    }]);
+    let view = app
+        .until(|view| marks(view).is_some_and(|it| it.new == Some(1)))
+        .await;
+
+    let marks = marks(&view).expect("files that changed");
+    assert_eq!((marks.viewed, marks.files), (1, 2));
+    assert_eq!(marks.shows, Shows::All, "I am at a file that is not new");
+
+    let new = ChangeCommand::Show { shows: Shows::New };
+    app.take(Input::Command(Command::Change(new)), nine());
+    let ChangeView::Files(files) = app.hq.view().change else {
+        panic!("the files of the change");
+    };
+    let [TreeRow::File(only)] = &files.tree.rows[..] else {
+        panic!("one file is listed, and not {:?}", files.tree.rows);
+    };
+    assert_eq!(only.path.as_str(), "MORE.md");
     server.stop().await;
 }
 
@@ -1560,7 +1623,13 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
 
         let toast = said_of_an_adoption(plane).await;
         assert_eq!((toast.tone, toast.reason), (tone, says));
-        assert_eq!(toast.button.map(|button| button.copies), copies);
+        assert_eq!(
+            toast.button.map(|button| match button {
+                ToastButton::Copies(button) => button.copies,
+                ToastButton::Shows { label } => panic!("it copies, and is not {label}"),
+            }),
+            copies
+        );
         let path = DIRECTORY.into();
         assert_eq!(
             adoptions.recv().await,
