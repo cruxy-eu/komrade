@@ -153,7 +153,12 @@ domain = "sessions"
 ```
 
 It names the domain crates of its own domain, `komrade_kernel`, `komrade_text` and `kibernetika_apimachinery`, and no other crate of the workspace.
-The [`boundaries` check](../guidelines/checks.md) holds that.
+It does not name `komrade_control_api`, although that is vocabulary too: a core does not know how it is asked, and its `_server` turns an operation into an input.
+
+The directory of each feature holds at least one domain crate, and the `_server` of the feature names it.
+An `_api`, a `_client` and HQ name none, but HQ may name `komrade_agents` and `komrade_review_diff`.
+The [`boundaries` check](../guidelines/checks.md) holds all of that.
+
 `komrade_agents` lives beside `crates/komrade_sessions/`, and this line makes it a crate of the sessions.
 
 ### Test-support crates
@@ -176,7 +181,7 @@ It awaits the store it checks, so it is not sans-IO, although it touches nothing
 
 ```mermaid
 flowchart BT
-  V["Vocabulary<br/>komrade_kernel · kibernetika_apimachinery · komrade_control_api"]
+  V["Vocabulary<br/>komrade_kernel · komrade_text · kibernetika_apimachinery · komrade_control_api"]
   L["Logic<br/>the core of each group · komrade_agents · komrade_archive"]
   A["Feature APIs<br/>every _api"]
   S["App state<br/>komrade_hq_shell · each feature of the app · komrade_picker"]
