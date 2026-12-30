@@ -390,6 +390,8 @@ impl Answers {
 
     pub fn handle(&mut self, input: AnswersInput, now: Timestamp) -> Vec<AnswersEvent> {
         let before = self.all();
+        // Whoever says what waits is heard now, before anybody says how the stream stands.
+        let word_at = matches!(input, AnswersInput::Heard(_)).then_some(now);
         // The clock may have been set back.
         self.just_left_until
             .take_if(|it| *it <= now || *it > now + TOO_LATE_FOR);
@@ -398,11 +400,6 @@ impl Answers {
             AnswersInput::Heard(known) => {
                 self.asks_again(&known.waits);
                 self.known = known;
-                // Who says something is heard.
-                self.stands = Stands {
-                    connection: Connection::Live,
-                    live_at: Some(now),
-                };
                 self.looked_up
                     .retain(|_, said| *said != Some(LookedUp::NotSaid));
                 self.again_at.values_mut().for_each(|it| *it = now);
@@ -425,7 +422,7 @@ impl Answers {
         };
         events.extend(self.sends_again(now));
         self.brings_back_what_was_for_later(now);
-        events.extend(self.settles(now));
+        events.extend(self.settles(word_at, now));
         let after = self.all();
         let changed = (after != before).then_some(AnswersEvent::Changed(after));
         changed.into_iter().chain(events).collect()
@@ -768,15 +765,18 @@ impl Answers {
         }
     }
 
-    /// Sends, keeps or drops each answer that is held, the one that I gave first before the others.
-    fn settles(&mut self, now: Timestamp) -> Vec<AnswersEvent> {
+    /// Sends, keeps or drops each answer that is held, the one that I gave first before the others. `word_at` is the moment
+    /// of the word of the daemon that is taken in, if it is one.
+    fn settles(&mut self, word_at: Option<Timestamp>, now: Timestamp) -> Vec<AnswersEvent> {
         self.counts_at = None;
         self.stands = self.stands.at(now);
+        let heard_at = word_at.or(self.stands.heard_at());
         let held = self.leaves_at.iter().map(|(id, at)| (*at, id.clone()));
         let mut held: Vec<_> = held.collect();
         held.sort();
         let events = held.into_iter();
-        let events = events.filter_map(|(at, question)| self.settles_one(question, at, now));
+        let events =
+            events.filter_map(|(at, question)| self.settles_one(question, at, heard_at, now));
         events.collect()
     }
 
@@ -784,9 +784,9 @@ impl Answers {
         &mut self,
         question: QuestionId,
         leaves_at: Timestamp,
+        heard_at: Option<Timestamp>,
         now: Timestamp,
     ) -> Option<AnswersEvent> {
-        let is_heard = self.stands.heard_at();
         // The clock was set back.
         let leaves_at = leaves_at.min(now + LEAVES_AFTER);
         self.leaves_at.insert(question.clone(), leaves_at);
@@ -796,7 +796,7 @@ impl Answers {
             self.counts_at = Some(earlier.unwrap_or(counts_at));
             Holds::Until(leaves_at)
         } else {
-            match is_heard {
+            match heard_at {
                 None => Holds::NotHeard,
                 // It may be a daemon that started again, and does not have it yet.
                 Some(_) if !self.takes_it(&question) => {
@@ -933,7 +933,18 @@ mod tests {
             waits,
             ..Known::default()
         };
-        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+        hears(answers, known, now)
+    }
+
+    /// The daemon says it, and is heard.
+    fn hears(answers: &mut Answers, known: Known, now: i64) -> Vec<AnswersEvent> {
+        let mut events = answers.handle(AnswersInput::Heard(known), at(now));
+        let stands = Stands {
+            connection: Connection::Live,
+            live_at: Some(at(now)),
+        };
+        events.extend(answers.handle(AnswersInput::Stands(stands), at(now)));
+        without_changes(events)
     }
 
     /// What the decision log says of the question `a`.
@@ -953,7 +964,7 @@ mod tests {
             over: BTreeMap::from([(id(name), counts)]),
             ..Known::default()
         };
-        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+        hears(answers, known, now)
     }
 
     fn does(answers: &mut Answers, command: AnswerCommand, now: i64) -> Vec<AnswersEvent> {
@@ -1360,18 +1371,18 @@ mod tests {
         };
         let answered = |words| {
             let answered = BTreeMap::from([(id("a"), says(words))]);
-            AnswersInput::Heard(Known {
+            Known {
                 answered,
                 ..Known::default()
-            })
+            }
         };
         let mut answers = may_be_sent();
-        let events = without_changes(answers.handle(answered("Stop"), at(10)));
+        let events = hears(&mut answers, answered("Stop"), 10);
         assert!(matches!(events[..], [AnswersEvent::Dropped { .. }]));
         assert_eq!(passes(&mut answers, 30), []);
 
         let mut answers = may_be_sent();
-        let events = without_changes(answers.handle(answered("Go on"), at(10)));
+        let events = hears(&mut answers, answered("Go on"), 10);
         assert_eq!(events, []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
 

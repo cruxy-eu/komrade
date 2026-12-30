@@ -22,8 +22,8 @@ use crate::contracts::{
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
-    FirstSession, Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
-    WorkspaceParts, WorkspaceRepository, fit_together,
+    FirstSession, Layout, Placement, ToStart, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
+    WorkspaceRepository, fit_together,
 };
 
 /// The most characters of a prompt in a title.
@@ -921,17 +921,9 @@ impl Workspaces {
                 project: asked.project.clone(),
             });
         }
-        match fit_together(&touched.iter().collect::<Vec<_>>()) {
-            Ok(()) => Ok(touched),
-            Err(WorkspaceError::SameDirectory { name }) => {
-                Err(StartWorkspaceError::SameDirectory { name })
-            }
-            // One that is there twice has one directory too.
-            Err(WorkspaceError::RepositoryTwice { repository }) => {
-                let name = repository.name().to_owned();
-                Err(StartWorkspaceError::SameDirectory { name })
-            }
-        }
+        let fits = fit_together(&touched.iter().collect::<Vec<_>>());
+        fits.map_err(does_not_fit)?;
+        Ok(touched)
     }
 
     /// Every place below the directory of `project` that a worktree can be made from, with its `origin`: the
@@ -1207,15 +1199,13 @@ impl Workspaces {
 
         let directory = WorkspaceDir::new(&folder.join(address.name.as_str()))
             .map_err(|_| StartWorkspaceError::NoName)?;
-        let parts = WorkspaceParts {
-            metadata: Workspace::with_worktrees(),
+        let started = Workspace::started(ToStart {
             title: title_of(&asked.prompt).unwrap_or_else(|| address.name.to_string()),
             address,
-            placed_at: None,
             machine: self.this_machine.clone(),
             directory,
             layout,
-            prompt: Some(asked.prompt),
+            prompt: asked.prompt,
             placement: asked.placement,
             parent,
             first_session: asked.first_session,
@@ -1227,10 +1217,8 @@ impl Workspaces {
                     base: checkout.base.clone(),
                 })
                 .collect(),
-            archived_at: None,
-            unfinished: Some(Unfinished::Making),
-        };
-        let workspace = Workspace { parts };
+        });
+        let workspace = started.map_err(does_not_fit)?;
         let origins = checkouts.iter().map(|it| it.origin.clone()).collect();
         let worktrees = workspace
             .worktrees(&project)
@@ -1372,6 +1360,17 @@ fn numbered_name(name: &WorkspaceName, number: usize) -> Option<WorkspaceName> {
     let mut text = name.as_str().to_owned();
     text.truncate(WorkspaceName::LONGEST - suffix.len());
     WorkspaceName::new(&format!("{}{suffix}", text.trim_end_matches('-'))).ok()
+}
+
+/// Why no workspace starts on its repositories.
+fn does_not_fit(error: WorkspaceError) -> StartWorkspaceError {
+    match error {
+        WorkspaceError::SameDirectory { name } => StartWorkspaceError::SameDirectory { name },
+        // One that is there twice has one directory too.
+        WorkspaceError::RepositoryTwice { repository } => StartWorkspaceError::SameDirectory {
+            name: repository.name().to_owned(),
+        },
+    }
 }
 
 /// The first line of `prompt` that says something, without its control characters, cut after a word when it is long:

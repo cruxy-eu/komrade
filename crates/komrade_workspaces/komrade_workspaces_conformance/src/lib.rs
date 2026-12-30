@@ -73,6 +73,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
     };
     a_workspace(at, |it| {
         it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
+        it.layout = Layout::HoldsWorktrees;
         it.title = "authz".into();
         it.prompt = Some("authz\nfor the platform".into());
         it.parent = Some(address("kp/0.19/users"));
@@ -137,6 +138,7 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
     let at = |seconds| DateTime::from_timestamp(seconds, 0).expect("a moment");
     let later = changed(workspace("kp/main", "main"), |it| {
         it.metadata.delete(at(2_000_000_000));
+        it.layout = Layout::IsWorktree;
         it.title = "the main one".into();
         it.prompt = None;
         it.placement = Placement::Machine {
@@ -168,7 +170,6 @@ async fn a_repository_that_joins_is_kept<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
     let joined_by_the_docs = changed(workspace("kp/main", "main"), |it| {
-        it.layout = Layout::HoldsWorktrees;
         it.unfinished = Some(Unfinished::Adding {
             repository: "gitlab.com/acme/tools/docs".parse().expect("a repository"),
         });

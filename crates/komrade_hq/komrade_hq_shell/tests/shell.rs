@@ -384,6 +384,72 @@ fn a_change_that_the_daemon_does_not_know_says_so_and_is_not_tried_again() {
     assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
 }
 
+/// The daemon says that it does not know the change `one`.
+fn not_known() -> ShellInput {
+    ShellInput::Refused {
+        stream: Stream::Change(change("one")),
+        refusal: Refusal::NotKnown,
+    }
+}
+
+#[test]
+fn a_change_that_a_daemon_did_not_know_yet_is_asked_for_again_once_the_inbox_says_more() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    shell.handle(ShellInput::Heard(Stream::Change(change("two"))), morning());
+    assert_eq!(shell.handle(not_known(), noon()), []);
+
+    // The inbox is open, and says the branches that the daemon has read by now.
+    let branches = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(branches, [ShellEffect::LookAt(looked)]);
+    let stands = |shell: &Shell, name| shell.connection(&Stream::Change(change(name)));
+    assert_eq!(stands(&shell, "two"), Connection::Live);
+
+    shell.handle(ShellInput::Heard(Stream::Change(change("one"))), noon());
+    assert_eq!(stands(&shell, "one"), Connection::Live);
+    assert_eq!(shell.handle(ShellInput::Heard(Stream::Inbox), noon()), []);
+}
+
+#[test]
+fn a_change_that_is_gone_says_so_all_the_while_it_is_asked_for_again() {
+    let mut shell = live();
+    let looked = vec![change("one")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    shell.handle(not_known(), morning());
+
+    for _ in 0..2 {
+        let asked = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+        assert_eq!(asked, [ShellEffect::LookAt(looked.clone())]);
+        let of_it = Stream::Change(change("one"));
+        assert_eq!(shell.connection(&of_it), Connection::NotKnown);
+
+        assert_eq!(shell.handle(not_known(), noon()), []);
+        assert_eq!(shell.connection(&of_it), Connection::NotKnown);
+    }
+}
+
+#[test]
+fn what_the_inbox_says_while_a_change_is_asked_for_asks_nothing_and_counts_once_it_is_not_known() {
+    let mut shell = live();
+    let looked = vec![change("one")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+
+    for _ in 0..2 {
+        assert_eq!(shell.handle(ShellInput::Heard(Stream::Inbox), noon()), []);
+    }
+
+    // The branches may have come between the answer of the daemon and its way to here.
+    let again = shell.handle(not_known(), noon());
+    assert_eq!(again, [ShellEffect::LookAt(looked)]);
+    assert_eq!(shell.handle(not_known(), noon()), []);
+    assert_eq!(
+        shell.connection(&Stream::Change(change("one"))),
+        Connection::NotKnown
+    );
+}
+
 #[test]
 fn coming_to_the_front_asks_once_whichever_streams_are_live() {
     let mut shell = live();

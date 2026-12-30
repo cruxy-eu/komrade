@@ -180,7 +180,12 @@ pub enum PaletteCommand {
 impl PaletteCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::Search { .. })
+        match self {
+            Self::Search { .. } => true,
+            Self::Next | Self::Previous | Self::Choose | Self::ChooseLine { .. } | Self::Close => {
+                false
+            }
+        }
     }
 
     /// Whether it goes on while I hold its key.

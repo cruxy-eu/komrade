@@ -221,10 +221,7 @@ pub(super) fn listed(
     }
     let mut kept: Vec<_> = kept
         .into_iter()
-        .filter(|it| match among {
-            Among::All => true,
-            Among::Only(ids) => ids.contains(id_of(it)),
-        })
+        .filter(|it| among.holds(id_of(it)))
         .collect();
     let more = kept.len() > listing.most;
     kept.truncate(listing.most);

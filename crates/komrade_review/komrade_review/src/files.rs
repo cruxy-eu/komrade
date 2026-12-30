@@ -25,6 +25,9 @@ pub enum ChangeFiles {
     Fetching { head: CommitId },
     /// The commits and the files of the change at its head.
     Ready(Arc<FilesAtHead>),
+    /// The commits of this head are there, and its diff has more bytes than review [shows](crate::ReviewConfig). The next
+    /// head is read again.
+    TooLarge { head: CommitId },
     /// The commits of this head are not there, and why.
     /// They are asked for again when someone starts to look at the change, and when I refresh.
     Unavailable { head: CommitId, error: FetchError },
@@ -35,9 +38,10 @@ impl ChangeFiles {
     pub fn head(&self) -> Option<&CommitId> {
         match self {
             Self::NoPullRequest => None,
-            Self::NoBase { head } | Self::Fetching { head } | Self::Unavailable { head, .. } => {
-                Some(head)
-            }
+            Self::NoBase { head }
+            | Self::Fetching { head }
+            | Self::TooLarge { head }
+            | Self::Unavailable { head, .. } => Some(head),
             Self::Ready(files) => Some(&files.range.head),
         }
     }
@@ -48,6 +52,7 @@ impl ChangeFiles {
             Self::NoPullRequest
             | Self::NoBase { .. }
             | Self::Fetching { .. }
+            | Self::TooLarge { .. }
             | Self::Unavailable { .. } => None,
         }
     }

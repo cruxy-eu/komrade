@@ -60,6 +60,9 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | The workspace and the pull request are both gone. | `ChangeLeft`, once every source of checkouts [looked everywhere](../architecture/events.md#what-was-there-before-the-start). The days of `review.keep_marks` count from the moment that review [can tell](reviewing.md#where-marks-are-kept), which waits for the forge as well. |
 | A pull request from a fork. | No change: its head branch is in another repository. [Forks](../open-questions.md#pull-requests-from-forks) are open. |
 
+While `git rebase --apply` runs, git says nowhere which branch it rebases, and writes the name only when it stops.
+So a change with no pull request can leave when such a rebase takes long, and it is back when the rebase stops or ends.
+
 ### Heads
 
 A head is the commit that a change is at.

@@ -2218,6 +2218,25 @@ fn a_change_that_i_had_read_is_read_again_when_i_come_back_to_new_commits_of_it(
 }
 
 #[test]
+fn what_is_held_of_a_change_that_left_the_inbox_goes_once_no_row_shows_it() {
+    let is_drawn =
+        |change: &ChangeState| matches!(change.view(), ChangeView::Files(files) if files.count > 0);
+    let mut change = ChangeState::new();
+    show(&mut change, workspace_of(&["gizmos"], None));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    change.handle(ChangeInput::Gone(vec![change_in("gizmos")]));
+    assert!(is_drawn(&change), "I am looking at it");
+
+    show(&mut change, workspace_of(&["widgets"], None));
+    said_in(&mut change, "widgets", unread_at(HEAD, GREETING_PATCH));
+    show(&mut change, workspace_of(&["gizmos"], None));
+    assert!(!is_drawn(&change), "it is said again if it is there");
+
+    show(&mut change, workspace_of(&["widgets"], None));
+    assert!(is_drawn(&change), "this one did not leave");
+}
+
+#[test]
 fn a_repository_that_i_left_before_its_stream_spoke_stays_unread_until_i_am_there_again() {
     let mut change = ChangeState::with_options(every_file());
     let both = |at| workspace_of(&["gizmos", "widgets"], Some(at));
@@ -2244,4 +2263,19 @@ fn a_repository_that_i_left_is_read_once_the_whole_of_it_is_in_sight() {
 
     let in_sight = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
     assert_eq!(read_in(&in_sight), [change_in("gizmos")]);
+}
+
+#[test]
+fn a_change_that_grew_too_large_says_so_and_no_longer_shows_the_diff_of_the_head_before() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    heard(&mut change, GREETING_ROW, snapshot(ready(GREETING_PATCH)));
+    let head = || "2".repeat(40);
+    let fetching = ContentChange::FilesChanged(ChangeFiles::Fetching { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(2, fetching));
+    assert_eq!(files(&change).count, 4);
+
+    let too_large = ContentChange::FilesChanged(ChangeFiles::TooLarge { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(3, too_large));
+    assert_eq!(*change.view(), ChangeView::TooLarge);
+    assert!(change.head().is_some(), "what else is known of it stays");
 }

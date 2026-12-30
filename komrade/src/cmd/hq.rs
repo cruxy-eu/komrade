@@ -114,6 +114,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::test_program::write_program;
 
     /// What starts the app that is installed next to `komrade` in `directory`.
     fn command(directory: &TempDir, socket: Option<&str>) -> Command {
@@ -230,15 +231,7 @@ done
     fn the_app_runs_in_a_session_of_its_own_and_says_everything_in_its_log() {
         let directory = TempDir::new().unwrap();
         let mut command = command(&directory, Some("/run/k.sock"));
-        // Another process writes it: a file that a process has open for writing does not run, and a test that starts
-        // something meanwhile would hold it open.
-        let written = Command::new("/bin/sh")
-            .args(["-c", r#"printf '%s' "$1" > "$2" && chmod +x "$2""#, "sh"])
-            .arg(SCRIPT)
-            .arg(command.get_program())
-            .status()
-            .unwrap();
-        assert!(written.success());
+        write_program(Path::new(command.get_program()), SCRIPT);
 
         let mut app = command.spawn().unwrap();
         let pid = Pid::from_child(&app);

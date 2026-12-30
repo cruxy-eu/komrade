@@ -375,7 +375,61 @@ impl ChangeInput {
 impl ChangeCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::WordsTyped { .. })
+        match self {
+            Self::WordsTyped { .. } => true,
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::Scrolled
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
+            | Self::InView { .. }
+            | Self::ChangeInView { .. }
+            | Self::WholeInSight { .. }
+            | Self::Sideways { .. }
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::SelectAll
+            | Self::Copy
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Send
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::LeaveTheOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. } => false,
+        }
     }
 
     /// Whether I did something among the files with it, so that they stay as they are from then on.
@@ -563,6 +617,7 @@ enum HeldFiles {
     NoPullRequest,
     NoBase,
     Fetching,
+    TooLarge,
     Unavailable(FetchFailure),
     /// The files at one head, compared with one commit.
     At {
@@ -674,6 +729,7 @@ impl Held {
                 return Took::NothingOfItsFiles;
             }
             ChangeFiles::Fetching { .. } => HeldFiles::Fetching,
+            ChangeFiles::TooLarge { .. } => HeldFiles::TooLarge,
             ChangeFiles::Unavailable { reason, .. } => HeldFiles::Unavailable(reason),
             ChangeFiles::Ready(at) => {
                 let marks = Marks::of(at.marks);
@@ -736,6 +792,7 @@ impl Held {
             | HeldFiles::NoPullRequest
             | HeldFiles::NoBase
             | HeldFiles::Fetching
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_) => None,
         }
     }
@@ -748,6 +805,7 @@ impl Held {
             | HeldFiles::NoPullRequest
             | HeldFiles::NoBase
             | HeldFiles::Fetching
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_) => None,
         }
     }
@@ -758,6 +816,7 @@ impl Held {
             HeldFiles::NotSaid | HeldFiles::Fetching => true,
             HeldFiles::NoPullRequest
             | HeldFiles::NoBase
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_)
             | HeldFiles::At { .. } => false,
         }
@@ -786,6 +845,7 @@ impl Held {
             HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
             HeldFiles::NoBase => Err(Missing::NoBase),
             HeldFiles::Fetching => Err(Missing::Fetching),
+            HeldFiles::TooLarge => Err(Missing::TooLarge),
             HeldFiles::Unavailable(why) => Err(Missing::Unavailable(*why)),
             HeldFiles::At { files, .. } => match files {
                 Files::Read(read) => Ok(read),
@@ -813,7 +873,8 @@ pub struct ChangeState {
     /// Who went last to the change of it to go to: when that one left, the selection came to another by itself.
     went_by: SelectedBy,
     /// What each change holds, by what names it, as far as its stream said it.
-    /// It stays when the window looks elsewhere, so a change that is shown again is there at once.
+    /// It stays when the window looks elsewhere, so a change that is shown again is there at once. One that left the inbox
+    /// goes, once the shown row does not name it.
     held: BTreeMap<ChangeRef, Held>,
     /// The change I am at, one of those that the shown row names.
     on: Option<ChangeRef>,
@@ -1062,6 +1123,7 @@ impl ChangeState {
                     None => {}
                 }
                 self.show(subject, by);
+                self.let_go_of_what_is_gone();
             }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
@@ -1110,7 +1172,10 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
-            ChangeInput::Gone(changes) => self.refusals.left(changes),
+            ChangeInput::Gone(changes) => {
+                self.refusals.left(changes);
+                self.let_go_of_what_is_gone();
+            }
             // It is one of either.
             ChangeInput::TakeBack(step) => {
                 self.marking.push_back_of(step);
@@ -2014,6 +2079,14 @@ impl ChangeState {
             }
         }
         events
+    }
+
+    /// Lets go of the changes that left the inbox. What the shown row names is drawn, and stays.
+    fn let_go_of_what_is_gone(&mut self) {
+        let shown = self.subject.changes();
+        let stays = |it: &ChangeRef| shown.contains(it) || !self.refusals.is_gone(it);
+        self.held.retain(|change, _| stays(change));
+        self.whole_files.retain(|(change, _), _| stays(change));
     }
 
     /// Lets go of the lines of the files that were opened first, beyond [`WHOLE_FILES_KEPT`]. The ones of the shown changes
