@@ -74,10 +74,10 @@ pub enum KnownPullRequestsStoreError {
 /// The marks of each change, kept from one run to the next: a store of [`ChangeMarks`], one root for each change
 /// that has any.
 pub trait ChangeMarksStore: Send + Sync {
-    /// Every root that is kept, in no order. A store that was never handed one has none.
+    /// Every root that is kept, in no order, and which of them cannot be read. A store that was never handed one has none.
     fn load(
         &self,
-    ) -> impl Future<Output = Result<Vec<ChangeMarks>, Exn<ChangeMarksStoreError>>> + Send;
+    ) -> impl Future<Output = Result<LoadedChangeMarks, Exn<ChangeMarksStoreError>>> + Send;
 
     /// Keeps `marks` as the root of its change, in place of the one that was kept of that change.
     fn save(
@@ -90,6 +90,14 @@ pub trait ChangeMarksStore: Send + Sync {
         &self,
         change: &ChangeId,
     ) -> impl Future<Output = Result<(), Exn<ChangeMarksStoreError>>> + Send;
+}
+
+/// What a [`ChangeMarksStore`] keeps.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct LoadedChangeMarks {
+    pub marks: Vec<ChangeMarks>,
+    /// The changes whose marks are there, and are none that this build reads.
+    pub not_read: Vec<ChangeId>,
 }
 
 /// Why the marks of the changes were not loaded, saved or removed.

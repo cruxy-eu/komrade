@@ -441,6 +441,10 @@ impl Control {
         let couriers = CouriersHere {
             mounted: Arc::clone(&self.mounted),
         };
+        let config = QuestionsConfig {
+            letter_longest: komrade_walkie_talkie::Body::LARGEST,
+            ..config
+        };
         let questions = QuestionsServer::start(askers, couriers, stores, config, self.run);
         let (questions, events) = questions
             .await
@@ -598,7 +602,11 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ForgeAsked(_)
             | ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
-            | ReviewEvent::ChangeMarkedUnread { .. },
+            | ReviewEvent::ChangeMarkedUnread { .. }
+            | ReviewEvent::ChangeSeen { .. }
+            | ReviewEvent::ChangeMarkedUnseen { .. }
+            | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::FileMarkedUnviewed { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
             mounted.state_codes(&directory);

@@ -1,9 +1,10 @@
 //! What one change is now, for whoever has it open: the live state of a change.
 
 use crate::changes::StackPlace;
+use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
-use crate::marks::ReadState;
+use crate::marks::{FileMarks, ReadState};
 use crate::pull_request::PullRequestSummary;
 use crate::review_log::{Sits, Stands, Thread};
 use crate::source::Source;
@@ -22,6 +23,8 @@ pub struct ChangeContent {
     pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+    /// How I stand with those files. While they are not there, it says nothing of them.
+    pub marks: FileMarks,
     pub threads: ChangeThreads,
 }
 
@@ -70,8 +73,13 @@ pub enum ChangeUpdate {
         heads: ChangeHeads,
         state: Option<ReadState>,
     },
-    /// How its commits and its files stand now.
-    Files(ChangeFiles),
+    /// How its commits and its files stand now, and how I stand with them.
+    Files {
+        files: ChangeFiles,
+        marks: FileMarks,
+    },
+    /// How I stand now with the files of `at`, which are the ones that its follower was told.
+    FilesMarked { at: CommitRange, marks: FileMarks },
     /// What I wrote on its code, with where each thread is now.
     Threads(ChangeThreads),
     /// The change is no longer known: no checkout has its branch, and no forge an open pull request of it.

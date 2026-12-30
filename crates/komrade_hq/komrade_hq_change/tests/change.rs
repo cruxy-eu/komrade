@@ -16,7 +16,7 @@ use komrade_hq_shell::{
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, Checks, Concern, ContentChange,
-    FilesAtHead, HeadAt, Heads, PullRequest, ReadState,
+    FileMarks, FilesAtHead, HeadAt, Heads, PullRequest, ReadState,
 };
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -123,6 +123,7 @@ fn ready(patch: &str) -> ChangeFiles {
             removed: 0,
             patch: patch.to_owned(),
         }],
+        marks: FileMarks::default(),
     })
 }
 

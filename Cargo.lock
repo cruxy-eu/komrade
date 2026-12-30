@@ -6525,6 +6525,7 @@ dependencies = [
  "futures",
  "gpui-component",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "komrade_control_api",
  "komrade_control_client",
@@ -6951,6 +6952,7 @@ dependencies = [
 name = "komrade_review_diff"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "thiserror 2.0.17",
 ]
 

@@ -204,6 +204,11 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::HeadFetched { .. } => None,
         // Said each time I look at a change.
         ReviewEvent::ChangeRead { .. } | ReviewEvent::ChangeMarkedUnread { .. } => None,
+        // How far I am in it, file by file.
+        ReviewEvent::ChangeSeen { .. }
+        | ReviewEvent::ChangeMarkedUnseen { .. }
+        | ReviewEvent::FileViewed { .. }
+        | ReviewEvent::FileMarkedUnviewed { .. } => None,
     }
 }
 
@@ -687,6 +692,10 @@ mod tests {
             merged(KnownSince::BeforeTheStart),
             news(PullRequestNews::Edited { number: number(13) }),
             ReviewEvent::ChangeMarkedUnread { change: change() },
+            ReviewEvent::FileViewed {
+                change: change(),
+                path: "src/lib.rs".into(),
+            },
         ] {
             assert_eq!(kind(FeatureEvent::Review(event)), None);
         }

@@ -20,7 +20,10 @@ fn updates(outputs: &[Output]) -> Vec<(ChangeId, ChangeUpdate)> {
         .iter()
         .filter_map(|output| match output {
             Output::PublishChange {
-                update: ChangeUpdate::Files(_) | ChangeUpdate::Heads { .. },
+                update:
+                    ChangeUpdate::Files { .. }
+                    | ChangeUpdate::FilesMarked { .. }
+                    | ChangeUpdate::Heads { .. },
                 ..
             } => None,
             Output::PublishChange { change, update, .. } => Some((change.clone(), update.clone())),

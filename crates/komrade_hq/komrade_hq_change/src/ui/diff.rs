@@ -20,12 +20,13 @@ use komrade_review_diff::{Layout, LineKind};
 
 use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines_of_both_sides;
+use super::ring;
 use super::stamps::{NextToTheCode, OnFile, bar, frame, letter, said, under_the_parts};
 use super::{Run, Streams, head};
 use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
 use crate::stamps::{OnLine, StampView};
-use crate::state::ChangeCommand;
+use crate::state::{ChangeCommand, RingOn};
 use crate::view::{ChangePart, Code, DiffView, FileHead, FilesView, Fold, Gutter, InSight};
 use crate::words;
 
@@ -81,9 +82,17 @@ pub(super) struct Mouse {
     dragged_to: Cell<Option<CodePoint>>,
     /// Where its button went down, until it moved so far from there that this is a drag.
     pressed_at: Cell<Option<Point<Pixels>>>,
+    /// How many rings it opened.
+    rings: Cell<u64>,
 }
 
 impl Mouse {
+    /// What tells the ring that opens now from any other.
+    pub(super) fn next_ring(&self) -> u64 {
+        self.rings.set(self.rings.get() + 1);
+        self.rings.get()
+    }
+
     /// Whether it drags at `position`, with its button down.
     fn drags(&self, position: Point<Pixels>) -> bool {
         let Some(pressed_at) = self.pressed_at.get() else {
@@ -240,6 +249,7 @@ fn under_the_head(
         .flex_col()
         .on_scroll(sideways(drawing.column, left_over, run))
         .on_mouse_up(MouseButton::Left, release(drawing, run))
+        .on_mouse_up(MouseButton::Right, ring::let_go(run))
         .child(body)
 }
 
@@ -969,6 +979,10 @@ fn numbers(row: usize, on: Side, drawing: &Drawing, run: &Run) -> Div {
         .flex_none()
         .flex();
     let presses = pressed(drawing, run, move |_| at);
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |_| {
+        RingOn::Code(at)
+    });
+    let numbers = numbers.on_mouse_down(MouseButton::Right, opens);
     numbers.on_mouse_down(MouseButton::Left, move |event, window, cx| {
         // There is no word to select.
         let press = match event.click_count {
@@ -1069,6 +1083,14 @@ fn text(
         side: on,
         column: of_the_line.column_at(position),
     });
+    let of_the_line = laid_out.clone();
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |position| {
+        RingOn::Code(CodePoint {
+            row,
+            side: on,
+            column: of_the_line.character_at(position),
+        })
+    });
     let code = div().flex_none().child(styled);
     let said = said(stamps, &cell.text, drawing, run);
     let is_at_the_start = drawing.sideways.is_zero();
@@ -1098,6 +1120,7 @@ fn text(
     let code = row
         .text_color(drawing.theme.text_2)
         .cursor(CursorStyle::IBeam)
+        .on_mouse_down(MouseButton::Right, opens)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let press = match event.click_count {
                 0 | 1 => Press::Place,
@@ -1150,6 +1173,18 @@ impl LaidOutLine {
         let origin = self.layout.bounds().origin;
         let byte = line
             .closest_index_for_position(position - origin, self.layout.line_height())
+            .unwrap_or_else(|byte| byte);
+        selection::column(&self.text, byte)
+    }
+
+    /// The character of the line that is at `position`, and the end of the line right of it.
+    fn character_at(&self, position: Point<Pixels>) -> usize {
+        let Some(line) = self.layout.line_layout_for_index(0) else {
+            return 0;
+        };
+        let origin = self.layout.bounds().origin;
+        let byte = line
+            .index_for_position(position - origin, self.layout.line_height())
             .unwrap_or_else(|byte| byte);
         selection::column(&self.text, byte)
     }

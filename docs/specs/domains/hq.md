@@ -775,7 +775,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 `⌘L` and `\` do nothing there, and the way back at the top says where it leads.
 
 - **It begins as a table that fills the window**, one line for each question: its kind, what is asked, what waits for it, what is recommended, who asks and for how long that one stands still.
-  What waits is the number of a pull request when it names one, and its words otherwise.
+  What waits is the number of a pull request when its words begin with that and name no other, and all its words otherwise.
   In `Decided` the columns are what waited, my answer and the time, with my own words in quotation marks.
   A question that nobody answered says so there, and never looks like one that I answered.
 - **`⏎` or a click opens a question**, with its answers, and the list stays next to it, narrow.
@@ -797,6 +797,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   The last one leads to those before it, by a key and by "Show older ones", and what ends while I look is read again.
   The daemon tells that something ended before it is in the log, so what it tells stands there too, each question once.
   Of one that ended without my answer it says what is known of that, and what I had answered.
+  When the stream begins anew, all that was read is read again, each question in its place, because an old answer may have changed meanwhile.
 - **What is wrong is said over the list**: that what I decide now is not kept, that the log could not be read, and how many questions cannot be.
   A daemon that keeps none says so in the place of the question.
 - **A question shows all that its agent said**: what each answer leads to, what is recommended and why, what waits for it, what happens when I say nothing, and whether it can be undone.
@@ -873,8 +874,9 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `B` | The other screen |
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
+| `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
-| `esc` | Leaves the field. Without one, goes back, from a question in the Hotline to the table |
+| `esc` | Leaves the field. Without one, leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
 
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
 - **A blue frame is around the answer that `⏎` takes**, and around none where `⏎` takes none: on what nothing takes back, on what is answered in its terminal, and while there is a draft.
@@ -934,7 +936,13 @@ Both screens are two views of one state: an answer on one is there on the other.
 
 - *Assumed*: **an answer leaves after 8 seconds**, also when I left the screen.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
-  A line at the bottom of the window says what is about to leave.
+  A line in the bar at the top of the window says what is about to leave, wherever I am in HQ, with "Undo".
+  It stands in the room that the bar has free, so it covers nothing: after the tabs of the widest pane at the top, next to the subject of the open safehouse, and in the head of the Hotline and of the Briefing.
+  Where that is too little, this gives way in turn: the question, which is not there at all where it has no room for some words, then "Leaves in 6 s" becomes "6 s", then how many more there are, then the tabs, and what I said is cut last.
+  The time and "Undo" always stay, and so does the beginning of the first tab.
+  *Assumed*: of my own words it has the first 60 characters, and an answer that I chose is there whole.
+  *Assumed*: where a row of the Hotline or the Briefing itself says it already there is no line, since it would hide the answers to the next question.
+  It tells of the last one that I gave, which is the one that `⌘Z` takes back, with how many more there are, and stays while an answer cannot leave, with why.
 - **It leaves only while the daemon is heard, and only when it is known that its question still waits.**
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
@@ -943,12 +951,23 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
+  What did not leave yet comes before a question that I left for later, and before a part while the line at the top says what leaves, so that the key takes back what the line names.
   I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
-  Once the last one left it takes back nothing older, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
+  Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
 - **After that it can be changed, and not taken back.**
-  "Change" opens the question again, and what I say now is sent as a second answer that says which one it takes the place of.
-  `esc` leaves the first as it was, and the same answer again sends nothing.
+  "Change" on the question in `Decided`, or `C`, opens it again, and what I say now is sent as a [second answer](questions.md#another-answer) that says which one it takes the place of.
+  The answer that its agent has is marked among the others meanwhile.
+  It is held for 8 seconds as the first was, and "Undo" brings back what I wrote.
+  `esc` leaves the first as it was, and the same answer again sends nothing, unless it did not reach its agent.
+  A question that ended so long ago that the daemon does not have it any more is refused, which a [toast](#toasts) says.
+  A question of several parts is answered anew as a whole.
+- **`Decided` shows the answer that counts**, and at the question the first one below it, with a word when its agent was not told of the new one.
+- **"Change" is there for as long as its agent can be told**: the session that asked runs, in a workspace, and I answered from here.
+  What I am writing stays when that session ends, and the daemon refuses it then, which a [toast](#toasts) says with what I said.
+  What I typed stays while I go elsewhere, until I send it or leave it with `esc`.
+- *Assumed*: **"Change" is in `Decided` alone**, and not on the row of `Open` whose question ended while I was there.
+  "Undo" from another place takes a change back without going to its question: the first answer counts, so nothing waits for me.
 - **What cannot be turned round cannot be changed**: a release that I agreed to, or a command that I allowed.
 - **Quitting HQ within the 8 seconds sends nothing**, and the question still waits.
 - **An answer that could not be sent is sent again as it is**, because it may have arrived, and only while the daemon says that its question is open and has no answer.
@@ -1151,6 +1170,8 @@ Next to it a [heading](#headings) can be selected, for what I do in the list alo
   The card it comes to is shown, and only a key or a click of mine on the list opens it, also one that selects the card it is on already.
   So the card that is selected when the app starts stays unread until I select it.
 - **Changes opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
+  The files are there before it is known which are new.
+  Until then the first file of the change is shown, and once it is known Changes goes to the first new one, but only when I did nothing in Changes since it opened: whoever reads or scrolls already stays where they are.
   A [setting](#settings) can open it on all files, or on the overview.
 
 ## Files
@@ -1354,7 +1375,9 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **A letter works as soon as the button is down**, also before the ring is drawn.
 - **Back in the middle, letting go sets nothing.**
 - **A short press leaves it open**, for a click or a letter.
+  *Assumed*: a press is short when I let go in the middle before the ring is drawn, and the ring is there at once then.
   `esc`, a click beside it and scrolling close it.
+- *Assumed*: **left open, the mouse chooses what it is on**, the band or the row, and a click in the open middle closes the ring.
 - **Each stamp always lies in the same place.**
 - *Assumed*: **pressed on the selection, it is about that.**
   Pressed anywhere else on the code, it does first what [a click there](#the-marked-line) does, and is about that.
@@ -1375,9 +1398,21 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **It covers little of the code**: the middle is open, and the band covers about 15,500 square points.
   Its word and the row under it come on top of that.
 - *Assumed*: **`P`, `U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
-  They are for a click or their key, and the word of one is there only while I point at it.
+  What I point at there has its colour, as on the band.
+  They are for a click or their key, and the word of one is there only while I point at it, between the ring and the row.
+- **Until [voice](#voice) is built, `V` is faint in the row**, and a click on it or its key says in a toast that voice is not there yet.
 - **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
-  The circle stays where I pressed, and the way counts from there, so left is still Delete.
+  The way still counts from where I pressed, so left is still Delete.
+  The circle stays there too, and is drawn only while it lies whole in the hole of the band.
+  *Assumed*: there is always room for the widest word, so the ring does not move while I choose.
+- **The right button on the letter or the word of a stamp** is about what that stamp is on, as a click there.
+  When the code does not show all of that, no ring opens, and a toast says why.
+- **The ring closes when something else comes to the front**: the palette, another place or tab, or another window.
+  When the letting go of the button was lost, as another app came to the front, it closes too, and sets nothing.
+- **In a window that is behind another one the right button opens nothing**, and marks nothing.
+- **`--ring 600x300..660x300` draws the window with it into an image**: the button goes down at the first point and is held at the second.
+  `--ring-left-open` lets go at the first point, and points at the second.
+  Both come after `--select`.
 
 ### Stamps on the code
 
@@ -1425,7 +1460,10 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   When the diff does not have that code, the whole file opens.
 - *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.
 - *Assumed*: **the letters of the stamps do nothing in it**, but for `U`, which does what `⌫` does, and `C`.
-  The right button opens the ring on a row, and that changes its stamp.
+- **The right button opens [the ring](#the-ring) on a row**, and that changes its stamp.
+  A way or a letter of it does what it does on the code, to the stamp of that row alone, and the list stays open.
+  The ring closes when the row goes, or when its stamp is sent.
+- **A row that was sent, or is on its way, has no ring**, as its stamp does not change: `U` takes it off and "Open again" is on the row.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why.

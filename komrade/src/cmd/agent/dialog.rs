@@ -547,6 +547,7 @@ mod tests {
     async fn answer_blue(socket: &Path) {
         let list = list_once(socket, AnsweredWhere::Here).await;
         let answer = Answer {
+            instead_of: None,
             id: list.questions[0].question.id.clone(),
             given: vec![PartGiven {
                 answers: [2].into(),

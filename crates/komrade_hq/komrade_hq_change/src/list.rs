@@ -10,6 +10,7 @@ use komrade_review_api::{
 
 use crate::drafting::path_of;
 use crate::files::below;
+use crate::ring::Ring;
 use crate::view::{FileView, Fold};
 
 /// Who can be sent what I write on the code of a row.
@@ -89,6 +90,8 @@ pub struct StampsView {
     /// Whether the list has something to show.
     pub are_there: bool,
     pub list: Option<StampList>,
+    /// The ring of the stamps, from the press that opens it on.
+    pub ring: Option<Ring>,
 }
 
 impl StampsView {

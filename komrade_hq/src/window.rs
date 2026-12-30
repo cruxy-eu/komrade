@@ -1,6 +1,7 @@
 //! The window: it holds the state and the view of every feature, hands the state what happens, and draws what it
 //! shows.
 
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1130,11 +1131,23 @@ impl Render for HqWindow {
         let last = at_the_top.max_by_key(|pane| pane.place.left);
         let last = last.map(|pane| pane.id);
         let is_alone = view.tabs.panes.len() == 1;
+        // It is in the bar at the top of the window, in the pane that has the most room there.
+        let widest = view.tabs.panes.iter().filter(|pane| pane.place.top == 0);
+        let widest = widest.max_by_key(|pane| (pane.place.width, Reverse(pane.place.left)));
+        let widest = widest.map(|pane| pane.id);
+        let leaves = || {
+            let (leaves, run) = (view.questions.leaves.as_ref()?, &run_in_the_questions);
+            let (now, zone) = (around.now, around.zone);
+            Some(komrade_hq_questions::ui::leaves(
+                leaves, now, zone, &theme, run,
+            ))
+        };
         let mut pane = |pane: &PaneView<'_>| {
             let (is_first, is_last) = (first == Some(pane.id), last == Some(pane.id));
             let beside = Beside {
                 before: (is_first && is_without)
                     .then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
+                leaves: leaves().filter(|_| widest == Some(pane.id)),
                 after: (is_last && view.files == FileTree::Hidden).then(|| {
                     let run = &run_in_the_change;
                     komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
@@ -1203,7 +1216,9 @@ impl Render for HqWindow {
                     zone: around.zone,
                 };
                 let run = &run_in_the_mail;
-                let place = self.mail.place(before(), view.mail, around, &theme, run);
+                let place = self
+                    .mail
+                    .place(before(), leaves(), view.mail, around, &theme, run);
                 Some(place.into_any_element())
             }
             Screen::Questions | Screen::Briefing => {
@@ -1434,6 +1449,7 @@ mod tests {
     use komrade_hq_inbox::{AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
+    use komrade_hq_theme::bits::HEAD_HEIGHT;
     use komrade_hq_theme::theme;
     use tokio::sync::Semaphore;
 
@@ -1521,6 +1537,112 @@ mod tests {
         assert_eq!(written(&mut cx), mine);
         let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
         assert_eq!(in_the_field.as_ref(), "1 of them, j");
+    }
+
+    /// Where what is about to leave has little room, and where it has much.
+    const SMALL_AND_LARGE: [(f32, f32); 2] = [(1000., 700.), (1440., 860.)];
+
+    /// How wide `name` is in a window of that size.
+    fn wide_at(
+        cx: &mut VisualTestContext,
+        (width, height): (f32, f32),
+        name: &'static str,
+    ) -> Pixels {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        cx.debug_bounds(name).expect("it is drawn").size.width
+    }
+
+    /// Where the "+" after the tabs begins in a window of each of these sizes.
+    fn new_tab_in_each(cx: &mut VisualTestContext) -> [Pixels; 2] {
+        SMALL_AND_LARGE.map(|(width, height)| {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.debug_bounds("new tab").expect("it is drawn").left()
+        })
+    }
+
+    /// Answers a question and goes back to the workspace while that is held.
+    fn answers_and_goes_back(cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("g h enter");
+        cx.run_until_parked();
+        // The questions came just now, and what answers rests that long.
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_keystrokes("1");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("undo what leaves").is_none(),
+            "its row says it"
+        );
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+    }
+
+    /// Makes the window narrower and narrower while an answer is held.
+    fn undo_stays_and_the_question_is_cut_first(cx: &mut VisualTestContext) {
+        let mut widest_answer = px(0.);
+        for width in [1440., 1100., 1000., 900., 720.] {
+            cx.simulate_resize(size(px(width), px(860.)));
+            cx.run_until_parked();
+            let mut bounds = |name| cx.debug_bounds(name).expect("it is drawn");
+            let (undo, answer) = (bounds("undo what leaves"), bounds("what i said"));
+            assert!(
+                undo.right() <= px(width) && undo.bottom() <= px(HEAD_HEIGHT),
+                "{width}: {undo:?}"
+            );
+            widest_answer = widest_answer.max(answer.size.width);
+            if let Some(question) = cx.debug_bounds("what it answers") {
+                assert!(question.size.width >= px(60.), "{width}: it can be read");
+                assert_eq!(
+                    answer.size.width, widest_answer,
+                    "{width}: the question is cut first"
+                );
+            }
+        }
+    }
+
+    /// It measures text with the fonts of the app, as a picture does: this is what the window looks like.
+    #[gpui::test]
+    fn what_is_about_to_leave_is_said_over_the_workspace_and_a_click_takes_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        let fonts = Arc::new(gpui_apple::AppleTextSystem::new());
+        let mut app = TestAppContext::build_with_text_system(cx.dispatcher.clone(), None, fonts);
+        let feed = Feed::FixturesQuestions(fixtures::QuestionsScene::EachKind);
+        let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, &mut app);
+        let before = new_tab_in_each(&mut cx);
+        answers_and_goes_back(&mut cx);
+        assert_eq!(new_tab_in_each(&mut cx), before, "no tab moves");
+        let [small, large] = SMALL_AND_LARGE.map(|it| wide_at(&mut cx, it, "what i said"));
+        assert_eq!(small, large, "it is whole in the small window too");
+        undo_stays_and_the_question_is_cut_first(&mut cx);
+
+        let undo = cx.debug_bounds("undo what leaves").expect("it is drawn");
+        cx.simulate_click(undo.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let leaves = cx.update(|_, cx| hq.read(cx).hq.view().questions.leaves.clone());
+        assert_eq!(leaves, None);
+        assert!(cx.debug_bounds("undo what leaves").is_none());
+    }
+
+    /// It measures text with the font that gpui has for tests, in which every character is as wide as an `m`. So the tab is
+    /// wider than in the app, as one with a longer name is there, and the bar of the small window has too little room.
+    #[gpui::test]
+    fn a_long_tab_gives_way_after_the_words_of_the_time_and_before_what_i_said(
+        cx: &mut TestAppContext,
+    ) {
+        let feed = Feed::FixturesQuestions(fixtures::QuestionsScene::EachKind);
+        let (_hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        let [before, _] = new_tab_in_each(&mut cx);
+        answers_and_goes_back(&mut cx);
+        let [after, _] = new_tab_in_each(&mut cx);
+        assert!(after < before, "the tab is as wide as before: {after:?}");
+        let mut widths = |name| SMALL_AND_LARGE.map(|it| wide_at(&mut cx, it, name));
+        let [short, whole] = widths("when it leaves");
+        assert!(short < whole, "the time has its words still: {short:?}");
+        let [small, large] = widths("what i said");
+        assert_eq!(small, large, "what I said is whole");
+        undo_stays_and_the_question_is_cut_first(&mut cx);
     }
 
     #[gpui::test]
@@ -2333,6 +2455,7 @@ mod tests {
         use komrade_hq_change::{ChangeCommand, DiffStyle};
 
         let (hq, mut cx) = window(cx);
+        cx.update(|window, _| window.activate_window());
         cx.simulate_resize(size(px(1440.), px(900.)));
         cx.simulate_keystrokes("cmd-shift-d");
         let path = komrade_hq_shell::FilePath::new("Cargo.toml");
@@ -2403,6 +2526,263 @@ mod tests {
         let last = cx.debug_bounds("numbers:18").expect("the last line");
         click(&mut cx, point(in_the_code.x, last.bottom() + px(30.)), 1);
         assert_eq!(selected(&mut cx), None);
+    }
+
+    /// The right button goes down at `at`, `by` from there the mouse is moved, and it is let go when `then` says so.
+    fn right_button(
+        cx: &mut VisualTestContext,
+        at: gpui::Point<Pixels>,
+        by: (f32, f32),
+        then: LetGo,
+    ) {
+        let (right, no_keys) = (MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, right, no_keys);
+        cx.run_until_parked();
+        let to = at + point(px(by.0), px(by.1));
+        if to != at {
+            cx.simulate_mouse_move(to, right, no_keys);
+        }
+        if then == LetGo::Now {
+            cx.simulate_mouse_up(to, right, no_keys);
+        }
+        cx.run_until_parked();
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum LetGo {
+        Now,
+        Later,
+    }
+
+    /// Lets so much time pass that a ring is drawn, when there is one.
+    fn the_ring_is_drawn(cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            cx.executor().advance_clock(Duration::from_millis(200));
+            cx.run_until_parked();
+        }
+    }
+
+    /// The letters of the stamps that were set on the line `line` of the new Cargo.toml.
+    fn stamps_on(
+        hq: &Entity<HqWindow>,
+        line: u32,
+        cx: &mut VisualTestContext,
+    ) -> Vec<&'static str> {
+        let files = files_in(hq, cx);
+        let on_it = files.stamps.iter().filter(|it| {
+            let is_there = it.place.new.is_some_and(|span| span.start == line);
+            it.path.as_str() == "Cargo.toml" && is_there
+        });
+        on_it
+            .map(|it| komrade_hq_change::words::stamp(it).0)
+            .collect()
+    }
+
+    #[gpui::test]
+    fn a_quick_move_with_the_right_button_sets_a_stamp_and_no_ring_is_seen(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let numbers = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let in_the_code = point(numbers.right() + px(60.), numbers.center().y);
+        for (at, by, letter) in [
+            (numbers.center(), (0., 40.), "B"),
+            (in_the_code, (-40., 0.), "D"),
+            (in_the_code, (300., 0.), "K"),
+        ] {
+            right_button(&mut cx, at, by, LetGo::Now);
+            assert!(cx.debug_bounds("ring").is_none());
+            assert_eq!(stamps_on(&hq, 5, &mut cx), [letter]);
+            assert_eq!(stamps_in(&hq, &mut cx).ring, None);
+            the_ring_is_drawn(&mut cx);
+            assert!(cx.debug_bounds("ring").is_none(), "also not later");
+        }
+    }
+
+    #[gpui::test]
+    fn the_ring_is_drawn_while_the_button_is_down_and_says_the_word_of_the_way_i_go(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let (right, no_keys) = (MouseButton::Right, gpui::Modifiers::default());
+        let at = point(
+            px(700.),
+            cx.debug_bounds("numbers:12")
+                .expect("it is drawn")
+                .center()
+                .y,
+        );
+        right_button(&mut cx, at, (0., 0.), LetGo::Later);
+        assert!(cx.debug_bounds("ring").is_none(), "not yet");
+        the_ring_is_drawn(&mut cx);
+        let ring = cx.debug_bounds("ring").expect("now it is");
+        assert_eq!((ring.center(), ring.size), (at, size(px(168.), px(168.))));
+        let row = cx
+            .debug_bounds("in-the-row:P")
+            .expect("the row is under it");
+        assert_eq!(row.center().y, at.y + px(133.));
+        assert!(cx.debug_bounds("ring-circle").is_some());
+        assert!(cx.debug_bounds("ring-word").is_none());
+
+        cx.simulate_mouse_move(at + point(px(50.), px(0.)), right, no_keys);
+        let word = cx.debug_bounds("ring-word").expect("its word is beside it");
+        assert_eq!(word.left(), at.x + px(94.));
+        assert_eq!((word.center().y, word.size.height), (at.y, px(24.)));
+        cx.simulate_mouse_move(at + point(px(0.), px(-50.)), right, no_keys);
+        let word = cx.debug_bounds("ring-word").expect("its word is over it");
+        assert_eq!((word.center().x, word.bottom()), (at.x, at.y - px(94.)));
+
+        cx.simulate_mouse_move(at, right, no_keys);
+        assert!(cx.debug_bounds("ring-word").is_none());
+        let before = files_in(&hq, &mut cx).stamps;
+        cx.simulate_mouse_up(at, right, no_keys);
+        let files = files_in(&hq, &mut cx);
+        assert_eq!(
+            (stamps_in(&hq, &mut cx).ring, files.stamps),
+            (None, before),
+            "nothing is set"
+        );
+        assert!(files.selection.is_some(), "the line stays marked");
+    }
+
+    #[gpui::test]
+    fn a_short_press_leaves_the_ring_for_a_click_a_letter_or_to_be_closed(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let numbers = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let at = point(px(700.), numbers.center().y);
+        let opens = |cx: &mut VisualTestContext| {
+            right_button(cx, at, (0., 0.), LetGo::Now);
+            the_ring_is_drawn(cx);
+            assert!(cx.debug_bounds("ring").is_some());
+        };
+
+        opens(&mut cx);
+        let keep = cx.debug_bounds("way:K").expect("it is on the ring");
+        click(&mut cx, keep.center(), 1);
+        assert_eq!(stamps_on(&hq, 5, &mut cx), ["K"]);
+        assert!(cx.debug_bounds("ring").is_none());
+
+        opens(&mut cx);
+        cx.simulate_keystrokes("t");
+        assert_eq!(stamps_on(&hq, 5, &mut cx), ["T"]);
+        assert!(cx.debug_bounds("ring").is_none());
+
+        opens(&mut cx);
+        let another = cx.debug_bounds("numbers:2").expect("it is drawn");
+        click(&mut cx, another.center(), 1);
+        let files = files_in(&hq, &mut cx);
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None);
+        let marked = files.selection.map(|it| it.rows());
+        assert_eq!(marked, Some(5..6), "the click marked nothing");
+
+        opens(&mut cx);
+        for (by, stays) in [(0., true), (-10., false)] {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(by))),
+                ..gpui::ScrollEvent::default()
+            });
+            assert_eq!(stamps_in(&hq, &mut cx).ring.is_some(), stays, "{by}");
+        }
+
+        opens(&mut cx);
+        cx.simulate_keystrokes("j");
+        let files = files_in(&hq, &mut cx);
+        assert_eq!(
+            (stamps_in(&hq, &mut cx).ring, files.selection.is_some()),
+            (None, true)
+        );
+        assert_eq!(cx.update(|_, cx| hq.read(cx).hq.focus()), Focus::Tab);
+
+        opens(&mut cx);
+        let voice = cx.debug_bounds("in-the-row:V").expect("it is in the row");
+        click(&mut cx, voice.center(), 1);
+        let toasts = cx.update(|_, cx| hq.read(cx).hq.view().toasts.to_vec());
+        assert!(
+            toasts
+                .iter()
+                .any(|it| it.toast.title == "Voice is not there yet")
+        );
+    }
+
+    #[gpui::test]
+    fn the_right_button_opens_nothing_in_a_window_behind_another_one(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let line = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        for (is_in_front, opens) in [(false, false), (true, true)] {
+            match is_in_front {
+                true => cx.update(|window, _| window.activate_window()),
+                false => cx.deactivate_window(),
+            }
+            cx.run_until_parked();
+            right_button(&mut cx, line.center(), (0., 0.), LetGo::Now);
+            let files = files_in(&hq, &mut cx);
+            assert_eq!(files.selection.is_some(), opens);
+            assert_eq!(stamps_in(&hq, &mut cx).ring.is_some(), opens);
+        }
+    }
+
+    #[gpui::test]
+    fn the_ring_closes_when_something_else_comes_to_the_front(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let line = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let opens = |cx: &mut VisualTestContext| {
+            right_button(cx, line.center(), (0., 0.), LetGo::Now);
+            assert!(stamps_in(&hq, cx).ring.is_some());
+        };
+        for command in [
+            ShellCommand::Open(Page::DISPLAY_OPTIONS),
+            ShellCommand::Show(Screen::WalkieTalkie),
+        ] {
+            opens(&mut cx);
+            // As the menu bar runs it, which no key of the ring is before.
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Shell(command.clone()), window, cx);
+                });
+            });
+            assert_eq!(stamps_in(&hq, &mut cx).ring, None, "{command:?}");
+            cx.simulate_keystrokes("escape");
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    let back = ShellCommand::Show(Screen::Workspace);
+                    hq.command(Command::Shell(back), window, cx);
+                });
+            });
+            cx.run_until_parked();
+        }
+        opens(&mut cx);
+        cx.deactivate_window();
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None, "the window is left");
+    }
+
+    #[gpui::test]
+    fn at_an_edge_the_ring_moves_in_and_the_way_counts_from_where_i_pressed(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let line = cx.debug_bounds("numbers:0").map(|it| it.center().y);
+        let line = line.or_else(|| cx.debug_bounds("numbers:1").map(|it| it.center().y));
+        let line = line.expect("the first line is drawn");
+        cx.simulate_resize(size(px(1440.), line + px(100.)));
+        let numbers = cx.debug_bounds("numbers:2").expect("it is drawn");
+        let at = point(px(700.), numbers.center().y);
+        right_button(&mut cx, at, (-40., 0.), LetGo::Later);
+        the_ring_is_drawn(&mut cx);
+        let ring = cx.debug_bounds("ring").expect("it is drawn");
+        assert_ne!(ring.center().y, at.y);
+        assert!(
+            cx.debug_bounds("ring-circle").is_none(),
+            "it would lie on the band"
+        );
+        let word = cx.debug_bounds("ring-word").expect("left is Delete");
+        assert_eq!(word.right(), at.x - px(94.));
+        cx.simulate_mouse_up(
+            at + point(px(-40.), px(0.)),
+            MouseButton::Right,
+            gpui::Modifiers::default(),
+        );
+        assert_eq!(stamps_on(&hq, 2, &mut cx), ["D"]);
     }
 
     #[gpui::test]
@@ -2582,6 +2962,56 @@ mod tests {
         assert_eq!(selection.rows(), 17..18, "the second one of the file");
         let focus = cx.update(|_, cx| hq.read(cx).hq.focus());
         assert_eq!(focus, Focus::Tab);
+    }
+
+    #[gpui::test]
+    fn the_right_button_on_a_row_of_the_list_changes_its_stamp_and_leaves_the_list_open(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{ListRow, RowStands, words};
+
+        let (hq, mut cx) = with_the_list(cx);
+        let rows = |cx: &mut VisualTestContext| {
+            let list = stamps_in(&hq, cx).list.expect("the list is open");
+            let rows = list.rows.into_iter().filter_map(|row| match row {
+                ListRow::Stamp(row) => Some((row.number, words::kind(row.kind).0, row.stands)),
+                ListRow::Change(_) | ListRow::Resolved { .. } => None,
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let row = |cx: &mut VisualTestContext, number: u32| {
+            let name: &'static str = format!("stamp:{number}").leak();
+            cx.debug_bounds(name).expect("the row is drawn").center()
+        };
+        let before = rows(&mut cx);
+        let not_sent = before.iter().find(|it| it.2 == RowStands::NotSent);
+        let (number, ..) = *not_sent.expect("one was not sent");
+        let letter = |cx: &mut VisualTestContext| {
+            let rows = rows(cx);
+            rows.iter().find(|it| it.0 == number).expect("it stays").1
+        };
+
+        let at = row(&mut cx, number);
+        right_button(&mut cx, at, (0., 40.), LetGo::Now);
+        assert_eq!(letter(&mut cx), "B");
+        right_button(&mut cx, at, (0., 0.), LetGo::Now);
+        the_ring_is_drawn(&mut cx);
+        assert!(cx.debug_bounds("ring").is_some());
+        cx.simulate_keystrokes("m");
+        assert_eq!(letter(&mut cx), "M");
+        assert!(cx.debug_bounds("ring").is_none());
+        right_button(&mut cx, at, (0., 0.), LetGo::Now);
+        cx.simulate_keystrokes("escape");
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None);
+        assert_eq!(rows(&mut cx).len(), before.len(), "the list is there still");
+
+        let sent = before.iter().find(|it| it.2 == RowStands::Sent);
+        let sent = row(&mut cx, sent.expect("one was sent").0);
+        let now = rows(&mut cx);
+        right_button(&mut cx, sent, (0., 40.), LetGo::Now);
+        right_button(&mut cx, sent, (0., 0.), LetGo::Now);
+        assert_eq!(stamps_in(&hq, &mut cx).ring, None);
+        assert_eq!(rows(&mut cx), now);
     }
 
     #[gpui::test]

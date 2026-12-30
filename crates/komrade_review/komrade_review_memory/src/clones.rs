@@ -1,6 +1,6 @@
 //! Review's clones in memory.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use exn::OptionExt;
@@ -26,10 +26,13 @@ type FileAt = (Repository, CommitId, String);
 ///
 /// A head that they hold is there at once, and one that they do not hold cannot be fetched: nothing is behind them
 /// to fetch from. It is what `komrade-dev` and the tests read every diff in.
+/// One that they let go of is still there, as in a clone whose garbage nobody collected: fetching it keeps it again.
 /// A clone is the same clones, so a test keeps one while review uses another.
 #[derive(Debug, Clone, Default)]
 pub struct MemoryClones {
     heads: Arc<Mutex<BTreeMap<(Repository, CommitId), MemoryHead>>>,
+    /// The heads that they keep, and did not let go of.
+    kept: Arc<Mutex<BTreeSet<(Repository, CommitId)>>>,
     files: Arc<Mutex<BTreeMap<FileAt, FileAtHead>>>,
 }
 
@@ -46,6 +49,7 @@ impl MemoryClones {
     /// The clones hold `head` from now on, in the place of what they held of that commit.
     pub fn hold(&self, head: MemoryHead) {
         let key = (head.repository.clone(), head.range.head.clone());
+        self.keep(key.clone());
         self.heads
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -68,6 +72,11 @@ impl MemoryClones {
             .insert(at, file);
     }
 
+    fn keep(&self, head: (Repository, CommitId)) {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.insert(head);
+    }
+
     fn held(&self, repository: &Repository, head: &CommitId) -> Option<MemoryHead> {
         self.heads
             .lock()
@@ -82,6 +91,7 @@ impl Clones for MemoryClones {
         let held = self
             .held(&head.repository, &head.head)
             .ok_or_raise(|| FetchError::Unreachable)?;
+        self.keep((held.repository, held.range.head.clone()));
         Ok(held.range)
     }
 
@@ -154,6 +164,22 @@ impl Clones for MemoryClones {
             None => CommitsSince::NotAnAncestor,
         })
     }
+
+    async fn heads(&self, repository: &Repository) -> exn::Result<Vec<CommitId>, ReadError> {
+        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        let of_it = kept.iter().filter(|(of, _)| of == repository);
+        Ok(of_it.map(|(_, head)| head.clone()).collect())
+    }
+
+    async fn let_go(
+        &self,
+        repository: &Repository,
+        heads: &[CommitId],
+    ) -> exn::Result<(), ReadError> {
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.retain(|(of, head)| of != repository || !heads.contains(head));
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -222,6 +248,22 @@ mod tests {
             clones.fetch(&wanted(commit("b"))).await.expect("held"),
             head().range
         );
+    }
+
+    #[tokio::test]
+    async fn a_head_that_was_let_go_is_read_as_before_and_kept_again_once_it_is_fetched() {
+        let clones = MemoryClones::new([head()]);
+        let kept = async || clones.heads(&repository()).await.expect("listed");
+        assert_eq!(kept().await, [commit("b")]);
+
+        let let_go = clones.let_go(&repository(), &[commit("b")]).await;
+        let_go.expect("let go");
+        assert_eq!(kept().await, []);
+        let diff = clones.read(&repository(), &head().range).await;
+        assert_eq!(diff.expect("its commits are there"), head().diff);
+
+        clones.fetch(&wanted(commit("b"))).await.expect("held");
+        assert_eq!(kept().await, [commit("b")]);
     }
 
     #[tokio::test]

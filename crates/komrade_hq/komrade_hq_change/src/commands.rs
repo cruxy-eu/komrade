@@ -5,6 +5,7 @@ use komrade_review_api::StampKind;
 
 use crate::list::ListCommand;
 use crate::options::FileTree;
+use crate::ring::RingInput;
 use crate::state::{ChangeCommand, ChangeState};
 use crate::tree::TreeRow;
 use crate::view::{ChangeView, Code, FilesView};
@@ -207,6 +208,16 @@ pub(crate) fn in_the_list(key: &str) -> Option<ChangeCommand> {
         _ => return None,
     };
     Some(ChangeCommand::InTheList(command))
+}
+
+/// The command that `key` runs while the ring is there. One that is on it does what it does without the ring, and any other
+/// closes it.
+pub(crate) fn on_the_ring(key: &str) -> ChangeCommand {
+    let close = ChangeCommand::Ring(RingInput::Close);
+    match key {
+        "v" => ChangeCommand::Speak,
+        key => command_for(STAMPS, key, Focus::Tab).unwrap_or(close),
+    }
 }
 
 /// The same while I may go on typing words whose field closed by itself: only a key that is no text does something.

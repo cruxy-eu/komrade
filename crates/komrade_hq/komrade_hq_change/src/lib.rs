@@ -26,6 +26,7 @@
 //! | [`StampView`], [`OnLine`], [`on_line`], [`at_the_numbers`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
 //! | [`Write`], [`Wrote`], [`NotWritten`] | What review is asked to do with that, one thing after the other, and what came of it. |
 //! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
+//! | [`ring`], [`RingOn`] | The ring of the stamps: where its parts are, what a move of the mouse on it means, and what I open it on. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
 //! | [`fixtures`] | What changes hold, to show without a daemon. |
@@ -69,6 +70,7 @@ pub mod fixtures;
 mod generated;
 mod list;
 mod options;
+pub mod ring;
 mod selection;
 mod sending;
 mod side;
@@ -98,7 +100,7 @@ pub use selection::{
 pub use side::{ChangedView, FilesMessage, Listing, SideNote, SideView};
 pub use stamps::{Asks, Covers, NoPlace, OnLine, StampView, Strength, at_the_numbers, on_line};
 pub use state::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, Subject,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, RingOn, Subject,
 };
 pub use tree::{FolderPath, FolderView, Holds, TreeRow, TreeView, UnchangedFile};
 pub use view::{

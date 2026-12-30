@@ -10,6 +10,7 @@ use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 use crate::drafting::{Does, NotWritten};
 use crate::list::{RowPlace, RowStands, StampRow};
 use crate::options::{DiffScope, FileTree};
+use crate::ring::InRow;
 use crate::sending::{Behind, CannotSend};
 use crate::side::{Listing, SideNote};
 use crate::stamps::{NoPlace, StampView};
@@ -336,6 +337,31 @@ pub fn kind(kind: Option<StampKind>) -> (&'static str, &'static str) {
         None => ("C", ""),
     }
 }
+
+/// The letter and the word of what lies in the row under the ring.
+pub fn in_the_row(it: InRow) -> (&'static str, &'static str) {
+    match it {
+        InRow::ProveIt => kind(Some(StampKind::ProveIt)),
+        InRow::TakeOff => ("U", "Take off"),
+        InRow::MyWords => ("C", "My words"),
+        InRow::Voice => ("V", "Voice"),
+    }
+}
+
+/// What the window says when I press the right button on a stamp that the code does not have to its end.
+pub(crate) fn no_ring() -> Toast {
+    Toast {
+        about: ToastSubject::new("stamps"),
+        tone: ToastTone::Warning,
+        title: "The ring did not open".to_owned(),
+        reason: "The code here does not show all that this stamp is on. Show the whole file, or change the stamp in the list.".to_owned(),
+        button: None,
+    }
+}
+
+/// What the window says when I want to speak, until voice is built, and what I can do.
+pub const NO_VOICE: &str = "Voice is not there yet";
+pub const WRITE_THEM: &str = "C writes words of my own.";
 
 /// What the field for my own words says while it is empty.
 pub const MY_WORDS: &str = "My words on this";
