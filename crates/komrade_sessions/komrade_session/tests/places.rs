@@ -393,6 +393,34 @@ fn an_adopted_session_gets_the_name_of_its_place_when_its_terminal_is_started_ag
 }
 
 #[test]
+fn a_session_whose_terminal_is_started_again_takes_none_of_one_that_is_down() {
+    let adopted = Session {
+        name: Some(name("claude")),
+        ..session(ID, "fix-inbox")
+    };
+    let down = Session {
+        path: PathBuf::from("/elsewhere"),
+        ..session("down", "komrade/fix-inbox/claude-2")
+    };
+    let mine = [("komrade/fix-inbox/claude", "/elsewhere")];
+    let mut sessions = sessions(&[adopted, down], &mine);
+    adopt(&mut sessions);
+
+    let outputs = ask(
+        &mut sessions,
+        Request::Open {
+            query: ID.to_owned(),
+            how: Show::LastUsed,
+        },
+    );
+
+    let [Output::Start { start, .. }] = &outputs[..] else {
+        panic!("{outputs:?}");
+    };
+    assert_eq!(start.name, terminal("komrade/fix-inbox/claude-3"));
+}
+
+#[test]
 fn a_session_that_an_older_komrade_wrote_again_keeps_its_place_and_its_name() {
     let mut sessions = sessions(
         &[session(ID, "komrade/fix-inbox/claude")],

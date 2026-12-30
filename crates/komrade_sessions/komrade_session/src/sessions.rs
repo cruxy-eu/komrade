@@ -931,7 +931,8 @@ impl Sessions {
     }
 
     /// The other sessions that the same worktree was made for, as when I removed it by hand and made it again. It is the
-    /// one of the newest of them: an older one that does not run holds up nothing, so that one of them can be removed.
+    /// one of the newest of them: an older one that does not run holds up nothing, so that one of them can be removed. One
+    /// that has the name of the terminal of `session`, as two could before, does not run either: it is that of `session`.
     fn others_with_the_worktree_of(&self, session: &Session) -> Vec<&Session> {
         let made = (session.created_at, &session.id);
         self.records
@@ -939,7 +940,9 @@ impl Sessions {
             .filter(|other| other.id != session.id && self.takes_worktree_along(other))
             .filter(|other| self.directory_of(other) == self.directory_of(session))
             .filter(|other| {
-                (other.created_at, &other.id) > made || self.live.may_have(&other.terminal())
+                let terminal = other.terminal();
+                let may_run = terminal != session.terminal() && self.live.may_have(&terminal);
+                (other.created_at, &other.id) > made || may_run
             })
             .collect()
     }
@@ -1314,13 +1317,15 @@ impl Sessions {
         Plan::steps(Pending::of(About::EndShells, steps))
     }
 
-    /// The names that a new terminal cannot have: those of what is alive, and of the sessions whose terminal is down. Such
-    /// a one would take the new terminal for its own, and end it with itself.
+    /// The names that a new terminal cannot have: those of what is alive, and of the sessions whose terminal is down, but
+    /// for `but`. Such a one would take the new terminal for its own, and end it with itself.
     fn taken_terminals(
         &self,
         live: &BTreeMap<TerminalName, LiveTerminal>,
+        but: Option<&SessionId>,
     ) -> BTreeMap<TerminalName, ()> {
-        let of_sessions = self.records.iter().map(Session::terminal);
+        let others = self.records.iter().filter(|it| Some(&it.id) != but);
+        let of_sessions = others.map(Session::terminal);
         let names = live.keys().cloned().chain(of_sessions);
         names.map(|name| (name, ())).collect()
     }
@@ -1332,7 +1337,7 @@ impl Sessions {
         names: &[TerminalName],
         directory: &Path,
     ) -> TerminalName {
-        let taken = self.taken_terminals(live);
+        let taken = self.taken_terminals(live, None);
         let is_free = |name: &&TerminalName| name.free_among(&taken) == **name;
         names.iter().find(is_free).cloned().unwrap_or_else(|| {
             let last = names.last().cloned();
@@ -1362,7 +1367,10 @@ impl Sessions {
             None => self.free_name(&place, &default_name(), Some(&session.id)),
         };
         let terminal = match &self.live {
-            LiveTerminals::Listed(live) => place.terminal_of(&name).free_among(live),
+            LiveTerminals::Listed(live) => {
+                let taken = self.taken_terminals(live, Some(&session.id));
+                place.terminal_of(&name).free_among(&taken)
+            }
             LiveTerminals::NotListed { .. } => place.terminal_of(&name),
         };
         Session {
@@ -1441,7 +1449,7 @@ impl Sessions {
         };
         let (place, own_name, name) = match start.called {
             Called::AfterDirectory => {
-                let taken = self.taken_terminals(live);
+                let taken = self.taken_terminals(live, None);
                 let name = TerminalName::for_directory(&start.directory).free_among(&taken);
                 (Place::Free, None, name)
             }

@@ -486,6 +486,13 @@ fn a_worktree_does_not_go_with_a_session_while_another_one_has_it_too() {
         terminal: Some(name("fix-login-2")),
         ..session("new", "fix-login")
     };
+    // As it was made before the names of those that are down were taken: both have one terminal.
+    let twin = Session {
+        terminal: Some(old.terminal()),
+        ..new.clone()
+    };
+    let twins = [old.clone(), twin.clone()];
+    let twin_runs = sessions(&twins, &["fix-login"], &[]);
     let records = [old.clone(), new.clone()];
     let both_down = sessions(&records, &[], &[]);
     let new_runs = sessions(&records, &["fix-login-2"], &[]);
@@ -503,6 +510,11 @@ fn a_worktree_does_not_go_with_a_session_while_another_one_has_it_too() {
     );
     assert!(new_runs.guests_of(&new).is_empty());
     assert_eq!(old_runs.guests_of(&new), [&old]);
+    assert!(
+        twin_runs.guests_of(&twin).is_empty(),
+        "what runs is its own"
+    );
+    assert_eq!(twin_runs.guests_of(&old), [&twin]);
 }
 
 #[test]

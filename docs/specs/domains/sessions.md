@@ -430,6 +430,7 @@ Those that are built are described in [the control plane](../architecture/contro
 - **A worktree is not removed with its session while another session lives in it.**
   `komrade session rm` and `komrade stop` refuse, with `--force` too, and say which sessions are there.
   So does the picker, when it deletes a worktree or a clone in which a session lives that was handed its directory.
+  When a worktree was made for two sessions, one after the other in the same directory, it is the one of the newest: it does not go with the older one, and an older one that runs holds it up.
 - **What a hand on tmux did without the daemon is noticed by looking.**
   Nothing tells the daemon of it, so it reads the records and lists the tmux sessions while someone follows: when they start, after each operation but `read-terminal`, which changes nothing, and every five seconds.
   A look costs one short `tmux` process and one read of the records.
@@ -439,6 +440,7 @@ Those that are built are described in [the control plane](../architecture/contro
   When tmux cannot list its sessions, the state of each is `unknown`, never `down`, and the tmux sessions komrade did not start stay listed as they were.
   When the records cannot be read, the list stays as it was.
   One record that this build cannot read is left out, and the log says so once.
+  What is known of its agent stays until the session is gone.
   While nobody follows, nothing runs, and looking is no activity of the daemon: an idle daemon stays idle.
 
 - **It names no other feature.**
@@ -501,3 +503,4 @@ Invariants:
 - A session can live without a workspace: in a workspace, in the home of a Komrade, or free, in a plain directory.
 - A free session has no address and gets no mail, and an agent can run in it, with a status.
 - Each session is a tmux session of its own, named after its address with the project first: `komrade/fix-inbox/claude`.
+  The name of one that is down is taken, too, so a new one gets a number.
