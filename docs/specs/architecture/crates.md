@@ -142,6 +142,20 @@ Nothing else in sans-IO code names a future, and no sans-IO code has an async bl
 A value that says a time, such as `updated_at`, is data and may be anywhere.
 Asking the system what time it is happens at the edge alone.
 
+### Domain crates
+
+A domain crate holds the rules of a feature: its core, and what the core is made of.
+It says so in its `Cargo.toml`, with the name of the feature without `komrade_`:
+
+```toml
+[package.metadata.komrade]
+domain = "sessions"
+```
+
+It names the domain crates of its own domain, `komrade_kernel`, `komrade_text` and `kibernetika_apimachinery`, and no other crate of the workspace.
+The [`boundaries` check](../guidelines/checks.md) holds that.
+`komrade_agents` lives beside `crates/komrade_sessions/`, and this line makes it a crate of the sessions.
+
 ### Test-support crates
 
 A test-support crate is for the tests of other crates, and never ships: only a dev-dependency names it.

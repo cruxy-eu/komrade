@@ -10,3 +10,6 @@ description = "The diff of a change as plain functions over text: a patch as fil
 [dependencies]
 blake3.workspace = true
 thiserror.workspace = true
+
+[package.metadata.komrade]
+domain = "review"

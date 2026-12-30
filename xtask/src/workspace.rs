@@ -60,6 +60,11 @@ pub struct Member {
     ///
     /// The manifest says `group = "komrade_sessions"` under `[package.metadata.komrade]`.
     pub group: Option<String>,
+    /// The domain whose rules it holds, when it is a domain crate: `sessions` for `komrade_session` and
+    /// `komrade_agents`.
+    ///
+    /// The manifest says `domain = "sessions"` under `[package.metadata.komrade]`.
+    pub domain: Option<String>,
 }
 
 impl Member {
@@ -148,6 +153,7 @@ impl Workspace {
                     optional_dependencies,
                     test_support: declared.is_some_and(|declared| declared.test_support),
                     group: declared.and_then(|declared| declared.group.clone()),
+                    domain: declared.and_then(|declared| declared.domain.clone()),
                 }
             })
             .collect();
@@ -196,6 +202,8 @@ struct Declared {
     test_support: bool,
     #[serde(default)]
     group: Option<String>,
+    #[serde(default)]
+    domain: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -249,6 +257,7 @@ impl Member {
             optional_dependencies: BTreeMap::new(),
             test_support: false,
             group: None,
+            domain: None,
         }
     }
 }
@@ -274,6 +283,7 @@ mod tests {
                 "name": "komrade_review",
                 "manifest_path": "/repo/crates/komrade_review/komrade_review/Cargo.toml",
                 "edition": "2021",
+                "metadata": { "komrade": { "domain": "review" } },
                 "dependencies": [
                     { "name": "komrade_kernel", "kind": null },
                     { "name": "komrade_review_diff", "kind": "build" },
@@ -438,6 +448,14 @@ mod tests {
             Some("komrade_sessions")
         );
         assert_eq!(workspace.members[0].group, None);
+    }
+
+    #[test]
+    fn a_member_declares_its_domain_in_its_manifest() {
+        let workspace = Workspace::from_metadata(METADATA).unwrap();
+
+        assert_eq!(workspace.members[1].domain.as_deref(), Some("review"));
+        assert_eq!(workspace.members[0].domain, None);
     }
 
     #[test]

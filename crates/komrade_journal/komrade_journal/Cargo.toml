@@ -16,4 +16,5 @@ komrade_kernel.workspace = true
 thiserror.workspace = true
 
 [package.metadata.komrade]
+domain = "journal"
 io_features = ["memory"]
