@@ -107,8 +107,8 @@ impl OverviewView {
                 Some(Place::Entry(entry.id.clone()))
             }
             Row::Opened => Some(Place::Entry(said()?.opened.id.clone())),
-            Row::StackChange(_)
-            | Row::ChecksHead
+            Row::StackChange(nth) => self.stack.as_ref()?.changes.get(nth)?.place(),
+            Row::ChecksHead
             | Row::WhyNothing
             | Row::Description(_)
             | Row::DescriptionGoesOn

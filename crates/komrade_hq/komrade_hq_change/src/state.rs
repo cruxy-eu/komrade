@@ -277,6 +277,8 @@ pub enum ChangeCommand {
     Ring(RingInput),
     /// Open the overview of the change I am at, or go back to the code when it is open.
     ToggleOverview,
+    /// Go back from the overview: to the one that I came from through its stack, and without one to the code.
+    LeaveTheOverview,
     /// Open the overview at the stack of the change. Without a stack it does nothing.
     GoToTheStack,
     /// Something in the overview.
@@ -395,6 +397,7 @@ impl ChangeCommand {
             | Self::OpenRing { .. }
             | Self::Ring(_)
             | Self::ToggleOverview
+            | Self::LeaveTheOverview
             | Self::GoToTheStack
             | Self::InTheOverview(_)
             | Self::LayOutTheOverview { .. }
@@ -439,6 +442,8 @@ pub enum ChangeEvent {
     WriteAsked(Write),
     /// I want to see the changes of this row, with Changes in front.
     GoesToChangesOf { row: RowId },
+    /// I want to see `change`, another one of the stack of the one I am at, wherever its row is.
+    GoesToChange { change: ChangeRef },
     /// The list of the stamps is open, and has the keys.
     ListOpened,
     /// The field for my own words is there, and has the keys.
@@ -459,6 +464,14 @@ enum InChanges {
     #[default]
     TheCode,
     TheOverview,
+}
+
+/// On my way to the overview of another change of the stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Going {
+    to: ChangeRef,
+    /// The one to come back to. There is none on the way back.
+    from: Option<ChangeRef>,
 }
 
 /// What the state holds of one change: which state of it review said, and its files as they were read.
@@ -755,6 +768,10 @@ pub struct ChangeState {
     /// How I want the files shown.
     options: ChangeOptions,
     shows: InChanges,
+    /// Where I am on my way to, until its row is in front.
+    going: Option<Going>,
+    /// The changes from whose overviews I came to this one, the last one at the end.
+    came_from: Vec<ChangeRef>,
     /// How many columns the code is scrolled sideways.
     sideways: u32,
     /// What I write on the code.
@@ -827,6 +844,8 @@ impl ChangeState {
             came_to_behind: None,
             options,
             shows: InChanges::default(),
+            going: None,
+            came_from: Vec::new(),
             sideways: 0,
             stamping: Stamping::default(),
             stamps: StampsView::default(),
@@ -903,8 +922,14 @@ impl ChangeState {
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 self.stamping.goes_to(subject.row());
-                if subject.row() != self.subject.row() {
-                    self.shows = InChanges::TheCode;
+                let going = self.going.take();
+                let arrives = going.filter(|it| subject.at() == Some(&it.to));
+                match arrives {
+                    Some(Going { from, .. }) => self.came_from.extend(from),
+                    None if subject.row() != self.subject.row() => {
+                        self.shows = InChanges::TheCode;
+                    }
+                    None => {}
                 }
                 self.show(subject, by);
             }
@@ -978,6 +1003,7 @@ impl ChangeState {
                         | ChangeCommand::ChangeInView { .. }
                 );
                 self.goes_to = None;
+                self.going = None;
                 self.stamping.want_to_see_nothing();
                 // These the view says by itself.
                 let is_mine = !matches!(
@@ -1001,6 +1027,9 @@ impl ChangeState {
         self.keep_the_lines_in_sight();
         self.head_the_parts();
         self.go_on_to_the_stamp();
+        if self.shows == InChanges::TheCode {
+            self.came_from.clear();
+        }
         // What wants to come over the code waits until I am back at it.
         let seen = self.subject.row().filter(|_| self.code_is_in_front());
         self.stamping.stays_at(seen);
@@ -1329,7 +1358,22 @@ impl ChangeState {
         Some(match event {
             OverviewEvent::PageOpened { page } => ChangeEvent::PageOpened { page },
             OverviewEvent::AskedAgain => ChangeEvent::ForgeAsked,
+            OverviewEvent::WentTo { branch } => {
+                let from = on.clone();
+                let to = ChangeRef {
+                    repository: from.repository.clone(),
+                    branch,
+                };
+                self.going_to(to, Some(from))
+            }
         })
+    }
+
+    /// I want to see the overview of `to`, and to come back to that of `from`.
+    fn going_to(&mut self, to: ChangeRef, from: Option<ChangeRef>) -> ChangeEvent {
+        let change = to.clone();
+        self.going = Some(Going { to, from });
+        ChangeEvent::GoesToChange { change }
     }
 
     /// Opens the overview. What was open over the code closes, and words that I write there are kept.
@@ -1445,7 +1489,9 @@ impl ChangeState {
         let command = command_for(COMMANDS, key, focus)?;
         let runs = match command {
             ChangeCommand::ToggleFileTree | ChangeCommand::ToggleFolderOfFile => true,
-            ChangeCommand::ToggleOverview => self.has_an_overview(),
+            ChangeCommand::ToggleOverview | ChangeCommand::LeaveTheOverview => {
+                self.has_an_overview()
+            }
             ChangeCommand::GoToTheStack => self.has_a_stack(),
             // The rest is about the code.
             _ => self.code_is_in_front(),
@@ -2154,6 +2200,10 @@ impl ChangeState {
                 InChanges::TheOverview => self.shows = InChanges::TheCode,
                 InChanges::TheCode if self.has_an_overview() => self.open_the_overview(),
                 InChanges::TheCode => {}
+            },
+            ChangeCommand::LeaveTheOverview => match self.came_from.pop() {
+                Some(change) => return Some(self.going_to(change, None)),
+                None => self.shows = InChanges::TheCode,
             },
             ChangeCommand::GoToTheStack => {
                 if self.has_a_stack() {

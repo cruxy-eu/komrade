@@ -293,7 +293,7 @@ pub(crate) fn on_the_code_while_i_type(key: &str) -> Option<ChangeCommand> {
 /// The command that `key` runs in the overview, which shows `overview`.
 pub(crate) fn in_the_overview(key: &str, overview: &OverviewView) -> Option<ChangeCommand> {
     match key {
-        "escape" => Some(ChangeCommand::ToggleOverview),
+        "escape" => Some(ChangeCommand::LeaveTheOverview),
         key => {
             let command = overview.command_for(key, Focus::Tab)?;
             Some(ChangeCommand::InTheOverview(command))

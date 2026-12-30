@@ -10,7 +10,7 @@ use chrono::{FixedOffset, Local, Offset, TimeDelta, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
-    App, ClipboardItem, Context, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    App, ClipboardItem, Context, Div, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
     Keystroke, MouseDownEvent, OperatingSystem, Pixels, Render, SharedString, Subscription, Task,
     Window, div, font, prelude::*, px, relative, size,
 };
@@ -240,6 +240,8 @@ pub struct HqWindow {
     room: Option<Room>,
     /// How wide one column of the font of the code is, at the zoom I chose.
     column: Pixels,
+    /// How wide the pane of Changes is.
+    code_width: Pixels,
     /// Whether the mouse is pressed on the top of the window.
     pressed: parts::top::Pressed,
     /// What the mouse holds in the main area.
@@ -368,6 +370,7 @@ impl HqWindow {
             pressed: Default::default(),
             hand: Default::default(),
             column: px(0.),
+            code_width: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
             _minutes: cx.spawn(async move |this, cx| {
@@ -505,6 +508,7 @@ impl HqWindow {
         let mut panes = tabs.panes.iter();
         let of_the_code = panes.find(|pane| pane.front().is_some_and(|it| *it.tab == Tab::Changes));
         let width = of_the_code.map_or(width, |pane| pane.place.width as f32);
+        self.code_width = px(width);
         // A part of a column shows no character, and a window is nowhere near `u32::MAX` columns wide.
         let columns = (px(width) / column).floor() as u32;
         if self.columns != Some(columns) {
@@ -1024,6 +1028,13 @@ fn zone() -> FixedOffset {
     Local::now().offset().fix()
 }
 
+/// Lies over what is drawn in its parent and has `pressed` done for a press on any of that, which then gets the press too.
+/// A listener on the parent hears of none on what occludes, such as a sheet over the code. What is over the window, a menu
+/// or a toast, lies over this as well.
+fn takes_a_press(pressed: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> Div {
+    div().absolute().inset_0().capture_any_mouse_down(pressed)
+}
+
 /// How high a dialog is at most, so that all of it is in the window.
 fn dialog_at_most(window: &Window) -> Pixels {
     window.viewport_size().height * (1. - DIALOG_BELOW_THE_TOP) - DIALOG_ABOVE_THE_BOTTOM
@@ -1118,6 +1129,7 @@ impl Render for HqWindow {
                     streams: &Streams::new(view.streams.clone()),
                     overview: view.overview.as_ref(),
                     overview_layout: view.overview_layout,
+                    width: self.code_width,
                     now: Utc::now(),
                 };
                 let run = &run_in_the_change;
@@ -1202,11 +1214,12 @@ impl Render for HqWindow {
                         .flex_1()
                         .min_h_0()
                         .flex()
+                        .relative()
+                        .child(shown_in(pane))
                         // A press in the field for my words leaves the keys there, and one next to it takes them out.
                         .when(!(pane.is_mine && view.focus == Focus::TextInPlace), |it| {
-                            it.capture_any_mouse_down(pressed_in(TabCommand::EnterPane(pane.id)))
-                        })
-                        .child(shown_in(pane)),
+                            it.child(takes_a_press(pressed_in(TabCommand::EnterPane(pane.id))))
+                        }),
                 )
         };
         // A place covers the tabs.
@@ -1269,9 +1282,10 @@ impl Render for HqWindow {
                 run(ShellCommand::Show(front), window, cx);
             };
             div()
+                .relative()
                 .size_full()
-                .when(is_elsewhere, |it| it.capture_any_mouse_down(take_the_keys))
                 .child(place)
+                .when(is_elsewhere, |it| it.child(takes_a_press(take_the_keys)))
         });
         let tabs = place.is_none().then_some(&view.tabs);
         let panes = tabs.into_iter().flat_map(|it| &it.panes);
@@ -3179,6 +3193,342 @@ mod tests {
         assert!(page.ends_with("/pull/107/checks"), "{page}");
         goes_down_to(&mut cx, "overview-opened");
         assert!(!is_drawn(&mut cx, "overview-check-0"), "it is out of sight");
+    }
+
+    fn focus_of(hq: &Entity<HqWindow>, cx: &mut VisualTestContext) -> Focus {
+        cx.run_until_parked();
+        cx.update(|_, cx| hq.read(cx).hq.focus())
+    }
+
+    /// The keys are with a terminal at the left of Changes, in which `opens` was pressed before.
+    fn beside_a_terminal(
+        cx: &mut TestAppContext,
+        opens: &str,
+    ) -> (Entity<HqWindow>, VisualTestContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        cx.simulate_keystrokes("cmd-shift-right");
+        cx.run_until_parked();
+        cx.simulate_keystrokes(opens);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("alt-cmd-left");
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Session);
+        (hq, cx)
+    }
+
+    #[gpui::test]
+    fn a_press_on_the_overview_or_beside_it_takes_the_keys_from_the_terminal(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = beside_a_terminal(cx, "i");
+        let text = cx.debug_bounds("overview-description").expect("the text");
+        click(&mut cx, text.center(), 1);
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+
+        cx.simulate_keystrokes("alt-cmd-left");
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Session);
+        let hides = cx.debug_bounds("hide-the-overview").expect("its key");
+        click(&mut cx, hides.center(), 1);
+        assert!(!is_drawn(&mut cx, "the-overview"));
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+    }
+
+    #[gpui::test]
+    fn a_press_on_the_dimmed_code_takes_the_keys_from_the_terminal(cx: &mut TestAppContext) {
+        let (hq, mut cx) = beside_a_terminal(cx, "i");
+        cx.simulate_resize(size(px(2400.), px(900.)));
+        cx.run_until_parked();
+        let code = cx.debug_bounds("the-code-under-the-overview");
+        click(&mut cx, code.expect("some of it").center(), 1);
+        assert!(!is_drawn(&mut cx, "the-overview"));
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+    }
+
+    #[gpui::test]
+    fn a_press_on_the_list_of_the_stamps_takes_the_keys_from_the_terminal(cx: &mut TestAppContext) {
+        let (hq, mut cx) = beside_a_terminal(cx, "");
+        let button = cx.debug_bounds("stamps").expect("the button is drawn");
+        click(&mut cx, button.center(), 1);
+        assert!(is_drawn(&mut cx, "the-stamps"));
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+
+        cx.simulate_keystrokes("alt-cmd-left");
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Session);
+        let list = cx.debug_bounds("the-stamps").expect("it stays open");
+        click(&mut cx, list.center(), 1);
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+    }
+
+    #[gpui::test]
+    fn the_ring_of_a_line_has_the_keys_when_they_were_in_the_terminal(cx: &mut TestAppContext) {
+        let (hq, mut cx) = beside_a_terminal(cx, "");
+        let line = cx.debug_bounds("numbers:2").expect("a line").center();
+        cx.simulate_mouse_down(line, MouseButton::Right, gpui::Modifiers::default());
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+    }
+
+    /// The stream of the change that is in front starts again, or goes on, with what the forge says of its pull request.
+    fn forge_says(
+        hq: &Entity<HqWindow>,
+        cx: &mut VisualTestContext,
+        stream: StreamOfTheForge,
+        said: komrade_review_client::ReadContent,
+    ) {
+        use komrade_control_api::{Change, Revision, StreamMessage};
+        use komrade_review_client::{
+            ChangeSummary, Checks, ContentChange, ContentNow, ContentState, LastSaid, PullRequest,
+        };
+
+        let head = cx.update(|_, cx| hq.read(cx).hq.view().change_head.clone());
+        let change = head.expect("a change").change;
+        let first = Revision::new(1);
+        let message = match stream {
+            StreamOfTheForge::Starts => {
+                let mut made = komrade_hq_change::fixtures::changes().into_iter();
+                let made = made.find(|it| it.change == change);
+                let Some(StreamMessage::Snapshot(mut all)) = made.map(|it| it.message) else {
+                    panic!("it starts with all of it");
+                };
+                all.revision = first;
+                all.state.content.state = ContentState::Read;
+                all.state.summary = ChangeSummary {
+                    pull_request: Some(PullRequest {
+                        number: 104,
+                        code: None,
+                        title: "feat(api): operations".into(),
+                        author: "mira".into(),
+                        draft: false,
+                        head_commit: said.head_commit.clone(),
+                        checks: Checks::default(),
+                        updated_at: said.at,
+                        url: "https://example.com/104".into(),
+                        concern: None,
+                    }),
+                    ..ChangeSummary::default()
+                };
+                all.state.content.last = Some(said);
+                StreamMessage::Snapshot(all)
+            }
+            StreamOfTheForge::GoesOn => StreamMessage::Change(Change {
+                revision: first.next(),
+                change: ContentChange::ContentChanged(Box::new(ContentNow {
+                    state: ContentState::Read,
+                    last: LastSaid::Another(said),
+                })),
+            }),
+        };
+        let message = Box::new(message);
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                hq.arrive(Input::Change { change, message }, Utc::now(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+    }
+
+    enum StreamOfTheForge {
+        Starts,
+        GoesOn,
+    }
+
+    #[gpui::test]
+    fn what_i_read_in_the_timeline_stays_there_when_a_comment_comes_and_a_check_ends(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_review_client::{
+            Check, CheckState, Happened, HeadChecks, ItemText, LongText, Opened, ReadContent,
+            Shown, Timeline, TimelineEntry,
+        };
+
+        let says = |comments: usize, state: CheckState| {
+            let text = |says: String| LongText {
+                text: ItemText::new(says),
+                shown: Shown::Whole,
+            };
+            let entries = (0..comments).map(|nth| TimelineEntry {
+                by: Some("lin".into()),
+                at: chrono::DateTime::UNIX_EPOCH,
+                what: Happened::Comment {
+                    text: text(format!("The comment {nth}.")),
+                    url: format!("https://example.com/{nth}"),
+                },
+            });
+            let check = |name: &str| Check {
+                name: name.into(),
+                state,
+                url: None,
+            };
+            ReadContent {
+                at: chrono::DateTime::UNIX_EPOCH,
+                head_commit: "1".repeat(40),
+                opened: Opened {
+                    by: Some("lin".into()),
+                    at: chrono::DateTime::UNIX_EPOCH,
+                },
+                description: text("It stops.".into()),
+                checks: HeadChecks::Known {
+                    checks: vec![check("lint"), check("test")],
+                    left_out: 0,
+                },
+                timeline: Timeline {
+                    entries: entries.collect(),
+                    left_out: 0,
+                },
+            }
+        };
+        let (hq, mut cx) = with_the_code(cx);
+        cx.simulate_keystrokes("i");
+        forge_says(
+            &hq,
+            &mut cx,
+            StreamOfTheForge::Starts,
+            says(30, CheckState::Failed),
+        );
+        let middle = cx.debug_bounds("the-overview").expect("it is open");
+        // A step goes no further than the rows that were measured.
+        for _ in 0..9 {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: middle.center(),
+                delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-100.))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        }
+        // Each by its number from the newest one.
+        let top = |cx: &mut VisualTestContext, nth: usize| {
+            let name: &'static str = format!("overview-entry-{nth}").leak();
+            cx.debug_bounds(name).map(|it| it.top())
+        };
+        let before: Vec<_> = (0..30).map(|nth| top(&mut cx, nth)).collect();
+        assert_eq!(before[0], None, "it is scrolled into the timeline");
+        assert!(before.iter().flatten().count() > 5);
+
+        forge_says(
+            &hq,
+            &mut cx,
+            StreamOfTheForge::GoesOn,
+            says(31, CheckState::Passed),
+        );
+        let in_sight = before.iter().enumerate();
+        // What is drawn above and below what is in sight may be another one now.
+        let in_sight = in_sight.filter(|(_, at)| {
+            at.is_some_and(|at| at > middle.top() + px(140.) && at < middle.bottom())
+        });
+        let mut compared = 0;
+        for (nth, at) in in_sight {
+            assert_eq!(top(&mut cx, nth + 1), *at, "the one that was {nth}");
+            compared += 1;
+        }
+        assert!(compared > 5, "{compared}");
+    }
+
+    #[gpui::test]
+    fn enter_on_the_stack_goes_to_that_change_with_its_overview_and_escape_comes_back(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let branch = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let head = cx.update(|_, cx| hq.read(cx).hq.view().change_head.clone());
+            head.expect("a change").change.branch
+        };
+        let first = branch(&mut cx);
+        cx.simulate_keystrokes("i s down enter");
+        let second = branch(&mut cx);
+        assert_ne!(second, first);
+        assert!(is_drawn(&mut cx, "the-overview"));
+        assert_eq!(focus_of(&hq, &mut cx), Focus::Tab);
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(branch(&mut cx), first);
+        assert!(is_drawn(&mut cx, "the-overview"));
+        cx.simulate_keystrokes("escape");
+        assert!(!is_drawn(&mut cx, "the-overview"));
+
+        cx.simulate_keystrokes("i");
+        let row = cx.debug_bounds("overview-stack-1").expect("the next one");
+        click(&mut cx, row.center(), 1);
+        assert_eq!(branch(&mut cx), second);
+        assert!(is_drawn(&mut cx, "the-overview"));
+    }
+
+    #[gpui::test]
+    fn a_page_in_a_narrow_pane_has_the_checks_under_the_text_and_nothing_runs_out_of_it(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{ChangeCommand, OverviewLayout};
+
+        let (hq, mut cx) = with_the_code(cx);
+        cx.simulate_keystrokes("cmd-] cmd-] cmd-shift-d");
+        let layout = OverviewLayout::InPlaceOfTheCode;
+        let command = Command::Change(ChangeCommand::LayOutTheOverview { layout });
+        cx.update(|window, cx| hq.update(cx, |hq, cx| hq.command(command, window, cx)));
+        cx.simulate_keystrokes("i");
+        assert!(is_drawn(&mut cx, "overview-checks-bar"), "two columns");
+        let page = cx.debug_bounds("the-overview").expect("it is open");
+        let bar = cx.debug_bounds("overview-checks-bar").expect("the bar");
+        let sign = cx.debug_bounds("overview-stack-1-checks").expect("a sign");
+        assert_eq!(bar.right(), page.right() - px(24.), "one right edge");
+        assert_eq!(sign.right(), bar.right());
+
+        cx.simulate_resize(size(px(900.), px(600.)));
+        assert!(
+            !is_drawn(&mut cx, "overview-checks-bar"),
+            "it is further down"
+        );
+        cx.simulate_keystrokes("s");
+        assert!(is_drawn(&mut cx, "overview-stack"));
+        let page = cx.debug_bounds("the-overview").expect("it is open");
+        let stack = cx.debug_bounds("overview-stack").expect("the stack");
+        assert_eq!(
+            stack.left(),
+            page.left() + px(12.),
+            "it has the whole width"
+        );
+        assert_eq!(stack.right(), page.right() - px(12.));
+    }
+
+    #[gpui::test]
+    fn a_line_of_code_in_a_description_is_never_broken(cx: &mut TestAppContext) {
+        let (_, mut cx) = with_the_code(cx);
+        cx.simulate_resize(size(px(900.), px(600.)));
+        cx.simulate_keystrokes("cmd-] cmd-] cmd-shift-d i");
+        cx.run_until_parked();
+        let middle = cx
+            .debug_bounds("the-overview")
+            .expect("it is open")
+            .center();
+        let drawn = |cx: &mut VisualTestContext, what: &str| {
+            (0..60).find_map(|nth| {
+                let name: &'static str = format!("overview-description-{nth}-{what}").leak();
+                cx.debug_bounds(name)
+            })
+        };
+        let scroll = |cx: &mut VisualTestContext, x: f32, y: f32, at| {
+            cx.simulate_event(gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(point(px(x), px(y))),
+                ..Default::default()
+            });
+            cx.run_until_parked();
+        };
+        let mut steps = 0..60;
+        while drawn(&mut cx, "code").is_none_or(|it| it.bottom() > px(560.)) {
+            steps.next().expect("the code comes in sight");
+            scroll(&mut cx, 0., -60., middle);
+        }
+        let room = drawn(&mut cx, "code").expect("the code");
+        let lines = drawn(&mut cx, "lines").expect("its lines");
+        assert!(lines.size.width > room.size.width, "{lines:?} in {room:?}");
+
+        scroll(&mut cx, -40., 0., room.center());
+        let aside = drawn(&mut cx, "lines").expect("its lines");
+        assert_eq!(aside.left(), lines.left() - px(40.));
+        assert_eq!(aside.top(), lines.top());
+        // The wheel over it scrolls the overview all the same.
+        scroll(&mut cx, 0., -20., room.center());
+        let further = drawn(&mut cx, "lines").expect("its lines");
+        assert_eq!(further.top(), lines.top() - px(20.));
+        assert_eq!(further.left(), aside.left());
     }
 
     /// The list of the stamps in the window, opened by its button.

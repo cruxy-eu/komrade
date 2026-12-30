@@ -76,6 +76,8 @@ pub struct Shown<'a> {
     /// The overview of that change while it is open, and where it stands.
     pub overview: Option<&'a OverviewView>,
     pub overview_layout: OverviewLayout,
+    /// How wide the pane of Changes is.
+    pub width: Pixels,
     pub now: Timestamp,
 }
 
@@ -340,6 +342,7 @@ impl ChangePane {
             streams,
             overview,
             overview_layout: layout,
+            width,
             now,
         } = shown;
         self.show(view);
@@ -350,6 +353,7 @@ impl ChangePane {
                 change: &head.change,
                 view,
                 layout,
+                width,
                 stream,
                 now,
             };

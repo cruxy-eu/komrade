@@ -1572,22 +1572,33 @@ What the forge says of a pull request in full, and where the change stands in it
 Where it opens, over the code or in place of it, is a [setting](#settings), and what is in it is the same.
 
 - **`I` opens it, and `I`, `esc` or a click next to it goes back to the code**, at the same line and with the same selection.
+  In a pane that is no wider than the overview it covers the code whole, and the two keys go back.
   A file that I choose at the side comes in its place too, and so does what a toast shows me on the code.
-- **A row opens on its files**, so the overview closes when I go to another one.
+- **`⏎` or a click on another change of its stack goes to that one, with its overview open.**
+  `esc` goes back to the overview I came from, where I was in it, and from the first one to the code.
+  `I` goes to the code of the change I am at.
+  A change that has no row in the list is not gone to, and a toast says so.
+- **A row opens on its files**, so the overview closes when I go to another one in any other way.
   It stays open while the row I am at has other changes by itself.
+- **A press on it gives Changes the keys**, as a press on anything that is drawn in a pane does for that pane.
 - **It has the keys while it is open.**
   What is about the code, such as `W`, `V` or the letter of a stamp, does nothing until I am back at it.
   Words that I was writing on the code are kept as it opens.
 - **Over the code it is one column**: the stack, the checks, the description and what happened.
-  The left side of the code stays in sight, dimmed.
+  The left side of the code stays in sight, dimmed, where the pane has room for it.
 - **In place of the code it is a page of two columns**: the description and what happened at the left, and the checks and the stack beside them.
+  In a pane of less than 720 points the checks and the stack are under them.
 - **Only the rows in sight are drawn.**
   An entry of the timeline shows the first 60 blocks of its text, and says that there is more on the forge.
 - **"Ask again" stands next to why the forge does not answer**, and does what `⌘R` does.
   While the forge is asked and there is something of it already, the head says "asking again".
-- **`⏎` and a click on a check or a link open the browser**, and nothing else does.
+  When GitHub is asked nothing, a toast says why: it is switched off, it asks to wait, or the daemon does not read it.
+- **The text I read never jumps.**
+  What comes or goes above it by itself, such as a comment or a check that ends, leaves what is in sight where it is.
+  Only where I go is brought in sight.
+- **`⏎` and a click on a check or a link open the browser**, and so does `⏎` on what somebody did.
 
-- **Its stack is listed from the trunk up**, each change with its number, its title and how its checks stand, and "you are here" at this one.
+- **Its stack is listed from the trunk up**, each change with its number, its title and how its checks stand, and "you are here" at this one, or "here" on the page.
   A branch with no pull request has its name there.
 - **It is there at once when it was read before**, and says when that was: "read 5 minutes ago".
 - **What the forge said last stays while it does not answer**, with why over it, and the signs of the checks are faded.
@@ -1600,16 +1611,18 @@ Where it opens, over the code or in place of it, is a [setting](#settings), and 
 - **The timeline has the newest first**, in the order of the forge the other way round.
   Commits of one person with nothing between them are one line, with their number and the last of them.
   Under all of them stands who opened it.
+  What I did says "you" where the pull request is mine, since only that says what the forge calls me.
 - **A text of the forge is only text.**
   It is Markdown with its lists, code, tables, quotes and links.
-  Nothing in it is loaded: an image is a link to it, also one that was pasted as HTML.
+  A line of code is never broken: what is wider than its room scrolls sideways.
+  Nothing in it is loaded: an image is a link to it, also one that was pasted as HTML, with the words that it has: "picture: the new list".
   HTML leaves the text that it stands around, and its comments are not shown.
   A table with more than 32 columns has the words of the others in its last one.
 - **No text holds up the window**, whoever wrote it: it is read when it is first drawn, and that takes longer with its length alone.
 - **A link goes to a page of the web alone**, and the mouse on it says to which.
   A number, such as `#107`, is a link to that number on the forge.
 - **`↑` and `↓` go through it** and stop at its ends: the stack, the checks, the description and what happened.
-  `⏎` opens the page of what I am at.
+  `⏎` opens the page of what I am at, and goes to a change of the stack.
   `S` goes to the stack, and opens the overview there when it is closed.
 - **Each change remembers where I was in it.**
   When the forge says more I stay at what I was at, and when that is gone, at what stands in its place.
@@ -1699,7 +1712,7 @@ The bindings are fixed in the first version.
 | `J` `↓` / `K` `↑` | Next and previous in the list, headings and cards alike |
 | `⌘]` / `⌘[` | Next and previous workspace, also from a session |
 | `⏎` | On a card, go into the open workspace. On a heading, collapse or expand it |
-| `esc` | While Changes has the keys: go back from the overview to the code, throw away what I say, close the ring, or end the selection of code or the mark of a line. Otherwise end the search. The first of these that is there, and without one, dismiss the newest toast |
+| `esc` | While Changes has the keys: go back from the overview, to the one I came from through its stack or to the code, throw away what I say, close the ring, or end the selection of code or the mark of a line. Otherwise end the search. The first of these that is there, and without one, dismiss the newest toast |
 | Space | On a heading, collapse or expand it |
 | `←` | On a heading, collapse it. On a card, go to its heading |
 | `→` | On a heading, expand it |

@@ -944,7 +944,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Task(Effect::OpenPage { page })]
         }
         Event::Change(ChangeEvent::ForgeAsked) => {
-            vec![Routed::Shell(ShellInput::Command(ShellCommand::Refresh))]
+            vec![
+                Routed::Shell(ShellInput::Command(ShellCommand::Refresh)),
+                Routed::Inbox(InboxInput::GitHubWanted),
+            ]
         }
         Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
         Event::Change(ChangeEvent::GoesToChangesOf { row }) => {
@@ -954,6 +957,10 @@ pub fn route(event: Event) -> Vec<Routed> {
                 Routed::Inbox(select),
                 in_the_tabs(TabCommand::GoTo(Tab::Changes)),
             ]
+        }
+        Event::Change(ChangeEvent::GoesToChange { change }) => {
+            let goes = InboxCommand::GoToChange { change };
+            vec![Routed::Inbox(InboxInput::Command(goes))]
         }
         // No other feature says a toast with such a button.
         Event::ShowWhatIsSaid(about) => {
@@ -1628,6 +1635,7 @@ impl Hq {
                         InboxCommand::GoTo { .. }
                             | InboxCommand::GoToSession { .. }
                             | InboxCommand::GoToChanges { .. }
+                            | InboxCommand::GoToChange { .. }
                     )
                 );
                 let events = self.inbox.handle(input, now);

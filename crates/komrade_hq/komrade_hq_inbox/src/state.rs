@@ -22,7 +22,7 @@ use crate::apart::{Apart, Worktree};
 use crate::arrange::{
     self, Attached, ChangedIn, DisplayOptions, Filter, Folding, HeadingId, Listing, Show,
 };
-use crate::asked::{Asked, asked, is_answer};
+use crate::asked::{Asked, asked, is_answer, why_github_is_not_asked};
 use crate::commands::{self, COMMANDS};
 use crate::ending::{
     self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, Toward, WorkspaceEnd,
@@ -81,6 +81,8 @@ pub enum InboxInput {
         workspace: WorkspaceAddress,
         session: SessionId,
     },
+    /// I asked for what GitHub says now, on another screen. When a refresh asks it nothing, I am told why.
+    GitHubWanted,
     /// I typed in a session: the selection stays at its workspace, whatever I asked for before.
     TypedInASession,
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
@@ -109,6 +111,8 @@ pub enum InboxCommand {
     /// Go to the tile that `row` names, wherever it is. What keeps it out of the list gives way: a search ends, every
     /// workspace is listed, also of the other projects, and its heading is expanded.
     GoTo { row: RowId },
+    /// Go to the changes of the row that names `change`, wherever it is, as [`GoTo`](Self::GoTo) does.
+    GoToChange { change: ChangeRef },
     /// Select the tile that `row` names, or the tile that has the repository that `row` names, at that repository.
     /// The tile that is selected already stays at the repository it is at.
     SelectRow { row: RowId },
@@ -186,6 +190,7 @@ impl InboxCommand {
                 | Self::GoTo { .. }
                 | Self::GoToSession { .. }
                 | Self::GoToChanges { .. }
+                | Self::GoToChange { .. }
                 | Self::SelectRow { .. }
                 | Self::SelectHeading { .. }
                 | Self::CollapseOrLeave
@@ -296,6 +301,16 @@ fn is_not_listed(workspace: &WorkspaceAddress) -> Toast {
         tone: ToastTone::Warning,
         title: format!("`{workspace}` is not in the list"),
         reason: "It was archived or removed, or the daemon has not said it yet.".to_owned(),
+        button: None,
+    }
+}
+
+fn has_no_row(change: &ChangeRef) -> Toast {
+    Toast {
+        about: ToastSubject::new(format!("change:{change}")),
+        tone: ToastTone::Warning,
+        title: format!("`{}` is not in the list", change.branch),
+        reason: "Its pull request was merged or closed, or it does not concern you.".to_owned(),
         button: None,
     }
 }
@@ -500,6 +515,10 @@ impl InboxState {
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },
             InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
+            InboxInput::GitHubWanted => {
+                let why = why_github_is_not_asked(&self.inbox.sources, now);
+                events.extend(why.map(InboxEvent::Say));
+            }
             InboxInput::TypedInASession => self.stay_where_i_go(),
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Addition {
@@ -964,6 +983,13 @@ impl InboxState {
                 self.go_there(row.as_str(), events);
                 events.push(InboxEvent::ChangesChosen);
             }
+            InboxCommand::GoToChange { change } => match self.row_with(&change) {
+                Some(row) => {
+                    self.go_there(&row, events);
+                    events.push(InboxEvent::ChangesChosen);
+                }
+                None => events.push(InboxEvent::Say(has_no_row(&change))),
+            },
             InboxCommand::SelectRow { row } => {
                 if let Some(chosen) = self.opened_by(&row) {
                     self.select(chosen);
@@ -1239,6 +1265,14 @@ impl InboxState {
             Some(row) => self.pass(&row),
             None => events.push(InboxEvent::ShowSelected),
         }
+    }
+
+    /// The row that names `change`.
+    fn row_with(&self, change: &ChangeRef) -> Option<String> {
+        let rows = self.inbox.groups.iter().flat_map(|group| &group.rows);
+        let mut rows = rows.flat_map(arrange::with_rows_under);
+        let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
+        row.map(|it| it.id.clone())
     }
 
     /// Selects the tile of `row`, which I chose somewhere else than in the list. What keeps it out of the list gives

@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, Window,
-    div, list, prelude::*, px, relative,
+    AnyElement, App, Div, IntoElement, ListAlignment, ListOffset, ListState, MouseButton, Pixels,
+    Window, div, list, prelude::*, px, relative,
 };
 use komrade_hq_shell::{ChangeRef, Connection};
 use komrade_hq_theme::Theme;
@@ -24,6 +24,9 @@ const SHEET_WIDTH: f32 = 600.;
 /// How much of the page the checks and the stack take.
 const BESIDE: f32 = 0.34;
 
+/// How wide the page is at least for two columns: below this the names of the checks beside the text are cut to nothing.
+const TWO_COLUMNS_FROM: Pixels = px(720.);
+
 /// How far below and above what is in sight rows are drawn.
 const OVERDRAW: f32 = 200.;
 
@@ -34,11 +37,16 @@ const SHEET: [Part; 4] = [Part::Stack, Part::Checks, Part::Description, Part::Ti
 const TEXT: [Part; 2] = [Part::Description, Part::Timeline];
 const BESIDE_THE_TEXT: [Part; 2] = [Part::Checks, Part::Stack];
 
+/// The parts of a page that has no room for the second column: what stood beside the text is under it.
+const UNDER_EACH_OTHER: [Part; 4] = [Part::Description, Part::Timeline, Part::Checks, Part::Stack];
+
 /// What is drawn: the overview of `change`, at `now`.
 pub(in crate::ui) struct Shown<'a> {
     pub(in crate::ui) change: &'a ChangeRef,
     pub(in crate::ui) view: &'a OverviewView,
     pub(in crate::ui) layout: OverviewLayout,
+    /// How wide the pane is that it is in.
+    pub(in crate::ui) width: Pixels,
     pub(in crate::ui) stream: Connection,
     pub(in crate::ui) now: Timestamp,
 }
@@ -128,6 +136,19 @@ impl Frame {
         match shown.layout {
             OverviewLayout::OverTheCode => {
                 let rows = self.main.draw(&SHEET, shown.change, &drawn);
+                // What scrolls goes under the head. At the top the first heading has its own line.
+                let line = match self.main.is_scrolled() {
+                    true => theme.line,
+                    false => gpui::transparent_black(),
+                };
+                let rows = div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .border_t_1()
+                    .border_color(line)
+                    .child(rows);
                 let sheet = within
                     .flex_none()
                     .w(px(SHEET_WIDTH))
@@ -156,8 +177,23 @@ impl Frame {
                     .child(sheet)
             }
             OverviewLayout::InPlaceOfTheCode => {
-                let text = self.main.draw(&TEXT, shown.change, &drawn);
-                let beside = self.beside.draw(&BESIDE_THE_TEXT, shown.change, &drawn);
+                let has_two = shown.width >= TWO_COLUMNS_FROM;
+                let parts: &'static [Part] = match has_two {
+                    true => &TEXT,
+                    false => &UNDER_EACH_OTHER,
+                };
+                let text = self.main.draw(parts, shown.change, &drawn);
+                let beside = has_two.then(|| {
+                    let rows = self.beside.draw(&BESIDE_THE_TEXT, shown.change, &drawn);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(relative(BESIDE))
+                        .border_l_1()
+                        .border_color(theme.line)
+                        .child(rows)
+                });
                 let columns = div()
                     .flex()
                     .flex_1()
@@ -165,19 +201,24 @@ impl Frame {
                     .border_t_1()
                     .border_color(theme.line)
                     .child(div().flex().flex_col().flex_1().min_w_0().child(text))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_none()
-                            .w(relative(BESIDE))
-                            .border_l_1()
-                            .border_color(theme.line)
-                            .child(beside),
-                    );
+                    .children(beside);
                 within.flex_1().min_w_0().min_h_0().child(columns)
             }
         }
+    }
+}
+
+/// What a row is of: its number changes when something comes before it.
+#[derive(Clone, PartialEq, Eq)]
+enum Is {
+    At(Place),
+    Only(Row),
+}
+
+impl Is {
+    /// Whether something that comes to its part comes right under it.
+    fn heads(&self) -> bool {
+        matches!(self, Self::Only(Row::TimelineHead | Row::ChecksHead))
     }
 }
 
@@ -185,10 +226,12 @@ impl Frame {
 struct Rows {
     list: ListState,
     rows: Rc<[Row]>,
+    /// What each of them is, whatever its number.
+    are: Vec<Is>,
     /// The change that they are of, and the parts of its overview.
     of: Option<(ChangeRef, &'static [Part])>,
-    /// Where I was when they were drawn last.
-    at: Option<Place>,
+    /// How often I had gone somewhere in it when they were drawn last.
+    went: Option<u64>,
 }
 
 impl Rows {
@@ -196,8 +239,9 @@ impl Rows {
         Self {
             list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
             rows: Rc::new([]),
+            are: Vec::new(),
             of: None,
-            at: None,
+            went: None,
         }
     }
 
@@ -220,30 +264,69 @@ impl Rows {
             .into_any_element()
     }
 
-    /// Has the rows of `view`, and what I went to in sight. Rows that came or went around what I look at move nothing.
+    fn is_scrolled(&self) -> bool {
+        let top = self.list.logical_scroll_top();
+        top.item_ix > 0 || top.offset_in_item > px(0.)
+    }
+
+    /// Has the rows of `view`, and what I went to in sight. What came or went by itself leaves what I read where it is.
     fn follow(&mut self, parts: &'static [Part], change: &ChangeRef, view: &OverviewView) {
         let rows = view.rows(parts);
+        let are: Vec<Is> = rows
+            .iter()
+            .map(|row| view.place_of(*row).map_or(Is::Only(*row), Is::At))
+            .collect();
         let of = Some((change.clone(), parts));
         if self.of != of {
             self.of = of;
-            self.at = None;
+            self.went = None;
             self.list.reset(rows.len());
-        } else if *self.rows != *rows {
-            let same = |(before, now): &(&Row, &Row)| before == now;
-            let shorter = self.rows.len().min(rows.len());
-            let first = self.rows.iter().zip(&rows).take_while(same).count();
-            let last = self.rows.iter().rev().zip(rows.iter().rev());
-            let last = last.take_while(same).count().min(shorter - first);
-            let (before, now) = (self.rows.len() - last, rows.len() - last);
-            self.list.splice(first..before, now - first);
+        } else if self.are != are {
+            self.stay_at_what_i_read(&are);
         }
         self.rows = rows.into();
-        if self.at != view.place {
-            self.at.clone_from(&view.place);
-            let is_it = |row: &Row| self.at.is_some() && view.place_of(*row) == self.at;
-            if let Some(nth) = self.rows.iter().position(is_it) {
+        self.are = are;
+        if self.went != Some(view.went) {
+            self.went = Some(view.went);
+            let place = view.place.clone().map(Is::At);
+            if let Some(nth) = place.and_then(|it| self.are.iter().position(|is| *is == it)) {
                 self.bring_in_sight(nth);
             }
+        }
+    }
+
+    /// The rows are `are` now. The one at the top of what is in sight stays there, or the next one that is still there.
+    fn stay_at_what_i_read(&self, are: &[Is]) {
+        let top = self.list.logical_scroll_top();
+        let same = |(before, now): &(&Is, &Is)| before == now;
+        let shorter = self.are.len().min(are.len());
+        let first = self.are.iter().zip(are).take_while(same).count();
+        let last = self.are.iter().rev().zip(are.iter().rev());
+        let last = last.take_while(same).count().min(shorter - first);
+        let (before, now) = (self.are.len() - last, are.len() - last);
+        self.list.splice(first..before, now - first);
+        // Who did not scroll sees what comes to the top.
+        if top.item_ix == 0 && top.offset_in_item <= px(0.) {
+            self.list.scroll_to(top);
+            return;
+        }
+        let nth_now = |is: &Is| are.iter().position(|it| it == is);
+        let mut read = self.are.iter().enumerate().skip(top.item_ix);
+        let stays = read.find_map(|(nth, is)| {
+            let now = nth_now(is)?;
+            // What I read stands under its head, and so does what is new.
+            let next_is_new = is.heads() && self.are.get(nth + 1) != are.get(now + 1);
+            (!next_is_new).then_some((nth, now))
+        });
+        if let Some((nth, item_ix)) = stays {
+            let offset_in_item = match nth == top.item_ix {
+                true => top.offset_in_item,
+                false => px(0.),
+            };
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item,
+            });
         }
     }
 

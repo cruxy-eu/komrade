@@ -8,7 +8,7 @@ pub(super) mod frame;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, SharedString,
+    AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, Pixels, SharedString,
     Stateful, StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, div, font,
     prelude::*, px, relative,
 };
@@ -32,6 +32,10 @@ pub type Run = Rc<dyn Fn(OverviewCommand, &mut Window, &mut App)>;
 const PIECES: u32 = 24;
 
 const BAR_HEIGHT: f32 = 6.;
+
+/// The room beside a row that I can be at, and that within it: a head, a text and a sign all start after both.
+const BESIDE_A_ROW: Pixels = px(12.);
+const INSET: Pixels = px(12.);
 
 /// How far one step sets a block in.
 const INDENT: f32 = 18.;
@@ -76,7 +80,7 @@ impl Look<'_> {
             .debug_selector(move || id)
             .flex()
             .gap(px(12.))
-            .px(px(12.))
+            .px(INSET)
             .py(px(7.))
             .rounded(px(7.))
             .when(is_at, |it| it.bg(theme.select))
@@ -99,12 +103,12 @@ impl Look<'_> {
 /// The row `row` of the overview.
 pub fn row(row: Row, look: &Look<'_>) -> AnyElement {
     let theme = look.theme;
-    let quiet = |says: String| div().px(px(12.)).text_color(theme.faint).child(says);
+    let quiet = |says: String| div().px(INSET).text_color(theme.faint).child(says);
     let said = look.view.said.as_ref().map(|it| &it.said);
     let drawn = match row {
         Row::StackHead => stack(look).map(|it| band(it, look)),
         Row::StackChange(nth) => stacked(nth, look),
-        Row::ChecksHead => checks_head(look).map(|it| band(it.px(px(12.)).py(px(7.)), look)),
+        Row::ChecksHead => checks_head(look).map(|it| band(it.px(INSET).py(px(7.)), look)),
         Row::Check(nth) => look.view.open_check(nth).map(|it| {
             let id = format!("overview-check-{nth}");
             div().child(check(id, it, look))
@@ -117,7 +121,7 @@ pub fn row(row: Row, look: &Look<'_>) -> AnyElement {
         Row::WhyNothing => look.view.notice.as_ref().map(|it| {
             let (line, under) = words::notice(it, look.stream);
             div()
-                .px(px(12.))
+                .px(INSET)
                 .py(px(16.))
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(line))
                 .child(div().text_color(theme.muted).child(under))
@@ -132,13 +136,13 @@ pub fn row(row: Row, look: &Look<'_>) -> AnyElement {
             .map(|it| {
                 let id = format!("overview-description-{nth}");
                 let gap = px(5.);
-                div().px(px(12.)).py(gap).child(block(&id, it, look))
+                div().px(INSET).py(gap).child(block(&id, it, look))
             }),
         Row::DescriptionGoesOn => said
             .and_then(|it| words::cut(it.description.shown))
             .map(|says| quiet(says.to_owned())),
         Row::TimelineHead => {
-            let head = heading("Timeline").px(px(12.)).py(px(7.));
+            let head = heading("Timeline").px(INSET).py(px(7.));
             Some(band(head, look))
         }
         Row::Entry(nth) => said
@@ -154,24 +158,25 @@ pub fn row(row: Row, look: &Look<'_>) -> AnyElement {
         row,
         Row::StackHead | Row::ChecksHead | Row::DescriptionHead | Row::TimelineHead
     );
-    let drawn = drawn.unwrap_or_else(div).w_full();
+    let within = div().w_full().children(drawn);
     match is_band {
-        true => drawn.into_any_element(),
-        false => drawn.px(px(12.)).into_any_element(),
+        true => within.into_any_element(),
+        false => within.px(BESIDE_A_ROW).into_any_element(),
     }
 }
 
 /// The head of a part over the whole width. On the page there is room around it instead.
 fn band(head: impl IntoElement, look: &Look<'_>) -> Div {
     let theme = look.theme;
-    let band = div().px(px(12.)).py(px(3.)).child(head);
+    let band = div().px(BESIDE_A_ROW).py(px(3.)).child(head);
     match look.layout {
-        OverviewLayout::OverTheCode => band
-            .my(px(6.))
-            .bg(theme.panel_2)
-            .border_t_1()
-            .border_b_1()
-            .border_color(theme.line),
+        // The room is within the row: a list does not count the margins of one.
+        OverviewLayout::OverTheCode => div().py(px(6.)).child(
+            band.bg(theme.panel_2)
+                .border_t_1()
+                .border_b_1()
+                .border_color(theme.line),
+        ),
         OverviewLayout::InPlaceOfTheCode => band.pt(px(16.)),
     }
 }
@@ -307,11 +312,12 @@ pub fn notice(look: &Look<'_>) -> Option<Div> {
 
 /// The head of a part: its name, and what stands next to it.
 fn heading(name: &'static str) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(name))
+    div().flex().items_center().gap(px(10.)).child(
+        div()
+            .flex_none()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(name),
+    )
 }
 
 /// The place of the change in its stack, when it is in one.
@@ -346,31 +352,44 @@ fn stacked(nth: usize, look: &Look<'_>) -> Option<Div> {
     let joins = || {
         div()
             .absolute()
-            .left(px(19.))
+            .left(INSET + px(7.))
             .w(px(1.))
             .h(px(6.))
             .bg(theme.line_2)
     };
-    let row = div()
+    let id = format!("overview-stack-{nth}");
+    let row = match line.place() {
+        Some(place) => look.row(id, place, Some(OverviewCommand::Open)),
+        None => div()
+            .id(id)
+            .flex()
+            .gap(px(12.))
+            .px(INSET)
+            .py(px(7.))
+            .rounded(px(7.)),
+    };
+    let sign = checks.map(|(icon, colour)| {
+        let sign = icon.in_colour(look.sign(colour));
+        div()
+            .flex_none()
+            .debug_selector(move || format!("overview-stack-{nth}-checks"))
+            .child(sign)
+    });
+    let row = row
         .relative()
         .children((nth > 0).then(|| joins().top_0()))
         .children((nth + 1 < changes.len()).then(|| joins().bottom_0()))
-        .flex()
         .items_center()
-        .gap(px(12.))
-        .px(px(12.))
-        .py(px(7.))
-        .rounded(px(7.))
         .when(is_here, |it| it.bg(theme.raised))
         .child(icon.in_colour(look.sign(colour)))
         .children(number.map(|it| div().flex_none().text_color(theme.muted).child(it)))
         .child(div().flex_1().min_w_0().truncate().child(title.clone()))
         .children(
-            words::in_stack(line.is)
+            words::in_stack(line.is, look.layout)
                 .map(|says| div().flex_none().text_color(theme.accent_text).child(says)),
         )
-        .children(checks.map(|(icon, colour)| icon.in_colour(look.sign(colour))));
-    Some(row)
+        .children(sign);
+    Some(div().child(row))
 }
 
 /// How the checks of a pull request stand, by the worst of them.
@@ -426,7 +445,7 @@ fn bar(counts: Checks, look: &Look<'_>) -> Option<Div> {
     let pieces: Vec<Div> = match all {
         0 => return None,
         1..=PIECES => {
-            let each = |(count, colour)| (0..count).map(move |_| piece(colour).flex_1());
+            let each = |(count, colour)| (0..count).map(move |_| piece(colour).flex_1().min_w_0());
             of.into_iter().flat_map(each).collect()
         }
         _ => {
@@ -437,9 +456,12 @@ fn bar(counts: Checks, look: &Look<'_>) -> Option<Div> {
                 .collect()
         }
     };
+    // Where the head has less room than that, the pieces share what there is.
     let bar = div()
+        .debug_selector(|| "overview-checks-bar".to_owned())
         .flex()
-        .flex_none()
+        .min_w_0()
+        .overflow_hidden()
         .gap(px(2.))
         .w(px(140.))
         .h(px(BAR_HEIGHT));
@@ -505,7 +527,7 @@ fn entry(id: String, entry: &Entry, look: &Look<'_>) -> Div {
             div()
                 .flex_none()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(words::who(entry).to_owned()),
+                .child(words::who(entry, look.view.me()).to_owned()),
         )
         .child(
             div()
@@ -628,14 +650,30 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
                     .child(sign(*marker)),
             )
             .child(div().min_w_0().child(words(text, FontWeight::NORMAL))),
-        What::Code(code) => div()
-            .p(px(10.))
-            .rounded(px(7.))
-            .bg(theme.panel_2)
-            .font_family(theme.mono.clone())
-            .text_size(theme.code_size)
-            .text_color(theme.text_2)
-            .child(code.as_str().to_owned()),
+        // Its lines are never broken: what is wider than its room is scrolled to.
+        What::Code(code) => {
+            let (box_of, lines_of) = (id.to_owned(), id.to_owned());
+            let lines = div()
+                .flex_none()
+                .whitespace_nowrap()
+                .debug_selector(move || format!("{lines_of}-lines"))
+                .child(code.as_str().to_owned());
+            let scrolls = div()
+                .id(SharedString::from(format!("{id}-code")))
+                .debug_selector(move || format!("{box_of}-code"))
+                .flex()
+                .w_full()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .p(px(10.))
+                .rounded(px(7.))
+                .bg(theme.panel_2)
+                .font_family(theme.mono.clone())
+                .text_size(theme.code_size)
+                .text_color(theme.text_2)
+                .child(lines);
+            div().child(scrolls)
+        }
         What::Columns(cells) => cells_of(id, cells, FontWeight::SEMIBOLD, colour, look),
         What::Row(cells) => cells_of(id, cells, FontWeight::NORMAL, colour, look),
         What::Rule => div().my(px(6.)).h(px(1.)).bg(theme.line),
