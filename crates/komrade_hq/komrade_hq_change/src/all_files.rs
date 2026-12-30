@@ -617,10 +617,9 @@ impl AllFiles {
     /// my last look. A collapsed file has no lines to lay out.
     pub fn lay_out(&self, file: usize) -> Option<DiffView> {
         let listed = self.files.file(file)?;
-        let unseen = self.files.unseen_in(&listed.view.path);
         Some(view::diff_view(
             listed,
-            unseen,
+            self.files.news_of(file),
             self.layout,
             *self.folds.get(file)?,
             self.key,

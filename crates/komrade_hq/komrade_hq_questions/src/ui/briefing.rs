@@ -76,8 +76,8 @@ pub(super) fn screen(
                 .children(of.map(|of| div().text_color(theme.faint).child(of)))
                 .child(super::leaves::between(
                     view.leaves.as_ref(),
-                    around.now,
-                    around.zone,
+                    around.clock.now,
+                    around.clock.zone,
                     theme,
                     run,
                 ))
@@ -107,10 +107,10 @@ pub(super) fn screen(
 
 /// What I answered last, for as long as I can take it back.
 fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run) -> Option<Div> {
-    let id = view.answered_last.as_ref()?;
-    let row = view.rows.iter().find(|it| it.question.id == *id)?;
+    let id = view.answered_last.clone()?;
+    let row = view.rows.iter().find(|it| it.question.id == id)?;
     let mine = row.mine.as_ref()?;
-    let (says, _) = words::mine(&row.question, mine, around.now, around.zone)?;
+    let (says, _) = words::mine(&row.question, mine, around.clock.now, around.clock.zone)?;
     let run = Rc::clone(run);
     let bright = theme.text;
     let undo = div()
@@ -121,7 +121,7 @@ fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run
         .cursor_pointer()
         .hover(move |style| style.text_color(bright))
         .on_click(once(move |window, cx| {
-            run(QuestionsCommand::TakeBackTheLast, window, cx);
+            run(QuestionsCommand::TakeBack(id.clone()), window, cx);
         }))
         .child("Undo");
     Some(
@@ -141,8 +141,8 @@ fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run
             )
             .child(div().flex_none().child(words::how_mine_stands(
                 &mine.is,
-                around.now,
-                around.zone,
+                around.clock.now,
+                around.clock.zone,
             )))
             .child(undo),
     )

@@ -9,7 +9,7 @@ description = "komrade HQ: the desktop app that shows what my sessions changed"
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["factories", "fronts", "hq", "recent", "settings", "typed", "unread"]
+sans_io_modules = ["factories", "fronts", "hq", "recent", "settings", "typed", "undoing", "unread"]
 
 [features]
 # `komrade_hq --screenshot <file>` draws the window into an image and quits, to compare it with the mockup,

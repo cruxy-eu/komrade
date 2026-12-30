@@ -91,6 +91,10 @@ fn questions() -> Vec<ForgeQuestion> {
             number: item(14),
             repository: repository(),
         },
+        ForgeQuestion::Content { .. } => ForgeQuestion::Content {
+            number: item(15),
+            repository: repository(),
+        },
     ]
 }
 

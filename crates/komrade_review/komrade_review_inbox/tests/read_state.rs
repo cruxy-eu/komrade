@@ -8,7 +8,7 @@
 mod common;
 
 use common::{HEAD, Outline, Scene};
-use komrade_review::{ChangeHead, CommitId, Input, Request, Ticket};
+use komrade_review::{ChangeHead, CommitId, Input, MarkMoves, Request, Ticket};
 use komrade_review_inbox::{RowId, StatedRow};
 
 /// A worktree on `feature/one`, whose pull request, number 1, has `feature/two`, number 2, stacked on it,
@@ -50,6 +50,7 @@ fn each_row_that_names_a_branch_says_how_i_stand_with_its_change_for_the_head_th
             request: Request::MarkRead {
                 change: scene.change(&scene.widgets(), "feature/one"),
                 head: CommitId::new(HEAD).unwrap(),
+                moves: MarkMoves::Anywhere,
             },
         },
         scene.at(2),
@@ -95,12 +96,22 @@ fn marking_a_change_unread_again_makes_its_rows_unread() {
             Request::MarkRead {
                 change: one.clone(),
                 head: CommitId::new(HEAD).unwrap(),
+                moves: MarkMoves::Anywhere,
             },
         ),
         scene.at(2),
     );
 
-    desk.handle(mark(2, Request::MarkUnread { change: one }), scene.at(3));
+    desk.handle(
+        mark(
+            2,
+            Request::MarkUnread {
+                change: one,
+                from: None,
+            },
+        ),
+        scene.at(3),
+    );
 
     let outline = Outline(desk.counted(ChangeHead::Pushed)).to_string();
     assert!(
