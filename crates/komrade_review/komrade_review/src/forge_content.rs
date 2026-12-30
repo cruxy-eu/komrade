@@ -250,18 +250,16 @@ impl KnownContent {
         }
     }
 
-    /// The forge says `content` when it is read again at `now`, and this says whether that is what it said before.
+    /// What this is once the forge said `content` when it was read again at `now`, and whether it said that before.
     ///
     /// The moment is `now` also when that is earlier: a clock that was ahead was put right since, and by the moment of
     /// before this would count as the newest of all until then.
-    pub fn read_again(self: &mut Arc<Self>, content: ForgeContent, now: Timestamp) -> LastSaid {
-        if self.content == content {
-            Arc::make_mut(self).at = now;
-            return LastSaid::AsBefore;
-        }
-        // Whoever follows the change holds the one of before, and changing that would copy all of it first.
-        *self = Arc::new(Self::new(self.pull_request.clone(), now, content));
-        LastSaid::Another
+    pub fn read_again(&self, content: ForgeContent, now: Timestamp) -> (Self, LastSaid) {
+        let last = match self.content == content {
+            true => LastSaid::AsBefore,
+            false => LastSaid::Another,
+        };
+        (Self::new(self.pull_request.clone(), now, content), last)
     }
 
     pub fn pull_request(&self) -> &PullRequestId {
