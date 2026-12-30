@@ -8,7 +8,7 @@
 use exn::Exn;
 
 use crate::change::ChangeId;
-use crate::drafts::KeptReviewLog;
+use crate::drafts::{KeptReviewLog, ListedReviewLog};
 use crate::forge::KnownPullRequests;
 use crate::forge_content::{KeptContent, KnownContent};
 use crate::kept_diff::KeptDiff;
@@ -181,7 +181,7 @@ pub enum ChangeMarksStoreError {
 /// Since when a change is gone stands next to its root and not in it, so review notes it without loading what I wrote.
 pub trait ReviewStore: Send + Sync {
     /// Which logs are kept, in no order.
-    fn list(&self) -> impl Future<Output = Result<Vec<KeptReviewLog>, ReviewStoreError>> + Send;
+    fn list(&self) -> impl Future<Output = Result<Vec<ListedReviewLog>, ReviewStoreError>> + Send;
 
     /// Keeps since when the change of `log` is gone, or that it is not. It changes nothing when no root is kept of it.
     fn note_gone(

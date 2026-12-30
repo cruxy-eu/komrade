@@ -24,7 +24,7 @@ use crate::content::{
 use crate::contracts::{ContentError, FeedError, FetchError, ReadError};
 use crate::drafts::{
     About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
-    KnownChange, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
+    KnownChange, ListedReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
 };
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -328,7 +328,9 @@ pub enum Input {
         log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
     },
     /// Which review logs the store keeps, once, when review starts.
-    ReviewLogsListed { logs: Vec<KeptReviewLog> },
+    ReviewLogsListed { logs: Vec<ListedReviewLog> },
+    /// It could not be read which review logs are kept.
+    ReviewLogsNotListed,
     /// The store kept what it was [handed](Output::SaveReviewLog) of `change`, or could not.
     ReviewLogSaved {
         change: ChangeId,
@@ -490,6 +492,8 @@ pub enum Output {
     SaveChangeMarks(ChangeMarks),
     /// The change has no marks any more: remove the ones that are kept of it.
     RemoveChangeMarks(ChangeId),
+    /// Say which review logs are kept, as [`Input::ReviewLogsListed`] or [`Input::ReviewLogsNotListed`].
+    ListReviewLogs,
     /// Load what is kept of what I wrote about `change`, and hand it back as [`Input::ReviewLogLoaded`].
     LoadReviewLog { change: ChangeId },
     /// Keep this review log in place of the one that is kept of its change, and say how that went as
@@ -681,6 +685,11 @@ impl<'a> Changes<'a> {
     pub fn read_state(self, change: &ChangeId, unread: ChangeHead) -> Option<ReadState> {
         let content = self.review.contents.get(change)?;
         self.review.read_state(change, &content.heads, unread)
+    }
+
+    /// How many threads of `change` [wait for me](ReviewLog::answered_threads).
+    pub fn answered(self, change: &ChangeId) -> usize {
+        self.review.drafts.answered(change)
     }
 
     /// The pull requests that were merged from the branch of `change`, and the one that was not, as far as its forge
@@ -1033,7 +1042,8 @@ impl Review {
                 );
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
             }
-            Input::ReviewLogsListed { logs } => self.drafts.listed(logs),
+            Input::ReviewLogsNotListed => self.drafts.not_listed(),
+            Input::ReviewLogsListed { logs } => self.drafts.listed(logs, &mut outputs),
             Input::ReviewLogSaved { change, saved } => {
                 let about = about(
                     &self.config,
@@ -1076,6 +1086,7 @@ impl Review {
             Input::Requested { id, request } => {
                 let answer = match request {
                     Request::Refresh { repository } => {
+                        self.drafts.list_again(&mut outputs);
                         let refreshed = self.refresh(repository.clone(), &mut outputs);
                         if refreshed.is_ok() {
                             let is_meant = |change: &ChangeId| {

@@ -8,8 +8,8 @@ use komrade_review::{
     ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, DiffState, DiffStore,
     DiffStoreError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog, KnownContent,
     KnownContentStore, KnownContentStoreError, KnownPullRequests, KnownPullRequestsStore,
-    KnownPullRequestsStoreError, LoadedChangeMarks, PullRequestId, ReviewLog, ReviewStore,
-    ReviewStoreError, ReviewStores, Timestamp,
+    KnownPullRequestsStoreError, ListedReviewLog, LoadedChangeMarks, PullRequestId, ReviewLog,
+    ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -363,11 +363,14 @@ impl MemoryReviewStore {
 }
 
 impl ReviewStore for MemoryReviewStore {
-    async fn list(&self) -> Result<Vec<KeptReviewLog>, ReviewStoreError> {
+    async fn list(&self) -> Result<Vec<ListedReviewLog>, ReviewStoreError> {
         let held = self.held()?;
-        let logs = held.iter().map(|(change, kept)| KeptReviewLog {
-            change: change.clone(),
-            gone_since: kept.gone_since,
+        let logs = held.iter().map(|(change, kept)| ListedReviewLog {
+            log: KeptReviewLog {
+                change: change.clone(),
+                gone_since: kept.gone_since,
+            },
+            answered: kept.log.answered_threads(),
         });
         Ok(logs.collect())
     }

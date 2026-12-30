@@ -124,6 +124,7 @@ fn widgets() -> Group {
             state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
+            answered: 0,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -153,6 +154,7 @@ fn widgets() -> Group {
                 full_title: None,
                 folders: Vec::new(),
                 state: Some(ReadState::Read),
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: vec!["new".into()],
@@ -302,6 +304,7 @@ fn notes() -> Group {
             full_title: None,
             folders: Vec::new(),
             state: None,
+            answered: 0,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -404,6 +407,19 @@ fn a_reply_of_somebody_that_this_client_does_not_know_is_still_read() {
     });
     let read: komrade_review_api::Reply = serde_json::from_value(reply).unwrap();
     assert_eq!(read.by, komrade_review_api::ReplyBy::Unknown);
+}
+
+#[test]
+fn a_row_says_how_many_threads_were_answered_and_nothing_when_there_is_none() {
+    let mut row = widgets().rows.remove(0);
+    let none = serde_json::to_value(&row).unwrap();
+    assert_eq!(none.get("answered"), None);
+    assert_eq!(serde_json::from_value::<Row>(none).unwrap(), row);
+
+    row.answered = 2;
+    let two = serde_json::to_value(&row).unwrap();
+    assert_eq!(two["answered"], 2);
+    assert_eq!(serde_json::from_value::<Row>(two).unwrap(), row);
 }
 
 /// The operation `O` as it is written, which is its [`draft_json`].

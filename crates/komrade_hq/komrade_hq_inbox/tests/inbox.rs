@@ -69,6 +69,7 @@ fn row(id: &str) -> Row {
         full_title: None,
         folders: Vec::new(),
         state: None,
+        answered: 0,
         adoption: None,
         can_join: Vec::new(),
         badges: Vec::new(),

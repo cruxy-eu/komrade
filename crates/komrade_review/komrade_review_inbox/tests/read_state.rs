@@ -8,7 +8,9 @@
 mod common;
 
 use common::{HEAD, Outline, Scene};
-use komrade_review::{ChangeHead, CommitId, Input, MarkMoves, Request, Ticket};
+use komrade_review::{
+    ChangeHead, CommitId, Input, KeptReviewLog, ListedReviewLog, MarkMoves, Request, Ticket,
+};
 use komrade_review_inbox::{RowId, StatedRow};
 
 /// A worktree on `feature/one`, whose pull request, number 1, has `feature/two`, number 2, stacked on it,
@@ -118,4 +120,37 @@ fn marking_a_change_unread_again_makes_its_rows_unread() {
         outline.contains("  feature/one (unread) |"),
         "the item is unread again:\n{outline}"
     );
+}
+
+#[test]
+fn a_row_says_how_many_threads_wait_for_me_and_is_not_unread_for_that() {
+    let scene = Scene::new();
+    let mut desk = desk_with_a_stack(&scene);
+    let one = scene.change(&scene.widgets(), "feature/one");
+    let read = Request::MarkRead {
+        change: one.clone(),
+        head: CommitId::new(HEAD).unwrap(),
+        moves: MarkMoves::Forward,
+    };
+    let read = Input::Requested {
+        id: Ticket::new(1),
+        request: read,
+    };
+    desk.handle(read, scene.at(2));
+
+    let log = KeptReviewLog {
+        change: one,
+        gone_since: None,
+    };
+    let logs = vec![ListedReviewLog { log, answered: 2 }];
+    desk.handle(Input::ReviewLogsListed { logs }, scene.at(3));
+
+    let outline = Outline(desk.counted(ChangeHead::Pushed)).to_string();
+    assert!(
+        outline.contains("  feature/one (read) (2 answered) |"),
+        "{outline}"
+    );
+    assert_eq!(outline.matches("answered").count(), 1, "{outline}");
+    let uncounted = Outline(desk.inbox()).to_string();
+    assert!(!uncounted.contains("answered"), "{uncounted}");
 }

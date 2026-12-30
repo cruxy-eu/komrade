@@ -1,7 +1,9 @@
 //! What I wrote about each change, in the table `review_logs`: one row for each root.
 
 use chrono::{DateTime, Utc};
-use komrade_review::{ChangeId, KeptReviewLog, ReviewLog, ReviewStore, ReviewStoreError};
+use komrade_review::{
+    ChangeId, KeptReviewLog, ListedReviewLog, ReviewLog, ReviewStore, ReviewStoreError,
+};
 use turso::{Row, Value};
 
 use crate::connection::SharedDatabase;
@@ -23,18 +25,29 @@ impl SqliteReviewStore {
 }
 
 /// The log that `row` names.
-fn listed(row: &Row) -> Option<KeptReviewLog> {
+///
+/// One whose root cannot be read is listed too, as one that nothing waits in: whoever loads it hears of that.
+fn listed(row: &Row) -> Option<ListedReviewLog> {
     let text = |index| row.get_value(index).ok();
     let gone_since = match text(2)? {
         Value::Null => None,
         since => Some(DateTime::parse_from_rfc3339(since.as_text()?).ok()?),
     };
-    Some(KeptReviewLog {
-        change: ChangeId {
-            repository: text(0)?.as_text()?.parse().ok()?,
-            branch: text(1)?.as_text()?.parse().ok()?,
+    let change = ChangeId {
+        repository: text(0)?.as_text()?.parse().ok()?,
+        branch: text(1)?.as_text()?.parse().ok()?,
+    };
+    let root = text(3)?;
+    let log = root
+        .as_text()
+        .map(|root| kept_review_log::read(change.clone(), root));
+    let answered = log.and_then(Result::ok).map(|log| log.answered_threads());
+    Some(ListedReviewLog {
+        log: KeptReviewLog {
+            change,
+            gone_since: gone_since.map(|since| since.with_timezone(&Utc)),
         },
-        gone_since: gone_since.map(|since| since.with_timezone(&Utc)),
+        answered: answered.unwrap_or_default(),
     })
 }
 
@@ -46,10 +59,13 @@ fn failed(error: impl std::fmt::Display) -> ReviewStoreError {
 
 impl ReviewStore for SqliteReviewStore {
     /// A row whose change or moment this build cannot read is left out, and logged. It stays.
-    async fn list(&self) -> Result<Vec<KeptReviewLog>, ReviewStoreError> {
+    async fn list(&self) -> Result<Vec<ListedReviewLog>, ReviewStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let mut rows = connection
-            .query("SELECT repository, branch, gone_since FROM review_logs", ())
+            .query(
+                "SELECT repository, branch, gone_since, root FROM review_logs",
+                (),
+            )
             .await
             .map_err(failed)?;
         let mut logs = Vec::new();
@@ -171,21 +187,40 @@ mod tests {
         store.save(&last).await.expect("saved");
         let listed = store.list().await.expect("listed");
         assert_eq!(listed.len(), 2);
-        assert!(listed.contains(&gone));
+        let nothing_waits = |log: &KeptReviewLog| ListedReviewLog {
+            log: log.clone(),
+            answered: 0,
+        };
+        assert!(listed.contains(&nothing_waits(&gone)));
         let back = KeptReviewLog {
             gone_since: None,
             ..gone
         };
         store.note_gone(&back).await.expect("noted");
-        assert!(store.list().await.expect("listed").contains(&back));
+        assert!(
+            store
+                .list()
+                .await
+                .expect("listed")
+                .contains(&nothing_waits(&back))
+        );
         store.remove(other.change()).await.expect("removed");
         store.remove(other.change()).await.expect("removed");
         assert_eq!(store.load(other.change()).await, Ok(None));
 
         let connection = store.database.connect_to_write().await.expect("open");
+        let answered = crate::kept_review_log::tests::with_an_answer();
+        let answer = "UPDATE review_logs SET root = ?1";
+        connection.execute(answer, [answered]).await.expect("kept");
+        let one_waits = ListedReviewLog {
+            log: back.clone(),
+            answered: 1,
+        };
+        assert_eq!(store.list().await.expect("listed"), [one_waits]);
         let damage = "UPDATE review_logs SET root = '{}'";
         connection.execute(damage, ()).await.expect("damaged");
         drop(connection);
         assert!(store.load(first.change()).await.is_err());
+        assert_eq!(store.list().await.expect("listed"), [nothing_waits(&back)]);
     }
 }

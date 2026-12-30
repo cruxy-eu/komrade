@@ -10,9 +10,9 @@ mod examples;
 
 use komrade_review::{
     ChangeMarksStore, DiffStore, FeedError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog,
-    KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, LoadedChangeMarks,
-    PullRequestId, PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore, ReviewStores,
-    SourceStatus,
+    KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, ListedReviewLog,
+    LoadedChangeMarks, PullRequestId, PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore,
+    ReviewStores, SourceStatus,
 };
 
 use examples::{
@@ -215,7 +215,7 @@ fn log(branch: &str, last: u32) -> ReviewLog {
 async fn the_log_of_each_change_is_kept_until_it_is_removed<T: StoresUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.stores().review_logs();
-    let (first, last, other) = (log("one", 2), log("one", 3), log("two", 2));
+    let (first, last, other) = (log("one", 4), log("one", 5), log("two", 4));
     assert_eq!(store.list().await, Ok(Vec::new()));
     assert_eq!(store.load(first.change()).await, Ok(None));
 
@@ -241,17 +241,22 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
         gone_since,
     };
     let gone = of(Some(moment(0)));
+    let listed = |log, answered| Ok(vec![ListedReviewLog { log, answered }]);
 
     store.note_gone(&gone).await.expect("noted");
     assert_eq!(store.list().await, Ok(Vec::new()), "no log is kept of it");
 
-    store.save(&log("one", 2)).await.expect("saved");
-    assert_eq!(store.list().await, Ok(vec![of(None)]));
+    store.save(&log("one", 4)).await.expect("saved");
+    assert_eq!(store.list().await, listed(of(None), 1));
     store.note_gone(&gone).await.expect("noted");
-    store.save(&log("one", 3)).await.expect("saved");
-    assert_eq!(store.list().await, Ok(vec![gone]), "saving leaves it");
+    store.save(&log("one", 5)).await.expect("saved");
+    assert_eq!(
+        store.list().await,
+        listed(gone.clone(), 1),
+        "saving leaves it"
+    );
     store.note_gone(&of(None)).await.expect("noted");
-    assert_eq!(store.list().await, Ok(vec![of(None)]));
+    assert_eq!(store.list().await, listed(of(None), 1));
 }
 
 async fn a_diff_is_kept_once_under_its_state_until_it_is_removed<T: StoresUnderTest>() {

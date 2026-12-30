@@ -4,8 +4,8 @@ use komrade_review::{
     BranchName, ChangeHead, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId,
     CommitId, CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent,
     ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText, Opened, PatchHash,
-    PullRequestNumber, PullRequestSummary, Pushed, Resolved, ResolvedBy, Says, Sending, Sent,
-    Shown, Thread, ThreadId, Timeline, TimelineEntry, Timestamp, Words,
+    PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy, Resolved, ResolvedBy, Says,
+    Sending, Sent, Shown, Thread, ThreadId, Timeline, TimelineEntry, Timestamp, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -170,8 +170,8 @@ fn request(number: u32) -> RequestId {
     RequestId::new(&format!("r-{number:08}")).expect("a request")
 }
 
-/// Two threads: one on the pushed head that was sent and is resolved, and one on the local head that is on its way with
-/// [`sending`].
+/// Three threads: one on the pushed head that was sent and is resolved, one on the local head that is on its way with
+/// [`sending`], and one that a session replied to, which waits for me. The last number in them is 4.
 pub(crate) fn threads() -> Vec<Thread> {
     let patch: Patch = PATCH.parse().expect("a patch");
     let texts = FileSides {
@@ -204,12 +204,15 @@ pub(crate) fn threads() -> Vec<Thread> {
             resolved: None,
         }
     };
+    let sent = || {
+        Some(Sent {
+            request: request(1),
+            to: "komrade/one".parse().expect("an address"),
+            message: None,
+        })
+    };
     let mut done = thread(1, ChangeHead::Pushed, Sided::New(first_line), "Why two?");
-    done.comment.sent = Some(Sent {
-        request: request(1),
-        to: "komrade/one".parse().expect("an address"),
-        message: None,
-    });
+    done.comment.sent = sent();
     done.resolved = Some(Resolved {
         by: ResolvedBy::Me,
         at: moment(2),
@@ -220,7 +223,15 @@ pub(crate) fn threads() -> Vec<Thread> {
         Sided::Old(first_line),
         "Keep this one.",
     );
-    vec![done, on_its_way]
+    let mut answered = thread(3, ChangeHead::Pushed, Sided::New(first_line), "And three?");
+    answered.comment.sent = sent();
+    answered.replies = vec![Reply {
+        id: CommentId(4),
+        by: ReplyBy::Session("claude".into()),
+        words: Words::new("Three was one too many.", Given::Typed).expect("words"),
+        written_at: moment(3),
+    }];
+    vec![done, on_its_way, answered]
 }
 
 pub(crate) fn sending() -> Sending {

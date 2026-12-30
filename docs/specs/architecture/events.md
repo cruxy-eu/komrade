@@ -103,6 +103,7 @@ What I marked:
 | `ChangeSeen` | The change, the head, and the commit it was compared with. | I looked through it up to this head. | HQ sends `mark-seen`. Later also when I finish a review. | Nobody outside review yet. In the same step review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now. |
 | `FileViewed` | The change, and the path. | I marked a file as viewed. | HQ sends `mark-viewed`. | Nobody outside review yet. In the same step the followers of the change get `6 of 14 viewed`. |
 | `ChangeMarkedUnseen`, `FileMarkedUnviewed` | As the two above. | I took that mark back. | HQ sends `unmark-seen` or `unmark-viewed`. Undo sends them too. | As the two above. |
+| `ThreadsAnswered` | The change, and how many of its threads wait for me. | A session had the last word in so many threads that are not resolved: another number than was said before. | A review log is saved, or the store lists its logs at the start. | The inbox writes the number on the rows of the change. The journal takes nothing of it. |
 
 What I decided:
 
