@@ -53,9 +53,11 @@ impl ToastButton {
     }
 }
 
-/// What pressing the button of a toast asks for.
+/// What I did with a toast that is not over with the toast.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Asks {
+    /// I took this one away, so I saw it.
+    Seen(ToastSubject),
     Copy(String),
     Show(ToastSubject),
 }
@@ -156,7 +158,7 @@ impl Toasts {
             .retain(|shown| shown.goes_at.is_none_or(|goes_at| now < goes_at));
     }
 
-    /// Does `command` with the toast `id`, and returns what its button asks for. One that shows something is done then.
+    /// Does `command` with the toast `id`, and returns what is left to do. One that shows something is done then.
     pub(crate) fn run(
         &mut self,
         id: ToastId,
@@ -167,7 +169,7 @@ impl Toasts {
         let shown = &mut self.shown[at];
         match command {
             ToastCommand::Dismiss => {
-                self.shown.remove(at);
+                return Some(Asks::Seen(self.shown.remove(at).toast.about));
             }
             ToastCommand::Hold => {
                 shown.goes_at = None;

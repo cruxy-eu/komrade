@@ -11,7 +11,9 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
     CodePoint, DiffScope, DiffStyle, FilesView, NotWritten, Press, RingOn, Side, Subject, Write,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton};
+use komrade_hq_shell::{
+    ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
+};
 use komrade_review_api::{
     AddComment, ChangeFiles, Columns, DraftError, Given, NamedThread, Place, Says, Sits, Span,
     StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
@@ -1038,21 +1040,23 @@ fn my_words_stay_in_the_field_while_the_code_moves_and_are_written_where_it_is_n
 
 #[test]
 fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
-    let cut_off = || {
+    let cut_off = |words| {
         let mut hq = Desktop::in_one_column();
         hq.clicks(unified(3, 0));
         hq.key("c");
-        hq.types("Too long.");
+        hq.types(words);
         let other = GREETING.replace("good morning", "good evening");
         let events = hq.change.handle(ChangeInput::Content {
             change: change_of(),
             message: Box::new(message(&other, &[])),
         });
         assert!(events.contains(&ChangeEvent::FieldLeft));
+        let toast = said(&events).expect("I am told").clone();
+        assert_eq!(toast.tone, ToastTone::Failed, "it stays until I saw it");
         hq.answered(events);
-        hq
+        (hq, toast.about)
     };
-    let mut hq = cut_off();
+    let (mut hq, _) = cut_off("Too long.");
     for typed in [
         "shift-t",
         "j",
@@ -1071,13 +1075,47 @@ fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
     assert_eq!(hq.key("d"), [], "⌘A is pressed in a field too");
 
     for seen in ["down", "escape"] {
-        let mut hq = cut_off();
-        hq.key(seen);
+        let (mut hq, about) = cut_off("");
+        assert_eq!(hq.key(seen), [ChangeEvent::Unsay(about)], "{seen}");
         assert_eq!(first(&hq, "shift-t"), None, "{seen}");
     }
-    let mut hq = cut_off();
+    let (mut hq, about) = cut_off("");
+    hq.change.handle(ChangeInput::Dismissed(about));
+    assert_eq!(first(&hq, "shift-t"), None, "its cross says so");
+    let (mut hq, _) = cut_off("");
     hq.clicks(unified(8, 0));
     assert!(added_at(&hq.key("b")).is_some(), "a click says so too");
+}
+
+#[test]
+fn a_field_stays_when_the_code_gets_another_width() {
+    let mut hq = Desktop::over(DiffStyle::SplitWhenWide, GREETING);
+    let resized = |hq: &mut Desktop, columns| {
+        let events = hq.change.handle(ChangeInput::CodeResized { columns });
+        assert_eq!(said(&events), None);
+        events
+    };
+    resized(&mut hq, 80);
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    for columns in [400, 80, 400] {
+        resized(&mut hq, columns);
+        assert!(hq.files().words.is_some(), "{columns}");
+    }
+    assert_eq!(added_at(&hq.key("enter")), Some(new(lines(5, 1))));
+
+    // Old and new lines at once are on no side of two columns, so the words are kept where I wrote them.
+    let mut hq = Desktop::over(DiffStyle::SplitWhenWide, GREETING);
+    resized(&mut hq, 80);
+    hq.selects(unified(2, 0), unified(3, 8));
+    hq.key("c");
+    hq.types("Too long.");
+    let events = resized(&mut hq, 400);
+    assert!(events.contains(&ChangeEvent::FieldLeft));
+    assert!(added_at(&events).is_some_and(|it| it.old.is_some() && it.new.is_some()));
+    let first = hq.change.first_command_for("shift-t", Focus::Tab);
+    assert_eq!(first, None, "it was my own doing");
 }
 
 #[test]

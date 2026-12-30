@@ -373,6 +373,13 @@ pub const KEEPS_AND_LEAVES: &str =
 /// What copies my words when review did not take them.
 pub const COPY_MY_WORDS: &str = "Copy my words";
 
+/// What the window says when the field for my words closed by itself, and how the keys are commands again.
+pub(crate) const FIELD_CLOSED: &str = "The field for your words closed";
+pub(crate) const KEYS_WAIT_ON_THE_CODE: &str =
+    "The code changed under it. The keys do nothing until you press esc.";
+pub(crate) const KEYS_WAIT_IN_THE_LIST: &str =
+    "The stamp in its row went or was sent. The keys do nothing until you press an arrow.";
+
 /// What the window says when a stamp is on no place.
 pub const NOT_SET: &str = "Nothing was set";
 
