@@ -889,8 +889,8 @@ An aggregate is a set of things that change together and are kept together, behi
 Everything outside names the root by its identifier, and reaches what is inside only through it.
 
 **A store works on an aggregate root, and on nothing else.**
-It loads a whole root and saves a whole root.
-No store loads or saves an entity or a value inside one.
+It loads a whole root and saves a whole root, and no entity or value inside one.
+Only [the journal](journal.md#aggregates) and [mail](walkie-talkie.md#aggregates) are kept in parts, because they grow.
 
 ### Change
 

@@ -2,7 +2,7 @@
 //!
 //! The mark keeps a root closed, and sees the type that it is on alone. This check reads the rest:
 //!
-//! - What the `save` of a trait `…Store` takes is marked.
+//! - What the `save` of a trait `…Store` takes is marked, and so is each of [`KEPT_IN_PARTS`].
 //! - Nobody writes `impl AggregateRoot` by hand: it says of a type that it is closed, and nothing looked.
 //! - A marked root derives neither `Default` nor `Deserialize`: each makes one past its constructor.
 //!   A `Default` that is written out is a constructor, and passes.
@@ -11,10 +11,10 @@
 //!
 //! What the check does not catch:
 //!
-//! - A root that no `save` takes itself: those in `MailChanges`, of which `MailBook` is open, and what a store keeps
-//!   by another method, as `JournalStore` appends to a `Journal`.
+//! - A new root that no `save` takes itself, until somebody adds it to [`KEPT_IN_PARTS`]. `MailBook` is one, and open.
 //! - Two types of one name, of which one is marked: it goes by the last name of a path.
-//! - A derive that a `#[cfg_attr(…)]` adds.
+//! - An `impl` by hand of the trait under another name, in the body of a function, in a macro or in a test-support crate.
+//! - A `Deserialize` that is written out, and a derive that a `#[cfg_attr(…)]` adds.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -29,14 +29,20 @@ use crate::workspace::Workspace;
 const LET_OFF: [&str; 6] = [
     // All that an enum holds is public.
     "KeptQuestion",
+    // Its fields are `pub`.
     "KnownContent",
-    // Its fields are two `bool`s, and a constructor takes none: it needs words for them first.
+    // Its fields are `pub`, and two `bool`s, and a constructor takes none: it needs words for them first.
     "PollingChoice",
+    // Its fields are `pub`.
     "Session",
     // Its field has no name.
     "TokenKey",
+    // Its fields are `pub`.
     "Workspace",
 ];
+
+/// The roots that a store keeps in parts, because they grow. No `save` takes one, so only this list asks for their mark.
+const KEPT_IN_PARTS: [&str; 3] = ["Journal", "Mailbox", "Safehouse"];
 
 /// What one request writes over several roots, all of it or nothing. It is what a store is asked, and no root.
 const OVER_SEVERAL_ROOTS: [&str; 1] = ["MailChanges"];
@@ -55,11 +61,12 @@ pub fn violations(workspace: &Workspace) -> Result<Vec<RootViolation>, SourceErr
         files.extend(source::of(&workspace.root, member)?);
     }
     let not_marked = [LET_OFF.as_slice(), &OVER_SEVERAL_ROOTS].concat();
-    Ok(in_files(&files, &not_marked))
+    Ok(in_files(&files, &not_marked, &KEPT_IN_PARTS))
 }
 
-/// The violations in the source of every crate. What `not_marked` names is saved without the mark.
-fn in_files(files: &[SourceFile], not_marked: &[&str]) -> Vec<RootViolation> {
+/// The violations in the source of every crate. What `not_marked` names is saved without the mark, and what `in_parts`
+/// names has the mark and is not saved.
+fn in_files(files: &[SourceFile], not_marked: &[&str], in_parts: &[&str]) -> Vec<RootViolation> {
     let mut marked = BTreeSet::new();
     let mut saved = Vec::new();
     let mut violations = Vec::new();
@@ -99,6 +106,10 @@ fn in_files(files: &[SourceFile], not_marked: &[&str]) -> Vec<RootViolation> {
     for name in not_marked.iter().filter(|name| !is_open(name)) {
         let name = (*name).to_owned();
         violations.push(RootViolation::NoLongerLetOff { name });
+    }
+    for name in in_parts.iter().filter(|name| !marked.contains(**name)) {
+        let name = (*name).to_owned();
+        violations.push(RootViolation::KeptInPartsWithoutTheMark { name });
     }
     for (at, name) in saved {
         if !marked.contains(&name) && !not_marked.contains(&name.as_str()) {
@@ -164,6 +175,9 @@ pub enum RootViolation {
         name: String,
         derive: &'static str,
     },
+    KeptInPartsWithoutTheMark {
+        name: String,
+    },
     /// It is marked now, or no store saves it.
     NoLongerLetOff {
         name: String,
@@ -186,6 +200,10 @@ impl fmt::Display for RootViolation {
                 f,
                 "{at}: the root `{name}` derives `{derive}`, which makes one past its constructor; write a constructor"
             ),
+            RootViolation::KeptInPartsWithoutTheMark { name } => write!(
+                f,
+                "`{name}` is a root that a store keeps in parts, and no type of that name is marked `#[ddd::aggregate]`"
+            ),
             RootViolation::NoLongerLetOff { name } => write!(
                 f,
                 "`{name}` is let off, and is marked now or saved by no store; take it off the list in \
@@ -202,7 +220,7 @@ mod tests {
     /// What the check says of one file.
     fn lines(text: &str, not_marked: &[&str]) -> Vec<String> {
         let file = SourceFile::of_crate("komrade_shop", "lib.rs", text);
-        in_files(&[file], not_marked)
+        in_files(&[file], not_marked, &[])
             .iter()
             .map(ToString::to_string)
             .collect()
@@ -232,6 +250,44 @@ mod tests {
             ]
         );
         assert_eq!(lines(&text, &["Basket"]), [""; 0]);
+    }
+
+    #[test]
+    fn a_root_is_marked_in_another_file_than_its_store() {
+        let store = SourceFile::of_crate("komrade_shop", "contracts.rs", STORE);
+        let root = "#[ddd::aggregate] struct Basket {}";
+        let root = SourceFile::of_crate("komrade_shop", "basket.rs", root);
+
+        assert_eq!(in_files(&[store, root], &[], &[]), []);
+    }
+
+    #[test]
+    fn a_store_that_saves_several_at_once_fails() {
+        let text = "#[ddd::aggregate] struct Basket {}
+                    trait BasketStore { fn save(&self, baskets: Vec<Basket>); }";
+
+        assert_eq!(
+            lines(text, &[]),
+            [
+                "crates/komrade_shop/src/lib.rs:2: a store saves `Vec`, which is not marked; \
+              a store saves a root, so mark it `#[ddd::aggregate]`"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_root_that_is_kept_in_parts_fails_without_the_mark() {
+        let said = |text| {
+            let file = SourceFile::of_crate("komrade_shop", "lib.rs", text);
+            in_files(&[file], &[], &["Basket"])
+        };
+
+        assert_eq!(said("#[ddd::aggregate] struct Basket {}"), []);
+        let name = "Basket".to_owned();
+        assert_eq!(
+            said("struct Basket {}"),
+            [RootViolation::KeptInPartsWithoutTheMark { name }]
+        );
     }
 
     #[test]

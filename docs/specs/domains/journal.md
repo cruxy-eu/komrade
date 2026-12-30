@@ -322,7 +322,7 @@ An aggregate is a set of things that change together and are kept together, behi
 | **Value objects** | The `JournalId`, which tells the journal from that of another daemon and from one that was begun anew; each `Entry`, with its number, its time, its `Actor`, its `Kind`, its subject, its conversation and its cause; the tail; the totals per kind and hour; the last budget of each forge. |
 | **Store** | `JournalStore`: load the ID and the tail, append entries whole or not at all, read a page after a number, cut the oldest. |
 
-The store is the one that does not load and save its root whole.
+The store does not load and save its root whole, and only that of [mail](walkie-talkie.md#aggregates) does the same.
 A journal only grows, so the store appends to it and reads ranges of it, and `Journal` holds the tail and the totals in memory.
 
 Invariants:
