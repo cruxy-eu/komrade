@@ -8,6 +8,7 @@ mod code;
 mod diff;
 mod files;
 mod head;
+pub mod overview;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

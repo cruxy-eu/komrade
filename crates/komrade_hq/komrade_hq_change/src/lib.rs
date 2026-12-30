@@ -25,6 +25,8 @@
 //! | [`UnseenLines`], [`DiffStyle`] | The lines of a file that are new since my last look, and how I want a diff laid out. |
 //! | [`COMMANDS`] | The commands of the change by their names, with their keys and when each can be done. |
 //! | [`words`] | What the view says in words. |
+//! | [`overview`] | What a forge says of a pull request in full, and where I am in it: its state, its commands and its words. |
+//! | [`prose`] | What somebody wrote in Markdown, as blocks to draw. |
 //! | [`fixtures`] | What changes hold, to show without a daemon. |
 //! | `ui` | The view, drawn with gpui, behind the feature `ui`. |
 //!
@@ -64,6 +66,8 @@ mod files;
 pub mod fixtures;
 mod generated;
 mod options;
+pub mod overview;
+pub mod prose;
 mod selection;
 mod side;
 mod state;
