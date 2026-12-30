@@ -608,6 +608,17 @@ async fn after_i_have_seen_a_change_only_what_a_push_made_new_is_listed_and_a_vi
         panic!("one file is listed, and not {:?}", files.tree.rows);
     };
     assert_eq!(only.path.as_str(), "MORE.md");
+
+    // The push made a commit new as well, which the card of the change counts.
+    let is_unread = |view: &View| {
+        let groups = view.inbox.groups.iter();
+        let mut tiles = groups.flat_map(|group| group.tiles());
+        tiles.any(|tile| tile.dot.is_some())
+    };
+    app.until(is_unread).await;
+    let seen = Command::Change(ChangeCommand::MarkSeen);
+    app.take(Input::Command(seen), nine());
+    app.until(|view| !is_unread(view)).await;
     server.stop().await;
 }
 

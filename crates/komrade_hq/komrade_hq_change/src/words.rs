@@ -12,7 +12,7 @@ use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
 use crate::drafting::{Does, NotWritten};
 use crate::list::{RowPlace, RowStands, StampRow};
-use crate::marking::NotMarked;
+use crate::marking::{ChangeMark, NotMarked};
 use crate::options::{DiffScope, FileTree};
 use crate::ring::InRow;
 use crate::sending::{Behind, CannotSend};
@@ -177,8 +177,16 @@ pub fn marks_note(marks: &MarksView) -> Option<String> {
     }
 }
 
-/// What the window says when review set no mark.
-pub const NOT_MARKED: &str = "Nothing was marked";
+/// What the window says when review did not set `asked`.
+pub(crate) fn nothing_marked(asked: Option<&ChangeMark>) -> &'static str {
+    match asked {
+        // The mark before it was set.
+        Some(ChangeMark::Read(_)) => "Marked as seen, but still unread",
+        Some(ChangeMark::Seen(_) | ChangeMark::Viewed(_) | ChangeMark::NotViewed(_)) | None => {
+            "Nothing was marked"
+        }
+    }
+}
 
 pub(crate) fn not_marked(why: &NotMarked) -> String {
     match why {
@@ -188,6 +196,7 @@ pub(crate) fn not_marked(why: &NotMarked) -> String {
         NotMarked::NotSeen(MarkSeenError::NotRead { reason })
         | NotMarked::NotAnswered { reason } => reason.clone(),
         NotMarked::NotSeen(error) => sentence(&error.to_string()),
+        NotMarked::NotRead(error) => sentence(&error.to_string()),
         NotMarked::NotViewed(
             MarkViewedError::AnotherHead { .. } | MarkViewedError::AnotherBase { .. },
         ) => "The change moved on since, so the file may be another one.".to_owned(),

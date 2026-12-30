@@ -486,6 +486,7 @@ impl Desk {
     pub fn mark(&mut self, mark: ChangeMark) -> (ChangeRef, ChangeMessage) {
         let (repository, branch) = match &mark {
             ChangeMark::Seen(it) => (&it.repository, &it.branch),
+            ChangeMark::Read(it) => (&it.repository, &it.branch),
             ChangeMark::Viewed(it) => (&it.repository, &it.branch),
             ChangeMark::NotViewed(it) => (&it.repository, &it.branch),
         };
@@ -501,6 +502,8 @@ impl Desk {
                     left: Vec::new(),
                 };
             }
+            // The card of the change says that, and not its files.
+            ChangeMark::Read(_) => {}
             ChangeMark::Viewed(it) => marks.viewed.push(it.path),
             ChangeMark::NotViewed(it) => marks.viewed.retain(|path| *path != it.path),
         }

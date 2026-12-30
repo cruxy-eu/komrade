@@ -38,9 +38,12 @@ Review works that out for the local head and for the pushed head, each by itself
 
 - **Reading sets the mark to the head I had on the screen.**
   Opening a change reads it, when the [setting](hq.md#settings) says so.
-  Otherwise viewing its last file or marking it as seen does.
+  Otherwise viewing its last file does.
   The app sends `mark-read` in each case, so the setting stays a matter of the app.
   Review saves the marks, and says `ChangeRead`, with the change and that head.
+- *Assumed*: **marking a change as [seen](#seen-mark) reads it too**, up to the same head, whatever that setting says.
+  I have seen all of it, so no commit of it is new to me.
+  The app sends `mark-read` for that as well, once review has the seen mark.
 - **I can mark a change unread again.**
   `mark-unread` removes its read mark, and review says `ChangeMarkedUnread`.
   Every head of the change is unread again.

@@ -891,8 +891,11 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                self.marking.answered(&answer);
-                events.push(Self::was_marked(answer));
+                let asked = self.marking.answered(&answer);
+                if let (Some(ChangeMark::Seen(seen)), Ok(())) = (&asked, &answer) {
+                    self.read_what_i_saw(seen);
+                }
+                events.push(Self::was_marked(asked.as_ref(), answer));
             }
             ChangeInput::Worktrees {
                 row,

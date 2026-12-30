@@ -5,13 +5,18 @@
 use std::collections::VecDeque;
 
 use komrade_hq_shell::{ChangeRef, FilePath};
-use komrade_review_api::{MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, UnmarkViewed};
+use komrade_review_api::{
+    MarkError, MarkRead, MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, UnmarkViewed,
+};
 
 /// What review is asked to do with a mark of mine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeMark {
     /// I have seen the change as it is on the screen.
     Seen(MarkSeen),
+    /// So I have read it up to the head that I saw. It follows once review has the seen mark, with no other mark between
+    /// them: I set both with one press.
+    Read(MarkRead),
     /// I viewed the file as it is on the screen.
     Viewed(MarkViewed),
     NotViewed(UnmarkViewed),
@@ -22,6 +27,8 @@ pub enum ChangeMark {
 pub enum NotMarked {
     /// Review says why the change does not count as seen.
     NotSeen(MarkSeenError),
+    /// Review says why the change does not count as read. It has the seen mark all the same.
+    NotRead(MarkError),
     /// Review says why nothing changed for the file.
     NotViewed(MarkViewedError),
     /// Review gave no answer.
@@ -54,12 +61,18 @@ impl Marking {
         self.asked.clone()
     }
 
-    /// Review answered what it was asked last.
-    pub(crate) fn answered(&mut self, answer: &Result<(), NotMarked>) {
+    /// Review answered what it was asked last, which this returns.
+    pub(crate) fn answered(&mut self, answer: &Result<(), NotMarked>) -> Option<ChangeMark> {
         let asked = self.asked.take();
         if answer.is_ok() {
-            self.done.extend(asked);
+            self.done.extend(asked.clone());
         }
+        asked
+    }
+
+    /// `mark` goes to review before the ones that wait.
+    pub(crate) fn push_next(&mut self, mark: ChangeMark) {
+        self.waiting.push_front(mark);
     }
 
     /// The stream of `change` said how I stand with its files, with what review did until then.
@@ -72,7 +85,7 @@ impl Marking {
         let marks = self.done.iter().chain(&self.asked).chain(&self.waiting);
         let mut latest_first = marks.rev().filter(|mark| mark.is_on(change));
         latest_first.find_map(|mark| match mark {
-            ChangeMark::Seen(_) => None,
+            ChangeMark::Seen(_) | ChangeMark::Read(_) => None,
             ChangeMark::Viewed(it) => (it.path == path.as_str()).then_some(true),
             ChangeMark::NotViewed(it) => (it.path == path.as_str()).then_some(false),
         })
@@ -83,6 +96,7 @@ impl ChangeMark {
     fn is_on(&self, change: &ChangeRef) -> bool {
         let (repository, branch) = match self {
             Self::Seen(it) => (&it.repository, &it.branch),
+            Self::Read(it) => (&it.repository, &it.branch),
             Self::Viewed(it) => (&it.repository, &it.branch),
             Self::NotViewed(it) => (&it.repository, &it.branch),
         };

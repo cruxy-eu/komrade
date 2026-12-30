@@ -991,6 +991,10 @@ async fn marked(review: &ReviewClient, mark: ChangeMark, socket: &Path) -> Resul
             let seen = review.mark_seen(mark).await;
             seen.map(|it| it.map(drop).map_err(NotMarked::NotSeen))
         }
+        ChangeMark::Read(mark) => {
+            let read = review.mark_read(mark).await;
+            read.map(|it| it.map(drop).map_err(NotMarked::NotRead))
+        }
         ChangeMark::Viewed(mark) => {
             let viewed = review.mark_viewed(mark).await;
             viewed.map(|it| it.map(drop).map_err(NotMarked::NotViewed))

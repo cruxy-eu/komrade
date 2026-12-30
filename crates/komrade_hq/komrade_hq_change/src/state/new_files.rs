@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, Toast, ToastSubject, ToastTone};
-use komrade_review_api::{MarkSeen, MarkViewed, UnmarkViewed};
+use komrade_review_api::{MarkRead, MarkSeen, MarkViewed, ReadState, UnmarkViewed};
 
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
@@ -184,6 +184,24 @@ impl ChangeState {
         Some(())
     }
 
+    /// Review has my seen mark `seen`, and I have read as much. A change that counts as read keeps the mark that it has,
+    /// which can be past what I saw.
+    pub(super) fn read_what_i_saw(&mut self, seen: &MarkSeen) {
+        let change = ChangeRef {
+            repository: seen.repository.clone(),
+            branch: seen.branch.clone(),
+        };
+        let state = self.held.get(&change).and_then(|held| held.heads.state);
+        if state == Some(ReadState::Read) {
+            return;
+        }
+        self.marking.push_next(ChangeMark::Read(MarkRead {
+            repository: change.repository,
+            branch: change.branch,
+            head: seen.head.clone(),
+        }));
+    }
+
     /// The file I am at is viewed as it is on the screen, or no longer when it was.
     pub(super) fn toggle_viewed(&mut self) -> Option<()> {
         let (change, path) = self.file_here()?;
@@ -227,14 +245,17 @@ impl ChangeState {
     }
 
     /// What the window says of a mark that review did or did not set.
-    pub(super) fn was_marked(answer: Result<(), NotMarked>) -> ChangeEvent {
+    pub(super) fn was_marked(
+        asked: Option<&ChangeMark>,
+        answer: Result<(), NotMarked>,
+    ) -> ChangeEvent {
         let about = ToastSubject::new("marks");
         match answer {
             Ok(()) => ChangeEvent::Unsay(about),
             Err(why) => ChangeEvent::Say(Toast {
                 about,
                 tone: ToastTone::Failed,
-                title: words::NOT_MARKED.to_owned(),
+                title: words::nothing_marked(asked).to_owned(),
                 reason: words::not_marked(&why),
                 button: None,
             }),

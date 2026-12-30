@@ -1266,7 +1266,11 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **`R` says that I have seen the change I am at**, at the head and against the base that are on the screen.
   In a workspace of several repositories it is about the one I am at, as `E` goes from one to the next.
   It does so also when nothing of it is new: what I saw last may be an earlier head.
-  Taking it back comes with [undo](#undo-and-redo).
+- **`R` marks the change as read as well**, up to the same head, so its card says nothing of new commits that I have seen.
+  A mark that is past that head already stays.
+  When review does not set the seen mark, it is not asked for the read mark either.
+- **`R` only ever sets.**
+  Pressed again it takes nothing back: [undo](#undo-and-redo) does, once it is there for the marks, with both in one step.
 - **A mark is shown once review says that it is there**, and a toast says why when it is not.
 
 ### Every file
@@ -1675,7 +1679,7 @@ The bindings are fixed in the first version.
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
 | `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
-| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark. Later, finish the review |
+| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark and the read mark. Later, finish the review |
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
