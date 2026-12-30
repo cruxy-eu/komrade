@@ -224,6 +224,30 @@ mod tests {
         store.save(&last).await.expect("it takes the place of that");
         assert_eq!(store.load(&last.pull_request).await, Ok(Some(last)));
     }
+
+    #[tokio::test]
+    async fn a_row_is_the_pull_request_the_moment_and_the_document() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let path = directory.path().join("archive.db");
+        let archive = SqliteArchive::open(path).await.expect("it opens");
+        let store = archive.known_content();
+        store.save(&known(1, 1)).await.expect("saved");
+
+        let connection = store.database.connect().expect("open");
+        let every_column = "SELECT repository, number, read_at, root FROM review_known_content";
+        let mut rows = connection.query(every_column, ()).await.expect("asked");
+        let row = rows.next().await.expect("a row").expect("a row");
+        let number = row.get_value(1).expect("a value").as_integer().copied();
+        let document = kept_content::write(&kept_content::tests::content());
+        assert_eq!(text(&row, 0).as_deref(), Some("example.com/acme/widgets"));
+        assert_eq!(number, Some(1));
+        assert_eq!(
+            text(&row, 2).as_deref(),
+            Some("2026-12-30T09:01:00.123456789+00:00")
+        );
+        assert_eq!(text(&row, 3), document.ok());
+    }
+
     #[tokio::test]
     async fn a_row_that_names_nothing_that_can_be_read_is_removed_when_the_start_finds_it() {
         let directory = tempfile::tempdir().expect("a temporary directory");
