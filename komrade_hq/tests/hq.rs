@@ -1,6 +1,6 @@
 //! The app as one state: what one feature says reaches the others, as the window drives it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
@@ -25,11 +25,11 @@ use komrade_hq_questions::{
     QuestionsCommand, QuestionsInput,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
-    Named, NewSession, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR,
-    RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName, SessionStart, ShellCommand,
-    ShellInput, StartAnswer, Tab, TabCommand, TabsEvent, Timestamp, ToastButton, ToastCommand,
-    UnreadCounts, Within, WorkspaceLayout, Zoom,
+    Area, ChangeRef, Connection, CopyButton, Failure, FilePath, Focus, LayoutRequest,
+    NEXT_KEY_WITHIN, Named, NewSession, Page, PaletteCommand, PaletteView, Panel,
+    REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName,
+    SessionStart, ShellCommand, ShellInput, StartAnswer, Tab, TabCommand, TabsEvent, Timestamp,
+    ToastButton, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -954,6 +954,194 @@ fn a_workspace_that_ended_takes_its_tabs_its_terminal_and_the_keys_out_of_the_ma
         Focus::Commands,
         "what I type reaches no session"
     );
+}
+
+/// The first session with the keys, and another one beside it. The last thing I did was to type in it, at `morning`.
+fn typing_beside_another_session() -> Hq {
+    let another = another_session();
+    let mut hq = that_lays_out_itself();
+    hq.handle(Input::Review(with_another_session(&another)), morning());
+    has_room(&mut hq);
+    let first = attached(&mut hq, &first_session());
+    hq.handle(says(first, StreamSaid::Opened), morning());
+    press(&mut hq, "cmd-1");
+    assert_eq!(typed_to(&mut hq, "a"), Some(first));
+    hq
+}
+
+fn without_the_first(rows: &mut [Row]) {
+    let is_first =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    for row in rows {
+        row.attachments.retain(|it| !is_first(it));
+        without_the_first(&mut row.children);
+    }
+}
+
+/// The first session is over at `now`, and the other one has its place.
+fn first_session_ends(hq: &mut Hq, now: Timestamp) {
+    let StreamMessage::Snapshot(mut sessions) = fixtures::sessions_at(morning()) else {
+        panic!("it is a snapshot");
+    };
+    sessions
+        .state
+        .sessions
+        .retain(|it| it.id != first_session());
+    hq.handle(Input::Sessions(StreamMessage::Snapshot(sessions)), now);
+    let StreamMessage::Snapshot(mut snapshot) = with_another_session(&another_session()) else {
+        panic!("it is a snapshot");
+    };
+    snapshot.revision = snapshot.revision.next();
+    for group in &mut snapshot.state.groups {
+        without_the_first(&mut group.rows);
+    }
+    hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), now);
+    assert_eq!(hq.focus(), Focus::Commands);
+    assert_eq!(
+        hq.view().tabs.front(),
+        Some(&Tab::Session(another_session()))
+    );
+}
+
+fn after(millis: i64) -> Timestamp {
+    morning() + TimeDelta::milliseconds(millis)
+}
+
+#[test]
+fn the_rest_of_a_line_runs_nothing_when_its_session_ends_and_after_a_pause_a_key_is_a_command() {
+    let mut hq = typing_beside_another_session();
+    first_session_ends(&mut hq, after(200));
+
+    // The line goes on for longer than a pause is.
+    let line = ["t", "h", "e", "space", "n", "/", "shift-g", "j", "enter"];
+    let mut now = after(200);
+    for key in line {
+        now += TimeDelta::milliseconds(400);
+        assert_eq!(hq.key(key, now), Pressed::Done, "{key}");
+    }
+    now += TimeDelta::milliseconds(400);
+    assert_eq!(hq.held("j", now), Pressed::Done, "I hold it down");
+    assert_eq!(hq.focus(), Focus::Commands);
+
+    now += TimeDelta::milliseconds(1100);
+    assert!(matches!(hq.key("t", now), Pressed::Runs(_)));
+}
+
+#[test]
+fn the_rest_of_a_line_runs_nothing_when_the_workspace_of_its_session_goes() {
+    let mut hq = typing_beside_another_session();
+    let StreamMessage::Snapshot(mut without) = with_another_session(&another_session()) else {
+        panic!("it is a snapshot");
+    };
+    without.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Snapshot(without)), after(100));
+    let mut gone_at = after(100);
+    while hq.focus() == Focus::Session {
+        gone_at = hq.wakes_at().expect("it is gone some time");
+        hq.handle(Input::TimePassed, gone_at);
+    }
+    let next = gone_at + TimeDelta::milliseconds(100);
+    assert!(next <= after(1000), "I type on: {next}");
+    for key in ["n", "u", "enter"] {
+        assert_eq!(hq.key(key, next), Pressed::Done, "{key}");
+    }
+}
+
+#[test]
+fn what_i_type_in_the_search_right_after_a_click_out_of_the_session_is_not_of_its_line() {
+    let mut hq = typing_beside_another_session();
+    // The click itself says nothing: the first letter does.
+    let query = "f".to_owned();
+    let search = Input::Command(Command::Inbox(InboxCommand::Search { query }));
+    hq.handle(search, after(300));
+    assert_eq!(hq.focus(), Focus::Text);
+    for key in ["i", "x"] {
+        assert_eq!(
+            hq.key(key, after(400)),
+            Pressed::Nothing,
+            "the field has it"
+        );
+    }
+}
+
+#[test]
+fn what_the_view_says_by_itself_does_not_end_the_line() {
+    let safehouse = "sh-7f3a9c-813".parse();
+    let said = [
+        Command::Change(ChangeCommand::WholeInSight { changes: vec![] }),
+        Command::Change(ChangeCommand::InView {
+            path: FilePath::new("src/lib.rs"),
+        }),
+        Command::Change(ChangeCommand::ChangeInView {
+            change: ChangeRef {
+                repository: "example.com/acme/widgets".parse().unwrap(),
+                branch: "feature/one".to_owned(),
+            },
+        }),
+        Command::Mail(MailCommand::InView {
+            safehouse: safehouse.expect("it is an ID"),
+            up_to: None,
+            whole: BTreeSet::new(),
+        }),
+    ];
+    for command in said {
+        let mut hq = typing_beside_another_session();
+        first_session_ends(&mut hq, after(200));
+        hq.handle(Input::Command(command.clone()), after(250));
+        assert_eq!(hq.key("n", after(300)), Pressed::Done, "{command:?}");
+    }
+}
+
+#[test]
+fn the_mouse_on_a_toast_does_not_end_the_line_and_a_press_on_it_does() {
+    for (command, pressed) in [
+        (ToastCommand::Hold, Pressed::Done),
+        (ToastCommand::Release, Pressed::Done),
+        (
+            ToastCommand::Dismiss,
+            Pressed::Runs(Command::Inbox(InboxCommand::StartWork)),
+        ),
+    ] {
+        let mut hq = typing_beside_another_session();
+        let session = named("claude");
+        let answer = Err(Failure::NotDone {
+            reason: "no".to_owned(),
+        });
+        hq.handle(Input::TerminalAnswered { session, answer }, after(100));
+        let id = hq.view().toasts[0].id;
+        first_session_ends(&mut hq, after(200));
+        let toast = ShellCommand::Toast { id, command };
+        hq.handle(Input::Command(Command::Shell(toast)), after(250));
+        assert_eq!(hq.key("n", after(300)), pressed, "{command:?}");
+    }
+}
+
+#[test]
+fn a_key_after_a_session_that_ended_while_i_typed_nothing_is_a_command_at_once() {
+    let mut hq = typing_beside_another_session();
+    first_session_ends(&mut hq, after(3000));
+    assert!(matches!(hq.key("t", after(3100)), Pressed::Runs(_)));
+}
+
+#[test]
+fn a_chord_works_while_i_type_on_and_what_i_press_after_it_is_a_command() {
+    let mut hq = typing_beside_another_session();
+    first_session_ends(&mut hq, after(200));
+    assert_eq!(hq.key("t", after(300)), Pressed::Done);
+
+    let Pressed::Runs(command) = hq.key("cmd-l", after(400)) else {
+        panic!("it goes to the list");
+    };
+    hq.handle(Input::Command(command), after(400));
+    assert!(matches!(hq.key("t", after(500)), Pressed::Runs(_)));
+}
+
+#[test]
+fn a_key_right_after_i_left_the_session_myself_is_a_command() {
+    let mut hq = typing_beside_another_session();
+    press(&mut hq, "cmd-l");
+    assert_eq!(hq.focus(), Focus::Commands);
+    assert!(matches!(hq.key("j", after(100)), Pressed::Runs(_)));
 }
 
 #[test]

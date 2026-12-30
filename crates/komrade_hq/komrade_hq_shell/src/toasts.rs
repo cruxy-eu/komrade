@@ -3,7 +3,7 @@
 //! A feature says one as an event, and the app hands it to the [`Shell`](crate::Shell), which knows how long it stays
 //! and draws nothing.
 
-use crate::shell::Timestamp;
+use crate::shell::{SentBy, Timestamp};
 use std::fmt;
 
 /// How long a warning is shown, and how long it stays once the mouse left it.
@@ -128,6 +128,16 @@ pub enum ToastCommand {
     Release,
     /// Press its button.
     Press,
+}
+
+impl ToastCommand {
+    /// Who sends it. The mouse can lie where a toast comes.
+    pub fn sent_by(&self) -> SentBy {
+        match self {
+            Self::Hold | Self::Release => SentBy::TheView,
+            Self::Dismiss | Self::Press => SentBy::Me,
+        }
+    }
 }
 
 /// A toast that is shown.
