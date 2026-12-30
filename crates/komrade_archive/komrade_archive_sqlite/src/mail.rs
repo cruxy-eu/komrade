@@ -12,7 +12,7 @@ use komrade_walkie_talkie::{
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
 
-use crate::connection::SharedDatabase;
+use crate::connection::{SharedDatabase, damage};
 use crate::kept_message::{MessageRow, SummaryRow};
 use crate::{kept_mailbox, kept_message};
 
@@ -46,9 +46,16 @@ impl SqliteMailStore {
     }
 }
 
-fn failed(reason: impl ToString) -> MailStoreError {
+fn unavailable(reason: impl ToString) -> MailStoreError {
     MailStoreError::Unavailable {
         reason: reason.to_string(),
+    }
+}
+
+fn failed(error: turso::Error) -> MailStoreError {
+    match damage(&error) {
+        Some(reason) => unreadable("the mail".to_owned(), reason),
+        None => unavailable(error),
     }
 }
 
@@ -117,7 +124,7 @@ fn texts(row: &Row, count: usize) -> Result<Vec<Option<String>>, MailStoreError>
 fn number(row: &Row, index: usize) -> Result<i64, MailStoreError> {
     match row.get_value(index).map_err(failed)? {
         Value::Integer(number) => Ok(number),
-        _ => Err(failed("a column of the mail is no number")),
+        _ => Err(unavailable("a column of the mail is no number")),
     }
 }
 
@@ -278,7 +285,9 @@ impl MailStore for SqliteMailStore {
         let connection = self.database.connect().map_err(failed)?;
         let writer = kept_message::write_holder(&Holder::from(by));
         let values = vec![writer, request.to_string()];
-        let rows = rows(&connection, "writer = ?1 AND request = ?2", values).await?;
+        let rows = rows(&connection, "writer = ?1 AND request = ?2", values).await;
+        // A message that is found and cannot be read was sent. Of a file that is damaged nobody knows.
+        let rows = rows.map_err(unavailable)?;
         rows.first().map(FoundRow::read).transpose()
     }
 
@@ -389,7 +398,7 @@ impl MailStore for SqliteMailStore {
 }
 
 fn position(of: i64) -> Result<u64, MailStoreError> {
-    u64::try_from(of).map_err(failed)
+    u64::try_from(of).map_err(unavailable)
 }
 
 /// What selects the messages of a scope.
@@ -460,8 +469,8 @@ impl Held {
         let query = format!("SELECT COUNT(*) FROM mail_messages WHERE {condition}");
         let rows = connection.query(&query, values).await;
         let row = rows.map_err(failed)?.next().await.map_err(failed)?;
-        let row = row.ok_or_else(|| failed("a count has no row"))?;
-        usize::try_from(number(&row, 0)?).map_err(failed)
+        let row = row.ok_or_else(|| unavailable("a count has no row"))?;
+        usize::try_from(number(&row, 0)?).map_err(unavailable)
     }
 
     async fn messages(
@@ -567,7 +576,7 @@ async fn kept_safehouse(
 ) -> Result<KeptSafehouse, MailStoreError> {
     let at = async |position: i64| {
         let summary = summary_at(connection, position).await?;
-        summary.ok_or_else(|| failed("a message is gone from where it was"))
+        summary.ok_or_else(|| unavailable("a message is gone from where it was"))
     };
     let newest = match wanted {
         LastOf::LeftOut => None,
@@ -638,7 +647,7 @@ async fn kept_safehouse(
         opened_by: first.by,
         opened_from: first.from,
         with,
-        messages: usize::try_from(spans.messages).map_err(failed)?,
+        messages: usize::try_from(spans.messages).map_err(unavailable)?,
         last_at,
         last,
     })
@@ -670,7 +679,7 @@ async fn newest_read(
     let at_the_end = format!("SELECT {columns} FROM mail_messages WHERE position = ?1");
     let rows = connection.query(&at_the_end, [Value::Integer(last)]).await;
     let row = rows.map_err(failed)?.next().await.map_err(failed)?;
-    let row = row.ok_or_else(|| failed("a message is gone from where it was"))?;
+    let row = row.ok_or_else(|| unavailable("a message is gone from where it was"))?;
     match read_newest(&row, characters)? {
         Ok(newest) => return Ok(Some(newest)),
         Err(reason) => {
@@ -714,7 +723,7 @@ async fn keep(connection: &Connection, changes: &MailChanges) -> Result<(), Mail
         keep_message(connection, sent).await?;
     }
     for mailbox in &changes.mailboxes {
-        let document = kept_mailbox::write(mailbox).map_err(failed)?;
+        let document = kept_mailbox::write(mailbox).map_err(unavailable)?;
         connection
             .execute(
                 "INSERT INTO mailboxes (holder, mailbox) VALUES (?1, ?2) \
@@ -733,9 +742,9 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
         .await?
         .is_some_and(|kept| kept.last >= book.last)
     {
-        return Err(failed("the number of the message was used before"));
+        return Err(unavailable("the number of the message was used before"));
     }
-    let position = i64::try_from(book.last.get()).map_err(failed)?;
+    let position = i64::try_from(book.last.get()).map_err(unavailable)?;
     connection
         .execute(
             "INSERT INTO mail_book (id, mark, last_number) VALUES (?1, ?2, ?3) \
@@ -744,7 +753,7 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
         )
         .await
         .map_err(failed)?;
-    let row = kept_message::write(message).map_err(failed)?;
+    let row = kept_message::write(message).map_err(unavailable)?;
     connection
         .execute(
             &format!(
