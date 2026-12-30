@@ -134,6 +134,7 @@ Each workspace is a card, always drawn as one, with a border.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.
 - **A session is a line**: its name, its title, its [status](sessions.md#status) in a word, in the colour of its sign, and its age, which is the time since its agent came to that status.
+  In a narrow list its title goes first, and then the word for its status is cut: a short name such as `claude` is always whole, and so is the age.
   An agent that is idle has no word here, only its age: the word `idle` is for the [CLI](sessions.md#status).
 - **A session with no agent is a plain shell, and has no status**: its line has the time since it started, and no word while it runs.
   *Assumed*: one that does not run says `stopped`.
@@ -562,6 +563,8 @@ A [branch with no pull request](changes.md#a-branch-with-no-pull-request) has "n
 When the files are the ones of its checkout, the head ends with the moment that review fetched them: "as of 14:02", and a [refresh](#connection) moves it.
 *Assumed*: a change that has a pull request says "what is here, as of 14:02" then, when I follow it with [what is here](#display-options).
 What was pushed has no moment there: the list says how old it is.
+In a narrow window the moment goes first, then the branch that it is compared with, and only then the name or the title is cut.
+The tooltip has the whole line.
 
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
   The head above the code is the one of the repository I am at, and a repository that has no files to show says why.
