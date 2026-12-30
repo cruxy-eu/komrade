@@ -4,6 +4,9 @@
 //! [`ChangeState`](crate::ChangeState) holds it, and says where I am: what a stamp would be on now, and which head the code
 //! is of.
 
+mod in_the_list;
+mod under_the_ring;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -14,19 +17,22 @@ use komrade_hq_shell::{
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
-use crate::drafting::{Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Wrote, path_of};
-use crate::list::{
-    self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
-    StampsView, Toward,
+use crate::drafting::{
+    Does, Drafting, Heard, Intent, Mailed, NotWritten, Spot, Step, Wrote, path_of,
 };
-use crate::ring::{Comes, Opens, Ring, RingInput};
+use crate::list::{
+    self, Agents, ListAt, ListWords, Listed, OnChange, Picked, StampList, StampedFile, StampsView,
+};
 use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
-use crate::state::{ChangeCommand, ChangeEvent};
+use crate::state::ChangeEvent;
 use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
+
+pub(crate) use under_the_ring::RingAbout;
+use under_the_ring::RingAt;
 
 /// What I write on the code of the changes of a window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -75,22 +81,6 @@ struct HoldsUp {
     row: RowId,
     /// Its number.
     comment: u32,
-}
-
-/// The ring of the stamps, and what it is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct RingAt {
-    ring: Ring,
-    about: RingAbout,
-}
-
-/// What the ring is about.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum RingAbout {
-    /// What I selected, or the marked line.
-    Code(Selection),
-    /// A row of the list.
-    Thread { change: ChangeRef, thread: u32 },
 }
 
 /// What I selected, or the marked line, as a stamp would be on it.
@@ -195,6 +185,9 @@ impl Stamping {
         does: Does,
     ) -> Option<ChangeEvent> {
         if let Some((change, thread)) = self.row_of_the_ring() {
+            if does == Does::TakeOff {
+                self.i_take_off_what_i_am_at();
+            }
             self.drafting.push(Intent::With {
                 change,
                 thread,
@@ -408,90 +401,6 @@ impl Stamping {
         })
     }
 
-    pub(crate) fn has_a_ring(&self) -> bool {
-        self.ring.is_some()
-    }
-
-    /// Opens the ring about `about`.
-    pub(crate) fn open_ring(&mut self, opens: Opens, about: RingAbout) {
-        self.ring = Some(RingAt {
-            ring: Ring::new(opens),
-            about,
-        });
-    }
-
-    /// Closes the ring, and does nothing.
-    pub(crate) fn close_the_ring(&mut self) {
-        self.ring = None;
-    }
-
-    /// Goes to the row of `thread` in the list, for a ring about it. One that was sent, or is on its way, has none: its stamp
-    /// does not change.
-    pub(crate) fn row_for_a_ring(&mut self, change: ChangeRef, thread: u32) -> Option<RingAbout> {
-        self.changes_its_stamp(&change, thread).then(|| {
-            self.be_at(ListAt::Thread {
-                change: change.clone(),
-                thread,
-            });
-            RingAbout::Thread { change, thread }
-        })
-    }
-
-    fn changes_its_stamp(&self, change: &ChangeRef, thread: u32) -> bool {
-        let it = self.thread(change, thread);
-        it.is_some_and(|it| it.thread.stands == Stands::NotSent)
-    }
-
-    /// Closes the ring, and says which row of the list it was about.
-    fn row_of_the_ring(&mut self) -> Option<(ChangeRef, u32)> {
-        match self.ring.take()?.about {
-            RingAbout::Code(_) => None,
-            RingAbout::Thread { change, thread } => Some((change, thread)),
-        }
-    }
-
-    /// Takes in what happened to the ring. The answer is what I chose in it, as its letter does it, and the ring stays until
-    /// that is done: it knows what that is about.
-    pub(crate) fn in_the_ring(&mut self, input: RingInput) -> Option<ChangeCommand> {
-        match self.ring.as_mut()?.ring.handle(input) {
-            Comes::Stays => None,
-            Comes::Closes => {
-                self.ring = None;
-                None
-            }
-            Comes::Chose(chosen) => Some(chosen.command()),
-        }
-    }
-
-    /// The ring goes along with what it is about, and closes when that ends or is another one. `selection` is what I
-    /// selected, while Changes is in front.
-    pub(crate) fn follow_the_ring(&mut self, selection: Option<Selection>, moved_by: MovedBy) {
-        let Some(RingAt { ring, about }) = self.ring.take() else {
-            return;
-        };
-        let about = match about {
-            RingAbout::Code(before) => {
-                let stays = |it: &Selection| match moved_by {
-                    MovedBy::Me => *it == before,
-                    MovedBy::TheFiles => true,
-                };
-                // The list comes over the code.
-                let selection = selection.filter(|_| self.listed.is_none());
-                selection.filter(stays).map(RingAbout::Code)
-            }
-            RingAbout::Thread { change, thread } => {
-                let at = ListAt::Thread { change, thread };
-                let is_here = self.at_in_the_list() == Some(&at);
-                let ListAt::Thread { change, thread } = at else {
-                    return;
-                };
-                let stays = is_here && self.changes_its_stamp(&change, thread);
-                stays.then_some(RingAbout::Thread { change, thread })
-            }
-        };
-        self.ring = about.map(|about| RingAt { ring, about });
-    }
-
     /// Asks review for the next thing that I did, while I see `seen`. `head_of` says the head that the files of a change
     /// are of.
     pub(crate) fn write_on<'a>(
@@ -519,7 +428,7 @@ impl Stamping {
                 asks,
                 other,
             } => {
-                let which = named(&self.heard, &asks, &other);
+                let which = named_in_a_step(&self.heard, &asks, &other);
                 let reason = words::of_the_stamp(which, words::GOES_TO_AN_AGENT);
                 self.not_gone(history.goes, reason, asks.words())
             }
@@ -585,13 +494,6 @@ impl Stamping {
         })
     }
 
-    /// What I took off last in the list stays there.
-    fn nothing_goes_from_the_list(&mut self) {
-        if let Some(listed) = &mut self.listed {
-            listed.stays();
-        }
-    }
-
     /// Takes in what came of what review was asked for last, while I see `seen`.
     pub(crate) fn was_written(
         &mut self,
@@ -621,7 +523,7 @@ impl Stamping {
                     return vec![ChangeEvent::Unsay(about_the_stamps())];
                 };
                 let goes = history.goes;
-                let which = named(&self.heard, &asks, &other);
+                let which = named_in_a_step(&self.heard, &asks, &other);
                 let reason = words::of_the_stamp(which, &words::not_written(&why));
                 let stands = refusals.of_writing(history, &why);
                 refusals.wrote(history, Err(&why));
@@ -695,6 +597,19 @@ impl Stamping {
             }
             Ok(_) | Err(_) => {}
         }
+        let nobody = match &answer {
+            Ok(Wrote::Mailed(Mailed::Sent { nobody_reads, .. })) => nobody_reads.clone(),
+            Ok(_) | Err(_) => None,
+        };
+        let nobody = nobody.map(|reason| {
+            ChangeEvent::Say(Toast {
+                about: ToastSubject::new(format!("stamps:unread:{change}")),
+                tone: ToastTone::Warning,
+                title: words::NOBODY_READS.to_owned(),
+                reason: words::of_change(&change, named(&change, seen), reason),
+                button: None,
+            })
+        });
         let was_not_sure = self.not_sure.remove(&change).is_some();
         let left = sends.leaves_behind();
         let ended = match &answer {
@@ -726,7 +641,7 @@ impl Stamping {
         // What takes its place is said after it.
         let ended = ended.then(|| ChangeEvent::Unsay(about_sending(&change)));
         let why = why.map(|why| self.cannot_send(&change, seen, &why, behind));
-        ended.into_iter().chain(why).collect()
+        ended.into_iter().chain(nobody).chain(why).collect()
     }
 
     /// Takes back that something may be on its way, once it was and another window said how it ended, or once nothing is
@@ -763,10 +678,7 @@ impl Stamping {
         why: &CannotSend,
         behind: Behind,
     ) -> ChangeEvent {
-        let named = match seen {
-            [only] if only == change => Named::IsClear,
-            _ => Named::ByItsBranch,
-        };
+        let named = named(change, seen);
         let (tone, title, reason) = words::cannot_send(change, named, why, behind);
         ChangeEvent::Say(Toast {
             about: match why {
@@ -831,6 +743,11 @@ impl Stamping {
         if wanted.map(|it| &it.row) != row {
             self.want_to_see_nothing();
         }
+    }
+
+    /// Whether I am on my way to something on the code.
+    pub(crate) fn wants_to_show(&self) -> bool {
+        self.shows.is_some()
     }
 
     /// I did something else.
@@ -903,135 +820,6 @@ impl Stamping {
             None => self.to.remove(row),
         };
         self.i_am_in_the_list();
-    }
-
-    /// I clicked something in the list.
-    fn i_am_in_the_list(&mut self) {
-        if let Some(listed) = &mut self.listed {
-            listed.i_am_here();
-        }
-    }
-
-    pub(crate) fn is_listed(&self) -> bool {
-        self.listed.is_some()
-    }
-
-    /// Opens the list of what is on the changes of `row`.
-    pub(crate) fn open_the_list(&mut self, row: RowId) {
-        self.keep_the_words();
-        self.listed = Some(Listed::new(row));
-    }
-
-    /// Closes it, and keeps the words that I write in it.
-    pub(crate) fn close_the_list(&mut self) {
-        self.listed = None;
-    }
-
-    /// Closes the list when it is not of `row`, the one that I see the changes of.
-    pub(crate) fn stays_at(&mut self, row: Option<&RowId>) {
-        if self.listed.as_ref().is_some_and(|it| Some(&it.row) != row) {
-            self.close_the_list();
-        }
-    }
-
-    pub(crate) fn step(&mut self, rows: &[ListRow], toward: Toward) {
-        if self.writing.is_none()
-            && let Some(listed) = &mut self.listed
-        {
-            listed.step(rows, toward);
-        }
-    }
-
-    /// Goes to `at` in the list.
-    pub(crate) fn be_at(&mut self, at: ListAt) {
-        self.keep_the_words();
-        if let Some(listed) = &mut self.listed {
-            listed.be_at(at);
-        }
-    }
-
-    /// Whether another row came under me in the list, so the key I press now is meant for the one that went.
-    pub(crate) fn has_another_under_me(&mut self) -> bool {
-        let listed = self.listed.as_mut();
-        listed.is_some_and(Listed::has_another_under_me)
-    }
-
-    /// Where I am in the list.
-    pub(crate) fn at_in_the_list(&self) -> Option<&ListAt> {
-        self.listed.as_ref()?.at.as_ref()
-    }
-
-    /// Shows what is resolved, or hides it.
-    pub(crate) fn toggle_the_resolved(&mut self) {
-        if let Some(listed) = &mut self.listed {
-            listed.resolved = listed.resolved.toggled();
-        }
-    }
-
-    /// Takes off what I am at in the list, or resolves it. For one that is resolved it asks again.
-    pub(crate) fn take_off_in_the_list(&mut self) {
-        let Some((change, thread)) = self.thread_in_the_list() else {
-            return;
-        };
-        let is_resolved = matches!(thread.thread.stands, Stands::Resolved { .. });
-        let does = match is_resolved {
-            true => Does::AskAgain,
-            false => Does::TakeOff,
-        };
-        let thread = thread.thread.id;
-        if let Some(listed) = &mut self.listed {
-            listed.takes_off();
-        }
-        self.drafting.push(Intent::With {
-            change,
-            thread,
-            does,
-        });
-    }
-
-    fn thread_in_the_list(&self) -> Option<(ChangeRef, &ThreadNow)> {
-        let ListAt::Thread { change, thread } = self.at_in_the_list()? else {
-            return None;
-        };
-        let it = self.thread(change, *thread)?;
-        Some((change.clone(), it))
-    }
-
-    /// The thread `id` of `change`.
-    pub(crate) fn thread(&self, change: &ChangeRef, id: u32) -> Option<&ThreadNow> {
-        let mut threads = self.threads(change)?.iter();
-        threads.find(|it| it.thread.id == id)
-    }
-
-    /// Opens the field for my words in the row that I am at.
-    pub(crate) fn write_in_the_list(&mut self) -> Option<ChangeEvent> {
-        if self.writing.is_some() {
-            return None;
-        }
-        let (change, it) = self.thread_in_the_list()?;
-        let id = it.thread.id;
-        let were = match &it.thread.stands {
-            Stands::NotSent => it.thread.comment.words.as_ref().map(|it| it.text.clone()),
-            Stands::OnItsWay => {
-                let path = path_of(it);
-                return Some(self.is_on_its_way(&path, None));
-            }
-            Stands::Sent { .. } | Stands::Resolved { .. } => {
-                return Some(ChangeEvent::Say(Toast {
-                    about: about_the_stamps(),
-                    tone: ToastTone::Warning,
-                    title: words::WAS_SENT.to_owned(),
-                    reason: words::SENT_STAYS.to_owned(),
-                    button: None,
-                }));
-            }
-        };
-        let were = match self.drafting.words_of(&change, id) {
-            Some(words) => words.cloned(),
-            None => were,
-        };
-        self.opens_the_field(About::Thread { change, thread: id }, were);
-        None
     }
 
     /// What the window says of what I wrote on `changes`, those of `row`: the list among it, while that is open.
@@ -1167,6 +955,14 @@ fn about_the_stamps() -> ToastSubject {
     ToastSubject::new("stamps")
 }
 
+/// How a toast about `change` names it while I see `seen`.
+fn named(change: &ChangeRef, seen: &[ChangeRef]) -> Named {
+    match seen {
+        [only] if only == change => Named::IsClear,
+        _ => Named::ByItsBranch,
+    }
+}
+
 /// What names what the window says of sending what I wrote on `change`.
 fn about_sending(change: &ChangeRef) -> ToastSubject {
     ToastSubject::new(format!("stamps:sending:{change}"))
@@ -1193,7 +989,7 @@ fn copies_my_words(does: &Does) -> Option<ToastButton> {
 
 /// What a step is about, of which `asks` is the one operation and `other` the other one: as I see it, and as it was when it
 /// is not there.
-fn named(
+fn named_in_a_step(
     heard: &BTreeMap<ChangeRef, Heard>,
     asks: &Operation,
     other: &Operation,

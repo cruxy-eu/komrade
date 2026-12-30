@@ -50,8 +50,9 @@ It prints your unread messages and marks them read.
 While you work, komrade hands you your mail by itself, with a prompt or after your tools, as a text that begins with `From komrade`.
 What stands there needs no check.
 When you are about to end your turn and mail waits, komrade says so in one line, without the messages: check then.
-Nothing reaches you once your turn has ended, so check before you end it.
-Do not check in a loop.
+Once your turn has ended, a reply to what you sent and an escalation begin the next one, and what stands next to `From komrade` then is your mail.
+A note waits for your next turn.
+End your turn instead of waiting, and do not check in a loop.
 
 A message may come a second time, with the same ID. Act on it once.
 
@@ -85,7 +86,7 @@ komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14
 
 The user sees the change in the code, so do not report it.
 Reply, once and at the end, only with what a stamp asks you to say, which ones you did not do and why, and which ones the command refused.
-Leave a stamp open that you did not do.
+Leave a stamp open that you did not do, and one that asks for an answer, as WHY? and PROVE IT do: the user reads the answer first.
 
 ## Ask another agent
 
@@ -98,9 +99,12 @@ komrade radio send --to claude@api --subject 'Which base do you use for the stac
 A question to the user has a skill of its own, ask-user: they read it in a list and have not seen your work.
 Never open a question dialog of your own for a question to somebody else: they do not see it.
 
+A question is a note, and wakes nobody: an agent that is idle reads it in its next turn, whenever that is.
+So send it that way only while you have other work. When you cannot go on without the answer, send it with `--type escalation`, which wakes them. The same holds for a worker and its coordinator.
+
 Then go on with what does not depend on the reply.
 When nothing is left, end your turn, and say what you wait for.
-The reply comes to you while you work, and otherwise it is there the next time you check.
+The reply comes to you while you work, and otherwise it begins your next turn.
 
 When the reply should come soon and you can do nothing without it, wait for it, once:
 
@@ -129,7 +133,7 @@ Another topic is a new message, and not a reply in the old safehouse.
 
 Send what somebody needs to know for their work, and nothing else: no acknowledgement, no thanks, no "on it", no progress that nobody asked for.
 
-When your work stands still until another agent acts, send that agent one message with `--type escalation`, and say what they have to do.
+When your work stands still until another agent acts or answers, send that agent one message with `--type escalation`, and say what they have to do.
 An escalation never goes to the user, who would not see it: ask them with `komrade ask '<the question>'`, as the skill ask-user says, also when you are stuck and do not know how to go on.
 
 Put a text in single quotes, or the shell runs what stands between backticks.

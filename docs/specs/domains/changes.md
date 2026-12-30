@@ -150,6 +150,7 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
   The summary of a pull request says where git finds it: `refs/pull/104/head` on GitHub, and the same on a Forgejo.
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so an older head stays readable.
   A refresh fetches the base branch again for the head on the screen, since it can have moved, and a second refresh waits for no second fetch.
+  Nor does a refresh ask again for a head that is still on its way, from its forge or from my clone.
 - **A fetch happens when someone looks.**
   It happens when I select a row whose change has a head the clone does not have, when that head moves or gets another base while the row is selected, when I refresh then, and ahead of time for a bounded number of unread changes.
 - **A local head is fetched from my clone on this machine**: from the git directory and the ref that its source names, with no network.
@@ -176,12 +177,18 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   Asking for it reaches no network, and answers with the same commits.
   That the clone has the commit is not enough: an agent on this machine makes it before it is pushed, and by then the base in the clone may be an old one.
   So a head counts as fetched from its forge once it came together with the base that it is compared with, and a pull request that gets another base has that one fetched.
+- **A pushed head that is there waits for no fetch**: it opens while another head of its repository is on its way, or a base that a refresh asked for.
 - **The base of a local head is read again each time that the head is asked for**, from my clone and with no network.
+- **A local head that is there waits for no fetch either.**
+  While another fetch into the clone is on its way, it opens compared with the base as that was last read, and says no moment that it is as of.
+  Its base is read once that fetch is over, and the files change when the base moved.
+  A new commit that the clone does not have yet waits for its turn.
 - **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
 - **A clone keeps what review looked at under refs of its own.**
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
-  That a pushed head came from its forge with that base is said by `refs/komrade/pushed/<commit>/<branch>`.
+  The commit that the base was at when a pushed head was fetched with it is kept for that head, under `refs/komrade/forge-bases/<commit>/<branch>`.
+  The head is compared with that one until a refresh fetches the base again, so what is fetched for another head changes nothing that a pull request shows.
   The base of a local head comes from my clone, which is often behind the forge, so it has refs of its own below `refs/komrade/local-bases`.
   A pull request is never compared with those, or it would show commits of others as its own.
   A clone has no remote and no branch, and it never collects garbage by itself.
@@ -627,7 +634,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 | Contract | Review asks a forge |
 |---|---|
 | `PullRequestFeed` | For the open pull requests that concern me there. See [the feed](#the-feed). |
-| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. |
+| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. Asked when a change gets its first follower, when its forge says that it is another one while it is followed, by its head, its checks or the moment that it changed, on the first delivery after a question that brought nothing, and on a refresh. |
 
 - **One adapter serves one kind of forge**, and fills both contracts for it.
   GitHub has one now, and Forgejo gets one later.
@@ -896,12 +903,25 @@ What a forge last said about one pull request, in full.
 | **Identifier** | The `Repository` and the `PullRequestNumber`. |
 | **Entities** | None. |
 | **Value objects** | The description, each check, the timeline, the head commit it was read at, and the instant it was read. |
-| **Store** | `KnownContentStore`: load one root, save one root, remove one root. |
+| **Store** | `KnownContentStore`: list which roots are kept and when each was read, load one root, save one root, note that the forge said the same again, remove one root. |
 
 Invariants:
 
 - It belongs to one head commit: content of a newer head replaces it whole.
+- Review keeps those of the last `review.keep_content` pull requests, 50 until someone sets it, by when each was read, and those that somebody looks at besides.
+  That holds for a pull request that was merged or closed too: it goes once newer ones take its place.
+  When the forge says the same again, only the moment changes.
+  A root that is not kept, or cannot be read, is no loss: the forge says it again.
 - It holds no commit and no patch: both are git's.
+  The ID and the title of a commit may be in it, as an entry of the timeline, which is what the forge says of the pull request.
+- The checks are those of the head commit it was read at.
+  When the change is at another one by now, they are of another commit, and whoever shows them says so.
+- A text that is very long is cut, and says so: the page of the forge has all of it.
+- The timeline is in the order that the forge gives, the oldest first, and never sorted by time: a commit may carry the time that it was made, and be pushed later.
+- What the forge did not name, or I may not read, is counted, and checks that it did not say are never no checks.
+- **A check that failed is never hidden by another one of its name**: an older run is left out only when the same check ran again, in a later check suite of the same workflow file.
+  Where two of them would read the same, their names say what tells them apart: `CI / test (push)`, `CI / test (pull_request)`.
+  The numbers that a [delivery](#the-feed) counts hold the older runs too, so whoever shows the checks counts these, and not the numbers of the row.
 
 ## Decided and open
 

@@ -254,7 +254,7 @@ impl ShellCommand {
     fn is_about_what_the_tabs_show(&self) -> bool {
         match self {
             Self::Tabs(command) => command.is_about_what_is_in_sight(),
-            Self::Open(page) => *page == Page::NEW_TAB,
+            Self::Open(page) => [Page::NEW_TAB, Page::FILES].contains(page),
             Self::OpenNewTabIn(_) | Self::OpenSessionMenu { .. } | Self::AskToEnd => true,
             // No key drags, and the menu of a session has keys of its own.
             Self::Drag(_)
@@ -329,6 +329,16 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_symbol(Symbol::New)
     .with_keys("⌘T", &["cmd-t"])
+    .in_fields_too(),
+    Named::new(
+        "Go to a file",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::Open(Page::FILES),
+        Shell::has_files,
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("⌘P", &["cmd-p"])
     .in_fields_too(),
     Named::new(
         "Go to its session",
@@ -1040,6 +1050,11 @@ impl Shell {
             {
                 Vec::new()
             }
+            ShellInput::Command(ShellCommand::Open(page))
+                if page == Page::FILES && !self.has_files() =>
+            {
+                Vec::new()
+            }
             ShellInput::Command(ShellCommand::Open(page)) => {
                 match &self.over {
                     Over::Palette(palette) if *palette.page() == page => self.close(),
@@ -1253,6 +1268,11 @@ impl Shell {
         !self.front.is_a_place()
     }
 
+    /// Whether there is something open whose files I can go to.
+    fn has_files(&self) -> bool {
+        self.shows_tabs() && self.tabs.view().open.is_some()
+    }
+
     fn uncovers_the_tabs(&mut self) {
         self.front = Screen::Workspace;
         self.came_from.clear();
@@ -1443,12 +1463,13 @@ impl Shell {
     }
 
     /// What the window shows of the palette over `offers`, everything that its page has now. A page with nothing left
-    /// in it closes.
+    /// in it closes. The files are only those that have the words I typed, so that none is left closes nothing.
     pub fn palette_over<C>(&mut self, offers: Vec<Offer<C>>) -> Option<PaletteView<C>> {
+        let has_files = self.has_files();
         let Over::Palette(palette) = &mut self.over else {
             return None;
         };
-        if offers.is_empty() {
+        if offers.is_empty() && !(has_files && *palette.page() == Page::FILES) {
             self.close();
             return None;
         }
@@ -1597,7 +1618,11 @@ impl Shell {
             Over::Palette(palette) if *palette.page() == Page::NEW_TAB => {
                 named(Focus::Commands).filter(|command| matches!(command, ShellCommand::Open(_)))
             }
-            Over::Palette(_) | Over::Dialog => None,
+            // The files close by their own key, which opens them from every other page too.
+            Over::Palette(_) => {
+                named(Focus::Commands).filter(|command| *command == ShellCommand::Open(Page::FILES))
+            }
+            Over::Dialog => None,
             Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
             Over::Factories if key == "escape" => Some(ShellCommand::ToggleFactories),
             Over::SessionMenu(_) if let Some(command) = MenuCommand::of_key(key) => {

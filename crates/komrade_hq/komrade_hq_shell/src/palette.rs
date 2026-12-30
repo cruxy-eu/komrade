@@ -35,6 +35,12 @@ impl Page {
         name: Cow::Borrowed("new-tab"),
         asks: Cow::Borrowed("Search"),
     };
+
+    /// The files of the open workspace, by their names.
+    pub const FILES: Self = Self {
+        name: Cow::Borrowed("files"),
+        asks: Cow::Borrowed("Go to a file"),
+    };
 }
 
 /// What a line of the palette is, as its icon says it.
@@ -47,6 +53,12 @@ pub enum Symbol {
     PullRequest,
     Draft,
     File,
+    /// A file that was deleted. Its name is struck through.
+    GoneFile,
+    /// A file that I viewed, which has its tick.
+    ViewedFile,
+    /// Both.
+    ViewedGoneFile,
     /// Messages.
     WalkieTalkie,
     /// What waits for my answer.
@@ -228,6 +240,8 @@ pub struct PaletteView<C> {
     pub lines: Vec<Offer<C>>,
     /// The place among them of the one I am at.
     pub at: Option<usize>,
+    /// What there is to say under them, as that not everything could be looked through.
+    pub note: Option<String>,
 }
 
 /// What something I did in the palette leads to.
@@ -285,6 +299,7 @@ impl Palette {
             query: self.query.clone(),
             lines: offers,
             at,
+            note: None,
         }
     }
 

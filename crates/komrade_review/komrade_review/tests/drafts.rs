@@ -12,13 +12,13 @@ use std::collections::BTreeMap;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError,
-    CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Input,
-    KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Resolver, Review, ReviewConfig,
-    ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind, Stands,
-    TakeError, Thread, ThreadId, Ticket,
+    BaseRead, BranchName, Caller, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate,
+    CommentError, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf,
+    Given, Input, KeptReviewLog, ListedReviewLog, Looked, NamedThread, Output, ReadError, Request,
+    Review, ReviewConfig, ReviewEvent, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says,
+    SendingEnded, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, Ticket, Words,
 };
-use komrade_review_diff::{LineRange, Placed, Sided, Span};
+use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
 const BASE: &str = "0000000000000000000000000000000000000000";
 const OLD: &str = "one();\nold();\ntwo();\n";
@@ -111,6 +111,8 @@ struct Desk {
     noted: Vec<Output>,
     /// What the followers were told of the threads: the number of each comment, with where it is.
     told: Vec<Vec<(u32, Option<Placed>)>>,
+    /// How many threads wait for me, each time that review said so.
+    answered: Vec<usize>,
 }
 
 /// What becomes of a log that is to be kept.
@@ -150,6 +152,7 @@ impl Desk {
             minute: 1,
             noted: Vec::new(),
             told: Vec::new(),
+            answered: Vec::new(),
         };
         desk.has(BASE, OLD);
         desk.has(HEAD, NEW);
@@ -255,6 +258,7 @@ impl Desk {
             which,
             against: BranchName::new("main").unwrap(),
             range: range(head),
+            base: BaseRead::Done,
             diff,
             counted: None,
         });
@@ -314,7 +318,15 @@ impl Desk {
                 let change = self.change.clone();
                 Some(Input::ReviewLogSaved { change, saved })
             }
-            noted @ (Output::NoteReviewLogGone(_) | Output::RemoveReviewLog(_)) => {
+            Output::Emit(ReviewEvent::ThreadsAnswered { change, answered }) => {
+                assert_eq!(self.review.changes().answered(&change), answered);
+                self.answered.push(answered);
+                None
+            }
+            noted @ (Output::NoteReviewLogGone(_) | Output::EmptyReviewLog(_)) => {
+                if let (Output::EmptyReviewLog(_), Ok(kept)) = (&noted, &mut self.store) {
+                    *kept = kept.take().map(ReviewLog::emptied);
+                }
                 self.noted.push(noted);
                 None
             }
@@ -803,16 +815,19 @@ fn a_log_goes_once_its_change_is_gone_for_long_and_not_when_its_marks_do() {
     desk.review = Review::new(Scene::config());
     let change = desk.change.clone();
     desk.take(Input::ReviewLogsListed {
-        logs: vec![KeptReviewLog {
-            change: change.clone(),
-            gone_since: Some(scene.at(3)),
+        logs: vec![ListedReviewLog {
+            log: KeptReviewLog {
+                change: change.clone(),
+                gone_since: Some(scene.at(3)),
+            },
+            answered: 0,
         }],
     });
     let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
     gone(&mut desk, 2 + kept_for);
     assert_eq!(desk.noted, []);
     gone(&mut desk, 3 + kept_for);
-    assert_eq!(desk.noted, [Output::RemoveReviewLog(change)]);
+    assert_eq!(desk.noted, [Output::EmptyReviewLog(change)]);
 }
 
 #[test]
@@ -827,9 +842,12 @@ fn a_log_whose_time_is_over_stays_until_every_source_looked_everywhere() {
         desk.review = Review::new(Scene::config());
         desk.minute = late;
         desk.take(Input::ReviewLogsListed {
-            logs: vec![KeptReviewLog {
-                change: scene.change(&scene.widgets(), "one"),
-                gone_since: Some(scene.at(1)),
+            logs: vec![ListedReviewLog {
+                log: KeptReviewLog {
+                    change: scene.change(&scene.widgets(), "one"),
+                    gone_since: Some(scene.at(1)),
+                },
+                answered: 0,
             }],
         });
         assert_eq!(desk.noted, []);
@@ -860,7 +878,7 @@ fn a_log_whose_time_is_over_stays_until_every_source_looked_everywhere() {
     desk.take(scene.stated(late, Vec::new()));
     assert_eq!(desk.noted, []);
     desk.take(Input::Delivered(scene.delivery(Vec::new())));
-    assert_eq!(desk.noted, [Output::RemoveReviewLog(change)]);
+    assert_eq!(desk.noted, [Output::EmptyReviewLog(change)]);
 }
 
 #[test]
@@ -930,9 +948,14 @@ fn a_change_that_nobody_knows_and_nothing_is_kept_of_leaves_no_log() {
     };
     let resolve = DraftRequest::ResolveThread {
         thread: NamedThread::Thread(ThreadId(1)),
-        by: Resolver::Me,
+        by: Caller::Me,
     };
-    for request in [end, resolve, send()] {
+    let reply = DraftRequest::Reply {
+        thread: NamedThread::Thread(ThreadId(1)),
+        by: Caller::Me,
+        words: Words::new("Well?", Given::Typed).unwrap(),
+    };
+    for request in [end, resolve, reply, send()] {
         let unknown = DraftError::UnknownChange {
             change: change.clone(),
         };
@@ -989,7 +1012,7 @@ fn a_change_that_is_gone_while_its_files_are_there_is_asked_for_once() {
     let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
     desk.minute += kept_for;
     gone(&mut desk);
-    let removed = Output::RemoveReviewLog(desk.change.clone());
+    let removed = Output::EmptyReviewLog(desk.change.clone());
     assert_eq!(desk.noted.last(), Some(&removed));
     desk.fetched(HEAD);
     assert_eq!(desk.loads, loads);
@@ -1163,4 +1186,257 @@ fn what_i_write_is_about_the_head_of_whoever_began_to_follow_last_also_when_othe
     desk.follow_with(ChangeHead::Local, 2);
     desk.follow(1);
     assert!(is_about(&mut desk, LOCAL_HEAD));
+}
+
+#[test]
+fn an_agent_replies_also_when_the_change_is_gone_by_then() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let thread = desk.add(line(2), StampKind::Why).id;
+    desk.ask(send()).unwrap();
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    desk.take(Input::Delivered(scene.delivery(Vec::new())));
+
+    let replied = desk.ask(DraftRequest::Reply {
+        thread: NamedThread::Thread(thread),
+        by: Caller::Session {
+            id: "a1b2c3d4".into(),
+            address: "claude@komrade/one".parse().ok(),
+        },
+        words: Words::new("Because it is new.", Given::Typed).unwrap(),
+    });
+
+    let Ok(DraftAnswer::Changed(changed)) = replied else {
+        panic!("{replied:?}")
+    };
+    assert_eq!(changed.thread.replies.len(), 1);
+}
+
+/// `one` on `place`, in place of what is there.
+fn suggest(place: Sided<Span>, one: &str) -> DraftRequest {
+    let mut request = add(place, StampKind::Bad);
+    if let DraftRequest::AddComment { says, .. } = &mut request {
+        *says = suggests(one);
+    }
+    request
+}
+
+fn suggests(one: &str) -> Says {
+    Says::Suggests {
+        suggestion: Suggestion::new(&[one.to_owned()]).unwrap(),
+        words: None,
+    }
+}
+
+#[test]
+fn a_suggestion_is_on_whole_lines_that_the_change_has() {
+    let Sided::New(span) = line(2) else {
+        unreachable!("a new line")
+    };
+    let part = Span {
+        columns: Some(Columns { first: 1, last: 3 }),
+        ..span
+    };
+    let both = Sided::Both {
+        old: span,
+        new: span,
+    };
+    let refused = || {
+        let error = CommentError::NoSuggestionThere;
+        Err(DraftError::Comment { error })
+    };
+    let mut desk = Desk::new();
+    for place in [Sided::Old(span), both, Sided::New(part)] {
+        assert_eq!(desk.ask(suggest(place, "newer();")), refused(), "{place:?}");
+    }
+
+    // Nor does a comment on one of those become one.
+    let comment = desk.add(Sided::New(part), StampKind::Bad).comment.id;
+    let says = suggests("newer();");
+    let changed = desk.ask(DraftRequest::ChangeComment { comment, says });
+    assert_eq!(changed, refused());
+
+    let Ok(DraftAnswer::Changed(added)) = desk.ask(suggest(line(2), "newer();")) else {
+        panic!("it is on a whole line")
+    };
+    assert_eq!(added.thread.comment.says, suggests("newer();"));
+}
+
+#[test]
+fn a_suggestion_that_was_sent_does_not_resolve_itself() {
+    let mut desk = Desk::new();
+    desk.ask(suggest(line(2), "newer();")).unwrap();
+    desk.ask(send()).unwrap();
+    desk.ask(DraftRequest::EndSending {
+        request: RequestId::new("r-00000001").unwrap(),
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+
+    desk.moves_to(NEXT_HEAD, &NEW.replace("new();", "newer();"));
+    let (log, _) = desk.review.changes().review_log(&desk.change).unwrap();
+    assert!(log.threads().all(|it| it.resolved.is_none()));
+    assert_eq!(log.threads().count(), 1);
+}
+
+#[test]
+fn no_reply_of_mine_is_stuck_when_the_change_is_gone() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let thread = NamedThread::Thread(desk.add(line(2), StampKind::Why).id);
+    desk.ask(send()).unwrap();
+    desk.ask(DraftRequest::EndSending {
+        request: RequestId::new("r-00000001").unwrap(),
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+    let reply = |by| DraftRequest::Reply {
+        thread,
+        by,
+        words: Words::new("And now?", Given::Typed).unwrap(),
+    };
+    let resolve = || DraftRequest::ResolveThread {
+        thread,
+        by: Caller::Me,
+    };
+    let Ok(DraftAnswer::Changed(replied)) = desk.ask(reply(Caller::Me)) else {
+        panic!("it was sent")
+    };
+    let waits = replied.thread.replies[0].id;
+
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    desk.take(Input::Delivered(scene.delivery(Vec::new())));
+
+    let unknown = DraftError::UnknownChange {
+        change: desk.change.clone(),
+    };
+    assert_eq!(desk.ask(reply(Caller::Me)), Err(unknown));
+    let error = CommentError::ReplyWaits { comment: waits };
+    assert_eq!(desk.ask(resolve()), Err(DraftError::Comment { error }));
+    desk.ask(DraftRequest::DeleteComment { comment: waits })
+        .expect("I take it off");
+    desk.ask(resolve()).expect("and then nothing holds it");
+}
+
+#[test]
+fn how_many_threads_wait_for_me_is_said_when_an_answer_is_kept_and_when_i_reply_or_resolve() {
+    let mut desk = Desk::new();
+    let thread = |id| NamedThread::Thread(id);
+    let (one, two) = (
+        desk.add(line(1), StampKind::Why).id,
+        desk.add(line(2), StampKind::Why).id,
+    );
+    desk.ask(send()).unwrap();
+    let agent = || Caller::Session {
+        id: "a1b2c3d4".into(),
+        address: "claude@komrade/one".parse().ok(),
+    };
+    let reply = |thread, by| DraftRequest::Reply {
+        thread,
+        by,
+        words: Words::new("So.", Given::Typed).unwrap(),
+    };
+    assert_eq!(desk.answered, []);
+
+    desk.saves = Saves::Failed;
+    desk.ask(reply(thread(one), agent())).unwrap_err();
+    assert_eq!(desk.answered, [], "it is not kept");
+    desk.saves = Saves::Kept;
+    for id in [one, two, two] {
+        desk.ask(reply(thread(id), agent())).unwrap();
+    }
+    assert_eq!(
+        desk.answered,
+        [1, 2],
+        "the same words again are nothing new"
+    );
+
+    // Another run says it before anybody looks at the change, and by what is held once somebody did.
+    let log = desk.store.clone().unwrap().unwrap();
+    let mut later = Desk::keeping(Ok(Some(log.clone())));
+    later.review = Review::new(Scene::config());
+    later.answered.clear();
+    let listed = |answered| Input::ReviewLogsListed {
+        logs: vec![ListedReviewLog {
+            log: KeptReviewLog {
+                change: log.change().clone(),
+                gone_since: None,
+            },
+            answered,
+        }],
+    };
+    later.take(listed(log.answered_threads()));
+    assert_eq!(later.answered, [2]);
+
+    desk.answered.clear();
+    desk.ask(reply(thread(one), Caller::Me)).unwrap();
+    desk.ask(DraftRequest::ResolveThread {
+        thread: thread(two),
+        by: Caller::Me,
+    })
+    .unwrap();
+    assert_eq!(desk.answered, [1, 0]);
+    desk.take(listed(2));
+    assert_eq!(desk.answered, [1, 0], "what is held is newer");
+}
+
+#[test]
+fn a_number_is_never_handed_out_again_also_when_the_log_of_its_change_was_emptied() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let old = desk.add(line(2), StampKind::Why).comment.id;
+    desk.ask(send()).unwrap();
+    let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
+    for minutes in [0, kept_for] {
+        desk.minute += minutes;
+        desk.take(scene.stated(desk.minute, Vec::new()));
+        desk.take(Input::Delivered(scene.delivery(Vec::new())));
+    }
+    let emptied = Output::EmptyReviewLog(desk.change.clone());
+    assert_eq!(desk.noted.last(), Some(&emptied));
+    let by_an_old_message = || DraftRequest::ResolveThread {
+        thread: NamedThread::OfComment(old),
+        by: Caller::Session {
+            id: "a1b2c3d4".into(),
+            address: "claude@komrade/one".parse().ok(),
+        },
+    };
+    let error = CommentError::CommentGone { comment: old };
+    let gone = Err(DraftError::Comment { error });
+    assert_eq!(desk.ask(by_an_old_message()), gone);
+
+    // The branch is there again.
+    desk.delivered(HEAD);
+    desk.fetched(HEAD);
+    let new = desk.add(line(2), StampKind::Why).comment.id;
+    assert!(new > old, "{new:?}");
+    assert_eq!(desk.ask(by_an_old_message()), gone);
+}
+
+#[test]
+fn a_list_of_the_logs_that_failed_is_asked_for_again_once_the_store_answers_or_i_refresh() {
+    let refresh = |desk: &mut Desk| {
+        desk.review.handle(
+            Input::Requested {
+                id: Ticket::new(99),
+                request: Request::Refresh { repository: None },
+            },
+            Scene::new().at(5),
+        )
+    };
+    let lists = |outputs: &[Output]| outputs.contains(&Output::ListReviewLogs);
+    let mut desk = Desk::new();
+    assert!(!lists(&refresh(&mut desk)), "nothing failed");
+
+    desk.take(Input::ReviewLogsNotListed);
+    assert!(lists(&refresh(&mut desk)));
+    assert!(!lists(&refresh(&mut desk)), "once");
+
+    desk.take(Input::ReviewLogsNotListed);
+    let change = desk.change.clone();
+    let saved = Input::ReviewLogSaved {
+        change,
+        saved: Ok(()),
+    };
+    assert!(lists(&desk.review.handle(saved, Scene::new().at(5))));
 }

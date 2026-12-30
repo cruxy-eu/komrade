@@ -69,6 +69,7 @@ fn row(id: &str) -> Row {
         full_title: None,
         folders: Vec::new(),
         state: None,
+        answered: 0,
         adoption: None,
         can_join: Vec::new(),
         badges: Vec::new(),
@@ -158,6 +159,7 @@ fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
         layout: WorkspaceLayout::IsWorktree,
         worktrees: Vec::new(),
         codes: BTreeMap::new(),
+        without_pull_request: Vec::new(),
         by,
     }))
 }
@@ -1388,6 +1390,7 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
             layout: WorkspaceLayout::IsWorktree,
             worktrees: Vec::new(),
             codes: BTreeMap::new(),
+            without_pull_request: Vec::new(),
             by: SelectedBy::Me,
         }))
     };
@@ -1443,6 +1446,7 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
             layout: WorkspaceLayout::IsWorktree,
             worktrees: Vec::new(),
             codes: BTreeMap::new(),
+            without_pull_request: vec![change_ref("feat/scratch")],
             by: SelectedBy::Itself,
         }))]
     );
@@ -1467,6 +1471,47 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
         morning(),
     );
     assert_eq!(events, [InboxEvent::Selected(None)]);
+}
+
+/// The changes of the selected row that are said to have no pull request, when `forge` says how its forge stands.
+fn without_pull_request(forge: Option<SourceStatus>, attachments: Vec<Attachment>) -> usize {
+    let mut on_a_branch = row(SCRATCH);
+    on_a_branch.attachments = vec![Attachment::Branch {
+        repository: change_ref("feat/scratch").repository,
+        branch: "feat/scratch".to_owned(),
+        base: None,
+    }];
+    on_a_branch.attachments.extend(attachments);
+    let groups = vec![group(WIDGETS_GROUP, "acme/widgets", vec![on_a_branch])];
+    let mut said = snapshot_of(run(), FIRST_REVISION, groups);
+    let host = change_ref("feat/scratch").repository.host().to_owned();
+    said.state
+        .sources
+        .extend(forge.map(|status| source(&host, status)));
+    let message = InboxInput::Review(StreamMessage::Snapshot(said));
+    let events = listing_all().handle(message, morning());
+    let selected = events.into_iter().find_map(|event| match event {
+        InboxEvent::Selected(selected) => selected,
+        _ => None,
+    });
+    selected.expect("the first row").without_pull_request.len()
+}
+
+#[test]
+fn a_selected_row_says_that_it_has_no_pull_request_once_its_forge_spoke() {
+    let current = || Some(SourceStatus::Current { at: morning() });
+    assert_eq!(without_pull_request(current(), Vec::new()), 1);
+    assert_eq!(without_pull_request(None, Vec::new()), 1, "it has no forge");
+    let old = SourceStatus::Old {
+        since: morning(),
+        error: ForgeError::NotSignedIn,
+    };
+    for silent in [SourceStatus::Waiting, old] {
+        let not_known = without_pull_request(Some(silent), Vec::new());
+        assert_eq!(not_known, 0, "it may never have said anything");
+    }
+    let one = Attachment::PullRequest(pull_request(7, "Scratch", "robin"));
+    assert_eq!(without_pull_request(current(), vec![one]), 0);
 }
 
 #[test]
@@ -1706,6 +1751,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
                 layout: WorkspaceLayout::IsWorktree,
                 worktrees: Vec::new(),
                 codes: BTreeMap::new(),
+                without_pull_request: Vec::new(),
                 by: SelectedBy::Itself,
             })),
         ]
@@ -2948,6 +2994,7 @@ fn a_selected_repository_is_said_with_its_tile_and_every_change_of_it() {
         layout: WorkspaceLayout::HoldsWorktrees,
         worktrees: Vec::new(),
         codes: BTreeMap::new(),
+        without_pull_request: Vec::new(),
         by: SelectedBy::Me,
     };
     assert!(
@@ -3349,6 +3396,7 @@ fn selected_as_adopted() -> [InboxEvent; 2] {
             change: Some(change_ref("fix/retry")),
         }],
         codes: BTreeMap::new(),
+        without_pull_request: vec![change_ref("fix/retry")],
         by: SelectedBy::Itself,
     };
     [
@@ -5041,4 +5089,49 @@ fn a_change_of_the_fixtures_has_no_dot_from_when_i_read_it_until_i_take_that_bac
     inbox.handle(InboxInput::Review(said), now);
     assert_eq!(head, "1");
     assert_eq!(dot(&inbox), Some(Dot { new: Some(2) }));
+}
+
+#[test]
+fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_source() {
+    let later = morning() + chrono::TimeDelta::minutes(1);
+    let told = |sources: Vec<Source>| {
+        let mut inbox = holding(Vec::new());
+        inbox.handle(sources_changed(SECOND_REVISION, sources), morning());
+        let events = inbox.handle(InboxInput::GitHubWanted, morning());
+        let mut said = events.into_iter().map(|event| match event {
+            InboxEvent::Say(toast) => toast.title,
+            other => panic!("{other:?}"),
+        });
+        said.next()
+    };
+    let github = |error| {
+        let status = SourceStatus::Old {
+            since: morning(),
+            error,
+        };
+        vec![source("github.com", status)]
+    };
+    let title = |says: &str| Some(says.to_owned());
+    assert_eq!(told(github(ForgeError::NotSignedIn)), None);
+    assert_eq!(
+        told(github(ForgeError::SwitchedOff)),
+        title("GitHub is switched off")
+    );
+    let waits = ForgeError::AskedToWait { until: later };
+    assert_eq!(told(github(waits)), title("GitHub asks to wait"));
+    assert_eq!(told(Vec::new()), title("GitHub is not asked"));
+}
+
+#[test]
+fn a_change_without_a_row_says_so_and_leaves_the_selection() {
+    let mut inbox = holding(Vec::new());
+    let change = ChangeRef {
+        repository: "github.com/acme/gadgets".parse().expect("a repository"),
+        branch: "gone".into(),
+    };
+    let events = command(&mut inbox, InboxCommand::GoToChange { change });
+    let [InboxEvent::Say(toast)] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(toast.title, "`gone` is not in the list");
 }

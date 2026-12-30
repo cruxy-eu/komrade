@@ -1,5 +1,7 @@
 //! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
+mod content;
+
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
@@ -7,7 +9,7 @@ use komrade_review::{
     Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
     HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
     MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
-    Source, SourceStatus, StackPlace, Timestamp, UnmergedState, ViewState,
+    Source, SourceStatus, StackPlace, StackedChange, Timestamp, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -305,6 +307,7 @@ pub(crate) fn change_name(change: &ChangeId, unread: ChangeHead) -> api::ChangeN
 pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
         summary: summary(&content.summary),
+        content: content::content(content.on_forge.as_ref()),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
         files: files(&content.files, content.fetched_at, &content.marks),
@@ -334,6 +337,10 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
     match update {
         ChangeUpdate::Summary(now) => {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
+        }
+        ChangeUpdate::OnForge { now, last } => {
+            let now = content::content_now(now.as_ref(), *last);
+            api::ContentChange::ContentChanged(Box::new(now))
         }
         ChangeUpdate::Files {
             files,
@@ -472,7 +479,29 @@ fn summary(summary: &ChangeSummary) -> api::ChangeSummary {
         base: summary.base.as_ref().map(ToString::to_string),
         pull_request: summary.pull_request.as_ref().map(pull_request),
         stack: summary.stack.as_ref().map(stack_place),
+        stack_changes: summary.stack_changes.iter().map(stacked).collect(),
         forge: summary.forge.as_ref().map(source),
+    }
+}
+
+fn checks(checks: komrade_review::Checks) -> api::Checks {
+    api::Checks {
+        passed: checks.passed,
+        failed: checks.failed,
+        running: checks.running,
+    }
+}
+
+fn stacked(change: &StackedChange) -> api::StackedChange {
+    let pull_request = change.pull_request.as_ref();
+    api::StackedChange {
+        branch: change.branch.to_string(),
+        pull_request: pull_request.map(|it| api::StackedPullRequest {
+            number: it.number.get(),
+            title: it.title.clone(),
+            draft: it.draft,
+            checks: checks(it.checks),
+        }),
     }
 }
 
@@ -529,6 +558,7 @@ fn row(row: &Row) -> api::Row {
         full_title: row.full_title.clone(),
         folders: row.folders.clone(),
         state: row.state.map(read_state),
+        answered: u32::try_from(row.answered).unwrap_or(u32::MAX),
         adoption: row.adoption.map(|adoption| match adoption {
             Adoption::NotAdopted => api::Adoption::NotAdopted,
         }),
@@ -608,11 +638,7 @@ fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
         author: pull_request.author.clone(),
         draft: pull_request.draft,
         head_commit: pull_request.head_commit.to_string(),
-        checks: api::Checks {
-            passed: pull_request.checks.passed,
-            failed: pull_request.checks.failed,
-            running: pull_request.checks.running,
-        },
+        checks: checks(pull_request.checks),
         updated_at: pull_request.updated_at,
         url: pull_request.url.clone(),
         concern: pull_request.concern.map(|concern| match concern {

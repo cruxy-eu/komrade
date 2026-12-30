@@ -6,6 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
 use crate::requests::{CheckError, HandedMessage};
+use crate::waking::Rests;
 
 /// One start of an agent in a session, by the process that says something for it.
 ///
@@ -35,6 +36,27 @@ pub trait Agents: Send + Sync {
         session: &SessionId,
         agent: &AgentProcess,
     ) -> impl Future<Output = Speaks> + Send;
+
+    /// Whether `agent`, when it is the one of `session`, does nothing now since a turn of `conversation` ended, and may be
+    /// woken.
+    fn rests(
+        &self,
+        session: &SessionId,
+        agent: &AgentProcess,
+        conversation: &str,
+    ) -> impl Future<Output = Rests> + Send;
+
+    /// Whether an agent runs in `session`.
+    fn runs(&self, session: &SessionId) -> impl Future<Output = AgentRuns> + Send;
+}
+
+/// Whether an agent that komrade started runs in a session. One that I started by hand is unknown to komrade, and no mail
+/// reaches it by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRuns {
+    Yes,
+    No,
+    NotKnown { reason: String },
 }
 
 /// From a prompt to the end of what the agent does with it.
@@ -182,6 +204,10 @@ pub struct DeliveryLimits {
     /// How long a delivery may be on its way. A prompt of mine makes none void that may be: the agent works then, and is
     /// about to read it.
     pub under_way: TimeDelta,
+    /// How long an agent that was told to begin a turn has for that, before another one may tell it.
+    pub begins_within: TimeDelta,
+    /// Within how long whoever waits to wake an agent asks again.
+    pub asks_within: TimeDelta,
 }
 
 impl Default for DeliveryLimits {
@@ -191,6 +217,9 @@ impl Default for DeliveryLimits {
             characters_in_a_turn: 27_000,
             times: 2,
             under_way: TimeDelta::seconds(2),
+            begins_within: TimeDelta::seconds(10),
+            // The hook gives up a question after 25 seconds, and pauses for a little more than five at most.
+            asks_within: TimeDelta::seconds(35),
         }
     }
 }

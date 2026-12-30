@@ -36,6 +36,7 @@
 //! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
 //! | [`by_path`], [`by_number`] | The order of paths and of names, in which `0.9` comes before `0.19`. |
 //! | [`Zoom`] | How large the text of a tab is drawn. |
+//! | [`Clock`] | What time it is, and the zone in which the window writes a moment: every view that says one is handed it. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
 //! ```
@@ -58,6 +59,7 @@
 //! ```
 
 mod called;
+mod clock;
 mod commands;
 mod history;
 mod keymap;
@@ -75,6 +77,7 @@ pub mod words;
 mod zoom;
 
 pub use called::Names;
+pub use clock::Clock;
 pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
 };

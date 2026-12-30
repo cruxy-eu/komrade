@@ -2,7 +2,7 @@
 
 use gpui::{AnyElement, Div, ElementId, Stateful, deferred, div, prelude::*, px};
 use gpui_component::input::Input;
-use komrade_hq_theme::bits::letter_mark;
+use komrade_hq_theme::bits::{floating, letter_mark};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::{Run, StartPane, form::icon, runs};
@@ -171,22 +171,10 @@ fn list(pane: &StartPane, menu: &MenuView, theme: &Theme, run: &Run) -> Stateful
 
 /// The box of whatever is open over the dialog.
 fn panel(theme: &Theme) -> Stateful<Div> {
-    div()
-        .id("menu")
-        .occlude()
+    floating("menu", div(), theme)
         .absolute()
         .p(px(6.))
-        .rounded(px(11.))
-        .border_1()
-        .border_color(theme.line_2)
-        .bg(theme.overlay)
-        .shadow_lg()
         .text_color(theme.text_2)
-        .on_any_mouse_down(|_, window, cx| {
-            // The keys stay where they are.
-            window.prevent_default();
-            cx.stop_propagation();
-        })
 }
 
 /// The first letter of a project, which stands before it.

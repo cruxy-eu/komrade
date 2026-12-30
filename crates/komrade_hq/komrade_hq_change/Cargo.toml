@@ -13,19 +13,21 @@ io_features = ["ui"]
 
 [features]
 # The view of a change, drawn with gpui. Without it the crate is sans-IO, and builds on any system.
-ui = ["dep:chrono", "dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
+ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 
 [dependencies]
+chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_review_api.workspace = true
 komrade_review_diff.workspace = true
 komrade_workspaces_api.workspace = true
+# Markdown, read as a flat run of events: a text of anybody nests as deep as it likes.
+pulldown-cmark.workspace = true
 
 # The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
 [target.'cfg(target_os = "macos")'.dependencies]
-chrono = { workspace = true, optional = true }
 gpui = { workspace = true, optional = true }
 # The diff reads code with tree-sitter, and each language is a grammar that the view is built with: JSON comes with
 # `tree-sitter`, and a file in a language that is not listed here is drawn in one colour.

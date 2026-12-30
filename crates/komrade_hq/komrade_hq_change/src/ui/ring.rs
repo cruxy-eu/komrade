@@ -253,7 +253,7 @@ fn band(middle: Point<Pixels>, theme: &Theme) -> [Div; 3] {
             .debug_selector(|| "ring".to_owned())
             .rounded_full()
             .border(px(outer - inner))
-            .border_color(theme.overlay),
+            .border_color(theme.on_top),
         thin_circle(middle, outer, theme.line_2),
         thin_circle(middle, inner + EDGE, theme.line_2),
     ]
@@ -370,7 +370,8 @@ fn row(pointed_at: Option<InRow>, middle: Point<Pixels>, theme: &Theme) -> Div {
         .rounded(px(ROW_CORNERS))
         .border(px(EDGE))
         .border_color(theme.line_2)
-        .bg(theme.overlay)
+        .bg(theme.on_top)
+        .shadow_lg()
         .children(each)
 }
 
@@ -429,7 +430,7 @@ fn word(said: &'static str, colour: Hsla, theme: &Theme) -> Div {
         .rounded(px(WORD_CORNERS))
         .border(px(EDGE))
         .border_color(theme.line_2)
-        .bg(theme.overlay)
+        .bg(theme.on_top)
         .text_size(theme.small_size)
         .text_color(colour)
         .child(SharedString::new_static(said))

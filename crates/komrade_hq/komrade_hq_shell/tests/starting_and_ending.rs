@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use komrade_hq_shell::{
     Failure, Focus, MenuAt, MenuCommand, MenuLine, NewSession, OpenWorkspace, Over, Page, RowId,
-    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer, TOLD_FOR,
-    Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    Screen, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer,
+    TOLD_FOR, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -492,4 +492,48 @@ fn what_my_terminal_shows_is_told_for_a_moment_and_what_it_does_not_is_a_toast()
     shell.handle(answered(not_done("tmux is not installed")), now());
     let toast = &shell.toasts()[0].toast;
     assert_eq!(toast.title, "the a did not open in your terminal");
+}
+
+#[test]
+fn a_file_is_looked_for_from_anywhere_in_a_workspace_and_its_key_closes_that_again() {
+    let page = |shell: &Shell| match shell.over() {
+        Over::Palette(palette) => Some(palette.page().clone()),
+        _ => None,
+    };
+    let mut shell = with(&["a"]);
+    for (key, focus) in [("cmd-l", Focus::Commands), ("t", Focus::Session)] {
+        press(&mut shell, key);
+        assert_eq!(shell.focus(), focus);
+        press(&mut shell, "cmd-p");
+        assert_eq!(page(&shell), Some(Page::FILES));
+        press(&mut shell, "cmd-p");
+        assert_eq!((page(&shell), shell.focus()), (None, focus));
+    }
+    for first in [Page::EVERYTHING, Page::NEW_TAB, Page::DISPLAY_OPTIONS] {
+        run(&mut shell, ShellCommand::Open(first));
+        press(&mut shell, "cmd-p");
+        assert_eq!(page(&shell), Some(Page::FILES));
+        press(&mut shell, "cmd-p");
+    }
+
+    let place = ShellCommand::Show(Screen::Questions);
+    shell.handle(ShellInput::Command(place), now());
+    assert_eq!(shell.command_for("cmd-p"), None, "a place covers the tabs");
+    let mut shell = Shell::new();
+    press(&mut shell, "cmd-p");
+    assert_eq!(page(&shell), None, "nothing is open");
+}
+
+#[test]
+fn a_search_that_finds_no_file_leaves_the_palette_open_until_what_it_searches_is_gone() {
+    let mut shell = with(&["a"]);
+    press(&mut shell, "cmd-p");
+    let shown = shell.palette_over::<String>(Vec::new());
+    assert_eq!(shown.expect("it is open").lines, []);
+
+    let open = None;
+    let sessions_at = BTreeMap::new();
+    shell.handle(ShellInput::Opened { open, sessions_at }, now());
+    assert_eq!(shell.palette_over::<String>(Vec::new()), None);
+    assert_eq!(shell.over(), &Over::Nothing);
 }

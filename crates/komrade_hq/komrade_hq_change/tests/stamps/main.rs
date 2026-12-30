@@ -18,8 +18,8 @@ use komrade_hq_shell::{
     ToastTone,
 };
 use komrade_review_api::{
-    AddComment, ChangeFiles, Columns, DraftError, Given, NamedThread, Place, Says, Sits, Span,
-    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
+    AddComment, ChangeFiles, CodeLines, Columns, DraftError, Given, NamedThread, Place, Says, Sits,
+    Span, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
 };
 
 use komrade_review_diff::{self as review, Anchor, FileSides, Patch, Sided};
@@ -294,6 +294,7 @@ fn thread(number: u32, kind: StampKind, place: Place, stands: Stands) -> ThreadN
         says: Says {
             stamp: Some(kind),
             words: None,
+            suggestion: None,
         },
     });
     let wrote = desk.write(add, Timestamp::UNIX_EPOCH).expect("it is added");
@@ -662,6 +663,29 @@ fn an_open_field_stays_as_it_is_when_the_palette_opens_one() {
 }
 
 #[test]
+fn the_overview_keeps_the_words_and_no_letter_sets_a_stamp_under_it() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    let selection = hq.files().selection;
+
+    let events = hq.run(ChangeCommand::ToggleOverview);
+    assert!(
+        events.contains(&ChangeEvent::FieldLeft) && events.contains(&ChangeEvent::OverviewOpened)
+    );
+    let asked = |it: &ChangeEvent| matches!(it, ChangeEvent::WriteAsked(_));
+    assert!(events.iter().any(asked), "my words are kept: {events:?}");
+    hq.answered(events);
+    assert!(!hq.change.has_the_letters());
+    assert_eq!(hq.change.first_command_for("b", Focus::Tab), None);
+
+    hq.run(ChangeCommand::ToggleOverview);
+    assert_eq!(hq.files().selection, selection);
+    assert!(hq.change.has_the_letters());
+}
+
+#[test]
 fn what_waits_to_go_from_a_place_does_not_take_another_stamp_there_after_a_push() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(3, 0));
@@ -866,6 +890,30 @@ fn my_words_go_next_to_the_stamp_and_i_change_them_where_they_are() {
     let events = hq.key("enter");
     assert!(matches!(asked(&events)[..], [Write::Change(_)]));
     assert_eq!(hq.stamps(), [(2, rename, None)]);
+}
+
+#[test]
+fn a_suggestion_stays_when_i_take_out_the_words_beside_it() {
+    let mut there = thread(1, StampKind::Bad, new(lines(4, 1)), Stands::NotSent);
+    let suggestion = Some(CodeLines(vec!["let a = 1;".to_owned()]));
+    there.thread.comment.stamp = None;
+    there.thread.comment.words = Some(Words {
+        text: WrittenText::new("words"),
+        given: Given::Typed,
+    });
+    there.thread.comment.suggestion = suggestion.clone();
+    let mut hq = Desktop::in_one_column();
+    hq.arrives(message(GREETING, &[there]));
+    hq.clicks(unified(1, 0));
+    hq.key("c");
+    hq.types("");
+
+    let events = hq.key("enter");
+    let [Write::Change(change)] = asked(&events)[..] else {
+        panic!("it is changed, and not deleted: {events:?}");
+    };
+    assert_eq!(change.says.suggestion, suggestion);
+    assert_eq!(change.says.words, None);
 }
 
 #[test]

@@ -28,18 +28,21 @@ use komrade_control_client::{
 
 pub use komrade_review_api::{
     AddComment, AtBase, Attachment, BranchToCheck, Change, ChangeComment, ChangeContent,
-    ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, CheckPullRequests,
-    CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Clue, CodeLines,
-    Columns, Comment, Commit, Concern, ContentChange, CountedInbox, DeleteComment, DraftError,
-    EndSending, FetchFailure, FileAtHead, FileMarks, FileSince, FileStatus, FileText, FilesAtHead,
-    FilesMarked, ForgeError, Given, Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName,
-    ItemText, LineRange, MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError, MarkUnread,
-    MarkViewed, MarkViewedError, MarkedRead, MergedDetails, NamedThread, Place, PullRequest,
-    ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
-    ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, Row, Says, SeenMark, Sending,
-    SendingEnded, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, Stamp, StampKind,
-    Stands, TakeCommentsToSend, Thread, ThreadNow, Threads, Timestamp, UnmarkSeen, UnmarkViewed,
-    UnmergedState, Unread, ViewState, Words, Written, WrittenLines, WrittenText,
+    ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, Check, CheckPullRequests,
+    CheckPullRequestsError, CheckState, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks,
+    Clue, CodeLines, Columns, Comment, Commit, Concern, ContentChange, ContentNow, ContentState,
+    CountedInbox, DeleteComment, DraftError, EndSending, FetchFailure, FileAtHead, FileMarks,
+    FileSince, FileStatus, FileText, FilesAtHead, FilesMarked, ForgeError, ForgeVerdict, Given,
+    Group, Happened, HeadAt, HeadChecks, Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText,
+    LastSaid, LineRange, LongText, MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError,
+    MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, NamedThread, Opened, Place,
+    PullRequest, PullRequestContent, Pushed, ReadContent, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, Reply, ReplyBy, ReplyStands,
+    ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, Row, Says, SeenMark, Sending,
+    SendingEnded, Shown, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, StackedChange,
+    StackedPullRequest, Stamp, StampKind, Stands, TakeCommentsToSend, Thread, ThreadNow, Threads,
+    Timeline, TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState,
+    WhyNotRead, Words, Written, WrittenLines, WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -227,6 +230,18 @@ impl ReviewClient {
         restore: RestoreComment,
     ) -> exn::Result<Result<Changed, DraftError>, SendError> {
         self.control.send(restore).await
+    }
+
+    /// Replies in the thread of a comment that was sent.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn reply(
+        &self,
+        reply: ReplyToThread,
+    ) -> exn::Result<Result<Changed, DraftError>, SendError> {
+        self.control.send(reply).await
     }
 
     /// Closes the thread of a comment that was sent.

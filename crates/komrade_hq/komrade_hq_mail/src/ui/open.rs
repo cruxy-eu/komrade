@@ -454,8 +454,8 @@ impl Drawing {
         let talk = Talk {
             messages: &self.messages,
             names: &self.names,
-            now: self.around.now,
-            zone: self.around.zone,
+            now: self.around.clock.now,
+            zone: self.around.clock.zone,
         };
         let Some((message, line)) = kept.message.as_ref().zip(talk.line(at)) else {
             return unreadable();
@@ -547,7 +547,7 @@ impl Drawing {
             .flex_none()
             .text_size(theme.small_size)
             .text_color(theme.faint)
-            .child(words::time(message.sent_at, self.around.zone))
+            .child(words::time(message.sent_at, self.around.clock.zone))
     }
 
     /// The message that this one replies to, on one line.
@@ -585,7 +585,7 @@ impl Drawing {
             .whitespace_nowrap()
             .child(writer)
             .children(to)
-            .children(head.kind.map(|it| kind(it, theme)))
+            .children(head.kind.and_then(|it| kind(it, theme)))
     }
 
     fn body(&self, message: &Message) -> Div {

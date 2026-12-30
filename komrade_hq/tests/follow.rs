@@ -23,9 +23,9 @@ use komrade_hq_change::{
     ChangeCommand, ChangeView, Extent, FetchFailure, MarksNote, Shows, TreeRow,
 };
 use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
+use komrade_hq_mail::replies::{RepliesInput, ReplyCommand};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
-use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
     ToastButton, ToastTone,
@@ -33,7 +33,9 @@ use komrade_hq_shell::{
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
 use komrade_kernel::{AskedBy, ItemNumber, ItemReference, MessageId, Repository, SafehouseId};
-use komrade_questions_api::{LogPage, QuestionsOperation, ReadLog};
+use komrade_questions_api::{
+    LogPage, QuestionsOperation, ReadLog, ReadQuestion, ReadQuestionError,
+};
 use komrade_questions_client::{
     Answer, AnswerError, AnsweredWhere, Asked, Asker, OpenQuestion, OpenQuestions, PartGiven,
     Question, Questions, QuestionsChange,
@@ -1846,6 +1848,9 @@ impl FeatureServer for AgentsAsk {
             QuestionsOperation::ReadLog(_) => {
                 return Reply::of::<ReadLog>(Ok(LogPage::default()));
             }
+            QuestionsOperation::ReadQuestion(ReadQuestion { id }) => {
+                return Reply::of::<ReadQuestion>(Err(ReadQuestionError::NoSuchQuestion { id }));
+            }
             operation => panic!("the app asks nothing else of the questions: {operation:?}"),
         };
         let given = answer.given.clone();
@@ -2753,7 +2758,7 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
     };
     app.take(Input::Replies(RepliesInput::Command(send)), nine());
 
-    let first = next_of(&mut app, &mut replies).await;
+    let first = next_of(&mut replies).await;
     assert_eq!(first.message, MessageReference::Id(message));
     assert_eq!(first.body.as_str(), "Yes");
     let id = first.request.as_str();
@@ -2768,28 +2773,15 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
         chrono::Utc::now() + chrono::TimeDelta::hours(1),
     );
 
-    let second = next_of(&mut app, &mut replies).await;
+    let second = next_of(&mut replies).await;
     assert_eq!(second, first);
 }
 
-/// The next reply that reaches the daemon.
-async fn next_of(
-    app: &mut App,
-    replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>,
-) -> ReplyToMail {
-    let next = async {
-        loop {
-            tokio::select! {
-                reply = replies.recv() => return reply.expect("the daemon runs"),
-                arrived = app.inputs.next() => {
-                    let arrived = arrived.expect("the tasks run");
-                    app.take(arrived.input, arrived.at);
-                }
-            }
-        }
-    };
-    let next = tokio::time::timeout(PATIENCE, next).await;
-    next.expect("a reply")
+/// The next reply that reaches the daemon. What the tasks bring meanwhile stays where it is: the answer may be there
+/// already, and [`comes_back`] waits for it.
+async fn next_of(replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>) -> ReplyToMail {
+    let next = tokio::time::timeout(PATIENCE, replies.recv()).await;
+    next.expect("a reply").expect("the daemon runs")
 }
 
 /// Takes what the tasks bring until something came of a reply.

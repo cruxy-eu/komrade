@@ -390,7 +390,7 @@ impl Radio {
         until: Until,
         say_once: &mut impl FnMut(String),
     ) -> Result<(), CmdError> {
-        let client = self.daemon.walkie_talkie();
+        let client = self.daemon.walkie_talkie_that_waits();
         while !until.is_over() {
             let patience = Patience::Restart(until);
             let told = until_answered(BETWEEN_TRIES, patience, || client.wait_for_mail(wait));
@@ -851,6 +851,15 @@ fn sent_line(sent: &Sent) -> String {
         Reaches::Session { .. } => {
             format!("Sent to {to}: {id}, which is read when that session checks its mail. Over.")
         }
+        Reaches::NoAgent { session } => {
+            let whose = match to {
+                Address::Workspace { .. } => format!("{session}, the main session there"),
+                Address::Name { .. } | Address::Session { .. } => "that session".to_owned(),
+            };
+            format!(
+                "Sent to {to}: {id}. No agent of komrade runs in {whose}, so it waits for one that starts there. Over."
+            )
+        }
         Reaches::SessionEnded { .. } => {
             format!("Sent to {to}: {id}. That session ended, so the user alone can read it. Over.")
         }
@@ -1108,11 +1117,12 @@ mod tests {
     };
     use komrade_sessions_client::Place;
     use komrade_walkie_talkie::{
-        AddressBook, Addresses, AddressesError, AgentProcess, Agents, KnownProject, KnownWorkspace,
-        KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
+        AddressBook, Addresses, AddressesError, AgentProcess, AgentRuns, Agents, KnownProject,
+        KnownWorkspace, KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks,
+        Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo};
+    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo, WAITS_WITHIN};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
@@ -1232,6 +1242,17 @@ mod tests {
         assert_eq!(
             sent_line(&sent("kp/docs", main)),
             "Sent to kp/docs: msg-7f3a9c-813, which claude@kp/docs reads when it checks its mail. Over."
+        );
+        let no_agent = |session: &str| Reaches::NoAgent {
+            session: session.parse().unwrap(),
+        };
+        assert_eq!(
+            sent_line(&sent("claude@kp/api", no_agent("claude@kp/api"))),
+            "Sent to claude@kp/api: msg-7f3a9c-813. No agent of komrade runs in that session, so it waits for one that starts there. Over."
+        );
+        assert_eq!(
+            sent_line(&sent("kp/docs", no_agent("claude@kp/docs"))),
+            "Sent to kp/docs: msg-7f3a9c-813. No agent of komrade runs in claude@kp/docs, the main session there, so it waits for one that starts there. Over."
         );
     }
 
@@ -1756,6 +1777,14 @@ mod tests {
         async fn speaks(&self, _: &SessionId, _: &AgentProcess) -> Speaks {
             Speaks::ForAnother
         }
+
+        async fn rests(&self, _: &SessionId, _: &AgentProcess, _: &str) -> Rests {
+            Rests::ForAnother
+        }
+
+        async fn runs(&self, _: &SessionId) -> AgentRuns {
+            AgentRuns::Yes
+        }
     }
 
     /// Every token is that of `claude@kp/api`.
@@ -1922,6 +1951,24 @@ mod tests {
             "No reply after 1m 30s. When one comes, `komrade radio check` has it.\n\
              1 more unread: the next `komrade radio check` has them."
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_that_holds_a_wait_as_long_as_it_may_is_not_taken_for_one_that_gives_no_answer()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        // It takes the request, and never answers.
+        let _listens = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (agent, _) = both_at(&socket);
+        let began = Instant::now();
+
+        let wait = WaitForMail { replies_to: None };
+        let waited = agent.daemon.walkie_talkie_that_waits();
+        let waited = waited.wait_for_mail(&wait).await;
+
+        assert!(matches!(waited, Err(Unsent::Unanswered { .. })));
+        assert!(began.elapsed() > WAITS_WITHIN);
     }
 
     #[tokio::test]

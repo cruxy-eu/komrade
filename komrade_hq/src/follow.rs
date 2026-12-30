@@ -28,13 +28,15 @@ use komrade_hq_change::{
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
+use komrade_hq_mail::replies::{Outcome, RepliesInput};
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
-use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
-use komrade_hq_replies::{Outcome, RepliesInput};
+use komrade_hq_questions::{AnswerOutcome, LogSaid, LookedUp, QuestionsInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
-use komrade_questions_client::{Answer, LogPage, QuestionsClient, ReadLogError};
+use komrade_questions_client::{
+    Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
+};
 use komrade_review_client::{
     ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, MarkedRead, ReadFile,
     Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
@@ -57,6 +59,7 @@ use tokio::task::JoinHandle;
 use crate::attached::Attached;
 use crate::hq::{Effect, Input};
 use crate::starting::{Starting, failure, refused_with};
+use crate::unread::nobody_reads;
 
 /// How the app reaches review.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -421,7 +424,9 @@ async fn serve(
                 };
                 tokio::spawn(async move {
                     let outcome = match mail.reply(&reply).await {
-                        Ok(Ok(_)) => Outcome::Sent,
+                        Ok(Ok(sent)) => Outcome::Sent {
+                            reaches: sent.reaches,
+                        },
                         Ok(Err(error)) => not_replied(&error),
                         Err(unsent) => reply_unsent(&unsent),
                     };
@@ -458,6 +463,15 @@ async fn serve(
                     let said = log_said(questions.read_log(read.clone()).await);
                     let came = QuestionsInput::LogRead { read, said };
                     // A window that is gone needs no input.
+                    let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
+                });
+            }
+            Effect::LookUp(question) => {
+                let (questions, arrived) = (questions.clone(), arrived.clone());
+                tokio::spawn(async move {
+                    let said = looked_up(questions.read_question(question.clone()).await);
+                    let came = QuestionsInput::LookedUp { question, said };
+                    // As above.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
             }
@@ -633,6 +647,10 @@ async fn serve(
             Effect::Paste => {
                 // The window reads the clipboard itself.
                 tracing::error!("the tasks that reach review were asked for the clipboard");
+            }
+            Effect::OpenPage { .. } => {
+                // The window opens it itself.
+                tracing::error!("the tasks that reach review were asked to open a page");
             }
             Effect::Copy { .. } => {
                 // The window puts what I copy on the clipboard itself.
@@ -1117,7 +1135,10 @@ async fn mailed(mail: &WalkieTalkieClient, mailing: &Mailing) -> Mailed {
         r#in: None,
     };
     match mail.send(&send).await {
-        Ok(Ok(sent)) => Mailed::Sent(sent.id),
+        Ok(Ok(sent)) => Mailed::Sent {
+            message: sent.id,
+            nobody_reads: nobody_reads(&sent.reaches),
+        },
         Ok(Err(error)) => not_mailed(&error),
         // Also when nobody was reached now: an earlier try may have been.
         Err(unsent) => Mailed::NotKnown {
@@ -1135,9 +1156,11 @@ fn not_mailed(error: &ReplyError) -> Mailed {
     match not_replied(error) {
         Outcome::Damaged { .. } => Mailed::Damaged,
         Outcome::Refused { reason } => Mailed::Refused { reason },
-        Outcome::Sent | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => Mailed::NotKnown {
-            reason: error.to_string(),
-        },
+        Outcome::Sent { .. } | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => {
+            Mailed::NotKnown {
+                reason: error.to_string(),
+            }
+        }
     }
 }
 
@@ -1469,6 +1492,24 @@ fn answer_unsent(unsent: &SendError) -> AnswerOutcome {
     match reached(unsent) {
         Reached::Nobody => AnswerOutcome::NotAsked { reason },
         Reached::NotKnown => AnswerOutcome::NotKnown { reason },
+    }
+}
+
+fn looked_up(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) -> LookedUp {
+    match answer {
+        Ok(Ok(OneQuestion::Over { .. } | OneQuestion::Unreadable { .. })) => LookedUp::IsOver,
+        Ok(Ok(OneQuestion::Open { .. }) | Err(ReadQuestionError::NoSuchQuestion { .. })) => {
+            LookedUp::IsNotOver
+        }
+        Ok(
+            Ok(OneQuestion::Unknown)
+            | Err(
+                ReadQuestionError::NotYours
+                | ReadQuestionError::NotRead { .. }
+                | ReadQuestionError::Unknown,
+            ),
+        )
+        | Err(_) => LookedUp::NotSaid,
     }
 }
 

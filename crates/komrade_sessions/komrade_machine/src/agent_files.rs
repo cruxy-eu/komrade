@@ -337,6 +337,8 @@ struct Written {
     rested: u64,
     #[serde(default)]
     went_on: u64,
+    #[serde(default)]
+    opened: u64,
     last: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<u64>,
@@ -508,6 +510,7 @@ impl From<&AgentStanding> for Written {
             alone: standing.alone,
             rested: standing.rested,
             went_on: standing.went_on,
+            opened: standing.opened,
             last: standing.last,
             ended: standing.ended,
             own: standing.own.map(Into::into),
@@ -553,6 +556,7 @@ impl From<Written> for AgentStanding {
             alone: written.alone,
             rested: written.rested,
             went_on: written.went_on,
+            opened: written.opened,
             last: written.last,
             ended: written.ended,
             own: written.own.map(Into::into),

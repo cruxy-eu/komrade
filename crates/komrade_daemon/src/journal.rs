@@ -208,6 +208,7 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::ChangeSeen { .. }
         | ReviewEvent::ChangeMarkedUnseen { .. }
         | ReviewEvent::FileViewed { .. }
+        | ReviewEvent::ThreadsAnswered { .. }
         | ReviewEvent::FileMarkedUnviewed { .. } => None,
     }
 }
@@ -237,6 +238,10 @@ fn of_a_question(asked: &ForgeAsked) -> Happened {
             repositories: *repositories,
         },
         review::ForgeQuestion::Text { number, repository } => ForgeQuestion::Text {
+            number: *number,
+            repository: repository.clone(),
+        },
+        review::ForgeQuestion::Content { number, repository } => ForgeQuestion::Content {
             number: *number,
             repository: repository.clone(),
         },
@@ -354,7 +359,7 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
             })
         }
         // Both sides are this daemon, which said that it was sent.
-        WalkieTalkieEvent::MessageArrived(_) => None,
+        WalkieTalkieEvent::MessageArrived(_) | WalkieTalkieEvent::AgentWentOn { .. } => None,
         WalkieTalkieEvent::MessageHandedOver {
             message,
             to,
@@ -1013,14 +1018,14 @@ mod tests {
                 ),
             ),
             (
-                review::ForgeQuestion::Text {
+                review::ForgeQuestion::Content {
                     number: thirteen(),
                     repository: change().repository,
                 },
                 review::AskedBecause::PullRequestLookedAt,
                 review::AskOutcome::Answered { points: None },
                 (
-                    ForgeQuestion::Text {
+                    ForgeQuestion::Content {
                         number: thirteen(),
                         repository: change().repository,
                     },

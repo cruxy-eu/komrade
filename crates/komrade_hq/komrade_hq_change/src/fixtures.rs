@@ -5,6 +5,7 @@
 //! `docs/specs/pr-review-v2.html`, with a file that is new, one that is gone, one that moved, and lines that are
 //! new since my last look.
 
+use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
@@ -18,6 +19,11 @@ use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FileAtHead, FileMarks,
     FileSince, FileStatus as WireStatus, FileText, FilesAtHead, FilesMarked, HeadsNow, LineRange,
     MarkViewed, SeenMark, SinceSeen, UnmarkViewed, ViewState,
+};
+use komrade_review_api::{
+    Check, CheckState, Checks, ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks,
+    ItemText, LongText, Opened, PullRequestContent, ReadContent, Shown, Timeline, TimelineEntry,
+    WhyNotRead,
 };
 use komrade_review_diff::{FileStatus, Layout, LineKind, Patch};
 use komrade_workspaces_api::FileList;
@@ -373,6 +379,7 @@ fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
         let says = Says {
             stamp,
             words: words.map(typed),
+            suggestion: None,
         };
         let at = Timestamp::UNIX_EPOCH;
         let mut thread = thread(number, path, says, at);
@@ -452,8 +459,10 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
             number,
             stamp,
             words: says.words,
+            suggestion: says.suggestion,
             at,
         },
+        replies: Vec::new(),
         again: None,
         stands: Stands::NotSent,
         written: Written {
@@ -656,7 +665,10 @@ impl Desk {
                 self.messages += 1;
                 let message = format!("msg-0fface-{}", self.messages);
                 let message = message.parse().expect("the ID of a message");
-                return Ok(Wrote::Mailed(Mailed::Sent(message)));
+                return Ok(Wrote::Mailed(Mailed::Sent {
+                    message,
+                    nobody_reads: None,
+                }));
             }
             Write::End(end) => return self.end(change, end),
             Write::Restore(restore) => match self.restoring {
@@ -714,6 +726,7 @@ impl Desk {
                     .ok_or_else(|| no_comment(number))?;
                 let before = thread.clone();
                 thread.comment.words = change.says.words;
+                thread.comment.suggestion = change.says.suggestion;
                 thread.comment.stamp = change.says.stamp.map(stamp_of);
                 Ok(Wrote::Changed(Box::new(Changed {
                     thread: thread.clone(),
@@ -856,14 +869,27 @@ fn added(
         stamp => stamp,
     };
     let words = add.says.words;
-    let mut thread = thread(number, &add.path, Says { stamp, words }, at);
+    let mut thread = thread(
+        number,
+        &add.path,
+        Says {
+            stamp,
+            words,
+            suggestion: add.says.suggestion,
+        },
+        at,
+    );
     let is_there = |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
     let there = threads.iter().position(is_there);
     let went = there.map(|there| threads.remove(there));
     let before = went.as_ref().map(|it| it.thread.clone());
     if let Some(before) = &before {
         let (now, was) = (&mut thread.comment, &before.comment);
-        now.stamp = now.stamp.take().or_else(|| was.stamp.clone());
+        // A stamp and a suggestion take the place of each other.
+        if now.stamp.is_none() && now.suggestion.is_none() {
+            now.stamp.clone_from(&was.stamp);
+            now.suggestion.clone_from(&was.suggestion);
+        }
         now.words = now.words.take().or_else(|| was.words.clone());
     }
     threads.push(ThreadNow {
@@ -888,11 +914,156 @@ pub fn about(
     HeadsNow { heads, state }: HeadsNow,
 ) -> ChangeMessage {
     if let StreamMessage::Snapshot(snapshot) = &mut message {
+        snapshot.state.content = in_full(&summary);
         snapshot.state.summary = summary;
         snapshot.state.heads = heads;
         snapshot.state.state = state;
     }
     message
+}
+
+/// The pull request whose forge does not answer any more, so what it said is old.
+pub const NOT_ANSWERED: u64 = 104;
+
+/// The pull request that its forge says nothing of yet.
+pub const ON_ITS_WAY: u64 = 101;
+
+/// The pull request that says much of itself.
+pub const SAYS_MUCH: u64 = 107;
+
+/// What a forge says in full of the pull request of `summary`, whose checks are as many as the row counts.
+fn in_full(summary: &ChangeSummary) -> PullRequestContent {
+    let Some(pull_request) = &summary.pull_request else {
+        return PullRequestContent::default();
+    };
+    let (state, hours) = match pull_request.number {
+        ON_ITS_WAY => {
+            return PullRequestContent {
+                state: ContentState::Reading,
+                last: None,
+            };
+        }
+        NOT_ANSWERED => {
+            let error = ForgeError::Unreachable {
+                reason: "timed out".to_owned(),
+            };
+            let why = WhyNotRead::NotAnswered(error);
+            (ContentState::NotRead { why }, 2)
+        }
+        _ => (ContentState::Read, 0),
+    };
+    let text = |text: &str| LongText {
+        text: ItemText::new(text),
+        shown: Shown::Whole,
+    };
+    let before = |minutes| pull_request.updated_at - TimeDelta::minutes(minutes);
+    let entry = |by: &str, minutes, what| TimelineEntry {
+        by: Some(by.to_owned()),
+        at: before(minutes),
+        what,
+    };
+    let url = |what: &str| format!("{}#{what}", pull_request.url);
+    let commit = |id: &str, title| Happened::Commit {
+        commit: id.repeat(10),
+        title: text(title),
+    };
+    let day = 24 * 60;
+    let entries = vec![
+        entry(
+            "mira",
+            3 * day,
+            commit("07be", "feat(orders): an order and its parcels"),
+        ),
+        entry(
+            "lin",
+            day + 10,
+            Happened::Review {
+                verdict: ForgeVerdict::Approved,
+                text: text(""),
+                comments: 0,
+                url: url("review-1"),
+            },
+        ),
+        entry(
+            "lin",
+            day,
+            Happened::Comment {
+                text: text(
+                    "Does the stream say anything when the last parcel arrives, or do I compare the revisions?",
+                ),
+                url: url("comment-1"),
+            },
+        ),
+        entry(
+            "mira",
+            190,
+            commit("c41d", "feat(orders): a parcel that arrived"),
+        ),
+        entry(
+            "mira",
+            180,
+            commit("a41f", "test(orders): a parcel counts once"),
+        ),
+        entry(
+            "jonas",
+            40,
+            Happened::Review {
+                verdict: ForgeVerdict::RequestedChanges,
+                text: text(
+                    "A parcel counts twice when the warehouse answers late and the client sends it again. \
+                     Can `take` look at the number first?",
+                ),
+                comments: 3,
+                url: url("review-2"),
+            },
+        ),
+    ];
+    PullRequestContent {
+        state,
+        last: Some(ReadContent {
+            at: before(1 + hours * 60),
+            head_commit: pull_request.head_commit.clone(),
+            opened: Opened {
+                by: Some(pull_request.author.clone()),
+                at: before(3 * day + 5),
+            },
+            description: text(match pull_request.number {
+                SAYS_MUCH => include_str!("../fixtures/long-description.md"),
+                _ => include_str!("../fixtures/description.md"),
+            }),
+            checks: HeadChecks::Known {
+                checks: checks(pull_request.checks, &pull_request.url),
+                left_out: 0,
+            },
+            timeline: Timeline {
+                entries,
+                left_out: 0,
+            },
+        }),
+    }
+}
+
+/// As many checks as `counts` says, in no order of how they stand.
+fn checks(counts: Checks, url: &str) -> Vec<Check> {
+    const JOBS: [&str; 5] = ["test", "lint", "docs", "build", "bench"];
+    const PARTS: [&str; 3] = ["api", "server", "daemon"];
+    let names = PARTS
+        .iter()
+        .flat_map(|part| JOBS.iter().map(move |job| format!("{job} / {part}")));
+    let states = [
+        (counts.passed, CheckState::Passed),
+        (counts.failed, CheckState::Failed),
+        (counts.running, CheckState::Running),
+    ];
+    let states = states
+        .into_iter()
+        .flat_map(|(count, state)| std::iter::repeat_n(state, count as usize));
+    let checks = names.cycle().zip(states).map(|(name, state)| Check {
+        url: Some(format!("{url}/checks")),
+        name,
+        state,
+    });
+    checks.collect()
 }
 
 /// The first message of the stream of a change whose diff is `patch`.

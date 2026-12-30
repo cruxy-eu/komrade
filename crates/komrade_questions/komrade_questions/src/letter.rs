@@ -141,12 +141,16 @@ impl fmt::Display for LetterId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mailed {
     Sent,
+    /// Its session has it, and no agent runs there that would read it.
+    NobodyReads,
     /// The session has no address, or takes no mail.
     NoMailbox,
     /// The session is no more, so nobody is left to have it.
     SessionEnded,
-    /// It was not sent, or that is not known. The same letter may be sent later.
-    NotNow,
+    /// It was not sent, so nobody has it. The same letter may be sent later.
+    NotSent,
+    /// Nobody knows whether it was sent. The same letter finds out.
+    NotKnown,
 }
 
 /// Who brings a letter to a session. Whoever hosts the questions fills it from the mail.

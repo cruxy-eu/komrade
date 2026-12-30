@@ -10,7 +10,7 @@ use komrade_kernel::JournalId;
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
 
-use crate::connection::{SharedDatabase, first_row};
+use crate::connection::{SharedDatabase, damage, first_row};
 use crate::kept_entry::{self, EntryRow, KeptEntryError};
 
 /// The `id` of the row that holds the book: a daemon has one journal.
@@ -30,9 +30,12 @@ impl SqliteJournalStore {
     }
 }
 
-fn failed(reason: impl ToString) -> JournalStoreError {
-    JournalStoreError::Unavailable {
-        reason: reason.to_string(),
+fn failed(error: turso::Error) -> JournalStoreError {
+    match damage(&error) {
+        Some(reason) => unreadable(reason),
+        None => JournalStoreError::Unavailable {
+            reason: error.to_string(),
+        },
     }
 }
 
@@ -56,7 +59,9 @@ fn not_writable(number: EntryNumber) -> impl Fn(KeptEntryError) -> JournalStoreE
 
 /// `number` as the database has it.
 fn column(number: EntryNumber) -> Result<i64, JournalStoreError> {
-    i64::try_from(number.get().get()).map_err(failed)
+    i64::try_from(number.get().get()).map_err(|error| JournalStoreError::Unavailable {
+        reason: error.to_string(),
+    })
 }
 
 fn number(row: &Row) -> Result<EntryNumber, JournalStoreError> {

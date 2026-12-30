@@ -177,6 +177,8 @@ pub struct AgentStanding {
     pub went_on: u64,
     /// The last time that this was an interrupt.
     pub interrupted: Option<Interrupted>,
+    /// The [`order`](Moment::order) of the last time that I started it, or opened another conversation in it.
+    pub opened: u64,
     /// Its helpers, by their ID.
     pub helpers: BTreeMap<String, HelperStanding>,
     /// Until when what a helper said counts no more.
@@ -272,6 +274,7 @@ impl AgentStanding {
             heard: order,
             went_on: 0,
             interrupted: None,
+            opened: 0,
             helpers: BTreeMap::new(),
             alone: order,
             rested: order,
@@ -298,6 +301,23 @@ impl AgentStanding {
     /// Whether `process` is the agent that `run` started, and it runs. One that did not speak yet is not.
     pub fn is_process(&self, run: &AgentRun, process: u32) -> bool {
         self.run == *run && self.ended.is_none() && self.process == Some(process)
+    }
+
+    /// Whether it does nothing because its last turn came to its end, in `conversation`, and may be woken for its mail. One
+    /// that I stopped, or in which I cleared, resumed or forked a conversation, stays as I left it, and so does one that had
+    /// no turn yet.
+    pub fn rests(&self, conversation: &str) -> bool {
+        // That it is idle says that I looked since, or that I stopped it.
+        let is_over = self.status().is_some_and(|status| match status.state {
+            AgentState::Idle | AgentState::Done | AgentState::Error => true,
+            AgentState::Working | AgentState::Blocked { .. } => false,
+        });
+        let stopped = self.interrupted.map_or(0, |it| it.order);
+        let named = self.conversation.as_ref();
+        self.ended.is_none()
+            && is_over
+            && self.went_on > stopped.max(self.opened)
+            && named.is_some_and(|it| it.id.as_str() == conversation)
     }
 
     /// Whether `process`, or `helper` of it, still waits for me since it asked for something at `order`.
@@ -425,6 +445,7 @@ impl AgentStanding {
 
     /// It takes no place in the order: the prompt that the agent was started with may be said first, with an earlier one.
     fn open(&mut self, moment: Moment) {
+        self.opened = self.opened.max(moment.order);
         let state = AgentState::Idle;
         let since = moment.at;
         self.own.get_or_insert(AgentStatus { state, since });
@@ -695,6 +716,84 @@ mod tests {
     fn status_of(standing: &AgentStanding) -> Option<(AgentState, i64)> {
         let status = standing.status()?;
         Some((status.state, status.since.timestamp()))
+    }
+
+    #[test]
+    fn an_agent_rests_once_a_turn_of_it_ended_by_itself() {
+        use AgentState::{Done, Error, Idle, Working};
+        let rests = |events: &[(u32, AgentEvent)], look: bool| {
+            let mut standing = after(&[&[(1, AgentEvent::Started)], events].concat()).unwrap();
+            standing.conversation = Some(Conversation {
+                cli: AgentCli::Claude,
+                id: ConversationId::new("7c41e0b2").unwrap(),
+            });
+            if look {
+                standing.look(moment(20));
+            }
+            standing.rests("7c41e0b2")
+        };
+        let worked = (2, own(Working));
+        for (events, expected) in [
+            (vec![worked.clone(), (3, alone(Done))], true),
+            (vec![worked.clone(), (3, own(Error))], true),
+            (vec![worked.clone()], false),
+            (vec![worked.clone(), (3, own(QUESTION))], false),
+            (vec![(2, AgentEvent::Opened)], false),
+            // I stopped it, or cleared its conversation.
+            (vec![worked.clone(), (3, alone(Idle))], false),
+            (
+                vec![worked.clone(), (3, own(Done)), (4, alone(Idle))],
+                false,
+            ),
+            (
+                vec![(2, alone(Idle)), (3, own(Working)), (4, own(Done))],
+                true,
+            ),
+            (
+                vec![worked.clone(), (3, own(Done)), (4, AgentEvent::Ended)],
+                false,
+            ),
+        ] {
+            assert_eq!(rests(&events, false), expected, "{events:?}");
+            assert_eq!(rests(&events, true), expected, "I looked: {events:?}");
+        }
+    }
+
+    #[test]
+    fn an_agent_in_which_i_opened_another_conversation_rests_once_a_turn_of_that_ended() {
+        use AgentState::{Done, Working};
+        let names = |second, id: &str, event| AgentReport {
+            conversation: Some(ConversationId::new(id).unwrap()),
+            ..report(second, event)
+        };
+        let resumed = names(4, "b", AgentEvent::Opened);
+        // A fork names none before my first prompt.
+        let forked = report(4, AgentEvent::Opened);
+        for opened in [resumed, forked] {
+            let mut standing = None;
+            for report in [
+                report(1, AgentEvent::Started),
+                names(2, "a", own(Working)),
+                names(3, "a", alone(Done)),
+            ] {
+                standing = AgentStanding::after(standing, report);
+            }
+            assert!(standing.as_ref().unwrap().rests("a"));
+
+            standing = AgentStanding::after(standing, opened);
+            for conversation in ["a", "b"] {
+                assert!(!standing.as_ref().unwrap().rests(conversation));
+            }
+
+            for report in [names(5, "b", own(Working)), names(6, "b", alone(Done))] {
+                standing = AgentStanding::after(standing, report);
+            }
+            assert!(standing.as_ref().unwrap().rests("b"));
+            assert!(
+                !standing.unwrap().rests("a"),
+                "it waits since a turn before"
+            );
+        }
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! It states facts, and gives no order: how to act on mail is what the skill teaches. Of whatever komrade says, only
 //! the IDs of messages and the reason of a failure come from elsewhere.
 
+use crate::AgentCli;
 use crate::mail::{LineWidth, MailToRead, mail_text};
 
 /// How many messages are named by their IDs alone. A check has them all.
@@ -88,6 +89,17 @@ pub fn unread_text(mail: &UnreadMail) -> String {
     format!(
         "From komrade: {count} for {address} that you have not seen yet: {named}. `komrade radio check` prints {them}."
     )
+}
+
+/// What begins a turn of an agent that did nothing. The mail stands next to it, from the hook at the prompt of that turn,
+/// which may give up on the daemon.
+pub fn wake_text(cli: AgentCli, address: &str) -> String {
+    match cli {
+        AgentCli::Claude => format!(
+            "From komrade: mail for {address} woke you, and stands next to this line. When it does not, `komrade radio \
+             check` prints it."
+        ),
+    }
 }
 
 /// `mail` as a text that an agent CLI shows its agent whole, as `is_seen_whole` says.

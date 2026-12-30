@@ -76,13 +76,16 @@ pub struct Columns {
     pub last: u32,
 }
 
-/// One thread: a comment of mine on a place of the code.
+/// One thread: a comment of mine on a place of the code, with the replies to it.
 ///
 /// It holds all that komrade needs to put it back after it went, so a client that undoes hands it back as it was.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Thread {
     pub id: u32,
     pub comment: Comment,
+    /// What was said under it, the first one first. Mine that was not sent is one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<Reply>,
     /// The number of the comment that this one asks for again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<u32>,
@@ -90,7 +93,7 @@ pub struct Thread {
     pub written: Written,
 }
 
-/// What a comment says: a stamp, words, or both.
+/// What a comment says: a stamp, words, or both, or a suggestion with or without words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comment {
     /// Its number within what I wrote about the change. An agent reads the same one.
@@ -99,7 +102,50 @@ pub struct Comment {
     pub stamp: Option<Stamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Words>,
+    /// The lines that I would put in place of those that it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<CodeLines>,
     pub at: Timestamp,
+}
+
+/// Words under the comment of a thread: `{ "number": 9, "by": { "session": "a1b2c3d4" }, "words": { "text": "…",
+/// "given": "typed" }, "at": "2026-12-30T09:00:00Z" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    /// Its number, which no other reply and no comment on the change has.
+    pub number: u32,
+    pub by: ReplyBy,
+    pub words: Words,
+    pub at: Timestamp,
+}
+
+/// Who said it: `{ "who": "session", "session": "a1b2c3d4" }`, or `{ "who": "me", "state": "not-sent" }`.
+///
+/// The set is open: a writer that a client does not know reads as [`Unknown`](Self::Unknown), and the reply stays.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "who", rename_all = "kebab-case")]
+pub enum ReplyBy {
+    Me(ReplyStands),
+    Session {
+        session: SessionId,
+    },
+    /// Somebody that this client does not know.
+    #[serde(other)]
+    Unknown,
+}
+
+/// How a reply of mine stands. With `serde`, its `state` key names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum ReplyStands {
+    /// I can change it and take it off.
+    NotSent,
+    OnItsWay,
+    Sent {
+        /// The message that it went in. There is none when that was damaged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<MessageId>,
+    },
 }
 
 /// A stamp, with the sentence that it had when I set it.
@@ -129,7 +175,7 @@ pub enum StampKind {
     Unknown,
 }
 
-/// What I wrote or said myself.
+/// What somebody wrote, or what I said aloud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Words {
     pub text: WrittenText,
@@ -145,7 +191,7 @@ pub enum Given {
     Spoken,
 }
 
-/// A text that I wrote. Its `Debug` says only how long it is. With `serde` it is that text.
+/// A text that somebody wrote. Its `Debug` says only how long it is. With `serde` it is that text.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WrittenText(String);

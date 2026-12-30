@@ -235,7 +235,7 @@ impl Sends {
             }
             (Next::Mail { sending, since }, Ok(Wrote::Mailed(mailed))) => {
                 let (how, refused) = match mailed {
-                    Mailed::Sent(message) => {
+                    Mailed::Sent { message, .. } => {
                         let message = Some(message);
                         (SendingEnded::Sent { message }, None)
                     }

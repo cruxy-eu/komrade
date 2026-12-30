@@ -299,6 +299,7 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             says: Says {
                 stamp: thread.comment.stamp.as_ref().map(|stamp| stamp.kind),
                 words: thread.comment.words.clone(),
+                suggestion: thread.comment.suggestion.clone(),
             },
         })
     };
@@ -399,7 +400,9 @@ impl Refusals {
             history,
             answer.map_err(|why| match why {
                 // One that is on its way comes back or is sent, both soon.
-                NotWritten::Refused(DraftError::OnItsWay { .. })
+                NotWritten::Refused(
+                    DraftError::OnItsWay { .. } | DraftError::ReplyOnItsWay { .. },
+                )
                 | NotWritten::NotAnswered { .. } => None,
                 NotWritten::Refused(_) => Some(Refusal::Writing(why.clone())),
             }),
@@ -454,18 +457,25 @@ impl InTheWay {
             | DraftError::FileNotRead { .. }
             | DraftError::NotPlaced { .. }
             | DraftError::OtherHead { .. }
-            | DraftError::OnItsWay { .. } => InTheWay::ForNow,
+            | DraftError::OnItsWay { .. }
+            | DraftError::ReplyWaits { .. }
+            | DraftError::ReplyOnItsWay { .. } => InTheWay::ForNow,
             DraftError::NotYours
             | DraftError::AnotherHead { .. }
             | DraftError::NoSuchFile { .. }
             | DraftError::NoPlace { .. }
             | DraftError::InvalidComment { .. }
             | DraftError::NoSuchComment { .. }
+            | DraftError::CommentGone { .. }
             | DraftError::NoSuchThread { .. }
             | DraftError::WasSent { .. }
             | DraftError::NotSent { .. }
             | DraftError::SentToAnother { .. }
             | DraftError::NotResolved { .. }
+            | DraftError::IsResolved { .. }
+            | DraftError::IsAReply { .. }
+            | DraftError::TooManyReplies { .. }
+            | DraftError::AnswersFull { .. }
             | DraftError::NeverWent { .. }
             | DraftError::NothingToSend
             | DraftError::OnlyKeep

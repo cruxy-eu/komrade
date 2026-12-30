@@ -11,10 +11,10 @@ cargo install --path komrade
 cargo install --path komrade_hq
 ```
 
-A release has an archive for each system, with `komrade` in it, and `komrade_hq` in the two for macOS.
-Put both in one directory on your `PATH`: `komrade hq` opens the `komrade_hq` next to it.
+A release has an archive for each system, with `komrade` in it, and `komrade_hq` and `komrade-menubar` in the two for macOS.
+Put them in one directory on your `PATH`: `komrade hq` opens the `komrade_hq` next to it, and `komrade menubar install` starts the `komrade-menubar` next to it at login.
 The binaries are not signed or notarised by Apple, so macOS refuses them when a browser downloaded the archive.
-`xattr -d com.apple.quarantine komrade komrade_hq` lets them run.
+`xattr -d com.apple.quarantine komrade komrade_hq komrade-menubar` lets them run.
 
 ## Usage
 
@@ -76,7 +76,9 @@ komrade daemon uninstall
 komrade hq
 
 # macOS: show in the menu bar whether the daemon is active, idle or not
-# running, and how many agents wait for you, from login on (needs `cargo install --path komrade_menubar`).
+# running, and how many agents wait for you, from login on (needs
+# `komrade-menubar` next to `komrade`: from the archive of a release, or with
+# `cargo install --path komrade_menubar --force`).
 # Its menu starts polling (everything is kept current with nothing open,
 # until idle_after) and stops it (until HQ or the picker is opened), and
 # disables or enables polling GitHub: disabled, GitHub is asked nothing

@@ -66,6 +66,10 @@ impl From<&api::InTerminal> for OpenQuestion {
                 title: api::QuestionText::new(words::LOGIN),
                 more: None,
             },
+            api::StandsStillOn::Mail => Asked::Alarm {
+                title: api::QuestionText::new(words::NOT_WOKEN),
+                more: Some(api::QuestionText::new(words::NOT_WOKEN_HELP)),
+            },
             api::StandsStillOn::Question
             | api::StandsStillOn::NotSaid
             | api::StandsStillOn::Unknown => Asked::SomethingElse,

@@ -1,13 +1,13 @@
 //! What I wrote for a message, and that it is sent once.
 
 use chrono::TimeDelta;
-use komrade_hq_replies::{
+use komrade_hq_mail::replies::{
     ASKS_AGAIN_AFTER, Came, Draft, Outcome, Replies, RepliesEvent, RepliesInput, ReplyCommand,
     RequestNumber, Standing,
 };
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
-use komrade_walkie_talkie_api::MailText;
+use komrade_walkie_talkie_api::{MailText, Reaches};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::seconds(seconds)
@@ -62,6 +62,11 @@ fn answered(request: RequestNumber, outcome: Outcome) -> RepliesInput {
     RepliesInput::Answered { request, outcome }
 }
 
+fn sent() -> Outcome {
+    let reaches = Reaches::Me;
+    Outcome::Sent { reaches }
+}
+
 #[test]
 fn what_i_wrote_goes_out_once() {
     let mut replies = Replies::default();
@@ -78,9 +83,11 @@ fn what_i_wrote_goes_out_once() {
         "it is closed"
     );
 
-    let events = replies.handle(answered(request, Outcome::Sent), at(1));
+    let events = replies.handle(answered(request, sent()), at(1));
     assert_eq!(replies.drafts().of(&message(1)), None);
-    let came = Came::AsSent;
+    let came = Came::AsSent {
+        reaches: Reaches::Me,
+    };
     let message = message(1);
     assert!(events.contains(&RepliesEvent::Sent { message, came }));
 }
@@ -147,7 +154,7 @@ fn what_may_be_sent_goes_out_again_as_the_same_request_until_the_daemon_says() {
 
     let heard = replies.handle(RepliesInput::DaemonHeard, at(13));
     assert_eq!(reply(&heard), first);
-    replies.handle(answered(first.0, Outcome::Sent), at(14));
+    replies.handle(answered(first.0, sent()), at(14));
     assert_eq!(replies.drafts().of(&message(1)), None);
     assert!(!has_a_reply(
         &replies.handle(RepliesInput::DaemonHeard, at(15))
@@ -215,7 +222,7 @@ fn i_let_go_of_what_may_be_sent_and_of_nothing_else() {
     assert_eq!(replies.drafts().of(&message(1)), None);
     assert_eq!(replies.wakes_at(), None);
     assert_eq!(replies.handle(RepliesInput::DaemonHeard, at(3)), []);
-    let late = answered(request, Outcome::Sent);
+    let late = answered(request, sent());
     assert_eq!(replies.handle(late, at(4)), []);
 }
 
@@ -233,7 +240,7 @@ fn on_its_way_again() -> (Replies, RequestNumber) {
 
 #[test]
 fn what_i_let_go_of_while_a_try_was_on_its_way_says_when_it_was_sent_after_all() {
-    for outcome in [Outcome::Sent, Outcome::Damaged { reason: why() }] {
+    for outcome in [sent(), Outcome::Damaged { reason: why() }] {
         let (mut replies, request) = on_its_way_again();
         replies.handle(let_go(1), at(3));
 
@@ -263,6 +270,6 @@ fn what_i_write_after_i_let_go_is_not_touched_by_the_try_of_before() {
     let (mut replies, request) = on_its_way_again();
     replies.handle(let_go(1), at(3));
     replies.handle(write(1, "No"), at(3));
-    replies.handle(answered(request, Outcome::Sent), at(4));
+    replies.handle(answered(request, sent()), at(4));
     assert_eq!(draft(&replies).words.as_str(), "No");
 }

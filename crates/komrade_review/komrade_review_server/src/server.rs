@@ -14,13 +14,14 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
-    CommitsSince, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead,
-    FilesRead, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore,
-    LookedUp, MarkError, MarkedRead, MergedAt, MergedBranch, NewSince, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded,
-    ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket,
-    TitleWords, TitlesKnown,
+    Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
+    CommitRange, CommitsSince, ContentError, DraftRequest, FeedError, FeedNews, FetchError,
+    FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent, ForgeHost, ForgeSwitch,
+    FoundTitles, HeadToFetch, Input, KnownContentStore, KnownPullRequestsStore, LookedUp,
+    MarkError, MarkedRead, MergedAt, MergedBranch, NewSince, Output, PullRequestContent,
+    PullRequestFeed, PullRequestId, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
+    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -195,6 +196,7 @@ impl ReviewServer {
         )
         .keeping_marks_for(context.keep_marks())
         .fetching_ahead(context.fetch_ahead())
+        .keeping_contents(context.keep_content())
         .with_messages_up_to(longest_message);
         let review = Review::new(config);
         let shown = InboxProjection::new(
@@ -297,6 +299,10 @@ impl ReviewServer {
     /// For how long a forge is waited for when someone asks whether a commit was merged, how the pull requests of some
     /// branches stand, what has a number, or what its text is.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
+
+    /// For how long a forge is waited for when it is asked what a pull request says in full, which nobody waits for: what
+    /// the forge said before is on the screen.
+    pub const CONTENT_LIMIT: Duration = Duration::from_secs(60);
 
     /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
     /// `None` when review is gone.
@@ -466,8 +472,12 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::RestoreComment(restore) => {
                 self.draft(&actor, Draft::Restore(restore)).await
             }
+            ReviewOperation::ReplyToThread(reply) => {
+                self.on_draft(Draft::Reply(reply, drafts::caller(actor)))
+                    .await
+            }
             ReviewOperation::ResolveThread(resolve) => {
-                self.on_draft(Draft::Resolve(resolve, drafts::resolver(actor)))
+                self.on_draft(Draft::Resolve(resolve, drafts::caller(actor)))
                     .await
             }
             ReviewOperation::ReopenThread(reopen) => {
@@ -792,6 +802,16 @@ impl<C: ReviewContext> Task<C> {
     async fn take(&mut self, input: Input) {
         let mut input = Some(input);
         while let Some(taken) = input {
+            if let Input::FetchedAhead { change, head, .. }
+            | Input::Fetched {
+                change,
+                range: CommitRange { head, .. },
+                ..
+            } = &taken
+            {
+                // Its waits begin anew, should it ever be asked for again.
+                self.ahead_again.remove(&(change.clone(), head.clone()));
+            }
             for output in self.review.handle(taken, chrono::Utc::now()) {
                 self.carry_out(output).await;
             }
@@ -947,10 +967,22 @@ impl<C: ReviewContext> Task<C> {
                 self.handle(Input::ChangeMarksNotLoaded).await;
             }
         }
+        let logs = self.list_review_logs().await;
+        self.handle(logs).await;
+        match self.context.stores().known_content().list().await {
+            Ok(kept) => self.handle(Input::KnownContentListed { kept }).await,
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read of which pull requests something is kept");
+            }
+        }
+    }
+
+    async fn list_review_logs(&self) -> Input {
         match self.context.stores().review_logs().list().await {
-            Ok(logs) => self.handle(Input::ReviewLogsListed { logs }).await,
+            Ok(logs) => Input::ReviewLogsListed { logs },
             Err(error) => {
                 tracing::warn!(%error, "it could not be read which changes something was written about");
+                Input::ReviewLogsNotListed
             }
         }
     }
@@ -1051,6 +1083,18 @@ impl<C: ReviewContext> Task<C> {
                 };
                 let context = Arc::clone(&self.context);
                 tokio::spawn(ask_item_text(context, question, self.messages.clone()));
+            }
+            Output::ReadContent { host, pull_request } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let answer = read_content(&*context, &host, pull_request.clone()).await;
+                    let read = Input::ContentRead {
+                        pull_request,
+                        answer,
+                    };
+                    send(&messages, read);
+                });
             }
             Output::AnswerLookUp { id, answer } => {
                 if let Some(pending) = self.look_ups_pending.remove(&id) {
@@ -1169,6 +1213,46 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
                 }
             }
+            Output::LoadKnownContent { pull_request } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let content = context.stores().known_content().load(&pull_request).await;
+                    let content = content.unwrap_or_else(|error| {
+                        tracing::warn!(repository = %pull_request.repository, number = %pull_request.number, %error, "what a forge said of a pull request could not be loaded");
+                        None
+                    });
+                    let loaded = Input::KnownContentLoaded {
+                        pull_request,
+                        content: content.map(Box::new),
+                    };
+                    send(&messages, loaded);
+                });
+            }
+            Output::SaveKnownContent(content) => {
+                // Saved here, as a root of a forge is: in the order in which review said so.
+                if let Err(error) = context.stores().known_content().save(&content).await {
+                    let PullRequestId { repository, number } = &content.pull_request;
+                    tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be kept");
+                }
+            }
+            Output::NoteSaidAgain { kept, now } => {
+                if let Err(error) = context
+                    .stores()
+                    .known_content()
+                    .said_again(&kept, now)
+                    .await
+                {
+                    let PullRequestId { repository, number } = &kept.pull_request;
+                    tracing::warn!(%repository, %number, %error, "when a forge last said something of a pull request could not be kept");
+                }
+            }
+            Output::RemoveKnownContent(pull_request) => {
+                if let Err(error) = context.stores().known_content().remove(&pull_request).await {
+                    let PullRequestId { repository, number } = &pull_request;
+                    tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be removed");
+                }
+            }
             Output::SaveChangeMarks(marks) => {
                 // Saved here, as a root of a forge is: in the order in which review said so.
                 if let Err(error) = context.stores().change_marks().save(&marks).await {
@@ -1203,13 +1287,17 @@ impl<C: ReviewContext> Task<C> {
                 let change = log.change().clone();
                 self.next.push_back(Input::ReviewLogSaved { change, saved });
             }
+            Output::ListReviewLogs => {
+                let logs = self.list_review_logs().await;
+                self.next.push_back(logs);
+            }
             Output::NoteReviewLogGone(log) => {
                 if let Err(error) = context.stores().review_logs().note_gone(&log).await {
                     tracing::warn!(change = %log.change, %error, "it could not be kept that a change is gone or back");
                 }
             }
-            Output::RemoveReviewLog(change) => {
-                if let Err(error) = context.stores().review_logs().remove(&change).await {
+            Output::EmptyReviewLog(change) => {
+                if let Err(error) = context.stores().review_logs().empty(&change).await {
                     tracing::warn!(%change, %error, "what was written about a change could not be removed");
                 }
             }
@@ -1237,9 +1325,9 @@ impl<C: ReviewContext> Task<C> {
                     let changes = self.review.changes();
                     let log = changes.review_log(&change).map(|(log, _)| log);
                     let stands = |thread: &Thread| match log {
-                        Some(log) => log.stands(thread),
+                        Some(log) => (log.stands(thread), log.reply_waits(thread)),
                         // It went with its change just now.
-                        None => Stands::NotSent,
+                        None => (Stands::NotSent, None),
                     };
                     let answer = drafts::answer(answer, stands);
                     // A client that went away takes no answer.
@@ -1392,13 +1480,17 @@ async fn fetch<C: ReviewContext>(
         head: head.head.clone(),
         error,
     };
-    let range = match from {
-        FetchFrom::Anywhere => clones.fetch(&head).await,
-        FetchFrom::WhereItIs => clones.fetch_again(&head).await,
-        FetchFrom::TheCloneAlone => clones.held(&head).await,
+    let with_its_base = |range| FetchedHead {
+        range,
+        base: BaseRead::Done,
     };
-    let input = match range {
-        Ok(range) => match clones.read(&head.repository, &range).await {
+    let fetched = match from {
+        FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::WhereItIs => clones.fetch_again(&head).await.map(with_its_base),
+        FetchFrom::TheCloneAlone => clones.held(&head).await.map(with_its_base),
+    };
+    let input = match fetched {
+        Ok(FetchedHead { range, base }) => match clones.read(&head.repository, &range).await {
             Ok(diff) => {
                 let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {
@@ -1406,6 +1498,7 @@ async fn fetch<C: ReviewContext>(
                     which: head.which,
                     against: head.base.clone(),
                     range,
+                    base,
                     diff,
                     counted,
                 }
@@ -1698,6 +1791,31 @@ async fn ask_item_text<C: ReviewContext>(
             number,
             answer,
         }));
+    }
+}
+
+/// What the forge of `host` says of `pull_request` in full. One that takes longer than the limit gave no answer.
+async fn read_content<C: ReviewContext>(
+    context: &C,
+    host: &ForgeHost,
+    pull_request: PullRequestId,
+) -> Result<ForgeContent, ContentError> {
+    let limit = ReviewServer::CONTENT_LIMIT;
+    let no_answer = |reason: String| ContentError::NotAnswered {
+        error: FeedError::Unreachable { reason },
+    };
+    let Some(forge) = context.forges().get(host) else {
+        return Err(no_answer("it is no forge of this machine".into()));
+    };
+    match tokio::time::timeout(limit, forge.source.content(pull_request)).await {
+        Ok(answered) => answered.map_err(|error| {
+            tracing::warn!(%host, error = ?error, "a forge did not say what a pull request says in full");
+            (*error).clone()
+        }),
+        Err(_) => Err(no_answer(format!(
+            "it did not answer within {} seconds",
+            limit.as_secs()
+        ))),
     }
 }
 

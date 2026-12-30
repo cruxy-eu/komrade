@@ -22,10 +22,11 @@ use std::path::PathBuf;
 use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
-    FileAtHead, ForgeHost, LocalHead, Looked, MergedDetails, MergedPullRequest, PullRequestNumber,
-    PullRequestSummary, ReviewStore, ReviewStoreError, SourceId, Timestamp, Unmerged,
-    UnmergedState,
+    BranchName, ChangeDiff, ChangeId, CheckState, Checks, Commit, CommitId, CommitRange, Concern,
+    FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent, ForgeHost, Happened, LocalHead,
+    LongText, Looked, MergedDetails, MergedPullRequest, Opened, PullRequestNumber,
+    PullRequestSummary, ReviewStore, ReviewStoreError, SourceId, Timeline, TimelineEntry,
+    Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -434,6 +435,9 @@ impl DevReview {
     pub fn seeded(archive: DevArchive) -> Self {
         let forge = ForgeHost::new(FORGE).expect("a host");
         let feed = MemoryFeed::new(forge.clone(), SEEDS.iter().map(pull_request));
+        for seed in &SEEDS {
+            feed.hold_content(pull_request(seed).id(), in_full(seed));
+        }
         for worktree in &WORKTREES {
             if let Some(merged) = worktree.merged() {
                 feed.merge(worktree.change(), merged);
@@ -584,6 +588,64 @@ fn pull_request(seed: &Seed) -> PullRequestSummary {
     }
 }
 
+/// What the seeded forge says of the pull request of `seed` in full: as many checks as its row counts, its commits, and
+/// what somebody said of it.
+fn in_full(seed: &Seed) -> ForgeContent {
+    let page = format!("https://{}/pull/{}", seed.repository, seed.number);
+    let checks = [
+        (CheckState::Failed, seed.checks.failed),
+        (CheckState::Running, seed.checks.running),
+        (CheckState::Passed, seed.checks.passed),
+    ];
+    let states = checks
+        .into_iter()
+        .flat_map(|(state, count)| (0..count).map(move |_| state));
+    let checks = states.enumerate().map(|(at, state)| ForgeCheck {
+        name: format!("CI / job {}", at + 1),
+        state,
+        url: Some(format!("{page}/checks")),
+    });
+    let commits = head(seed).map(|head| head.diff.commits).unwrap_or_default();
+    let mut entries: Vec<TimelineEntry> = commits
+        .into_iter()
+        .map(|commit| TimelineEntry {
+            by: Some(seed.author.to_owned()),
+            at: commit.authored_at,
+            what: Happened::Commit {
+                commit: commit.id,
+                title: LongText::whole(commit.title),
+            },
+        })
+        .collect();
+    entries.push(TimelineEntry {
+        by: Some(SOMEONE_ELSE.to_owned()),
+        at: seeded_at(),
+        what: Happened::Comment {
+            text: LongText::whole("Can the *second* case have a test of its own?"),
+            url: format!("{page}#comment"),
+        },
+    });
+    ForgeContent {
+        head_commit: commit(seed.head_commit),
+        opened: Opened {
+            by: Some(seed.author.to_owned()),
+            at: seeded_at() - chrono::TimeDelta::days(3),
+        },
+        description: LongText::whole(format!(
+            "{}.\n\n- It comes from `{}`\n- It goes into `{}`",
+            seed.title, seed.head, seed.base
+        )),
+        checks: ForgeChecks::Known {
+            checks: checks.collect(),
+            left_out: 0,
+        },
+        timeline: Timeline {
+            entries,
+            left_out: 0,
+        },
+    }
+}
+
 fn seeded_at() -> Timestamp {
     chrono::Utc
         .with_ymd_and_hms(2026, 6, 26, 9, 10, 0)
@@ -594,8 +656,8 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, MergedBranch, MergesFound,
-        Output, Review, ReviewConfig, ReviewStores, Stands,
+        ChangeFiles, ChangeHead, Clones, Delivery, FetchedHead, HeadToFetch, Input, MergedBranch,
+        MergesFound, Output, Review, ReviewConfig, ReviewStores, Stands,
     };
     use komrade_review_inbox::{CheckoutAt, InboxProjection, Row};
 
@@ -676,11 +738,8 @@ mod tests {
                 head: summary.head_commit.clone(),
                 base: summary.base.clone(),
             };
-            let range = seeded
-                .clones
-                .fetch(&wanted)
-                .await
-                .expect("the head is held");
+            let fetched = seeded.clones.fetch(&wanted).await;
+            let FetchedHead { range, base } = fetched.expect("the head is held");
             let diff = seeded
                 .clones
                 .read(&summary.repository, &range)
@@ -692,6 +751,7 @@ mod tests {
                     which: ChangeHead::Pushed,
                     against: summary.base.clone(),
                     range,
+                    base,
                     diff,
                     counted: None,
                 },

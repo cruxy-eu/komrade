@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use komrade_kernel::QuestionId;
 use komrade_questions::{
-    Input, KeptQuestion, LoadedQuestions, LogPage, QuestionStore, QuestionStoreError,
+    Input, KeptQuestion, LoadedQuestions, LogPage, LogRow, QuestionStore, QuestionStoreError,
     QuestionStores,
 };
 use tokio::sync::mpsc;
@@ -68,15 +68,23 @@ pub(crate) async fn keep<S: QuestionStores>(
 
 type Read = Pin<Box<dyn Future<Output = Result<Option<LogPage>, QuestionStoreError>> + Send>>;
 
+type One = Pin<Box<dyn Future<Output = Result<Option<LogRow>, QuestionStoreError>> + Send>>;
+
 /// The decision log of a store. A clone reads the same one.
 #[derive(Clone)]
 pub(crate) struct Log {
     read: Arc<dyn Fn(Option<QuestionId>) -> Read + Send + Sync>,
+    one: Arc<dyn Fn(QuestionId) -> One + Send + Sync>,
 }
 
 impl Log {
     pub(crate) fn of<S: QuestionStores + 'static>(stores: Arc<S>) -> Self {
+        let of_one = Arc::clone(&stores);
         Self {
+            one: Arc::new(move |id| {
+                let stores = Arc::clone(&of_one);
+                Box::pin(async move { stores.questions().one(&id).await })
+            }),
             read: Arc::new(move |before| {
                 let stores = Arc::clone(&stores);
                 Box::pin(async move {
@@ -85,6 +93,11 @@ impl Log {
                 })
             }),
         }
+    }
+
+    /// The question `id` when it is over, however long ago.
+    pub(crate) async fn one(&self, id: QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        (self.one)(id).await
     }
 
     /// The last ones, or those before the question `before`. `None` when that is not in the log.

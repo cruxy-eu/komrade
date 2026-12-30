@@ -18,7 +18,7 @@
 //! | [`ReadItemText`], [`ItemText`], [`ReadItemTextError`] | The operation `read-item-text`, the text of a pull request or an issue, and why there is none. |
 //! | [`ReadFile`], [`FileAtHead`], [`FileText`], [`ReadFileError`] | The operation `read-file`, one file whole as a head has it, and why it was not read. |
 //! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
-//! | [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Closing a thread and asking again, and how the comments go to an agent. |
+//! | [`ReplyToThread`], [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Replying in a thread, closing it and asking again, and how the comments go to an agent. |
 //! | [`DraftError`] | Why nothing was done with what I wrote. |
 //! | [`Threads`], [`ThreadNow`], [`Thread`], [`Sits`], [`Stands`] | What I wrote, as live state of a change: each thread, where it is now and how it stands. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
@@ -41,6 +41,7 @@
 //! ```
 
 mod change;
+mod content;
 mod draft;
 mod inbox;
 mod operation;
@@ -49,12 +50,18 @@ mod thread;
 pub use change::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Commit,
     ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead, FilesMarked,
-    HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace,
+    HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace, StackedChange, StackedPullRequest,
 };
 
+pub use content::{
+    Check, CheckState, ContentNow, ContentState, ForgeVerdict, Happened, HeadChecks, LastSaid,
+    LongText, Opened, PullRequestContent, Pushed, ReadContent, Shown, Timeline, TimelineEntry,
+    WhyNotRead,
+};
 pub use draft::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,
-    ReopenThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded, TakeCommentsToSend,
+    ReopenThread, ReplyToThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded,
+    TakeCommentsToSend,
 };
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
@@ -69,7 +76,7 @@ pub use operation::{
     UnmarkViewed, ViewState,
 };
 pub use thread::{
-    AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span,
-    Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Words, Written, WrittenLines,
-    WrittenText,
+    AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, Reply, ReplyBy,
+    ReplyStands, ResolvedBy, Sits, Span, Stamp, StampKind, Stands, Thread, ThreadNow, Threads,
+    Words, Written, WrittenLines, WrittenText,
 };

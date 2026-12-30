@@ -2,7 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use komrade_review::{Clones, ForgeHost, PullRequestFeed, ReviewConfig, ReviewStores, SourceId};
+use komrade_review::{
+    Clones, ForgeHost, PullRequestContent, PullRequestFeed, ReviewConfig, ReviewStores, SourceId,
+};
 use komrade_review_inbox::RowSource;
 
 /// What review reaches outside its daemon through, as one context that a binary writes.
@@ -16,7 +18,7 @@ pub trait ReviewContext: Send + Sync + 'static {
     type Rows: RowSource + 'static;
 
     /// A forge: the closed set of the forges that the binary's build knows, which may be one type.
-    type Forge: PullRequestFeed + 'static;
+    type Forge: PullRequestFeed + PullRequestContent + 'static;
 
     /// Review's own clones, in which the commits and the diff of every change are read.
     type Clones: Clones + 'static;
@@ -47,6 +49,12 @@ pub trait ReviewContext: Send + Sync + 'static {
     /// user's configuration, and [`ReviewConfig::FETCH_AHEAD`] when nobody set it.
     fn fetch_ahead(&self) -> usize {
         ReviewConfig::FETCH_AHEAD
+    }
+
+    /// Of how many pull requests review keeps what their forge says in full: `review.keep_content` of the user's
+    /// configuration, and [`ReviewConfig::KEPT_CONTENTS`] when nobody set it.
+    fn keep_content(&self) -> usize {
+        ReviewConfig::KEPT_CONTENTS
     }
 }
 

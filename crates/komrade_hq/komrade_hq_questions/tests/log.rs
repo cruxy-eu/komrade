@@ -356,6 +356,7 @@ fn each_end_says_what_is_known_of_my_answer() {
     let says = |how, sent| words::without_an_answer(&ended(how, sent));
     assert_eq!(says(api::How::Answered, &sent), None);
     let hows = [
+        api::How::InItsMailbox,
         api::How::InItsTerminal { given: None },
         api::How::WentOn,
         api::How::NotKnown,
@@ -364,7 +365,7 @@ fn each_end_says_what_is_known_of_my_answer() {
     ];
     let mut all: Vec<_> = hows.map(|how| says(how, &None).unwrap()).into();
     all.dedup();
-    assert_eq!(all.len(), 5, "each says something else");
+    assert_eq!(all.len(), 6, "each says something else");
     assert!(
         says(api::How::WentOn, &sent)
             .unwrap()

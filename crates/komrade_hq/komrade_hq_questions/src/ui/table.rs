@@ -7,7 +7,7 @@ use komrade_hq_theme::bits::{HEAD_HEIGHT, once};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::list;
-use super::question::{dot, ring};
+use super::question::{dot, ring, stands_still_in};
 use super::{Around, DIMMED, LIGHTS, Leave, Run, row};
 use crate::answers::{AnswerIs, MyAnswer};
 use crate::lines::{Line, lines};
@@ -70,7 +70,7 @@ pub(super) fn table(
     leave: Leave,
 ) -> Div {
     let columns = Columns::of(view.filter, around.width);
-    let children = lines(view, around.now, around.zone).into_iter();
+    let children = lines(view, around.clock.now, around.clock.zone).into_iter();
     let children = children.map(|child| match child {
         Line::Group(section, waits) => {
             let says = words::section(section).to_owned();
@@ -131,8 +131,8 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
         .child(list::filters(view, theme, run))
         .child(super::leaves::between(
             view.leaves.as_ref(),
-            around.now,
-            around.zone,
+            around.clock.now,
+            around.clock.zone,
             theme,
             run,
         ))
@@ -329,12 +329,7 @@ fn waits(row: &RowView, is_at: bool, theme: &Theme) -> Div {
 }
 
 fn who(row: &RowView, view: &QuestionsView, theme: &Theme) -> Div {
-    let still = match row.question.kind() {
-        Kind::Alarm => theme.orange,
-        Kind::Question | Kind::Final | Kind::Plan | Kind::Permission | Kind::SomethingElse => {
-            theme.blue
-        }
-    };
+    let still = stands_still_in(row.question.kind(), theme);
     let mark = match &row.is {
         RowIs::Open { standing, .. } => match standing {
             Standing::StandsStill { .. } => Some(ring(still).child(dot(still))),
@@ -365,7 +360,7 @@ fn answer_and_when(
     run: &Run,
 ) -> (Div, Option<String>) {
     let quiet = div().truncate().text_color(theme.muted);
-    let (says, when) = words::answer_and_when(row, around.now, around.zone);
+    let (says, when) = words::answer_and_when(row, around.clock.now, around.clock.zone);
     let cell = match says {
         InTheAnswer::Nothing => div(),
         InTheAnswer::Recommended(says) => quiet.child(says),

@@ -11,8 +11,8 @@ use std::sync::Arc;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId, CommitRange,
-    FileMarks, FileSince, FilesAtHead, Input, LineRange, NewLines, NewSince, Output,
+    BaseRead, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId,
+    CommitRange, FileMarks, FileSince, FilesAtHead, Input, LineRange, NewLines, NewSince, Output,
     PullRequestSummary, Request, Review, SinceSeen, Ticket,
 };
 
@@ -162,6 +162,7 @@ impl Stage {
             which: ChangeHead::Pushed,
             against: BranchName::new("main").unwrap(),
             range: range(head),
+            base: BaseRead::Done,
             diff: diff(head),
             counted: None,
         })

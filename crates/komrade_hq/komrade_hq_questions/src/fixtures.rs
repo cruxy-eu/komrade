@@ -99,6 +99,7 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
             },
             minutes(8),
         ),
+        OpenQuestion::from(&not_woken(minutes(9))),
         open(
             question(
                 "plan",
@@ -284,6 +285,20 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
         ),
         can_wait,
     ]
+}
+
+/// An agent that could not be woken for its mail, as the daemon says it.
+fn not_woken(since: Timestamp) -> api::InTerminal {
+    api::InTerminal {
+        asker: api::Asker {
+            session: SessionId::from("b7b8b9c0"),
+            address: "claude@gadgets/reports".parse().ok(),
+            helper: None,
+        },
+        on: api::StandsStillOn::Mail,
+        wants: None,
+        since,
+    }
 }
 
 /// What came of reading the decision log: what ended in each way, in two parts.
