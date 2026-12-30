@@ -21,7 +21,7 @@ use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, Listings, ReadFiles};
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::marking::{ChangeMark, Marking, NotMarked};
-use crate::options::{ChangeOptions, DiffScope, FileTree, OverviewLayout};
+use crate::options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
 use crate::overview::{Overview, OverviewCommand, OverviewEvent, OverviewView};
 use crate::prose::WebPage;
 use crate::ring::{Opens, RingInput};
@@ -285,6 +285,8 @@ pub enum ChangeCommand {
     InTheOverview(OverviewCommand),
     /// Open the overview over the code from now on, or in the place of it.
     LayOutTheOverview { layout: OverviewLayout },
+    /// Open the changes that I come to on `opens_on`, from now on. The one I am at stays as it is.
+    OpenChangesOn { opens_on: OpensOn },
 }
 
 /// Why no ring opens.
@@ -401,6 +403,7 @@ impl ChangeCommand {
             | Self::GoToTheStack
             | Self::InTheOverview(_)
             | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. }
             | Self::Send => true,
         }
     }
@@ -902,7 +905,7 @@ impl ChangeState {
         }
         let was_writing = self.stamping.field();
         let was_listed = self.stamping.is_listed();
-        let showed = self.shows;
+        let mut showed = self.shows;
         match input {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
@@ -927,7 +930,10 @@ impl ChangeState {
                 match arrives {
                     Some(Going { from, .. }) => self.came_from.extend(from),
                     None if subject.row() != self.subject.row() => {
-                        self.shows = InChanges::TheCode;
+                        self.came_from.clear();
+                        self.shows = self.opens_on();
+                        // That it opens on the overview takes the keys from nowhere: only my command does.
+                        showed = self.shows;
                     }
                     None => {}
                 }
@@ -1182,7 +1188,7 @@ impl ChangeState {
         self.subject = subject;
         self.list_what_was_not_sent();
         if !same_row {
-            self.open_on_what_is_new();
+            self.open_on_its_files();
             self.renew(Jumping::ToTheFile);
             return;
         }
@@ -1374,6 +1380,14 @@ impl ChangeState {
         let change = to.clone();
         self.going = Some(Going { to, from });
         ChangeEvent::GoesToChange { change }
+    }
+
+    /// What another row opens on. What a toast shows me is on the code.
+    fn opens_on(&self) -> InChanges {
+        match self.options.opens_on {
+            OpensOn::Overview if !self.stamping.wants_to_show() => InChanges::TheOverview,
+            OpensOn::Overview | OpensOn::SinceMyLastLook | OpensOn::AllFiles => InChanges::TheCode,
+        }
     }
 
     /// Opens the overview. What was open over the code closes, and words that I write there are kept.
@@ -2215,6 +2229,12 @@ impl ChangeState {
             ChangeCommand::LayOutTheOverview { layout } => {
                 if self.options.overview != layout {
                     self.options.overview = layout;
+                    return Some(ChangeEvent::OptionsChanged(self.options));
+                }
+            }
+            ChangeCommand::OpenChangesOn { opens_on } => {
+                if self.options.opens_on != opens_on {
+                    self.options.opens_on = opens_on;
                     return Some(ChangeEvent::OptionsChanged(self.options));
                 }
             }

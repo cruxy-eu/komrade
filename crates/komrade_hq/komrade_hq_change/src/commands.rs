@@ -380,6 +380,14 @@ pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeComma
             ChangeCommand::ToggleScope,
         ),
         line(
+            "opens-on",
+            "Open a change on",
+            words::opens_on(options.opens_on).to_owned(),
+            ChangeCommand::OpenChangesOn {
+                opens_on: options.opens_on.next(),
+            },
+        ),
+        line(
             "overview",
             "Overview",
             words::overview_layout(options.overview).to_owned(),

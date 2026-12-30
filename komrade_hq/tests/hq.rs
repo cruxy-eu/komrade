@@ -1369,6 +1369,7 @@ fn display_options_open_in_the_palette_which_stays_open_while_i_change_them() {
             "Show",
             "Files at the side",
             "Files",
+            "Open a change on",
             "Overview",
             "Code size"
         ]

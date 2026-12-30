@@ -4,7 +4,7 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
     AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMark, ChangeMessage, ChangeOptions,
     ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarksNote, MarksView,
-    NoFiles, NotMarked, Shows, Subject, TreeRow, Write, Wrote, fixtures,
+    NoFiles, NotMarked, OpensOn, Shows, Subject, TreeRow, Write, Wrote, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
@@ -942,4 +942,49 @@ fn every_line_that_the_fixtures_call_new_is_one_that_its_change_adds_or_removes(
         }
         assert_eq!(drawn, told as usize, "{}", fixture.change);
     }
+}
+
+/// I chose that changes open on `opens_on`, and come to another row and back.
+fn coming_back_with(opens_on: OpensOn) -> Window {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs", "d.rs"]));
+    window.does(ChangeCommand::OpenChangesOn { opens_on });
+    assert!(window.state.overview().is_none(), "this one stays as it is");
+    assert_eq!(window.marks().shows, Shows::New);
+    window.show("worktree:/work/another");
+    window
+}
+
+#[test]
+fn a_change_opens_on_all_its_files_when_i_chose_that() {
+    let mut window = coming_back_with(OpensOn::AllFiles);
+    assert_eq!((window.at(), window.listed()), ("a.rs", FILES.to_vec()));
+    assert_eq!(window.marks().shows, Shows::All);
+    assert!(window.state.overview().is_none());
+
+    // What is new is said again, and changes nothing of it.
+    window.is_marked(HEAD, compared(&FILES, &["d.rs"]), &[]);
+    assert_eq!((window.at(), window.listed()), ("a.rs", FILES.to_vec()));
+    window.does(ChangeCommand::Show { shows: Shows::New });
+    assert_eq!(window.listed(), ["a.rs", "d.rs"][1..]);
+}
+
+#[test]
+fn a_change_opens_on_its_overview_when_i_chose_that_with_the_new_files_under_it() {
+    let mut window = coming_back_with(OpensOn::Overview);
+    assert!(window.state.overview().is_some());
+    window.does(ChangeCommand::LeaveTheOverview);
+    assert!(window.state.overview().is_none());
+    assert_eq!(window.listed(), ["b.rs", "d.rs"]);
+    assert_eq!(window.at(), "b.rs");
+
+    let events = window.state.handle(ChangeInput::Show {
+        subject: Subject::one(RowId::new("worktree:/work/widgets"), change()),
+        by: SelectedBy::Me,
+    });
+    assert!(window.state.overview().is_some());
+    let takes_the_keys = events.contains(&ChangeEvent::OverviewOpened);
+    assert!(!takes_the_keys, "I may be going through the list");
+    assert_eq!(window.does(ChangeCommand::ToggleOverview), []);
+    let opened = window.does(ChangeCommand::ToggleOverview);
+    assert!(opened.contains(&ChangeEvent::OverviewOpened));
 }

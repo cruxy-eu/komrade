@@ -566,6 +566,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
         [
             line("Files at the side", "Shown"),
             line("Files", "One at a time"),
+            line("Open a change on", "The files since my last look"),
             line("Overview", "Slides over the code"),
             line("Code size", "100%"),
         ]
@@ -581,6 +582,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
         [
             line("Files at the side", "Hidden"),
             line("Files", "All, one after the other"),
+            line("Open a change on", "All files"),
             line("Overview", "Replaces the code"),
             line("Code size", "110%"),
         ]

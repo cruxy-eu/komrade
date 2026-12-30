@@ -8,6 +8,7 @@ use komrade_review_api::{MarkSeen, MarkViewed, UnmarkViewed};
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
 use crate::marking::{ChangeMark, NotMarked};
+use crate::options::OpensOn;
 use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
@@ -53,9 +54,13 @@ impl ChangeState {
         self.listings().map(of).collect()
     }
 
-    /// The row was opened. When it is known already which of its files are new, it opens on the first one of them.
-    pub(super) fn open_on_what_is_new(&mut self) {
-        self.narrowing = Narrowing::default();
+    /// The row was opened, on the files that I chose. When those are the new ones and it is known already which are, it opens
+    /// on the first one of them.
+    pub(super) fn open_on_its_files(&mut self) {
+        self.narrowing = Narrowing::opening_on(match self.options.opens_on {
+            OpensOn::SinceMyLastLook | OpensOn::Overview => Shows::New,
+            OpensOn::AllFiles => Shows::All,
+        });
         let known = self.known();
         let my_file = self.my_file(None);
         match self.narrowing.learns(Shows::All, &known, my_file) {

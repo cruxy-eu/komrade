@@ -229,6 +229,14 @@ pub(crate) struct KnownOf {
 }
 
 impl Narrowing {
+    /// A row opens, and `wanted` are the files that I want of it.
+    pub(crate) fn opening_on(wanted: Shows) -> Self {
+        Self {
+            wanted,
+            since_it_opened: SinceItOpened::Waiting,
+        }
+    }
+
     /// I did something among the files.
     pub(crate) fn did_something(&mut self) {
         self.since_it_opened = SinceItOpened::IDidSomething;

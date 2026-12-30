@@ -1181,8 +1181,8 @@ Delivers:
 - `komrade_hq` sends the inverse that a step names, one at a time, and takes what the answer says was there before.
 - It works for the marks.
   The settings join it as they come.
-- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on the overview once [step 21](#21-the-overview-of-a-pull-request) has built that.
-  Until then it opens on the files since my last look.
+- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on [the overview](#21-the-overview-of-a-pull-request).
+  This is built.
 
 Depends on: 18.
 

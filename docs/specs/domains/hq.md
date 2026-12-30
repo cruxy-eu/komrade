@@ -1173,7 +1173,8 @@ Next to it a [heading](#headings) can be selected, for what I do in the list alo
 - **Changes opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
   The files are there before it is known which are new.
   Until then the first file of the change is shown, and once it is known Changes goes to the first new one, but only when I did nothing in Changes since it opened: whoever reads or scrolls already stays where they are.
-  A [setting](#settings) can open it on all files, or on the overview.
+  A [setting](#settings) opens it on all files instead, or on [the overview](#the-overview), over the files that are new.
+  It counts for the changes that I come to from then on, and what a toast shows me on the code opens on the code.
 
 ## Files
 
@@ -1579,6 +1580,7 @@ Where it opens, over the code or in place of it, is a [setting](#settings), and 
   `I` goes to the code of the change I am at.
   A change that has no row in the list is not gone to, and a toast says so.
 - **A row opens on its files**, so the overview closes when I go to another one in any other way.
+  With the setting that opens a change on the overview it is open there as well, and the keys stay where they are.
   It stays open while the row I am at has other changes by itself.
 - **A press on it gives Changes the keys**, as a press on anything that is drawn in a pane does for that pane.
 - **It has the keys while it is open.**
@@ -1888,7 +1890,7 @@ A value in it that is none of its setting counts as the default, and the others 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
-The files at the side, Files, Overview and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"`, `overview = "over-the-code" | "in-place-of-the-code"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+The files at the side, Files, Open a change on, Overview and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"`, `open_on = "since-my-last-look" | "all-files" | "overview"`, `overview = "over-the-code" | "in-place-of-the-code"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
 The size of the text of the terminals is kept in the same way, as `zoom` under `[terminal]`.
 What [the dialog](#starting-a-workspace-and-a-session) starts with is what I chose for the last workspace I made, under `[start]`: `first_session = "claude" | "shell" | "none"`, `model = "default" | "largest" | "fastest"`, `first_message = "what-it-starts-from" | "nothing"`, and the last `command`.
 The file says its `version`.
