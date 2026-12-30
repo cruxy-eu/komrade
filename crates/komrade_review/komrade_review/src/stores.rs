@@ -8,6 +8,7 @@
 use exn::Exn;
 
 use crate::change::ChangeId;
+use crate::drafts::KeptReviewLog;
 use crate::forge::KnownPullRequests;
 use crate::marks::ChangeMarks;
 use crate::review_log::ReviewLog;
@@ -105,14 +106,26 @@ pub enum ChangeMarksStoreError {
 ///
 /// It cannot be read again from anywhere else, so a root is loaded when its change is looked at, and review writes none
 /// over one that it could not load.
+///
+/// Since when a change is gone stands next to its root and not in it, so review notes it without loading what I wrote.
 pub trait ReviewStore: Send + Sync {
+    /// Which logs are kept, in no order.
+    fn list(&self) -> impl Future<Output = Result<Vec<KeptReviewLog>, ReviewStoreError>> + Send;
+
+    /// Keeps since when the change of `log` is gone, or that it is not. It changes nothing when no root is kept of it.
+    fn note_gone(
+        &self,
+        log: &KeptReviewLog,
+    ) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
+
     /// The root of `change`, or none when none is kept.
     fn load(
         &self,
         change: &ChangeId,
     ) -> impl Future<Output = Result<Option<ReviewLog>, ReviewStoreError>> + Send;
 
-    /// Keeps `log` as the root of its change, in place of the one that was kept of that change.
+    /// Keeps `log` as the root of its change, in place of the one that was kept of that change. Since when the change is
+    /// gone stays as it is.
     fn save(&self, log: &ReviewLog) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
 
     /// Removes the root of `change`. Removing one that is not kept changes nothing.

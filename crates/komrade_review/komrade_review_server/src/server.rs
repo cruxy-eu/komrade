@@ -1,7 +1,7 @@
 //! The one task that owns review and the inbox, and the handle through which the control server and the daemon
 //! reach it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -17,8 +17,8 @@ use komrade_review::{
     FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost, ForgeSwitch,
     FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError, MergedAt,
     MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
-    ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewStore, ReviewStores, SinceMark, SourceId,
-    Ticket, TitleWords, TitlesKnown,
+    ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores,
+    SinceMark, SourceId, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -233,6 +233,7 @@ impl ReviewServer {
             upkeep: Upkeep::default(),
             looks: watch::Sender::new(Looks::default()),
             messages: messages.downgrade(),
+            next: VecDeque::new(),
         };
         let looks = task.looks.subscribe();
         tokio::spawn(task.run(inbox));
@@ -543,6 +544,8 @@ struct Task<C> {
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
+    /// What review hears before the next message.
+    next: VecDeque<Input>,
 }
 
 impl<C: ReviewContext> Task<C> {
@@ -689,8 +692,12 @@ impl<C: ReviewContext> Task<C> {
 
     /// Hands review `input`, and carries out what it returns. The inbox hears each event among it.
     async fn take(&mut self, input: Input) {
-        for output in self.review.handle(input, chrono::Utc::now()) {
-            self.carry_out(output).await;
+        let mut input = Some(input);
+        while let Some(taken) = input {
+            for output in self.review.handle(taken, chrono::Utc::now()) {
+                self.carry_out(output).await;
+            }
+            input = self.next.pop_front();
         }
     }
 
@@ -839,6 +846,12 @@ impl<C: ReviewContext> Task<C> {
             Ok(marks) => self.handle(Input::ChangeMarksLoaded { marks }).await,
             Err(error) => {
                 tracing::warn!(error = ?error, "the marks of the changes could not be loaded");
+            }
+        }
+        match self.context.stores().review_logs().list().await {
+            Ok(logs) => self.handle(Input::ReviewLogsListed { logs }).await,
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read which changes something was written about");
             }
         }
     }
@@ -994,9 +1007,23 @@ impl<C: ReviewContext> Task<C> {
                 });
             }
             Output::SaveReviewLog(log) => {
-                // Saved here, as a root of a forge is: in the order in which review said so.
-                if let Err(error) = context.stores().review_logs().save(&log).await {
+                // Saved here, as a root of a forge is, and review hears of it before anything else: somebody waits.
+                let saved = context.stores().review_logs().save(&log).await;
+                let saved = saved.map_err(|error| {
                     tracing::warn!(change = %log.change(), %error, "what was written about a change could not be kept");
+                    ReviewLogNotSaved
+                });
+                let change = log.change().clone();
+                self.next.push_back(Input::ReviewLogSaved { change, saved });
+            }
+            Output::NoteReviewLogGone(log) => {
+                if let Err(error) = context.stores().review_logs().note_gone(&log).await {
+                    tracing::warn!(change = %log.change, %error, "it could not be kept that a change is gone or back");
+                }
+            }
+            Output::RemoveReviewLog(change) => {
+                if let Err(error) = context.stores().review_logs().remove(&change).await {
+                    tracing::warn!(%change, %error, "what was written about a change could not be removed");
                 }
             }
             Output::ReadFiles {

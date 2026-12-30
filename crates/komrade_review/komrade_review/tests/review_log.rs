@@ -4,8 +4,8 @@ use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, FileHash, Given, NewComment,
-    OldLines, Places, ResolvedBy, ReviewLog, Says, SendingEnded, Sits, Stamp, StampKind, Stands,
-    TakeError, Thread, Timestamp, ToSend, Words,
+    OldLines, Places, ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts, Says, SendingEnded,
+    Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -733,4 +733,41 @@ fn a_thread_keeps_its_own_place_in_the_file_it_was_written_on_also_after_a_resta
     draft.places = Places::new();
     draft.moves_to(COPIES);
     assert_eq!(draft.places[&thread].placed, Placed::At(place));
+}
+
+#[test]
+fn a_log_is_made_again_from_its_parts_and_from_no_others() {
+    let mut draft = Draft::new();
+    let sent = draft.stamp(data(), StampKind::Bad);
+    draft.sent(1);
+    draft.log.resolve(sent, agent(), now()).unwrap();
+    draft.stamp(Sided::New(line(3)), StampKind::Why);
+    draft.take(2).unwrap();
+    let parts = draft.log.parts();
+    assert_eq!(ReviewLog::from_parts(parts.clone()), Ok(draft.log));
+
+    let wrong = |damage: fn(&mut ReviewLogParts)| {
+        let mut parts = parts.clone();
+        damage(&mut parts);
+        ReviewLog::from_parts(parts).unwrap_err()
+    };
+    let (one, two) = (ThreadId(1), ThreadId(2));
+    let number = |thread| ReviewLogError::Number { thread };
+    assert_eq!(wrong(|it| it.last_thread = 1), number(two));
+    assert_eq!(wrong(|it| it.last_comment = 1), number(two));
+    assert_eq!(wrong(|it| it.threads[1].id = it.threads[0].id), number(one));
+    assert_eq!(
+        wrong(|it| it.threads[1].comment.id = it.threads[0].comment.id),
+        number(two)
+    );
+    assert_eq!(
+        wrong(|it| it.threads[0].comment.sent = None),
+        ReviewLogError::ResolvedUnsent { thread: one }
+    );
+    assert_eq!(
+        wrong(|it| it.threads.truncate(1)),
+        ReviewLogError::NotOnItsWay {
+            comment: CommentId(2)
+        }
+    );
 }

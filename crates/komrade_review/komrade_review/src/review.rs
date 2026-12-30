@@ -13,8 +13,8 @@ use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 use crate::contracts::{FeedError, FetchError};
 use crate::drafts::{
-    About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, ReviewLogNotLoaded,
-    WithoutFiles,
+    About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
+    ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
 };
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -223,6 +223,13 @@ pub enum Input {
         change: ChangeId,
         log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
     },
+    /// Which review logs the store keeps, once, when review starts.
+    ReviewLogsListed { logs: Vec<KeptReviewLog> },
+    /// The store kept what it was [handed](Output::SaveReviewLog) of `change`, or could not.
+    ReviewLogSaved {
+        change: ChangeId,
+        saved: Result<(), ReviewLogNotSaved>,
+    },
     /// The clones read the files that they were [asked](Output::ReadFiles) for: every one, or why it was not read.
     FilesRead {
         change: ChangeId,
@@ -333,8 +340,13 @@ pub enum Output {
     RemoveChangeMarks(ChangeId),
     /// Load what is kept of what I wrote about `change`, and hand it back as [`Input::ReviewLogLoaded`].
     LoadReviewLog { change: ChangeId },
-    /// Keep this review log in place of the one that is kept of its change.
+    /// Keep this review log in place of the one that is kept of its change, and say how that went as
+    /// [`Input::ReviewLogSaved`]: until then nobody is told that it is there.
     SaveReviewLog(Box<ReviewLog>),
+    /// Keep with the review log of a change since when that is gone, or that it is back.
+    NoteReviewLogGone(KeptReviewLog),
+    /// The change is gone for good: remove what is kept of what I wrote about it.
+    RemoveReviewLog(ChangeId),
     /// Ask review's clones for the text of `files` at the commits of `range`, which they hold, and hand them back as
     /// [`Input::FilesRead`].
     ReadFiles {
@@ -797,6 +809,11 @@ impl Review {
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
             }
+            Input::ReviewLogsListed { logs } => self.drafts.listed(logs),
+            Input::ReviewLogSaved { change, saved } => {
+                let about = about(&self.config, &self.contents, &self.files, &change);
+                self.drafts.saved(&change, saved, &about, now, &mut outputs);
+            }
             Input::FilesRead {
                 change,
                 range,
@@ -1185,12 +1202,27 @@ impl Review {
                 self.may_be_there.insert(id.clone(), without_any);
             }
         }
-        let mut sources = self.stated.values();
-        if !self.stated.is_empty() && sources.all(|it| it.looked() == Looked::Everywhere) {
+        if self.every_checkout_is_found() {
             let left = std::mem::take(&mut self.may_be_there).into_keys();
             events.extend(left.map(|change| ReviewEvent::ChangeLeft { change }));
         }
         events
+    }
+
+    /// Every source of checkouts looked at everything it has.
+    fn every_checkout_is_found(&self) -> bool {
+        let mut sources = self.stated.values();
+        !self.stated.is_empty() && sources.all(|it| it.looked() == Looked::Everywhere)
+    }
+
+    /// The forges that did not say in this run which pull requests are open, or cannot be asked now.
+    /// What was kept of one does not count: a pull request may have been opened since.
+    fn unheard_forges(&self) -> BTreeSet<ForgeHost> {
+        let unheard = self.known.iter().filter(|(host, known)| {
+            let status = self.status(host, known);
+            !matches!((status, self.started), (SourceStatus::Current { at }, Some(started)) if at >= started)
+        });
+        unheard.map(|(host, _)| host.clone()).collect()
     }
 
     /// Notes since when the change of each mark is gone, takes that away from one that is known again,
@@ -1221,6 +1253,18 @@ impl Review {
             self.counted.retain(|(counted, _), _| *counted != change);
             outputs.push(Output::RemoveChangeMarks(change));
         }
+        // Not with the marks: a change can have one without the other, and what I wrote cannot be had again.
+        let every_checkout = self.every_checkout_is_found();
+        let unheard = self.unheard_forges();
+        let known = |change: &ChangeId| match self.changes.get(change) {
+            Some(_) => Some(true),
+            None => {
+                let looked =
+                    every_checkout && !unheard.contains(&ForgeHost::of(&change.repository));
+                looked.then_some(false)
+            }
+        };
+        self.drafts.follow_up_gone(known, keep, now, outputs);
     }
 
     /// An event for each forge that is not as current as the last event about it said, and holds what they say.

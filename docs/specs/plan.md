@@ -1256,6 +1256,9 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    This is built.
    A change that nobody looks at has its threads placed when somebody does again, because review reads no head before that.
 3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
+   What I do in a draft is answered once its log is saved.
+   A log goes when its change has been gone for as long as marks are kept, also when the change has no marks.
+   This is built.
 4. **Served**: the operations, `end-sending` also for a message that was sent and is damaged, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it, where it goes to the nearest ones today.

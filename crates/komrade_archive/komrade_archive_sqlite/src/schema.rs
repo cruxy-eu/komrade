@@ -122,6 +122,10 @@ pub(crate) const STEPS: &[Step] = &[
                 WHERE entry LIKE '%"message-sent":%'"#,
         ],
     },
+    Step {
+        version: 13,
+        statements: &[REVIEW_LOGS],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -268,6 +272,16 @@ const QUESTIONS: &str = "CREATE TABLE questions (
     id TEXT PRIMARY KEY,
     over_at TEXT,
     question TEXT NOT NULL
+)";
+
+/// The document of what I wrote about each change, under its repository and its branch, with since when that is gone,
+/// while it is.
+const REVIEW_LOGS: &str = "CREATE TABLE review_logs (
+    repository TEXT NOT NULL,
+    branch TEXT NOT NULL,
+    gone_since TEXT,
+    root TEXT NOT NULL,
+    PRIMARY KEY (repository, branch)
 )";
 
 #[cfg(test)]

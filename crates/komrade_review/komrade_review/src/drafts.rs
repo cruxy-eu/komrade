@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
+use chrono::TimeDelta;
 use komrade_kernel::{Address, RequestId};
 use komrade_review_diff::{Anchor, AnchorError, FileSides, FileStatus, Patch, Sided, Span};
 
@@ -80,6 +81,9 @@ pub enum DraftError {
     /// What is kept stays as it is.
     #[error("what I wrote about `{change}` could not be read where it is kept")]
     NotLoaded { change: ChangeId },
+    /// Nothing was done: what is kept is as it was.
+    #[error("what I did on `{change}` could not be kept, so it was not done")]
+    NotSaved { change: ChangeId },
     #[error("review does not hold the files of `{change}` now")]
     NoFiles { change: ChangeId },
     #[error("the change is at `{now}` now, and not at `{head}` any more")]
@@ -136,6 +140,16 @@ pub(crate) struct About<'a> {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Drafts {
     held: BTreeMap<ChangeId, Held>,
+    /// Since when the change of each log that is kept is gone, while it is. Also of those that are not held.
+    kept: BTreeMap<ChangeId, Option<Timestamp>>,
+}
+
+/// A review log that is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptReviewLog {
+    pub change: ChangeId,
+    /// Since when its change is gone, while it is.
+    pub gone_since: Option<Timestamp>,
 }
 
 #[derive(Debug, Clone)]
@@ -159,6 +173,22 @@ struct Draft {
     queue: VecDeque<(Ticket, DraftRequest)>,
     /// What the first of them waits for.
     reading: Option<(CommitRange, BTreeSet<FileOf>)>,
+    /// What is being saved. Nothing else is done until it is known whether it was.
+    saving: Option<Saving>,
+}
+
+#[derive(Debug, Clone)]
+struct Saving {
+    /// What is kept.
+    before: ReviewLog,
+    then: ThenAnswer,
+}
+
+/// Who hears that a log was saved.
+#[derive(Debug, Clone)]
+enum ThenAnswer {
+    Nobody,
+    One(Ticket, Result<DraftAnswer, DraftError>),
 }
 
 /// Where the threads of a draft sit in the files of one range, as far as those were read. A place in the files of
@@ -229,8 +259,95 @@ impl Drafts {
     /// What is held of `change`: its log, and where its threads sit.
     pub(crate) fn get(&self, change: &ChangeId) -> Option<(&ReviewLog, &Places)> {
         match self.held.get(change)? {
-            Held::Loaded(draft) => Some((&draft.log, &draft.placing.places)),
+            Held::Loaded(draft) => {
+                // What is being saved is not said to be there.
+                let saving = draft.saving.as_ref();
+                let log = saving.map_or(&draft.log, |saving| &saving.before);
+                Some((log, &draft.placing.places))
+            }
             Held::Loading { .. } | Held::NotLoaded => None,
+        }
+    }
+
+    /// The store said which logs it keeps.
+    pub(crate) fn listed(&mut self, logs: Vec<KeptReviewLog>) {
+        for log in logs {
+            self.kept.entry(log.change).or_insert(log.gone_since);
+        }
+    }
+
+    /// Notes which logs are of a change that is gone, and removes those of one that is for longer than `keep`. `known`
+    /// says of a change whether it is there, or nothing while that cannot be told: then nothing is noted or removed, as
+    /// nobody can write it again.
+    pub(crate) fn follow_up_gone(
+        &mut self,
+        known: impl Fn(&ChangeId) -> Option<bool>,
+        keep: TimeDelta,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        let mut expired = Vec::new();
+        for (change, gone_since) in &mut self.kept {
+            let since = match known(change) {
+                Some(true) => None,
+                Some(false) => Some(gone_since.unwrap_or(now)),
+                None => continue,
+            };
+            if since.is_some_and(|since| since + keep <= now) {
+                expired.push(change.clone());
+            } else if since != *gone_since {
+                *gone_since = since;
+                outputs.push(Output::NoteReviewLogGone(KeptReviewLog {
+                    change: change.clone(),
+                    gone_since: since,
+                }));
+            }
+        }
+        for change in expired {
+            self.kept.remove(&change);
+            self.forget(&change, outputs);
+            outputs.push(Output::RemoveReviewLog(change));
+        }
+    }
+
+    /// Lets go of what is held of `change`, so that nothing of it comes back when its branch does.
+    fn forget(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
+        let ids: Vec<Ticket> = match self.held.remove(change) {
+            Some(Held::Loading { waiting }) => waiting.into_iter().map(|(id, _)| id).collect(),
+            Some(Held::Loaded(draft)) => {
+                let saving = draft.saving.into_iter();
+                let saving = saving.filter_map(|it| match it.then {
+                    ThenAnswer::One(id, _) => Some(id),
+                    ThenAnswer::Nobody => None,
+                });
+                saving
+                    .chain(draft.queue.iter().map(|(id, _)| *id))
+                    .collect()
+            }
+            Some(Held::NotLoaded) | None => Vec::new(),
+        };
+        outputs.extend(ids.into_iter().map(|id| Output::AnswerDraft {
+            id,
+            answer: Err(DraftError::UnknownChange {
+                change: change.clone(),
+            }),
+        }));
+    }
+
+    /// The store kept what it was handed of `change`, or could not.
+    pub(crate) fn saved(
+        &mut self,
+        change: &ChangeId,
+        saved: Result<(), ReviewLogNotSaved>,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        if let Some(Held::Loaded(draft)) = self.held.get_mut(change) {
+            if saved.is_ok() {
+                self.kept.entry(change.clone()).or_insert(None);
+            }
+            draft.saved(saved, about, now, outputs);
         }
     }
 
@@ -293,6 +410,7 @@ impl Drafts {
             placing: Placing::default(),
             queue: waiting.into(),
             reading: None,
+            saving: None,
         });
         draft.go_on(about, now, outputs);
         self.held.insert(change.clone(), Held::Loaded(draft));
@@ -350,6 +468,10 @@ impl Drafts {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReviewLogNotLoaded;
 
+/// The store could not keep what was written about a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewLogNotSaved;
+
 /// Whether a request can be carried out.
 enum Next {
     Now,
@@ -381,6 +503,11 @@ impl Draft {
         now: Timestamp,
         outputs: &mut Vec<Output>,
     ) {
+        if self.saving.is_some() {
+            // It is read again after that, which almost never happens: a save takes a moment.
+            self.forget_places();
+            return;
+        }
         let of_the_first = self.reading.take_if(|(of, files)| {
             *of == *range && files.iter().all(|file| read.contains_key(file))
         });
@@ -401,6 +528,9 @@ impl Draft {
     }
 
     fn go_on(&mut self, about: &About<'_>, now: Timestamp, outputs: &mut Vec<Output>) {
+        if self.saving.is_some() {
+            return;
+        }
         self.follow_files(about.files, now, outputs);
         self.answer(&FilesRead::new(), about, now, outputs);
     }
@@ -460,7 +590,7 @@ impl Draft {
             Newly::Placed => {
                 let before = self.log.clone();
                 self.log.settle(&mut self.placing.places, now);
-                self.save(&before, outputs);
+                self.save(before, ThenAnswer::Nobody, outputs);
             }
         }
     }
@@ -473,7 +603,9 @@ impl Draft {
         now: Timestamp,
         outputs: &mut Vec<Output>,
     ) {
-        while let Some((id, request)) = self.queue.pop_front() {
+        while self.saving.is_none()
+            && let Some((id, request)) = self.queue.pop_front()
+        {
             let before = self.log.clone();
             let answer = match self.wait_for_files(&request, read, about, outputs) {
                 Ok(Next::Later) => {
@@ -483,16 +615,51 @@ impl Draft {
                 Ok(Next::Now) => self.carry_out(request, read, about, now),
                 Err(error) => Err(error),
             };
-            self.save(&before, outputs);
+            self.save(before, ThenAnswer::One(id, answer), outputs);
+        }
+    }
+
+    /// Saves the log when it is another one than `before`, and answers once it is kept. Otherwise it answers at once.
+    fn save(&mut self, before: ReviewLog, then: ThenAnswer, outputs: &mut Vec<Output>) {
+        if self.log != before {
+            outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
+            self.saving = Some(Saving { before, then });
+        } else if let ThenAnswer::One(id, answer) = then {
             outputs.push(Output::AnswerDraft { id, answer });
         }
     }
 
-    /// Saves the log when it is another one than `before`.
-    fn save(&self, before: &ReviewLog, outputs: &mut Vec<Output>) {
-        if self.log != *before {
-            outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
+    fn saved(
+        &mut self,
+        saved: Result<(), ReviewLogNotSaved>,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) {
+        let Some(Saving { before, then }) = self.saving.take() else {
+            return;
+        };
+        match (then, saved) {
+            // What resolved by itself does so again after a restart, and goes along with the next save.
+            (ThenAnswer::Nobody, Ok(()) | Err(ReviewLogNotSaved)) => {}
+            (ThenAnswer::One(id, answer), Ok(())) => {
+                outputs.push(Output::AnswerDraft { id, answer });
+            }
+            (ThenAnswer::One(id, _), Err(ReviewLogNotSaved)) => {
+                let change = before.change().clone();
+                self.log = before;
+                self.forget_places();
+                let answer = Err(DraftError::NotSaved { change });
+                outputs.push(Output::AnswerDraft { id, answer });
+            }
         }
+        self.go_on(about, now, outputs);
+    }
+
+    /// Has the files of every thread asked for again.
+    fn forget_places(&mut self) {
+        self.placing = Placing::default();
+        self.reading = None;
     }
 
     /// Whether `request` has every thread on its place and the files that it needs itself. Asks for those when it has not.
