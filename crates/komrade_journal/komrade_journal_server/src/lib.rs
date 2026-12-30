@@ -103,7 +103,7 @@ impl JournalServer {
         run: RunId,
     ) -> Result<Self, LoadJournalError> {
         let stores = Arc::new(stores);
-        let journal = match load(Arc::clone(&stores), config.tail.get()).await? {
+        let journal = match load(&*stores, config.tail.get()).await? {
             Some(kept) => {
                 warn_of_unreadable(&kept);
                 Journal::after(config, kept)
@@ -198,34 +198,24 @@ pub struct LoadJournalError {
     pub reason: String,
 }
 
-/// What is kept in `stores`, after [`LOAD_WITHIN`] at most.
-///
-/// It is loaded in a task of its own, because a disk that hangs may hold up the thread it is read on. A load that ends
-/// after that is of no use to anybody.
-async fn load<S: JournalStores + 'static>(
-    stores: Arc<S>,
+/// What is kept in `stores`, after [`LOAD_WITHIN`] at most. A load that ends after that is of no use to anybody.
+async fn load<S: JournalStores>(
+    stores: &S,
     tail: usize,
 ) -> Result<Option<KeptJournal>, LoadJournalError> {
     let last_try = Instant::now() + LOAD_WITHIN - LONGEST_DELAY;
-    let mut loading = tokio::spawn(async move {
-        (|| stores.journal().load(tail))
-            .retry(LOAD_AGAIN)
-            .when(|error| {
-                matches!(error, JournalStoreError::Unavailable { .. }) && Instant::now() < last_try
-            })
-            .notify(|error, wait| tracing::debug!(%error, ?wait, "the journal is loaded again"))
-            .await
-    });
-    let Ok(ended) = tokio::time::timeout(LOAD_WITHIN, &mut loading).await else {
-        loading.abort();
+    let loading = (|| stores.journal().load(tail))
+        .retry(LOAD_AGAIN)
+        .when(|error| {
+            matches!(error, JournalStoreError::Unavailable { .. }) && Instant::now() < last_try
+        })
+        .notify(|error, wait| tracing::debug!(%error, ?wait, "the journal is loaded again"));
+    let Ok(loaded) = tokio::time::timeout(LOAD_WITHIN, loading).await else {
         let seconds = LOAD_WITHIN.as_secs();
         return Err(LoadJournalError {
             reason: format!("the archive did not answer within {seconds} seconds"),
         });
     };
-    let loaded = ended.map_err(|error| LoadJournalError {
-        reason: format!("loading it broke off: {error}"),
-    })?;
     loaded.map_err(|error| LoadJournalError {
         reason: error.to_string(),
     })
