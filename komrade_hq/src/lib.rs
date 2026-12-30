@@ -26,8 +26,8 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it opens a window, and reaches the daemon's Unix socket on a Tokio runtime
-//! of its own thread. [`factories`], [`fronts`], [`hq`], [`recent`], [`settings`] and
-//! [`typed`] are sans-IO.
+//! of its own thread. [`factories`], [`fronts`], [`hq`], [`recent`], [`settings`],
+//! [`typed`] and `unread` are sans-IO.
 
 mod attached;
 #[cfg(all(target_os = "macos", feature = "screenshot"))]
@@ -40,6 +40,7 @@ pub mod recent;
 pub mod settings;
 mod starting;
 pub mod typed;
+mod unread;
 
 #[cfg(target_os = "macos")]
 mod menu_bar;

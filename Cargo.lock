@@ -6650,7 +6650,6 @@ dependencies = [
  "komrade_agents",
  "komrade_control_api",
  "komrade_kernel",
- "komrade_walkie_talkie_api",
  "komrade_workspaces_api",
  "thiserror 2.0.17",
 ]

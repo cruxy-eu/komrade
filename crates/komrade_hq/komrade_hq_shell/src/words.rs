@@ -4,8 +4,7 @@
 
 use chrono::{DateTime, FixedOffset};
 use komrade_agents::AgentCli;
-use komrade_kernel::{SessionAddress, WorkspaceAddress};
-use komrade_walkie_talkie_api::Reaches;
+use komrade_kernel::WorkspaceAddress;
 
 use crate::shell::{Connection, Timestamp};
 use crate::tabs::{Failure, NewSession, SessionName, SessionStart};
@@ -172,32 +171,6 @@ pub(crate) fn opened_in_my_terminal(session: &SessionName) -> String {
     format!("Opened {} in your terminal", session.name)
 }
 
-/// What a toast is called about something that I sent, and that nobody reads now: [`nobody_reads`] says why.
-pub const NOBODY_READS: &str = "No agent reads it now";
-
-/// Why nobody reads now what I sent. Nothing when somebody does, or when it is not known.
-pub fn nobody_reads(reaches: &Reaches) -> Option<String> {
-    match reaches {
-        Reaches::Me | Reaches::Session { .. } | Reaches::NotKnown | Reaches::Unknown => None,
-        Reaches::NoAgent { session } => Some(no_agent_runs_in(Some(session))),
-        Reaches::SessionWithoutAddress { session } => Some(format!(
-            "{session} has no address now. It waits until that session has one again."
-        )),
-        Reaches::NobodyYet => Some(
-            "No main session is known in that workspace. It waits until there is one.".to_owned(),
-        ),
-        Reaches::SessionEnded { session } => Some(format!("{session} ended.")),
-        Reaches::WorkspaceEnded => Some("That workspace ended.".to_owned()),
-    }
-}
-
-/// The same of `session`, in which no agent runs, or of one without an address. One that I started by hand is unknown to
-/// komrade.
-pub fn no_agent_runs_in(session: Option<&SessionAddress>) -> String {
-    let session = session.map_or_else(|| "its session".to_owned(), ToString::to_string);
-    format!("No agent of komrade runs in {session}. It waits for one that starts there.")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -256,30 +229,5 @@ mod tests {
                 "The daemon does not serve review as this app reads it: the two are of different versions."
             )
         );
-    }
-
-    #[test]
-    fn only_a_message_that_nobody_reads_now_has_something_to_say() {
-        let session = || "claude@kp/api".parse().unwrap();
-        for reaches in [
-            Reaches::Me,
-            Reaches::Session { session: session() },
-            Reaches::NotKnown,
-            Reaches::Unknown,
-        ] {
-            assert_eq!(nobody_reads(&reaches), None, "{reaches:?}");
-        }
-        assert_eq!(
-            nobody_reads(&Reaches::NoAgent { session: session() }).as_deref(),
-            Some("No agent of komrade runs in claude@kp/api. It waits for one that starts there.")
-        );
-        for reaches in [
-            Reaches::SessionWithoutAddress { session: session() },
-            Reaches::NobodyYet,
-            Reaches::SessionEnded { session: session() },
-            Reaches::WorkspaceEnded,
-        ] {
-            assert!(nobody_reads(&reaches).is_some(), "{reaches:?}");
-        }
     }
 }
