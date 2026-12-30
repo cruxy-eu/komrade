@@ -93,7 +93,7 @@ pub struct Thread {
     pub written: Written,
 }
 
-/// What a comment says: a stamp, words, or both.
+/// What a comment says: a stamp, words, or both, or a suggestion with or without words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Comment {
     /// Its number within what I wrote about the change. An agent reads the same one.
@@ -102,6 +102,9 @@ pub struct Comment {
     pub stamp: Option<Stamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Words>,
+    /// The lines that I would put in place of those that it is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<CodeLines>,
     pub at: Timestamp,
 }
 

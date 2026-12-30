@@ -1304,6 +1304,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    2. Served: the operation that replies, the replies in the live state of a change, and `komrade stamp answer`.
       This is built, and no text for an agent names the command yet.
    3. Suggestions, in the core and served.
+      This is built, and nothing in HQ writes or shows one yet.
    4. The thread under its line in HQ, with a field to reply.
       From here on the text asks an agent to answer with the command, and in the mail before.
       It comes after the screen of step 18.

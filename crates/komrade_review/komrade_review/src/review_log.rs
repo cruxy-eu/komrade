@@ -164,6 +164,8 @@ pub enum ReviewLogError {
     ResolvedUnsent { thread: ThreadId },
     #[error("thread {} has a reply, and was never sent, or several that wait", thread.0)]
     Replies { thread: ThreadId },
+    #[error("thread {} has a suggestion, and is not on whole lines of the new file", thread.0)]
+    Suggestion { thread: ThreadId },
     #[error("comment {} is on its way, and was sent or is not there", comment.0)]
     NotOnItsWay { comment: CommentId },
 }
@@ -413,6 +415,8 @@ pub struct Changed {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommentError {
+    #[error("a suggestion is on whole lines of the file as the change has it")]
+    NoSuggestionThere,
     #[error("there is no comment {} on this change", comment.0)]
     NoSuchComment { comment: CommentId },
     #[error("there is no thread {} on this change", thread.0)]
@@ -529,6 +533,9 @@ impl ReviewLog {
             }
             if it.resolved.is_some() && it.comment.sent.is_none() {
                 return Err(ReviewLogError::ResolvedUnsent { thread });
+            }
+            if !it.comment.says.fits(it.anchor.place()) {
+                return Err(ReviewLogError::Suggestion { thread });
             }
             if !was_handed_out || threads.insert(thread, it).is_some() {
                 return Err(ReviewLogError::Number { thread });
@@ -674,6 +681,9 @@ impl ReviewLog {
         if before.comment.id != comment {
             return Err(CommentError::IsAReply { comment });
         }
+        if !says.fits(before.anchor.place()) {
+            return Err(CommentError::NoSuggestionThere);
+        }
         let says = match (places.get(&before.id), says.kind()) {
             (Some(sits), _) => on_these_lines(says, sits),
             (None, Some(StampKind::Delete | StampKind::PutBack)) => {
@@ -723,6 +733,7 @@ impl ReviewLog {
             // What was sent or resolved never went.
             && thread.comment.sent.is_none()
             && thread.replies.is_empty()
+            && thread.comment.says.fits(thread.anchor.place())
             && thread.resolved.is_none();
         if !went {
             return Err(CommentError::NeverWent { comment });
@@ -1258,16 +1269,12 @@ impl ReviewLog {
     }
 }
 
-/// What `one` and `other` say together, or none when they have two stamps or two texts.
+/// What `one` and `other` say together, or none when they have two stamps, two texts, or a stamp and a suggestion.
 fn both(one: &Says, other: &Says) -> Option<Says> {
     let stamp = either(one.stamp(), other.stamp())?.cloned();
     let words = either(one.words(), other.words())?.cloned();
-    match (stamp, words) {
-        (Some(stamp), Some(words)) => Some(Says::Both { stamp, words }),
-        (Some(stamp), None) => Some(Says::Stamp(stamp)),
-        (None, Some(words)) => Some(Says::Words(words)),
-        (None, None) => None,
-    }
+    let suggestion = either(one.suggestion(), other.suggestion())?.cloned();
+    Says::of(stamp, words, suggestion).ok()
 }
 
 /// The one that is there, or none when there are two that differ.
@@ -1303,6 +1310,6 @@ fn on_these_lines(says: Says, sits: &Sits) -> Says {
     let stamp = Stamp::from(kind);
     match says {
         Says::Both { words, .. } => Says::Both { stamp, words },
-        Says::Stamp(_) | Says::Words(_) => Says::Stamp(stamp),
+        Says::Stamp(_) | Says::Words(_) | Says::Suggests { .. } => Says::Stamp(stamp),
     }
 }

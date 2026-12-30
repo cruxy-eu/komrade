@@ -425,10 +425,12 @@ fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
         (Does::Stamp(kind), _) => add(Says {
             stamp: Some(*kind),
             words: None,
+            suggestion: None,
         }),
         (Does::Say(words), _) => add(Says {
             stamp: None,
             words: Some(typed(words)),
+            suggestion: None,
         }),
         (Does::SayNothing | Does::TakeOff, Standing::NotSent(it))
         | (Does::TakeOff, Standing::Sent(it)) => comes_with(change, it, does),
@@ -450,15 +452,20 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
             error: DraftError::WasSent { comment: number },
         })
     };
-    let says = |stamp, words| {
+    let says = |stamp, words, suggestion| {
         ask(Write::Change(ChangeComment {
             repository: repository.clone(),
             branch: branch.clone(),
             comment: number,
-            says: Says { stamp, words },
+            says: Says {
+                stamp,
+                words,
+                suggestion,
+            },
         }))
     };
     let kind = comment.stamp.as_ref().map(|stamp| stamp.kind);
+    let suggestion = || comment.suggestion.clone();
     match (does, &it.thread.stands) {
         (Does::TakeOff, Stands::Resolved { .. }) => None,
         (Does::AskAgain, Stands::Resolved { .. }) => ask(Write::Reopen(ReopenThread {
@@ -479,10 +486,15 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
         (Does::Stamp(_) | Does::Say(_), Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
         (Does::SayNothing, Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
         (Does::Stamp(wanted), Stands::NotSent) if stamp_of(it) == Some(*wanted) => None,
-        (Does::Stamp(wanted), Stands::NotSent) => says(Some(*wanted), comment.words.clone()),
-        (Does::Say(words), Stands::NotSent) => says(kind, Some(typed(words))),
+        (Does::Stamp(wanted), Stands::NotSent) => {
+            // A stamp takes the place of a suggestion.
+            says(Some(*wanted), comment.words.clone(), None)
+        }
+        (Does::Say(words), Stands::NotSent) => says(kind, Some(typed(words)), suggestion()),
         (Does::SayNothing, Stands::NotSent) if comment.words.is_none() => None,
-        (Does::SayNothing, Stands::NotSent) if kind.is_some() => says(kind, None),
+        (Does::SayNothing, Stands::NotSent) if kind.is_some() || comment.suggestion.is_some() => {
+            says(kind, None, suggestion())
+        }
         (Does::TakeOff | Does::SayNothing, Stands::NotSent) => ask(Write::Delete(DeleteComment {
             repository,
             branch,

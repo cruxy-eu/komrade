@@ -9,7 +9,7 @@ use komrade_review::{
     BranchName, Caller, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId,
     CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given,
     NamedThread, ReplyBy, ReplyWaits, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp,
-    StampKind, Stands, TakeError, Thread, ThreadId, ThreadNow, Words,
+    StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, ThreadNow, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -223,6 +223,7 @@ fn error(error: DraftError) -> api::DraftError {
 
 fn comment_error(error: CommentError) -> api::DraftError {
     match error {
+        CommentError::NoSuggestionThere => no_place(CommentError::NoSuggestionThere),
         CommentError::NoSuchComment { comment } => {
             api::DraftError::NoSuchComment { comment: comment.0 }
         }
@@ -318,6 +319,9 @@ fn thread(thread: &Thread, (stands, waits): Stand) -> api::Thread {
                 sentence: stamp.sentence.clone(),
             }),
             words: says.words().map(words),
+            suggestion: says
+                .suggestion()
+                .map(|it| api::CodeLines(it.lines().to_vec())),
             at: thread.comment.written_at,
         },
         replies: thread.replies.iter().map(|it| reply(it, waits)).collect(),
@@ -476,23 +480,25 @@ fn read_words(words: api::Words) -> Result<Words, api::DraftError> {
     })
 }
 
-fn says(stamp: Option<Stamp>, words: Option<Words>) -> Result<Says, api::DraftError> {
-    match (stamp, words) {
-        (Some(stamp), Some(words)) => Ok(Says::Both { stamp, words }),
-        (Some(stamp), None) => Ok(Says::Stamp(stamp)),
-        (None, Some(words)) => Ok(Says::Words(words)),
-        (None, None) => Err(api::DraftError::InvalidComment {
-            reason: "it has no stamp and no words".to_owned(),
-        }),
+fn says(
+    stamp: Option<Stamp>,
+    words: Option<api::Words>,
+    suggestion: Option<api::CodeLines>,
+) -> Result<Says, api::DraftError> {
+    let suggestion = suggestion.map(|lines| Suggestion::new(&lines.0));
+    let suggestion = suggestion.transpose().map_err(invalid)?;
+    Says::of(stamp, words.map(read_words).transpose()?, suggestion).map_err(invalid)
+}
+
+fn invalid(reason: impl ToString) -> api::DraftError {
+    api::DraftError::InvalidComment {
+        reason: reason.to_string(),
     }
 }
 
 fn read_says(given: api::Says) -> Result<Says, api::DraftError> {
     let stamp = given.stamp.map(read_stamp_kind).transpose()?;
-    says(
-        stamp.map(Stamp::from),
-        given.words.map(read_words).transpose()?,
-    )
+    says(stamp.map(Stamp::from), given.words, given.suggestion)
 }
 
 /// The thread that a client hands back, as it was when it went. One that was sent never went, nor one with replies.
@@ -543,7 +549,7 @@ fn read_thread(thread: api::Thread) -> Result<Thread, api::DraftError> {
         written_in,
         comment: Comment {
             id: CommentId(comment.number),
-            says: says(stamp, comment.words.map(read_words).transpose()?)?,
+            says: says(stamp, comment.words, comment.suggestion)?,
             written_at: comment.at,
             sent: None,
         },

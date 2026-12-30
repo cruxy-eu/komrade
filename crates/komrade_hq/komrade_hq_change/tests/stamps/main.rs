@@ -15,8 +15,8 @@ use komrade_hq_shell::{
     Attention, ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
 };
 use komrade_review_api::{
-    AddComment, ChangeFiles, Columns, DraftError, Given, NamedThread, Place, Says, Sits, Span,
-    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
+    AddComment, ChangeFiles, CodeLines, Columns, DraftError, Given, NamedThread, Place, Says, Sits,
+    Span, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
 };
 
 use komrade_review_diff::{self as review, Anchor, FileSides, Patch, Sided};
@@ -273,6 +273,7 @@ fn thread(number: u32, kind: StampKind, place: Place, stands: Stands) -> ThreadN
         says: Says {
             stamp: Some(kind),
             words: None,
+            suggestion: None,
         },
     });
     let wrote = desk.write(add, Timestamp::UNIX_EPOCH).expect("it is added");
@@ -845,6 +846,30 @@ fn my_words_go_next_to_the_stamp_and_i_change_them_where_they_are() {
     let events = hq.key("enter");
     assert!(matches!(asked(&events)[..], [Write::Change(_)]));
     assert_eq!(hq.stamps(), [(2, rename, None)]);
+}
+
+#[test]
+fn a_suggestion_stays_when_i_take_out_the_words_beside_it() {
+    let mut there = thread(1, StampKind::Bad, new(lines(4, 1)), Stands::NotSent);
+    let suggestion = Some(CodeLines(vec!["let a = 1;".to_owned()]));
+    there.thread.comment.stamp = None;
+    there.thread.comment.words = Some(Words {
+        text: WrittenText::new("words"),
+        given: Given::Typed,
+    });
+    there.thread.comment.suggestion = suggestion.clone();
+    let mut hq = Desktop::in_one_column();
+    hq.arrives(message(GREETING, &[there]));
+    hq.clicks(unified(1, 0));
+    hq.key("c");
+    hq.types("");
+
+    let events = hq.key("enter");
+    let [Write::Change(change)] = asked(&events)[..] else {
+        panic!("it is changed, and not deleted: {events:?}");
+    };
+    assert_eq!(change.says.suggestion, suggestion);
+    assert_eq!(change.says.words, None);
 }
 
 #[test]

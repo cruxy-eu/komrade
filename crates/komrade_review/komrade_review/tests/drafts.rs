@@ -16,9 +16,9 @@ use komrade_review::{
     CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Given, Input,
     KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Review, ReviewConfig,
     ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind,
-    TakeError, Thread, ThreadId, Ticket, Words,
+    Suggestion, TakeError, Thread, ThreadId, Ticket, Words,
 };
-use komrade_review_diff::{LineRange, Placed, Sided, Span};
+use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
 const BASE: &str = "0000000000000000000000000000000000000000";
 const OLD: &str = "one();\nold();\ntwo();\n";
@@ -950,4 +950,71 @@ fn an_agent_replies_also_when_the_change_is_gone_by_then() {
         panic!("{replied:?}")
     };
     assert_eq!(changed.thread.replies.len(), 1);
+}
+
+/// `one` on `place`, in place of what is there.
+fn suggest(place: Sided<Span>, one: &str) -> DraftRequest {
+    let mut request = add(place, StampKind::Bad);
+    if let DraftRequest::AddComment { says, .. } = &mut request {
+        *says = suggests(one);
+    }
+    request
+}
+
+fn suggests(one: &str) -> Says {
+    Says::Suggests {
+        suggestion: Suggestion::new(&[one.to_owned()]).unwrap(),
+        words: None,
+    }
+}
+
+#[test]
+fn a_suggestion_is_on_whole_lines_that_the_change_has() {
+    let Sided::New(span) = line(2) else {
+        unreachable!("a new line")
+    };
+    let part = Span {
+        columns: Some(Columns { first: 1, last: 3 }),
+        ..span
+    };
+    let both = Sided::Both {
+        old: span,
+        new: span,
+    };
+    let refused = || {
+        let error = CommentError::NoSuggestionThere;
+        Err(DraftError::Comment { error })
+    };
+    let mut desk = Desk::new();
+    for place in [Sided::Old(span), both, Sided::New(part)] {
+        assert_eq!(desk.ask(suggest(place, "newer();")), refused(), "{place:?}");
+    }
+
+    // Nor does a comment on one of those become one.
+    let comment = desk.add(Sided::New(part), StampKind::Bad).comment.id;
+    let says = suggests("newer();");
+    let changed = desk.ask(DraftRequest::ChangeComment { comment, says });
+    assert_eq!(changed, refused());
+
+    let Ok(DraftAnswer::Changed(added)) = desk.ask(suggest(line(2), "newer();")) else {
+        panic!("it is on a whole line")
+    };
+    assert_eq!(added.thread.comment.says, suggests("newer();"));
+}
+
+#[test]
+fn a_suggestion_that_was_sent_does_not_resolve_itself() {
+    let mut desk = Desk::new();
+    desk.ask(suggest(line(2), "newer();")).unwrap();
+    desk.ask(send()).unwrap();
+    desk.ask(DraftRequest::EndSending {
+        request: RequestId::new("r-00000001").unwrap(),
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+
+    desk.moves_to(NEXT_HEAD, &NEW.replace("new();", "newer();"));
+    let (log, _) = desk.review.changes().review_log(&desk.change).unwrap();
+    assert!(log.threads().all(|it| it.resolved.is_none()));
+    assert_eq!(log.threads().count(), 1);
 }

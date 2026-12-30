@@ -5,8 +5,8 @@ use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     Caller, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError, FileHash,
     Given, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy, ResolvedBy, ReviewLog,
-    ReviewLogError, ReviewLogParts, Says, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError,
-    Thread, ThreadId, Timestamp, ToSend, Words,
+    ReviewLogError, ReviewLogParts, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion,
+    TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -806,6 +806,35 @@ What follows \"I said\" was spoken, so a name in it may be spelled wrong.
     Put this back as it was. The change should not have taken it out.
 ";
     assert_eq!(draft.take(1).unwrap(), expected);
+}
+
+#[test]
+fn an_agent_reads_all_the_lines_of_a_suggestion_as_they_are() {
+    let mut draft = Draft::new();
+    let mut suggested: Vec<String> = (1..=12).map(|n| format!("\tcall({n});")).collect();
+    suggested.push(String::new());
+    draft.add(
+        Sided::New(lines(3, 2)),
+        Says::Suggests {
+            suggestion: Suggestion::new(&suggested).unwrap(),
+            words: Words::new("one by one", Given::Typed).ok(),
+        },
+    );
+
+    let text = draft.take(1).unwrap();
+    assert!(text.starts_with("1 comment on "), "{text}");
+    let suggested: Vec<String> = suggested.iter().map(|it| format!("    + {it}\n")).collect();
+    let expected = format!(
+        "
+1. SUGGESTION  src/a.rs, lines 3 to 4
+    |     send(data);
+    | }}
+    Put this in place of it, each line as it stands after \"+ \":
+{}    I wrote: one by one
+",
+        suggested.concat()
+    );
+    assert!(text.ends_with(&expected), "{text}");
 }
 
 #[test]

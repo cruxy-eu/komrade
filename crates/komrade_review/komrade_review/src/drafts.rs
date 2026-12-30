@@ -898,6 +898,10 @@ fn new_comment(
     says: Says,
     read: &FilesRead,
 ) -> Result<NewComment, DraftError> {
+    if !says.fits(place) {
+        let error = CommentError::NoSuggestionThere;
+        return Err(DraftError::Comment { error });
+    }
     let not_read = || DraftError::FileNotRead {
         path: path.to_owned(),
     };

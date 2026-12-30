@@ -10,8 +10,8 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, RequestId, SessionId};
 use komrade_review::{
     ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply, ReplyBy,
-    Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind, Thread,
-    ThreadId, Words,
+    Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind,
+    Suggestion, Thread, ThreadId, Words,
 };
 use komrade_review_diff::{
     Anchor, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Sided, Stood,
@@ -167,6 +167,9 @@ struct KeptComment {
     stamp: Option<KeptStamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     words: Option<KeptWords>,
+    /// Lines in place of those of the thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    suggestion: Option<Vec<String>>,
     written_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sent: Option<KeptSent>,
@@ -420,6 +423,7 @@ impl KeptComment {
                 sentence: stamp.sentence.clone(),
             }),
             words: comment.says.words().map(KeptWords::of),
+            suggestion: comment.says.suggestion().map(|it| it.lines().to_vec()),
             written_at: comment.written_at,
             sent: comment.sent.map(KeptSent::of),
         }
@@ -435,6 +439,7 @@ impl KeptComment {
             by,
             stamp: None,
             words: Some(KeptWords::of(&reply.words)),
+            suggestion: None,
             written_at: reply.written_at,
             sent,
         }
@@ -445,26 +450,23 @@ impl KeptComment {
             return Err(not_a_log("a thread begins with a comment of a session"));
         }
         let words = self.words.map(KeptWords::into_words).transpose()?;
+        let suggestion = self.suggestion.map(|lines| Suggestion::new(&lines));
+        let suggestion = suggestion.transpose().map_err(not_a_log)?;
         let stamp = self.stamp.map(|it| Stamp {
             kind: it.kind.into_kind(),
             sentence: it.sentence,
         });
         Ok(Comment {
             id: CommentId(self.id),
-            says: match (stamp, words) {
-                (Some(stamp), Some(words)) => Says::Both { stamp, words },
-                (Some(stamp), None) => Says::Stamp(stamp),
-                (None, Some(words)) => Says::Words(words),
-                (None, None) => return Err(not_a_log("a comment says nothing")),
-            },
+            says: Says::of(stamp, words, suggestion).map_err(not_a_log)?,
             written_at: self.written_at,
             sent: self.sent.map(KeptSent::into_sent).transpose()?,
         })
     }
 
     fn into_reply(self) -> Result<Reply, KeptReviewLogError> {
-        let (None, Some(words)) = (self.stamp, self.words) else {
-            return Err(not_a_log("a reply has a stamp, or says nothing"));
+        let (None, Some(words), None) = (self.stamp, self.words, self.suggestion) else {
+            return Err(not_a_log("a reply has more than words, or none"));
         };
         let sent = self.sent.map(KeptSent::into_sent).transpose()?;
         Ok(Reply {
@@ -618,6 +620,35 @@ mod tests {
         }
         let two_wait = format!("{},{mine}", mine.replace(r#""id":7"#, r#""id":6"#));
         assert!(read(change(), &document(&two_wait)).is_err());
+    }
+
+    #[test]
+    fn a_suggestion_is_kept_as_its_lines_and_not_with_a_stamp() {
+        let suggests = document()
+            .replace(
+                r#""stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"}"#,
+                r#""words":{"spoken":"resync"},"suggestion":["\tlet a = 1;",""]"#,
+            )
+            .replace(r#""columns":[5,8],"#, "");
+        let log = read(change(), &suggests).expect("it reads");
+        assert_eq!(write(&log), Ok(suggests.clone()));
+
+        for (part, other) in [
+            (r#"["\tlet a = 1;",""]"#, "[]"),
+            (
+                r#""words":{"spoken":"resync"}"#,
+                r#""stamp":{"kind":"bad","sentence":"No."}"#,
+            ),
+            // On both sides.
+            (
+                r#""words":{"typed":"why both?"}"#,
+                r#""suggestion":["one"]"#,
+            ),
+        ] {
+            let damaged = suggests.replacen(part, other, 1);
+            assert_ne!(damaged, suggests, "{part}");
+            assert!(read(change(), &damaged).is_err(), "{other}");
+        }
     }
 
     #[test]
