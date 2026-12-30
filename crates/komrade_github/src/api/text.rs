@@ -5,7 +5,7 @@ use std::fmt;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::answer::GraphError;
+use super::answer::{GraphError, nothing_there};
 use super::{AskError, RepositoryName};
 
 const QUERY: &str = "query ($owner: String!, $name: String!, $number: Int!) {
@@ -65,30 +65,10 @@ struct Node {
 ///
 /// `errors` say something else than that, as that the organization wants a sign-on first.
 pub(super) fn found(data: Data, errors: &[GraphError]) -> Result<Option<ItemText>, AskError> {
-    /// What GitHub calls the error of a repository or a number that is not there.
-    const NOT_FOUND: &str = "NOT_FOUND";
-
-    let node = data.repository.and_then(|it| it.issue_or_pull_request);
-    if let Some(node) = node {
-        return Ok(Some(node.body));
+    match data.repository.and_then(|it| it.issue_or_pull_request) {
+        Some(node) => Ok(Some(node.body)),
+        None => nothing_there(errors),
     }
-    let refused = errors
-        .iter()
-        .find(|error| error.kind.as_deref() != Some(NOT_FOUND));
-    match refused {
-        None => Ok(None),
-        Some(error) => Err(AskError::Unreachable {
-            reason: format!("GitHub refused the question: {}", said(error)),
-        }),
-    }
-}
-
-/// The words of `error`, or its kind when they hold a link, which may let whoever has it sign on as me.
-fn said(error: &GraphError) -> &str {
-    if error.message.contains("://") {
-        return error.kind.as_deref().unwrap_or("it does not say why");
-    }
-    &error.message
 }
 
 #[cfg(test)]

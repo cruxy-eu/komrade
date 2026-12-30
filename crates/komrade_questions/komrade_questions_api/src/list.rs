@@ -52,6 +52,8 @@ pub enum StandsStillOn {
     Permission,
     /// It has to be logged in again.
     Login,
+    /// It has mail that is worth a turn, and began none for it: it goes on once I write to it.
+    Mail,
     /// Its agent CLI does not say.
     NotSaid,
     #[serde(other)]

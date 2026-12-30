@@ -143,6 +143,41 @@ pub enum DeliveryError {
     },
 }
 
+/// `wait-to-wake`: asks whether an agent whose turn is over is to begin one for its mail. The daemon answers after some 20
+/// seconds at most, and whoever waits asks again. It takes no mail.
+///
+/// `{ "operation": "wait-to-wake", "agent": { "run": "…", "process": 4711 }, "conversation": "…", "since": 81230044 }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitToWake {
+    pub agent: AgentProcess,
+    /// The one whose turn ended.
+    pub conversation: String,
+    /// When the process that waits began, by the clock of [`TakeDelivery::order`]. It names that process.
+    pub since: u64,
+}
+
+impl Operation for WaitToWake {
+    type Feature = WalkieTalkie;
+    const NAME: &'static str = "wait-to-wake";
+    type Answer = Wake;
+    type Error = DeliveryError;
+}
+
+/// What whoever waits to wake an agent is answered.
+///
+/// `{ "is": "now", "address": "claude@kp/main" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum Wake {
+    /// The agent begins a turn now, whose first hook hands it the mail for `address`.
+    Now {
+        address: Address,
+    },
+    NotYet,
+    /// Another process waits for the same agent, which began later. This one ends.
+    LetGo,
+}
+
 /// `delivery-printed`: says that a delivery was printed for the agent, which does not say that it read it.
 ///
 /// `{ "operation": "delivery-printed", "agent": { "run": "…", "process": 4711 }, "taken": 81230044, "order": 81231502 }`

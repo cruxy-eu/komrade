@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use komrade_kernel::{Address, MessageId};
+use komrade_kernel::{Address, MessageId, RequestId};
 use komrade_text::printed_length;
 
 use super::{
@@ -11,13 +11,12 @@ use super::{
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::Given;
-use crate::mailbox::Mailbox;
+use crate::mailbox::{Mailbox, Wakes};
 use crate::message::{Holder, Message, Reader, Safehouse, Writer};
 use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
     Then, WaitsForMain,
 };
-use crate::text::RequestId;
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;
@@ -121,6 +120,17 @@ impl Mailboxes {
             .into_iter()
             .map(|it| (&it.message, &it.from))
             .collect()
+    }
+
+    /// The unread messages that are worth a turn.
+    pub(super) fn unread_that_wakes(&self) -> BTreeSet<&MessageId> {
+        let all = std::iter::once(&self.own).chain(&self.of_workspace);
+        let unread = all.flat_map(|it| it.unread_for(&self.by));
+        let wakes = unread.filter(|it| match it.wakes {
+            Wakes::AnIdleAgent => true,
+            Wakes::Nobody => false,
+        });
+        wakes.map(|it| &it.message).collect()
     }
 
     pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {

@@ -93,7 +93,6 @@ komrade_tmux = { path = "crates/komrade_tmux" }
 komrade-workflow = { path = "crates/komrade-workflow" }
 komrade-counter = { path = "crates/komrade-counter" }
 komrade_events = { path = "crates/komrade_events" }
-komrade_hq_replies = { path = "crates/komrade_hq/komrade_hq_replies" }
 komrade_hq_change = { path = "crates/komrade_hq/komrade_hq_change" }
 komrade_hq_questions = { path = "crates/komrade_hq/komrade_hq_questions" }
 komrade_hq_inbox = { path = "crates/komrade_hq/komrade_hq_inbox" }
@@ -116,6 +115,7 @@ komrade_questions_server = { path = "crates/komrade_questions/komrade_questions_
 komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
 komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }
+komrade_review_conformance = { path = "crates/komrade_review/komrade_review_conformance" }
 komrade_review_diff = { path = "crates/komrade_review/komrade_review_diff" }
 komrade_review_git = { path = "crates/komrade_review/komrade_review_git" }
 komrade_review_github = { path = "crates/komrade_review/komrade_review_github" }
@@ -163,6 +163,9 @@ gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui-component = "=0.12.0"
 # With `runtime_shaders` the build needs no Metal compiler, which only a full Xcode has.
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15", default-features = false, features = ["font-kit", "runtime_shaders"] }
+gpui_apple = { package = "gpui-pre-apple", version = "=0.3.15", features = ["font-kit"] }
+# The Markdown of what others wrote on a forge, for `komrade_hq_change`.
+pulldown-cmark = { version = "0.13", default-features = false }
 # The terminal emulator of `komrade_hq_terminal`, which alone names it.
 alacritty_terminal = { version = "0.26", default-features = false }
 iroh = { version = "1.4", default-features = false, features = ["tls-ring"] }

@@ -4,26 +4,31 @@
 use std::collections::BTreeMap;
 
 use chrono::{TimeDelta, TimeZone};
-use komrade_control_api::{Revision, RunId, StreamMessage};
+use komrade_control_api::{Actor, Revision, RunId, StreamMessage, Token};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, SubjectServer,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
+    Reply, SubjectServer,
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
-    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId,
-    CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeHost,
-    ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind, KnownSince, Looked, LookedUp,
-    MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent,
-    SourceId, Timestamp, TitleWords,
+    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
+    CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeChecks,
+    ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind,
+    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest, Opened,
+    PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
-use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
+use komrade_review_memory::{
+    AnotherFetch, MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores,
+};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled, Upkeep};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
+/// As many bytes as one message to an agent has here.
+const LONGEST_MESSAGE: usize = 64 * 1024;
 const WIDGETS: &str = "example.com/acme/widgets";
 const GADGETS: &str = "example.com/acme/gadgets";
 const SESSIONS: &str = "sessions";
@@ -97,6 +102,22 @@ impl Memory {
     }
 }
 
+/// Who runs whoever asks: the agent of a session, or none.
+struct RunBy(Option<Actor>);
+
+impl Proofs for RunBy {
+    async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+        Err(NotProven::DoesNotHold {
+            reason: "this daemon gives out no tokens".to_owned(),
+        })
+    }
+
+    async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+        assert_eq!(process, std::process::id());
+        Ok(self.0.clone())
+    }
+}
+
 /// Review on a control server of its own, on a Unix socket in a directory of the test's own.
 struct Served {
     review: ReviewServer,
@@ -108,10 +129,16 @@ struct Served {
 
 impl Served {
     async fn start(memory: impl ReviewContext) -> Self {
+        Self::proven_by(RunBy(None), memory).await
+    }
+
+    async fn proven_by(proofs: RunBy, memory: impl ReviewContext) -> Self {
         let dir = TempDir::new().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (review, events) = ReviewServer::start(memory, RUN.parse::<RunId>().unwrap());
+        let (review, events) =
+            ReviewServer::start(memory, RUN.parse::<RunId>().unwrap(), LONGEST_MESSAGE);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.prove_with(proofs);
         plane.mount(review.clone()).unwrap();
         plane.mount_subject(review.inboxes()).unwrap();
         plane.mount_subject(review.clone()).unwrap();
@@ -176,6 +203,24 @@ fn forge() -> ForgeHost {
 /// The moment `minutes` after nine.
 fn at(minutes: i64) -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap() + TimeDelta::minutes(minutes)
+}
+
+/// The commit that the checkout has [`BRANCH`] at, which is not pushed.
+const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+
+/// The worktree of [`BRANCH`], at [`LOCAL_HEAD`].
+fn worktree_at_local_head() -> StatedRow {
+    StatedRow {
+        head: Some(komrade_review::LocalHead {
+            commit: CommitId::new(LOCAL_HEAD).unwrap(),
+            at: at(2),
+            source: FetchSource {
+                address: "/work/widgets/.git".into(),
+                head_ref: format!("refs/heads/{BRANCH}"),
+            },
+        }),
+        ..worktree()
+    }
 }
 
 /// The row [`ROW`] of the group [`PROJECT`]: the worktree of the session [`SESSION`],
@@ -434,6 +479,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                 full_title: None,
                 folders: Vec::new(),
                 state: None,
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -494,6 +540,7 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
                 full_title: None,
                 folders: Vec::new(),
                 state: None,
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -526,6 +573,7 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                 full_title: None,
                 folders: Vec::new(),
                 state: None,
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -800,7 +848,7 @@ fn the_merge() -> MergedPullRequest {
 /// Review alone, which nobody follows, over a forge and stores that the test holds.
 fn unfollowed(feed: &MemoryFeed, stores: &MemoryStores) -> ReviewServer {
     let memory = Memory::of(&MemoryRows::silent(), feed).with_stores(stores);
-    ReviewServer::start(memory, RUN.parse().unwrap()).0
+    ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0
 }
 
 #[tokio::test]
@@ -919,6 +967,30 @@ async fn titles_are_looked_for_on_a_forge_that_rests_and_only_when_told_to() {
     assert_eq!(found.items, [(item, None)]);
     assert_eq!(found.extent, Some(Extent::Everything));
     assert_eq!(feed.searched().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_head_that_cannot_be_fetched_ahead_is_asked_for_ever_less_often_and_not_at_each_delivery()
+{
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let clones = MemoryClones::default();
+    let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+    let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+    FeatureServer::followers_changed(&review, 1);
+    let mut asked = tokio::time::Instant::now();
+
+    let mut waited = Vec::new();
+    for fetches in 1..=5 {
+        while clones.fetches().len() < fetches {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            feed.set([pull_request(HEAD)]);
+        }
+        waited.push(asked.elapsed().as_secs());
+        asked = tokio::time::Instant::now();
+    }
+
+    let minutes: Vec<u64> = waited.iter().map(|seconds| (seconds + 5) / 60).collect();
+    assert_eq!(minutes, [0, 1, 2, 4, 8], "{waited:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1120,6 +1192,7 @@ async fn refresh_answers_for_a_repository_that_review_knows_a_change_of_and_refu
 /// The streams of changes: what a client that looks at one change is told.
 mod changes {
     use komrade_control_client::SubjectStreamError;
+    use komrade_review::ReviewStores;
     use komrade_review_client::ChangeStream;
 
     use super::*;
@@ -1224,6 +1297,80 @@ mod changes {
         served.server.stop().await;
     }
 
+    /// Pull request [`NUMBER`] of `widgets` in full, with `text` as its description.
+    fn in_full(text: &str) -> ForgeContent {
+        ForgeContent {
+            head_commit: CommitId::new(HEAD).unwrap(),
+            opened: Opened {
+                by: Some("ada".into()),
+                at: komrade_review::Timestamp::UNIX_EPOCH,
+            },
+            description: LongText::whole(text),
+            checks: ForgeChecks::NotSaid,
+            timeline: Timeline::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn what_the_forge_says_of_a_followed_pull_request_in_full_arrives_and_again_on_a_refresh()
+    {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let id = pull_request(HEAD).id();
+        feed.hold_content(id.clone(), in_full("It stops."));
+        let (served, _inbox) = served_with_a_pull_request(&rows, &feed).await;
+        assert_eq!(feed.contents_read(), [], "nobody looks at it");
+        let says = |follower: &ChangeFollower, said: &str| {
+            let content = &follower.content.content;
+            let last = content.last.as_ref();
+            content.state == wire::ContentState::Read
+                && last.is_some_and(|it| it.description.text == wire::ItemText::new(said))
+        };
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower.until(|it| says(it, "It stops.")).await;
+        assert_eq!(feed.contents_read(), std::slice::from_ref(&id));
+
+        feed.hold_content(id.clone(), in_full("It goes on."));
+        let refreshed = served.client.refresh(wire::Refresh::default()).await;
+        refreshed.unwrap().unwrap();
+        follower.until(|it| says(it, "It goes on.")).await;
+        assert_eq!(feed.contents_read(), [id.clone(), id]);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_run_that_starts_again_shows_what_was_read_before_while_its_forge_says_nothing() {
+        let stores = MemoryStores::new();
+        let id = pull_request(HEAD).id();
+        let says = |follower: &ChangeFollower, state: &wire::ContentState| {
+            let content = &follower.content.content;
+            let last = content.last.as_ref();
+            content.state == *state
+                && last.is_some_and(|it| it.description.text == wire::ItemText::new("It stops."))
+        };
+        for run in ["the first", "the next"] {
+            let rows = MemoryRows::new(stated(0, vec![worktree()]));
+            let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+            let state = match run {
+                "the first" => {
+                    feed.hold_content(id.clone(), in_full("It stops."));
+                    wire::ContentState::Read
+                }
+                _ => wire::ContentState::NotRead {
+                    why: wire::WhyNotRead::NoPullRequest,
+                },
+            };
+            let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+            let mut inbox = Follower::follow(&served.client).await;
+            inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+            let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+            follower.until(|it| says(it, &state)).await;
+            served.server.stop().await;
+        }
+    }
+
     #[tokio::test]
     async fn a_change_with_no_pull_request_is_followed_too() {
         let rows = MemoryRows::new(stated(0, vec![worktree()]));
@@ -1240,11 +1387,14 @@ mod changes {
                     base: Some(BASE.into()),
                     pull_request: None,
                     stack: None,
+                    stack_changes: Vec::new(),
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
                 },
+                content: wire::PullRequestContent::default(),
                 heads: wire::Heads::default(),
                 state: None,
                 files: wire::ChangeFiles::NoPullRequest,
+                threads: wire::Threads::Loading,
             }
         );
         assert_eq!(follower.revision, Revision::INITIAL);
@@ -1390,12 +1540,518 @@ mod changes {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_waits_for_a_head_begin_anew_once_it_was_fetched_ahead() {
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::default();
+        let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+        let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+        FeatureServer::followers_changed(&review, 1);
+        let asked_for = async |fetches: usize| {
+            while clones.fetches().len() < fetches {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        // It fails twice, and is there after the wait of two minutes.
+        asked_for(2).await;
+        clones.hold(held(HEAD));
+        asked_for(3).await;
+
+        // The branch moves on, and is pushed back when the clone is gone.
+        clones.lose(&widgets(), &CommitId::new(HEAD).unwrap());
+        feed.set([pull_request(NEXT_HEAD)]);
+        asked_for(4).await;
+        feed.set([pull_request(HEAD)]);
+        asked_for(5).await;
+        let failed = tokio::time::Instant::now();
+        asked_for(6).await;
+
+        let waited = failed.elapsed().as_secs();
+        assert!((55..=65).contains(&waited), "{waited} seconds");
+        let heads = clones.fetches();
+        let heads: Vec<&str> = heads.iter().map(CommitId::as_str).collect();
+        assert_eq!(heads, [HEAD, HEAD, HEAD, NEXT_HEAD, HEAD, HEAD]);
+    }
+
     /// The files of the change at `head`, once they are there.
     fn ready_at<'a>(follower: &'a ChangeFollower, head: &str) -> Option<&'a wire::FilesAtHead> {
         match &follower.content.files {
             wire::ChangeFiles::Ready(files) if files.head == head => Some(files),
             _ => None,
         }
+    }
+
+    /// Review over a change at [`HEAD`], whose file the clones hold, with `stores` and a follower that has its files.
+    async fn served_with_files(stores: &MemoryStores) -> (Served, ChangeFollower) {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD)]);
+        let text = FileAtHead::Text(format!("{HEAD}\n"));
+        clones.hold_file(&widgets(), &CommitId::new(HEAD).unwrap(), "HEAD.txt", text);
+        let memory = Memory::of(&rows, &feed).with_clones(&clones);
+        let served = Served::start(memory.with_stores(stores)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let is_ready = |it: &ChangeFollower| ready_at(it, HEAD).is_some();
+        follower.until(is_ready).await;
+        (served, follower)
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_no_forge_knows_shows_the_commits_of_its_clone() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|it| ready_at(it, LOCAL_HEAD).is_some())
+            .await;
+
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.base, MERGE_BASE);
+        assert_eq!(files.files[0].patch, patch(LOCAL_HEAD));
+        assert_eq!(follower.content.summary.pull_request, None);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_head_that_is_there_shows_its_files_while_another_fetch_is_on_its_way() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        clones.fetch_another(AnotherFetch::OnItsWay);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let there = |it: &ChangeFollower| ready_at(it, LOCAL_HEAD).is_some();
+        follower.until(there).await;
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.fetched_at, None, "its base was not read yet");
+
+        clones.fetch_another(AnotherFetch::None);
+        let read = |it: &ChangeFollower| {
+            ready_at(it, LOCAL_HEAD).is_some_and(|files| files.fetched_at.is_some())
+        };
+        follower.until(read).await;
+        served.server.stop().await;
+    }
+
+    fn add_comment(stamp: wire::StampKind) -> wire::AddComment {
+        wire::AddComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            head: HEAD.into(),
+            path: "HEAD.txt".into(),
+            place: wire::Place {
+                old: None,
+                new: Some(wire::Span {
+                    start: 1,
+                    count: 1,
+                    columns: None,
+                }),
+            },
+            says: wire::Says {
+                stamp: Some(stamp),
+                words: Some(wire::Words {
+                    text: wire::WrittenText::new("say it in words"),
+                    given: wire::Given::Spoken,
+                }),
+                suggestion: None,
+            },
+        }
+    }
+
+    /// How each thread stands, as `follower` was told.
+    fn stand(follower: &ChangeFollower) -> Option<Vec<wire::Stands>> {
+        match &follower.content.threads {
+            wire::Threads::Ready { threads } => {
+                Some(threads.iter().map(|it| it.thread.stands.clone()).collect())
+            }
+            wire::Threads::Loading | wire::Threads::NotRead => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_comes_back_as_its_lines_and_not_with_a_stamp_or_without_lines() {
+        let stores = MemoryStores::new();
+        let (served, _follower) = served_with_files(&stores).await;
+        let suggests = |stamp, lines: &[&str]| {
+            let mut add = add_comment(wire::StampKind::Bad);
+            let lines = lines.iter().map(|&it| it.to_owned()).collect();
+            add.says = wire::Says {
+                stamp,
+                words: None,
+                suggestion: Some(wire::CodeLines(lines)),
+            };
+            served.client.add_comment(add)
+        };
+        for refused in [
+            suggests(Some(wire::StampKind::Bad), &["one"]).await,
+            suggests(None, &[]).await,
+        ] {
+            let refused = refused.unwrap();
+            assert!(
+                matches!(refused, Err(wire::DraftError::InvalidComment { .. })),
+                "{refused:?}"
+            );
+        }
+
+        let added = suggests(None, &["  one", ""]).await.unwrap().unwrap();
+        let lines = wire::CodeLines(vec!["  one".to_owned(), String::new()]);
+        assert_eq!(added.thread.comment.suggestion, Some(lines));
+        assert_eq!(added.thread.comment.stamp, None);
+    }
+
+    #[tokio::test]
+    async fn a_comment_goes_and_comes_back_is_sent_and_resolved_and_every_follower_hears_it() {
+        let stores = MemoryStores::new();
+        let (served, mut follower) = served_with_files(&stores).await;
+        let client = &served.client;
+        let (repository, branch) = (widgets(), BRANCH.to_owned());
+
+        let added = client.add_comment(add_comment(wire::StampKind::Bad));
+        let added = added.await.unwrap().unwrap();
+        assert_eq!(added.before, None);
+        let thread = added.thread;
+        let not_sent = [wire::Stands::NotSent];
+        follower
+            .until(|it| stand(it).as_deref() == Some(&not_sent))
+            .await;
+        let wire::Threads::Ready { threads } = &follower.content.threads else {
+            panic!("they are there");
+        };
+        assert_eq!(threads[0].thread, thread);
+        let at = wire::Sits::At {
+            path: "HEAD.txt".into(),
+            place: add_comment(wire::StampKind::Bad).place,
+        };
+        assert_eq!(threads[0].sits, at);
+
+        let delete = wire::DeleteComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            comment: thread.comment.number,
+        };
+        assert_eq!(
+            client.delete_comment(delete).await.unwrap(),
+            Ok(thread.clone())
+        );
+        follower.until(|it| stand(it) == Some(Vec::new())).await;
+        let restore = wire::RestoreComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            thread: Box::new(thread.clone()),
+        };
+        let restored = client.restore_comment(restore.clone()).await.unwrap();
+        assert_eq!(restored.unwrap().thread, thread);
+        let number = thread.comment.number;
+        let again = client.restore_comment(restore).await.unwrap().unwrap();
+        assert_eq!(
+            (again.thread, again.before),
+            (thread.clone(), Some(thread.clone()))
+        );
+
+        let take = wire::TakeCommentsToSend {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            request: "r-00000001".into(),
+            address: Some("claude@widgets/one".parse().unwrap()),
+        };
+        let taken = client.take_comments_to_send(take).await.unwrap().unwrap();
+        assert_eq!(taken.comments, [number]);
+        assert!(taken.text.as_str().contains("say it in words"));
+        let on_its_way = [wire::Stands::OnItsWay];
+        follower
+            .until(|it| stand(it).as_deref() == Some(&on_its_way))
+            .await;
+
+        // The mail says that it was sent, and cannot say in which message.
+        let end = wire::EndSending {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            request: taken.request,
+            ended: wire::SendingEnded::Sent { message: None },
+        };
+        let ended = client.end_sending(end.clone()).await.unwrap().unwrap();
+        let sent = wire::Stands::Sent { message: None };
+        assert_eq!(ended[0].stands, sent);
+        assert_eq!(client.end_sending(end).await.unwrap(), Ok(ended));
+
+        let resolve = wire::ResolveThread {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            named: wire::NamedThread::Thread(thread.id),
+        };
+        let resolved = client.resolve_thread(resolve).await.unwrap().unwrap();
+        let is_mine = |stands: &wire::Stands| {
+            matches!(
+                stands,
+                wire::Stands::Resolved {
+                    by: wire::ResolvedBy::Me,
+                    ..
+                }
+            )
+        };
+        assert!(is_mine(&resolved.stands));
+        let reopen = wire::ReopenThread {
+            repository,
+            branch,
+            thread: thread.id,
+        };
+        let again = client.reopen_thread(reopen).await.unwrap().unwrap().thread;
+        assert_eq!(again.again, Some(number));
+        follower
+            .until(|it| {
+                let stand = stand(it).unwrap_or_default();
+                stand.len() == 2 && is_mine(&stand[0]) && stand[1] == wire::Stands::NotSent
+            })
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_comment_that_cannot_be_kept_or_that_a_session_asks_for_is_refused() {
+        let (served, follower) = served_with_files(&MemoryStores::unavailable()).await;
+        let add = add_comment(wire::StampKind::Why);
+        let refused = served.client.add_comment(add.clone()).await.unwrap();
+        assert_eq!(refused, Err(wire::DraftError::NotRead));
+        assert_eq!(stand(&follower), None);
+
+        let session = Actor::Session {
+            id: SessionId::from(SESSION),
+            address: None,
+        };
+        let asked = komrade_review_api::ReviewOperation::AddComment(add);
+        let reply = served.review.carry_out(session, asked).await;
+        let not_yours = Reply::of::<wire::AddComment>(Err(wire::DraftError::NotYours));
+        assert_eq!(format!("{reply:?}"), format!("{not_yours:?}"));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_leaves_its_token_out_does_not_write_in_my_name() {
+        let session = Actor::Session {
+            id: SessionId::from(SESSION),
+            address: None,
+        };
+        let memory = Memory::of(&MemoryRows::silent(), &MemoryFeed::new(forge(), []));
+        let served = Served::proven_by(RunBy(Some(session)), memory).await;
+        let add = add_comment(wire::StampKind::Why);
+        let refused = served.client.add_comment(add).await.unwrap();
+        assert_eq!(refused, Err(wire::DraftError::NotYours));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_stamp_that_review_does_not_know_or_whose_sentence_has_no_end_is_refused() {
+        let (served, _follower) = served_with_files(&MemoryStores::new()).await;
+        let unknown = add_comment(wire::StampKind::Unknown);
+        let refused = served.client.add_comment(unknown).await.unwrap();
+        let is_invalid =
+            |refused: &wire::DraftError| matches!(refused, wire::DraftError::InvalidComment { .. });
+        assert!(is_invalid(&refused.unwrap_err()));
+
+        let added = served.client.add_comment(add_comment(wire::StampKind::Bad));
+        let thread = added.await.unwrap().unwrap().thread;
+        let delete = wire::DeleteComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            comment: thread.comment.number,
+        };
+        let mut gone = served.client.delete_comment(delete).await.unwrap().unwrap();
+        gone.comment.stamp.as_mut().unwrap().sentence = "x".repeat(10_000);
+        let restore = wire::RestoreComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            thread: Box::new(gone),
+        };
+        let refused = served.client.restore_comment(restore).await.unwrap();
+        assert!(is_invalid(&refused.unwrap_err()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_session_resolves_a_comment_by_its_number_when_it_was_sent_to_its_workspace() {
+        let (served, mut follower) = served_with_files(&MemoryStores::new()).await;
+        let client = &served.client;
+        let added = client.add_comment(add_comment(wire::StampKind::Bad)).await;
+        let number = added.unwrap().unwrap().thread.comment.number;
+        let resolve = async |address: &str| {
+            let session = komrade_control_api::Actor::Session {
+                id: SessionId::from(SESSION),
+                address: Some(address.parse().unwrap()),
+            };
+            let resolve = komrade_review_api::ReviewOperation::ResolveThread(wire::ResolveThread {
+                repository: widgets(),
+                branch: BRANCH.to_owned(),
+                named: wire::NamedThread::Comment(number),
+            });
+            format!("{:?}", served.review.carry_out(session, resolve).await)
+        };
+        let refused = |error| format!("{:?}", Reply::of::<wire::ResolveThread>(Err(error)));
+        let not_sent = wire::DraftError::NotSent { comment: number };
+        assert_eq!(resolve("claude@widgets/one").await, refused(not_sent));
+
+        let take = wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            request: "r-00000001".into(),
+            address: Some("widgets/one".parse().unwrap()),
+        };
+        client.take_comments_to_send(take).await.unwrap().unwrap();
+        let another = wire::DraftError::SentToAnother { comment: number };
+        assert_eq!(resolve("claude@widgets/two").await, refused(another));
+
+        resolve("claude@widgets/one").await;
+        let by_the_session = |stands: &wire::Stands| {
+            let by = wire::ResolvedBy::Session(SessionId::from(SESSION));
+            matches!(stands, wire::Stands::Resolved { by: it, .. } if *it == by)
+        };
+        follower
+            .until(|it| stand(it).is_some_and(|it| it.iter().all(by_the_session)))
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_session_and_i_reply_under_a_comment_that_was_sent_and_everybody_who_looks_sees_it() {
+        let (served, mut follower) = served_with_files(&MemoryStores::new()).await;
+        let client = &served.client;
+        let added = client.add_comment(add_comment(wire::StampKind::Why)).await;
+        let number = added.unwrap().unwrap().thread.comment.number;
+        let reply = |says: &str| wire::ReplyToThread {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            named: wire::NamedThread::Comment(number),
+            words: wire::Words {
+                text: wire::WrittenText::new(says),
+                given: wire::Given::Typed,
+            },
+        };
+        let says = async |address: &str, says: &str| {
+            let session = komrade_control_api::Actor::Session {
+                id: SessionId::from(SESSION),
+                address: Some(address.parse().unwrap()),
+            };
+            let reply = komrade_review_api::ReviewOperation::ReplyToThread(reply(says));
+            format!("{:?}", served.review.carry_out(session, reply).await)
+        };
+        let refused = |error| format!("{:?}", Reply::of::<wire::ReplyToThread>(Err(error)));
+        let not_sent = wire::DraftError::NotSent { comment: number };
+        assert_eq!(
+            client.reply(reply("Well?")).await.unwrap(),
+            Err(not_sent.clone())
+        );
+        assert_eq!(says("claude@widgets/one", "So.").await, refused(not_sent));
+
+        let take = |request: &str| wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            request: request.into(),
+            address: "widgets/one".parse().ok(),
+        };
+        let sent = async |request: &str| {
+            let taken = client.take_comments_to_send(take(request)).await;
+            let end = wire::EndSending {
+                repository: widgets(),
+                branch: BRANCH.to_owned(),
+                request: request.into(),
+                ended: wire::SendingEnded::Sent { message: None },
+            };
+            client.end_sending(end).await.unwrap().unwrap();
+            taken.unwrap().unwrap()
+        };
+        sent("r-00000001").await;
+        let another = wire::DraftError::SentToAnother { comment: number };
+        assert_eq!(says("claude@widgets/two", "So.").await, refused(another));
+        for _ in 0..2 {
+            says("claude@widgets/one", "It loads the page again.").await;
+        }
+        let answered = async || {
+            let mut inbox = client.follow_inbox(wire::Unread::Pushed).await.unwrap();
+            let StreamMessage::Snapshot(snapshot) = inbox.next().await.unwrap() else {
+                panic!("the stream starts with a snapshot");
+            };
+            row(&snapshot.state).map(|row| row.answered)
+        };
+        assert_eq!(answered().await, Some(1));
+        let empty = client.reply(reply(" ")).await.unwrap().unwrap_err();
+        assert!(matches!(empty, wire::DraftError::InvalidComment { .. }));
+        client.reply(reply("When?")).await.unwrap().unwrap();
+        let changed = client.reply(reply("When is that?")).await.unwrap().unwrap();
+        assert_eq!(answered().await, Some(0), "I replied");
+        let mine = |thread: &wire::Thread| thread.replies.last().cloned().unwrap();
+        assert_eq!(mine(&changed.before.unwrap()).words.text.as_str(), "When?");
+        let waits = mine(&changed.thread);
+        assert_eq!(waits.by, wire::ReplyBy::Me(wire::ReplyStands::NotSent));
+
+        let taken = sent("r-00000002").await;
+        assert_eq!(taken.comments, [waits.number]);
+        assert!(taken.text.as_str().contains("When is that?"));
+        let by_the_session = wire::ReplyBy::Session {
+            session: SessionId::from(SESSION),
+        };
+        let was_sent = wire::ReplyBy::Me(wire::ReplyStands::Sent { message: None });
+        follower
+            .until(|it| {
+                let wire::Threads::Ready { threads } = &it.content.threads else {
+                    return false;
+                };
+                let replies = threads.iter().flat_map(|it| &it.thread.replies);
+                let by: Vec<_> = replies.map(|it| &it.by).collect();
+                by == [&by_the_session, &was_sent]
+            })
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_place_a_branch_and_a_request_that_are_none_are_refused() {
+        let (served, _follower) = served_with_files(&MemoryStores::new()).await;
+        let nowhere = wire::AddComment {
+            place: wire::Place::default(),
+            ..add_comment(wire::StampKind::Why)
+        };
+        let refused = served.client.add_comment(nowhere).await.unwrap();
+        assert!(matches!(refused, Err(wire::DraftError::NoPlace { .. })));
+        let says_nothing = wire::AddComment {
+            says: wire::Says::default(),
+            ..add_comment(wire::StampKind::Why)
+        };
+        let refused = served.client.add_comment(says_nothing).await.unwrap();
+        assert!(matches!(
+            refused,
+            Err(wire::DraftError::InvalidComment { .. })
+        ));
+        let take = wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: "never-was".into(),
+            request: "r-00000001".into(),
+            address: Some("claude@widgets/one".parse().unwrap()),
+        };
+        let refused = served.client.take_comments_to_send(take.clone()).await;
+        let unknown = wire::DraftError::UnknownChange {
+            repository: widgets(),
+            branch: "never-was".into(),
+        };
+        assert_eq!(refused.unwrap(), Err(unknown));
+        let short = wire::TakeCommentsToSend {
+            request: "r".into(),
+            ..take
+        };
+        let refused = served.client.take_comments_to_send(short).await.unwrap();
+        assert_eq!(refused, Err(wire::DraftError::InvalidRequest));
+        served.server.stop().await;
     }
 
     #[tokio::test]
@@ -1482,6 +2138,189 @@ mod changes {
             let not_held = wire::ReadFileError::NotHeld { head: head.into() };
             assert_eq!(read(head, "HEAD.txt").await, Err(not_held));
         }
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn what_is_new_since_i_saw_a_change_is_read_in_the_clones_and_comes_after_its_files() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let since = |follower: &ChangeFollower, head: &str| {
+            ready_at(follower, head).map(|files| files.marks.since.clone())
+        };
+        follower
+            .until(|it| since(it, HEAD) == Some(wire::SinceSeen::NeverSeen))
+            .await;
+
+        let mark = wire::MarkSeen {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            head: HEAD.into(),
+            base: MERGE_BASE.into(),
+        };
+        assert_eq!(served.client.mark_seen(mark).await.unwrap(), Ok(None));
+        let nothing_new = wire::SinceSeen::Compared {
+            files: vec![wire::FileSince::Same],
+            left: Vec::new(),
+        };
+        follower
+            .until(|it| since(it, HEAD).as_ref() == Some(&nothing_new))
+            .await;
+
+        feed.set([pull_request(NEXT_HEAD)]);
+        let is_compared = |follower: &ChangeFollower| {
+            let since = since(follower, NEXT_HEAD);
+            matches!(since, Some(wire::SinceSeen::Compared { .. }))
+        };
+        tokio::time::timeout(PATIENCE, follower.until(is_compared))
+            .await
+            .expect("what is new is worked out");
+
+        let Some(wire::SinceSeen::Compared { files, left }) = since(&follower, NEXT_HEAD) else {
+            panic!("it was compared");
+        };
+        let line = wire::LineRange { start: 1, count: 1 };
+        let new_line = wire::FileSince::New {
+            added: vec![line],
+            removed: Vec::new(),
+        };
+        assert_eq!((files, left), (vec![new_line], Vec::new()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_clones_let_go_of_heads_that_no_change_is_at_once_everything_is_found() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+        let kept = CommitId::new(HEAD).unwrap();
+        let only_one_is_kept = async {
+            while *clones.heads(&widgets()).await.unwrap() != [kept.clone()] {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, only_one_is_kept)
+            .await
+            .expect("the other one goes");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_heads_of_unread_changes_are_fetched_with_nobody_looking_also_after_one_that_cannot_be()
+     {
+        let rows = MemoryRows::silent();
+        let not_there = PullRequestSummary {
+            number: PullRequestNumber::new(NUMBER + 1).unwrap(),
+            head: BranchName::new("feature/two").unwrap(),
+            updated_at: at(1),
+            ..pull_request(NEXT_HEAD)
+        };
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD), not_there]);
+        let clones = MemoryClones::new([held(HEAD)]);
+        let head = [CommitId::new(HEAD).unwrap()];
+        clones.let_go(&widgets(), &head).await.unwrap();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+
+        let _inbox = Follower::follow(&served.client).await;
+
+        let is_fetched = async {
+            while *clones.heads(&widgets()).await.unwrap() != head {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, is_fetched)
+            .await
+            .expect("the clones have the one that can be fetched");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn what_i_have_seen_and_viewed_is_marked_through_the_client_and_kept() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let stores = MemoryStores::new();
+        let memory = Memory::of(&rows, &feed).with_clones(&clones);
+        let served = Served::start(memory.with_stores(&stores)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox
+            .until(|inbox| head_commit(inbox) == Some(NEXT_HEAD))
+            .await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|follower| ready_at(follower, NEXT_HEAD).is_some())
+            .await;
+        let seen = |head: &str| wire::SeenMark {
+            head: head.into(),
+            base: MERGE_BASE.into(),
+        };
+        let mark_seen = async |head: &str| {
+            let mark = wire::MarkSeen {
+                repository: widgets(),
+                branch: BRANCH.into(),
+                head: head.into(),
+                base: MERGE_BASE.into(),
+            };
+            served.client.mark_seen(mark).await.unwrap()
+        };
+        let mark_viewed = async |head: &str| {
+            let mark = wire::MarkViewed {
+                repository: widgets(),
+                branch: BRANCH.into(),
+                head: head.into(),
+                base: MERGE_BASE.into(),
+                path: "HEAD.txt".into(),
+            };
+            served.client.mark_viewed(mark).await.unwrap()
+        };
+
+        assert_eq!(mark_seen(NEXT_HEAD).await, Ok(None));
+        // The head of before is in the clones alone.
+        assert_eq!(mark_seen(HEAD).await, Ok(Some(seen(NEXT_HEAD))));
+        let never_fetched = "4".repeat(40);
+        let refused = wire::MarkSeenError::NotHeld {
+            head: never_fetched.clone(),
+        };
+        assert_eq!(mark_seen(&never_fetched).await, Err(refused));
+        assert_eq!(mark_viewed(NEXT_HEAD).await, Ok(wire::ViewState::NotViewed));
+        assert_eq!(mark_viewed(NEXT_HEAD).await, Ok(wire::ViewState::Viewed));
+        let refused = wire::MarkViewedError::AnotherHead {
+            head: HEAD.into(),
+            now: NEXT_HEAD.into(),
+        };
+        assert_eq!(mark_viewed(HEAD).await, Err(refused));
+
+        let kept = stores.change_marks().kept();
+        let kept: Vec<_> = kept
+            .iter()
+            .map(|marks| (marks.seen().cloned(), marks.viewed().len()))
+            .collect();
+        assert_eq!(kept, [(Some(held(HEAD).range), 1)]);
+        let unmark_seen = wire::UnmarkSeen {
+            repository: widgets(),
+            branch: BRANCH.into(),
+        };
+        let removed = served.client.unmark_seen(unmark_seen).await.unwrap();
+        assert_eq!(removed, Ok(Some(seen(HEAD))));
+        let unmark_viewed = wire::UnmarkViewed {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            path: "HEAD.txt".into(),
+        };
+        let removed = served.client.unmark_viewed(unmark_viewed).await.unwrap();
+        assert_eq!(removed, Ok(wire::ViewState::Viewed));
         served.server.stop().await;
     }
 
@@ -1578,7 +2417,7 @@ mod changes {
 /// that are kept from one run to the next.
 mod read {
     use komrade_review::ReviewStores;
-    use komrade_review_client::{CountedInboxStream, MarkRead, MarkUnread};
+    use komrade_review_client::{CountedInboxStream, MarkMoves, MarkRead, MarkUnread, MarkedRead};
 
     use super::*;
 
@@ -1621,12 +2460,61 @@ mod read {
         (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.state))
     }
 
+    fn went(was: Option<&str>, is: &str) -> Result<MarkedRead, wire::MarkError> {
+        let (was, is) = (was.map(str::to_owned), Some(is.to_owned()));
+        Ok(MarkedRead { was, is })
+    }
+
     fn mark_read(head: &str) -> MarkRead {
         MarkRead {
             repository: widgets(),
             branch: BRANCH.into(),
             head: head.into(),
+            moves: MarkMoves::Anywhere,
         }
+    }
+
+    #[tokio::test]
+    async fn a_mark_that_only_goes_forward_stays_when_the_clone_does_not_know_an_earlier_head() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut counted = CountedFollower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        counted
+            .until(|inbox| head_commit(inbox) == Some(HEAD))
+            .await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let earlier = MarkRead {
+            moves: MarkMoves::Forward,
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(earlier).await.unwrap();
+        let after = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        assert_eq!(after, went(Some(HEAD), HEAD));
+
+        let from_another = MarkRead {
+            moves: MarkMoves::From("8".repeat(40)),
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(from_another).await.unwrap();
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        let not_there = MarkUnread {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            from: Some("8".repeat(40)),
+        };
+        let stays = served.client.mark_unread(not_there).await.unwrap();
+        assert_eq!(stays, Ok(None));
+        served.server.stop().await;
     }
 
     #[tokio::test]
@@ -1648,8 +2536,8 @@ mod read {
         let again = served.client.mark_read(mark_read(HEAD)).await.unwrap();
         live.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
 
-        assert_eq!(first, Ok(None));
-        assert_eq!(again, Ok(Some(HEAD.to_owned())));
+        assert_eq!(first, went(None, HEAD));
+        assert_eq!(again, went(Some(HEAD), HEAD));
         assert_eq!(
             row(&live.inbox).expect("the row is there").state,
             None,
@@ -1676,6 +2564,7 @@ mod read {
             .mark_unread(MarkUnread {
                 repository: widgets(),
                 branch: BRANCH.into(),
+                from: None,
             })
             .await
             .unwrap();
@@ -1773,12 +2662,11 @@ mod read {
         served.server.stop().await;
     }
 
-    /// The commit that the checkout has [`BRANCH`] at, [`LOCAL_COMMITS`] past [`HEAD`], which is not pushed.
-    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    /// How many commits [`LOCAL_HEAD`] has past [`HEAD`].
     const LOCAL_COMMITS: u32 = 1;
 
     #[tokio::test]
-    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_once_its_change_is_followed()
+    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_with_nobody_looking_at_its_change()
      {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -1814,18 +2702,7 @@ mod read {
                 revision: snapshot.revision,
             }
         };
-        let at_local_head = StatedRow {
-            head: Some(komrade_review::LocalHead {
-                commit: CommitId::new(LOCAL_HEAD).unwrap(),
-                at: at(2),
-                source: FetchSource {
-                    address: "/work/widgets/.git".into(),
-                    head_ref: format!("refs/heads/{BRANCH}"),
-                },
-            }),
-            ..worktree()
-        };
-        rows.state(stated(2, vec![at_local_head]));
+        rows.state(stated(2, vec![worktree_at_local_head()]));
         local.until(|inbox| read_at_head(inbox).is_some()).await;
         served
             .client
@@ -1833,17 +2710,6 @@ mod read {
             .await
             .unwrap()
             .unwrap();
-        local
-            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
-            .await;
-
-        let name = wire::ChangeName {
-            repository: widgets(),
-            branch: BRANCH.into(),
-            unread: wire::Unread::Local,
-        };
-        let _looking = served.client.follow_change(&name).await.unwrap();
-
         local
             .until(|inbox| {
                 read_at_head(inbox)

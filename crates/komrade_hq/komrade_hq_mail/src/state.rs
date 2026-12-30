@@ -2,9 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::replies::{Drafts, ReplyCommand};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
-use komrade_hq_replies::{Drafts, ReplyCommand};
 use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{

@@ -10,9 +10,10 @@ mod common;
 use chrono::TimeDelta;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId, CommitRange,
-    CommitsSince, Input, MarkError, Output, PullRequestSummary, ReadState, Request, RequestId,
-    Review, ReviewEvent, SinceMark,
+    Answer, BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate,
+    CommitId, CommitRange, CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, MarkMoves,
+    MarkedRead, Output, PullRequestSummary, ReadError, ReadState, Request, Review, ReviewEvent,
+    SinceMark, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -29,6 +30,28 @@ const LOCAL_COMMITS: u32 = 1;
 
 fn commit(id: &str) -> CommitId {
     CommitId::new(id).unwrap()
+}
+
+fn from_to(from: &str, to: &str) -> CommitRange {
+    CommitRange {
+        base: commit(from),
+        head: commit(to),
+    }
+}
+
+/// What review asks its clone to count, as one range for each.
+fn asks_the_clone(outputs: &[Output]) -> Vec<CommitRange> {
+    let asks = outputs.iter().filter_map(|output| match output {
+        Output::LookForCommits { range, .. } => Some(range.clone()),
+        _ => None,
+    });
+    asks.collect()
+}
+
+/// The answer when the read mark went from `was` to `is`.
+fn went(was: Option<&str>, is: &str) -> Answer {
+    let (was, is) = (was.map(commit), Some(commit(is)));
+    Answer::MarkedRead(Ok(MarkedRead { was, is }))
 }
 
 /// The answer of the only request among what review returned.
@@ -109,25 +132,50 @@ impl Stage {
     }
 
     fn ask(&mut self, minutes: i64, request: Request) -> Vec<Output> {
-        let id = RequestId::new(self.next_request);
+        let id = Ticket::new(self.next_request);
         self.next_request += 1;
         self.handle(minutes, Input::Requested { id, request })
     }
 
     fn mark_read(&mut self, minutes: i64, head: &str) -> Vec<Output> {
+        self.mark_read_moving(minutes, head, MarkMoves::Anywhere)
+    }
+
+    /// I saw all of `head`, so the read mark goes there, and never back.
+    fn mark_read_forward(&mut self, minutes: i64, head: &str) -> Vec<Output> {
+        self.mark_read_moving(minutes, head, MarkMoves::Forward)
+    }
+
+    fn mark_read_moving(&mut self, minutes: i64, head: &str, moves: MarkMoves) -> Vec<Output> {
         let change = self.one.clone();
         self.ask(
             minutes,
             Request::MarkRead {
                 change,
                 head: commit(head),
+                moves,
             },
         )
     }
 
+    /// The clone was asked how many commits `to` has past `from`, and says so.
+    fn looked(
+        &mut self,
+        from: &str,
+        to: &str,
+        held: Result<CommitsSince, ReadError>,
+    ) -> Vec<Output> {
+        let looked = Input::CommitsLookedFor {
+            repository: self.scene.widgets(),
+            range: from_to(from, to),
+            held,
+        };
+        self.handle(9, looked)
+    }
+
     fn mark_unread(&mut self, minutes: i64) -> Vec<Output> {
         let change = self.one.clone();
-        self.ask(minutes, Request::MarkUnread { change })
+        self.ask(minutes, Request::MarkUnread { change, from: None })
     }
 
     fn follow(&mut self, minutes: i64) -> Vec<Output> {
@@ -149,10 +197,16 @@ impl Stage {
             minutes,
             Input::Fetched {
                 change,
+                which: match head {
+                    LOCAL_HEAD => ChangeHead::Local,
+                    _ => ChangeHead::Pushed,
+                },
+                against: BranchName::new("main").unwrap(),
                 range: CommitRange {
                     base: commit(MERGE_BASE),
                     head: commit(head),
                 },
+                base: BaseRead::Done,
                 diff: ChangeDiff {
                     commits: Vec::new(),
                     patch: String::new(),
@@ -182,7 +236,7 @@ fn a_change_i_never_read_is_unread_and_reading_it_at_its_head_makes_it_read_once
     let again = stage.mark_read(2, HEAD);
 
     assert_eq!(unread_before, Some(ReadState::Unread { new: None }));
-    assert_eq!(answer(&read), Answer::MarkedRead(Ok(None)));
+    assert_eq!(answer(&read), went(None, HEAD));
     assert_eq!(
         about_marks(&read),
         [
@@ -194,8 +248,140 @@ fn a_change_i_never_read_is_unread_and_reading_it_at_its_head_makes_it_read_once
         ]
     );
     assert_eq!(stage.state(), Some(ReadState::Read));
-    assert_eq!(answer(&again), Answer::MarkedRead(Ok(Some(commit(HEAD)))));
+    assert_eq!(answer(&again), went(Some(HEAD), HEAD));
     assert_eq!(about_marks(&again), []);
+}
+
+#[test]
+fn a_mark_that_only_moves_forward_stays_when_the_head_has_nothing_past_it() {
+    let mut stage = Stage::new();
+    stage.mark_read(1, NEXT_HEAD);
+
+    // The change moved on, and the screen has the files of an earlier head still.
+    stage.deliver(2, LOCAL_HEAD);
+    let asked = stage.mark_read_forward(3, HEAD);
+    assert_eq!(asks_the_clone(&asked), [from_to(NEXT_HEAD, HEAD)]);
+    let stays = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
+    assert_eq!(answer(&stays), went(Some(NEXT_HEAD), NEXT_HEAD));
+    assert_eq!(about_marks(&stays), []);
+
+    // At one that has something past it, it goes there.
+    stage.mark_read_forward(4, LOCAL_HEAD);
+    let goes = stage.looked(NEXT_HEAD, LOCAL_HEAD, Ok(CommitsSince::Counted(1)));
+    assert_eq!(answer(&goes), went(Some(NEXT_HEAD), LOCAL_HEAD));
+    assert_eq!(stage.state(), Some(ReadState::Read));
+
+    // Whoever may move it anywhere takes it back, as an undo does, and no clone is asked.
+    let back = stage.mark_read(5, HEAD);
+    assert_eq!(asks_the_clone(&back), []);
+    assert_eq!(answer(&back), went(Some(LOCAL_HEAD), HEAD));
+}
+
+#[test]
+fn a_mark_that_moves_from_one_head_alone_stays_when_it_is_at_another_one() {
+    let mut stage = Stage::new();
+    let from = |head: &str| MarkMoves::From(commit(head));
+
+    // I read more since.
+    stage.mark_read(1, LOCAL_HEAD);
+    let stays = stage.mark_read_moving(2, HEAD, from(NEXT_HEAD));
+    assert_eq!(answer(&stays), went(Some(LOCAL_HEAD), LOCAL_HEAD));
+    assert_eq!(about_marks(&stays), []);
+    let change = stage.one.clone();
+    let not_removed = Request::MarkUnread {
+        change: change.clone(),
+        from: Some(commit(NEXT_HEAD)),
+    };
+    let stays = stage.ask(3, not_removed);
+    assert_eq!(answer(&stays), Answer::MarkedUnread(Ok(None)));
+    assert_eq!(about_marks(&stays), []);
+
+    // It is there still, so it goes back, and no clone is asked.
+    let goes = stage.mark_read_moving(4, HEAD, from(LOCAL_HEAD));
+    assert_eq!(asks_the_clone(&goes), []);
+    assert_eq!(answer(&goes), went(Some(LOCAL_HEAD), HEAD));
+    let removed = Request::MarkUnread {
+        change,
+        from: Some(commit(HEAD)),
+    };
+    let removed = stage.ask(5, removed);
+    assert_eq!(
+        answer(&removed),
+        Answer::MarkedUnread(Ok(Some(commit(HEAD))))
+    );
+
+    // There is none any more, and none is set.
+    let none = stage.mark_read_moving(6, NEXT_HEAD, from(HEAD));
+    assert_eq!(
+        answer(&none),
+        Answer::MarkedRead(Ok(MarkedRead {
+            was: None,
+            is: None
+        }))
+    );
+    assert_eq!(about_marks(&none), []);
+}
+
+#[test]
+fn a_mark_that_only_moves_forward_goes_at_once_when_there_is_none_or_it_is_there_already() {
+    let mut stage = Stage::new();
+
+    let first = stage.mark_read_forward(1, HEAD);
+    let again = stage.mark_read_forward(2, HEAD);
+
+    assert_eq!(answer(&first), went(None, HEAD));
+    assert_eq!(answer(&again), went(Some(HEAD), HEAD));
+    assert_eq!(asks_the_clone(&[first, again].concat()), []);
+}
+
+#[test]
+fn when_git_cannot_say_which_is_later_a_mark_that_moves_forward_goes_to_a_head_of_now_alone() {
+    let cannot_say = [Ok(CommitsSince::NotAnAncestor), Err(ReadError::NotFetched)];
+    for said in cannot_say {
+        // The branch was pushed again, and this is where it is now.
+        let mut stage = Stage::new();
+        stage.mark_read(1, HEAD);
+        stage.deliver(2, NEXT_HEAD);
+        stage.mark_read_forward(3, NEXT_HEAD);
+        stage.looked(HEAD, NEXT_HEAD, said.clone());
+        assert_eq!(stage.state(), Some(ReadState::Read), "{said:?}");
+
+        // It was pushed again since, and the one that I saw is from before.
+        let mut stage = Stage::new();
+        stage.mark_read(1, NEXT_HEAD);
+        stage.deliver(2, LOCAL_HEAD);
+        stage.mark_read_forward(3, HEAD);
+        let stays = stage.looked(NEXT_HEAD, HEAD, said.clone());
+        assert_eq!(about_marks(&stays), [], "{said:?}");
+    }
+}
+
+#[test]
+fn what_i_ask_of_the_read_mark_after_one_that_waits_for_its_clone_is_done_after_it() {
+    let mut stage = Stage::new();
+    stage.mark_read(1, HEAD);
+    stage.deliver(2, NEXT_HEAD);
+
+    let waits = stage.mark_read_forward(3, NEXT_HEAD);
+    let after_it = stage.mark_unread(4);
+    let answers = |outputs: &[Output]| {
+        let answers = outputs.iter().filter_map(|output| match output {
+            Output::Answer { answer, .. } => Some(answer.clone()),
+            _ => None,
+        });
+        answers.collect::<Vec<_>>()
+    };
+    assert_eq!(answers(&[waits, after_it].concat()), []);
+
+    let looked = stage.looked(HEAD, NEXT_HEAD, Ok(CommitsSince::Counted(PUSHED_COMMITS)));
+    assert_eq!(
+        answers(&looked),
+        [
+            went(Some(HEAD), NEXT_HEAD),
+            Answer::MarkedUnread(Ok(Some(commit(NEXT_HEAD)))),
+        ]
+    );
+    assert_eq!(stage.state(), Some(ReadState::Unread { new: None }));
 }
 
 #[test]
@@ -211,9 +397,16 @@ fn a_change_that_review_does_not_know_is_not_marked() {
         Request::MarkRead {
             change: unknown.clone(),
             head: commit(HEAD),
+            moves: MarkMoves::Anywhere,
         },
     );
-    let unread = stage.ask(1, Request::MarkUnread { change: unknown });
+    let unread = stage.ask(
+        1,
+        Request::MarkUnread {
+            change: unknown,
+            from: None,
+        },
+    );
 
     assert_eq!(answer(&read), Answer::MarkedRead(Err(refused.clone())));
     assert_eq!(answer(&unread), Answer::MarkedUnread(Err(refused)));
@@ -375,6 +568,65 @@ fn the_marks_of_a_change_that_went_are_kept_for_as_long_as_review_keeps_them() {
 }
 
 #[test]
+fn marks_whose_time_is_over_stay_at_the_start_until_every_source_looked_everywhere() {
+    let late = TimeDelta::days(komrade_review::ReviewConfig::KEEP_MARKS_DAYS).num_minutes() + 10;
+    let scene = Scene::new();
+    let one = scene.change(&scene.widgets(), "feature/one");
+    let marks = |gone_since: Option<i64>| {
+        let gone_since = gone_since.map(|minute| scene.at(minute));
+        ChangeMarks::new(one.clone(), Some(commit(HEAD)), gone_since)
+    };
+    let started = |gone_since: Option<i64>| {
+        let mut review = Review::new(Scene::config());
+        let loaded = LoadedChangeMarks {
+            marks: vec![marks(gone_since)],
+            not_read: Vec::new(),
+        };
+        let outputs = review.handle(Input::ChangeMarksLoaded(loaded), scene.at(late));
+        assert_eq!(about_marks(&outputs), []);
+        review
+    };
+    let looked_at_a_part = || {
+        let mut input = scene.stated(late, Vec::new());
+        if let Input::BranchesStated { stated, .. } = &mut input {
+            stated.looked = Looked::NotEverywhere;
+        }
+        input
+    };
+    let nothing_open = || Input::Delivered(scene.delivery(Vec::new()));
+
+    // The branch is found with the rest, though the forge answered long before.
+    let mut review = started(Some(1));
+    let answered = review.handle(nothing_open(), scene.at(late));
+    let a_part = review.handle(looked_at_a_part(), scene.at(late));
+    let branch = scene.checkout(&scene.widgets(), "feature/one");
+    let found = review.handle(scene.stated(late, vec![branch]), scene.at(late));
+    assert_eq!(about_marks(&answered), []);
+    assert_eq!(about_marks(&a_part), []);
+    assert_eq!(about_marks(&found), [Output::SaveChangeMarks(marks(None))]);
+
+    // No checkout has the branch, and the forge has not said whether its pull request is open.
+    let mut review = started(Some(1));
+    let searched = review.handle(scene.stated(late, Vec::new()), scene.at(late));
+    let answered = review.handle(nothing_open(), scene.at(late));
+    assert_eq!(about_marks(&searched), []);
+    assert_eq!(
+        about_marks(&answered),
+        [Output::RemoveChangeMarks(one.clone())]
+    );
+
+    // One that went while no daemon ran is gone from the moment that somebody can tell.
+    let mut review = started(None);
+    let searched = review.handle(scene.stated(late, Vec::new()), scene.at(late));
+    let answered = review.handle(nothing_open(), scene.at(late + 1));
+    assert_eq!(about_marks(&searched), []);
+    assert_eq!(
+        about_marks(&answered),
+        [Output::SaveChangeMarks(marks(Some(late + 1)))]
+    );
+}
+
+#[test]
 fn a_change_that_comes_back_keeps_its_marks_and_they_count_again() {
     let mut stage = Stage::new();
     stage.mark_read(1, HEAD);
@@ -404,9 +656,10 @@ fn marks_that_were_kept_are_taken_unless_a_mark_was_set_in_this_run() {
 
     stage.handle(
         2,
-        Input::ChangeMarksLoaded {
+        Input::ChangeMarksLoaded(LoadedChangeMarks {
             marks: vec![stage.marks(HEAD)],
-        },
+            not_read: Vec::new(),
+        }),
     );
 
     assert_eq!(stage.state(), Some(ReadState::Unread { new: None }));
@@ -420,9 +673,10 @@ fn marks_that_were_kept_of_a_change_that_is_known_read_it() {
     let mut review = Review::new(Scene::config());
 
     review.handle(
-        Input::ChangeMarksLoaded {
+        Input::ChangeMarksLoaded(LoadedChangeMarks {
             marks: vec![ChangeMarks::new(one.clone(), Some(commit(HEAD)), None)],
-        },
+            not_read: Vec::new(),
+        }),
         scene.at(0),
     );
     review.handle(

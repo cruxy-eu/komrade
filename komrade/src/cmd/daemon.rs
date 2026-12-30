@@ -270,8 +270,10 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             CmdError::failed(format!(
                 "The daemon does not start without its journal, which is kept in `{}`. Only when it is damaged: \
                  emptying the tables `journal_book` and `journal_entries` there begins a new journal, and leaves \
-                 everything else",
-                kept_in.display()
+                 everything else. Where the file itself is damaged, it stays as it is until you put back a copy, of \
+                 which komrade makes one in `{}` before each new version",
+                kept_in.display(),
+                dirs.archive_backups().display()
             ))
         })?;
     let mut control = review::mounted_on(

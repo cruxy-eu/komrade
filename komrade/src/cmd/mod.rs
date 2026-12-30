@@ -13,6 +13,7 @@ mod project;
 mod questions;
 mod radio;
 pub mod session;
+mod stamp;
 mod stop;
 mod typed_question;
 mod whoami;
@@ -20,6 +21,7 @@ pub mod workspace;
 
 pub use agent::{
     AgentClaudeArgs, AgentCliArg, AgentWatchArgs, agent_claude, agent_watch, hook, hook_that_waits,
+    hook_that_wakes,
 };
 pub use ask::{AskArgs, ask};
 pub use config::{ConfigViewArgs, view};
@@ -50,6 +52,7 @@ pub use session::{
     SessionStartArgs, list, open, prune, rm, session_end, session_read, session_rename,
     session_start,
 };
+pub use stamp::{StampAnswerArgs, StampResolveArgs, stamp_answer, stamp_resolve};
 pub use stop::{StopArgs, StopAskArgs, stop, stop_ask};
 pub use whoami::{WhoamiArgs, whoami};
 pub use workspace::{

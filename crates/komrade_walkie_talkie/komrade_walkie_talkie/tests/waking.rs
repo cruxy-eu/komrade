@@ -1,0 +1,340 @@
+//! For what an agent that does nothing begins a turn.
+
+mod common;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use common::{API, MAIN, Mail, agent, at, checking, note, process, replying};
+use komrade_walkie_talkie::{
+    Actor, AgentProcess, Kind, KnownMail, KnownWake, Moment, Output, Request, Resting, SendMessage,
+    Speaks, WaitToWake, Wake, WalkieTalkieEvent,
+};
+
+const WORKSPACE: &str = "kp/0.19/main";
+
+fn waits(since: u64) -> WaitToWake {
+    WaitToWake {
+        agent: process(),
+        conversation: "conversation-1".to_owned(),
+        since,
+    }
+}
+
+/// What the one that began at `since` for the agent at `MAIN` is answered.
+async fn wake(mail: &mut Mail, since: u64) -> Wake {
+    let wake = mail.wait_to_wake(agent(MAIN), waits(since)).await;
+    wake.unwrap()
+}
+
+fn now() -> Wake {
+    Wake::Now {
+        address: MAIN.parse().unwrap(),
+    }
+}
+
+fn escalation(request: &str, to: &str) -> SendMessage {
+    SendMessage {
+        kind: Kind::Escalation,
+        ..note(request, to, "It stands still")
+    }
+}
+
+/// The agent at `MAIN` asks the one at `API`, which replies.
+async fn asked_and_replied(mail: &mut Mail) {
+    let asked = mail.send(agent(MAIN), note("1", API, "Which base?")).await;
+    asked.unwrap();
+    let replied = mail.reply(agent(API), replying("2", 1, "Release")).await;
+    replied.unwrap();
+}
+
+#[tokio::test]
+async fn a_reply_to_what_the_agent_sent_wakes_it_and_a_note_waits() {
+    let mut mail = Mail::new();
+    let sent = mail.send(agent(API), note("0", MAIN, "Something")).await;
+    sent.unwrap();
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+}
+
+#[tokio::test]
+async fn whatever_i_write_to_an_agent_wakes_it() {
+    for to in [MAIN, WORKSPACE] {
+        let mut mail = Mail::new();
+        let sent = mail.send(Actor::Me, note("1", to, "Something")).await;
+        sent.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, now(), "{to}");
+
+        mail.check(agent(MAIN), checking("a")).await.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+        let more = mail.reply(Actor::Me, replying("2", 1, "And this")).await;
+        more.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, now(), "{to}: more of mine");
+    }
+
+    let mut mail = Mail::new();
+    let sent = mail.send(agent(MAIN), note("1", "tom", "Done?")).await;
+    sent.unwrap();
+    let replied = mail.reply(Actor::Me, replying("2", 1, "Yes")).await;
+    replied.unwrap();
+    assert_eq!(wake(&mut mail, 1).await, now());
+}
+
+#[tokio::test]
+async fn what_i_write_to_a_workspace_wakes_its_main_session_alone() {
+    let mut mail = Mail::new();
+    let sent = mail
+        .send(Actor::Me, note("1", WORKSPACE, "Something"))
+        .await;
+    sent.unwrap();
+    let other = mail.wait_to_wake(agent(API), waits(1)).await;
+    assert_eq!(other, Ok(Wake::NotYet));
+}
+
+#[tokio::test]
+async fn what_somebody_adds_to_their_own_message_as_a_reply_wakes_nobody() {
+    let mut mail = Mail::new();
+    let sent = mail.send(agent(API), note("1", MAIN, "Something")).await;
+    sent.unwrap();
+    let more = mail.reply(agent(API), replying("2", 1, "And this")).await;
+    more.unwrap();
+
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+}
+
+#[tokio::test]
+async fn an_escalation_wakes() {
+    for to in [MAIN, WORKSPACE] {
+        let mut mail = Mail::new();
+        let sent = mail.send(agent(API), escalation("1", to)).await;
+        sent.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, now());
+    }
+}
+
+#[tokio::test]
+async fn a_message_wakes_one_conversation_twice_at_most() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+
+    let mut woken = Vec::new();
+    for since in 1..=3 {
+        woken.push(wake(&mut mail, since).await);
+        mail.wait(1);
+    }
+    assert_eq!(woken, [now(), now(), Wake::NotYet]);
+
+    let another = WaitToWake {
+        conversation: "conversation-2".to_owned(),
+        ..waits(4)
+    };
+    let woken = mail.wait_to_wake(agent(MAIN), another).await;
+    assert_eq!(woken, Ok(now()), "it knows nothing of it");
+}
+
+#[tokio::test]
+async fn two_that_ask_around_the_end_of_one_turn_wake_the_agent_once() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+    assert_eq!(wake(&mut mail, 1).await, now(), "its answer was lost");
+    assert_eq!(wake(&mut mail, 2).await, Wake::NotYet);
+
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+    let ends = at(Moment::TurnEnd, "before", 9);
+    mail.take(agent(MAIN), ends).await.unwrap();
+    assert_eq!(wake(&mut mail, 2).await, Wake::NotYet);
+
+    // It leaves its mail alone in the turn that begins, and is woken once more.
+    let began = at(Moment::Prompt, "woken", 10);
+    mail.take(agent(MAIN), began).await.unwrap();
+    assert_eq!(wake(&mut mail, 3).await, now());
+}
+
+/// The agent at `MAIN`, which rests since `since` as the sessions say.
+fn resting(conversation: &str, since: DateTime<Utc>) -> Resting {
+    Resting {
+        session: MAIN.into(),
+        address: MAIN.parse().unwrap(),
+        agent: process(),
+        conversation: conversation.to_owned(),
+        since,
+    }
+}
+
+/// Since when `agent` cannot be woken, by a daemon that runs for an hour.
+fn cannot_be_woken(mail: &mut Mail, agent: &Resting) -> Option<DateTime<Utc>> {
+    after_a_start(mail, agent, TimeDelta::hours(1))
+}
+
+fn after_a_start(mail: &mut Mail, agent: &Resting, up_for: TimeDelta) -> Option<DateTime<Utc>> {
+    let resting = vec![agent.clone()];
+    let all = mail
+        .walkie_talkie
+        .cannot_be_woken(resting, up_for, mail.now);
+    all.first().map(|(_, since)| *since)
+}
+
+fn went_on(outputs: &[Output]) -> bool {
+    let went_on = WalkieTalkieEvent::AgentWentOn {
+        session: MAIN.into(),
+    };
+    outputs.contains(&Output::Event(went_on))
+}
+
+/// A hook of the agent at `MAIN` is heard, and what that says.
+fn hook(mail: &mut Mail, moment: Moment) -> Vec<Output> {
+    let KnownMail::NotKnown { addresses } = mail.walkie_talkie.mail_of(&MAIN.into()) else {
+        panic!("something is unread");
+    };
+    let take = Request::Take {
+        take: at(moment, "p", 10),
+        speaks: Speaks::ForTheAgent,
+        addresses,
+    };
+    mail.asked(agent(MAIN), take).1
+}
+
+#[tokio::test]
+async fn an_agent_for_which_nobody_asks_any_more_cannot_be_woken_until_it_goes_on() {
+    let mut mail = Mail::new();
+    let rests = resting("conversation-1", mail.now);
+    asked_and_replied(&mut mail).await;
+    mail.wait(5);
+    let told_at = mail.now;
+    assert_eq!(wake(&mut mail, 1).await, now());
+    mail.now += TimeDelta::seconds(34);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), None, "it may ask again");
+    mail.now += TimeDelta::seconds(1);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), Some(told_at));
+
+    let looked_at = resting("conversation-1", mail.now);
+    assert_eq!(cannot_be_woken(&mut mail, &looked_at), Some(told_at));
+
+    assert!(went_on(&hook(&mut mail, Moment::Prompt)));
+    assert_eq!(cannot_be_woken(&mut mail, &rests), None);
+}
+
+#[tokio::test]
+async fn an_agent_of_which_nothing_was_said_goes_on_without_a_word() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert!(!went_on(&hook(&mut mail, Moment::Prompt)));
+}
+
+#[tokio::test]
+async fn an_agent_whose_turn_failed_cannot_be_woken_and_its_mail_still_waits() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    let woken = at(Moment::Prompt, "woken", 10);
+    mail.take(agent(MAIN), woken).await.unwrap();
+    mail.printed(agent(MAIN), 10, 11).await;
+    mail.wait(5);
+
+    // It was its first turn, so nobody ever waited for it.
+    let failed = resting("conversation-1", mail.now);
+    assert_eq!(cannot_be_woken(&mut mail, &failed), None, "just now");
+    mail.wait(1);
+    assert_eq!(cannot_be_woken(&mut mail, &failed), Some(failed.since));
+    assert!(mail.is_worth_a_turn(agent(MAIN)).await);
+
+    // It went on with what it was handed before it failed.
+    let went_on = at(Moment::ToolBoundary, "woken", 12);
+    mail.take(agent(MAIN), went_on).await.unwrap();
+    assert!(!mail.is_worth_a_turn(agent(MAIN)).await);
+}
+
+#[tokio::test]
+async fn a_daemon_that_starts_leaves_time_to_ask_and_then_knows_who_cannot_be_woken() {
+    let mut mail = Mail::new();
+    let rests = resting("conversation-1", mail.now);
+    mail.wait(60);
+    let early = after_a_start(&mut mail, &rests, TimeDelta::seconds(34));
+    assert_eq!(early, None);
+    let later = after_a_start(&mut mail, &rests, TimeDelta::seconds(35));
+    assert_eq!(later, Some(rests.since));
+
+    wake(&mut mail, 1).await;
+    assert_eq!(cannot_be_woken(&mut mail, &rests), None, "one waits");
+    // The first turn of another conversation failed, and the one that waits does so for the one before.
+    let another = resting("conversation-2", rests.since);
+    assert_eq!(cannot_be_woken(&mut mail, &another), Some(rests.since));
+}
+
+#[tokio::test]
+async fn a_note_is_not_worth_a_turn() {
+    let mut mail = Mail::new();
+    wake(&mut mail, 1).await;
+    let sent = mail.send(agent(API), note("0", MAIN, "Something")).await;
+    sent.unwrap();
+    assert!(!mail.is_worth_a_turn(agent(MAIN)).await);
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+}
+
+#[tokio::test]
+async fn what_the_agent_has_does_not_wake_it() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    let take = at(Moment::ToolBoundary, "p", 10);
+    mail.take(agent(MAIN), take).await.unwrap();
+    mail.printed(agent(MAIN), 10, 11).await;
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    mail.check(agent(MAIN), checking("a")).await.unwrap();
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+}
+
+#[tokio::test]
+async fn the_mail_that_woke_an_agent_is_handed_over_in_the_turn_that_it_began() {
+    let mut mail = Mail::new();
+    asked_and_replied(&mut mail).await;
+    assert_eq!(wake(&mut mail, 1).await, now());
+
+    let take = at(Moment::Prompt, "woken", 10);
+    let handed = common::handed(mail.take(agent(MAIN), take).await.unwrap());
+
+    assert_eq!(handed.messages.len(), 1);
+}
+
+#[tokio::test]
+async fn the_one_that_began_last_waits_and_those_before_it_are_let_go() {
+    let mut mail = Mail::new();
+    assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+    assert_eq!(wake(&mut mail, 2).await, Wake::NotYet);
+    asked_and_replied(&mut mail).await;
+
+    assert_eq!(wake(&mut mail, 1).await, Wake::LetGo);
+    assert_eq!(wake(&mut mail, 2).await, now());
+
+    let another_start = WaitToWake {
+        agent: AgentProcess {
+            run: "run-2".to_owned(),
+            process: 1,
+        },
+        ..waits(1)
+    };
+    let woken = mail.wait_to_wake(agent(MAIN), another_start).await;
+    assert_eq!(woken, Ok(now()), "the clock of the machine began anew");
+}
+
+#[tokio::test]
+async fn without_mail_nothing_is_read_until_some_arrives() {
+    let mut mail = Mail::new();
+    let known = |mail: &mut Mail| {
+        let now = mail.now;
+        mail.walkie_talkie
+            .waits_to_wake(&MAIN.into(), &waits(1), now)
+    };
+    assert!(matches!(known(&mut mail), KnownWake::NotKnown { .. }));
+
+    wake(&mut mail, 1).await;
+    assert_eq!(known(&mut mail), KnownWake::Nothing);
+
+    asked_and_replied(&mut mail).await;
+    assert!(matches!(known(&mut mail), KnownWake::NotKnown { .. }));
+}

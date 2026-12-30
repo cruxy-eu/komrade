@@ -7,9 +7,10 @@ use chrono::TimeDelta;
 use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    AskOutcome, AskedBecause, ChangeId, Delivery, Extent, FeedError, FeedNews, ForgeAsked,
-    ForgeHost, ForgeItem, ForgeQuestion, FoundTitles, ItemText, MergedBranch, MergedPullRequest,
-    MergesFound, PullRequestFeed, PullRequestId, PullRequestSummary, TitleWords, Unmerged,
+    AskOutcome, AskedBecause, ChangeId, ContentError, Delivery, Extent, FeedError, FeedNews,
+    ForgeAsked, ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, FoundTitles, ItemText,
+    MergedBranch, MergedPullRequest, MergesFound, PullRequestContent, PullRequestFeed,
+    PullRequestId, PullRequestSummary, TitleWords, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -60,6 +61,9 @@ struct Forge {
     asked_after: Vec<ChangeId>,
     items: Vec<ForgeItem>,
     texts: BTreeMap<(Repository, ItemNumber), ItemText>,
+    contents: BTreeMap<PullRequestId, ForgeContent>,
+    /// The pull requests whose content it was asked for, in that order.
+    read: Vec<PullRequestId>,
     /// The numbers that it was asked to look up, in that order.
     looked_up: Vec<ItemNumber>,
     /// The words that it was asked to look for in titles, in that order.
@@ -108,6 +112,8 @@ impl MemoryFeed {
                     asked_after: Vec::new(),
                     items: Vec::new(),
                     texts: BTreeMap::new(),
+                    contents: BTreeMap::new(),
+                    read: Vec::new(),
                     looked_up: Vec::new(),
                     searched: Vec::new(),
                     rounds: 0,
@@ -156,6 +162,17 @@ impl MemoryFeed {
     /// What has `number` in `repository` says `text`, for whoever asks for it.
     pub fn hold_text(&self, repository: Repository, number: ItemNumber, text: ItemText) {
         self.forge().texts.insert((repository, number), text);
+    }
+
+    /// The forge says `content` of `pull_request` from now on, for whoever asks. Of one that it was told nothing of, it says
+    /// that it has no such pull request.
+    pub fn hold_content(&self, pull_request: PullRequestId, content: ForgeContent) {
+        self.forge().contents.insert(pull_request, content);
+    }
+
+    /// The pull requests that review asked the content of, in that order.
+    pub fn contents_read(&self) -> Vec<PullRequestId> {
+        self.forge().read.clone()
     }
 
     /// The numbers that review looked up because someone waits for the answer, in that order.
@@ -268,14 +285,19 @@ impl MemoryFeed {
     }
 
     /// Whether the forge answers `question` for the one who waits, which it says either way.
-    fn answers_to(&self, forge: &Forge, question: ForgeQuestion) -> exn::Result<(), FeedError> {
+    fn answers_to(
+        &self,
+        forge: &Forge,
+        question: ForgeQuestion,
+        because: AskedBecause,
+    ) -> exn::Result<(), FeedError> {
         let (outcome, answers) = if forge.silent {
             let no_answer = AskOutcome::Unreachable { points: None };
             (no_answer, Err(Exn::new(is_silent())))
         } else {
             (ANSWERED, Ok(()))
         };
-        self.say_question(question, AskedBecause::SomebodyWaits, outcome);
+        self.say_question(question, because, outcome);
         answers
     }
 
@@ -338,7 +360,7 @@ impl PullRequestFeed for MemoryFeed {
         let question = ForgeQuestion::Merges {
             branches: branches.len(),
         };
-        self.answers_to(&forge, question)?;
+        self.answers_to(&forge, question, AskedBecause::SomebodyWaits)?;
         Ok(branches
             .iter()
             .map(|change| forge.merged_from(change))
@@ -357,7 +379,7 @@ impl PullRequestFeed for MemoryFeed {
             number,
             repositories: repositories.len(),
         };
-        self.answers_to(&forge, question)?;
+        self.answers_to(&forge, question, AskedBecause::SomebodyWaits)?;
         let in_each = repositories.into_iter().map(|repository| {
             let mut items = forge.items.iter();
             let item = items.find(|it| it.number == number && it.repository == repository);
@@ -378,7 +400,7 @@ impl PullRequestFeed for MemoryFeed {
         let question = ForgeQuestion::Titles {
             repositories: repositories.len(),
         };
-        self.answers_to(&forge, question)?;
+        self.answers_to(&forge, question, AskedBecause::SomebodyWaits)?;
         let is_meant =
             |it: &&ForgeItem| repositories.contains(&it.repository) && words.are_in(&it.title);
         Ok(FoundTitles {
@@ -398,7 +420,7 @@ impl PullRequestFeed for MemoryFeed {
             number,
             repository: repository.clone(),
         };
-        self.answers_to(&forge, question)?;
+        self.answers_to(&forge, question, AskedBecause::SomebodyWaits)?;
         Ok(forge.texts.get(&(repository, number)).cloned())
     }
 
@@ -408,6 +430,32 @@ impl PullRequestFeed for MemoryFeed {
 
     async fn next(&self) -> exn::Result<FeedNews, FeedError> {
         self.shared.delivered.next().await.map_err(Exn::new)
+    }
+}
+
+impl PullRequestContent for MemoryFeed {
+    async fn content(
+        &self,
+        pull_request: PullRequestId,
+    ) -> exn::Result<ForgeContent, ContentError> {
+        self.forge().read.push(pull_request.clone());
+        self.answers().await;
+        let forge = self.forge();
+        if let Ok(number) = ItemNumber::new(pull_request.number.get()) {
+            let question = ForgeQuestion::Content {
+                number,
+                repository: pull_request.repository.clone(),
+            };
+            self.answers_to(&forge, question, AskedBecause::PullRequestLookedAt)
+                .map_err(|error| {
+                    let on_top = ContentError::NotAnswered {
+                        error: (*error).clone(),
+                    };
+                    error.raise(on_top)
+                })?;
+        }
+        let content = forge.contents.get(&pull_request).cloned();
+        content.ok_or_else(|| Exn::new(ContentError::NoPullRequest))
     }
 }
 

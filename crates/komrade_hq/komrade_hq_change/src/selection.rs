@@ -4,7 +4,9 @@
 //! its line. A row is a row of the list that the code draws: of the diff of one file, the header of each hunk and
 //! then its rows; of every file, the rows of [`AllFiles`]. Laying the code out another way makes other rows, so it
 //! ends the selection; scrolling, zooming and drawing only the rows in sight change none. When the files of a change
-//! arrive, it is at the rows that hold now what it was at.
+//! arrive, it is at the rows that hold now what it held, and it ends when it is not certain which ones these are.
+//!
+//! A selection that holds no character is the mark on a line: a click leaves one.
 //!
 //! A selection stays on one side of the code: in two columns, the old side or the new one, as a forge does.
 //! It holds the code of its lines alone, joined by a line break: no number, no sign and no header of a hunk.
@@ -13,7 +15,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use komrade_hq_shell::FilePath;
-use komrade_review_diff::Layout;
+use komrade_review_diff::{Layout, LineKind};
 
 use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part};
 use crate::view::{Code, CodeCell, CodeRow, DiffView};
@@ -62,6 +64,14 @@ impl CodePoint {
     fn order(&self) -> (usize, usize) {
         (self.row, self.column)
     }
+}
+
+/// How far the mouse moves with its button down before that is a drag, in points: less is a click.
+pub const DRAGS_FROM: f32 = 4.;
+
+/// Whether the mouse, which moved by `x` and `y` points since its button went down, drags.
+pub fn is_a_drag(x: f32, y: f32) -> bool {
+    x.hypot(y) >= DRAGS_FROM
 }
 
 /// How I pressed the mouse on the code.
@@ -382,6 +392,49 @@ pub(crate) fn outlasts_the_opening(
             }
         },
     }
+}
+
+/// How many lines before and after a selection say which one of several copies it is.
+const AROUND_A_SELECTION: usize = 3;
+
+/// Where the lines `lines` of the diff `before` start in `now`, a diff of the same file at another head: the only ones that
+/// are the same on `side`, or the only ones with the same lines around them. None when they are not there, when it is not
+/// certain which ones they are, and when the header of a hunk is among them.
+pub(crate) fn same_lines(
+    before: &DiffView,
+    now: &DiffView,
+    lines: Range<usize>,
+    side: Side,
+) -> Option<usize> {
+    if before.layout != now.layout {
+        return None;
+    }
+    // The header of a hunk is no line, so what is around a selection ends there.
+    let texts = |diff: &DiffView| -> Vec<Option<(bool, Option<String>)>> {
+        let rows = diff.lines().map(|row| {
+            let cell = side.of(row?);
+            let is_old = cell.is_some_and(|cell| cell.kind == LineKind::Removed);
+            Some((is_old, cell.map(|cell| cell.text.to_string())))
+        });
+        rows.collect()
+    };
+    let (was, is) = (texts(before), texts(now));
+    let held = was.get(lines.clone())?;
+    if held.is_empty() || held.iter().any(Option::is_none) {
+        return None;
+    }
+    (0..=AROUND_A_SELECTION).find_map(|around| {
+        let above = was[..lines.start].iter().rev().take(around);
+        let above = above.take_while(|it| it.is_some()).count();
+        let below = was[lines.end..].iter().take(around);
+        let below = below.take_while(|it| it.is_some()).count();
+        let run = &was[lines.start - above..lines.end + below];
+        let mut there = is.windows(run.len()).enumerate();
+        let mut there = there.by_ref().filter(|(_, it)| *it == run);
+        let (at, _) = there.next()?;
+        let copies = was.windows(run.len()).filter(|it| *it == run).count();
+        (there.next().is_none() && copies == 1).then_some(at + above)
+    })
 }
 
 /// The line that `row` shows on `side`, or on the other one when it has none there, with the side it is on.

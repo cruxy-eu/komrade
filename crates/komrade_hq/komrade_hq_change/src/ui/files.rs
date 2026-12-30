@@ -7,13 +7,16 @@ use gpui::{
     AnyElement, Div, IntoElement, SharedString, Stateful, UniformListScrollHandle, div, prelude::*,
     px, uniform_list,
 };
+use gpui_component::tooltip::Tooltip;
 use komrade_hq_theme::bits::HEAD_HEIGHT;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::FileStatus;
 
 use super::{Run, head};
+use crate::list::StampsView;
 use crate::options::FileTree;
 use crate::side::{ChangedView, Listing, SideView};
+use crate::since::{MarksView, Shows};
 use crate::state::ChangeCommand;
 use crate::tree::{FolderView, TreeRow, UnchangedFile};
 use crate::view::{FileView, Fold};
@@ -36,6 +39,7 @@ const PAST_THE_CHEVRON: f32 = 19.;
 pub(super) fn files(
     scroll: &UniformListScrollHandle,
     side: &SideView,
+    stamps: &Rc<StampsView>,
     width: f32,
     theme: &Theme,
     run: &Run,
@@ -59,6 +63,20 @@ pub(super) fn files(
                 .flex_none()
                 .child(head::files_button(FileTree::Shown, theme, run)),
         );
+    let marks = side.marks.as_ref();
+    let marks = marks.filter(|_| side.listing == Listing::Changed);
+    let note = |words: String| {
+        div()
+            .flex_none()
+            .px(px(18.))
+            .py(px(8.))
+            .text_size(theme.small_size)
+            .child(words)
+    };
+    let since_my_look = marks.and_then(words::marks_note).map(|words| {
+        let note = note(words).pt(px(0.)).text_color(theme.muted);
+        note.debug_selector(|| "since-my-last-look".to_owned())
+    });
     div()
         .w(px(width))
         .flex_none()
@@ -68,16 +86,59 @@ pub(super) fn files(
         .border_color(theme.line)
         .bg(theme.panel)
         .child(head)
-        .child(tree(scroll, side, theme, run))
-        .children(side.note.as_ref().map(|note| {
-            div()
-                .flex_none()
-                .px(px(18.))
-                .py(px(8.))
-                .text_size(theme.small_size)
-                .text_color(theme.faint)
-                .child(words::side_note(note))
-        }))
+        .children(marks.map(|marks| how_i_stand(marks, theme, run)))
+        .children(since_my_look)
+        .child(tree(scroll, side, stamps, theme, run))
+        .children(
+            side.note
+                .as_ref()
+                .map(|why| note(words::side_note(why)).text_color(theme.faint)),
+        )
+}
+
+/// How many of the files I viewed, and the switch between the new ones and all, when some are told apart as new.
+fn how_i_stand(marks: &MarksView, theme: &Theme, run: &Run) -> Div {
+    let switch = marks.new.map(|_| {
+        div()
+            .flex()
+            .flex_none()
+            .ml_auto()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.line)
+            .overflow_hidden()
+            .children([Shows::New, Shows::All].map(|it| shows_button(it, marks, theme, run)))
+    });
+    div()
+        .h(px(ROW))
+        .flex()
+        .flex_none()
+        .items_center()
+        .pl(px(18.))
+        .pr(px(10.))
+        .mb(px(4.))
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .child(words::viewed(marks))
+        .children(switch)
+}
+
+fn shows_button(shows: Shows, marks: &MarksView, theme: &Theme, run: &Run) -> Stateful<Div> {
+    let run = Rc::clone(run);
+    let words = words::shows(shows);
+    let button = div()
+        .id(words)
+        .debug_selector(move || format!("shows:{words}"))
+        .px(px(9.))
+        .py(px(2.))
+        .child(words);
+    if marks.shows == shows {
+        return button.bg(theme.select).text_color(theme.text);
+    }
+    button
+        .cursor_pointer()
+        .hover(|it| it.text_color(theme.text))
+        .on_click(move |_, window, cx| run(ChangeCommand::Show { shows }, window, cx))
 }
 
 /// The button that lists `listing`, with how many files changed at the one that lists those.
@@ -132,6 +193,7 @@ fn sum(changed: Option<ChangedView>, theme: &Theme) -> Div {
 fn tree(
     scroll: &UniformListScrollHandle,
     side: &SideView,
+    stamps: &Rc<StampsView>,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -139,6 +201,7 @@ fn tree(
     let at = side.at.and_then(|at| tree.sight_of(at));
     let drawn_in = Rc::new(theme.clone());
     let run = Rc::clone(run);
+    let stamps = Rc::clone(stamps);
     uniform_list("files", tree.shown.len(), move |range, _, _| {
         range
             .filter_map(|sight| {
@@ -153,7 +216,8 @@ fn tree(
                         self::folder(folder, fold, selection, &drawn_in, &run).into_any_element()
                     }
                     TreeRow::File(file) => {
-                        self::file(file, selection, &drawn_in, &run).into_any_element()
+                        self::file(file, stamps.not_sent_in(file), selection, &drawn_in, &run)
+                            .into_any_element()
                     }
                     TreeRow::Unchanged(file) => {
                         unchanged(file, selection, &drawn_in, &run).into_any_element()
@@ -252,7 +316,14 @@ fn folder(
         .child(div().min_w_0().truncate().child(folder.name.clone()))
 }
 
-fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stateful<Div> {
+/// A file that changed, with how many of its stamps were not sent, `not_sent`, and how it changed.
+fn file(
+    file: &FileView,
+    not_sent: usize,
+    selection: Selection,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
     let path = file.path.clone();
     let name = div().min_w_0().truncate().child(file.name.clone());
     let name = if file.status == FileStatus::Deleted {
@@ -270,18 +341,48 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
             let run = Rc::clone(run);
             move |_, window, cx| run(ChangeCommand::SelectFile { path: path.clone() }, window, cx)
         })
-        .child(Icon::File.in_colour(theme.faint).size(px(15.)))
-        .child(name)
-        .children(
-            file.unseen
-                .then(|| div().flex_none().text_color(theme.yellow).child("•")),
+        .child(
+            match file.stands.is_viewed {
+                true => Icon::Check.in_colour(theme.accent_text),
+                false => Icon::File.in_colour(theme.faint),
+            }
+            .size(px(15.)),
         )
+        .child(name)
+        // The check of one that I viewed says more than that it is new.
+        .children((file.stands.is_new && !file.stands.is_viewed).then(|| {
+            let named = format!("is-new:{}", file.path);
+            div()
+                .debug_selector(move || named)
+                .flex_none()
+                .text_color(theme.yellow)
+                .child("•")
+        }))
         .child(
             div()
                 .ml_auto()
+                .flex()
                 .flex_none()
+                .items_center()
+                .gap(px(8.))
                 .text_size(px(11.5))
                 .text_color(theme.accent_text)
+                .children((not_sent > 0).then(|| {
+                    let named = format!("not-sent:{}", file.path_in_repository);
+                    let number = div()
+                        .id("not-sent")
+                        .debug_selector(move || named)
+                        .px(px(5.))
+                        .rounded(px(7.))
+                        .bg(theme.accent)
+                        .text_color(theme.bg)
+                        .child(not_sent.to_string());
+                    match file.stands.is_kept {
+                        true => number
+                            .tooltip(|window, cx| Tooltip::new(words::KEPT_HERE).build(window, cx)),
+                        false => number,
+                    }
+                }))
                 .child(words::file_mark(&file.status)),
         )
 }

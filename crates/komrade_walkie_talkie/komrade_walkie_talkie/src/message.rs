@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId, SafehouseId, SessionId, WorkspaceAddress};
+use komrade_kernel::{Address, MessageId, RequestId, SafehouseId, SessionId, WorkspaceAddress};
 
-use crate::text::{Body, RequestId, Subject};
+use crate::text::{Body, Subject};
 
 /// What kind of message it is. What asks something and what answers are notes like any other: the words say it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

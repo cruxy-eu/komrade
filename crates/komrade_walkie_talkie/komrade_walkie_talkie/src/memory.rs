@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use komrade_kernel::{Address, MessageId, SafehouseId};
+use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::contracts::{
     Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
@@ -12,7 +12,6 @@ use crate::contracts::{
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
 use crate::scope::{Filed, Scope};
-use crate::text::RequestId;
 
 /// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
 #[derive(Debug, Clone, Default)]

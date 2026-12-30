@@ -54,7 +54,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Open, here** | I can answer it from the list. |
 | **Open, in its terminal** | It asks in its terminal alone: nobody would take an answer from here now. |
 | **Answered** | I answered from here, and its agent does not have it yet. |
-| **Over** | It ended, with how: answered from here, in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
+| **Over** | It ended, with how: answered from here, answered from here [with no agent there to read it](#who-works-on-while-it-asks), in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
 
 What I answered and where the question can be answered are two facts, and the list says both.
 So one that I answered and whose asker is silent says my answer, and that it asks in its terminal.
@@ -65,7 +65,7 @@ These are all the steps:
 |---|---|---|---|---|
 | The same is asked again | Stays | Open, here. Answered when I had answered before. | Stays | Stays over |
 | Its asker waits for the answer | Is told that it is open | Open, here, or answered, as when it is asked again | Is told the answer, once that is [kept](#what-is-kept) | Is told that it is over |
-| I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that | Refused, with how it ended |
+| I answer | Answered | Refused: go to its terminal | Answered with the new one, until its asker was told the one before. Refused after that, until it is over | Refused, with how it ended, unless it [takes the place of my last answer](#another-answer) |
 | Its asker is not heard for 45 seconds | Open, in its terminal | Stays | Open, in its terminal, and the list still says my answer | |
 | Its [dialog ended](#the-dialog-of-a-question) with an answer | Over: in its terminal | Over: in its terminal, or answered when that is what I had answered | Over: answered when it ended with my answer, and in its terminal otherwise | Said with what, where that was not known |
 | Its dialog ended with an answer that cannot be read | Over: in its terminal, and with what is not known | The same | The same | Said so, where not even that was known |
@@ -78,7 +78,7 @@ These are all the steps:
 - **Only `dialog-ended` says that an answer arrived in a dialog.**
   That a hook took it says nothing of what the agent CLI did with it.
 - **I can correct an answer that nobody was told.**
-  Once its asker was told, it may be in the dialog already, and another one would come too late.
+  Once its asker was told, it may be in the dialog already, so another one waits until the question is over, and reaches its agent [in another way](#another-answer).
 - **45 seconds are of the time that the machine is awake.**
   A machine that slept silenced nobody.
 - **That an agent went on is told by what it did since it asked**, and never by what it does now: it may ask something else by then.
@@ -99,7 +99,7 @@ These are all the steps:
   That its agent went on, or is gone, says least, then that nothing was answered, then that something was, and with what is all there is to say.
   So an answer in the terminal that is heard after an interrupt counts.
 - One that is over never comes back.
-  The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
+  The daemon knows the last 1,000 and each one whose agent is still to be told a [change](#another-answer), and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
   So it is with one that cannot be a question here, such as one with nine parts.
@@ -113,6 +113,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
   It ends when its agent has my answer, or when its agent is gone, also when the session stays.
   An answer that nobody has by then is first sent to the session as mail, at once, and the question ends as answered.
   When the session has ended too, nobody is left to have it: the question ends as one whose agent is gone, and [the log](#what-is-kept) has my answer.
+  When the session is there and no agent of komrade runs in it, the question ends as answered with nobody there to read it, and I am told: HQ says it in a [toast](hq.md#toasts), and the log says it for when I was away.
+  The mail stays, for an agent that starts there, and the log goes on saying how it was then.
   An agent that only ended its turn, or that I interrupted, is not gone, and one that was started again is another one, which asks again when it still wants to know.
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
@@ -127,7 +129,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
    It is sent once [kept](#what-is-kept), repeats the question, and ends it as answered.
    From the moment it is sent, no other answer takes its place, and a command that waits is told that the question is open until the mail has arrived or failed.
    When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
-   It may have arrived by then, so no other answer takes its place either.
+   One that was surely not sent, as to a full mailbox, can be corrected meanwhile.
+   When nobody knows it, it may have arrived, so no other answer takes its place, also when a later try finds no mailbox.
    A failure that lasts, such as a full mailbox, keeps the question open until the mail is through or the session has ended.
 3. A free session has no mail, so my answer stays on the list until a command waits for it again, or its agent is gone.
 
@@ -136,7 +139,35 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 - A command that waits for one that is over and that I answered is told the answer, also when its agent was gone before it had it.
 - The command ends when its agent does: it would print the answer to nobody.
 - After a restart the 45 seconds begin anew.
-- An agent whose turn is over is not [woken](../plan.md#b3-delivery) yet, so it has the answer in its next turn.
+- **An agent whose turn is over is woken by the answer.**
+  Its command runs in the background, and Claude Code begins a turn when that ends, which was seen after an hour too.
+  When no command waits any more, the mail with the answer [wakes it](walkie-talkie.md#who-is-woken).
+
+### Another answer
+
+**What I answered can be changed after its agent went on with it**, also when it asked in a dialog.
+The question stays over, and how it ended stays too.
+
+- **My second answer names the one that it takes the place of**, by the moment at which I gave that.
+  One that names another than the last is refused, and is told the last one: I may have answered in another window.
+  The same answer again changes nothing while its agent has it, and goes out once more when it did not reach it.
+- **Whoever asked gets it as mail**, as a [note](walkie-talkie.md#types) from me, once it is [kept](#what-is-kept).
+  Its agent may have acted on the first one, so the mail says in its first line that this one takes its place, and has both.
+  The one before is the last that reached its agent: when none did, as after it went on without an answer, the mail is that of a first answer, and when nobody knows it, it says so.
+- **It is sent until its session has it.**
+  When it cannot be sent, or that is not known, it is tried again after 45 seconds, also after a restart.
+  Of two in a row the second goes out after the first, because it names it.
+  Its request has the moment of the answer in its name, so the mail never takes one change for another.
+- **It is refused when it is too long for a message**, with how long it is.
+- **It is refused when it would reach nobody**: the session that asked has ended, or has no mail, as a free one.
+  When the session ends before it has the mail, the log says that nobody was told.
+  When it goes to a session in which no agent of komrade runs, I am told as with a first answer.
+- **What cannot be undone takes none**, as its agent said when it asked.
+- *Assumed*: **an answer in the terminal cannot be changed from here.**
+  It is what the agent says of its dialog, and has no answer from here that another one could name.
+- *Assumed*: of a question that is not over there is none yet.
+  It ends a moment after its asker was told.
+- However long ago the question ended, the daemon reads it from the [decision log](#the-decision-log) and takes one.
 
 ### The dialog of a question
 
@@ -180,19 +211,23 @@ A CLI may number its dialogs anew in each start, and they are other questions al
 ## Who stands still in a terminal
 
 An agent that waits for me, and of which no question is on the list, is in the list all the same, as "asks in its terminal": with its question, a permission or a login that it needs.
+**An agent that has mail and could not be [woken](../architecture/agents.md#how-mail-reaches-an-agent) for it is there too**, until it goes on: I write anything to it, and it has its mail.
+It is there once: while a question of it is open that I did not answer, its mail has no row, because my answer begins a turn too.
+
 It is there after three seconds, because its question may be about to come, and each helper has a row of its own.
 It stays there while its session cannot be read, and a clock that is set back hides it for no longer than those three seconds.
 The dialog of a helper may be on no screen: it can be answered from the list, and its terminal shows nothing.
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
-It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
-For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
+It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more, or the mail that one goes on which could not be woken.
+For what no agent reports, as one that crashed or that began no turn for its mail, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
 It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**
 The list says whether it is known of every agent if it stands still.
 When a session cannot be read, or no look was through in time, there may be more than it names.
+The mail has a shorter time of its own, so that a slow one hides no permission and no login: its rows are missing then, until the next look.
 
 ## How I notice
 
@@ -212,7 +247,8 @@ When a session cannot be read, or no look was through in time, there may be more
 | `find-question` | A session | Finds the questions that it asked with a command, by the beginning of their ID, also those that are over. One of a dialog is none of them. |
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
-| `answer` | Me | Answers, and returns once the answer is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
+| `answer` | Me | Answers, or puts [another answer](#another-answer) in the place of the one that it names, and returns once that is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
+| `read-question` | Me | Reads one question by its whole ID, open or over, however long ago it ended. It is refused as `answer` is. |
 | `read-log` | Me | Reads 50 questions of the [decision log](#the-decision-log): the last ones, or those that ended before a question that it names. It is refused as `answer` is. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, how the last ones ended, and whether what is asked and decided now is kept.
@@ -263,6 +299,8 @@ It has every question that is over, the one that ended last first, whoever decid
   Whoever shows a row needs nothing else for it.
 - Of one that ended in another way than with my answer, what I had answered from here is in it too.
   When nothing says how its dialog ended, the log says that it is not known whether its agent took that.
+- **When I changed my answer, all of them are in it**, in the order in which I gave them, and the last one counts.
+  Each change says whether its agent was told, and of the first answer it follows from how the question ended.
 - **What is known later is put right**, also when the daemon started again meanwhile: the log then says with what the dialog ended, and when the question ended.
 - **A question whose dialog showed more than is kept says so there too**, as one with a text that was cut.
 - Order and day are those of the end, as the agent CLI said it, also when the daemon hears it the next day.
@@ -274,6 +312,6 @@ It has every question that is over, the one that ended last first, whoever decid
 
 | Aggregate | Root | Identifier | Holds | Invariants |
 |---|---|---|---|---|
-| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, and how it ended. | The answer that its asker was told counts. Only what its agent did ends it. One that is over stays over. |
+| Question | `KeptQuestion` | `QuestionId` | The asker, the parts, what it refers to, what I answered, how it ended, and what I answered after that. | The answer that its asker was told counts, until another one takes its place. Each names the one before. Only what its agent did ends it. One that is over stays over. |
 
 `QuestionStore` keeps it, in the table `questions` of the archive.

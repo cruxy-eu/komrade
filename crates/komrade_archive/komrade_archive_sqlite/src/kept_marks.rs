@@ -4,10 +4,14 @@
 //! The document is this crate's own type: a change inside review changes what is kept only where this module says
 //! so.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use exn::{Result, ResultExt};
 use komrade_kernel::Repository;
-use komrade_review::{BranchName, ChangeId, ChangeMarks, CommitId};
+use komrade_review::{
+    BranchName, ChangeId, ChangeMarks, CommitId, CommitIdError, CommitRange, PatchHash,
+};
 use serde::{Deserialize, Serialize};
 
 /// What is kept under a change is no marks that this build reads, or marks could not be written.
@@ -24,6 +28,15 @@ pub(crate) struct KeptMarksError {
 pub(crate) fn write(marks: &ChangeMarks) -> Result<String, KeptMarksError> {
     let document = KeptChangeMarks {
         read: marks.read().map(ToString::to_string),
+        seen: marks.seen().map(|seen| KeptSeenMark {
+            head: seen.head.to_string(),
+            base: seen.base.to_string(),
+        }),
+        viewed: marks
+            .viewed()
+            .iter()
+            .map(|(path, patch)| (path.clone(), patch.to_string()))
+            .collect(),
         gone_since: marks.gone_since(),
     };
     serde_json::to_string(&document).or_raise(|| KeptMarksError {
@@ -52,13 +65,42 @@ pub(crate) fn read(
         .map(|read| CommitId::new(&read))
         .transpose()
         .or_raise(unreadable)?;
-    Ok(ChangeMarks::new(change, read, document.gone_since))
+    let seen = document
+        .seen
+        .map(|seen| {
+            Ok::<_, CommitIdError>(CommitRange {
+                base: CommitId::new(&seen.base)?,
+                head: CommitId::new(&seen.head)?,
+            })
+        })
+        .transpose()
+        .or_raise(unreadable)?;
+    let viewed = document
+        .viewed
+        .into_iter()
+        .map(|(path, patch)| Ok((path, PatchHash::new(&patch).or_raise(unreadable)?)))
+        .collect::<Result<_, KeptMarksError>>()?;
+    Ok(ChangeMarks::new(change, read, document.gone_since)
+        .with_seen(seen)
+        .with_viewed(viewed))
 }
 
 #[derive(Serialize, Deserialize)]
 struct KeptChangeMarks {
     read: Option<String>,
+    /// Marks that were kept before version 15 have none of these two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<KeptSeenMark>,
+    /// The hash of the patch of each file that I viewed, by the path of the file.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    viewed: BTreeMap<String, String>,
     gone_since: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptSeenMark {
+    head: String,
+    base: String,
 }
 
 #[cfg(test)]
@@ -110,11 +152,41 @@ mod tests {
     }
 
     #[test]
+    fn the_seen_mark_and_the_viewed_marks_are_in_the_document_once_there_are_any() {
+        let (head, base) = ("2".repeat(40), "0".repeat(40));
+        let patch = "a1".repeat(32);
+        let seen = CommitRange {
+            base: CommitId::new(&base).expect("a commit"),
+            head: CommitId::new(&head).expect("a commit"),
+        };
+        let viewed = [(
+            "src/lib.rs".to_owned(),
+            PatchHash::new(&patch).expect("a hash"),
+        )];
+        let marks = marks(None).with_seen(Some(seen)).with_viewed(viewed.into());
+
+        let document = written(&marks);
+        assert_eq!(
+            document,
+            json!({
+                "read": READ,
+                "seen": { "head": head, "base": base },
+                "viewed": { "src/lib.rs": patch },
+                "gone_since": null,
+            })
+        );
+        let read_back = read(WIDGETS, BRANCH, &document.to_string());
+        assert_eq!(read_back.expect("it reads"), marks);
+    }
+
+    #[test]
     fn a_document_that_is_no_marks_is_not_read() {
         let half_a_commit = json!({ "read": "1111111", "gone_since": null }).to_string();
         let fine = written(&marks(None)).to_string();
 
-        for document in ["[]", "not a document", &half_a_commit] {
+        let half_a_hash =
+            json!({ "read": null, "viewed": { "a": "a1" }, "gone_since": null }).to_string();
+        for document in ["[]", "not a document", &half_a_commit, &half_a_hash] {
             assert!(read(WIDGETS, BRANCH, document).is_err(), "{document}");
         }
         assert!(read("widgets", BRANCH, &fine).is_err());

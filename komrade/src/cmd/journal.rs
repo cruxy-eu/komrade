@@ -17,7 +17,7 @@ use komrade_machine::prelude;
 use serde::Serialize;
 
 use crate::error::CmdError;
-use crate::live::{Lost, Pauses, Stopped, TextOrJson};
+use crate::live::{Lost, Pauses, Stopped, TextOrJson, while_read};
 use crate::local_daemon::asking::{Asks, as_who_asks};
 use crate::local_daemon::{ControlPlane, SocketArgs};
 
@@ -49,7 +49,7 @@ pub async fn journal(args: JournalArgs) -> prelude::Result<(), CmdError> {
     let printed = Printed::on(io::stdout(), io::stderr(), args.output);
     // Ctrl-C ends the process as it ends any other: there is nothing to put away.
     let stopped = if args.follow {
-        follow(&daemon, args.since.as_ref(), printed).await
+        while_read(io::stdout(), follow(&daemon, args.since.as_ref(), printed)).await
     } else {
         match print_once(&daemon, args.since.as_ref(), printed).await {
             Ok(()) => return Ok(()),

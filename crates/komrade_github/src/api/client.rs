@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
-use reqwest::header::{AUTHORIZATION, HeaderMap, RETRY_AFTER, USER_AGENT};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, RETRY_AFTER, USER_AGENT};
 use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio::process::Command;
@@ -13,8 +13,9 @@ use tokio::sync::Mutex;
 use super::answer::{GraphError, Response, Said};
 use super::spent::Spent;
 use super::{
-    Answer, AskError, Cursor, FoundPullRequests, GitHubApi, HeadBranch, ItemText, MergedBranch,
-    NumberIn, Page, Pages, RepositoryName, TitlesPage, answer, items, merged, text, titles,
+    Answer, AskError, Cursor, FoundPullRequests, GitHubApi, GitHubMerges, HeadBranch, ItemText,
+    Merge, MergeError, Mergeable, MergedBranch, NumberIn, Page, Pages, RepositoryName, TitlesPage,
+    WholePullRequest, answer, content, items, merged, merging, text, titles,
 };
 
 /// How [`GitHubClient`] reaches GitHub.
@@ -67,6 +68,8 @@ pub struct GitHubClientError;
 pub struct GitHubClient {
     config: GitHubClientConfig,
     http: reqwest::Client,
+    /// What sends a merge, and nothing else: nothing in it sends again by itself.
+    merges: reqwest::Client,
     /// The program that hands out the token.
     gh: &'static str,
     token: Mutex<Option<String>>,
@@ -93,14 +96,23 @@ impl GitHubClient {
     ///
     /// [`GitHubClientError`] when the HTTP client cannot be set up, as when the system has no TLS.
     pub fn new(config: GitHubClientConfig) -> exn::Result<Self, GitHubClientError> {
-        let http = reqwest::Client::builder()
-            .timeout(config.timeout)
-            .connect_timeout(config.connect_timeout)
+        let client = || {
+            reqwest::Client::builder()
+                .timeout(config.timeout)
+                .connect_timeout(config.connect_timeout)
+        };
+        let http = client().build().or_raise(|| GitHubClientError)?;
+        let merges = client()
+            .retry(reqwest::retry::never())
+            // A request on a connection that was kept, and closed by the server meanwhile, is sent again below that.
+            .pool_max_idle_per_host(0)
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .or_raise(|| GitHubClientError)?;
         Ok(Self {
             config,
             http,
+            merges,
             gh: "gh",
             token: Mutex::new(None),
             logged: std::sync::Mutex::default(),
@@ -245,6 +257,60 @@ impl GitHubClient {
     }
 }
 
+impl GitHubMerges for GitHubClient {
+    async fn mergeable(
+        &self,
+        number: u64,
+        repository: &RepositoryName,
+    ) -> Answer<Option<Mergeable>> {
+        // GitHub refuses a question about a number that it can give to nothing.
+        if i32::try_from(number).is_err() {
+            return Answer::unasked(Ok(None));
+        }
+        let said = self.ask(&merging::question(number, repository)).await;
+        said.and_then(|said| merging::found(said.data, &said.errors).map_err(Exn::new))
+    }
+
+    async fn merge(&self, merge: &Merge) -> Result<(), MergeError> {
+        let not_asked = |error: &Exn<AskError>| MergeError::NotAsked {
+            error: (**error).clone(),
+        };
+        let asked = self.mergeable(merge.number, &merge.repository).await;
+        let found = asked.found.map_err(|error| not_asked(&error))?;
+        merging::may_be_sent(merge, found.ok_or(MergeError::NotThere)?)?;
+        let token = self.token().await.map_err(|error| not_asked(&error))?;
+        let (path, body) = merging::request(merge);
+        let sent = self
+            .merges
+            .put(format!("{}{path}", self.config.api_url))
+            .header(USER_AGENT, AGENT)
+            .header(ACCEPT, "application/vnd.github+json")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .json(&body)
+            .send()
+            .await;
+        let answered = match sent {
+            Ok(answered) => arrived(answered).await,
+            Err(error) if never_left(&error) => return Err(not_asked(&unanswered(error))),
+            Err(error) => Err(unanswered(error)),
+        };
+        let response = answered.map_err(|error| MergeError::NotKnown {
+            reason: match &*error {
+                AskError::Unreachable { reason } => reason.clone(),
+                error @ (AskError::NotSignedIn | AskError::AskedToWait { .. }) => error.to_string(),
+            },
+        })?;
+        let merged = response.merged(chrono::Utc::now(), self.config.wait_when_unsaid);
+        let not_signed_in = MergeError::NotAsked {
+            error: AskError::NotSignedIn,
+        };
+        if merged == Err(not_signed_in) {
+            *self.token.lock().await = None;
+        }
+        merged
+    }
+}
+
 impl GitHubApi for GitHubClient {
     async fn pull_requests(&self, pages: &Pages) -> Answer<FoundPullRequests> {
         let (opened, asking) = (pages.opened.as_ref(), pages.asking_review.as_ref());
@@ -323,6 +389,19 @@ impl GitHubApi for GitHubClient {
         let said = self.ask(&text::question(number, repository)).await;
         said.and_then(|said| text::found(said.data, &said.errors).map_err(Exn::new))
     }
+
+    async fn whole_pull_request(
+        &self,
+        number: u64,
+        repository: &RepositoryName,
+    ) -> Answer<Option<WholePullRequest>> {
+        // GitHub refuses a question about a number that it can give to nothing.
+        if i32::try_from(number).is_err() {
+            return Answer::unasked(Ok(None));
+        }
+        let said = self.ask(&content::question(number, repository)).await;
+        said.and_then(|said| content::found(said.data, &said.errors).map_err(Exn::new))
+    }
 }
 
 #[cfg(test)]
@@ -330,14 +409,15 @@ mod tests {
     use std::sync::{Arc, Mutex as Shared};
 
     use axum::extract::State;
-    use axum::routing::post;
+    use axum::routing::{post, put};
     use axum::{Json, Router};
     use chrono::TimeZone;
     use serde_json::Value;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
-    use super::super::Budget;
     use super::super::spent::RATE_LIMIT;
+    use super::super::{Budget, FullCommitId, MergeMethod, StopsMerge};
     use super::*;
 
     /// GitHub that finds nothing, whatever it is asked, says `cost` where it is asked for that and `errors` next to it,
@@ -424,8 +504,8 @@ mod tests {
         answer.found.map(|_| answer.spent).expect("an answer")
     }
 
-    /// What the five questions of the port took, each asked once.
-    async fn spent_on_each_question(client: &GitHubClient) -> [Spent; 5] {
+    /// What the six questions of the port took, each asked once.
+    async fn spent_on_each_question(client: &GitHubClient) -> [Spent; 6] {
         let pages = Pages {
             opened: Some(Page {
                 first: 1,
@@ -443,6 +523,7 @@ mod tests {
             spent_on(client.items(4, &[widgets()]).await),
             spent_on(client.titles(&["login".into()], &[widgets()]).await),
             spent_on(client.item_text(4, &widgets()).await),
+            spent_on(client.whole_pull_request(4, &widgets()).await),
         ]
     }
 
@@ -452,20 +533,204 @@ mod tests {
 
         let spent = spent_on_each_question(&client).await;
 
-        assert_eq!(spent, [said_as_one_point(); 5]);
+        assert_eq!(spent, [said_as_one_point(); 6]);
         let asked = github.asked();
-        assert_eq!(asked.len(), 5, "one request for each question");
+        assert_eq!(asked.len(), 6, "one request for each question");
         for query in asked {
             assert_eq!(query.matches(RATE_LIMIT).count(), 1, "{query}");
         }
+    }
+
+    const HEAD: &str = "1111111111111111111111111111111111111111";
+
+    /// What GitHub says of a pull request that can be merged, with `changes` in it.
+    fn mergeable(changes: &Value) -> Value {
+        let mut pull_request = json!({
+            "state": "OPEN",
+            "isDraft": false,
+            "headRefOid": HEAD,
+            "baseRefName": "main",
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "isMergeQueueEnabled": false,
+            "reviewDecision": null,
+            "latestOpinionatedReviews": { "nodes": [] },
+            "statusCheckRollup": null,
+        });
+        for (name, value) in changes.as_object().expect("an object") {
+            pull_request[name] = value.clone();
+        }
+        json!({ "data": { "repository": {
+            "viewerPermission": "ADMIN",
+            "viewerDefaultMergeMethod": "SQUASH",
+            "pullRequest": pull_request,
+        } } })
+    }
+
+    /// How a GitHub of a test takes a merge.
+    #[derive(Clone, Copy, Debug)]
+    enum Takes {
+        Answers(u16),
+        NeverAnswers,
+        /// It sends whoever merges to another address of its own.
+        SendsOn,
+    }
+
+    /// Serves a GitHub that says `question` of its pull request and takes a merge so, and holds the merges that came.
+    async fn that_merges(question: Value, takes: Takes) -> (GitHubClient, Arc<Shared<Vec<Value>>>) {
+        let sent: Arc<Shared<Vec<Value>>> = Arc::default();
+        let seen = Arc::clone(&sent);
+        let take = move |Json(body): Json<Value>| async move {
+            seen.lock().expect("nothing panicked").push(body);
+            let status = match takes {
+                Takes::Answers(status) => status,
+                Takes::NeverAnswers => return std::future::pending().await,
+                Takes::SendsOn => 307,
+            };
+            let status = axum::http::StatusCode::from_u16(status).expect("a status");
+            let to = [(axum::http::header::LOCATION, "/moved")];
+            (
+                status,
+                to,
+                Json(json!({ "merged": true, "message": "Said" })),
+            )
+        };
+        let router = Router::new()
+            .route("/graphql", post(move || async move { Json(question) }))
+            .route("/repos/acme/widgets/pulls/4/merge", put(take.clone()))
+            .route("/moved", put(take));
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("it is bound");
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client = GitHubClient::new(GitHubClientConfig {
+            api_url: format!("http://{address}"),
+            timeout: Duration::from_millis(500),
+            ..GitHubClientConfig::default()
+        })
+        .expect("a client");
+        *client.token.lock().await = Some("a token".into());
+        (client, sent)
+    }
+
+    fn merge() -> Merge {
+        Merge {
+            repository: widgets(),
+            number: 4,
+            head: FullCommitId::new(HEAD).expect("a whole name"),
+            base: "main".into(),
+            method: MergeMethod::Squash,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_merge_is_sent_once_whatever_comes_of_it() {
+        let not_known = |reason: &str| {
+            Err(MergeError::NotKnown {
+                reason: reason.into(),
+            })
+        };
+        let moved = MergeError::Refused {
+            reason: "the repository moved".into(),
+        };
+        for (takes, expected) in [
+            (Takes::Answers(200), Ok(())),
+            (Takes::Answers(409), Err(MergeError::AnotherHead)),
+            (Takes::Answers(502), not_known("GitHub answered 502")),
+            (
+                Takes::NeverAnswers,
+                not_known("GitHub did not answer in time"),
+            ),
+            (Takes::SendsOn, Err(moved)),
+        ] {
+            let (client, sent) = that_merges(mergeable(&json!({})), takes).await;
+            assert_eq!(client.merge(&merge()).await, expected, "{takes:?}");
+            let body = json!({ "sha": HEAD, "merge_method": "squash" });
+            assert_eq!(*sent.lock().expect("nothing panicked"), [body], "{takes:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn nothing_is_sent_when_something_changed_since_or_github_does_not_say() {
+        let blocked = json!({ "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED" });
+        let by = StopsMerge::ReviewMissing;
+        let now = "release".to_owned();
+        for (question, expected) in [
+            (mergeable(&blocked), MergeError::Stopped { by }),
+            (
+                mergeable(&json!({ "baseRefName": "release" })),
+                MergeError::AnotherBase { now },
+            ),
+            (
+                json!({ "data": { "repository": null } }),
+                MergeError::NotThere,
+            ),
+            (
+                json!({ "errors": [{ "message": "Something" }] }),
+                MergeError::NotAsked {
+                    error: AskError::Unreachable {
+                        reason: "GitHub refused the question".into(),
+                    },
+                },
+            ),
+        ] {
+            let (client, sent) = that_merges(question, Takes::Answers(200)).await;
+            assert_eq!(client.merge(&merge()).await, Err(expected));
+            assert_eq!(*sent.lock().expect("nothing panicked"), Vec::<Value>::new());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_merge_is_sent_on_a_connection_of_its_own_and_not_again_when_that_closes() {
+        // It answers the question, takes the merge, and closes the connection in place of an answer.
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("it is bound");
+        let merges = Arc::new(Shared::new(0));
+        let seen = Arc::clone(&merges);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = vec![0; 8192];
+                let read = stream.read(&mut request).await.unwrap_or_default();
+                if request[..read].starts_with(b"PUT") {
+                    *seen.lock().expect("nothing panicked") += 1;
+                    continue;
+                }
+                let body = mergeable(&json!({})).to_string();
+                let length = body.len();
+                let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {length}\r\n\r\n");
+                let _ = stream.write_all((head + &body).as_bytes()).await;
+            }
+        });
+        let client = GitHubClient::new(GitHubClientConfig {
+            api_url: format!("http://{address}"),
+            ..GitHubClientConfig::default()
+        })
+        .expect("a client");
+        *client.token.lock().await = Some("a token".into());
+
+        let merged = client.merge(&merge()).await;
+
+        let is_not_known = matches!(merged, Err(MergeError::NotKnown { .. }));
+        assert!(is_not_known, "{merged:?}");
+        assert_eq!(*merges.lock().expect("nothing panicked"), 1);
+    }
+
+    #[tokio::test]
+    async fn a_token_that_is_refused_is_let_go() {
+        let (client, _) = that_merges(mergeable(&json!({})), Takes::Answers(401)).await;
+
+        let not_signed_in = MergeError::NotAsked {
+            error: AskError::NotSignedIn,
+        };
+        assert_eq!(client.merge(&merge()).await, Err(not_signed_in));
+        assert_eq!(*client.token.lock().await, None);
     }
 
     #[tokio::test]
     async fn an_answer_that_does_not_say_what_it_cost_is_an_answer() {
         let (client, github) = GitHub::serve(None, json!([])).await;
 
-        assert_eq!(spent_on_each_question(&client).await, [Spent::NotSaid; 5]);
-        assert_eq!(github.asked().len(), 5);
+        assert_eq!(spent_on_each_question(&client).await, [Spent::NotSaid; 6]);
+        assert_eq!(github.asked().len(), 6);
     }
 
     #[tokio::test]
@@ -480,9 +745,10 @@ mod tests {
             spent_on(client.items(TOO_LARGE, &[widgets()]).await),
             spent_on(client.titles(&no_word, &[widgets()]).await),
             spent_on(client.item_text(TOO_LARGE, &widgets()).await),
+            spent_on(client.whole_pull_request(TOO_LARGE, &widgets()).await),
         ];
 
-        assert_eq!(spent, [Spent::Nothing; 5]);
+        assert_eq!(spent, [Spent::Nothing; 6]);
         assert_eq!(github.asked(), Vec::<String>::new());
     }
 

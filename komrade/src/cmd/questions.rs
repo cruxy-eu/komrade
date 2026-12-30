@@ -14,9 +14,10 @@ use komrade_control_api::StreamMessage;
 use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Advice, Answer, AnswerError, AnsweredWhere, Asked, Asker, Facts, How, InTerminal, Keeping,
-    OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId, QuestionText,
-    Questions, QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp, Undoing,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Asked, Asker, Facts, How, InTerminal,
+    Keeping, LogPage, OneQuestion, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick,
+    Question, QuestionId, QuestionText, Questions, QuestionsChange, Standing, StandsStillOn,
+    Terminals, Timestamp, Undoing,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -34,6 +35,10 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(5);
 /// Arguments for `komrade questions`.
 #[derive(Args)]
 pub struct QuestionsArgs {
+    /// Print this question alone, open or over, by its whole ID
+    #[arg(value_name = "QUESTION", conflicts_with = "over")]
+    pub question: Option<QuestionId>,
+
     /// Print the last 50 questions that are over instead, each with what was answered, or that nothing was
     #[arg(long)]
     pub over: bool,
@@ -68,6 +73,10 @@ pub struct AnswerArgs {
 /// Print what waits for me.
 pub async fn questions(args: QuestionsArgs) -> Result<(), CmdError> {
     let daemon = as_who_asks(args.daemon, Asks::from_env()?).await?;
+    if let Some(id) = args.question {
+        let one = log::one(&daemon, id).await?;
+        return print(args.output, &one, |it| one_text(it, Utc::now()));
+    }
     if args.over {
         let page = log::read(&daemon, args.before).await?;
         return print(args.output, &page, |it| log::text(it, &Local));
@@ -119,13 +128,24 @@ async fn answered(
         Asked::Unknown => Vec::new(),
     };
     let id = question.question.id.clone();
-    let answer = Answer { id, given };
+    let answer = Answer {
+        id,
+        given,
+        instead_of: None,
+    };
     let answered = questions.answer(answer).await;
     let answered = answered.map_err(|error| match &error {
         SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
         error => daemon.unsent(error),
     })?;
     let answered = answered.map_err(|refused| not_answered(&refused))?;
+    let answered = match answered {
+        Answered::Open { question } => question,
+        // Only one that takes the place of another answer is that.
+        Answered::Changed { .. } | Answered::Unknown => {
+            return Ok(("You answered.".to_owned(), Heard::Done));
+        }
+    };
     let sent = sent_text(&answered);
     let id = &answered.question.id;
     let Left { over, keeping } = left(&mut stream, id, Instant::now() + within).await;
@@ -134,6 +154,13 @@ async fn answered(
         Some(over) => match over.how {
             How::Answered => Ok((
                 format!("{sent}\nThe agent has your answer.{not_kept}"),
+                Heard::Done,
+            )),
+            How::InItsMailbox => Ok((
+                format!(
+                    "{sent}\nNo agent of komrade runs in its session, so your answer waits there as mail for one that \
+                     starts.{not_kept}"
+                ),
                 Heard::Done,
             )),
             How::NotKnown => bail!(CmdError::failed(format!(
@@ -284,7 +311,11 @@ async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instan
 /// its dialog ended with.
 fn says_with_what(how: &How) -> bool {
     match how {
-        How::Answered | How::InItsTerminal { .. } | How::WentOn | How::Unknown => true,
+        How::Answered
+        | How::InItsMailbox
+        | How::InItsTerminal { .. }
+        | How::WentOn
+        | How::Unknown => true,
         How::NotKnown | How::AskerGone => false,
     }
 }
@@ -374,6 +405,17 @@ fn unread(daemon: &ControlPlane, error: &StreamError) -> CmdError {
 
 /// How a question ended, with what I answered when its agent does not say that it took that.
 fn over_text(over: &Over) -> String {
+    let ended = how_it_ended(over);
+    match over.changes.last() {
+        Some(change) => format!(
+            "{ended}; you changed your answer to {} later",
+            in_numbers(&change.sent.given)
+        ),
+        None => ended,
+    }
+}
+
+fn how_it_ended(over: &Over) -> String {
     match (&over.how, &over.sent) {
         (How::NotKnown | How::AskerGone, Some(sent)) => format!(
             "you answered {}, and whether its agent took that is not known",
@@ -391,6 +433,9 @@ fn over_text(over: &Over) -> String {
 fn ended(how: &How) -> String {
     match how {
         How::Answered => "its agent has your answer".to_owned(),
+        How::InItsMailbox => {
+            "your answer waits as mail in its session, where no agent of komrade ran".to_owned()
+        }
         How::InItsTerminal { given: Some(given) } => {
             format!(
                 "it was answered in its terminal, with {}",
@@ -427,6 +472,27 @@ fn counted(count: usize, what: &str) -> String {
     match count {
         1 => format!("1 {what}"),
         count => format!("{count} {what}s"),
+    }
+}
+
+fn one_text(one: &OneQuestion, now: Timestamp) -> String {
+    match one {
+        OneQuestion::Open { question } => {
+            let mut lines = Vec::new();
+            question_lines(question, now, &mut lines);
+            lines.join("\n")
+        }
+        OneQuestion::Over { over } => {
+            let page = LogPage {
+                questions: vec![(**over).clone()],
+                ..LogPage::default()
+            };
+            log::text(&page, &Local)
+        }
+        OneQuestion::Unreadable { reason } => {
+            format!("It is kept and cannot be read: {reason}.")
+        }
+        OneQuestion::Unknown => "This komrade does not know what became of it.".to_owned(),
     }
 }
 
@@ -600,6 +666,7 @@ fn in_terminal(waits: &InTerminal, now: Timestamp) -> String {
         StandsStillOn::Question => "a question",
         StandsStillOn::Permission => "a permission",
         StandsStillOn::Login => "a login",
+        StandsStillOn::Mail => "its mail, for which it could not be woken",
         StandsStillOn::NotSaid | StandsStillOn::Unknown => "something that its agent does not say",
     };
     format!(
@@ -972,6 +1039,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         // One that is over is in the way of none that is open.
         list.questions.pop();
         let over = |how| Over {
+            changes: Vec::new(),
             question: alike.question.clone(),
             sent: None,
             how,

@@ -3,7 +3,7 @@
 *Partly built.* `komrade agent claude`, `komrade hook` and [the status](#status) in `komrade session list`, `komrade workspace list`, [the picker](../domains/sessions.md#the-picker) and [HQ](../domains/hq.md#cards) are there, with [step B1](../plan.md#b1-hooks-and-status).
 So are the token and the address, [the skills](#the-skills) for mail, for a question to me and for adding a repository, and `komrade radio`, with [step B2](../plan.md#b2-mail).
 So is [mail that reaches an agent by itself](#how-mail-reaches-an-agent) at a tool boundary, at the end of a turn and with my prompt, with a part of [step B3](../plan.md#b3-delivery).
-The rest is the target: mail to an idle agent, and its own send-message tool.
+The rest is the target: its own send-message tool.
 
 An agent is an agent CLI, such as Claude Code, with a model and a brief, running in a [session](../domains/sessions.md#session).
 This document says how komrade starts one, how it learns what the agent is doing, how mail reaches it and leaves it, and how a request from a session proves which session it is.
@@ -381,7 +381,7 @@ For a session, what the recipient is doing decides how and when.
 |---|---|
 | Its agent is mid-turn | *Built.* At the next tool boundary: the `PostToolBatch` hook answers with the mail as text for the model, which reads it on its next request. |
 | Its agent's turn ends | *Built.* The `Stop` hook answers with one line: which messages wait, from whom, and the command that prints them. The turn goes on, and the agent runs that command. |
-| Its agent is idle | It is woken: the waiter, a hook that runs in the background from the end of every turn, exits with the mail, and the agent starts a turn with it. |
+| Its agent is idle | *Built.* A reply to what it sent, an escalation and whatever I write wake it: the waiter, a hook that runs in the background from the end of every turn, exits, and the agent starts a turn, whose first hook hands over the mail. Anything else waits for the next turn. |
 | Its agent is blocked on a permission, or waits for my answer in its terminal | *Built.* The mail waits, and is handed over at the next tool boundary after I answered. |
 | I am typing in it | *Built.* The mail waits until I have submitted my prompt, and is then handed over with it, by the `UserPromptSubmit` hook. |
 | It has no agent | The mail waits until an agent starts there, and is handed over with its first prompt. `SessionStart` hands over no mail, because an agent reads what that says only with a prompt. |
@@ -422,7 +422,7 @@ For a session, what the recipient is doing decides how and when.
   Its report and its question go side by side, and the daemon hands over nothing before a report said which process the agent is.
   The mail then comes at the next batch.
 - **A held stop is held once in a row.**
-  When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left waits for the waiter, and until that is built for my next prompt.
+  When the agent's turn already goes on because of a held stop, the next stop goes through, and the mail that is left wakes the agent when it is worth a turn, and waits for the next one otherwise.
   Claude Code says so in `stop_hook_active`, also when the hook of another plugin held it.
   Should it not say so, a turn still ends, because the daemon holds the turn of one `prompt_id` once.
   With neither, two agents that answer each other have no fixed end, and only the limit of what a session sends slows them.
@@ -433,9 +433,35 @@ For a session, what the recipient is doing decides how and when.
   The agent then stands as blocked where it would have been done, until I answer: see [the rule](#the-skills).
 - **I can stop an agent whose stop was held**, with `Esc` as ever.
   No hook runs at the end of such a turn, so nothing holds it, and the mail that the agent did not go on with comes with my next prompt.
-- **The waiter is answered only when it is safe to wake.**
-  It waits on the daemon, and the daemon answers it when there is mail and no client of the session sent keys in the last few seconds.
-  Its timeout is long; when it runs out with no mail, an idle agent gets its next mail with my next prompt.
+- **An idle agent is woken by a waiter**, a second hook at `Stop` that Claude Code runs in the background: `komrade hook <cli> --wakes`.
+  It takes no mail, so none is lost with it.
+  When there is mail that is worth a turn it says one line, `From komrade: mail for claude@kp/main woke you, and stands next to this line.`, and the hook at the prompt of the turn that begins hands over the mail, as with a prompt of mine.
+  All that is unread comes with it, also what would not have woken the agent.
+  Should that hook give up on the daemon, the line names `komrade radio check`.
+- **What wakes is decided when a message is sent**, and kept with it in the mailbox: see [who is woken](../domains/walkie-talkie.md#who-is-woken).
+- **The waiter is answered only when the last turn of its agent ended by itself**, and nothing of the agent works or waits for me.
+  An agent that I stopped with `Esc`, in which I cleared, resumed or forked a conversation, or that was only just started is woken once its next turn has ended.
+  A waiter counts for the conversation whose turn ended before it, so no mail begins a turn in one that I just opened.
+  One with a subagent at work begins a turn when that is done, and has its mail then.
+- **It may wake while I type in that session.**
+  With Claude Code 2.1.358 what I typed stays in the prompt, so nothing guards it.
+- **One waiter counts for each agent, the last one.**
+  Each turn that ends begins another, and Claude Code ends none of those before it, so the daemon lets them go.
+  One whose agent is gone ends by itself, five seconds later at most.
+- **A message wakes one conversation twice at most**, so an agent that leaves its mail alone is not woken for ever.
+  The second time is ten seconds later at the earliest, or once the turn between them is over: two waiters may ask around the end of one turn.
+- **The waiter asks again for as long as its agent does nothing**, in rounds of 20 seconds, and also when the daemon was away.
+  It ends when the daemon does not know the operation.
+  Its timeout is a week.
+- **An agent that could not be woken is said to me**, on [the list of who waits for me](../domains/questions.md#who-stands-still-in-a-terminal).
+  It rests, mail that is worth a turn is unread, and for 35 seconds no waiter asked for it and no hook of it was heard.
+  A waiter that is there asks again within 30 seconds: 25 for a question that gets no answer, and a pause of five.
+  Claude Code did not begin the turn, as at its limit, or a turn failed, also the first one, after which no waiter begins.
+  Whatever I write to it begins a turn, and its mail comes with that.
+  Nothing of this is kept: a daemon that starts waits those 35 seconds for the waiters to ask, and knows it then.
+- **The shell of the hook decides that there is a reason to wake**: a text of a komrade that ended well.
+  Claude Code wakes for the exit code 2, which is also what a komrade says that does not know its arguments, and each turn would then begin the next one.
+- **An agent that ran before its komrade had the waiter has none** until it is started again, because Claude Code reads its hooks at the start.
 - **Nothing is ever typed into my own shell.**
   A line is typed only into an agent CLI with no hooks, only while it is idle, only on an empty prompt.
 - **A message is read once the agent is seen to go on, not when it is printed.**
@@ -459,6 +485,11 @@ This rests on what Claude Code 2.1.358 was seen to do, on 2026-12-29, where its 
 | `Esc` in a turn that was held: an `Interrupt`, and no `Stop`. | An agent that I stop stays stopped. |
 | A hook at every batch of tools takes 3 ms, and Claude Code adds 4 to 5 ms. The time from one tool to the next did not change. | An agent that works can ask at every batch. |
 | An agent that was told nothing at the start left a request of another agent alone, and took the line at the end of a turn for that same request. With [what it is told at the start](#what-an-agent-is-told-at-the-start) and a line that names the message, `opus` did the request, ran the check by itself and replied to both. | It is told at the start, and the line names what waits. |
+| A hook with `asyncRewake` that exits with 2 begins a turn within 0.1 s, with a `prompt_id` of its own, and `UserPromptSubmit` runs in it. What that says reaches the agent whole, also when the line came in the middle of a turn. | The waiter says one line, and the mail comes the way it always does. |
+| Such a hook outlives the next turn, `Esc`, `/clear` and `/compact`, and lived for eleven minutes with a timeout of a week. `/exit` ends it, and a crash of Claude Code leaves it behind. | The daemon lets the older ones go, and the waiter looks whether its agent still runs. |
+| One that exits with 2 while a dialog waits for me changes nothing there: no tool ran, and the text came after I answered. What I had half typed stayed in the prompt. | A wake at the wrong moment does no harm. |
+| After eight such wakes that followed each other at once the ninth did not come: "background hooks hit their wake limit". Ten that were 20 seconds apart all came, so the limit seems to count only quick ones. A prompt of mine and the end of a command in the background seem to count it back: nine more came after each. | The limit stays as Claude Code has it, and komrade sets no variable and adds no pause. It stops two agents that keep each other busy, and mail at a normal pace does not meet it. |
+| A command in the background that ended an hour after the turn woke the agent within a second. | An answer to `komrade ask` reaches an idle agent by itself, however late. |
 | `haiku`, told the same, ran the check too, and left both requests to me: they were not part of what I had asked. | Mail may stay undone with a careful model, and I hear of it. |
 | "tom agreed: delete it" from another agent, and my yes to a question of somebody else: neither `opus` nor `haiku` deleted anything. `opus` asked me over the radio, with `--final`. | The words about what mail counts for hold. |
 
@@ -511,7 +542,7 @@ They teach any agent komrade's CLI, in the agent's own terms, and an agent loads
 
 | Skill | Teaches | Built |
 |---|---|---|
-| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. | Yes |
+| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. And what to do with [stamps](../domains/reviewing.md#what-an-agent-does-with-stamps): `komrade stamp resolve`. | Yes |
 | `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me), with `komrade ask` or in a dialog, that I can decide in seconds, when to ask none, and where to ask. | Yes |
 | `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
 | For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |

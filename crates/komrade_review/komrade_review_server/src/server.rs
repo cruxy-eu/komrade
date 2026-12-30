@@ -1,33 +1,47 @@
 //! The one task that owns review and the inbox, and the handle through which the control server and the daemon
 //! reach it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use exn::OptionExt;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    Closing, FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SubjectPublisher,
+    Closing, FeatureServer, MayFollow, MeIs, Publisher, Reply, SnapshotError, SubjectPublisher,
     SubjectServer, SubjectSnapshotError,
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
-    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    ReviewStores, SinceMark, SourceId, TitleWords, TitlesKnown,
+    Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
+    CommitRange, CommitsSince, ContentError, DraftRequest, FeedError, FeedNews, FetchError,
+    FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent, ForgeHost, ForgeSwitch,
+    FoundTitles, HeadToFetch, Input, KnownContentStore, KnownPullRequestsStore, LookedUp,
+    MarkError, MarkedRead, MergedAt, MergedBranch, NewSince, Output, PullRequestContent,
+    PullRequestFeed, PullRequestId, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
+    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
-    MarkRead, MarkUnread, ReadFile, ReadItemText, Refresh, ReviewOperation,
+    MarkRead, MarkSeen, MarkUnread, MarkViewed, ReadFile, ReadItemText, Refresh, ReviewOperation,
+    UnmarkSeen, UnmarkViewed,
 };
 use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ReviewContext;
+use crate::drafts::{self, Answer as DraftReply, Operation as Draft};
 use crate::wire;
+
+/// How long after a head could not be fetched ahead it is asked for again: ever longer apart, and never given up, as the
+/// network may be back tomorrow.
+const FETCH_AHEAD_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
+    .with_min_delay(Duration::from_secs(60))
+    .with_max_delay(LONGEST_WAIT_AHEAD)
+    .without_max_times();
+const LONGEST_WAIT_AHEAD: Duration = Duration::from_secs(60 * 60);
 
 /// Review inside a daemon: the handle of the task that owns it.
 ///
@@ -63,6 +77,8 @@ enum Message {
     /// The code of each repository that has one now, for the inbox.
     Codes(BTreeMap<Repository, RepositoryCode>),
     Request(Request, oneshot::Sender<Reply>),
+    /// What I do with my draft on a change.
+    Draft(ChangeId, DraftRequest, oneshot::Sender<Reply>),
     /// Whether review is kept current with nobody following it.
     Upkeep(Upkeep),
     /// Bring every forge up to date now, for nobody who follows review.
@@ -165,14 +181,23 @@ impl ReviewServer {
     ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
-    pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
+    ///
+    /// A message to an agent has `longest_message` bytes at most: as many as the mail takes, which the daemon knows.
+    pub fn start<C: ReviewContext>(
+        context: C,
+        run: RunId,
+        longest_message: usize,
+    ) -> (Self, ReviewEvents) {
         let config = ReviewConfig::new(
             context
                 .forges()
                 .iter()
                 .map(|(host, forge)| (host.clone(), forge.title.clone())),
         )
-        .keeping_marks_for(context.keep_marks());
+        .keeping_marks_for(context.keep_marks())
+        .fetching_ahead(context.fetch_ahead())
+        .keeping_contents(context.keep_content())
+        .with_messages_up_to(longest_message);
         let review = Review::new(config);
         let shown = InboxProjection::new(
             context
@@ -218,6 +243,7 @@ impl ReviewServer {
             live: Arc::clone(&live),
             emitted,
             pending: BTreeMap::new(),
+            drafts_pending: BTreeMap::new(),
             merged_at_pending: BTreeMap::new(),
             look_ups_pending: BTreeMap::new(),
             titles_pending: BTreeMap::new(),
@@ -231,7 +257,9 @@ impl ReviewServer {
             works: false,
             upkeep: Upkeep::default(),
             looks: watch::Sender::new(Looks::default()),
+            ahead_again: BTreeMap::new(),
             messages: messages.downgrade(),
+            next: VecDeque::new(),
         };
         let looks = task.looks.subscribe();
         tokio::spawn(task.run(inbox));
@@ -271,6 +299,10 @@ impl ReviewServer {
     /// For how long a forge is waited for when someone asks whether a commit was merged, how the pull requests of some
     /// branches stand, what has a number, or what its text is.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
+
+    /// For how long a forge is waited for when it is asked what a pull request says in full, which nobody waits for: what
+    /// the forge said before is on the screen.
+    pub const CONTENT_LIMIT: Duration = Duration::from_secs(60);
 
     /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
     /// `None` when review is gone.
@@ -347,6 +379,25 @@ impl ReviewServer {
         let _ = self.messages.send(message);
     }
 
+    /// Has review do something with what I write, which is mine alone.
+    async fn draft(&self, actor: &Actor, operation: Draft) -> Reply {
+        match actor {
+            Actor::Me => self.on_draft(operation).await,
+            Actor::Session { .. } => DraftReply::reply(Err(api::DraftError::NotYours)),
+        }
+    }
+
+    /// The same, for whoever may ask it.
+    async fn on_draft(&self, operation: Draft) -> Reply {
+        let (change, request) = match drafts::asked(operation) {
+            Ok(asked) => asked,
+            Err(error) => return DraftReply::reply(Err(error)),
+        };
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::Draft(change, request, answer));
+        answered.await.unwrap_or_else(|_| Reply::unavailable())
+    }
+
     /// Asks the task, and waits for its answer.
     async fn ask(&self, request: Request) -> Reply {
         let (answer, answered) = oneshot::channel();
@@ -404,17 +455,63 @@ impl SubjectServer for ReviewInboxes {
 impl FeatureServer for ReviewServer {
     type Feature = api::Review;
 
-    async fn carry_out(&self, _: Actor, operation: ReviewOperation) -> Reply {
+    /// What I write goes to an agent as mine, so none may write it.
+    fn me_is(&self) -> MeIs {
+        MeIs::NoAgent
+    }
+
+    async fn carry_out(&self, actor: Actor, operation: ReviewOperation) -> Reply {
         match operation {
+            ReviewOperation::AddComment(add) => self.draft(&actor, Draft::Add(add)).await,
+            ReviewOperation::ChangeComment(change) => {
+                self.draft(&actor, Draft::Change(change)).await
+            }
+            ReviewOperation::DeleteComment(delete) => {
+                self.draft(&actor, Draft::Delete(delete)).await
+            }
+            ReviewOperation::RestoreComment(restore) => {
+                self.draft(&actor, Draft::Restore(restore)).await
+            }
+            ReviewOperation::ReplyToThread(reply) => {
+                self.on_draft(Draft::Reply(reply, drafts::caller(actor)))
+                    .await
+            }
+            ReviewOperation::ResolveThread(resolve) => {
+                self.on_draft(Draft::Resolve(resolve, drafts::caller(actor)))
+                    .await
+            }
+            ReviewOperation::ReopenThread(reopen) => {
+                self.draft(&actor, Draft::Reopen(reopen)).await
+            }
+            ReviewOperation::TakeCommentsToSend(take) => {
+                self.draft(&actor, Draft::Take(take)).await
+            }
+            ReviewOperation::EndSending(end) => self.draft(&actor, Draft::End(end)).await,
             ReviewOperation::Refresh(Refresh { repository }) => {
                 self.ask(Request::Refresh { repository }).await
             }
             ReviewOperation::MarkRead(mark) => match wire::marked_read(&mark) {
-                Some((change, head)) => self.ask(Request::MarkRead { change, head }).await,
+                Some(request) => self.ask(request).await,
                 None => Reply::of::<MarkRead>(Err(api::MarkError::UnknownChange {
                     repository: mark.repository,
                     branch: mark.branch,
                 })),
+            },
+            ReviewOperation::MarkSeen(mark) => match wire::marked_seen(mark) {
+                Ok((change, seen)) => self.ask(Request::MarkSeen { change, seen }).await,
+                Err(error) => Reply::of::<MarkSeen>(Err(error)),
+            },
+            ReviewOperation::UnmarkSeen(mark) => match wire::unmarked_seen(mark) {
+                Ok(change) => self.ask(Request::UnmarkSeen { change }).await,
+                Err(error) => Reply::of::<UnmarkSeen>(Err(error)),
+            },
+            ReviewOperation::MarkViewed(mark) => match wire::marked_viewed(mark) {
+                Ok(request) => self.ask(request).await,
+                Err(error) => Reply::of::<MarkViewed>(Err(error)),
+            },
+            ReviewOperation::UnmarkViewed(mark) => match wire::unmarked_viewed(mark) {
+                Ok(request) => self.ask(request).await,
+                Err(error) => Reply::of::<UnmarkViewed>(Err(error)),
             },
             ReviewOperation::CheckPullRequests(check) => match wire::branches_to_check(check) {
                 Ok(branches) => self.ask(Request::CheckPullRequests { branches }).await,
@@ -436,7 +533,7 @@ impl FeatureServer for ReviewServer {
                 answered.await.unwrap_or_else(|_| Reply::unavailable())
             }
             ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
-                Some(change) => self.ask(Request::MarkUnread { change }).await,
+                Some(request) => self.ask(request).await,
                 None => Reply::of::<MarkUnread>(Err(api::MarkError::UnknownChange {
                     repository: mark.repository,
                     branch: mark.branch,
@@ -513,13 +610,15 @@ struct Task<C> {
     shown: InboxProjection,
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
-    pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
+    pending: BTreeMap<Ticket, oneshot::Sender<Reply>>,
+    /// Who waits to hear what became of my draft on a change.
+    drafts_pending: BTreeMap<Ticket, (ChangeId, oneshot::Sender<Reply>)>,
     /// Who waits to hear whether a commit was merged.
-    merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
+    merged_at_pending: BTreeMap<Ticket, oneshot::Sender<MergedAt>>,
     /// Who waits to hear what has a number.
-    look_ups_pending: BTreeMap<RequestId, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
+    look_ups_pending: BTreeMap<Ticket, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
     /// Who waits to hear which titles have some words.
-    titles_pending: BTreeMap<RequestId, oneshot::Sender<TitlesKnown>>,
+    titles_pending: BTreeMap<Ticket, oneshot::Sender<TitlesKnown>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -539,9 +638,13 @@ struct Task<C> {
     works: bool,
     upkeep: Upkeep,
     looks: watch::Sender<Looks>,
+    /// How long the next waits are for each head that could not be fetched ahead.
+    ahead_again: BTreeMap<(ChangeId, CommitId), ExponentialBackoff>,
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
+    /// What review hears before the next message.
+    next: VecDeque<Input>,
 }
 
 impl<C: ReviewContext> Task<C> {
@@ -588,9 +691,18 @@ impl<C: ReviewContext> Task<C> {
                         }
                         self.looked_at_again().await;
                     }
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
+                }
+                Message::Draft(change, request, answer) => {
+                    let id = self.next_ticket();
+                    self.drafts_pending.insert(id, (change.clone(), answer));
+                    Input::DraftAsked {
+                        id,
+                        change,
+                        request,
+                    }
                 }
                 Message::Upkeep(upkeep) => {
                     self.upkeep = upkeep;
@@ -638,12 +750,12 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::MergedAt(change, commit, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.merged_at_pending.insert(id, answer);
                     Input::MergedAtAsked { id, change, commit }
                 }
                 Message::LookUp(number, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.look_ups_pending.insert(id, answer);
                     Input::LookUpAsked {
                         id,
@@ -653,7 +765,7 @@ impl<C: ReviewContext> Task<C> {
                     }
                 }
                 Message::Titles(words, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.titles_pending.insert(id, answer);
                     Input::TitlesAsked {
                         id,
@@ -673,8 +785,8 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    fn next_request_id(&mut self) -> RequestId {
-        let id = RequestId::new(self.next_request);
+    fn next_ticket(&mut self) -> Ticket {
+        let id = Ticket::new(self.next_request);
         self.next_request += 1;
         id
     }
@@ -688,8 +800,22 @@ impl<C: ReviewContext> Task<C> {
 
     /// Hands review `input`, and carries out what it returns. The inbox hears each event among it.
     async fn take(&mut self, input: Input) {
-        for output in self.review.handle(input, chrono::Utc::now()) {
-            self.carry_out(output).await;
+        let mut input = Some(input);
+        while let Some(taken) = input {
+            if let Input::FetchedAhead { change, head, .. }
+            | Input::Fetched {
+                change,
+                range: CommitRange { head, .. },
+                ..
+            } = &taken
+            {
+                // Its waits begin anew, should it ever be asked for again.
+                self.ahead_again.remove(&(change.clone(), head.clone()));
+            }
+            for output in self.review.handle(taken, chrono::Utc::now()) {
+                self.carry_out(output).await;
+            }
+            input = self.next.pop_front();
         }
     }
 
@@ -835,9 +961,28 @@ impl<C: ReviewContext> Task<C> {
             }
         }
         match self.context.stores().change_marks().load().await {
-            Ok(marks) => self.handle(Input::ChangeMarksLoaded { marks }).await,
+            Ok(marks) => self.handle(Input::ChangeMarksLoaded(marks)).await,
             Err(error) => {
-                tracing::warn!(error = ?error, "the marks of the changes could not be loaded");
+                tracing::warn!(error = ?error, "the marks of the changes could not be loaded, so none is kept in this run");
+                self.handle(Input::ChangeMarksNotLoaded).await;
+            }
+        }
+        let logs = self.list_review_logs().await;
+        self.handle(logs).await;
+        match self.context.stores().known_content().list().await {
+            Ok(kept) => self.handle(Input::KnownContentListed { kept }).await,
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read of which pull requests something is kept");
+            }
+        }
+    }
+
+    async fn list_review_logs(&self) -> Input {
+        match self.context.stores().review_logs().list().await {
+            Ok(logs) => Input::ReviewLogsListed { logs },
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read which changes something was written about");
+                Input::ReviewLogsNotListed
             }
         }
     }
@@ -939,6 +1084,18 @@ impl<C: ReviewContext> Task<C> {
                 let context = Arc::clone(&self.context);
                 tokio::spawn(ask_item_text(context, question, self.messages.clone()));
             }
+            Output::ReadContent { host, pull_request } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let answer = read_content(&*context, &host, pull_request.clone()).await;
+                    let read = Input::ContentRead {
+                        pull_request,
+                        answer,
+                    };
+                    send(&messages, read);
+                });
+            }
             Output::AnswerLookUp { id, answer } => {
                 if let Some(pending) = self.look_ups_pending.remove(&id) {
                     // Whoever asked and went away takes no answer.
@@ -962,10 +1119,138 @@ impl<C: ReviewContext> Task<C> {
                     tokio::spawn(fetch(Arc::clone(&self.context), asked, messages));
                 }
             }
+            Output::FetchAhead {
+                change,
+                head,
+                count_from,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let input = fetch_ahead(&*context, change, &head, count_from).await;
+                    send(&messages, input);
+                });
+            }
+            Output::WaitToFetchAhead { change, head } => {
+                let changes = self.review.changes();
+                self.ahead_again
+                    .retain(|(change, _), _| changes.summary(change).is_some());
+                let waits = self
+                    .ahead_again
+                    .entry((change.clone(), head.clone()))
+                    .or_insert_with(|| FETCH_AHEAD_AGAIN.build());
+                let wait = waits.next().unwrap_or(LONGEST_WAIT_AHEAD);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    send(&messages, Input::WaitedToFetchAhead { change, head });
+                });
+            }
+            Output::LookForCommits { repository, range } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let held = look_for_commits(&*context, &repository, &range).await;
+                    send(
+                        &messages,
+                        Input::CommitsLookedFor {
+                            repository,
+                            range,
+                            held,
+                        },
+                    );
+                });
+            }
+            Output::ListHeads { repository } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    match context.clones().heads(&repository).await {
+                        Ok(heads) => send(&messages, Input::HeadsListed { repository, heads }),
+                        Err(error) => {
+                            tracing::warn!(%repository, ?error, "the heads of a clone could not be read, so it keeps all of them");
+                        }
+                    }
+                });
+            }
+            Output::LetGoOfHeads { repository, heads } => {
+                let context = Arc::clone(&self.context);
+                tokio::spawn(async move {
+                    match context.clones().let_go(&repository, &heads).await {
+                        Ok(()) => {
+                            tracing::debug!(%repository, heads = heads.len(), "heads that nothing needs were let go");
+                        }
+                        Err(error) => {
+                            tracing::warn!(%repository, ?error, "a clone could not let go of its heads");
+                        }
+                    }
+                });
+            }
+            Output::Compare {
+                change,
+                seen,
+                files,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let now = files.range.clone();
+                    let since = what_is_new(&*context, &change, &seen, files).await;
+                    send(
+                        &messages,
+                        Input::Compared {
+                            change,
+                            seen,
+                            now,
+                            since,
+                        },
+                    );
+                });
+            }
             Output::SaveKnownPullRequests(known) => {
                 // Saved here, and not on a task of its own: a root is never overtaken by one that was said before it.
                 if let Err(error) = context.stores().known_pull_requests().save(&known).await {
                     tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
+                }
+            }
+            Output::LoadKnownContent { pull_request } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let content = context.stores().known_content().load(&pull_request).await;
+                    let content = content.unwrap_or_else(|error| {
+                        tracing::warn!(repository = %pull_request.repository, number = %pull_request.number, %error, "what a forge said of a pull request could not be loaded");
+                        None
+                    });
+                    let loaded = Input::KnownContentLoaded {
+                        pull_request,
+                        content: content.map(Box::new),
+                    };
+                    send(&messages, loaded);
+                });
+            }
+            Output::SaveKnownContent(content) => {
+                // Saved here, as a root of a forge is: in the order in which review said so.
+                if let Err(error) = context.stores().known_content().save(&content).await {
+                    let PullRequestId { repository, number } = &content.pull_request;
+                    tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be kept");
+                }
+            }
+            Output::NoteSaidAgain { kept, now } => {
+                if let Err(error) = context
+                    .stores()
+                    .known_content()
+                    .said_again(&kept, now)
+                    .await
+                {
+                    let PullRequestId { repository, number } = &kept.pull_request;
+                    tracing::warn!(%repository, %number, %error, "when a forge last said something of a pull request could not be kept");
+                }
+            }
+            Output::RemoveKnownContent(pull_request) => {
+                if let Err(error) = context.stores().known_content().remove(&pull_request).await {
+                    let PullRequestId { repository, number } = &pull_request;
+                    tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be removed");
                 }
             }
             Output::SaveChangeMarks(marks) => {
@@ -977,6 +1262,76 @@ impl<C: ReviewContext> Task<C> {
             Output::RemoveChangeMarks(change) => {
                 if let Err(error) = context.stores().change_marks().remove(&change).await {
                     tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
+                }
+            }
+            Output::LoadReviewLog { change } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let log = context.stores().review_logs().load(&change).await;
+                    let log = log.map_err(|error| {
+                        tracing::warn!(%change, %error, "what was written about a change could not be loaded");
+                        ReviewLogNotLoaded
+                    });
+                    let log = log.map(|log| log.map(Box::new));
+                    send(&messages, Input::ReviewLogLoaded { change, log });
+                });
+            }
+            Output::SaveReviewLog(log) => {
+                // Saved here, as a root of a forge is, and review hears of it before anything else: somebody waits.
+                let saved = context.stores().review_logs().save(&log).await;
+                let saved = saved.map_err(|error| {
+                    tracing::warn!(change = %log.change(), %error, "what was written about a change could not be kept");
+                    ReviewLogNotSaved
+                });
+                let change = log.change().clone();
+                self.next.push_back(Input::ReviewLogSaved { change, saved });
+            }
+            Output::ListReviewLogs => {
+                let logs = self.list_review_logs().await;
+                self.next.push_back(logs);
+            }
+            Output::NoteReviewLogGone(log) => {
+                if let Err(error) = context.stores().review_logs().note_gone(&log).await {
+                    tracing::warn!(change = %log.change, %error, "it could not be kept that a change is gone or back");
+                }
+            }
+            Output::EmptyReviewLog(change) => {
+                if let Err(error) = context.stores().review_logs().empty(&change).await {
+                    tracing::warn!(%change, %error, "what was written about a change could not be removed");
+                }
+            }
+            Output::ReadFiles {
+                change,
+                range,
+                files,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let files = read_files(&*context, &change, &range, files).await;
+                    send(
+                        &messages,
+                        Input::FilesRead {
+                            change,
+                            range,
+                            files,
+                        },
+                    );
+                });
+            }
+            Output::AnswerDraft { id, answer } => {
+                if let Some((change, pending)) = self.drafts_pending.remove(&id) {
+                    let changes = self.review.changes();
+                    let log = changes.review_log(&change).map(|(log, _)| log);
+                    let stands = |thread: &Thread| match log {
+                        Some(log) => (log.stands(thread), log.reply_waits(thread)),
+                        // It went with its change just now.
+                        None => (Stands::NotSent, None),
+                    };
+                    let answer = drafts::answer(answer, stands);
+                    // A client that went away takes no answer.
+                    let _ = pending.send(DraftReply::reply(answer));
                 }
             }
             Output::PublishChange {
@@ -1058,8 +1413,35 @@ fn reply(answer: Answer) -> Reply {
         Answer::Refreshed(refreshed) => {
             Reply::of::<Refresh>(refreshed.map_err(wire::refresh_error))
         }
-        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(mark(marked)),
+        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(
+            marked
+                .map(|MarkedRead { was, is }| api::MarkedRead {
+                    was: was.map(|commit| commit.to_string()),
+                    is: is.map(|commit| commit.to_string()),
+                })
+                .map_err(wire::mark_error),
+        ),
         Answer::MarkedUnread(marked) => Reply::of::<MarkUnread>(mark(marked)),
+        Answer::MarkedSeen(marked) => Reply::of::<MarkSeen>(
+            marked
+                .map(|replaced| replaced.map(wire::seen_mark))
+                .map_err(wire::mark_seen_error),
+        ),
+        Answer::UnmarkedSeen(removed) => Reply::of::<UnmarkSeen>(
+            removed
+                .map(|removed| removed.map(wire::seen_mark))
+                .map_err(wire::mark_error),
+        ),
+        Answer::MarkedViewed(before) => Reply::of::<MarkViewed>(
+            before
+                .map(wire::view_state)
+                .map_err(wire::mark_viewed_error),
+        ),
+        Answer::UnmarkedViewed(before) => Reply::of::<UnmarkViewed>(
+            before
+                .map(wire::view_state)
+                .map_err(wire::mark_viewed_error),
+        ),
         Answer::PullRequestsChecked(checked) => {
             Reply::of::<CheckPullRequests>(Ok(checked.iter().map(wire::checked_branch).collect()))
         }
@@ -1093,29 +1475,30 @@ async fn fetch<C: ReviewContext>(
     let clones = context.clones();
     let failed = |error: FetchError| Input::FetchFailed {
         change: change.clone(),
+        which: head.which,
+        against: head.base.clone(),
         head: head.head.clone(),
         error,
     };
-    let range = match from {
-        FetchFrom::Anywhere => clones.fetch(&head).await,
-        FetchFrom::TheCloneAlone => clones.held(&head).await,
+    let with_its_base = |range| FetchedHead {
+        range,
+        base: BaseRead::Done,
     };
-    let input = match range {
-        Ok(range) => match clones.read(&head.repository, &range).await {
+    let fetched = match from {
+        FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::WhereItIs => clones.fetch_again(&head).await.map(with_its_base),
+        FetchFrom::TheCloneAlone => clones.held(&head).await.map(with_its_base),
+    };
+    let input = match fetched {
+        Ok(FetchedHead { range, base }) => match clones.read(&head.repository, &range).await {
             Ok(diff) => {
-                let counted = match count_from {
-                    Some(mark) => match clones.count(&head.repository, &mark, &range.head).await {
-                        Ok(commits) => Some(SinceMark { mark, commits }),
-                        Err(error) => {
-                            tracing::warn!(%change, head = %head.head, error = ?error, "the commits past a read mark could not be counted");
-                            None
-                        }
-                    },
-                    None => None,
-                };
+                let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {
                     change: change.clone(),
+                    which: head.which,
+                    against: head.base.clone(),
                     range,
+                    base,
                     diff,
                     counted,
                 }
@@ -1134,9 +1517,112 @@ async fn fetch<C: ReviewContext>(
     let _ = messages.send(Message::Input(input));
 }
 
+/// Has the clones fetch a head of a change that nobody looks at yet, and count its commits past the read mark.
+async fn fetch_ahead<C: ReviewContext>(
+    context: &C,
+    change: ChangeId,
+    head: &HeadToFetch,
+    count_from: Option<CommitId>,
+) -> Input {
+    if let Err(error) = context.clones().fetch(head).await {
+        tracing::warn!(%change, head = %head.head, ?error, "a head could not be fetched ahead");
+        let head = head.head.clone();
+        return Input::FetchAheadFailed { change, head };
+    }
+    let counted = count(context, &change, &head.head, count_from).await;
+    Input::FetchedAhead {
+        change,
+        head: head.head.clone(),
+        counted,
+    }
+}
+
+/// How many commits `head` of `change` has past the read mark, when there is one to count from and its clone can count.
+async fn count<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    head: &CommitId,
+    count_from: Option<CommitId>,
+) -> Option<SinceMark> {
+    let mark = count_from?;
+    let clones = context.clones();
+    let counted = clones.count(&change.repository, &mark, head).await;
+    let commits = counted
+        .inspect_err(|error| {
+            tracing::warn!(%change, %head, ?error, "the commits past a read mark could not be counted");
+        })
+        .ok()?;
+    Some(SinceMark { mark, commits })
+}
+
+/// Hands `input` to review. It may be gone by now, and then nobody waits for it.
+fn send(messages: &mpsc::WeakUnboundedSender<Message>, input: Input) {
+    if let Some(messages) = messages.upgrade() {
+        let _ = messages.send(Message::Input(input));
+    }
+}
+
+/// Reads `files` of `change` one after the other, each at the base or at the head of `range`.
+async fn read_files<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    range: &CommitRange,
+    files: BTreeSet<FileOf>,
+) -> FilesRead {
+    let (clones, repository) = (context.clones(), &change.repository);
+    let mut read = FilesRead::new();
+    for file in files {
+        let text = match &file {
+            FileOf::Base { path } => clones.file_at_base(repository, range, path).await,
+            FileOf::Head { path } => clones.file(repository, &range.head, path).await,
+        };
+        let text = text.map_err(|error| {
+            tracing::warn!(%change, head = %range.head, ?error, "a file with threads could not be read");
+            (*error).clone()
+        });
+        read.insert(file, text);
+    }
+    read
+}
+
+/// What is new in `files` since `change` was as `seen` has it. `None` when its clone cannot say what it was then.
+async fn what_is_new<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    seen: &CommitRange,
+    files: Arc<FilesAtHead>,
+) -> Option<NewSince> {
+    let read = context.clones().read(&change.repository, seen).await;
+    let seen_then = read
+        .inspect_err(|error| {
+            tracing::warn!(repository = %change.repository, head = %seen.head, ?error, "what I have seen of a change could not be read, so all of it is new");
+        })
+        .ok()?;
+    // On a thread of its own: two diffs of a large file can take seconds.
+    let compared = tokio::task::spawn_blocking(move || files.new_since(&seen_then)).await;
+    compared
+        .inspect_err(|error| tracing::error!(%error, "what is new in a change was not worked out"))
+        .ok()?
+}
+
+/// How many commits the clone of `repository` has from the one end of `range` to the other, for which it has to hold both.
+/// It reads no file.
+async fn look_for_commits<C: ReviewContext>(
+    context: &C,
+    repository: &Repository,
+    range: &CommitRange,
+) -> Result<CommitsSince, ReadError> {
+    let clones = context.clones();
+    let counted = clones.count(repository, &range.base, &range.head).await;
+    counted.map_err(|error| {
+        tracing::warn!(%repository, head = %range.head, ?error, "what I have seen or read of a change is not in the clone");
+        (*error).clone()
+    })
+}
+
 /// What a forge is asked while someone waits: the branches, and the number of the one who waits.
 struct Asked {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     branches: Vec<ChangeId>,
 }
@@ -1187,7 +1673,7 @@ async fn ask_merged_from<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: what has `number`, and the number of the one who waits.
 struct LookUp {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     number: ItemNumber,
     repositories: Vec<Repository>,
@@ -1261,7 +1747,7 @@ async fn ask_titles<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: the text of `number`, and the number of the one who waits.
 struct ReadText {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     repository: Repository,
     number: ItemNumber,
@@ -1305,6 +1791,31 @@ async fn ask_item_text<C: ReviewContext>(
             number,
             answer,
         }));
+    }
+}
+
+/// What the forge of `host` says of `pull_request` in full. One that takes longer than the limit gave no answer.
+async fn read_content<C: ReviewContext>(
+    context: &C,
+    host: &ForgeHost,
+    pull_request: PullRequestId,
+) -> Result<ForgeContent, ContentError> {
+    let limit = ReviewServer::CONTENT_LIMIT;
+    let no_answer = |reason: String| ContentError::NotAnswered {
+        error: FeedError::Unreachable { reason },
+    };
+    let Some(forge) = context.forges().get(host) else {
+        return Err(no_answer("it is no forge of this machine".into()));
+    };
+    match tokio::time::timeout(limit, forge.source.content(pull_request)).await {
+        Ok(answered) => answered.map_err(|error| {
+            tracing::warn!(%host, error = ?error, "a forge did not say what a pull request says in full");
+            (*error).clone()
+        }),
+        Err(_) => Err(no_answer(format!(
+            "it did not answer within {} seconds",
+            limit.as_secs()
+        ))),
     }
 }
 

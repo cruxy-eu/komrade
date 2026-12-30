@@ -11,16 +11,23 @@
 //! | [`Review`] | The feature, as the types that travel for it. |
 //! | [`ReviewOperation`] | Every operation of review, as one value. |
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
-//! | [`MarkRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
+//! | [`MarkRead`], [`MarkedRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
+//! | [`MarkSeen`], [`UnmarkSeen`], [`SeenMark`], [`MarkSeenError`] | The operations `mark-seen` and `unmark-seen`, the mark that each replaced, and why none was set. |
+//! | [`MarkViewed`], [`UnmarkViewed`], [`ViewState`], [`MarkViewedError`] | The operations `mark-viewed` and `unmark-viewed`, how I stood with the file before, and why one failed. |
 //! | [`CheckPullRequests`], [`CheckedBranch`], [`CheckPullRequestsError`] | The operation `check-pull-requests`, what it answers of each branch, and why it failed. |
 //! | [`ReadItemText`], [`ItemText`], [`ReadItemTextError`] | The operation `read-item-text`, the text of a pull request or an issue, and why there is none. |
 //! | [`ReadFile`], [`FileAtHead`], [`FileText`], [`ReadFileError`] | The operation `read-file`, one file whole as a head has it, and why it was not read. |
+//! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
+//! | [`ReplyToThread`], [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Replying in a thread, closing it and asking again, and how the comments go to an agent. |
+//! | [`DraftError`] | Why nothing was done with what I wrote. |
+//! | [`Threads`], [`ThreadNow`], [`Thread`], [`Sits`], [`Stands`] | What I wrote, as live state of a change: each thread, where it is now and how it stands. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
 //! | [`CountedInbox`], [`InboxName`], [`Unread`] | The inbox as a subject, named by the head that counts as unread. |
 //! | [`Row`], [`Attachment`], [`CheckoutAt`], [`MergedDetails`], [`UnmergedState`], [`ReadState`] | A row of the inbox, what can be attached to one, and how I stand with it. A row needs nothing attached. |
 //! | [`Change`], [`ChangeName`] | One change, as a subject that a client follows while it looks at it, and what names it. |
 //! | [`ChangeContent`], [`ContentChange`], [`Heads`], [`HeadAt`], [`HeadsNow`] | The live state of a change, what one part of it is now, and its heads. |
 //! | [`ChangeFiles`], [`FilesAtHead`], [`ChangedFile`] | The commits and the files of a change at its head, each file with its patch, or why they are not there. |
+//! | [`FileMarks`], [`SinceSeen`], [`FileSince`], [`LineRange`], [`FilesMarked`] | How I stand with these files: which lines are new since my last look, and which files I viewed. |
 //!
 //! ```
 //! use komrade_control_api::OperationRequest;
@@ -34,14 +41,28 @@
 //! ```
 
 mod change;
+mod content;
+mod draft;
 mod inbox;
 mod operation;
+mod thread;
 
 pub use change::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Commit,
-    ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow, StackPlace,
+    ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead, FilesMarked,
+    HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace, StackedChange, StackedPullRequest,
 };
 
+pub use content::{
+    Check, CheckState, ContentNow, ContentState, ForgeVerdict, Happened, HeadChecks, LastSaid,
+    LongText, Opened, PullRequestContent, Pushed, ReadContent, Shown, Timeline, TimelineEntry,
+    WhyNotRead,
+};
+pub use draft::{
+    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,
+    ReopenThread, ReplyToThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded,
+    TakeCommentsToSend,
+};
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
     InboxChange, InboxName, MergedDetails, PullRequest, ReadState, Row, Source, SourceStatus,
@@ -49,6 +70,13 @@ pub use inbox::{
 };
 pub use operation::{
     BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
-    FileAtHead, FileText, ItemText, MarkError, MarkRead, MarkUnread, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, Refresh, RefreshError, Review, ReviewOperation,
+    FileAtHead, FileText, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError,
+    MarkUnread, MarkViewed, MarkViewedError, MarkedRead, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, Refresh, RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen,
+    UnmarkViewed, ViewState,
+};
+pub use thread::{
+    AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, Reply, ReplyBy,
+    ReplyStands, ResolvedBy, Sits, Span, Stamp, StampKind, Stands, Thread, ThreadNow, Threads,
+    Words, Written, WrittenLines, WrittenText,
 };

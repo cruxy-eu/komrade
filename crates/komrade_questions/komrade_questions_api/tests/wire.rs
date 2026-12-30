@@ -3,12 +3,12 @@
 use komrade_control_api::{AnyOperation, Operation, OperationRequest};
 use komrade_kernel::{ItemNumber, QuestionId, TicketKey};
 use komrade_questions_api::{
-    Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping, LogPage, OpenQuestion,
-    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
-    QuestionsChange, QuestionsOperation, ReadLog, ReadLogError, Sent, Speaker, Standing,
-    StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer,
-    Waited,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
+    Choice, DialogEnded, DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping,
+    LogPage, OneQuestion, OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick,
+    Question, QuestionRef, QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog,
+    ReadLogError, ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn,
+    Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -298,6 +298,7 @@ fn an_answer_is_numbers_and_words_for_each_part() {
                 words: Some(text("but not today")),
             },
         ],
+        instead_of: None,
     };
     let json = json!({
         "operation": "answer",
@@ -305,6 +306,99 @@ fn an_answer_is_numbers_and_words_for_each_part() {
         "given": [{ "answers": [2] }, { "answers": [1, 3], "words": "but not today" }],
     });
     is_asked_as(&answer, &QuestionsOperation::Answer(answer.clone()), &json);
+}
+
+#[test]
+fn an_answer_names_the_one_that_it_takes_the_place_of_and_both_are_told() {
+    let answer = Answer {
+        id: id(),
+        given: blue(),
+        instead_of: Some(at()),
+    };
+    let json = json!({
+        "operation": "answer",
+        "id": ID,
+        "given": [{ "answers": [2] }],
+        "instead_of": AT,
+    });
+    is_asked_as(&answer, &QuestionsOperation::Answer(answer.clone()), &json);
+
+    let sent = Sent {
+        given: blue(),
+        at: at(),
+    };
+    let change = |reached| Change {
+        sent: sent.clone(),
+        reached,
+    };
+    let over = Over {
+        question: question(),
+        sent: Some(sent.clone()),
+        how: How::Answered,
+        at: at(),
+        changes: vec![
+            change(Reached::Nobody),
+            change(Reached::ItsSession),
+            change(Reached::ItsMailbox),
+            change(Reached::NotYet),
+        ],
+    };
+    let sent_as_json = json!({ "given": [{ "answers": [2] }], "at": AT });
+    let changed_to =
+        |reached| json!({ "given": [{ "answers": [2] }], "at": AT, "reached": reached });
+    let json = with(&json!({
+        "sent": sent_as_json,
+        "how": { "is": "answered" },
+        "at": AT,
+        "changes": [changed_to("nobody"), changed_to("its-session"), changed_to("its-mailbox"), changed_to("not-yet")],
+    }));
+    let over = Box::new(over);
+    is_written_as(
+        &Answered::Changed { over },
+        &json!({ "is": "changed", "over": json }),
+    );
+    let open = OpenQuestion {
+        question: question(),
+        sent: Some(sent.clone()),
+        answered: AnsweredWhere::Here,
+    };
+    let json = with(&json!({ "sent": sent_as_json, "answered": "here" }));
+    is_written_as(
+        &Answered::Open {
+            question: Box::new(open),
+        },
+        &json!({ "is": "open", "question": json }),
+    );
+    for (error, json) in [
+        (
+            AnswerError::NotTheLast {
+                id: id(),
+                last: Some(sent),
+            },
+            json!({ "error": "not-the-last", "id": ID, "last": sent_as_json }),
+        ),
+        (
+            AnswerError::Final { id: id() },
+            json!({ "error": "final", "id": ID }),
+        ),
+        (
+            AnswerError::SessionEnded { id: id() },
+            json!({ "error": "session-ended", "id": ID }),
+        ),
+        (
+            AnswerError::NoMailbox { id: id() },
+            json!({ "error": "no-mailbox", "id": ID }),
+        ),
+        (
+            AnswerError::NotRead {
+                id: id(),
+                reason: "the disk is full".to_owned(),
+            },
+            json!({ "error": "not-read", "id": ID, "reason": "the disk is full" }),
+        ),
+    ] {
+        is_written_as(&error, &json);
+    }
 }
 
 #[test]
@@ -318,6 +412,7 @@ fn every_operation_is_one_that_a_server_reads() {
         "dialog-ended",
         "answer",
         "read-log",
+        "read-question",
     ];
     assert_eq!(QuestionsOperation::NAMES, names);
 }
@@ -394,6 +489,7 @@ fn the_live_state_is_the_whole_list() {
         }],
         terminals: Terminals::Known,
         over: vec![Over {
+            changes: Vec::new(),
             question: question(),
             sent: Some(sent),
             how: How::Answered,
@@ -455,6 +551,66 @@ fn that_nothing_is_kept_any_more_reaches_whoever_follows() {
 }
 
 #[test]
+fn one_question_is_read_by_its_id() {
+    let read = ReadQuestion { id: id() };
+    is_asked_as(
+        &read,
+        &QuestionsOperation::ReadQuestion(read.clone()),
+        &json!({ "operation": "read-question", "id": ID }),
+    );
+    let open = OpenQuestion {
+        question: question(),
+        sent: None,
+        answered: AnsweredWhere::Here,
+    };
+    let over = Over {
+        changes: Vec::new(),
+        question: question(),
+        sent: None,
+        how: How::WentOn,
+        at: at(),
+    };
+    let (open_as_json, over_as_json) = (json!(open), json!(over));
+    for (one, json) in [
+        (
+            OneQuestion::Open {
+                question: Box::new(open),
+            },
+            json!({ "is": "open", "question": open_as_json }),
+        ),
+        (
+            OneQuestion::Over {
+                over: Box::new(over),
+            },
+            json!({ "is": "over", "over": over_as_json }),
+        ),
+        (
+            OneQuestion::Unreadable {
+                reason: "it is damaged".to_owned(),
+            },
+            json!({ "is": "unreadable", "reason": "it is damaged" }),
+        ),
+    ] {
+        is_written_as(&one, &json);
+    }
+    for (error, json) in [
+        (ReadQuestionError::NotYours, json!({ "error": "not-yours" })),
+        (
+            ReadQuestionError::NoSuchQuestion { id: id() },
+            json!({ "error": "no-such-question", "id": ID }),
+        ),
+        (
+            ReadQuestionError::NotRead {
+                reason: "the disk is full".to_owned(),
+            },
+            json!({ "error": "not-read", "reason": "the disk is full" }),
+        ),
+    ] {
+        is_written_as(&error, &json);
+    }
+}
+
+#[test]
 fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
     let first = ReadLog::default();
     let next = ReadLog { before: Some(id()) };
@@ -473,6 +629,7 @@ fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
     };
     let page = LogPage {
         questions: vec![Over {
+            changes: Vec::new(),
             question: question(),
             sent: Some(sent),
             how: How::Answered,
@@ -542,6 +699,7 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
     };
     let left = |how| QuestionsChange::QuestionLeft {
         over: Box::new(Over {
+            changes: Vec::new(),
             question: question(),
             sent: None,
             how,
@@ -553,6 +711,13 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
         &json!({
             "change": "question-left",
             "over": with(&json!({ "how": { "is": "went-on" }, "at": AT })),
+        }),
+    );
+    is_written_as(
+        &left(How::InItsMailbox),
+        &json!({
+            "change": "question-left",
+            "over": with(&json!({ "how": { "is": "in-its-mailbox" }, "at": AT })),
         }),
     );
     let mut list = OpenQuestions::default();
@@ -609,6 +774,8 @@ fn what_a_later_version_says_is_read_all_the_same() {
     assert_eq!(read, Asked::Unknown);
     let read: How = serde_json::from_value(json!({ "is": "taken-back", "why": "…" })).unwrap();
     assert_eq!(read, How::Unknown);
+    let mail = serde_json::to_value(StandsStillOn::Mail).unwrap();
+    assert_eq!(mail, json!("mail"));
     let read: StandsStillOn = serde_json::from_value(json!("plan")).unwrap();
     assert_eq!(read, StandsStillOn::Unknown);
     let read: Waited = serde_json::from_value(json!({ "is": "later" })).unwrap();

@@ -1,5 +1,5 @@
-//! GitHub's GraphQL API, asked five questions: which open pull requests concern the login, which ones of some
-//! branches were merged, what has one number, what its text is, and which open titles have some words.
+//! GitHub's API: its GraphQL one, asked six questions: which open pull requests concern the login, which ones of some
+//! branches were merged, what has one number, what its text is, which open titles have some words, and what one pull request says in full.
 //!
 //! [`GitHubApi`] is the port; [`GitHubClient`] is the real thing: one HTTP client, with the token that `gh` hands out.
 //!
@@ -8,12 +8,16 @@
 //! GitHub's REST API would need a search for each list, which it answers with no `ETag`, and then one request
 //! for each pull request and one for the checks of each head.
 //!
+//! [`GitHubMerges`] is the port of the one thing that is written there, a merge, with the question that comes before it.
+//!
 //! Each question also asks what it takes of the points of the login, and each [`Answer`] says it.
 
 mod answer;
 mod client;
+mod content;
 mod items;
 mod merged;
+mod merging;
 mod spent;
 mod text;
 mod titles;
@@ -22,7 +26,15 @@ use std::fmt;
 
 use chrono::{DateTime, Utc};
 
+pub use answer::CheckState;
 pub use client::{GitHubClient, GitHubClientConfig, GitHubClientError};
+pub use content::{
+    Check, Happened, HeadChecks, Timeline, TimelineEntry, Verdict, WholePullRequest, WorkflowOf,
+};
+pub use merging::{
+    FullCommitId, FullCommitIdError, GitHubMerges, HeadChecksAre, Merge, MergeError, MergeMethod,
+    MergeStands, Mergeable, ReviewsAre, StopsMerge,
+};
 pub use spent::{Answer, Budget, Spent};
 pub use text::ItemText;
 
@@ -69,6 +81,14 @@ pub trait GitHubApi: Send + Sync {
         number: u64,
         repository: &RepositoryName,
     ) -> impl Future<Output = Answer<Option<ItemText>>> + Send;
+
+    /// What the pull request `number` of `repository` says in full: its description, each check of its head, and its
+    /// timeline. `None` when none that the login may read has it.
+    fn whole_pull_request(
+        &self,
+        number: u64,
+        repository: &RepositoryName,
+    ) -> impl Future<Output = Answer<Option<WholePullRequest>>> + Send;
 }
 
 /// What has a number in one repository.

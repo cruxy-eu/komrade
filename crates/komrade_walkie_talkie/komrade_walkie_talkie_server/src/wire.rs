@@ -21,6 +21,8 @@ pub(crate) enum Asked {
     /// It is a request only once it is known who the agent is.
     Take(mail::TakeDelivery),
     Printed(mail::DeliveryPrinted),
+    /// It is a request only once it is known that the agent rests.
+    Wake(mail::WaitToWake),
 }
 
 /// What `operation` asks, or the reply that refuses it because it can be no request.
@@ -51,6 +53,13 @@ pub(crate) fn asked(operation: WalkieTalkieOperation) -> Result<Asked, Reply> {
                 agent: agent_from(printed.agent),
                 taken: printed.taken,
                 order: printed.order,
+            }));
+        }
+        WalkieTalkieOperation::WaitToWake(wait) => {
+            return Ok(Asked::Wake(mail::WaitToWake {
+                agent: agent_from(wait.agent),
+                conversation: wait.conversation,
+                since: wait.since,
             }));
         }
         WalkieTalkieOperation::Send(send) => message(send)
@@ -219,9 +228,12 @@ pub(crate) fn answered(answer: Answer) -> Option<Reply> {
         }
         Answer::Marked(marked) => Reply::of::<wire::Mark>(marked.map_err(mark_error)),
         Answer::Delivered(delivered) => delivered_to(delivered),
+        Answer::Woken(woken) => {
+            Reply::of::<wire::WaitToWake>(woken.map(wake_to).map_err(delivery_error))
+        }
         Answer::PrintedNoted => Reply::of::<wire::DeliveryPrinted>(Ok(())),
         // No operation asks for it.
-        Answer::Mine(_) => return None,
+        Answer::Mine(_) | Answer::IsWorthATurn(_) => return None,
     })
 }
 
@@ -233,6 +245,7 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
         reaches: match sent.reaches {
             mail::Reaches::Me => wire::Reaches::Me,
             mail::Reaches::Session(session) => wire::Reaches::Session { session },
+            mail::Reaches::NoAgent(session) => wire::Reaches::NoAgent { session },
             mail::Reaches::SessionEnded(session) => wire::Reaches::SessionEnded { session },
             mail::Reaches::SessionWithoutAddress(session) => {
                 wire::Reaches::SessionWithoutAddress { session }
@@ -254,7 +267,11 @@ pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError
                 .collect(),
         }),
     });
-    Reply::of::<wire::TakeDelivery>(delivered.map_err(|error| match error {
+    Reply::of::<wire::TakeDelivery>(delivered.map_err(delivery_error))
+}
+
+fn delivery_error(error: mail::DeliveryError) -> wire::DeliveryError {
+    match error {
         mail::DeliveryError::NotASession => wire::DeliveryError::NotASession,
         mail::DeliveryError::NotItsAgent => wire::DeliveryError::NotItsAgent,
         mail::DeliveryError::AgentNotKnown { reason } => {
@@ -263,7 +280,15 @@ pub(crate) fn delivered_to(delivered: Result<mail::Delivery, mail::DeliveryError
         mail::DeliveryError::Mail { error } => wire::DeliveryError::Mail {
             error: check_error(error),
         },
-    }))
+    }
+}
+
+fn wake_to(wake: mail::Wake) -> wire::Wake {
+    match wake {
+        mail::Wake::Now { address } => wire::Wake::Now { address },
+        mail::Wake::NotYet => wire::Wake::NotYet,
+        mail::Wake::LetGo => wire::Wake::LetGo,
+    }
 }
 
 fn handed_mail_to(delivery: mail::HandedMail) -> wire::HandedMail {

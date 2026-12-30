@@ -22,7 +22,7 @@ use serde::Serialize;
 
 use super::{Radio, RadioArgs, line_width, messages, to_read};
 use crate::error::CmdError;
-use crate::live::{Lost, Pauses, Stopped, TextOrJson};
+use crate::live::{Lost, Pauses, Stopped, TextOrJson, while_read};
 use crate::local_daemon::asking::Asks;
 
 /// How many messages are asked for at once.
@@ -61,7 +61,8 @@ async fn listen_as(asks: Asks, args: RadioListenArgs) -> prelude::Result<(), Cmd
         width: Box::new(line_width),
     };
     // Ctrl-C ends the process as it ends any other, also while nobody takes the lines: there is nothing to put away.
-    match listen(&radio, args.to, args.last.into(), printed).await {
+    let listening = listen(&radio, args.to, args.last.into(), printed);
+    match while_read(io::stdout(), listening).await {
         Stopped::NobodyReads => Ok(()),
         Stopped::Failed(error) => Err(error.into()),
     }

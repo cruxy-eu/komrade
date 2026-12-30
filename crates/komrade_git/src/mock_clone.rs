@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::mock::locked;
 use crate::{
@@ -90,7 +91,12 @@ impl MockGitClone {
 }
 
 impl GitClone for MockGitClone {
-    fn fetch(&self, address: &str, refs: &[FetchRef]) -> exn::Result<(), FetchError> {
+    fn fetch(
+        &self,
+        address: &str,
+        refs: &[FetchRef],
+        _limit: Duration,
+    ) -> exn::Result<(), FetchError> {
         if self.access == Access::Own(OwnAccess::NotConfigured) {
             exn::bail!(FetchError::NotConfigured {
                 address: address.to_owned()
@@ -134,6 +140,25 @@ impl GitClone for MockGitClone {
         };
         let held = clones.held.entry(self.path.clone()).or_default();
         held.refs.insert(reference.to_owned(), commit);
+        Ok(())
+    }
+
+    fn refs_below(&self, prefix: &str) -> exn::Result<Vec<String>, GitCloneError> {
+        let clones = locked(&self.clones);
+        let refs = clones.held.get(&self.path).map(|held| held.refs.keys());
+        let below = refs
+            .into_iter()
+            .flatten()
+            .filter(|it| it.starts_with(prefix));
+        let mut below: Vec<String> = below.cloned().collect();
+        below.sort();
+        Ok(below)
+    }
+
+    fn let_go(&self, reference: &str) -> exn::Result<(), GitCloneError> {
+        if let Some(held) = locked(&self.clones).held.get_mut(&self.path) {
+            held.refs.remove(reference);
+        }
         Ok(())
     }
 
