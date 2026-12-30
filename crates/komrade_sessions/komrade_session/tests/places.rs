@@ -7,8 +7,8 @@ use chrono::{DateTime, Utc};
 use komrade_agents::{AgentCli, ConversationId};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
-    Answer, Called, Caller, Conversation, EndAllError, EndTerminalError, FoundTerminal, Input,
-    KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept,
+    Answer, AskedBy, Called, Caller, Conversation, EndAllError, EndTerminalError, FoundTerminal,
+    Input, KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept,
     RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
     SessionStoreError, Sessions, SessionsEvent, Show, Sight, StartSession, StartTerminal,
     StartedBy, TerminalName, TerminalState, TerminalWindow, Ticket,
@@ -160,6 +160,7 @@ fn start(id: &str, place: Place, called: Option<&str>) -> Request {
         source_branch: None,
         owner: None,
         show: None,
+        asked_by: AskedBy::Me,
     }))
 }
 
@@ -659,6 +660,7 @@ fn end_all() -> Request {
         going: vec![WORKTREE.into()],
         held_back: BTreeSet::new(),
         caller: Caller::Elsewhere,
+        asked_by: AskedBy::Me,
     }
 }
 
@@ -716,8 +718,12 @@ fn every_session_of_a_workspace_ends_its_terminal_first_and_what_i_started_by_ha
 /// What was said to have started and ended, each by its ID with the address it was said with.
 fn with_addresses(said: Vec<SessionsEvent>) -> Vec<(&'static str, String, Option<String>)> {
     let named = said.into_iter().map(|event| match event {
-        SessionsEvent::SessionStarted { session, address } => ("started", session, address),
-        SessionsEvent::SessionEnded { session, address } => ("ended", session, address),
+        SessionsEvent::SessionStarted {
+            session, address, ..
+        } => ("started", session, address),
+        SessionsEvent::SessionEnded {
+            session, address, ..
+        } => ("ended", session, address),
         other => panic!("nothing else happened: {other:?}"),
     });
     named
@@ -747,10 +753,12 @@ fn a_session_of_a_workspace_starts_and_ends_with_its_address_and_a_free_one_with
         Request::End {
             id: "one".into(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
         end_all(),
         Request::Forget {
             ids: vec!["free".into()],
+            asked_by: AskedBy::Me,
         },
     ] {
         let outputs = ask(&mut sessions, request);
@@ -773,6 +781,73 @@ fn a_session_of_a_workspace_starts_and_ends_with_its_address_and_a_free_one_with
 }
 
 #[test]
+fn a_session_starts_and_ends_as_whoever_asked_for_it() {
+    let claude = AskedBy::Session {
+        id: "a1b2c3d4".into(),
+        address: Some(Box::new("claude@komrade/fix-inbox".parse().unwrap())),
+    };
+    let mut sessions = sessions(&[], &[]);
+    adopt(&mut sessions);
+    let as_asked_by = |mut request: Request, asker: &AskedBy| {
+        match &mut request {
+            Request::Start(start) => start.asked_by = asker.clone(),
+            Request::End { asked_by, .. }
+            | Request::Forget { asked_by, .. }
+            | Request::EndAllOf { asked_by, .. } => *asked_by = asker.clone(),
+            other => panic!("nothing starts or ends: {other:?}"),
+        }
+        request
+    };
+    let there = workspace("komrade/fix-inbox");
+    let started = |id| start(id, there.clone(), None);
+    let end = Request::End {
+        id: "one".into(),
+        caller: Caller::Elsewhere,
+        asked_by: AskedBy::Me,
+    };
+    let forget = Request::Forget {
+        ids: vec!["two".into()],
+        asked_by: AskedBy::Me,
+    };
+    let mut said = Vec::new();
+
+    for (request, asker) in [
+        (started("one"), &claude),
+        (started("two"), &AskedBy::Me),
+        (started("three"), &AskedBy::Nobody),
+        (end, &AskedBy::Me),
+        (forget, &AskedBy::Nobody),
+        (end_all(), &claude),
+    ] {
+        let outputs = ask(&mut sessions, as_asked_by(request, asker));
+        for event in answered_saying(&mut sessions, outputs).1 {
+            said.push(match event {
+                SessionsEvent::SessionStarted {
+                    session, asked_by, ..
+                } => ("started", session.id.to_string(), asked_by),
+                SessionsEvent::SessionEnded {
+                    session, asked_by, ..
+                } => ("ended", session.id.to_string(), asked_by),
+                other => panic!("nothing else happened: {other:?}"),
+            });
+        }
+    }
+
+    let by = |what, id: &str, asker: &AskedBy| (what, id.to_owned(), asker.clone());
+    assert_eq!(
+        said,
+        [
+            by("started", "one", &claude),
+            by("started", "two", &AskedBy::Me),
+            by("started", "three", &AskedBy::Nobody),
+            by("ended", "one", &AskedBy::Me),
+            by("ended", "two", &AskedBy::Nobody),
+            by("ended", "three", &claude),
+        ]
+    );
+}
+
+#[test]
 fn no_session_of_a_workspace_ends_while_one_of_them_is_held_back_and_another_ones_does_not_count() {
     let holding = |id: &str| {
         let Request::EndAllOf {
@@ -787,6 +862,7 @@ fn no_session_of_a_workspace_ends_while_one_of_them_is_held_back_and_another_one
             going,
             held_back,
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         };
         ask(&mut two_of_the_workspace(), request)
     };
@@ -836,6 +912,7 @@ fn the_session_i_am_in_ends_after_the_others_of_its_workspace_and_sends_me_to_th
                 going,
                 held_back: BTreeSet::new(),
                 caller,
+                asked_by: AskedBy::Me,
             },
         );
         let mut done = Vec::new();
@@ -1111,6 +1188,7 @@ fn a_session_with_a_worktree_of_its_own_that_stays_holds_up_no_workspace() {
             going,
             held_back: BTreeSet::new(),
             caller: Caller::Elsewhere,
+            asked_by: AskedBy::Me,
         },
     );
 

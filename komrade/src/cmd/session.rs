@@ -21,6 +21,7 @@ use crate::caller::Caller;
 use crate::cmd::session::named::{Named, address, named};
 use crate::error::CmdError;
 use crate::global::here;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use crate::prompt::{self, Agree};
 
@@ -71,7 +72,7 @@ pub struct SessionReadArgs {
 
 /// End a session, and leave its directory.
 pub async fn session_end(args: SessionEndArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.session.daemon)?;
+    let daemon = as_proven(args.session.daemon).await?;
     end(
         &daemon,
         seat,
@@ -124,7 +125,7 @@ async fn end(
 
 /// Give a session another name.
 pub async fn session_rename(args: SessionRenameArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.session.daemon)?;
+    let daemon = as_proven(args.session.daemon).await?;
     rename(
         &daemon,
         &args.session.session,
@@ -176,7 +177,7 @@ async fn rename(
 
 /// Print what is on the screen of a session.
 pub async fn session_read(args: SessionReadArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.session.daemon)?;
+    let daemon = as_proven(args.session.daemon).await?;
     let session = named(&daemon, &args.session.session, &here()?)
         .await?
         .session();

@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use kibernetika_apimachinery::Finalizer;
 use komrade_kernel::{
-    BranchName, ItemNumber, MachineName, NamedRepository, ProjectName, RemoteUrl, Repository,
-    RepositoryCode, SessionId, WorkspaceAddress, WorkspaceName,
+    AskedBy, BranchName, ItemNumber, MachineName, NamedRepository, ProjectName, RemoteUrl,
+    Repository, RepositoryCode, SessionId, WorkspaceAddress, WorkspaceName,
 };
 
 use crate::contracts::{
@@ -138,6 +138,8 @@ pub struct Workspaces {
     /// Those that this daemon began to make or to end, or was asked to finish. What is unfinished and not among them
     /// was cut off before it started. They stay when their project goes, which may come back.
     begun: BTreeSet<WorkspaceAddress>,
+    /// Who asked for each request that is not answered yet.
+    asked_by: BTreeMap<RequestId, AskedBy>,
     /// The workspaces that are to be finished or to end, by the requests that are not answered yet.
     asked_about: BTreeMap<RequestId, WorkspaceAddress>,
     /// Why the last try did not finish a workspace, of those that are unfinished.
@@ -813,8 +815,12 @@ pub enum Input {
     SearchDue,
     /// Something in the directories may be another one than a search found, also one that runs now.
     SearchNow,
-    /// A client asks something, under `id`.
-    Asked { id: RequestId, request: Request },
+    /// Somebody asks something, under `id`.
+    Asked {
+        id: RequestId,
+        asked_by: AskedBy,
+        request: Request,
+    },
     /// The workspace of the request `id` was kept, or was not.
     Saved {
         id: RequestId,
@@ -1003,6 +1009,7 @@ pub enum Output {
     /// End each of `named` that runs in `directory`, and answer with [`Input::OccupantsEnded`].
     EndOccupants {
         id: RequestId,
+        asked_by: AskedBy,
         directory: PathBuf,
         named: BTreeSet<SessionId>,
     },
@@ -1035,6 +1042,7 @@ pub enum Output {
     /// was not `agreed` to end, and answer with [`Input::Vacated`].
     Vacate {
         id: RequestId,
+        asked_by: AskedBy,
         workspace: WorkspaceAddress,
         premises: Premises,
         agreed: BTreeSet<SessionId>,
@@ -1076,18 +1084,30 @@ pub enum Placed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspacesEvent {
     /// A workspace has its name and its machine, for good.
-    WorkspacePlaced { workspace: Workspace, how: Placed },
+    WorkspacePlaced {
+        workspace: Workspace,
+        how: Placed,
+        asked_by: AskedBy,
+    },
     /// Its worktrees were not made after all. Nothing of it is left, and its name is free again.
     WorkspaceWithdrawn { workspace: Workspace },
     /// Its worktrees were made, and it is at `directory` on its machine: its first session can start.
     WorkspaceMade {
         workspace: Workspace,
         directory: PathBuf,
+        /// Who asked for the workspace, and so for that session.
+        asked_by: AskedBy,
     },
     /// Its worktrees are gone, and its record stays.
-    WorkspaceArchived { workspace: Workspace },
+    WorkspaceArchived {
+        workspace: Workspace,
+        asked_by: AskedBy,
+    },
     /// It is gone, and its name is never used again.
-    WorkspaceRemoved { workspace: Workspace },
+    WorkspaceRemoved {
+        workspace: Workspace,
+        asked_by: AskedBy,
+    },
     /// A worktree or a whole clone that was no workspace is gone from `path`.
     CheckoutRemoved { path: PathBuf },
     /// What is known of every project is `tree` now. It comes before what else followed from the same input.
@@ -1122,6 +1142,7 @@ impl Workspaces {
             cloning: BTreeMap::new(),
             held: Vec::new(),
             begun: BTreeSet::new(),
+            asked_by: BTreeMap::new(),
             asked_about: BTreeMap::new(),
             not_finished: BTreeMap::new(),
             to_put_right: BTreeMap::new(),
@@ -1196,6 +1217,14 @@ impl Workspaces {
         outputs
     }
 
+    /// Who asked for the request `id`, which is not answered yet.
+    fn who_asked(&self, id: RequestId) -> AskedBy {
+        self.asked_by.get(&id).cloned().unwrap_or_else(|| {
+            tracing::warn!(request = ?id, "a request goes on that was answered or never asked, so who asked is not known");
+            AskedBy::Nobody
+        })
+    }
+
     fn decide(&mut self, input: Input, now: DateTime<Utc>) -> Vec<Output> {
         let mut outputs = match input {
             Input::ProjectsStated { projects } => self.projects_stated(projects),
@@ -1221,17 +1250,24 @@ impl Workspaces {
                 self.outdate_all();
                 self.search_all()
             }
-            Input::Asked { id, request } => match self.by_name(request) {
-                Request::Propose(asked) => vec![self.propose(id, asked, now)],
-                Request::ListBranches(asked) => vec![self.list_branches(id, asked)],
-                request => {
-                    if let Request::Finish { workspace } = &request {
-                        self.begun.insert(workspace.clone());
+            Input::Asked {
+                id,
+                asked_by,
+                request,
+            } => {
+                self.asked_by.insert(id, asked_by);
+                match self.by_name(request) {
+                    Request::Propose(asked) => vec![self.propose(id, asked, now)],
+                    Request::ListBranches(asked) => vec![self.list_branches(id, asked)],
+                    request => {
+                        if let Request::Finish { workspace } = &request {
+                            self.begun.insert(workspace.clone());
+                        }
+                        self.waiting.push_back((id, request));
+                        Vec::new()
                     }
-                    self.waiting.push_back((id, request));
-                    Vec::new()
                 }
-            },
+            }
             Input::Saved { id, saved } => self.saved(id, saved),
             Input::Cloned { path, cloned } => self.cloned(&path, cloned),
             Input::TakenRead { id, taken } => self.taken_read(id, taken, now),
@@ -1422,6 +1458,7 @@ impl Workspaces {
                 let placed = Output::Emit(WorkspacesEvent::WorkspacePlaced {
                     workspace: workspace.clone(),
                     how: Placed::Adopted,
+                    asked_by: self.who_asked(id),
                 });
                 let Some(directory) = self.listed(&workspace).directory else {
                     // Its project lost its directory since it was asked.
@@ -1477,6 +1514,7 @@ impl Workspaces {
                     Output::Emit(WorkspacesEvent::WorkspaceMade {
                         workspace: workspace.clone(),
                         directory,
+                        asked_by: self.who_asked(id),
                     }),
                     Output::Answer {
                         id,
@@ -1507,6 +1545,7 @@ impl Workspaces {
                 vec![
                     Output::Emit(WorkspacesEvent::WorkspaceArchived {
                         workspace: ending.workspace.clone(),
+                        asked_by: self.who_asked(id),
                     }),
                     ended(id, ending),
                 ]
@@ -1526,6 +1565,7 @@ impl Workspaces {
                 self.not_finished.remove(&ending.workspace.address);
                 let output = Output::Vacate {
                     id,
+                    asked_by: self.who_asked(id),
                     workspace: ending.workspace.address.clone(),
                     premises: ending.premises(),
                     agreed: ending.consent.end_sessions.clone(),
@@ -2124,6 +2164,7 @@ impl Workspaces {
         vec![
             Output::Emit(WorkspacesEvent::WorkspaceRemoved {
                 workspace: workspace.clone(),
+                asked_by: self.who_asked(id),
             }),
             ended(id, ending),
         ]

@@ -11,7 +11,8 @@ use komrade_workspaces_client::{
 use crate::cmd::factory::factory_name;
 use crate::error::CmdError;
 use crate::fmt::session::agent_word;
-use crate::local_daemon::{ControlPlane, SocketArgs};
+use crate::local_daemon::SocketArgs;
+use crate::local_daemon::asking::as_proven;
 
 /// Arguments for `komrade workspace list`.
 #[derive(Args)]
@@ -38,7 +39,7 @@ pub struct WorkspaceListArgs {
 
 /// Print the workspaces of each project, with their sessions, and the worktrees that nobody adopted.
 pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let mut tree = daemon.tree().await?;
     if let Some(factory) = &args.factory {
         tree = of_factory(tree, &daemon.fleet_directory().await?, factory)?;

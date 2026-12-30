@@ -45,7 +45,9 @@ pub enum SendError {
     /// The daemon answered what the client cannot read: no answer of the operation.
     #[error("the daemon answered what the client cannot read")]
     Unreadable,
-    /// The daemon mounts the feature, and the feature is not running. The operation may not have been done.
+    /// The daemon mounts the feature, and the feature is not running, so the operation may not have been done. Or the
+    /// daemon cannot find out now whether the [token](crate::ControlClientConfiguration::token) of the client holds, so
+    /// nothing was done: that is no [`NotProven`](Self::NotProven).
     #[error("the feature `{feature}` of the daemon is not running")]
     Unavailable { feature: &'static str },
 }

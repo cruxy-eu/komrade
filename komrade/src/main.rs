@@ -1,11 +1,10 @@
 //! The `komrade` binary: the CLI, and `komrade daemon`, which builds the real parts and hands them to `komrade_daemon`.
 //!
 //! A command calls the client of a feature, and decides nothing of it.
-//! `whoami`, `radio` and `journal` ask as the session that they run in: see `local_daemon/asking.rs`. The others ask as
-//! the user of the machine, also when an agent runs them.
+//! It asks as the session that it runs in, or else as the user of the machine: see `local_daemon/asking.rs`.
 //!
 //! No script, no test and no agent runs `komrade agent` or `komrade hook`: the first becomes a real agent, and the
-//! second reports for the session that its environment names, which nothing proves.
+//! second reports for the session that its environment names.
 
 mod caller;
 mod cmd;
@@ -102,6 +101,11 @@ enum Commands {
     Ask {
         #[command(flatten)]
         args: cmd::AskArgs,
+    },
+    /// Comments of the user on the code of a change
+    Stamp {
+        #[command(subcommand)]
+        command: StampCommands,
     },
     /// Print what agents ask you, and which ones stand still in their terminals. For the user alone
     Questions {
@@ -215,6 +219,15 @@ enum RadioCommands {
     Show {
         #[command(flatten)]
         args: cmd::RadioShowArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum StampCommands {
+    /// Mark a stamp as resolved, once you did what it asks and committed it. For the agent that it was sent to
+    Resolve {
+        #[command(flatten)]
+        args: cmd::StampResolveArgs,
     },
 }
 
@@ -529,6 +542,9 @@ async fn carry_out(cli: Cli) -> ExitCode {
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
         Commands::Ask { args } => run(cmd::ask(args).await),
+        Commands::Stamp { command } => match command {
+            StampCommands::Resolve { args } => run(cmd::stamp_resolve(args).await),
+        },
         Commands::Questions { args } => run(cmd::questions(args).await),
         Commands::Answer { args } => run_waiting(cmd::answer(args).await),
         Commands::Journal { args } => run(cmd::journal(args).await),
@@ -672,6 +688,7 @@ mod tests {
             "radio send",
             "radio list",
             "radio show",
+            "stamp resolve",
             "workspace add-repo",
         ] {
             let start = format!("komrade {taught}");

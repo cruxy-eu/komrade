@@ -9,6 +9,7 @@ use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
 use crate::error::CmdError;
 use crate::global::here;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -55,7 +56,7 @@ pub struct SessionStartArgs {
 /// Execute `komrade session start`.
 #[tracing::instrument(skip_all)]
 pub async fn session_start(args: SessionStartArgs, seat: &impl Seat) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let agent = args.agent.told(args.brief)?;
     if agent.is_some() && args.branch.is_some() {
         bail!(CmdError::failed(

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// | [`Unreadable`](Self::Unreadable) | `400 Bad Request` |
 /// | [`NotProven`](Self::NotProven) | `401 Unauthorized` |
 /// | [`NotAllowed`](Self::NotAllowed) | `403 Forbidden` |
-/// | [`Unavailable`](Self::Unavailable) | `503 Service Unavailable` |
+/// | [`Unavailable`](Self::Unavailable), [`NotChecked`](Self::NotChecked) | `503 Service Unavailable` |
 ///
 /// With `serde`, it is a map with an `error` key that names the variant:
 /// `{ "error": "not-served", "feature": "review", "operation": "merge" }`.
@@ -44,6 +44,9 @@ pub enum RequestError {
     /// The request came with a proof of who asks that does not hold, so it reached no feature. `reason` says why, and
     /// never repeats the proof.
     NotProven { reason: String },
+    /// The request came with a proof of who asks, and whether that holds cannot be found out now, so it reached no feature.
+    /// It says nothing against the proof. `reason` never repeats it.
+    NotChecked { reason: String },
     /// It is known who asks, and the live state of the feature is not for them, so the stream did not open.
     NotAllowed { feature: String },
     /// The feature is mounted, and is not running: it took the request and cannot answer it.
@@ -79,6 +82,9 @@ impl fmt::Display for RequestError {
             RequestError::Unreadable { reason } => write!(f, "the request was not read: {reason}"),
             RequestError::NotProven { reason } => {
                 write!(f, "the daemon does not know who asks: {reason}")
+            }
+            RequestError::NotChecked { reason } => {
+                write!(f, "the daemon cannot find out who asks: {reason}")
             }
             RequestError::NotAllowed { feature } => {
                 write!(f, "the live state of `{feature}` is not for who asks")

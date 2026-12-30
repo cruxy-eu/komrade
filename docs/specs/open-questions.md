@@ -187,7 +187,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
 | Resolved stamps stay in the list under a folded line, with who did it. Opening one again makes a new stamp that names it. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
-| An agent resolves with `komrade stamp resolve`, by the number of the stamp in its review log, and only what was sent. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
+| An agent resolves with `komrade stamp resolve`, by the number of the stamp in its review log, and only what was sent to it or to its workspace. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
 
 #### A key for the ring
 
@@ -313,6 +313,23 @@ An agent may [name a time](domains/questions.md#a-question) and say what it does
 Never for a permission, a gate or something final: that an agent went on with a question that it called final is refused.
 It is then shown as something that went on without me, and I can turn it round.
 What is open is who holds the agent to it: komrade knows only what the agent says of its own question.
+
+#### What a session may ask for
+
+An agent proves its session with [every command](architecture/agents.md#who-asks), so each feature could decide by it.
+[The specs say](architecture/agents.md#who-asks) that a session may not act as another address, give a verdict in review or change the fleet, and that it adds a repository to its own workspace alone.
+Nothing refuses the following yet, and an agent may rely on it today:
+
+- To declare, change and remove a factory or a project, and to add and remove a machine.
+- To start, end or rename another session, to read its screen and to attach to its terminal.
+- To archive, remove, rename or add a repository to a workspace that is not its own, and to remove a worktree that is nobody's.
+- To have review look again, and to mark a change as read or unread.
+- To report what the agent of another session does.
+- To run any of these when its session is not proven, and then as me.
+
+**Recommendation: refuse to a session what the specs name, one feature at a time, and leave the rest.**
+An agent that [works for me on other workspaces](domains/orchestration.md) starts and ends them, and the journal now says that it did.
+The last one is refused last: an agent that komrade did not start would lose every command.
 
 #### Issues of a forge
 

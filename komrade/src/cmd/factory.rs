@@ -10,7 +10,8 @@ use komrade_machine::prelude::*;
 
 use crate::cmd::project;
 use crate::error::CmdError;
-use crate::local_daemon::{ControlPlane, SocketArgs};
+use crate::local_daemon::SocketArgs;
+use crate::local_daemon::asking::as_proven;
 
 /// Arguments for `komrade factory add`.
 #[derive(Args)]
@@ -142,7 +143,7 @@ fn change(args: &FactorySetArgs) -> Result<ChangeFactory, CmdError> {
 /// Declare a factory.
 pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
     let declare = declaration(&args)?;
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let factory = daemon.answered(daemon.fleet().declare_factory(declare).await)?;
     println!("Declared {}", line(&factory));
     Ok(())
@@ -151,7 +152,7 @@ pub async fn factory_add(args: FactoryAddArgs) -> Result<(), CmdError> {
 /// Change the aliases of a factory.
 pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
     let change = change(&args)?;
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let factory = daemon.answered(daemon.fleet().change_factory(change).await)?;
     println!("Changed {}", line(&factory));
     Ok(())
@@ -159,7 +160,7 @@ pub async fn factory_set(args: FactorySetArgs) -> Result<(), CmdError> {
 
 /// Print the factories of the fleet, each with its projects.
 pub async fn factory_list(args: SocketArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args)?;
+    let daemon = as_proven(args).await?;
     let directory = daemon.fleet_directory().await?;
     if directory.factories.is_empty() {
         println!("No factories. Declare one with `komrade factory add <name>`.");
@@ -173,7 +174,7 @@ pub async fn factory_list(args: SocketArgs) -> Result<(), CmdError> {
 /// Print one factory with its projects.
 pub async fn factory_show(args: FactoryShowArgs) -> Result<(), CmdError> {
     let name = factory_name(&args.factory)?;
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let directory = daemon.fleet_directory().await?;
     let Some(factory) = directory.factory(&name) else {
         bail!(CmdError::failed(format!("no factory is called `{name}`")));
@@ -189,7 +190,7 @@ pub async fn factory_rm(args: FactoryRmArgs) -> Result<(), CmdError> {
     let remove = RemoveFactory {
         factory: factory_name(&args.factory)?,
     };
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let factory = daemon.answered(daemon.fleet().remove_factory(remove).await)?;
     println!("Removed {}", factory.name);
     Ok(())

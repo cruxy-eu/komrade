@@ -6,7 +6,7 @@ use common::{TempRepo, TestContext};
 use komrade_machine::prelude::*;
 use komrade_pty::{MockPtyCall, PtyName};
 use komrade_session::{
-    Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
+    AskedBy, Place, SessionName, TerminalName, TerminalState, Terminals, WorkspaceAddress,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -23,6 +23,7 @@ fn notes(repo: &TempRepo) -> StartInDirectoryOpts {
         place: Place::Free,
         name: Some(name("notes")),
         prompt: None,
+        asked_by: AskedBy::Me,
     }
 }
 
@@ -144,7 +145,7 @@ async fn ending_or_removing_it_leaves_its_directory() {
     let client = repo.client().build();
     let ended = started(&client, notes(&repo)).await;
     client
-        .end_session(ended.id, Caller::Elsewhere)
+        .end_session(ended.id, Caller::Elsewhere, AskedBy::Me)
         .await
         .unwrap();
     let removed = started(&client, notes(&repo)).await;
@@ -179,7 +180,7 @@ async fn ending_a_session_leaves_the_worktree_that_was_made_for_it() {
         .session;
 
     client
-        .end_session(started.id, Caller::Elsewhere)
+        .end_session(started.id, Caller::Elsewhere, AskedBy::Me)
         .await
         .unwrap();
 
@@ -285,6 +286,7 @@ async fn every_kept_session_is_among_the_addresses_also_one_without() {
         place: at_login(),
         name: Some(name("claude")),
         prompt: None,
+        asked_by: AskedBy::Me,
     };
     let at_an_address = started(&client, opts).await;
 
@@ -333,6 +335,15 @@ async fn removing_the_session_of_an_adopted_worktree_leaves_the_worktree_also_fo
     assert!(cli.sessions_now().await.unwrap().records().is_empty());
 }
 
+fn all_of_login(going: Vec<std::path::PathBuf>) -> EndAllOpts {
+    EndAllOpts {
+        workspace: login(),
+        going,
+        caller: Caller::Elsewhere,
+        asked_by: AskedBy::Me,
+    }
+}
+
 #[tokio::test]
 async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
     let repo = TempRepo::new();
@@ -346,10 +357,8 @@ async fn every_session_of_a_workspace_ends_and_the_others_and_mine_go_on() {
 
     let ended = client
         .end_all_of(
-            login(),
             BTreeMap::new(),
-            vec![started.path.clone()],
-            Caller::Elsewhere,
+            all_of_login(vec![started.path.clone()]),
             |_| false,
             || true,
         )
@@ -382,34 +391,13 @@ async fn a_session_ends_with_the_workspace_whose_directory_it_is_in_now_and_with
     let of_others = BTreeMap::from([(started.path.clone(), Place::Free)]);
 
     let nowhere = client
-        .end_all_of(
-            login(),
-            BTreeMap::new(),
-            vec![],
-            Caller::Elsewhere,
-            |_| false,
-            || true,
-        )
+        .end_all_of(BTreeMap::new(), all_of_login(vec![]), |_| false, || true)
         .await;
     let not_its_own = client
-        .end_all_of(
-            login(),
-            of_others,
-            vec![],
-            Caller::Elsewhere,
-            |_| false,
-            || true,
-        )
+        .end_all_of(of_others, all_of_login(vec![]), |_| false, || true)
         .await;
     let ended = client
-        .end_all_of(
-            login(),
-            in_login,
-            going,
-            Caller::Elsewhere,
-            |_| false,
-            || true,
-        )
+        .end_all_of(in_login, all_of_login(going), |_| false, || true)
         .await
         .unwrap();
 
@@ -435,10 +423,8 @@ async fn no_further_session_ends_once_nobody_waits_for_it() {
 
     let ended = client
         .end_all_of(
-            login(),
             BTreeMap::new(),
-            vec![],
-            Caller::Elsewhere,
+            all_of_login(vec![]),
             |_| false,
             for_the_first,
         )
@@ -514,6 +500,7 @@ async fn started_in(client: &Client<TestContext>, host: &Session) -> Session {
         place: Place::Free,
         name: Some(name("claude")),
         prompt: None,
+        asked_by: AskedBy::Me,
     };
     let session = started(client, opts).await;
     assert_eq!(session.terminal().as_str(), "kp/login/claude");

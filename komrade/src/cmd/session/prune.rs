@@ -1,7 +1,8 @@
 use crate::cmd::session::named::{dir_name, short_id};
 use crate::error::CmdError;
 use crate::fmt::table::Table;
-use crate::local_daemon::{ControlPlane, SocketArgs};
+use crate::local_daemon::SocketArgs;
+use crate::local_daemon::asking::as_proven;
 use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{PruneSessions, Session, TerminalState};
@@ -18,7 +19,7 @@ pub struct PruneArgs {
 }
 
 pub async fn prune(args: PruneArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let mut stale = daemon.session_list().await?.sessions;
     stale.retain(|session| session.state == TerminalState::Gone);
     if stale.is_empty() {

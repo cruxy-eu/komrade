@@ -432,7 +432,9 @@ pub(crate) fn refused(error: &RequestError) -> Response {
         RequestError::Unreadable { .. } => StatusCode::BAD_REQUEST,
         RequestError::NotProven { .. } => StatusCode::UNAUTHORIZED,
         RequestError::NotAllowed { .. } => StatusCode::FORBIDDEN,
-        RequestError::Unavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
+        RequestError::Unavailable { .. } | RequestError::NotChecked { .. } => {
+            StatusCode::SERVICE_UNAVAILABLE
+        }
     };
     json(status, form(error))
 }

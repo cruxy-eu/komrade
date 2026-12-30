@@ -4,6 +4,7 @@ use crate::error::CmdError;
 use crate::fmt::output::OutputFormat;
 use crate::fmt::session::{Checks, Listed, Names};
 use crate::global::here;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -30,7 +31,7 @@ pub struct ListArgs {
 }
 
 pub async fn list(args: ListArgs) -> Result<(), CmdError> {
-    let daemon = ControlPlane::at(args.daemon)?;
+    let daemon = as_proven(args.daemon).await?;
     let (sessions, names) = match args.workspace.as_slice() {
         [] => (daemon.session_list().await?.sessions, Names::LeftOut),
         words => {

@@ -294,6 +294,23 @@ mod request_errors {
     }
 
     #[test]
+    fn a_proof_that_could_not_be_checked_is_not_one_that_does_not_hold() {
+        let error = RequestError::NotChecked {
+            reason: "the sessions cannot be read".to_owned(),
+        };
+
+        let form = json!({ "error": "not-checked", "reason": "the sessions cannot be read" });
+        assert_eq!(
+            serde_json::to_value(&error).expect("a request error has a form"),
+            form
+        );
+        assert_eq!(
+            serde_json::from_value::<RequestError>(form).expect("a request error"),
+            error
+        );
+    }
+
+    #[test]
     fn a_feature_that_is_not_running_is_unavailable() {
         let error = RequestError::Unavailable {
             feature: Notes::NAME.to_owned(),

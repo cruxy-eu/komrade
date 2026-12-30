@@ -3,6 +3,7 @@
 mod common;
 
 use komrade_machine::SessionOnMachine;
+use komrade_session::AskedBy;
 
 use common::TempRepo;
 use komrade_machine::StartSessionOpts;
@@ -32,7 +33,7 @@ async fn removes_stale_sessions() {
     assert!(sessions[0].session.is_stale());
 
     let pruned = client
-        .forget_gone(std::slice::from_ref(&session_id))
+        .forget_gone(std::slice::from_ref(&session_id), AskedBy::Me)
         .await
         .expect("Failed to prune sessions");
 
@@ -64,7 +65,7 @@ async fn a_session_whose_disk_may_be_missing_is_not_pruned() {
     // What a disk leaves behind that is not mounted: an empty directory.
     std::fs::remove_dir_all(&started.path).expect("Failed to remove worktree dir");
     let pruned = client
-        .forget_gone(std::slice::from_ref(&started.id))
+        .forget_gone(std::slice::from_ref(&started.id), AskedBy::Me)
         .await
         .expect("Failed to prune sessions");
 

@@ -338,6 +338,8 @@ impl Held {
                         self.heads = heads;
                         false
                     }
+                    // Nothing here shows what I wrote on the code yet.
+                    ContentChange::ThreadsChanged { .. } => false,
                     // No row names the change any more. Should one name it again, its stream says each part
                     // of it again, so nothing is held of it until then.
                     ContentChange::Left => {

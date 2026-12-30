@@ -898,13 +898,18 @@ Depends on: A5.
 
 Delivers:
 
-- A Komrade and a machine as [who asks](architecture/control-plane.md#who-asks), next to me and a session.
-  A listener says who a request without a proof is: me on the Unix socket, and the machine at the other end [over the mesh](architecture/control-plane.md#over-the-mesh), which is never me.
-  The actor says by way of which machine it came.
-  Me and a session are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, says of the actor of a stream whether it may follow, and a session proves itself with its token.
-- Every command of the CLI that an agent runs, and its hooks, prove their session with its token, and each feature decides by the actor what it may do.
-  `komrade whoami` does so already.
+- Me and a session as [who asks](architecture/control-plane.md#who-asks).
+  They are built, ahead of this step for the mail of [phase B](#phase-b-status-and-the-walkie-talkie): a feature receives the actor with every operation, says of the actor of a stream whether it may follow, and a session proves itself with its token.
+- Every command of the CLI that an agent runs, and its hooks, prove their session with its token.
+  Built: the commands that speak for a session refuse an agent whose session is not proven, and for the others it [counts as me](architecture/agents.md#who-asks), as before.
+- Each feature decides by the actor what it may do.
+  Built for the Walkie Talkie, the questions and the journal.
+  The sessions, the workspaces, the fleet and review still do for a session what they do for me, until I decided [what an agent may no longer do](open-questions.md#what-a-session-may-ask-for).
 - An entry of the journal has its actor from it.
+  Built for what starts, ends, is adopted, archived and removed.
+- **A machine as who asks comes with [step F2](#f2-the-control-plane-over-the-mesh), and a Komrade with [phase E](#phase-e-komrades)**: nothing can be one before.
+  A listener then says who a request without a proof is: me on the Unix socket, and the machine at the other end [over the mesh](architecture/control-plane.md#over-the-mesh), which is never me.
+  The actor then says by way of which machine it came.
 
 Depends on: C1 and B1.
 
@@ -1232,8 +1237,8 @@ Delivers:
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
-What is there to build on: the patches of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
-Not there: an anchor, a draft, a line that is marked, and the right button on the code.
+What is there to build on: the patches and the anchors of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
+Not there: a draft, a line that is marked, and the right button on the code.
 
 It is built as these pull requests, in this order, and each leaves komrade working.
 What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
@@ -1241,27 +1246,39 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 1. **Anchors**, in `komrade_review_diff`: file, sides, lines, columns and their text, and the function that places one in the file at another head, or at its base for old lines.
    The patch only says which side is which.
    Plain functions over text.
+   This is built.
 2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, `restore-comment`, and the text for the agent.
    It asks `Clones` for the files that have threads, at each new head and its base, and decides nothing about a file until it is read.
-   A stamp that the mail refused and whose place got another one goes, and its words go to that one when it has none.
+   What the mail refused becomes one with the comment that its place got meanwhile, and both stay when a stamp or words would be lost by that.
+   Nothing that needs the place of a thread is done until every thread is placed at the head of now.
    Also `ReviewStore`, in memory.
    `RequestId` moves from `komrade_walkie_talkie` to `komrade_kernel` here.
    `komrade_review` has a type of that name already, the number of what a client asks, which is called `Ticket` from then on, as in `komrade_session`.
+   This is built.
+   A change that nobody looks at has its threads placed when somebody does again, because review reads no head before that.
 3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
+   What I do in a draft is answered once its log is saved.
+   A log goes when its change has been gone for as long as marks are kept, also when the change has no marks.
+   This is built.
 4. **Served**: the operations, `end-sending` also for a message that was sent and is damaged, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
+   This is built.
+   How long a message may be is written where the mail has it, and the daemon hands it to review.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it, where it goes to the nearest ones today.
    `⌘Z` needs step 20, and joins when that is there.
    Redo of a new stamp sends `restore-comment`, so it keeps its number.
 6. **The list and `⇧T`**: the button with the number, the list, sending, resolving and opening again, and the number in the tree.
    From here on stamps can be used, on a line and on selected code.
-   Until 8 the text asks for no command: the agent does the stamps and replies once, and I resolve them.
+   `⇧T` follows each change before it takes its stamps: review holds the files of a change that somebody follows, and takes nothing without them.
    What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
+   After a restart the app learns that something is on its way from the answer of `take-comments-to-send`, and uses the address in that answer.
+   It comes after 8: a log with comments that were sent has to say to whom they went, and one without that cannot be read.
+   They go to the workspace unless I pick a session: one that is renamed after that may not resolve what went to its old address.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
-   The command takes the number of a comment, and `resolve-thread` names a thread, so the daemon or the CLI looks up which.
    No command lists what is resolved, so an agent that is told to skip it learns that when it resolves one again.
-   `--change` needs a form for a change with no pull request, such as its repository and its branch.
+   *Not built*: the numbers start at 1 again once the log of a change that is gone was removed, so an old message about that branch could resolve a new comment.
+   This is built.
 9. **Replies and suggestions** in threads.
 10. **`KeptDiff`** and its store.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.

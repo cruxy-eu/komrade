@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MachineName, ProjectName, SessionId, WorkspaceAddress};
+use komrade_kernel::{Address, AskedBy, MachineName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
     EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
@@ -134,6 +134,7 @@ fn remove(path: &str, what: WhatToRemove, lose_work: &[&str]) -> Input {
 fn remove_ending(path: &str, what: WhatToRemove, lose_work: &[&str], end: &[&str]) -> Input {
     Input::Asked {
         id: ID,
+        asked_by: AskedBy::Me,
         request: Request::Remove {
             path: path.into(),
             what,
@@ -595,6 +596,7 @@ fn what_runs_there_ends_after_every_check_and_only_when_each_is_named() {
             id: ID,
             directory: "/git/kp/authz".into(),
             named: ["claude".into()].into(),
+            asked_by: AskedBy::Me,
         }]
     );
     assert_eq!(
@@ -908,6 +910,7 @@ fn a_record_that_cannot_be_read_blocks_its_own_workspace_alone() {
             &mut hub,
             Input::Asked {
                 id: ID,
+                asked_by: AskedBy::Me,
                 request: Request::End {
                     workspace: address.clone(),
                     how: End::Remove,
@@ -920,6 +923,7 @@ fn a_record_that_cannot_be_read_blocks_its_own_workspace_alone() {
             &mut hub,
             Input::Asked {
                 id: ID,
+                asked_by: AskedBy::Me,
                 request: Request::Adopt {
                     path: "/git/kp/authz".into(),
                     name: None,
@@ -967,6 +971,7 @@ fn forgetting_drops_the_record_alone_and_its_name_stays_taken() {
     let mut hub = hub(broken("kp/authz", None));
     let forget = |address: &str| Input::Asked {
         id: ID,
+        asked_by: AskedBy::Me,
         request: Request::Forget {
             workspace: at(address),
         },
@@ -986,6 +991,7 @@ fn forgetting_drops_the_record_alone_and_its_name_stays_taken() {
         &mut hub,
         Input::Asked {
             id: ID,
+            asked_by: AskedBy::Me,
             request: Request::Adopt {
                 path: "/git/kp/authz".into(),
                 name: None,
@@ -1069,7 +1075,14 @@ fn a_forgotten_clone_is_its_workspace_again_and_no_other_directory_is() {
             path: path.into(),
             name: name.map(|name| name.parse().expect("a name")),
         };
-        hears(&mut hub(forgotten()), Input::Asked { id: ID, request })
+        hears(
+            &mut hub(forgotten()),
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+        )
     };
 
     let proposed: Vec<_> = hub(forgotten())

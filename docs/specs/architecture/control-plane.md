@@ -77,8 +77,8 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
 | Actor | Example | Asks from | Proves it by |
 |---|---|---|---|
 | Me | `tom` | HQ, the picker, the CLI and the menu bar item, on the Unix socket of my machine. | The owner of the Unix socket: only I can connect to it. |
-| A session | `claude@komrade/fix-inbox` | `komrade hook` and `komrade radio`, run in the session, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
-| A free session | `notes` on `laptop` | `komrade hook`, run in the session, on the Unix socket of its machine. It has no address, so it only reports what its agent does. | The token it was started with. As for every session, that is its ID, signed: it names no address and no machine. |
+| A session | `claude@komrade/fix-inbox` | `komrade hook` and every command of the CLI that its agent runs, on the Unix socket of its machine. | The token it was started with, which komrade put in its environment. |
+| A free session | `notes` on `laptop` | The same. It has no address, so it has no mail. | The token it was started with. As for every session, that is its ID, signed: it names no address and no machine. |
 | A Komrade | `yuri` | Its own session, on the Unix socket of its home machine. | The token of its session, which is the ID of that session, signed. The session is in the home of the Komrade, so its machine knows who that is. |
 | A machine | `minipc` | Another daemon, [over the mesh](#over-the-mesh). | The key of its daemon, which the trust list holds. |
 
@@ -89,17 +89,20 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   A token that names no session is refused by the control server, as a key that the trust list does not hold is refused by the mesh.
   On the socket that is a `401` and a `RequestError::NotProven` with a `reason`, for an operation and for every stream, before the upgrade.
   It never counts as me.
+  A proof that the server cannot check now is a `503` and a `RequestError::NotChecked`, with a `reason` too: it may hold, so whoever shows it tries again and does not leave it out.
 - **The token travels in the header `Authorization`, as `Bearer <token>`.**
   A request with no such header is mine, and one with another kind of proof, or with several, is refused.
   The daemon fills the contract `Proofs`, which says whose a token is, over [the sessions](../domains/sessions.md); a control server without one refuses every token.
-- *Built today*: a feature is handed me or a session, free or not, with every operation, and only `who-am-i` uses it.
-  A Komrade and a machine come with [C2](../plan.md#c2-who-asks).
+- *Built today*: a feature is handed me or a session, free or not, with every operation.
+  The Walkie Talkie, the questions and the journal decide by it, and the sessions and the workspaces say it on with what they did, for [the journal](../domains/journal.md#actor).
+  A machine comes with [step F2](../plan.md#f2-the-control-plane-over-the-mesh), and a Komrade with [phase E](../plan.md#phase-e-komrades).
 - *Built today*: a request with no token is mine because only I reach the Unix socket.
 - **A feature may say that nobody whom an agent runs is me.**
   An agent can leave its token out, and not whose child it is.
   The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
   When that cannot be found out, the request is refused.
   The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
+  Review says so too, because an agent would otherwise write [stamps](../domains/reviewing.md#stamps) for another one in my name.
   **It does not see everything**, so an answer without a token is likely to be mine, and is never proven to be:
   - An agent that types through tmux, into a shell of mine or into a session that it makes there.
     The parent of that is the tmux server, and no harm need be meant.
@@ -316,7 +319,7 @@ The status of the response says what its body is.
 | `401 Unauthorized` | A `RequestError::NotProven`: the request came with a [proof](#who-asks) that does not hold. Its `reason` says why, and never repeats the token. |
 | `403 Forbidden` | A `RequestError::NotAllowed`: it is known who asks, and the live state of the feature is not for them. Only a stream is answered so: what an actor may not do is an error of the operation. |
 | `501 Not Implemented` | A `RequestError::NotServed`: the daemon does not mount the feature, or the feature does not serve the operation. |
-| `503 Service Unavailable` | A `RequestError::Unavailable`: the daemon mounts the feature, and the feature is not running, so it cannot answer. The operation may not have been done. |
+| `503 Service Unavailable` | A `RequestError::Unavailable`: the daemon mounts the feature, and the feature is not running, so it cannot answer. The operation may not have been done. Or a `RequestError::NotChecked`: the request came with a [proof](#who-asks), and whether it holds cannot be found out now. Nothing was done. |
 
 A client knows which operation it sent, so it reads `200` with the type of the answer and `422` with the type of the error.
 A `RequestError` is the same for every feature and every operation.
@@ -486,19 +489,30 @@ For looking at changes, in the first milestone:
 | `unmark-seen` | Removes the seen mark. | The seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
 
-For reviews, in the second milestone:
+For reviews, in the second milestone.
+`add-comment`, `change-comment`, `delete-comment`, `restore-comment`, `resolve-thread`, `reopen-thread`, `take-comments-to-send` and `end-sending` are built, for comments on code, and the others are not:
+
+- **They are mine.** A session is refused, but for `resolve-thread`.
+  A session can read what I wrote through the live state of the change, as it can read all of review: no command shows that to an agent, and nothing in it is a secret.
+- **A stamp of a kind that a client does not know** reads as unknown, and the rest of the change stays.
+- **A comment and a thread each have a number of their own** within the change. What changes a comment names the comment, and resolving and opening again name the thread, however many comments it will have.
+  `resolve-thread` takes the number of a `comment` in its place, which is the one that an agent reads.
+- **They share one error**, with a word for each case, because most of the cases can come of each of them.
+  Beside what the table says: what I wrote could not be read, or could not be kept, and then nothing was done.
+- **A thread travels whole**, with the code that it was written on, so that `restore-comment` can hand it back after a restart of komrade.
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it [changes that one or takes its place](../domains/reviewing.md#stamps). | The thread, and the comment that was there as it was before. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp and no text. |
 | `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. |
 | `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
-| `reply`, `reopen-thread` | Answers a thread, or opens it again. | The thread. | The thread is not known. |
-| `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. For a session: it was not sent. One that is on its way was. |
+| `reply` | Answers a thread. | The thread. | The thread is not known. |
+| `reopen-thread` | [Asks again](../domains/reviewing.md#stamps) for what a resolved thread asked for: with a new thread on the same place, while the old one stays resolved. Asked twice, the same. | The new thread, and the comment that was there as it was before. | The thread is not known, or is not resolved. Its file cannot be read. |
+| `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. It was not sent. For a session: it was sent to somebody else. One that is on its way was sent, for the session that it goes to. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. It reads, and changes nothing. | The text. | The change or the review is not known. |
-| `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, and then nothing was taken. |
-| `end-sending` | Says how the sending of a request [ended](../domains/reviewing.md#sending-stamps): `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or without one when the mail says that it was sent and is damaged, or `refused`. | The comments, as they stand now. Asked twice, the same. | The change or the request is not known. |
+| `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, its files are not there or one of them cannot be read, or its request was used by the last one that ended, and then nothing was taken. |
+| `end-sending` | Says how the sending of a request [ended](../domains/reviewing.md#sending-stamps): `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or without one when the mail says that it was sent and is damaged, or `refused`. | The comments, as they stand now. Asked twice, the same. When one client says `refused` and another one `sent`, they were sent, and do not go again. | The change or the request is not known. Another client ended it in another way: it said `sent`, or the comments say something else or are on their way again since. |
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation but `read-item-text` and `read-file` names a change by its repository and its branch.
@@ -666,7 +680,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
 | `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
-| `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). |
+| `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). Also when only a place is another one. Or that they are not read yet, or could not be read. Nothing is said of what is still being kept. |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
 
 - **Following a change is what makes review work on it.**
@@ -1160,7 +1174,7 @@ A change that I made in tmux without the daemon comes five seconds late at most:
 | `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, as if I typed it, when there is one: one line of 16,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, and `command-not-started` with the `id` of the session, which is there with my shell |
 | `start-session-with-agent` | The `directory`, the `place` and the `name` as `start-session` takes them; without a name the session is called after the CLI, `claude`. The `agent` that my shell runs first: its `cli`, and the `model` and the first `message` when there are any. A message has 100,000 bytes at most, and one word that the CLI may take for a command of its own is refused with `not-started`. It answers once the command that becomes the agent took these. It is an operation of its own, and no field of `start-session`: an older daemon refuses it, where it would leave out a field without a word. | As `start-session`, with `agent-not-started` in place of `command-not-started` |
 | `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
-| `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with. |
+| `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with, or cannot read the record of the session. |
 | `who-am-i` | Nothing. It answers the actor that the request came from: `{ "actor": "me" }`, or `{ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }`. | — |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
 | `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. |

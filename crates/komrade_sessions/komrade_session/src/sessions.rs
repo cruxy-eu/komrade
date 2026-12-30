@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, Utc};
 use komrade_agent_status::{AgentStatusChange, Conversation};
-use komrade_kernel::{SessionAddress, SessionId, SessionName, WorkspaceAddress};
+use komrade_kernel::{AskedBy, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 
 use crate::contracts::{
     EndTerminalError, LiveTerminal, RenameTerminalError, Runs, SessionStoreError, StartTerminal,
@@ -170,9 +170,16 @@ pub enum Request {
     /// Give a session another name in its place, and its terminal the name that follows.
     Rename { id: SessionId, name: SessionName },
     /// End a session: forget it, and end its terminal last.
-    End { id: SessionId, caller: Caller },
+    End {
+        id: SessionId,
+        caller: Caller,
+        asked_by: AskedBy,
+    },
     /// Forget sessions, and end their terminals first.
-    Forget { ids: Vec<SessionId> },
+    Forget {
+        ids: Vec<SessionId>,
+        asked_by: AskedBy,
+    },
     /// End every session of `workspace`: each terminal first, and then its record.
     ///
     /// None ends while one of them is `held_back`, because its agent works and nobody agreed to cut that off.
@@ -185,6 +192,7 @@ pub enum Request {
         going: Vec<PathBuf>,
         held_back: BTreeSet<SessionId>,
         caller: Caller,
+        asked_by: AskedBy,
     },
     /// Keep the place of each session that is in one by its directory alone. Its terminal keeps its name.
     /// One that cannot be kept keeps none of the others from it.
@@ -226,6 +234,7 @@ pub struct StartSession {
     pub owner: Option<Owner>,
     /// How to show it once it runs, or not at all.
     pub show: Option<Show>,
+    pub asked_by: AskedBy,
 }
 
 /// Where whoever asks to end a session is.
@@ -374,11 +383,13 @@ pub enum SessionsEvent {
     SessionStarted {
         session: Session,
         address: Option<SessionAddress>,
+        asked_by: AskedBy,
     },
     /// It is forgotten, and this is the address it had. Whoever hears it cannot work that out: its record is gone.
     SessionEnded {
         session: Session,
         address: Option<SessionAddress>,
+        asked_by: AskedBy,
     },
     /// Another conversation of its agent is kept with it, so it may be the main session of its workspace now.
     ConversationKept { id: SessionId },
@@ -736,6 +747,7 @@ enum About {
 struct Addressed {
     session: Session,
     address: Option<SessionAddress>,
+    asked_by: AskedBy,
 }
 
 #[derive(Debug, Clone)]
@@ -1113,14 +1125,19 @@ impl Sessions {
             Request::EndShells { directory } => self.end_shells(&directory),
             Request::Start(start) => self.start(*start, now),
             Request::Rename { id, name } => self.rename(&id, name),
-            Request::End { id, caller } => self.end(&id, &caller),
-            Request::Forget { ids } => self.forget(&ids),
+            Request::End {
+                id,
+                caller,
+                asked_by,
+            } => self.end(&id, &caller, &asked_by),
+            Request::Forget { ids, asked_by } => self.forget(&ids, &asked_by),
             Request::EndAllOf {
                 workspace,
                 going,
                 held_back,
                 caller,
-            } => self.end_all_of(workspace, &going, &held_back, &caller),
+                asked_by,
+            } => self.end_all_of(workspace, &going, &held_back, &caller, &asked_by),
             Request::KeepPlaces => self.keep_places(),
             Request::Orphan { id } => self.orphan(&id),
             Request::KeepConversation { id, conversation } => {
@@ -1412,24 +1429,26 @@ impl Sessions {
         if let Some(how) = start.show {
             steps.push(Step::Show(name, how));
         }
-        Plan::steps(Pending::of(About::Start(self.addressed(&session)), steps))
+        let started = self.addressed(&session, &start.asked_by);
+        Plan::steps(Pending::of(About::Start(started), steps))
     }
 
-    fn addressed(&self, session: &Session) -> Addressed {
+    fn addressed(&self, session: &Session, asked_by: &AskedBy) -> Addressed {
         Addressed {
             session: session.clone(),
             address: self.address_of(session),
+            asked_by: asked_by.clone(),
         }
     }
 
-    fn end(&self, id: &SessionId, caller: &Caller) -> Plan {
+    fn end(&self, id: &SessionId, caller: &Caller, asked_by: &AskedBy) -> Plan {
         let Some(session) = self.record(id) else {
             return Plan::answer(Answer::Ended(Err(EndSessionError::NotKnown {
                 id: id.clone(),
             })));
         };
         let name = session.terminal();
-        let ending = self.addressed(session);
+        let ending = self.addressed(session, asked_by);
         let mut steps = vec![Step::Remove(ending.clone())];
         // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
         // cleaned up. When it does not end, its record is kept again: nothing else says whose what runs on there is.
@@ -1483,7 +1502,7 @@ impl Sessions {
         }
     }
 
-    fn forget(&self, ids: &[SessionId]) -> Plan {
+    fn forget(&self, ids: &[SessionId], asked_by: &AskedBy) -> Plan {
         let mut steps = Vec::new();
         for id in ids {
             let Some(session) = self.record(id) else {
@@ -1495,7 +1514,7 @@ impl Sessions {
             if self.live.may_have(&name) {
                 steps.push(Step::End(name));
             }
-            steps.push(Step::Remove(self.addressed(session)));
+            steps.push(Step::Remove(self.addressed(session, asked_by)));
         }
         Plan::steps(Pending::of(
             About::Forget {
@@ -1527,6 +1546,7 @@ impl Sessions {
         going: &[PathBuf],
         held_back: &BTreeSet<SessionId>,
         caller: &Caller,
+        asked_by: &AskedBy,
     ) -> Plan {
         let place = Place::Workspace {
             workspace: workspace.clone(),
@@ -1561,7 +1581,7 @@ impl Sessions {
                 steps.extend(self.lobby_for(session, caller));
                 steps.push(Step::End(name));
             }
-            steps.push(Step::Remove(self.addressed(session)));
+            steps.push(Step::Remove(self.addressed(session, asked_by)));
         }
         Plan::steps(Pending::of(About::EndAll { ended: Vec::new() }, steps))
     }
@@ -1883,10 +1903,15 @@ impl About {
             About::OpenTerminal { .. } => vec![answer(Answer::TerminalOpened(Ok(())))],
             About::OpenShell { opened } => vec![answer(Answer::ShellOpened(Ok(opened)))],
             About::EndShells => vec![answer(Answer::ShellsEnded(Ok(())))],
-            About::Start(Addressed { session, address }) => vec![
+            About::Start(Addressed {
+                session,
+                address,
+                asked_by,
+            }) => vec![
                 Output::Event(SessionsEvent::SessionStarted {
                     session: session.clone(),
                     address,
+                    asked_by,
                 }),
                 answer(Answer::Started(Ok(session))),
             ],
@@ -2113,6 +2138,7 @@ impl Addressed {
         Output::Event(SessionsEvent::SessionEnded {
             session: self.session.clone(),
             address: self.address.clone(),
+            asked_by: self.asked_by.clone(),
         })
     }
 }

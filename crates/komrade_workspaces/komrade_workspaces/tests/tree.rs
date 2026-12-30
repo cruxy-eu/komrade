@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{Repository, WorkspaceAddress};
+use komrade_kernel::{AskedBy, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError,
     FoundCheckouts, FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Occupant, Output,
@@ -120,6 +120,7 @@ fn stated(outputs: &[Output]) -> Option<(&Tree, DateTime<Utc>)> {
 fn end(workspace: &str, how: End, consent: Consent) -> Input {
     Input::Asked {
         id: ID,
+        asked_by: AskedBy::Me,
         request: Request::End {
             workspace: workspace.parse().expect("an address"),
             how,
@@ -538,6 +539,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
     let adopted = hub.handle(
         Input::Asked {
             id: ID,
+            asked_by: AskedBy::Me,
             request: Request::Adopt {
                 path: AUTHZ.into(),
                 name: None,
@@ -585,6 +587,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         premises: Premises::default(),
         agreed: BTreeSet::new(),
         caller: None,
+        asked_by: AskedBy::Me,
     };
     assert!(vacating.contains(&vacates), "{vacating:?}");
     let removes_nothing = removing.iter().any(|output| {
@@ -605,6 +608,7 @@ fn an_alias_of_a_project_finds_it_in_a_request() {
     let finishing = hub.handle(
         Input::Asked {
             id: ID,
+            asked_by: AskedBy::Me,
             request: Request::Finish { workspace },
         },
         now(),

@@ -40,8 +40,8 @@ In my own shell neither is set, also in a session, and a command there is mine.
 komrade never hands them on to a [tmux server that it starts](architecture/fleet.md#the-seam).
 The one exception is a server that an agent started itself, by typing `tmux`: its shells have the variables of that agent, and ask as it.
 
-*Built today*: `komrade whoami`, `komrade radio` and `komrade journal` look at them.
-Every other command asks as me, also when an agent runs it, until [C2](plan.md#c2-who-asks).
+Every command looks at them, and asks as the session that it runs in.
+One that speaks for whoever runs it, such as `komrade radio`, is refused where no session is proven, and every other one [asks as me](architecture/agents.md#who-asks) there.
 
 | Command | Does |
 |---|---|
@@ -261,6 +261,17 @@ All are built.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
+
+## Stamps
+
+| Command | Does |
+|---|---|
+| `komrade stamp resolve --change <repository>:<branch> <number>` | Marks a [stamp](domains/reviewing.md#what-an-agent-does-with-stamps) as resolved, by its number in the message, as `komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14`. |
+
+It is for the agent that did what the stamp asks, and the message with the stamp has it whole.
+It is built.
+Asked twice, it says the same.
+A stamp that was sent to another workspace is refused, and so is one that was not sent.
 
 ## Orchestration
 

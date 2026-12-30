@@ -20,6 +20,7 @@ use turso::{Builder, Connection};
 /// What takes the tables of an archive back from each version to the one before it, the newest first. A new step of the
 /// schema is a new line here, and no test needs to know of it.
 const BACK_FROM: &[(i64, &[&str])] = &[
+    (13, &["DROP TABLE review_logs"]),
     // It changed rows alone.
     (12, &[]),
     (11, &["DROP TABLE questions"]),

@@ -205,8 +205,8 @@ What komrade hands the agent, in both cases:
   `~/.claude/settings.json` and the configuration of any other agent CLI stay as I wrote them.
   An agent that I start by hand, outside komrade, has none of komrade's hooks.
 - **A hook process inherits the agent's environment**, so `komrade hook` finds the address and the token there.
-- **A hook names its session by its ID, and nothing proves it yet**, though the token is in its environment.
-  Whoever can open the daemon's Unix socket can report for any session: that is me, and every program that runs as me.
+- **A hook names its session by its ID, and [proves who it is](#who-asks) with the token.**
+  The daemon does not compare the two yet: whoever can open its Unix socket can report for any session, which is me, and every program that runs as me.
 - **An agent that the agent runs does not speak for it**, though it inherits the environment.
   A `claude` that a script or the agent starts has no hooks of komrade's, because the plugin is an argument and not a setting.
   Where Claude Code hands its arguments on, as to the sessions it runs in the background, the hooks say which process they are of, `CLAUDE_PID`.
@@ -511,7 +511,7 @@ They teach any agent komrade's CLI, in the agent's own terms, and an agent loads
 
 | Skill | Teaches | Built |
 |---|---|---|
-| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. | Yes |
+| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. And what to do with [stamps](../domains/reviewing.md#what-an-agent-does-with-stamps): `komrade stamp resolve`. | Yes |
 | `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me), with `komrade ask` or in a dialog, that I can decide in seconds, when to ask none, and where to ask. | Yes |
 | `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
 | For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |
@@ -558,6 +558,7 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   An agent that got none starts all the same, and says so: a command in it asks for the token by `KOMRADE_SESSION`.
 - **A proof that does not hold never becomes me.**
   The daemon refuses the request, whatever it asks.
+  When it cannot find out whether the proof holds, because it cannot read its key or the record of the session, it [says that instead](control-plane.md#who-asks).
 - **`komrade whoami` never takes an agent for me by accident.**
   A request without a token is mine, so it looks first, in this order:
 
@@ -568,9 +569,16 @@ Every operation of the [control plane](control-plane.md) says who asks, and a fe
   | Neither, and `CLAUDECODE`, by which Claude Code marks what it runs | Nothing: it refuses, and says how to start the agent with komrade. |
   | None of these | As me. |
 
-- *Built today*: `komrade whoami` and `komrade radio` look, and the sessions and the Walkie Talkie use the actor.
-  Every other command that an agent runs asks as me, and so does a hook, until [C2](../plan.md#c2-who-asks).
-  What follows says what a session may do then.
+- **Every other command looks in the same order, and asks as me where it finds no session that is proven.**
+  `komrade radio`, `komrade ask`, `komrade questions`, `komrade answer` and `komrade journal` refuse there, as `komrade whoami` does, because they speak for whoever runs them.
+  The others, such as `komrade workspace start`, do for an agent what they do for me.
+  So an agent that komrade did not start, and one whose session has ended, can still run them, and [the journal](../domains/journal.md#actor) then says that I did it.
+  Such a command first asks the daemon who it is, and leaves out a token that the daemon refuses.
+  A daemon that does not answer, or cannot find out whether the token holds, refuses nothing: the command stops and says why, so the journal never says that I did what a session did because the daemon was silent.
+- **A hook proves its session with each report**, and so do `komrade agent` as it starts and what watches it for its end.
+  A report whose proof does not hold, or is not checked in half of the time that a report has, goes out without one, so a session never loses its status over it.
+- *Built today*: all of it.
+  What follows says what a session may do in the end, and the features do not refuse the rest of it yet: that is [open](../open-questions.md#what-a-session-may-ask-for).
 - **A session acts as itself, and as nothing else.**
   It may send mail from its address, reply, check its own mailbox, ask and wait, report on its own dispatch, and, as a coordinator, start missions, tasks and dispatches in its factory.
   It may [add a repository](../domains/workspaces.md#adding-a-repository) of the project to its own workspace, and to no other.

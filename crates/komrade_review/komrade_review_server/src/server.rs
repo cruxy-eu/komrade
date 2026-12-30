@@ -1,23 +1,24 @@
 //! The one task that owns review and the inbox, and the handle through which the control server and the daemon
 //! reach it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use exn::OptionExt;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
-    Closing, FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SubjectPublisher,
+    Closing, FeatureServer, MayFollow, MeIs, Publisher, Reply, SnapshotError, SubjectPublisher,
     SubjectServer, SubjectSnapshotError,
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
-    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    ReviewStores, SinceMark, SourceId, TitleWords, TitlesKnown,
+    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
+    DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost,
+    ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError,
+    MergedAt, MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
+    ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores,
+    SinceMark, SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -27,6 +28,7 @@ use komrade_review_inbox::{InboxProjection, RowSource, RowsStated};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::ReviewContext;
+use crate::drafts::{self, Answer as DraftReply, Operation as Draft};
 use crate::wire;
 
 /// Review inside a daemon: the handle of the task that owns it.
@@ -63,6 +65,8 @@ enum Message {
     /// The code of each repository that has one now, for the inbox.
     Codes(BTreeMap<Repository, RepositoryCode>),
     Request(Request, oneshot::Sender<Reply>),
+    /// What I do with my draft on a change.
+    Draft(ChangeId, DraftRequest, oneshot::Sender<Reply>),
     /// Whether review is kept current with nobody following it.
     Upkeep(Upkeep),
     /// Bring every forge up to date now, for nobody who follows review.
@@ -165,14 +169,21 @@ impl ReviewServer {
     ///
     /// The snapshots of its live state name `run`, the run of the daemon.
     /// Its events come out of the [`ReviewEvents`] it returns.
-    pub fn start<C: ReviewContext>(context: C, run: RunId) -> (Self, ReviewEvents) {
+    ///
+    /// A message to an agent has `longest_message` bytes at most: as many as the mail takes, which the daemon knows.
+    pub fn start<C: ReviewContext>(
+        context: C,
+        run: RunId,
+        longest_message: usize,
+    ) -> (Self, ReviewEvents) {
         let config = ReviewConfig::new(
             context
                 .forges()
                 .iter()
                 .map(|(host, forge)| (host.clone(), forge.title.clone())),
         )
-        .keeping_marks_for(context.keep_marks());
+        .keeping_marks_for(context.keep_marks())
+        .with_messages_up_to(longest_message);
         let review = Review::new(config);
         let shown = InboxProjection::new(
             context
@@ -218,6 +229,7 @@ impl ReviewServer {
             live: Arc::clone(&live),
             emitted,
             pending: BTreeMap::new(),
+            drafts_pending: BTreeMap::new(),
             merged_at_pending: BTreeMap::new(),
             look_ups_pending: BTreeMap::new(),
             titles_pending: BTreeMap::new(),
@@ -232,6 +244,7 @@ impl ReviewServer {
             upkeep: Upkeep::default(),
             looks: watch::Sender::new(Looks::default()),
             messages: messages.downgrade(),
+            next: VecDeque::new(),
         };
         let looks = task.looks.subscribe();
         tokio::spawn(task.run(inbox));
@@ -347,6 +360,25 @@ impl ReviewServer {
         let _ = self.messages.send(message);
     }
 
+    /// Has review do something with what I write, which is mine alone.
+    async fn draft(&self, actor: &Actor, operation: Draft) -> Reply {
+        match actor {
+            Actor::Me => self.on_draft(operation).await,
+            Actor::Session { .. } => DraftReply::reply(Err(api::DraftError::NotYours)),
+        }
+    }
+
+    /// The same, for whoever may ask it.
+    async fn on_draft(&self, operation: Draft) -> Reply {
+        let (change, request) = match drafts::asked(operation) {
+            Ok(asked) => asked,
+            Err(error) => return DraftReply::reply(Err(error)),
+        };
+        let (answer, answered) = oneshot::channel();
+        self.send(Message::Draft(change, request, answer));
+        answered.await.unwrap_or_else(|_| Reply::unavailable())
+    }
+
     /// Asks the task, and waits for its answer.
     async fn ask(&self, request: Request) -> Reply {
         let (answer, answered) = oneshot::channel();
@@ -404,8 +436,34 @@ impl SubjectServer for ReviewInboxes {
 impl FeatureServer for ReviewServer {
     type Feature = api::Review;
 
-    async fn carry_out(&self, _: Actor, operation: ReviewOperation) -> Reply {
+    /// What I write goes to an agent as mine, so none may write it.
+    fn me_is(&self) -> MeIs {
+        MeIs::NoAgent
+    }
+
+    async fn carry_out(&self, actor: Actor, operation: ReviewOperation) -> Reply {
         match operation {
+            ReviewOperation::AddComment(add) => self.draft(&actor, Draft::Add(add)).await,
+            ReviewOperation::ChangeComment(change) => {
+                self.draft(&actor, Draft::Change(change)).await
+            }
+            ReviewOperation::DeleteComment(delete) => {
+                self.draft(&actor, Draft::Delete(delete)).await
+            }
+            ReviewOperation::RestoreComment(restore) => {
+                self.draft(&actor, Draft::Restore(restore)).await
+            }
+            ReviewOperation::ResolveThread(resolve) => {
+                self.on_draft(Draft::Resolve(resolve, drafts::resolver(actor)))
+                    .await
+            }
+            ReviewOperation::ReopenThread(reopen) => {
+                self.draft(&actor, Draft::Reopen(reopen)).await
+            }
+            ReviewOperation::TakeCommentsToSend(take) => {
+                self.draft(&actor, Draft::Take(take)).await
+            }
+            ReviewOperation::EndSending(end) => self.draft(&actor, Draft::End(end)).await,
             ReviewOperation::Refresh(Refresh { repository }) => {
                 self.ask(Request::Refresh { repository }).await
             }
@@ -513,13 +571,15 @@ struct Task<C> {
     shown: InboxProjection,
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
-    pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
+    pending: BTreeMap<Ticket, oneshot::Sender<Reply>>,
+    /// Who waits to hear what became of my draft on a change.
+    drafts_pending: BTreeMap<Ticket, (ChangeId, oneshot::Sender<Reply>)>,
     /// Who waits to hear whether a commit was merged.
-    merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
+    merged_at_pending: BTreeMap<Ticket, oneshot::Sender<MergedAt>>,
     /// Who waits to hear what has a number.
-    look_ups_pending: BTreeMap<RequestId, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
+    look_ups_pending: BTreeMap<Ticket, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
     /// Who waits to hear which titles have some words.
-    titles_pending: BTreeMap<RequestId, oneshot::Sender<TitlesKnown>>,
+    titles_pending: BTreeMap<Ticket, oneshot::Sender<TitlesKnown>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -542,6 +602,8 @@ struct Task<C> {
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
+    /// What review hears before the next message.
+    next: VecDeque<Input>,
 }
 
 impl<C: ReviewContext> Task<C> {
@@ -588,9 +650,18 @@ impl<C: ReviewContext> Task<C> {
                         }
                         self.looked_at_again().await;
                     }
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
+                }
+                Message::Draft(change, request, answer) => {
+                    let id = self.next_ticket();
+                    self.drafts_pending.insert(id, (change.clone(), answer));
+                    Input::DraftAsked {
+                        id,
+                        change,
+                        request,
+                    }
                 }
                 Message::Upkeep(upkeep) => {
                     self.upkeep = upkeep;
@@ -638,12 +709,12 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::MergedAt(change, commit, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.merged_at_pending.insert(id, answer);
                     Input::MergedAtAsked { id, change, commit }
                 }
                 Message::LookUp(number, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.look_ups_pending.insert(id, answer);
                     Input::LookUpAsked {
                         id,
@@ -653,7 +724,7 @@ impl<C: ReviewContext> Task<C> {
                     }
                 }
                 Message::Titles(words, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.titles_pending.insert(id, answer);
                     Input::TitlesAsked {
                         id,
@@ -673,8 +744,8 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    fn next_request_id(&mut self) -> RequestId {
-        let id = RequestId::new(self.next_request);
+    fn next_ticket(&mut self) -> Ticket {
+        let id = Ticket::new(self.next_request);
         self.next_request += 1;
         id
     }
@@ -688,8 +759,12 @@ impl<C: ReviewContext> Task<C> {
 
     /// Hands review `input`, and carries out what it returns. The inbox hears each event among it.
     async fn take(&mut self, input: Input) {
-        for output in self.review.handle(input, chrono::Utc::now()) {
-            self.carry_out(output).await;
+        let mut input = Some(input);
+        while let Some(taken) = input {
+            for output in self.review.handle(taken, chrono::Utc::now()) {
+                self.carry_out(output).await;
+            }
+            input = self.next.pop_front();
         }
     }
 
@@ -840,6 +915,12 @@ impl<C: ReviewContext> Task<C> {
                 tracing::warn!(error = ?error, "the marks of the changes could not be loaded");
             }
         }
+        match self.context.stores().review_logs().list().await {
+            Ok(logs) => self.handle(Input::ReviewLogsListed { logs }).await,
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read which changes something was written about");
+            }
+        }
     }
 
     async fn carry_out(&mut self, output: Output) {
@@ -977,6 +1058,72 @@ impl<C: ReviewContext> Task<C> {
             Output::RemoveChangeMarks(change) => {
                 if let Err(error) = context.stores().change_marks().remove(&change).await {
                     tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
+                }
+            }
+            Output::LoadReviewLog { change } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let log = context.stores().review_logs().load(&change).await;
+                    let log = log.map_err(|error| {
+                        tracing::warn!(%change, %error, "what was written about a change could not be loaded");
+                        ReviewLogNotLoaded
+                    });
+                    let log = log.map(|log| log.map(Box::new));
+                    send(&messages, Input::ReviewLogLoaded { change, log });
+                });
+            }
+            Output::SaveReviewLog(log) => {
+                // Saved here, as a root of a forge is, and review hears of it before anything else: somebody waits.
+                let saved = context.stores().review_logs().save(&log).await;
+                let saved = saved.map_err(|error| {
+                    tracing::warn!(change = %log.change(), %error, "what was written about a change could not be kept");
+                    ReviewLogNotSaved
+                });
+                let change = log.change().clone();
+                self.next.push_back(Input::ReviewLogSaved { change, saved });
+            }
+            Output::NoteReviewLogGone(log) => {
+                if let Err(error) = context.stores().review_logs().note_gone(&log).await {
+                    tracing::warn!(change = %log.change, %error, "it could not be kept that a change is gone or back");
+                }
+            }
+            Output::RemoveReviewLog(change) => {
+                if let Err(error) = context.stores().review_logs().remove(&change).await {
+                    tracing::warn!(%change, %error, "what was written about a change could not be removed");
+                }
+            }
+            Output::ReadFiles {
+                change,
+                range,
+                files,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let files = read_files(&*context, &change, &range, files).await;
+                    send(
+                        &messages,
+                        Input::FilesRead {
+                            change,
+                            range,
+                            files,
+                        },
+                    );
+                });
+            }
+            Output::AnswerDraft { id, answer } => {
+                if let Some((change, pending)) = self.drafts_pending.remove(&id) {
+                    let changes = self.review.changes();
+                    let log = changes.review_log(&change).map(|(log, _)| log);
+                    let stands = |thread: &Thread| match log {
+                        Some(log) => log.stands(thread),
+                        // It went with its change just now.
+                        None => Stands::NotSent,
+                    };
+                    let answer = drafts::answer(answer, stands);
+                    // A client that went away takes no answer.
+                    let _ = pending.send(DraftReply::reply(answer));
                 }
             }
             Output::PublishChange {
@@ -1134,9 +1281,39 @@ async fn fetch<C: ReviewContext>(
     let _ = messages.send(Message::Input(input));
 }
 
+/// Hands `input` to review. It may be gone by now, and then nobody waits for it.
+fn send(messages: &mpsc::WeakUnboundedSender<Message>, input: Input) {
+    if let Some(messages) = messages.upgrade() {
+        let _ = messages.send(Message::Input(input));
+    }
+}
+
+/// Reads `files` of `change` one after the other, each at the base or at the head of `range`.
+async fn read_files<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    range: &CommitRange,
+    files: BTreeSet<FileOf>,
+) -> FilesRead {
+    let (clones, repository) = (context.clones(), &change.repository);
+    let mut read = FilesRead::new();
+    for file in files {
+        let text = match &file {
+            FileOf::Base { path } => clones.file_at_base(repository, range, path).await,
+            FileOf::Head { path } => clones.file(repository, &range.head, path).await,
+        };
+        let text = text.map_err(|error| {
+            tracing::warn!(%change, head = %range.head, ?error, "a file with threads could not be read");
+            (*error).clone()
+        });
+        read.insert(file, text);
+    }
+    read
+}
+
 /// What a forge is asked while someone waits: the branches, and the number of the one who waits.
 struct Asked {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     branches: Vec<ChangeId>,
 }
@@ -1187,7 +1364,7 @@ async fn ask_merged_from<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: what has `number`, and the number of the one who waits.
 struct LookUp {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     number: ItemNumber,
     repositories: Vec<Repository>,
@@ -1261,7 +1438,7 @@ async fn ask_titles<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: the text of `number`, and the number of the one who waits.
 struct ReadText {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     repository: Repository,
     number: ItemNumber,

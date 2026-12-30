@@ -332,7 +332,7 @@ Every operation that changes mail carries a request ID, which the sender chooses
 - **A request belongs to the session, not to its address.**
   A session that is renamed between two tries sends once.
 - **Its type is `RequestId`.**
-  It moves to `komrade_kernel` with [step 23](../plan.md#23-reviews), because review keeps the request of the [stamps](reviewing.md#sending-stamps) that it hands out.
+  It is in `komrade_kernel`, because review is to keep the request of the [stamps](reviewing.md#sending-stamps) that it hands out.
 - **The same request ID with other content is refused.**
   The address counts as it was typed, or in full: a short form that means another session by now is still the same request.
 - **A sender never retries with a new request ID.**

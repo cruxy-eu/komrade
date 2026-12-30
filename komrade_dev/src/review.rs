@@ -24,13 +24,15 @@ use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId, CommitRange, Concern, FetchSource,
     FileAtHead, ForgeHost, LocalHead, Looked, MergedDetails, MergedPullRequest, PullRequestNumber,
-    PullRequestSummary, SourceId, Timestamp, Unmerged, UnmergedState,
+    PullRequestSummary, ReviewStore, ReviewStoreError, SourceId, Timestamp, Unmerged,
+    UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
 use komrade_review_server::{ReviewContext, Titled};
 
 use crate::archive::DevArchive;
+use crate::stamps::Stamped;
 
 /// The host of the seeded forge.
 const FORGE: &str = "github.com";
@@ -455,6 +457,28 @@ impl DevReview {
     }
 }
 
+/// Keeps in `store` what I wrote about the login form.
+pub async fn seed_stamps(store: &impl ReviewStore) -> Result<(), ReviewStoreError> {
+    let seed = SEEDS.iter().find(|seed| seed.head == "feat/login");
+    let seed = seed.expect("the seed of the login form");
+    let head = head(seed).expect("what it changes");
+    let files = files_of(&head.diff.patch);
+    let stamped = Stamped {
+        change: ChangeId {
+            branch: BranchName::new(seed.head).expect("a branch name"),
+            repository: head.repository,
+        },
+        range: head.range,
+        patch: &head.diff.patch.parse().expect("the patch of a seed"),
+        at: seeded_at(),
+    };
+    let log = stamped.log(|path| match files.get(path) {
+        Some(FileAtHead::Text(text)) => text.clone(),
+        other => panic!("{path} is a text of the seed, and not {other:?}"),
+    });
+    store.save(&log).await
+}
+
 /// The commit that is made of `digit`.
 fn commit(digit: char) -> CommitId {
     CommitId::new(&digit.to_string().repeat(40)).expect("a commit")
@@ -571,7 +595,7 @@ fn seeded_at() -> Timestamp {
 mod tests {
     use komrade_review::{
         ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, MergedBranch, MergesFound,
-        Output, Review, ReviewConfig,
+        Output, Review, ReviewConfig, ReviewStores, Stands,
     };
     use komrade_review_inbox::{CheckoutAt, InboxProjection, Row};
 
@@ -739,5 +763,25 @@ mod tests {
             "the session's stack: the pull request below it, and the worktree it started on the one stacked on it"
         );
         assert_eq!(login.children[1].children, []);
+    }
+    #[tokio::test]
+    async fn the_login_form_has_a_stamp_for_each_way_in_which_one_stands() {
+        let archive = DevArchive::default();
+        seed_stamps(archive.review_logs()).await.unwrap();
+        let change = ChangeId {
+            repository: WIDGETS.parse().unwrap(),
+            branch: "feat/login".parse().unwrap(),
+        };
+        let log = archive.review_logs().load(&change).await.unwrap().unwrap();
+        let stand: Vec<Stands> = log.threads().map(|it| log.stands(it)).collect();
+        assert_eq!(
+            stand,
+            [
+                Stands::Resolved,
+                Stands::Sent,
+                Stands::NotSent,
+                Stands::NotSent
+            ]
+        );
     }
 }

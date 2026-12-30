@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
 use komrade_review::{
-    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KnownPullRequests,
-    KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewStores,
+    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptReviewLog,
+    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewLog, ReviewStore,
+    ReviewStoreError, ReviewStores, Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -17,6 +18,7 @@ use komrade_review::{
 pub struct MemoryStores {
     known_pull_requests: MemoryKnownPullRequestsStore,
     change_marks: MemoryChangeMarksStore,
+    review_logs: MemoryReviewStore,
 }
 
 impl MemoryStores {
@@ -30,6 +32,7 @@ impl MemoryStores {
         Self {
             known_pull_requests: MemoryKnownPullRequestsStore::unavailable(),
             change_marks: MemoryChangeMarksStore::unavailable(),
+            review_logs: MemoryReviewStore::unavailable(),
         }
     }
 }
@@ -37,6 +40,7 @@ impl MemoryStores {
 impl ReviewStores for MemoryStores {
     type KnownPullRequestsStore = MemoryKnownPullRequestsStore;
     type ChangeMarksStore = MemoryChangeMarksStore;
+    type ReviewStore = MemoryReviewStore;
 
     fn known_pull_requests(&self) -> &MemoryKnownPullRequestsStore {
         &self.known_pull_requests
@@ -44,6 +48,10 @@ impl ReviewStores for MemoryStores {
 
     fn change_marks(&self) -> &MemoryChangeMarksStore {
         &self.change_marks
+    }
+
+    fn review_logs(&self) -> &MemoryReviewStore {
+        &self.review_logs
     }
 }
 
@@ -181,6 +189,78 @@ impl ChangeMarksStore for MemoryChangeMarksStore {
     }
 }
 
+/// A log with since when its change is gone.
+#[derive(Clone)]
+struct Kept {
+    log: ReviewLog,
+    gone_since: Option<Timestamp>,
+}
+
+/// What I wrote about each change, in memory. A clone is the same store.
+#[derive(Clone, Default)]
+pub struct MemoryReviewStore {
+    roots: Arc<Roots<ChangeId, Kept>>,
+}
+
+impl MemoryReviewStore {
+    /// A store that holds nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A store that fails whatever it is asked, as a database that is gone.
+    pub fn unavailable() -> Self {
+        Self {
+            roots: Arc::new(Roots::unavailable()),
+        }
+    }
+
+    fn held(&self) -> Result<MutexGuard<'_, BTreeMap<ChangeId, Kept>>, ReviewStoreError> {
+        if self.roots.unavailable {
+            return Err(ReviewStoreError::Failed {
+                reason: "the store is unavailable".to_owned(),
+            });
+        }
+        Ok(self.roots.held())
+    }
+}
+
+impl ReviewStore for MemoryReviewStore {
+    async fn list(&self) -> Result<Vec<KeptReviewLog>, ReviewStoreError> {
+        let held = self.held()?;
+        let logs = held.iter().map(|(change, kept)| KeptReviewLog {
+            change: change.clone(),
+            gone_since: kept.gone_since,
+        });
+        Ok(logs.collect())
+    }
+
+    async fn note_gone(&self, log: &KeptReviewLog) -> Result<(), ReviewStoreError> {
+        if let Some(kept) = self.held()?.get_mut(&log.change) {
+            kept.gone_since = log.gone_since;
+        }
+        Ok(())
+    }
+
+    async fn load(&self, change: &ChangeId) -> Result<Option<ReviewLog>, ReviewStoreError> {
+        Ok(self.held()?.get(change).map(|kept| kept.log.clone()))
+    }
+
+    async fn save(&self, log: &ReviewLog) -> Result<(), ReviewStoreError> {
+        let mut held = self.held()?;
+        let change = log.change().clone();
+        let gone_since = held.get(&change).and_then(|kept| kept.gone_since);
+        let log = log.clone();
+        held.insert(change, Kept { log, gone_since });
+        Ok(())
+    }
+
+    async fn remove(&self, change: &ChangeId) -> Result<(), ReviewStoreError> {
+        self.held()?.remove(change);
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
@@ -288,5 +368,29 @@ mod tests {
         for error in failed {
             assert_eq!(error.as_deref(), Some(&ChangeMarksStoreError::Failed));
         }
+    }
+
+    #[tokio::test]
+    async fn a_review_log_is_kept_for_its_change_until_it_is_removed() {
+        let change = |branch: &str| ChangeId {
+            repository: "example.com/acme/widgets".parse().unwrap(),
+            branch: branch.parse().unwrap(),
+        };
+        let stores = MemoryStores::new();
+        let log = ReviewLog::new(change("one"));
+        stores.review_logs().save(&log).await.unwrap();
+
+        let again = stores.clone();
+        let store = again.review_logs();
+        assert_eq!(store.load(&change("one")).await, Ok(Some(log)));
+        assert_eq!(store.load(&change("two")).await, Ok(None));
+        store.remove(&change("one")).await.unwrap();
+        store.remove(&change("one")).await.unwrap();
+        assert_eq!(store.load(&change("one")).await, Ok(None));
+
+        let store = MemoryReviewStore::unavailable();
+        assert!(store.load(&change("one")).await.is_err());
+        assert!(store.save(&ReviewLog::new(change("one"))).await.is_err());
+        assert!(store.remove(&change("one")).await.is_err());
     }
 }

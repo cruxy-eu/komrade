@@ -6,7 +6,7 @@ use std::num::NonZeroU64;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    Address, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
+    Address, MessageId, RequestId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
 };
 
 use crate::addresses::FindAddressError;
@@ -14,7 +14,7 @@ use crate::contracts::{KeptSafehouse, ScopePage, Since};
 use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
 use crate::message::{Kind, Message};
 use crate::scope::Scope;
-use crate::text::{Body, ReplyBody, RequestId, Subject};
+use crate::text::{Body, ReplyBody, Subject};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.

@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    Address, BranchName, MachineName, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
+    Address, AskedBy, BranchName, MachineName, ProjectName, RemoteUrl, Repository, WorkspaceAddress,
 };
 use komrade_workspaces::{
     AgentIs, Answer, AtPath, BranchAt, BranchNaming, BranchStart, Caller, Consent, End,
@@ -193,7 +193,14 @@ fn finish(hub: &mut Workspaces, workspace: &str) -> Vec<Output> {
     let request = Request::Finish {
         workspace: at(workspace),
     };
-    hears(hub, Input::Asked { id: ID, request })
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    )
 }
 
 /// The worktree of `kp/fix-links` as it is read, with `on` checked out.
@@ -307,6 +314,7 @@ fn vacates(premises: Premises) -> Output {
         premises,
         agreed: BTreeSet::new(),
         caller: None,
+        asked_by: AskedBy::Me,
     }
 }
 
@@ -410,6 +418,7 @@ fn a_start_that_was_cut_off_between_two_worktrees_makes_the_other_one_once() {
             Output::Emit(WorkspacesEvent::WorkspaceMade {
                 workspace: made.clone(),
                 directory: LINKS.into(),
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Started(Ok(made))),
         ]
@@ -922,7 +931,14 @@ fn a_forced_removal_that_failed_is_not_forced_when_it_is_tried_again() {
         consent: to_lose(&[LINKS]),
         caller: None,
     };
-    hears(&mut first, Input::Asked { id: ID, request });
+    hears(
+        &mut first,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     work_read(&mut first, vec![work_at_links("fix/links", 1)]);
     marked_and_vacated(&mut first);
     let error = RemoveWorktreeError::NotRemoved {
@@ -1015,7 +1031,14 @@ fn remove_links(hub: &mut Workspaces, consent: Consent) -> Vec<Output> {
         consent,
         caller: None,
     };
-    hears(hub, Input::Asked { id: ID, request })
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    )
 }
 
 fn reason() -> String {
@@ -1413,7 +1436,14 @@ fn archiving_forgets_what_is_not_found_too() {
         consent: to_forget(&[LINKS]),
         caller: None,
     };
-    hears(&mut hub, Input::Asked { id: ID, request });
+    hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     work_not_found(&mut hub, &[LINKS]);
     marked_and_vacated(&mut hub);
     worktrees_removed(&mut hub, &[]);
@@ -1538,7 +1568,14 @@ fn start(hub: &mut Workspaces) -> Vec<Output> {
         placement: Placement::Anywhere,
         first_session: None,
     });
-    hears(hub, Input::Asked { id: ID, request })
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    )
 }
 
 /// What a search answers that finds `worktrees` in the directory of `kp`, or nothing at all.
@@ -1682,7 +1719,14 @@ fn what_could_not_be_finished_stays_unfinished_and_can_be_removed_around_what_is
             consent: to_lose(&[LINKS]),
             caller: None,
         };
-        hears(&mut hub, Input::Asked { id: ID, request });
+        hears(
+            &mut hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+        );
         work_read(&mut hub, vec![]);
         let vacating = saved(&mut hub);
         let removing = vacated(&mut hub, Ok(()));
@@ -1777,7 +1821,14 @@ fn whoever_ends_a_workspace_from_inside_is_known_when_it_is_vacated() {
         caller: Some(caller.clone()),
     };
 
-    hears(&mut hub, Input::Asked { id: ID, request });
+    hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
     let vacating = saved(&mut hub);
 
@@ -1908,6 +1959,7 @@ fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
         [
             Output::Emit(WorkspacesEvent::WorkspaceArchived {
                 workspace: archived(None),
+                asked_by: AskedBy::Me,
             }),
             answer(Answer::Ended(Ok(archived(None)))),
         ]
@@ -1976,7 +2028,14 @@ fn a_request_that_comes_before_the_search_leaves_what_was_cut_off_to_be_finished
         },
     ] {
         let mut hub = starts(std::slice::from_ref(&forced));
-        let early = hears(&mut hub, Input::Asked { id: ID, request });
+        let early = hears(
+            &mut hub,
+            Input::Asked {
+                id: ID,
+                asked_by: AskedBy::Me,
+                request,
+            },
+        );
         search(&mut hub, vec![links_worktree(PLATFORM, "fix/links")]);
         let listed = unfinished(&hub);
         finish(&mut hub, "kp/fix-links");
@@ -2007,7 +2066,14 @@ fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_i
         consent: Consent::default(),
         caller: None,
     };
-    let refused = hears(&mut hub, Input::Asked { id: ID, request });
+    let refused = hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
 
     assert_eq!(
         refused,
@@ -2392,7 +2458,14 @@ fn the_checkout_of_somebody_else_in_a_workspace_of_several_repositories_is_none_
         consent: Consent::default(),
         caller: None,
     };
-    hears(&mut hub, Input::Asked { id: ID, request });
+    hears(
+        &mut hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
     let of_the_platform = work_at(platform.to_str().expect("text"), 0);
     work_read(&mut hub, vec![of_the_platform]);
     let vacating = saved(&mut hub);

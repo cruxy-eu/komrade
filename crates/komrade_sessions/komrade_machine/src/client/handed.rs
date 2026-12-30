@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use komrade_session::{
-    Answer, Called, Caller, Place, Request, Session, SessionId, SessionName, SessionStoreError,
-    Sessions, StartSession, WorkspaceAddress,
+    Answer, AskedBy, Called, Caller, Place, Request, Session, SessionId, SessionName,
+    SessionStoreError, Sessions, StartSession, WorkspaceAddress,
 };
 
 use crate::client::Context;
@@ -30,6 +30,18 @@ pub struct StartInDirectoryOpts {
     pub name: Option<SessionName>,
     /// What it is started for.
     pub prompt: Option<String>,
+    pub asked_by: AskedBy,
+}
+
+/// Which sessions of a workspace end, and who asks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndAllOpts {
+    pub workspace: WorkspaceAddress,
+    /// The directories that go next.
+    pub going: Vec<PathBuf>,
+    /// The session that they are in ends last, and its clients go to the lobby first.
+    pub caller: Caller,
+    pub asked_by: AskedBy,
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -162,13 +174,11 @@ pub(in crate::client) async fn keep_places<C: Context>(
     }
 }
 
-#[tracing::instrument(skip_all, fields(%workspace))]
+#[tracing::instrument(skip_all, fields(workspace = %opts.workspace))]
 pub(in crate::client) async fn end_all_of<C: Context>(
     ctx: &C,
     places: Places,
-    workspace: WorkspaceAddress,
-    going: Vec<PathBuf>,
-    caller: Caller,
+    opts: EndAllOpts,
     is_held_back: impl Fn(&SessionId) -> bool + Send + Sync,
     is_awaited: impl Fn() -> bool + Send + Sync,
 ) -> Result<Vec<Session>, EndAllError> {
@@ -179,11 +189,18 @@ pub(in crate::client) async fn end_all_of<C: Context>(
         })?;
     let ids = run.sessions.records().iter().map(|session| &session.id);
     let held_back = ids.filter(|id| is_held_back(id)).cloned().collect();
+    let EndAllOpts {
+        workspace,
+        going,
+        caller,
+        asked_by,
+    } = opts;
     let request = Request::EndAllOf {
         workspace,
         going,
         held_back,
         caller,
+        asked_by,
     };
     match run.ask_while(request, is_awaited).await {
         Ok(Answer::EndedAll(Ok(ended))) => Ok(ended),
@@ -226,6 +243,7 @@ pub(in crate::client) async fn start<C: Context>(
         source_branch: None,
         owner: None,
         show: None,
+        asked_by: opts.asked_by,
     }));
     match run.ask(request).await {
         Ok(Answer::Started(Ok(session))) => Ok(ChangedSession {
@@ -301,13 +319,19 @@ pub(in crate::client) async fn end<C: Context>(
     ctx: &C,
     id: SessionId,
     caller: Caller,
+    asked_by: AskedBy,
 ) -> Result<Session, EndSessionError> {
     let mut run = Run::load(ctx)
         .await
         .map_err(|error| EndSessionError::NotLoaded {
             reason: error.reason,
         })?;
-    match run.ask(Request::End { id, caller }).await {
+    let request = Request::End {
+        id,
+        caller,
+        asked_by,
+    };
+    match run.ask(request).await {
         Ok(Answer::Ended(Ok(session))) => Ok(session),
         Ok(Answer::Ended(Err(error))) => Err(EndSessionError::Refused { error }),
         Ok(answer) => Err(EndSessionError::NotAnswered {

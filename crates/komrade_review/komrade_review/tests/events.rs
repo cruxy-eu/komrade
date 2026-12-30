@@ -9,8 +9,7 @@ use komrade_review::{
     Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, ChangeMarks, Checks,
     CommitId, FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input, KnownPullRequests,
     KnownSince, Looked, Output, Points, PullRequestNews, PullRequestNumber, PullRequestSummary,
-    RefreshError, Request, RequestId, Review, ReviewConfig, ReviewEvent, SourceStatus,
-    StatedBranch,
+    RefreshError, Request, Review, ReviewConfig, ReviewEvent, SourceStatus, StatedBranch, Ticket,
 };
 
 /// The events among what review returned, in their order.
@@ -426,8 +425,8 @@ fn a_refresh_of_a_repository_asks_its_forge_now_when_its_host_has_one() {
         ),
         scene.at(0),
     );
-    let of_widgets = RequestId::new(7);
-    let of_tools = RequestId::new(8);
+    let of_widgets = Ticket::new(7);
+    let of_tools = Ticket::new(8);
 
     let asked = review.handle(
         Input::Requested {
@@ -477,7 +476,7 @@ fn a_refresh_of_everything_asks_every_forge_also_before_one_answered() {
         (Scene::host(), "Example".to_owned()),
         (elsewhere.clone(), "Elsewhere".to_owned()),
     ]));
-    let id = RequestId::new(1);
+    let id = Ticket::new(1);
 
     let outputs = review.handle(
         Input::Requested {
@@ -517,8 +516,8 @@ fn a_repository_is_known_by_a_change_with_no_checkout_too_and_another_one_is_ref
         )])),
         scene.at(0),
     );
-    let of_widgets = RequestId::new(2);
-    let of_gadgets = RequestId::new(3);
+    let of_widgets = Ticket::new(2);
+    let of_gadgets = Ticket::new(3);
     let refresh = |id, repository: &Repository| Input::Requested {
         id,
         request: Request::Refresh {

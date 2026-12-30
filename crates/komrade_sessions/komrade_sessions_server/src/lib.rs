@@ -51,7 +51,7 @@ use komrade_control_api::{Actor, Revision, RunId, Snapshot, Token};
 use komrade_control_server::{
     AttachError, FeatureServer, MayFollow, NotProven, Proofs, Publisher, Reply, SnapshotError,
 };
-use komrade_kernel::{SessionAddress, SessionId};
+use komrade_kernel::{AskedBy, SessionAddress, SessionId};
 use komrade_sessions_api::{
     AgentStartTaken, BlockedOn, Caller, EndSession, EndSessionError, EndSessionWithWorktree,
     OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
@@ -193,6 +193,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The case of [`StartSessionError`] that kept it from being started.
     fn start(
         &self,
+        asked_by: AskedBy,
         start: StartSession,
     ) -> impl Future<Output = Result<Session, StartSessionError>> + Send;
 
@@ -203,6 +204,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The case of [`StartSessionError`] that kept it from being started.
     fn start_in_worktree(
         &self,
+        _asked_by: AskedBy,
         _start: StartSessionInWorktree,
     ) -> impl Future<Output = Result<Session, StartSessionError>> + Send {
         std::future::ready(Err(StartSessionError::WorktreeNotMade {
@@ -217,6 +219,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The case of [`StartSessionError`] that kept it, or its agent, from being started.
     fn start_with_agent(
         &self,
+        _asked_by: AskedBy,
         _start: StartSessionWithAgent,
     ) -> impl Future<Output = Result<Session, StartSessionError>> + Send {
         std::future::ready(Err(StartSessionError::NotStarted {
@@ -240,8 +243,11 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// # Errors
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
-    fn end(&self, end: EndSession)
-    -> impl Future<Output = Result<Session, EndSessionError>> + Send;
+    fn end(
+        &self,
+        asked_by: AskedBy,
+        end: EndSession,
+    ) -> impl Future<Output = Result<Session, EndSessionError>> + Send;
 
     /// Removes the worktree that was made for a session, and then ends the session as [`end`](Self::end) does. A context
     /// that makes no worktree refuses.
@@ -251,6 +257,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// The case of [`EndSessionError`] that kept it from being ended.
     fn end_with_worktree(
         &self,
+        _asked_by: AskedBy,
         _end: EndSessionWithWorktree,
     ) -> impl Future<Output = Result<Session, EndSessionError>> + Send {
         std::future::ready(Err(EndSessionError::NotEnded {
@@ -265,6 +272,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// [`PruneSessionsError`] when one was not forgotten or its terminal did not end, with those that were.
     fn prune(
         &self,
+        asked_by: AskedBy,
         ids: Vec<SessionId>,
     ) -> impl Future<Output = Result<Pruned, PruneSessionsError>> + Send;
 
@@ -391,9 +399,10 @@ pub trait SessionsContext: Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// [`NotProven`] when this context did not give it, when its session ended, and when either is not known.
+    /// [`NotProven`] when this context did not give it, when its session ended, and, as
+    /// [`NotKnown`](NotProven::NotKnown), when either is not known.
     fn prove(&self, _token: Token) -> impl Future<Output = Result<Actor, NotProven>> + Send {
-        std::future::ready(Err(NotProven {
+        std::future::ready(Err(NotProven::DoesNotHold {
             reason: GIVES_NO_TOKENS.to_owned(),
         }))
     }
@@ -407,7 +416,7 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         _process: u32,
     ) -> impl Future<Output = Result<Option<Actor>, NotProven>> + Send {
-        std::future::ready(Err(NotProven {
+        std::future::ready(Err(NotProven::NotKnown {
             reason: "these sessions do not say whom an agent runs".to_owned(),
         }))
     }
@@ -485,6 +494,7 @@ pub trait SessionsContext: Send + Sync + 'static {
     /// It may be dropped before it is done. Whatever it began by then goes on, and still overlaps no other change.
     fn end_all_of(
         &self,
+        asked_by: AskedBy,
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
@@ -658,18 +668,19 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
         self.shared.context.waiting().await
     }
 
-    /// Ends the session `id` for the host itself: no actor asks for it, and no terminal client is in it that would have
-    /// to go elsewhere first.
+    /// Ends the session `id` for the host, with something else that was `asked_by` somebody. No terminal client is in it
+    /// that would have to go elsewhere first.
     ///
     /// # Errors
     ///
     /// The case of [`EndSessionError`] that kept it from being ended.
-    pub async fn end_session(&self, id: SessionId) -> Result<Session, EndSessionError> {
-        let ended = self
-            .shared
-            .context
-            .end(EndSession { id, caller: None })
-            .await;
+    pub async fn end_session(
+        &self,
+        asked_by: AskedBy,
+        id: SessionId,
+    ) -> Result<Session, EndSessionError> {
+        let end = EndSession { id, caller: None };
+        let ended = self.shared.context.end(asked_by, end).await;
         self.shared.changed().await;
         ended
     }
@@ -749,25 +760,30 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
 
     async fn carry_out(&self, actor: Actor, operation: SessionsOperation) -> Reply {
         let context = &self.shared.context;
+        let asked_by = AskedBy::from(actor.clone());
         let reply = match operation {
             SessionsOperation::StartSession(start) => {
-                Reply::of::<StartSession>(context.start(start).await)
+                Reply::of::<StartSession>(context.start(asked_by, start).await)
             }
             SessionsOperation::StartSessionInWorktree(start) => {
-                Reply::of::<StartSessionInWorktree>(context.start_in_worktree(start).await)
+                Reply::of::<StartSessionInWorktree>(
+                    context.start_in_worktree(asked_by, start).await,
+                )
             }
             SessionsOperation::StartSessionWithAgent(start) => {
-                Reply::of::<StartSessionWithAgent>(context.start_with_agent(start).await)
+                Reply::of::<StartSessionWithAgent>(context.start_with_agent(asked_by, start).await)
             }
             SessionsOperation::EndSessionWithWorktree(end) => {
-                Reply::of::<EndSessionWithWorktree>(context.end_with_worktree(end).await)
+                Reply::of::<EndSessionWithWorktree>(context.end_with_worktree(asked_by, end).await)
             }
             SessionsOperation::RenameSession(rename) => {
                 Reply::of::<RenameSession>(context.rename(rename).await)
             }
-            SessionsOperation::EndSession(end) => Reply::of::<EndSession>(context.end(end).await),
+            SessionsOperation::EndSession(end) => {
+                Reply::of::<EndSession>(context.end(asked_by, end).await)
+            }
             SessionsOperation::PruneSessions(PruneSessions { ids }) => {
-                Reply::of::<PruneSessions>(context.prune(ids).await)
+                Reply::of::<PruneSessions>(context.prune(asked_by, ids).await)
             }
             SessionsOperation::StartTerminal(StartTerminal { id }) => {
                 Reply::of::<StartTerminal>(context.start_terminal(id).await)

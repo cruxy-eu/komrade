@@ -130,7 +130,7 @@ struct ByAddress;
 
 impl Proofs for ByAddress {
     async fn prove(&self, token: Token) -> Result<Actor, NotProven> {
-        let address = token.reveal().parse().map_err(|_| NotProven {
+        let address = token.reveal().parse().map_err(|_| NotProven::DoesNotHold {
             reason: "it is no address".to_owned(),
         })?;
         Ok(Actor::Session {

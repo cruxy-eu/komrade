@@ -250,6 +250,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
   It is the same comment, so my words stay.
   When the text there is another one than the comment was written on, it is a new comment, and the old one goes.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
+  Which one is there goes by the head of now: a stamp that I set right after a push waits until every thread is placed on it.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
   That is when every line it is on was taken out.
@@ -266,9 +267,10 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when its agent did not.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **Delete resolves itself** once nothing stands in its place any more: its file is gone, or it has no place any more and the lines around it stand together, with nothing but blank lines between.
+- *Assumed*: **Delete resolves itself** once it is [gone](#where-a-thread-sits): nothing stands in its place any more.
   On a part of a line that is when nothing is left between what stood before it and after it.
-  When its text was only changed it is [outdated](#where-a-thread-sits), and stays.
+  When its text was only changed, or its place is not clear, it is outdated, and stays.
+  So does one in a file that the change made and that is not there now, and I resolve it.
 - *Assumed*: **Put back resolves itself** once the change does not take its lines out any more.
 - **One that resolves before it was sent goes**, and is not sent.
   No other stamp does, as a new name can be a bad one too: it waits for its agent, or for me.
@@ -280,13 +282,14 @@ A thread is anchored to what I saw when I wrote it.
 
 | The anchor holds | Example |
 |---|---|
-| The commit, and the state of the diff, it was written on | `4be1c07…` |
-| The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
+| The file, with the name it has at the base, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
 | The lines, of each side that it is on | 46 to 49 |
 | The columns, when it is on a part of a line | 9 to 12 |
 | The text of those lines, and of the three before and after them | `Err(RecvError::Lagged(_)) => {` … |
-| Whether that text stood in the file more than once | No |
+| What told this place apart in the file, and how often the lines before it and after it stood there | The text stood once |
 
+The thread holds the head and the base that it was written on, and a hash of its file on each side that it is on, and the anchor does not.
+An anchor has a greatest size: 1,000 lines, and 128 KiB of text on each side.
 The columns count code points from 1, and a tab is one.
 An unchanged line is on both sides, and its anchor names the new one.
 
@@ -296,27 +299,49 @@ It reads both in [its own clone](changes.md#reviews-own-clone), and the patch on
 
 1. The file was renamed: the thread follows it.
 2. The text stood in the file once, and does so now: the thread is there, also when that is elsewhere.
-3. It stood or stands there several times: the thread is at the one place that has the same three lines before it, or after it.
-4. Otherwise the thread is **outdated**, also when the place is not clear, so it never jumps to another copy.
+3. It stood or stands there several times: the thread is at the one place that has the same three lines before it **and** after it.
+   Nothing else stood between those lines when the thread was written, whatever its text was, and nothing else does now.
+   Where the file started or ended next to it, it has to start or end there.
+4. Otherwise the thread is **outdated**.
    The overview lists it with the text it was written on, and the diff does not show it.
+5. It is **gone**, and not only outdated, when nothing stands in its place.
+   Its text is nowhere in the file, with no other indentation either, and the lines around it stand together, with nothing but blank lines between.
+   They did so nowhere when the thread was written, and neither those before it nor those after it stand there more often than then: its own text may have become the same as they are.
+
+**When it is not certain, it is outdated**, so it never jumps to another copy.
+A thread that is outdated costs me a look, and one that jumps, or a Delete that resolves itself, costs me code.
 
 - **A line that the diff does not have is not gone.**
   Its thread is in the list, and on the code in [the whole file](changes.md#the-whole-of-one-file).
+- **A thread is not placed again while its file stays as it is.**
+  That is the file it was written on, and not the one of the last head, so it comes out the same after a restart.
+- **Two things cannot be told from the file.**
+  A text that stood once, and that went from there while another one like it was written elsewhere: the thread is on that one.
+  Code that was moved to another file, or moved and changed at once: it is gone from its place.
+- **On old and new lines, the new ones decide.**
+  Old lines that are not there any more are left out.
+- **A file that is not there any more is gone, unless the change makes another one.**
+  It may be split, or moved with so many changes that git calls it deleted and added.
+- **A file that the change made, and that is not there now, is outdated and never gone.**
+  The diff shows a new file, and cannot say that it had another name before.
 - **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
-  Every thread in it stays as it was.
+  Every thread in it stays, and it is not known where it is now: nothing takes it out, it resolves nothing, and it is not sent.
+  What I do that needs its place is refused, and says why.
 - **A pull request shows what was pushed**, so its threads move once the agent pushed, and not when it commits.
 
 An outdated thread is how I see that something was done about a comment.
 It stays open until I or an agent resolve it, or until its [stamp](#stamps) does so itself.
 
 A thread on a part of a line needs one more answer when that line is another one now.
-The line that took its place is the one that stands between the same lines around it.
-*Assumed*: the first of these that fits decides.
+The line that took its place is the one that stands between the same lines around it, where no other one did when the thread was written.
+A part that was a whole word is found as a whole word alone, so `id` is not in `uuid`.
+The first of these that fits decides.
 
-1. What stands before the part and after it is the same: the thread is on what stands between them now.
+1. What stands before the part and after it is the same, with a letter, a digit or `_` in it: the thread is on what stands between them now.
+   Blanks and punctuation stand around anything, so with those alone this rule does not decide.
    When the old text is in there once, it is on that alone.
    So a stamp on a name goes along to the new name.
-   When nothing stands between them, the part is gone and the thread is outdated.
+   When nothing stands between them, the part is gone.
 2. The old text is in the line as often as before: the thread is on the same one of them, counted from the left.
    When it is in there once, it is on that one.
 3. Otherwise the thread is outdated.
@@ -350,7 +375,7 @@ The comments of the draft that have no stamp go along.
 
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
-- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent to [reply once](#what-an-agent-does-with-stamps), when it is through.
+- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent for [no report](#what-an-agent-does-with-stamps).
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
@@ -363,10 +388,9 @@ The comments of the draft that have no stamp go along.
 ```
 2 stamps on komrade#104, at 4be1c07.
 Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
-Do what each stamp says, and change nothing else. Skip what is resolved already.
-Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change komrade#104 <number>`.
-When that is refused, go on and say so in your reply.
-Reply once when you are through: what the stamps ask you to say, and which ones you did not do and why. Leave those open.
+Do what each of them says, and change nothing else. Skip what is resolved already.
+Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
+Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
     | let data = self.feed.snapshot();
@@ -389,15 +413,18 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
   None of the three changes any more, whatever happens to the code or to the draft.
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
+  A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
+  When one window learned that it was refused and another one sent it after that, it was sent, and does not go again.
 - **When the app does not learn how it ended, nothing ended.**
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
+  That needs neither the files nor the pull request, so it can end after that was closed.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
-  The ID of a request is a `RequestId`, which moves from the Walkie Talkie to `komrade_kernel`, so review names no other feature.
+  The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.
 
@@ -410,10 +437,15 @@ I see that in the code, so a stamp has no answer of its own.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
 - *Assumed*: **all of that is one text**, the reply to that message.
-  When there is nothing to say, it says that it is through.
+  When there is nothing to say, it sends none: nobody asks an agent for a report.
 - *Assumed*: **it resolves with a command**, `komrade stamp resolve`, which the message gives whole.
+  It names the change by its repository and its branch, so it needs no pull request.
+  When the name of the branch has a character that does not show, the message says so in place of the command, and I resolve what it did: what stood there would name another branch.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
-- *Assumed*: **a session resolves only what was sent**, and what is [on its way](#stamps) too.
+- *Assumed*: **a session resolves only what was sent to it or to its workspace**, and what is [on its way](#stamps) there too.
+  Any session of the workspace may, so another one can go on with the work.
+  The log keeps the address that each comment was sent to.
+  A session that was renamed after stamps went to its own address is refused.
   It knows the number, so the message arrived. That ends the sending of this one alone.
 - *Assumed*: **the log keeps who resolved a stamp**, and when it was not done I can [open it again](hq.md#the-list-of-stamps).
   That makes a new stamp in my draft, with the same place, kind and words and a number of its own, and the old one stays resolved.
@@ -514,6 +546,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 10 | [The journal](journal.md#retention): each entry, and what tells this journal from every other one. |
 | 11 | [The questions](questions.md#what-is-kept), open and over. |
 | 12 | Mail without questions and answers. The mail of version 11 is let go, as before, and the journal calls what was sent a note where it was a question, its answer or what closed it. |
+| 13 | [What I wrote about each change](#review-log), with since when the change is gone. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -603,8 +636,8 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), and when each was written. |
-| **Store** | `ReviewStore`: load one root, save one root, remove one root. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
+| **Store** | `ReviewStore`: list which logs are kept, load one root, save one root, note since when its change is gone, remove one root. |
 
 Invariants:
 
@@ -617,7 +650,9 @@ Invariants:
 - A review, a thread and a comment keep their numbers, and a number is not used again.
 - A comment has a stamp, a text or both.
 - One place has one stamp at most that was not sent.
+  There are two when the mail refused one and its place has another one by then, because neither may be lost.
 - One request is on its way at most, and it does not change until it ended.
+  The one that ended last is not used again.
 - A comment that is on its way or was sent does not change.
 - A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.
@@ -634,7 +669,13 @@ A log is small, so loading and saving it whole costs nothing that matters.
 - **It is saved at the speed I type.**
   One comment is one save of one small root.
 - **A log ends with its change.**
-  It is dropped some time after its branch is gone, so no log grows for years.
+  It is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  Nobody can write it again, so the change counts as gone only once this run knows it: every source of checkouts has looked everywhere, and the forge of the repository has answered.
+  While its forge cannot be asked or is switched off, the log stays.
+  It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
+- **What I do is said to be there once it is kept**, and not before.
+  When it cannot be kept, nothing is done or taken, and I hear so.
+  Only what resolves by itself stays without that, as it does so again after a restart.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
 Agents that answer in threads, or orchestration that writes its own notes there, would be the first.

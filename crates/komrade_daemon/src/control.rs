@@ -26,7 +26,7 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_session::SessionsEvent;
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
-use komrade_walkie_talkie::WalkieTalkieEvent;
+use komrade_walkie_talkie::{Body, WalkieTalkieEvent};
 use komrade_walkie_talkie_server::{
     WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieFeature, WalkieTalkieServer,
 };
@@ -194,7 +194,7 @@ impl Control {
             .await
             .or_raise(|| ControlError::BusUnreachable)?;
         let plane = &mut self.plane;
-        let (review, events) = ReviewServer::start(context, self.run);
+        let (review, events) = ReviewServer::start(context, self.run, Body::LARGEST);
         let not_mounted = || ControlError::NotMounted { feature: "review" };
         plane.mount(review.clone()).or_raise(not_mounted)?;
         plane
@@ -676,14 +676,15 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 WorkspacesEvent::WorkspaceMade {
                     workspace,
                     directory,
+                    asked_by,
                 } => {
                     if let Some(start) = first_session(&workspace, directory) {
-                        sessions.start_first(start);
+                        sessions.start_first(asked_by, start);
                     }
                 }
                 // Its sessions ended before its worktrees went: these are the ones that were started meanwhile.
-                WorkspacesEvent::WorkspaceArchived { workspace }
-                | WorkspacesEvent::WorkspaceRemoved { workspace } => {
+                WorkspacesEvent::WorkspaceArchived { workspace, .. }
+                | WorkspacesEvent::WorkspaceRemoved { workspace, .. } => {
                     sessions.workspace_ended(workspace.address);
                 }
                 WorkspacesEvent::CheckoutRemoved { path } => sessions.directory_gone(path),
@@ -831,8 +832,9 @@ pub(crate) mod tests {
 
     use chrono::TimeZone;
     use komrade_archive_sqlite::SqliteArchive;
-    use komrade_control_api::StreamMessage;
+    use komrade_control_api::{Actor, StreamMessage, Token};
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
+    use komrade_control_server::{NotProven, Peer, Proofs};
     use komrade_events::MemoryBus;
     use komrade_journal::MemoryJournalStore;
     use komrade_journal_client::{self as journal_wire, JournalChange, JournalClient};
@@ -931,13 +933,13 @@ pub(crate) mod tests {
             clones: MemoryClones::default(),
             stores: MemoryStores::new(),
         };
-        ReviewServer::start(context, RunId::from_random_bits(1)).0
+        ReviewServer::start(context, RunId::from_random_bits(1), Body::LARGEST).0
     }
 
     /// Review over what is in memory, with this forge.
     pub(crate) fn review_with(feed: MemoryFeed) -> ReviewServer {
         let context = Memory::with_the_worktree([feed], MemoryStores::new());
-        ReviewServer::start(context, RunId::from_random_bits(1)).0
+        ReviewServer::start(context, RunId::from_random_bits(1), Body::LARGEST).0
     }
 
     pub(crate) fn nine() -> Timestamp {
@@ -980,6 +982,21 @@ pub(crate) mod tests {
         }
     }
 
+    /// No agent runs these tests.
+    struct NoAgentAsks;
+
+    impl Proofs for NoAgentAsks {
+        async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+            Err(NotProven::DoesNotHold {
+                reason: "this daemon gives out no tokens".to_owned(),
+            })
+        }
+
+        async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+            Ok(None)
+        }
+    }
+
     /// A control plane that is served on a socket, and a client of review on it.
     struct Served {
         client: ReviewClient,
@@ -1000,15 +1017,23 @@ pub(crate) mod tests {
     }
 
     fn serve(control: Control, socket: &Path) -> Served {
-        let (router, streams) = control.into_router();
-        let listener = UnixListener::bind(socket).unwrap();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        let control =
-            ControlClient::new(ControlClientConfiguration::new(socket.to_path_buf())).unwrap();
+        let (control, streams) = serve_to_me(control, socket);
         Served {
             client: ReviewClient::new(control),
             _streams: streams,
         }
+    }
+
+    /// The control plane on `socket`, as the daemon serves it, for whom no agent runs.
+    fn serve_to_me(mut control: Control, socket: &Path) -> (ControlClient, ControlStreams) {
+        control.plane.prove_with(NoAgentAsks);
+        let (router, streams) = control.into_router();
+        let listener = UnixListener::bind(socket).unwrap();
+        let router = router.into_make_service_with_connect_info::<Peer>();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client =
+            ControlClient::new(ControlClientConfiguration::new(socket.to_path_buf())).unwrap();
+        (client, streams)
     }
 
     /// The inbox as a follower of `client` holds it once it is `done`.
@@ -1152,6 +1177,7 @@ pub(crate) mod tests {
             let end = SessionsEvent::SessionEnded {
                 session: ended.clone(),
                 address: None,
+                asked_by: komrade_kernel::AskedBy::Me,
             };
             let left = ReviewEvent::ChangeLeft { change: change() };
             bus.publish(FeatureEvent::Sessions(Box::new(end)))
@@ -1310,6 +1336,7 @@ pub(crate) mod tests {
 
         async fn start(
             &self,
+            _: komrade_kernel::AskedBy,
             _: komrade_sessions_api::StartSession,
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::StartSessionError>
         {
@@ -1328,6 +1355,7 @@ pub(crate) mod tests {
 
         async fn end(
             &self,
+            _: komrade_kernel::AskedBy,
             _: komrade_sessions_api::EndSession,
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::EndSessionError> {
             Err(komrade_sessions_api::EndSessionError::UnknownSession)
@@ -1335,6 +1363,7 @@ pub(crate) mod tests {
 
         async fn prune(
             &self,
+            _: komrade_kernel::AskedBy,
             _: Vec<komrade_kernel::SessionId>,
         ) -> Result<komrade_sessions_api::Pruned, komrade_sessions_api::PruneSessionsError>
         {
@@ -1400,6 +1429,7 @@ pub(crate) mod tests {
 
         async fn end_all_of(
             &self,
+            _: komrade_kernel::AskedBy,
             _: komrade_kernel::WorkspaceAddress,
             _: BTreeMap<PathBuf, komrade_sessions_api::Place>,
             _: Vec<PathBuf>,
@@ -1706,11 +1736,7 @@ pub(crate) mod tests {
                 .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
                 .await
                 .unwrap();
-            let (router, streams) = control.into_router();
-            let listener = UnixListener::bind(&socket).unwrap();
-            tokio::spawn(async move { axum::serve(listener, router).await });
-            let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
-            (client, streams)
+            serve_to_me(control, &socket)
         };
         let coded = |code: Option<&str>| vec![code.map(str::to_owned)];
         let (first, _first_streams) = serve("first.sock").await;
@@ -2788,6 +2814,7 @@ pub(crate) mod tests {
                 },
                 name: None,
                 prompt: None,
+                asked_by: komrade_kernel::AskedBy::Me,
             };
             let started = served.machine.start_in_directory(opts).await;
             started.unwrap();
@@ -2839,6 +2866,67 @@ pub(crate) mod tests {
             }
         );
         assert_eq!(served.alive(), ["Mine", "by-hand"]);
+    }
+
+    #[tokio::test]
+    async fn what_a_session_asks_for_is_in_the_journal_as_its_own_and_what_i_ask_for_as_mine() {
+        use journal_wire::{Actor, Kind};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        served.adopt_by_hand().await;
+        let taken = served.sessions.take_session_token("a1b2c3d4".into()).await;
+        let configuration = ControlClientConfiguration {
+            token: Some(taken.unwrap().unwrap().token),
+            ..ControlClientConfiguration::new(served.socket.clone())
+        };
+        let its = ControlClient::new(configuration).unwrap();
+
+        let started = komrade_workspaces_client::WorkspacesClient::new(its)
+            .start_workspace(komrade_workspaces_client::StartWorkspace {
+                project: "widgets".parse().unwrap(),
+                folders: vec![],
+                prompt: "fix the inbox".into(),
+                name: Some("fix-inbox".parse().unwrap()),
+                branch: None,
+                repositories: vec![WIDGETS.parse().unwrap()],
+                base: None,
+                parent: None,
+                placement: komrade_workspaces_client::Placement::Anywhere,
+                first_session: Some(komrade_workspaces_client::FirstSession::Shell),
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        served.kept_once(|kept| kept.len() == 2).await;
+        served.remove(started.address).await;
+
+        let journal = journal_at(&served.socket);
+        let entries = async {
+            loop {
+                let entries = journal.tail().await.unwrap().entries;
+                if entries.iter().any(|it| it.kind == Kind::WorkspaceRemoved) {
+                    return entries;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let entries = tokio::time::timeout(LONG_ENOUGH, entries).await.unwrap();
+        let its = Actor::Session {
+            address: "by-hand@widgets/by-hand".parse().unwrap(),
+        };
+        for (kind, actor) in [
+            (Kind::WorkspaceAdopted, Actor::Me),
+            (Kind::WorkspacePlaced, its.clone()),
+            // The first session of the workspace that it asked for.
+            (Kind::SessionStarted, its),
+            (Kind::SessionEnded, Actor::Me),
+            (Kind::WorkspaceRemoved, Actor::Me),
+        ] {
+            let entry = entries.iter().find(|entry| entry.kind == kind);
+            let entry = entry.unwrap_or_else(|| panic!("no {kind:?} in {entries:?}"));
+            assert_eq!(entry.actor, Some(actor), "{kind:?}");
+        }
     }
 
     #[tokio::test]
@@ -2959,6 +3047,7 @@ pub(crate) mod tests {
 
         let vacated = in_nobody
             .vacate(
+                &komrade_kernel::AskedBy::Me,
                 &"widgets/by-hand".parse().unwrap(),
                 &Premises::default(),
                 &BTreeSet::new(),

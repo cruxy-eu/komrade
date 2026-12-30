@@ -5,6 +5,7 @@ use crate::cmd::session::end_with_worktree::{self, WhenWorkIsLost, end_with_work
 use crate::cmd::session::named::short_id;
 use crate::cmd::workspace::end::{How, HowIAmAsked, Outcome, directory_stays, end_workspace};
 use crate::error::CmdError;
+use crate::local_daemon::asking::as_proven;
 use crate::local_daemon::{ControlPlane, SocketArgs};
 use clap::Args;
 use komrade_machine::prelude::*;
@@ -33,7 +34,7 @@ pub async fn stop(args: StopArgs, seat: &impl Seat) -> Result<(), CmdError> {
              `komrade session rm` removes any other.",
         )
     })?;
-    stop_as(&caller, seat, &ControlPlane::at(args.daemon)?, args.force).await
+    stop_as(&caller, seat, &as_proven(args.daemon).await?, args.force).await
 }
 
 /// Stops the session that `caller` is in.

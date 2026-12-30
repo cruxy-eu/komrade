@@ -176,6 +176,7 @@ impl Occupants for Nobody {
 
     async fn vacate(
         &self,
+        _: &komrade_kernel::AskedBy,
         _: &WorkspaceAddress,
         _: &Premises,
         _: &BTreeSet<SessionId>,
@@ -196,7 +197,12 @@ impl Occupants for Nobody {
         Ok(BTreeSet::new())
     }
 
-    async fn end(&self, _: &Path, _: &BTreeSet<SessionId>) -> Result<(), core::EndOccupantsError> {
+    async fn end(
+        &self,
+        _: &komrade_kernel::AskedBy,
+        _: &Path,
+        _: &BTreeSet<SessionId>,
+    ) -> Result<(), core::EndOccupantsError> {
         Ok(())
     }
 }
