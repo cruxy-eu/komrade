@@ -425,6 +425,13 @@ fn a_commit_that_was_amended_before_it_was_fetched_is_waited_for_until_the_check
     stage.followed(ChangeHead::Local, 0);
     let again = stage.followed(ChangeHead::Local, 1);
     assert_eq!(fetches(&again), [local(LOCAL_HEAD)]);
+
+    // Its files are there, and it is amended while a refresh fetches it once more.
+    stage.fetched(ChangeHead::Local, LOCAL_HEAD);
+    stage.refresh();
+    missed(&mut stage);
+    assert!(stage.shown(ChangeHead::Local).is_some());
+    assert_eq!(fetches(&stage.refresh()), [local(LOCAL_HEAD)]);
 }
 
 #[test]
@@ -594,6 +601,20 @@ fn a_refresh_goes_to_where_the_head_is_and_does_not_ask_twice() {
         assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
         stage.fetched(which, head);
         assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
+    }
+}
+
+#[test]
+fn a_refresh_does_not_ask_again_for_a_head_that_is_still_on_its_way() {
+    for which in [ChangeHead::Local, ChangeHead::Pushed] {
+        let head = match which {
+            ChangeHead::Local => local(LOCAL_HEAD),
+            ChangeHead::Pushed => pushed(HEAD),
+        };
+        let mut stage = Stage::with_both_heads();
+        assert_eq!(fetches(&stage.followed(which, 1)), [head]);
+
+        assert_eq!(fetches(&stage.refresh()), []);
     }
 }
 

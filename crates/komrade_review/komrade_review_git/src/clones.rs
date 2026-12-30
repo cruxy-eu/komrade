@@ -204,6 +204,16 @@ impl<G: GitBackend> Shared<G> {
         wanted: &HeadToFetch,
         when_held: WhenHeld,
     ) -> exn::Result<CommitRange, FetchError> {
+        let may_be_held = match (wanted.which, when_held) {
+            (ChangeHead::Pushed, WhenHeld::LeaveIt) => true,
+            // Its base may have moved in the clone of the user, and asking for it costs no network.
+            (ChangeHead::Local, _) | (ChangeHead::Pushed, WhenHeld::FetchItsBase) => false,
+        };
+        // What is held waits for no fetch of another head. A clone that is just being made cannot be read, and is looked
+        // at again once it is there.
+        if may_be_held && let Ok(range) = self.held(wanted) {
+            return Ok(range);
+        }
         let failed = || FetchError::Failed;
         let path = layout::clone_path(&self.configuration.directory, &wanted.repository)
             .ok_or_raise(failed)?;
@@ -212,17 +222,9 @@ impl<G: GitBackend> Shared<G> {
         let access = self.configuration.access_to(&wanted.repository);
         let clone = self.git.open_clone(&path, access).or_raise(failed)?;
 
-        match wanted.which {
-            // Its base may have moved in the clone of the user, and asking for it costs no network.
-            ChangeHead::Local => self.bring(&clone, wanted)?,
-            ChangeHead::Pushed if when_held == WhenHeld::LeaveIt && holds(&clone, wanted)? => {}
-            ChangeHead::Pushed => {
-                self.bring(&clone, wanted)?;
-                let from_forge = layout::from_forge_with(&wanted.head, &wanted.base);
-                clone
-                    .keep(wanted.head.as_str(), &from_forge)
-                    .or_raise(failed)?;
-            }
+        // The fetch that this one waited for may have brought it.
+        if !(may_be_held && holds(&clone, wanted)?) {
+            self.bring(&clone, wanted)?;
         }
         range(&clone, wanted)
     }
@@ -272,6 +274,12 @@ impl<G: GitBackend> Shared<G> {
             clone
                 .keep(wanted.head.as_str(), &head_ref)
                 .or_raise(failed)?;
+        }
+        if wanted.which == ChangeHead::Pushed {
+            let kept = layout::forge_base(&wanted.head, &wanted.base);
+            for base in &bases {
+                clone.keep(&base.local, &kept).or_raise(failed)?;
+            }
         }
         Ok(())
     }
@@ -372,7 +380,7 @@ impl<G: GitBackend> Shared<G> {
         for head in heads {
             // The head goes last: without it nobody would know of the others.
             let mut refs = clone
-                .refs_below(&layout::from_forge(head))
+                .refs_below(&layout::forge_bases(head))
                 .or_raise(failed)?;
             refs.push(layout::head_ref(head));
             for reference in refs {
@@ -424,7 +432,7 @@ fn holds(clone: &impl GitClone, wanted: &HeadToFetch) -> exn::Result<bool, Fetch
     let mut needed = vec![layout::head_ref(&wanted.head)];
     match wanted.which {
         ChangeHead::Pushed => {
-            needed.push(layout::from_forge_with(&wanted.head, &wanted.base));
+            needed.push(layout::forge_base(&wanted.head, &wanted.base));
         }
         ChangeHead::Local => {}
     }
@@ -442,8 +450,8 @@ fn holds(clone: &impl GitClone, wanted: &HeadToFetch) -> exn::Result<bool, Fetch
 fn range(clone: &impl GitClone, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
     let failed = || FetchError::Failed;
     let mut nearest: Option<String> = None;
-    for base in layout::bases(wanted.which, &wanted.base) {
-        let Some(base) = clone.commit(&base.local).or_raise(failed)? else {
+    for base in layout::compared_with(wanted.which, &wanted.head, &wanted.base) {
+        let Some(base) = clone.commit(&base).or_raise(failed)? else {
             continue;
         };
         let left = clone.merge_base(wanted.head.as_str(), &base);

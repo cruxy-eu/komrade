@@ -1459,6 +1459,39 @@ mod changes {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_waits_for_a_head_begin_anew_once_it_was_fetched_ahead() {
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::default();
+        let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+        let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+        FeatureServer::followers_changed(&review, 1);
+        let asked_for = async |fetches: usize| {
+            while clones.fetches().len() < fetches {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        // It fails twice, and is there after the wait of two minutes.
+        asked_for(2).await;
+        clones.hold(held(HEAD));
+        asked_for(3).await;
+
+        // The branch moves on, and is pushed back when the clone is gone.
+        clones.lose(&widgets(), &CommitId::new(HEAD).unwrap());
+        feed.set([pull_request(NEXT_HEAD)]);
+        asked_for(4).await;
+        feed.set([pull_request(HEAD)]);
+        asked_for(5).await;
+        let failed = tokio::time::Instant::now();
+        asked_for(6).await;
+
+        let waited = failed.elapsed().as_secs();
+        assert!((55..=65).contains(&waited), "{waited} seconds");
+        let heads = clones.fetches();
+        let heads: Vec<&str> = heads.iter().map(CommitId::as_str).collect();
+        assert_eq!(heads, [HEAD, HEAD, HEAD, NEXT_HEAD, HEAD, HEAD]);
+    }
+
     /// The files of the change at `head`, once they are there.
     fn ready_at<'a>(follower: &'a ChangeFollower, head: &str) -> Option<&'a wire::FilesAtHead> {
         match &follower.content.files {

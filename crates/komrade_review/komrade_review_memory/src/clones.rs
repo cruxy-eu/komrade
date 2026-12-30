@@ -58,6 +58,15 @@ impl MemoryClones {
             .insert(key, head);
     }
 
+    /// The clones do not hold `head` of `repository` any more, so it cannot be fetched either.
+    pub fn lose(&self, repository: &Repository, head: &CommitId) {
+        let key = (repository.clone(), head.clone());
+        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.remove(&key);
+        let mut heads = self.heads.lock().unwrap_or_else(PoisonError::into_inner);
+        heads.remove(&key);
+    }
+
     /// `head`, a head or the base of one, has `file` at `path` from now on. It is read once the clones hold that head,
     /// and there is no other file.
     pub fn hold_file(

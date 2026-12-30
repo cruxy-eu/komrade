@@ -792,6 +792,16 @@ impl<C: ReviewContext> Task<C> {
     async fn take(&mut self, input: Input) {
         let mut input = Some(input);
         while let Some(taken) = input {
+            if let Input::FetchedAhead { change, head, .. }
+            | Input::Fetched {
+                change,
+                range: CommitRange { head, .. },
+                ..
+            } = &taken
+            {
+                // Its waits begin anew, should it ever be asked for again.
+                self.ahead_again.remove(&(change.clone(), head.clone()));
+            }
             for output in self.review.handle(taken, chrono::Utc::now()) {
                 self.carry_out(output).await;
             }

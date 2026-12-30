@@ -98,9 +98,10 @@ impl Review {
     }
 
     /// A forge delivered: of the unread changes of every forge together, the ones that changed last are due, as many as the
-    /// configuration says.
+    /// configuration says. Those of a forge that is switched off take the place of no other.
     pub(super) fn say_what_is_due(&mut self) {
         let mut due = self.unread(ChangeHead::Pushed);
+        due.retain(|change| !self.is_off(&ForgeHost::of(&change.repository)));
         due.truncate(self.config.fetch_ahead);
         self.ahead.due = due;
     }
