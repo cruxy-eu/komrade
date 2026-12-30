@@ -2631,13 +2631,14 @@ impl Project {
     }
 }
 
-/// The one of `workspaces` that has `branch` of `repository` in a stack.
+/// The one of `workspaces` that has `branch` of `repository` in a stack. One that was archived has let go of it.
 fn owner_of<'a>(
     workspaces: &'a BTreeMap<WorkspaceAddress, Workspace>,
     repository: &Repository,
     branch: &BranchName,
 ) -> Option<&'a Workspace> {
-    workspaces.values().find(|workspace| {
+    let mut there = workspaces.values().filter(|it| it.may_have_worktrees());
+    there.find(|workspace| {
         workspace
             .parts()
             .repositories
