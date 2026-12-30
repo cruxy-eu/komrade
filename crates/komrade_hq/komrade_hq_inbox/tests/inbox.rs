@@ -5168,6 +5168,22 @@ fn a_change_that_my_workspace_has_at_another_repository_is_the_one_of_mine() {
 }
 
 #[test]
+fn a_change_of_a_workspace_under_mine_comes_before_the_one_of_another() {
+    let has_it = |id: &str| Row {
+        attachments: vec![branch("fix/retry", Some("main"))],
+        ..row(id)
+    };
+    let gizmos = repository_of_links("gizmos", Some(20), READ);
+    let rows = vec![has_it("elsewhere"), links(vec![gizmos, has_it("under")])];
+    let mut inbox = holding(vec![group("project:platform", "platform", rows)]);
+
+    command(&mut inbox, select(GIZMOS_OF_LINKS));
+    let change = change_ref("fix/retry");
+    let events = command(&mut inbox, InboxCommand::GoToChange { change });
+    assert_eq!(came_to(&events), Some(("under", SelectedBy::Me)));
+}
+
+#[test]
 fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     let mut inbox = holding(Vec::new());
     let change = ChangeRef {

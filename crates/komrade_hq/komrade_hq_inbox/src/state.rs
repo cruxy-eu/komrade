@@ -1332,9 +1332,11 @@ impl InboxState {
 
     /// The row that names `change`.
     fn row_with(&self, change: &ChangeRef) -> Option<String> {
-        // Two workspaces may have it, and I stay at mine.
+        // Two workspaces may have it, and I stay at mine, or go to one under it.
         view::repository_of_the_open_tile(self, change).or_else(|| {
-            let mut rows = arrange::every_row(&self.inbox);
+            let mine = view::open_tile(self).map(|tile| arrange::with_rows_under(tile.row));
+            let mine = mine.into_iter().flatten();
+            let mut rows = mine.chain(arrange::every_row(&self.inbox));
             let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
             row.map(|it| it.id.clone())
         })
