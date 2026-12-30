@@ -10,6 +10,7 @@ use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::content::{ChangeThreads, ThreadNow};
 use crate::contracts::ReadError;
+use crate::event::ReviewEvent;
 use crate::files::{ChangedFile, FilesAtHead};
 use crate::gone::{Gone, Keeping};
 use crate::request::Ticket;
@@ -158,6 +159,8 @@ pub(crate) struct Drafts {
     held: BTreeMap<ChangeId, Held>,
     /// Since when the change of each log that is kept is gone, while it is. Also of those that are not held.
     kept: BTreeMap<ChangeId, Option<Timestamp>>,
+    /// How many threads of a change wait for me, as was last said. Changes with none are not in it.
+    answered: BTreeMap<ChangeId, usize>,
 }
 
 /// A review log that is kept.
@@ -166,6 +169,14 @@ pub struct KeptReviewLog {
     pub change: ChangeId,
     /// Since when its change is gone, while it is.
     pub gone_since: Option<Timestamp>,
+}
+
+/// A review log that the store lists, without loading it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListedReviewLog {
+    pub log: KeptReviewLog,
+    /// How many of its threads [wait for me](ReviewLog::answered_threads). None of a log that cannot be read.
+    pub answered: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -303,10 +314,41 @@ impl Drafts {
     }
 
     /// The store said which logs it keeps.
-    pub(crate) fn listed(&mut self, logs: Vec<KeptReviewLog>) {
-        for log in logs {
+    pub(crate) fn listed(&mut self, logs: Vec<ListedReviewLog>, outputs: &mut Vec<Output>) {
+        for ListedReviewLog { log, answered } in logs {
+            let is_newer_here = self.get(&log.change).is_some();
+            if !is_newer_here {
+                self.now_answered(&log.change, answered, outputs);
+            }
             self.kept.entry(log.change).or_insert(log.gone_since);
         }
+    }
+
+    /// How many threads of `change` wait for me, also when nobody looked at it in this run.
+    pub(crate) fn answered(&self, change: &ChangeId) -> usize {
+        self.answered.get(change).copied().unwrap_or_default()
+    }
+
+    /// Says how many wait when what is held of `change` has another number than was said.
+    fn tell_answered(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
+        if let Some((log, _)) = self.get(change) {
+            let answered = log.answered_threads();
+            self.now_answered(change, answered, outputs);
+        }
+    }
+
+    fn now_answered(&mut self, change: &ChangeId, answered: usize, outputs: &mut Vec<Output>) {
+        if self.answered(change) == answered {
+            return;
+        }
+        match answered {
+            0 => self.answered.remove(change),
+            _ => self.answered.insert(change.clone(), answered),
+        };
+        outputs.push(Output::Emit(ReviewEvent::ThreadsAnswered {
+            change: change.clone(),
+            answered,
+        }));
     }
 
     /// Notes which logs are of a change that is gone, or back, and removes those of one that is for too long.
@@ -328,6 +370,7 @@ impl Drafts {
         for change in expired {
             self.kept.remove(&change);
             self.forget(&change, outputs);
+            self.now_answered(&change, 0, outputs);
             outputs.push(Output::RemoveReviewLog(change));
         }
     }
@@ -377,6 +420,7 @@ impl Drafts {
                 self.kept.entry(change.clone()).or_insert(None);
             }
             draft.saved(saved, about, now, outputs);
+            self.tell_answered(change, outputs);
         }
     }
 
@@ -447,6 +491,7 @@ impl Drafts {
         });
         draft.go_on(about, now, outputs);
         self.held.insert(change.clone(), Held::Loaded(draft));
+        self.tell_answered(change, outputs);
     }
 
     /// The clones read files of `change` at `range`.

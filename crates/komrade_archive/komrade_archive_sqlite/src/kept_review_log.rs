@@ -563,7 +563,7 @@ impl KeptKind {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// A log with everything that one can hold: a thread on a part of a line that was sent and is resolved, one on both
@@ -572,6 +572,16 @@ mod tests {
 
     fn document() -> String {
         LOG.replace("HASH", &"ab".repeat(32))
+    }
+
+    /// The log, with an answer of a session in its first thread, which nobody resolved.
+    pub(crate) fn with_an_answer() -> String {
+        let resolved = r#","resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}"#;
+        let answer = r#",{"id":6,"by":"a1b2c3d4","words":{"typed":"It is."},"written_at":"2026-12-29T20:00:00Z"}],"path""#;
+        document()
+            .replace(resolved, "")
+            .replacen(r#"],"path""#, answer, 1)
+            .replace(r#""last_comment":5"#, r#""last_comment":6"#)
     }
 
     fn change() -> ChangeId {
@@ -610,6 +620,7 @@ mod tests {
         assert_eq!(write(&log), Ok(both));
         let replies = log.threads().next().map(|it| it.replies.len());
         assert_eq!(replies, Some(2));
+        assert_eq!(log.answered_threads(), 0, "it is resolved");
 
         for damaged in [
             format!("{mine},{reply}"),

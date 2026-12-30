@@ -459,6 +459,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                 full_title: None,
                 folders: Vec::new(),
                 state: None,
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -519,6 +520,7 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
                 full_title: None,
                 folders: Vec::new(),
                 state: None,
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -551,6 +553,7 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                 full_title: None,
                 folders: Vec::new(),
                 state: None,
+                answered: 0,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -1773,10 +1776,19 @@ mod changes {
         for _ in 0..2 {
             says("claude@widgets/one", "It loads the page again.").await;
         }
+        let answered = async || {
+            let mut inbox = client.follow_inbox(wire::Unread::Pushed).await.unwrap();
+            let StreamMessage::Snapshot(snapshot) = inbox.next().await.unwrap() else {
+                panic!("the stream starts with a snapshot");
+            };
+            row(&snapshot.state).map(|row| row.answered)
+        };
+        assert_eq!(answered().await, Some(1));
         let empty = client.reply(reply(" ")).await.unwrap().unwrap_err();
         assert!(matches!(empty, wire::DraftError::InvalidComment { .. }));
         client.reply(reply("When?")).await.unwrap().unwrap();
         let changed = client.reply(reply("When is that?")).await.unwrap().unwrap();
+        assert_eq!(answered().await, Some(0), "I replied");
         let mine = |thread: &wire::Thread| thread.replies.last().cloned().unwrap();
         assert_eq!(mine(&changed.before.unwrap()).words.text.as_str(), "When?");
         let waits = mine(&changed.thread);

@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use exn::Exn;
 use komrade_review::{
     ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptReviewLog,
-    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks,
-    ReviewLog, ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
+    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, ListedReviewLog,
+    LoadedChangeMarks, ReviewLog, ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -229,11 +229,14 @@ impl MemoryReviewStore {
 }
 
 impl ReviewStore for MemoryReviewStore {
-    async fn list(&self) -> Result<Vec<KeptReviewLog>, ReviewStoreError> {
+    async fn list(&self) -> Result<Vec<ListedReviewLog>, ReviewStoreError> {
         let held = self.held()?;
-        let logs = held.iter().map(|(change, kept)| KeptReviewLog {
-            change: change.clone(),
-            gone_since: kept.gone_since,
+        let logs = held.iter().map(|(change, kept)| ListedReviewLog {
+            log: KeptReviewLog {
+                change: change.clone(),
+                gone_since: kept.gone_since,
+            },
+            answered: kept.log.answered_threads(),
         });
         Ok(logs.collect())
     }

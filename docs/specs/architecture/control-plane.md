@@ -645,6 +645,8 @@ A client that does not know the key shows the number alone, as it does with a da
 - **A row has one state, and never a pair.**
   It knows nothing of local, pushed or heads: those words are in the query, and inside review, where the state is worked out.
 - **`new` is there only when the row is unread and the number is known.**
+- **`answered` beside it says how many threads on the change [wait for me](../domains/reviewing.md#threads)**: `"answered": 2`.
+  It is missing when there is none, and it changes no `state`.
 - **A row with nothing to read has no `state` at all**: a worktree with no branch.
 
 Inside review, for the row of a change:

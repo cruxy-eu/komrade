@@ -21,7 +21,7 @@ use crate::content::{
 use crate::contracts::{FeedError, FetchError, ReadError};
 use crate::drafts::{
     About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
-    KnownChange, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
+    KnownChange, ListedReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
 };
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -256,7 +256,7 @@ pub enum Input {
         log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
     },
     /// Which review logs the store keeps, once, when review starts.
-    ReviewLogsListed { logs: Vec<KeptReviewLog> },
+    ReviewLogsListed { logs: Vec<ListedReviewLog> },
     /// The store kept what it was [handed](Output::SaveReviewLog) of `change`, or could not.
     ReviewLogSaved {
         change: ChangeId,
@@ -572,6 +572,11 @@ impl<'a> Changes<'a> {
         self.review.read_state(change, &content.heads, unread)
     }
 
+    /// How many threads of `change` [wait for me](ReviewLog::answered_threads).
+    pub fn answered(self, change: &ChangeId) -> usize {
+        self.review.drafts.answered(change)
+    }
+
     /// The pull requests that were merged from the branch of `change`, and the one that was not, as far as its forge
     /// said. `None` when review never heard of one, which does not say that there is none.
     pub fn merged(self, change: &ChangeId) -> Option<&'a MergedBranch> {
@@ -877,7 +882,7 @@ impl Review {
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
             }
-            Input::ReviewLogsListed { logs } => self.drafts.listed(logs),
+            Input::ReviewLogsListed { logs } => self.drafts.listed(logs, &mut outputs),
             Input::ReviewLogSaved { change, saved } => {
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.saved(&change, saved, &about, now, &mut outputs);

@@ -304,6 +304,9 @@ The first comment is mine, and what comes after it is a **reply**: words of mine
   My replies do not count for that, so agents never use up what I can write.
 - **On a change that is gone, a session still replies, and I do not**: mine would not be sent.
   One that I wrote before and did not send can be taken off there.
+- **The row of a change says how many of its threads wait for me**: a session had the last word there, and they are not resolved.
+  The number goes down when I reply or resolve, and not when I look, and it makes nothing unread.
+  It is there after a restart too, before anybody looks at the change.
 - **Where an agent reads what another one answered, it says that these are no words of mine.**
   It reads the first comment, the last reply before mine and how many are left out.
 

@@ -592,6 +592,15 @@ impl ReviewLog {
         self.threads.values()
     }
 
+    /// How many threads wait for me: a session had the last word there, and nobody resolved them.
+    pub fn answered_threads(&self) -> usize {
+        let waits = |it: &&Thread| {
+            let last = it.replies.last().map(|reply| &reply.by);
+            it.resolved.is_none() && matches!(last, Some(ReplyBy::Session(_)))
+        };
+        self.threads().filter(waits).count()
+    }
+
     /// The thread that `comment` is in, as its comment or as a reply.
     pub fn thread_of(&self, comment: CommentId) -> Option<&Thread> {
         let mut threads = self.threads.values();

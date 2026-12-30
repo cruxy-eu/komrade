@@ -208,6 +208,7 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::ChangeSeen { .. }
         | ReviewEvent::ChangeMarkedUnseen { .. }
         | ReviewEvent::FileViewed { .. }
+        | ReviewEvent::ThreadsAnswered { .. }
         | ReviewEvent::FileMarkedUnviewed { .. } => None,
     }
 }
