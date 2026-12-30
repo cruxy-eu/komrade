@@ -610,6 +610,9 @@ pub fn route(event: Event) -> Vec<Routed> {
             Routed::ForgetSteps(changes.clone()),
             Routed::Change(ChangeInput::Gone(changes)),
         ],
+        Event::Inbox(InboxEvent::ChangeNotListed(change)) => {
+            vec![Routed::Change(ChangeInput::NotListed(change))]
+        }
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }

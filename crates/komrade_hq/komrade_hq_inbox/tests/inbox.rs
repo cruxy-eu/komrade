@@ -5154,9 +5154,13 @@ fn a_change_without_a_row_says_so_and_leaves_the_selection() {
         repository: "github.com/acme/gadgets".parse().expect("a repository"),
         branch: "gone".into(),
     };
-    let events = command(&mut inbox, InboxCommand::GoToChange { change });
-    let [InboxEvent::Say(toast)] = events.as_slice() else {
+    let goes = InboxCommand::GoToChange {
+        change: change.clone(),
+    };
+    let events = command(&mut inbox, goes);
+    let [InboxEvent::Say(toast), InboxEvent::ChangeNotListed(gone)] = events.as_slice() else {
         panic!("{events:?}");
     };
+    assert_eq!(gone, &change);
     assert_eq!(toast.title, "`gone` is not in the list");
 }

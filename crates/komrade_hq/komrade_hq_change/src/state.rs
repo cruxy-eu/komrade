@@ -170,6 +170,8 @@ pub enum ChangeInput {
     TakeBack(StepId),
     /// These changes left the inbox. Until that is said, one that review does not know may only be new to its daemon.
     Gone(Vec<ChangeRef>),
+    /// I cannot go to this change, as the inbox does not list it.
+    NotListed(ChangeRef),
     /// The code is no longer in front: something is over it, or the keys went elsewhere. A ring over it closes.
     CodeLeft,
     /// The code has room for `columns` columns of its font.
@@ -354,6 +356,7 @@ impl ChangeInput {
             | Self::Agents(_)
             | Self::Written(_)
             | Self::Gone(_)
+            | Self::NotListed(_)
             | Self::CodeLeft
             | Self::CodeResized { .. }
             | Self::Counted(_)
@@ -1043,6 +1046,7 @@ impl ChangeState {
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
             | ChangeInput::Gone(_)
+            | ChangeInput::NotListed(_)
             | ChangeInput::Counted(_)
             | ChangeInput::StreamEnded { .. } => KeysAre::MyWords,
             // The row that I am at has other changes now, as when another branch of its stack was pushed.
@@ -1092,7 +1096,7 @@ impl ChangeState {
             }
             ChangeInput::ShowWhatIsSaid(about) => {
                 let change = self.stamping.shows(&about);
-                self.shows = InChanges::TheCode;
+                self.turn_to_what_i_want_to_see();
                 events.extend(change.map(|change| ChangeEvent::GoesToChange { change }));
             }
             // It said that I look.
@@ -1115,6 +1119,7 @@ impl ChangeState {
                     None => {}
                 }
                 self.show(subject, by);
+                self.turn_to_what_i_want_to_see();
                 self.let_go_of_what_is_gone();
             }
             ChangeInput::Window(attention) => {
@@ -1164,6 +1169,7 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
+            ChangeInput::NotListed(change) => self.stamping.cannot_see(&change),
             ChangeInput::Gone(changes) => {
                 self.refusals.left(changes);
                 self.let_go_of_what_is_gone();
@@ -1637,15 +1643,20 @@ impl ChangeState {
         ChangeEvent::GoesToChange { change }
     }
 
-    /// What `subject`, another row, opens on. What a toast shows me is on the code. While it is not known whether there is
-    /// a pull request the overview opens, and stays when there is none.
+    /// What a toast shows me is on the code. While its change is not in front, what I am at stays as it is.
+    fn turn_to_what_i_want_to_see(&mut self) {
+        if self.stamping.wants_to_see_one_of(self.subject.changes()) {
+            self.shows = InChanges::TheCode;
+        }
+    }
+
+    /// What `subject`, another row, opens on. While it is not known whether there is a pull request the overview opens,
+    /// and stays when there is none.
     fn opens_on(&self, subject: &Subject) -> InChanges {
         let change = subject.at().or(subject.changes().first());
         let has_none = change.is_some_and(|it| self.without_pull_request.contains(it));
         match self.options.opens_on {
-            OpensOn::Overview if !has_none && !self.stamping.wants_to_show() => {
-                InChanges::TheOverview
-            }
+            OpensOn::Overview if !has_none => InChanges::TheOverview,
             OpensOn::Overview | OpensOn::SinceMyLastLook | OpensOn::AllFiles => InChanges::TheCode,
         }
     }

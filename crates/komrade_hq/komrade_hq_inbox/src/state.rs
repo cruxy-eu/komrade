@@ -259,6 +259,8 @@ pub enum InboxEvent {
     DisplayOptionsChanged(DisplayOptions),
     /// These changes left the inbox, and did not only go to another row of it.
     ChangesGone(Vec<ChangeRef>),
+    /// I wanted to go to this change, and no row names it.
+    ChangeNotListed(ChangeRef),
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
@@ -1046,7 +1048,10 @@ impl InboxState {
                     self.go_there(&row, events);
                     events.push(InboxEvent::ChangesChosen);
                 }
-                None => events.push(InboxEvent::Say(has_no_row(&change))),
+                None => {
+                    events.push(InboxEvent::Say(has_no_row(&change)));
+                    events.push(InboxEvent::ChangeNotListed(change));
+                }
             },
             InboxCommand::SelectRow { row } => {
                 if let Some(chosen) = self.opened_by(&row) {
