@@ -4,20 +4,25 @@ use komrade_hq_shell::{
     ChangeRef, Connection, FilePath, Refusal, Toast, ToastSubject, ToastTone, Zoom,
 };
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{DraftError, FetchFailure, FileAtHead, ReadFileError, Span, StampKind};
+use komrade_review_api::{
+    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError, Span,
+    StampKind,
+};
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
 use crate::drafting::{Does, NotWritten};
 use crate::list::{RowPlace, RowStands, StampRow};
+use crate::marking::NotMarked;
 use crate::options::{DiffScope, FileTree};
 use crate::ring::InRow;
 use crate::sending::{Behind, CannotSend};
 use crate::side::{Listing, SideNote};
+use crate::since::{MarksNote, MarksView, NthNew, Shows};
 use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
 use crate::view::{
     About, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView,
-    Missing, Syntax,
+    Missing, NoFiles, Syntax,
 };
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
@@ -71,6 +76,18 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
     }
 }
 
+/// Why one change of several shows no files, in the same way.
+pub fn no_files_of(why: NoFiles, stream: Connection) -> (&'static str, &'static str) {
+    match why {
+        NoFiles::Missing(why) => missing(why, stream),
+        NoFiles::HasNone => NO_FILE,
+        NoFiles::NothingNew => (
+            "Nothing new here",
+            "I have seen every file of this change. All lists them.",
+        ),
+    }
+}
+
 /// What stands behind the branch of a change that has no pull request, or of which review said nothing yet.
 pub fn compared(about: &About) -> Option<String> {
     match about {
@@ -121,6 +138,60 @@ pub fn listing(listing: Listing) -> &'static str {
     match listing {
         Listing::Files => "Files",
         Listing::Changed => "Changed",
+    }
+}
+
+/// Which of the files that changed are listed.
+pub fn shows(shows: Shows) -> &'static str {
+    match shows {
+        Shows::New => "New",
+        Shows::All => "All",
+    }
+}
+
+/// How many of the files I viewed: `6 of 14 viewed`.
+pub fn viewed(marks: &MarksView) -> String {
+    format!("{} of {} viewed", marks.viewed, marks.files)
+}
+
+/// Where a file is among the new ones: `2 of 3 new`.
+pub fn nth_new(at: NthNew) -> String {
+    format!("{} of {} new", at.nth, at.of)
+}
+
+/// What there is to say under the files that changed: why none of them is told apart as new, or which are not changed any
+/// more since my last look.
+pub fn marks_note(marks: &MarksView) -> Option<String> {
+    match (marks.note, marks.left.as_slice()) {
+        (Some(MarksNote::NothingNew), _) => Some("Nothing new since my last look.".to_owned()),
+        (Some(MarksNote::Lost), _) => Some(
+            "Review no longer has what I saw of this change, so all of it counts as new."
+                .to_owned(),
+        ),
+        (None, []) => None,
+        (None, [only]) => Some(format!("No longer changed since my last look: {only}")),
+        (None, [first, others @ ..]) => Some(format!(
+            "No longer changed since my last look: {first} and {} more",
+            others.len()
+        )),
+    }
+}
+
+/// What the window says when review set no mark.
+pub const NOT_MARKED: &str = "Nothing was marked";
+
+pub(crate) fn not_marked(why: &NotMarked) -> String {
+    match why {
+        NotMarked::NotSeen(MarkSeenError::NotHeld { .. }) => {
+            "Review does not have this head of the change any more.".to_owned()
+        }
+        NotMarked::NotSeen(MarkSeenError::NotRead { reason })
+        | NotMarked::NotAnswered { reason } => reason.clone(),
+        NotMarked::NotSeen(error) => sentence(&error.to_string()),
+        NotMarked::NotViewed(
+            MarkViewedError::AnotherHead { .. } | MarkViewedError::AnotherBase { .. },
+        ) => "The change moved on since, so the file may be another one.".to_owned(),
+        NotMarked::NotViewed(error) => sentence(&error.to_string()),
     }
 }
 
@@ -218,11 +289,11 @@ pub fn removed(lines: u32) -> String {
     format!("−{lines}")
 }
 
-/// What became of a file, for one that is not where and what it was: `new`, `deleted`, `moved from src/a.rs`.
+/// What became of a file, for one that is not where and what it was: `new file`, `deleted`, `moved from src/a.rs`.
 pub fn file_status(status: &FileStatus) -> Option<String> {
     match status {
         FileStatus::Modified => None,
-        FileStatus::Added => Some("new".to_owned()),
+        FileStatus::Added => Some("new file".to_owned()),
         FileStatus::Deleted => Some("deleted".to_owned()),
         FileStatus::Renamed { from } => Some(format!("moved from {from}")),
         FileStatus::Copied { from } => Some(format!("copied from {from}")),
@@ -358,6 +429,9 @@ pub(crate) fn no_ring() -> Toast {
         button: None,
     }
 }
+
+/// What the number of the stamps of a file says when the file is no new one, and is listed among them for these.
+pub const KEPT_HERE: &str = "A stamp that was not sent keeps it here";
 
 /// What the window says when I want to speak, until voice is built, and what I can do.
 pub const NO_VOICE: &str = "Voice is not there yet";
@@ -713,7 +787,7 @@ mod tests {
         let from = || "src/hello.rs".to_owned();
 
         assert_eq!(file_status(&FileStatus::Modified), None);
-        assert_eq!(file_status(&FileStatus::Added).as_deref(), Some("new"));
+        assert_eq!(file_status(&FileStatus::Added).as_deref(), Some("new file"));
         assert_eq!(
             file_status(&FileStatus::Deleted).as_deref(),
             Some("deleted")

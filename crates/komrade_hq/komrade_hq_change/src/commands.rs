@@ -6,6 +6,7 @@ use komrade_review_api::StampKind;
 use crate::list::ListCommand;
 use crate::options::FileTree;
 use crate::ring::RingInput;
+use crate::selection::Selection;
 use crate::state::{ChangeCommand, ChangeState};
 use crate::tree::TreeRow;
 use crate::view::{ChangeView, Code, FilesView};
@@ -68,6 +69,38 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         |change: &ChangeState| code_in_front(change).is_some(),
     )
     .with_symbol(Symbol::Columns),
+    Named::new(
+        "Only the new files or every one",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleNew,
+        |change: &ChangeState| {
+            let marks = change.side().marks.as_ref();
+            code_in_front(change).is_some() && marks.is_some_and(|marks| marks.new.is_some())
+        },
+    )
+    .with_symbol(Symbol::Filter),
+    Named::new(
+        "I have seen this change",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::MarkSeen,
+        |change: &ChangeState| code_in_front(change).is_some(),
+    )
+    .with_keys("R", &["r"]),
+    Named::new(
+        "File viewed or not",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleViewed,
+        |change: &ChangeState| {
+            // With a selection the letter is the one of the voice.
+            let is_free = |files: &FilesView| files.selection.is_none_or(|it| it.is_empty());
+            code_in_front(change).is_some_and(|files| files.at.is_some() && is_free(files))
+        },
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("V", &["v"]),
     Named::new(
         "List only the changed files",
         Group::Changes,
@@ -186,10 +219,12 @@ const fn stamp(
     .with_keys(caps, keys)
 }
 
-/// The command that `key` runs while the letters are those of the stamps.
-pub(crate) fn of_the_stamps(key: &str) -> Option<ChangeCommand> {
+/// The command that `key` runs while the letters are those of the stamps, on `selection`: a marked line, which selects no
+/// code, or code that is selected.
+pub(crate) fn of_the_stamps(key: &str, selection: Selection) -> Option<ChangeCommand> {
     match key {
         "escape" => Some(ChangeCommand::EndSelection),
+        "v" if !selection.is_empty() => Some(ChangeCommand::Speak),
         key => command_for(STAMPS, key, Focus::Tab),
     }
 }

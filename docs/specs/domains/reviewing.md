@@ -201,7 +201,7 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
 
 | The app shows | Meaning |
 |---|---|
-| **New** | Only the new files, and in them the new lines with a yellow edge. The default. |
+| **New** | Only the new files, and in them the new lines with a yellow edge. The default. A file with [something of mine that was not sent](hq.md#what-is-new-and-what-i-viewed) is there too. |
 | **All** | Every file. New lines keep their yellow edge. |
 | `2 of 3 new` | Where I am among the new files. |
 

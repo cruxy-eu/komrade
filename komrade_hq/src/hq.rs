@@ -14,9 +14,9 @@ use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::ring::RingInput;
 use komrade_hq_change::{
-    Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
-    ChangeView, FileTree, FilesMessage, NotRead, NotWritten, SideView, StampsView, Subject,
-    UnseenLines, Write, Wrote,
+    Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
+    ChangeState, ChangeView, FileTree, FilesMessage, NotMarked, NotRead, NotWritten, SideView,
+    StampsView, Subject, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -148,11 +148,8 @@ pub enum Input {
     },
     /// What came of [`Effect::Draft`]: what review did, or why it did nothing.
     Drafted(Result<Wrote, NotWritten>),
-    /// The lines of `change` that are new since my last look were said. Only the fixtures say them yet.
-    Unseen {
-        change: ChangeRef,
-        lines: Vec<UnseenLines>,
-    },
+    /// What came of [`Effect::MarkChange`]: nothing to say, as the stream of the change brings the mark, or why there is none.
+    Marked(Result<(), NotMarked>),
     /// What came of adding `repository` to `workspace`, which [`Effect::AddRepository`] asked for.
     Addition {
         workspace: WorkspaceAddress,
@@ -353,6 +350,8 @@ pub enum Effect {
     },
     /// Ask review to do this with what I write on the code. It comes back as [`Input::Drafted`].
     Draft(Write),
+    /// Ask review to set or take back this mark on a change. It comes back as [`Input::Marked`].
+    MarkChange(ChangeMark),
     /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
     Keep(Settings),
     /// Keep the workspaces that I opened last, in the place of the ones that are kept.
@@ -928,6 +927,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
         Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
         Event::Change(ChangeEvent::WriteAsked(write)) => vec![Routed::Task(Effect::Draft(write))],
+        Event::Change(ChangeEvent::MarkAsked(mark)) => vec![Routed::Task(Effect::MarkChange(mark))],
         Event::Change(ChangeEvent::FieldOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
         }
@@ -1353,8 +1353,8 @@ impl Hq {
                 read,
             })],
             Input::Drafted(answer) => vec![Routed::Change(ChangeInput::Written(answer))],
-            Input::Unseen { change, lines } => {
-                vec![Routed::Change(ChangeInput::Unseen { change, lines })]
+            Input::Marked(answer) => {
+                vec![Routed::Change(ChangeInput::Marked(answer))]
             }
             Input::Addition {
                 workspace,
@@ -2022,6 +2022,7 @@ pub mod fixtures {
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::NotRead;
     use komrade_hq_change::fixtures::Desk;
+    use komrade_hq_inbox::fixtures::InboxOfAStream;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
     use komrade_hq_questions::AnswerOutcome;
@@ -2190,6 +2191,8 @@ pub mod fixtures {
         pub attached: BTreeMap<AttachId, SessionId>,
         /// What I write on the code.
         pub desk: Desk,
+        /// The inbox that the window was told, in which I read changes.
+        pub inbox: Option<InboxOfAStream>,
     }
 
     /// What the terminal of each session shows. Its program says again what I type, as one that waits for a line does.
@@ -2302,6 +2305,15 @@ pub mod fixtures {
                     said.map(|said| says(attach, said)).chain(selects).collect()
                 }
                 Effect::Draft(write) => vec![Input::Drafted(self.desk.write(write, now))],
+                Effect::MarkChange(mark) => {
+                    let (change, message) = self.desk.mark(mark);
+                    let message = Box::new(message);
+                    vec![Input::Change { change, message }, Input::Marked(Ok(()))]
+                }
+                Effect::MarkRead { change, .. } => {
+                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
+                    said.map(Input::Review).into_iter().collect()
+                }
                 Effect::Resize { attach, size, .. } => {
                     let session = self.attached.get(&attach);
                     let scene = session.map_or(self.terminal, |it| self.terminal.of(it));
@@ -2554,10 +2566,11 @@ pub mod fixtures {
     pub fn changes() -> Vec<Input> {
         let held = komrade_hq_change::fixtures::changes();
         let named = komrade_hq_inbox::fixtures::changes();
-        let summary_of = |change: &ChangeRef| {
+        let said_of = |change: &ChangeRef| {
             let mut named = named.iter();
             let row = named.find(|row| row.change == *change);
-            row.map(|row| row.summary.clone()).unwrap_or_default()
+            row.map(|row| (row.summary.clone(), row.heads.clone()))
+                .unwrap_or_default()
         };
         let without_pull_request = named
             .iter()
@@ -2569,21 +2582,26 @@ pub mod fixtures {
                     message: Box::new(komrade_hq_change::fixtures::about(
                         said,
                         row.summary.clone(),
+                        row.heads.clone(),
                     )),
                 }
             })
             .collect::<Vec<_>>();
         let said = held.into_iter().flat_map(|fixture| {
-            let summary = summary_of(&fixture.change);
+            let (summary, heads) = said_of(&fixture.change);
             let content = Input::Change {
                 change: fixture.change.clone(),
-                message: Box::new(komrade_hq_change::fixtures::about(fixture.message, summary)),
+                message: Box::new(komrade_hq_change::fixtures::about(
+                    fixture.message,
+                    summary,
+                    heads,
+                )),
             };
-            let unseen = Input::Unseen {
+            let marked = fixture.marked.map(|marked| Input::Change {
                 change: fixture.change,
-                lines: fixture.unseen,
-            };
-            [content, unseen]
+                message: Box::new(marked),
+            });
+            std::iter::once(content).chain(marked)
         });
         said.chain(without_pull_request).collect()
     }
@@ -2602,8 +2620,9 @@ pub mod fixtures {
                     komrade_hq_change::fixtures::LARGE_LINES_PER_FILE,
                 );
                 let mut named = komrade_hq_inbox::fixtures::changes().into_iter();
-                let summary = named.find(|row| row.change == first).map(|row| row.summary);
-                **message = komrade_hq_change::fixtures::about(large, summary.unwrap_or_default());
+                let row = named.find(|row| row.change == first);
+                let (summary, heads) = row.map(|row| (row.summary, row.heads)).unwrap_or_default();
+                **message = komrade_hq_change::fixtures::about(large, summary, heads);
             }
         }
         changes

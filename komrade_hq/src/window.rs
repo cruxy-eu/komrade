@@ -18,6 +18,7 @@ use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
 use komrade_hq_change::fixtures::{Desk, SendingScene};
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
+use komrade_hq_inbox::fixtures::InboxOfAStream;
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
 use komrade_hq_mail::ui::MailPane;
@@ -399,6 +400,7 @@ impl HqWindow {
                     Feed::FixturesOfThreeSessions => fixtures::snapshot_of_three_sessions_at(now),
                     _ => fixtures::snapshot_at(now),
                 };
+                this.made_up.inbox = InboxOfAStream::of(&inbox);
                 this.arrive(Input::Review(inbox), now, window, cx);
                 let scene = match feed {
                     Feed::FixturesQuestions(scene) => scene,
@@ -1875,9 +1877,7 @@ mod tests {
     ) {
         use komrade_hq_change::{ChangeView, Extent};
 
-        let (hq, mut cx) = window(cx);
-        cx.simulate_keystrokes("shift-cmd-d");
-        cx.run_until_parked();
+        let (hq, mut cx) = with_the_code(cx);
         let extent = |cx: &mut VisualTestContext| {
             cx.update(|_, cx| match hq.read(cx).hq.view().change {
                 ChangeView::Files(files) => files.code.head().map(|head| head.extent),
@@ -2440,14 +2440,14 @@ mod tests {
         cx.simulate_mouse_up(head.center(), left, no_keys);
         assert_eq!(gesture(&mut cx), Some(Gesture::Done));
 
-        let fold = |cx: &mut VisualTestContext| {
-            let files = files(cx);
-            let whole = files.code.all_files().expect("every file");
-            whole.head(0).expect("the first file").fold
-        };
-        assert_eq!(fold(&mut cx), Fold::Expanded);
+        let at_the_top = files(&mut cx).code.head().expect("the file I am at");
+        assert_eq!(at_the_top.fold, Fold::Expanded);
         click(&mut cx, head.center(), 1);
-        assert_eq!(fold(&mut cx), Fold::Collapsed);
+        let folded = files(&mut cx).code.head().expect("I am still at it");
+        assert_eq!(
+            (folded.path, folded.fold),
+            (at_the_top.path, Fold::Collapsed)
+        );
     }
 
     /// Changes with `Cargo.toml` alone, in one column.
@@ -2472,6 +2472,163 @@ mod tests {
             cx.run_until_parked();
         }
         (hq, cx)
+    }
+
+    #[gpui::test]
+    fn a_click_lists_every_file_and_one_on_the_box_of_a_file_says_that_i_viewed_it(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::{Shows, TreeRow};
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        cx.run_until_parked();
+        let marks = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().side.marks.clone())
+                .expect("files that changed")
+        };
+        let before = marks(&mut cx);
+        assert_eq!(before.shows, Shows::New);
+        let head = files_in(&hq, &mut cx).code.head();
+        let head = head.expect("the file I am at");
+        assert!(head.stands.is_new && !head.stands.is_viewed);
+        assert_eq!(head.nth.map(|it| it.nth), Some(1));
+
+        let selector: &'static str = format!("viewed:{}", head.path).leak();
+        let the_box = cx.debug_bounds(selector).expect("the file has one");
+        let dot: &'static str = format!("is-new:{}", head.path).leak();
+        assert!(cx.debug_bounds(dot).is_some());
+        click(&mut cx, the_box.center(), 1);
+        cx.run_until_parked();
+        assert_eq!(marks(&mut cx).viewed, before.viewed + 1);
+        let after = files_in(&hq, &mut cx).code.head();
+        let after = after.expect("I am still at it");
+        assert_eq!(
+            (after.path, after.fold),
+            (head.path, head.fold),
+            "it folds nothing"
+        );
+        assert!(cx.debug_bounds(dot).is_none(), "it has a check now");
+
+        let all = cx.debug_bounds("shows:All").expect("the switch is there");
+        click(&mut cx, all.center(), 1);
+        assert_eq!(marks(&mut cx).shows, Shows::All);
+        let files = files_in(&hq, &mut cx);
+        let is_file = |row: &&TreeRow| matches!(row, TreeRow::File(_));
+        assert_eq!(files.tree.rows.iter().filter(is_file).count(), before.files);
+    }
+
+    #[gpui::test]
+    fn that_nothing_is_new_any_more_is_said_right_over_the_files(cx: &mut TestAppContext) {
+        const SAID: &str = "since-my-last-look";
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        let head = files_in(&hq, &mut cx).code.head();
+        let path = head.expect("the file I am at").path;
+        let dot: &'static str = format!("is-new:{path}").leak();
+        let first_file = cx.debug_bounds(dot).expect("it is a new one");
+        assert!(cx.debug_bounds(SAID).is_none());
+
+        cx.simulate_keystrokes("r");
+        cx.run_until_parked();
+        let said = cx.debug_bounds(SAID).expect("I have seen all of it");
+        assert!(said.top() < first_file.bottom(), "{said:?}");
+        let head = files_in(&hq, &mut cx).code.head();
+        assert_eq!(head.expect("I am still at it").path, path);
+    }
+
+    #[gpui::test]
+    fn whoever_scrolls_before_it_is_known_what_is_new_stays_at_the_file_they_read(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let fixture = komrade_hq_change::fixtures::changes().remove(0);
+        let says = |message, cx: &mut VisualTestContext| {
+            let (change, message) = (fixture.change.clone(), Box::new(message));
+            let said = Input::Change { change, message };
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| hq.arrive(said, Utc::now(), window, cx));
+            });
+            cx.run_until_parked();
+        };
+        // The stream begins again while the workspace is not open, and what is new is not known yet.
+        cx.simulate_keystrokes("j");
+        says(fixture.message.clone(), &mut cx);
+        cx.simulate_keystrokes("k cmd-shift-d");
+        let before = files_in(&hq, &mut cx);
+        assert!(before.i_did_nothing);
+
+        scrolls_the_code(&mut cx);
+        assert!(!files_in(&hq, &mut cx).i_did_nothing);
+
+        let marked = fixture.marked.clone().expect("I have seen it");
+        says(marked, &mut cx);
+        assert_eq!(files_in(&hq, &mut cx).at, before.at);
+    }
+
+    #[gpui::test]
+    fn whoever_scrolled_among_the_new_files_has_every_file_listed_after_a_push(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::Shows;
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let fixture = komrade_hq_change::fixtures::changes().remove(0);
+        let says = |message, cx: &mut VisualTestContext| {
+            let (change, message) = (fixture.change.clone(), Box::new(message));
+            let said = Input::Change { change, message };
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| hq.arrive(said, Utc::now(), window, cx));
+            });
+            cx.run_until_parked();
+        };
+        let shows = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let side = hq.read(cx).hq.view().side;
+                side.marks.as_ref().expect("the files").shows
+            })
+        };
+        cx.simulate_keystrokes("cmd-shift-d");
+        assert_eq!(shows(&mut cx), Shows::New, "it opens on the new ones");
+
+        scrolls_the_code(&mut cx);
+        // What a push does: every file is there again, and it is not known yet which of them are new.
+        says(fixture.message.clone(), &mut cx);
+        assert_eq!(shows(&mut cx), Shows::All);
+        says(fixture.marked.clone().expect("I have seen it"), &mut cx);
+        assert_eq!(shows(&mut cx), Shows::All);
+    }
+
+    #[gpui::test]
+    fn a_made_up_change_is_read_once_i_open_it(cx: &mut TestAppContext) {
+        let (hq, mut cx) = window(cx);
+        let is_unread = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.update(|_, cx| {
+                let groups = &hq.read(cx).hq.view().inbox.groups;
+                let mut tiles = groups.iter().flat_map(|group| group.tiles());
+                let selected = tiles.find(|tile| tile.selected).expect("a workspace");
+                selected.dot.is_some()
+            })
+        };
+        assert!(is_unread(&mut cx));
+        cx.simulate_keystrokes("cmd-shift-d");
+        assert!(!is_unread(&mut cx));
+    }
+
+    /// Scrolls the code down, with the mouse on its first hunk.
+    fn scrolls_the_code(cx: &mut VisualTestContext) {
+        let code = cx.debug_bounds("hunk:0").expect("the first hunk");
+        cx.simulate_event(gpui::ScrollEvent {
+            position: code.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+            ..gpui::ScrollEvent::default()
+        });
     }
 
     /// The files of the change that `hq` shows.

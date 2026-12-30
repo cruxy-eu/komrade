@@ -10,7 +10,7 @@ use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixture
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, CodePoint, DiffScope,
-    FileTree, NotWritten, Press, Side, Subject, TreeRow, Write,
+    FileTree, MarksNote, MarksView, NotMarked, NotWritten, Press, Side, Subject, TreeRow, Write,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
@@ -81,7 +81,8 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
     for effect in effects {
         match effect {
             Effect::LookAt { changes, .. } => looked = Some(changes),
-            Effect::FollowFiles { .. } => {}
+            // What I open is read, which has tests of its own.
+            Effect::FollowFiles { .. } | Effect::MarkRead { .. } => {}
             other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
         }
     }
@@ -89,11 +90,13 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
 }
 
 fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
-    let effects = hq.handle(Input::Command(Command::Change(command)), morning());
+    let mut effects = hq.handle(Input::Command(Command::Change(command)), morning());
+    // What I open is read, which has tests of its own.
+    effects.retain(|effect| !matches!(effect, Effect::MarkRead { .. }));
     assert_eq!(
         effects,
         [],
-        "a command of the change asks nothing of the tasks"
+        "a command of the change asks nothing else of the tasks"
     );
 }
 
@@ -1265,7 +1268,8 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
     typed(&mut hq, "next in the list");
     assert_eq!(under(&hq, "Commands"), ["Next in the list"]);
     typed(&mut hq, "every file");
-    assert_eq!(under(&hq, "Commands"), ["One file or every file"]);
+    let of_changes = ["One file or every file", "Only the new files or every one"];
+    assert_eq!(under(&hq, "Commands"), of_changes);
     let effects = press(&mut hq, "enter");
     assert_eq!(effects, [Effect::Keep(hq.settings())]);
     assert_eq!(hq.settings().change.scope, DiffScope::AllFiles);
@@ -1503,6 +1507,57 @@ fn a_field_on_the_code_that_i_leave_for_another_tab_a_new_shell_or_a_place_says_
         assert_eq!(hq.view().toasts.len(), 0, "{goes:?}");
         assert_ne!(hq.focus(), Focus::TextInPlace, "{goes:?}");
     }
+}
+
+#[test]
+fn r_and_v_are_asked_of_review_and_shown_once_it_says_so() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let mut review = fixtures::MadeUp::default();
+    let mut answered = |hq: &mut Hq, key: &str| {
+        let [effect @ Effect::MarkChange(_)] = &press(hq, key)[..] else {
+            panic!("{key} asks review for a mark");
+        };
+        let before = hq.view().side.marks.clone();
+        for input in review.answers(effect.clone(), morning()) {
+            hq.handle(input, morning());
+        }
+        let marks = |marks: &Option<MarksView>| marks.clone().expect("files that changed");
+        (marks(&before), marks(&hq.view().side.marks))
+    };
+
+    let (before, after) = answered(&mut hq, "v");
+    assert_eq!(after.viewed, before.viewed + 1);
+    let (before, after) = answered(&mut hq, "v");
+    assert_eq!(after.viewed, before.viewed - 1);
+
+    let (before, after) = answered(&mut hq, "r");
+    assert!(before.new.is_some(), "the fixtures have new files");
+    assert_eq!((after.new, after.note), (None, Some(MarksNote::NothingNew)));
+    assert_eq!(hq.view().toasts.len(), 0);
+
+    let not_there = NotMarked::NotAnswered {
+        reason: "no daemon answers".to_owned(),
+    };
+    hq.handle(Input::Marked(Err(not_there)), morning());
+    assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn a_marked_line_takes_r_for_its_stamp_and_leaves_v_to_the_file() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let in_changes = |command| Some(Command::Change(command));
+    assert_eq!(hq.command_for("r"), in_changes(ChangeCommand::MarkSeen));
+
+    mark(&mut hq, 3);
+
+    let kind = StampKind::Rename;
+    assert_eq!(
+        hq.command_for("r"),
+        in_changes(ChangeCommand::Stamp { kind })
+    );
+    assert_eq!(hq.command_for("v"), in_changes(ChangeCommand::ToggleViewed));
 }
 
 #[test]
