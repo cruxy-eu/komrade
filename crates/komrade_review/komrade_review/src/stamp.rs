@@ -332,6 +332,18 @@ impl Says {
         self.stamp().map(|stamp| stamp.kind)
     }
 
+    /// Whether both say the same, also when the sentence of the stamp was another one then. Delete and Put back are one:
+    /// which of them it is follows from the lines that it is on, which a push may change.
+    pub(crate) fn is_same_as(&self, other: &Self) -> bool {
+        let kind = |says: &Self| match says.kind() {
+            Some(StampKind::PutBack) => Some(StampKind::Delete),
+            kind => kind,
+        };
+        kind(self) == kind(other)
+            && self.words() == other.words()
+            && self.suggestion() == other.suggestion()
+    }
+
     /// What this says, and of what it does not say, what `other` does. A stamp and a suggestion take the place of each other.
     pub(crate) fn or_else(self, other: &Self) -> Self {
         match self {

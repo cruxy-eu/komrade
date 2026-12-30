@@ -2713,6 +2713,24 @@ fn show_it_goes_to_the_change_in_whatever_row_and_to_no_other_workspace_when_it_
         panic!("I am told");
     };
     assert!(toast.toast.title.ends_with("is not in the list"));
+
+    // An overview that I had open stays, and the list does not open once the change is listed again.
+    let (mut hq, row) = not_sent();
+    hq.handle(with_the_row(&row, |_| None), morning());
+    hq.handle(Input::TimePassed, later);
+    go_to_another(&mut hq);
+    open_changes(&mut hq);
+    let overview = Command::Change(ChangeCommand::ToggleOverview);
+    hq.handle(Input::Command(overview), later);
+    assert!(hq.view().overview.is_some());
+    show_it(&mut hq, later);
+    assert!(hq.view().overview.is_some(), "it is open still");
+    hq.handle(with_the_row(&row, Some), later);
+    let select = Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
+    hq.handle(Input::Command(select), later);
+    open_changes(&mut hq);
+    assert_eq!(open(&hq), row);
+    assert!(hq.view().stamps.list.is_none(), "it opens by itself");
 }
 
 /// Hands `hq` the answers of the fixtures to `effects`, and to what it asks for because of them. Returns what none is

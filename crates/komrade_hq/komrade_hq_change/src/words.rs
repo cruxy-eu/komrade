@@ -681,6 +681,9 @@ pub(crate) fn not_written(why: &NotWritten) -> String {
         NotWritten::Refused(DraftError::NeverWent { .. }) => {
             "Review does not know that it was taken off, so it cannot come back.".to_owned()
         }
+        NotWritten::Refused(DraftError::SaysAnother { .. }) => {
+            "What stands there was changed since, so it stays as it is.".to_owned()
+        }
         NotWritten::Refused(DraftError::NotPlaced { .. }) => {
             "Its file could not be read, so it is not known where it is now.".to_owned()
         }

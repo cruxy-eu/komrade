@@ -18,7 +18,7 @@
 //! | [`ReadItemText`], [`ItemText`], [`ReadItemTextError`] | The operation `read-item-text`, the text of a pull request or an issue, and why there is none. |
 //! | [`Merge`], [`CanMerge`], [`Mergeable`], [`CanMergeError`], [`MergeError`] | The operations `merge` and `can-merge`, what the forge says of the pull request, and why nothing was merged. |
 //! | [`ReadFile`], [`FileAtHead`], [`FileText`], [`ReadFileError`] | The operation `read-file`, one file whole as a head has it, and why it was not read. |
-//! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
+//! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`OnThePlace`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
 //! | [`ReplyToThread`], [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Replying in a thread, closing it and asking again, and how the comments go to an agent. |
 //! | [`FinishReview`], [`FinishedReview`], [`ReviewAsText`] | Finishing my draft with a [`Verdict`], what it answers, and a review as text for an agent. |
 //! | [`LastVerdict`], [`SinceVerdict`] | My last verdict on a change, with what came after it. |
@@ -65,8 +65,8 @@ pub use content::{
 };
 pub use draft::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,
-    ReopenThread, ReplyToThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded,
-    TakeCommentsToSend,
+    OnThePlace, ReopenThread, ReplyToThread, ResolveThread, RestoreComment, Says, Sending,
+    SendingEnded, TakeCommentsToSend,
 };
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,

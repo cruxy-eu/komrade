@@ -5,7 +5,10 @@ use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, Mailed, NotWritten, Since, Write, Wrote,
 };
 use komrade_hq_shell::{ChangeRef, Toast, ToastButton, Undo};
-use komrade_review_api::{ContentChange, DraftError, StampKind, Stands, WrittenText};
+use komrade_review_api::{
+    AddComment, ChangeComment, ContentChange, DraftError, Given, Place, Says, StampKind, Stands,
+    Timestamp, Words, WrittenText,
+};
 
 use super::list::taken;
 use super::{Desktop, GREETING, asked, change_of, lines, message, new, said, thread, unified};
@@ -13,7 +16,7 @@ use super::{Desktop, GREETING, asked, change_of, lines, message, new, said, thre
 /// What `⌘Z` does, before review answered.
 fn takes_back(hq: &mut Desktop) -> Vec<ChangeEvent> {
     let input = match hq.history.undo().expect("something is there to take back") {
-        Undo::Send(sends) => ChangeInput::Sets(sends),
+        Undo::Send(sends) => ChangeInput::Sets(Box::new(sends)),
         Undo::WhenAnswered(step) => ChangeInput::TakeBack(step),
         other => panic!("nobody asked me anything: {other:?}"),
     };
@@ -27,7 +30,7 @@ fn undo(hq: &mut Desktop) -> Vec<ChangeEvent> {
 
 fn redo(hq: &mut Desktop) -> Vec<ChangeEvent> {
     let sends = hq.history.redo().expect("something was taken back");
-    let events = hq.takes(ChangeInput::Sets(sends));
+    let events = hq.takes(ChangeInput::Sets(Box::new(sends)));
     hq.answered(events)
 }
 
@@ -158,6 +161,128 @@ fn told(hq: &mut Desktop, why: NotWritten) -> (Toast, Option<String>) {
     (toast, copies)
 }
 
+/// Another window has `comment` say `says`, or writes it anew on the place of my stamp.
+fn another_window(hq: &mut Desktop, comment: Option<u32>, says: Says) {
+    let ChangeRef { repository, branch } = change_of();
+    let write = match comment {
+        Some(comment) => Write::Change(ChangeComment {
+            repository,
+            branch,
+            comment,
+            says,
+            saw: None,
+        }),
+        None => Write::Add(AddComment {
+            repository,
+            branch,
+            head: "1".repeat(40),
+            path: super::PATH.to_owned(),
+            place: Place {
+                old: Some(lines(5, 1)),
+                new: None,
+            },
+            says,
+        }),
+    };
+    hq.desk.write(write, Timestamp::UNIX_EPOCH).unwrap();
+    let threads = hq.desk.threads_on(&change_of());
+    hq.arrives(threads);
+}
+
+fn with_words(stamp: Option<StampKind>, text: &str) -> Says {
+    Says {
+        stamp,
+        words: Some(Words {
+            text: WrittenText::new(text),
+            given: Given::Typed,
+        }),
+        suggestion: None,
+    }
+}
+
+const NOT_MINE: &str = "What stands there was changed since, so it stays as it is.";
+
+#[test]
+fn an_undo_leaves_the_words_that_another_window_wrote_on_my_stamp() {
+    let stamped = |keys: &[&str]| {
+        let mut hq = Desktop::in_one_column();
+        hq.clicks(unified(2, 0));
+        for key in keys {
+            hq.key(key);
+        }
+        hq
+    };
+    let without_my_words = || {
+        let mut hq = with_my_words();
+        hq.key("c");
+        hq.types("");
+        hq.key("enter");
+        hq
+    };
+    // The undo takes it off, puts back the one that it replaced, or puts back what it said.
+    for mut hq in [stamped(&["d"]), stamped(&["d", "w"]), without_my_words()] {
+        let number = stamps(&hq)[0].0;
+        let says = with_words(Some(StampKind::PutBack), "Theirs");
+        another_window(&mut hq, Some(number), says);
+        let theirs = stamps(&hq);
+        assert_eq!(theirs[0].2.as_deref(), Some("Theirs"));
+
+        let events = undo(&mut hq);
+        assert_eq!(stamps(&hq), theirs);
+        let toast = said(&events).expect("I am told");
+        assert_eq!(toast.title, "It was not taken back");
+        assert!(format!("{toast:?}").contains(NOT_MINE), "{toast:?}");
+    }
+}
+
+#[test]
+fn a_redo_leaves_the_words_that_another_window_wrote_on_the_place() {
+    let mut hq = with_my_words();
+    undo(&mut hq);
+    undo(&mut hq);
+    assert_eq!(stamps(&hq), []);
+    another_window(&mut hq, None, with_words(None, "Theirs"));
+    let theirs = stamps(&hq);
+    assert_eq!(theirs.len(), 1);
+
+    let events = redo(&mut hq);
+    assert_eq!(stamps(&hq), theirs);
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "It was not set again");
+    assert!(format!("{toast:?}").contains(NOT_MINE), "{toast:?}");
+}
+
+#[test]
+fn the_words_that_i_wrote_last_can_be_copied_when_another_window_wrote_over_them() {
+    const LAST: &str = "Is this wrong?";
+    let written_over = |hq: &mut Desktop| {
+        let number = stamps(hq)[0].0;
+        let says = with_words(Some(StampKind::PutBack), "Theirs");
+        another_window(hq, Some(number), says);
+    };
+    let copied = |events: &[ChangeEvent]| {
+        let button = said(events).and_then(|toast| toast.button.as_ref());
+        super::copies(button.expect("my words")).to_owned()
+    };
+    let twice = || {
+        let mut hq = with_my_words();
+        hq.key("c");
+        hq.types(LAST);
+        hq.key("enter");
+        hq
+    };
+
+    let mut hq = twice();
+    written_over(&mut hq);
+    assert_eq!(copied(&undo(&mut hq)), LAST);
+
+    let mut hq = twice();
+    undo(&mut hq);
+    assert_eq!(stamps(&hq)[0].2.as_deref(), Some(MY_WORDS));
+    written_over(&mut hq);
+    assert_eq!(copied(&redo(&mut hq)), LAST);
+}
+
 fn what_passes() -> [NotWritten; 5] {
     let path = "src/lib.rs".to_owned();
     [
@@ -204,7 +329,7 @@ fn a_redo_stays_when_what_stands_in_its_way_passes_and_my_words_can_be_copied() 
     undo(&mut hq);
     for why in what_passes() {
         let sends = hq.history.redo().expect("it can be set again");
-        hq.takes(ChangeInput::Sets(sends));
+        hq.takes(ChangeInput::Sets(Box::new(sends)));
         let (toast, copies) = told(&mut hq, why);
         assert_eq!(toast.title, "It was not set again");
         assert!(

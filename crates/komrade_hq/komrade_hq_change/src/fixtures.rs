@@ -30,7 +30,7 @@ use komrade_workspaces_api::FileList;
 
 use crate::{
     ChangeMark, ChangeMessage, FilesMessage, Mailed, MarkWas, NotWritten, Side, Since, Take, Write,
-    Wrote,
+    Wrote, undoing,
 };
 
 const GADGETS: &str = "example.com/acme/gadgets";
@@ -696,6 +696,7 @@ impl Desk {
         let threads = self.of(change);
         let there = threads.iter().map(|it| it.thread.comment.number).max();
         let last = there.max(gone).unwrap_or(0);
+        let says_another = |comment| NotWritten::Refused(DraftError::SaysAnother { comment });
         let no_comment = |comment| NotWritten::Refused(DraftError::NoSuchComment { comment });
         match write {
             Write::Add(add) => {
@@ -709,6 +710,12 @@ impl Desk {
                 let is_there =
                     |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
                 let there = threads.iter().position(is_there);
+                if let Some(at) = there {
+                    let stands = &threads[at].thread;
+                    if restore.saw != undoing::there(stands) {
+                        return Err(says_another(stands.comment.number));
+                    }
+                }
                 let there = there.map(|there| threads.remove(there));
                 threads.push(ThreadNow {
                     thread: thread.clone(),
@@ -724,6 +731,9 @@ impl Desk {
                 let thread = there
                     .find(|it| it.comment.number == number)
                     .ok_or_else(|| no_comment(number))?;
+                if change.saw.is_some_and(|saw| saw != undoing::said(thread)) {
+                    return Err(says_another(number));
+                }
                 let before = thread.clone();
                 thread.comment.words = change.says.words;
                 thread.comment.suggestion = change.says.suggestion;
@@ -738,6 +748,10 @@ impl Desk {
                 let mut there = threads.iter();
                 let there = there.position(|it| it.thread.comment.number == number);
                 let there = there.ok_or_else(|| no_comment(number))?;
+                let stands = undoing::said(&threads[there].thread);
+                if delete.saw.is_some_and(|saw| saw != stands) {
+                    return Err(says_another(number));
+                }
                 let gone = threads.remove(there);
                 self.went.push(gone.clone());
                 Ok(Wrote::Deleted(Box::new(gone.thread)))
