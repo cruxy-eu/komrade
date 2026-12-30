@@ -1,6 +1,6 @@
 //! The app as one state: what one feature says reaches the others, as the window drives it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
@@ -25,11 +25,11 @@ use komrade_hq_questions::{
     QuestionsCommand, QuestionsInput,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
-    Named, NewSession, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR,
-    RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName, SessionStart, ShellCommand,
-    ShellInput, StartAnswer, Tab, TabCommand, TabsEvent, Timestamp, ToastButton, ToastCommand,
-    UnreadCounts, Within, WorkspaceLayout, Zoom,
+    Area, ChangeRef, Connection, CopyButton, Failure, FilePath, Focus, LayoutRequest,
+    NEXT_KEY_WITHIN, Named, NewSession, Page, PaletteCommand, PaletteView, Panel,
+    REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName,
+    SessionStart, ShellCommand, ShellInput, StartAnswer, Tab, TabCommand, TabsEvent, Timestamp,
+    ToastButton, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -1044,6 +1044,75 @@ fn the_rest_of_a_line_runs_nothing_when_the_workspace_of_its_session_goes() {
     assert!(next <= after(1000), "I type on: {next}");
     for key in ["n", "u", "enter"] {
         assert_eq!(hq.key(key, next), Pressed::Done, "{key}");
+    }
+}
+
+#[test]
+fn what_i_type_in_the_search_right_after_a_click_out_of_the_session_is_not_of_its_line() {
+    let mut hq = typing_beside_another_session();
+    // The click itself says nothing: the first letter does.
+    let query = "f".to_owned();
+    let search = Input::Command(Command::Inbox(InboxCommand::Search { query }));
+    hq.handle(search, after(300));
+    assert_eq!(hq.focus(), Focus::Text);
+    for key in ["i", "x"] {
+        assert_eq!(
+            hq.key(key, after(400)),
+            Pressed::Nothing,
+            "the field has it"
+        );
+    }
+}
+
+#[test]
+fn what_the_view_says_by_itself_does_not_end_the_line() {
+    let safehouse = "sh-7f3a9c-813".parse();
+    let said = [
+        Command::Change(ChangeCommand::WholeInSight { changes: vec![] }),
+        Command::Change(ChangeCommand::InView {
+            path: FilePath::new("src/lib.rs"),
+        }),
+        Command::Change(ChangeCommand::ChangeInView {
+            change: ChangeRef {
+                repository: "example.com/acme/widgets".parse().unwrap(),
+                branch: "feature/one".to_owned(),
+            },
+        }),
+        Command::Mail(MailCommand::InView {
+            safehouse: safehouse.expect("it is an ID"),
+            up_to: None,
+            whole: BTreeSet::new(),
+        }),
+    ];
+    for command in said {
+        let mut hq = typing_beside_another_session();
+        first_session_ends(&mut hq, after(200));
+        hq.handle(Input::Command(command.clone()), after(250));
+        assert_eq!(hq.key("n", after(300)), Pressed::Done, "{command:?}");
+    }
+}
+
+#[test]
+fn the_mouse_on_a_toast_does_not_end_the_line_and_a_press_on_it_does() {
+    for (command, pressed) in [
+        (ToastCommand::Hold, Pressed::Done),
+        (ToastCommand::Release, Pressed::Done),
+        (
+            ToastCommand::Dismiss,
+            Pressed::Runs(Command::Inbox(InboxCommand::StartWork)),
+        ),
+    ] {
+        let mut hq = typing_beside_another_session();
+        let session = named("claude");
+        let answer = Err(Failure::NotDone {
+            reason: "no".to_owned(),
+        });
+        hq.handle(Input::TerminalAnswered { session, answer }, after(100));
+        let id = hq.view().toasts[0].id;
+        first_session_ends(&mut hq, after(200));
+        let toast = ShellCommand::Toast { id, command };
+        hq.handle(Input::Command(Command::Shell(toast)), after(250));
+        assert_eq!(hq.key("n", after(300)), pressed, "{command:?}");
     }
 }
 
