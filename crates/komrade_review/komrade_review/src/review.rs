@@ -396,6 +396,8 @@ pub enum Output {
     LoadKnownContent { pull_request: PullRequestId },
     /// Keep this in place of what was kept of its pull request.
     SaveKnownContent(Arc<KnownContent>),
+    /// Note that the forge said at `now` what is kept of its pull request already, without writing all of that again.
+    NoteSaidAgain { kept: KeptContent, now: Timestamp },
     /// Remove what is kept of this pull request.
     RemoveKnownContent(PullRequestId),
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.

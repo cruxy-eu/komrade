@@ -1176,6 +1176,17 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be kept");
                 }
             }
+            Output::NoteSaidAgain { kept, now } => {
+                if let Err(error) = context
+                    .stores()
+                    .known_content()
+                    .said_again(&kept, now)
+                    .await
+                {
+                    let PullRequestId { repository, number } = &kept.pull_request;
+                    tracing::warn!(%repository, %number, %error, "when a forge last said something of a pull request could not be kept");
+                }
+            }
             Output::RemoveKnownContent(pull_request) => {
                 if let Err(error) = context.stores().known_content().remove(&pull_request).await {
                     let PullRequestId { repository, number } = &pull_request;

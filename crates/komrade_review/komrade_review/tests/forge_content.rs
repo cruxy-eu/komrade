@@ -393,6 +393,9 @@ fn stored(outputs: &[Output]) -> Vec<String> {
         Output::SaveKnownContent(known) => {
             Some(format!("save {}", known.pull_request.number.get()))
         }
+        Output::NoteSaidAgain { kept, .. } => {
+            Some(format!("again {}", kept.pull_request.number.get()))
+        }
         Output::RemoveKnownContent(pull_request) => {
             Some(format!("remove {}", pull_request.number.get()))
         }
@@ -491,4 +494,25 @@ fn the_store_keeps_the_ones_that_were_read_last_and_each_that_somebody_looks_at(
         kept: kept.to_vec(),
     });
     assert_eq!(stored(&listed), ["remove 2"], "it was read first");
+}
+
+#[test]
+fn what_the_forge_says_again_is_not_written_again_but_when_it_did() {
+    let mut stage = Stage::new(Scene::config().keeping_contents(1));
+    stage.follow(1, 1);
+    let first = stage.now();
+    assert_eq!(stored(&stage.answer(1, Ok(says("One.")))), ["save 1"]);
+
+    stage.refresh();
+    let again = stage.answer(1, Ok(says("One.")));
+    assert_eq!(stored(&again), ["again 1"]);
+    let moments = again.iter().find_map(|output| match output {
+        Output::NoteSaidAgain { kept, now } => Some((kept.at, *now)),
+        _ => None,
+    });
+    let (was, now) = moments.expect("it is noted");
+    assert!(first <= was && was < now);
+
+    stage.refresh();
+    assert_eq!(stored(&stage.answer(1, Ok(says("Two.")))), ["save 1"]);
 }

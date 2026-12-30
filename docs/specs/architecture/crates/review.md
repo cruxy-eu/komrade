@@ -85,6 +85,7 @@ The sketch shows the shape of the interface, not its final names.
 | `Answer` | Answers the operation it belongs to. |
 | `Emit` | Hands on a `ReviewEvent`: something happened to a change. The server hands it to the inbox first, and then on, for another feature to react to. |
 | `SaveMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
+| `NoteSaidAgain` | Notes when a forge said again what is kept of a pull request, and writes none of it. |
 | `RemoveKnownContent` | Removes what a forge said of a pull request that is no more among the last ones. |
 | `NoteReviewLogGone`, `RemoveReviewLog` | Notes since when the change of a log is gone, or that it is back, and removes the log of one that is gone for good. |
 | `LoadDiff`, `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
@@ -154,7 +155,7 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. |
 | `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `KnownContentStore` | Of which pull requests something is kept, and when each was read. Load what a forge last said of this one. Save it. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `KnownContentStore` | Of which pull requests something is kept, and when each was read. Load what a forge last said of this one. Save it. Note that the forge said it again. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `ReviewStore` | Which review logs are kept, and since when the change of each is gone. Load the one of this change. Save it. Note that its change is gone, or back. Remove it. | `komrade_review_memory`, for as long as it lives, and `komrade_archive_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: step 10 of the first plan removed it.

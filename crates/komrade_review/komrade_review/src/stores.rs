@@ -14,7 +14,7 @@ use crate::forge_content::{KeptContent, KnownContent};
 use crate::marks::ChangeMarks;
 use crate::pull_request::PullRequestId;
 use crate::review_log::ReviewLog;
-use crate::vocabulary::ForgeHost;
+use crate::vocabulary::{ForgeHost, Timestamp};
 
 /// The stores that review needs, as one type: one store for each kind of root that review keeps.
 ///
@@ -84,7 +84,7 @@ pub enum KnownPullRequestsStoreError {
 ///
 /// The forge says all of it again, so a root that cannot be read is no loss: the next one takes its place.
 pub trait KnownContentStore: Send + Sync {
-    /// Which roots are kept, in no order.
+    /// Which roots are kept, in no order. What names no root that can be read is removed: nobody could ask for it.
     fn list(&self)
     -> impl Future<Output = Result<Vec<KeptContent>, KnownContentStoreError>> + Send;
 
@@ -98,6 +98,16 @@ pub trait KnownContentStore: Send + Sync {
     fn save(
         &self,
         content: &KnownContent,
+    ) -> impl Future<Output = Result<(), KnownContentStoreError>> + Send;
+
+    /// Notes that the forge said the same of the pull request of `kept` at `now` as it did at the moment of `kept`.
+    ///
+    /// It changes nothing when no root of that moment is kept: what is kept then may say something else, and would pass for
+    /// newer than it is.
+    fn said_again(
+        &self,
+        kept: &KeptContent,
+        now: Timestamp,
     ) -> impl Future<Output = Result<(), KnownContentStoreError>> + Send;
 
     /// Removes the root of `pull_request`. Removing one that is not kept changes nothing.

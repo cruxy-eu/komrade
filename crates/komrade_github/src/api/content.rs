@@ -381,6 +381,8 @@ fn last_runs(runs: Vec<Run>) -> Vec<Check> {
 }
 
 /// Whether a later check suite than the one of `run` has its check.
+///
+/// A job that is run again in its own suite needs nothing here: GitHub then names its last run alone.
 fn ran_again(run: &Run, runs: &[Run]) -> bool {
     let of_its_check = |it: &&Run| it.suite.is_some() && it.is_of_the_check_of(run);
     let same = || runs.iter().filter(of_its_check);

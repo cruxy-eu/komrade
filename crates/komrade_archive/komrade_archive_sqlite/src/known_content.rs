@@ -23,6 +23,20 @@ impl SqliteKnownContentStore {
     pub(crate) fn new(database: SharedDatabase) -> Self {
         Self { database }
     }
+
+    /// Removes rows that name no pull request or no moment: no load, no save and no limit would ever come to them.
+    async fn remove_rows(&self, rows: &[i64]) -> Result<(), KnownContentStoreError> {
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
+        for row in rows {
+            let one_row = "DELETE FROM review_known_content WHERE rowid = ?1";
+            connection.execute(one_row, [*row]).await.map_err(failed)?;
+        }
+        tracing::warn!(
+            rows = rows.len(),
+            "what a forge said of pull requests that cannot be read is removed"
+        );
+        Ok(())
+    }
 }
 
 fn failed(error: impl std::fmt::Display) -> KnownContentStoreError {
@@ -62,19 +76,27 @@ fn key(pull_request: &PullRequestId) -> Result<(String, i64), KnownContentStoreE
 }
 
 impl KnownContentStore for SqliteKnownContentStore {
-    /// A row that names no pull request or no moment that this build reads is left out, and logged.
     async fn list(&self) -> Result<Vec<KeptContent>, KnownContentStoreError> {
         let connection = self.database.connect().map_err(failed)?;
-        let every_row = "SELECT repository, number, read_at FROM review_known_content";
+        let every_row = "SELECT repository, number, read_at, rowid FROM review_known_content";
         let mut rows = connection.query(every_row, ()).await.map_err(failed)?;
         let mut kept = Vec::new();
+        let mut nameless: Vec<i64> = Vec::new();
         while let Some(row) = rows.next().await.map_err(failed)? {
             match listed(&row) {
                 Some(content) => kept.push(content),
-                None => tracing::warn!(
-                    "what a forge said of a pull request that cannot be read is left out"
+                None => nameless.extend(
+                    row.get_value(3)
+                        .ok()
+                        .and_then(|it| it.as_integer().copied()),
                 ),
             }
+        }
+        drop(rows);
+        if !nameless.is_empty()
+            && let Err(error) = self.remove_rows(&nameless).await
+        {
+            tracing::warn!(%error, "rows that name no pull request could not be removed");
         }
         Ok(kept)
     }
@@ -112,6 +134,24 @@ impl KnownContentStore for SqliteKnownContentStore {
                  VALUES (?1, ?2, ?3, ?4) ON CONFLICT(repository, number) \
                  DO UPDATE SET read_at = excluded.read_at, root = excluded.root",
                 (repository, number, content.at.to_rfc3339(), root),
+            )
+            .await
+            .map_err(failed)?;
+        Ok(())
+    }
+
+    async fn said_again(
+        &self,
+        kept: &KeptContent,
+        now: DateTime<Utc>,
+    ) -> Result<(), KnownContentStoreError> {
+        let (repository, number) = key(&kept.pull_request)?;
+        let connection = self.database.connect_to_write().await.map_err(failed)?;
+        connection
+            .execute(
+                "UPDATE review_known_content SET read_at = ?4 \
+                 WHERE repository = ?1 AND number = ?2 AND read_at = ?3",
+                (repository, number, kept.at.to_rfc3339(), now.to_rfc3339()),
             )
             .await
             .map_err(failed)?;
@@ -183,5 +223,56 @@ mod tests {
         assert!(store.load(&last.pull_request).await.is_err());
         store.save(&last).await.expect("it takes the place of that");
         assert_eq!(store.load(&last.pull_request).await, Ok(Some(last)));
+    }
+    #[tokio::test]
+    async fn what_a_forge_said_again_moves_its_moment_and_only_from_the_one_that_is_kept() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let path = directory.path().join("archive.db");
+        let archive = SqliteArchive::open(path).await.expect("it opens");
+        let store = archive.known_content();
+        let (kept, later) = (known(1, 1), known(1, 5));
+        store.save(&kept).await.expect("saved");
+        let at = |minute| KeptContent {
+            pull_request: kept.pull_request.clone(),
+            at: known(1, minute).at,
+        };
+
+        let of_another = store.said_again(&at(2), later.at).await;
+        assert_eq!(of_another, Ok(()));
+        assert_eq!(store.load(&kept.pull_request).await, Ok(Some(kept.clone())));
+
+        store.said_again(&at(1), later.at).await.expect("noted");
+        assert_eq!(store.load(&kept.pull_request).await, Ok(Some(later)));
+    }
+
+    #[tokio::test]
+    async fn a_row_that_names_nothing_that_can_be_read_is_removed_when_the_start_finds_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let path = directory.path().join("archive.db");
+        let archive = SqliteArchive::open(path).await.expect("it opens");
+        let store = archive.known_content();
+        store.save(&known(1, 1)).await.expect("saved");
+        let connection = store.database.connect_to_write().await.expect("open");
+        for (repository, number, at) in [
+            ("no repository", 1, "2026-12-30T09:00:00Z"),
+            ("example.com/acme/widgets", 0, "2026-12-30T09:00:00Z"),
+            ("example.com/acme/widgets", 2, "yesterday"),
+        ] {
+            let row = "INSERT INTO review_known_content VALUES (?1, ?2, ?3, '{}')";
+            connection
+                .execute(row, (repository, number, at))
+                .await
+                .expect("written");
+        }
+        drop(connection);
+
+        assert_eq!(store.list().await.map(|kept| kept.len()), Ok(1));
+
+        let connection = store.database.connect().expect("open");
+        let count = "SELECT count(*) FROM review_known_content";
+        let mut rows = connection.query(count, ()).await.expect("asked");
+        let row = rows.next().await.expect("a row").expect("a row");
+        let left = row.get_value(0).expect("a value").as_integer().copied();
+        assert_eq!(left, Some(1));
     }
 }

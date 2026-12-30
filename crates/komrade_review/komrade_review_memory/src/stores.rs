@@ -205,6 +205,19 @@ impl KnownContentStore for MemoryKnownContentStore {
         Ok(())
     }
 
+    async fn said_again(
+        &self,
+        kept: &KeptContent,
+        now: Timestamp,
+    ) -> Result<(), KnownContentStoreError> {
+        if let Some(content) = self.held()?.get_mut(&kept.pull_request)
+            && content.at == kept.at
+        {
+            content.at = now;
+        }
+        Ok(())
+    }
+
     async fn remove(&self, pull_request: &PullRequestId) -> Result<(), KnownContentStoreError> {
         self.held()?.remove(pull_request);
         Ok(())

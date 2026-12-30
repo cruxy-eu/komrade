@@ -159,9 +159,19 @@ impl Review {
                     at: now,
                     content: content.up_to(self.config.texts),
                 });
-                reading.known = Some(Arc::clone(&known));
-                self.on_forge.kept.insert(pull_request.clone(), now);
-                outputs.push(Output::SaveKnownContent(known));
+                let before = reading.known.replace(Arc::clone(&known));
+                let kept = self.on_forge.kept.insert(pull_request.clone(), now);
+                let same = before.filter(|it| it.content == known.content && kept == Some(it.at));
+                outputs.push(match same {
+                    Some(before) => Output::NoteSaidAgain {
+                        kept: KeptContent {
+                            pull_request: pull_request.clone(),
+                            at: before.at,
+                        },
+                        now,
+                    },
+                    None => Output::SaveKnownContent(known),
+                });
                 None
             }
             Err(error) => Some(error),

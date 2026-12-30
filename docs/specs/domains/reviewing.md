@@ -155,7 +155,7 @@ The content of a change is everything about it that the inbox leaves out.
   A local head costs no network, and does not count against that number.
   It does so only while someone follows the inbox.
   [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
-- **Review keeps the content of a bounded number of changes**, the ones opened last.
+- **Review keeps the content of a bounded number of changes**, the ones read last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
 
