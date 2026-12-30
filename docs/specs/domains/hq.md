@@ -1450,6 +1450,12 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **`⌫`, `C` and `⏎` are about the row that I saw.**
   When it goes just then, or an agent resolves it, the first of them does nothing.
 - **My words are never lost with their row**: when it goes while I write them, or can no longer change, the field closes and a toast has "Copy my words".
+- **What I go on typing after a push closed the field is no command**, in the list and on the code, until I press an arrow or `esc`, or click.
+  On the code the arrow or `esc` does nothing else.
+  A toast says so for as long as that lasts, also when I had typed nothing yet, and taking it away gives the keys back too.
+  A field that closes because I went to another tab, another row or a place says nothing, and the keys are commands at once.
+- **A field on the code stays when the code gets another width**, unless what it is on has no place in the new layout.
+  Then my words are kept, and the keys are commands at once: that was my own doing.
 - *Assumed*: **going to the code closes the list.**
   When the diff does not have that code, the whole file opens.
 - *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.
@@ -1467,6 +1473,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   Its button "Show it" goes to that change and opens the list at the stamp, where `⌫` takes it off.
   The list never opens by itself, as I may be typing somewhere else by then.
 - **When it is not known whether they went, the toast says that**, and that `⇧T` goes on with it.
+  It goes once another window found out, and when nothing is left to send.
   It names the branch when that is not the only change I see.
 - *Assumed*: **a file in the tree says how many of its stamps were not sent.**
 - **Sending is [not undone](#undo-and-redo).**

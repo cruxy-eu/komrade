@@ -9,9 +9,12 @@ use komrade_hq_change::fixtures::{self, Desk};
 use komrade_hq_change::ring::{Opens, RingInput, Way, WindowPoint};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    CodePoint, DiffScope, DiffStyle, FilesView, NotWritten, Press, RingOn, Side, Subject, Write,
+    CodePoint, DiffScope, DiffStyle, FilesView, ListCommand, NotWritten, Press, RingOn, Side,
+    Subject, Write,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton};
+use komrade_hq_shell::{
+    Attention, ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
+};
 use komrade_review_api::{
     AddComment, ChangeFiles, Columns, DraftError, Given, NamedThread, Place, Says, Sits, Span,
     StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, WrittenText,
@@ -1034,6 +1037,169 @@ fn my_words_stay_in_the_field_while_the_code_moves_and_are_written_where_it_is_n
     assert!(hq.files().words.is_some());
     let events = hq.key("enter");
     assert_eq!(added_at(&events), Some(new(lines(7, 1))));
+}
+
+#[test]
+fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
+    let cut_off = |words| {
+        let mut hq = Desktop::in_one_column();
+        hq.clicks(unified(3, 0));
+        hq.key("c");
+        hq.types(words);
+        let other = GREETING.replace("good morning", "good evening");
+        let events = hq.change.handle(ChangeInput::Content {
+            change: change_of(),
+            message: Box::new(message(&other, &[])),
+        });
+        assert!(events.contains(&ChangeEvent::FieldLeft));
+        let toast = said(&events).expect("I am told").clone();
+        assert_eq!(toast.tone, ToastTone::Failed, "it stays until I saw it");
+        hq.answered(events);
+        (hq, toast.about)
+    };
+    let (mut hq, _) = cut_off("Too long.");
+    for typed in [
+        "shift-t",
+        "j",
+        "x",
+        "w",
+        "space",
+        "enter",
+        "backspace",
+        "alt-a",
+    ] {
+        assert_eq!(hq.key(typed), [], "{typed}");
+    }
+    let first = |hq: &Desktop, key| hq.change.first_command_for(key, Focus::Tab);
+    assert_eq!(first(&hq, "cmd-k"), None);
+    hq.run(ChangeCommand::SelectAll);
+    assert_eq!(hq.key("d"), [], "⌘A is pressed in a field too");
+
+    for seen in ["down", "escape"] {
+        let (mut hq, about) = cut_off("");
+        assert_eq!(hq.key(seen), [ChangeEvent::Unsay(about)], "{seen}");
+        assert_eq!(first(&hq, "shift-t"), None, "{seen}");
+    }
+    let (mut hq, about) = cut_off("");
+    hq.change.handle(ChangeInput::Dismissed(about));
+    assert_eq!(first(&hq, "shift-t"), None, "its cross says so");
+    let (mut hq, _) = cut_off("");
+    hq.clicks(unified(8, 0));
+    assert!(added_at(&hq.key("b")).is_some(), "a click says so too");
+}
+
+#[test]
+fn a_field_that_i_leave_for_another_tab_or_another_row_says_nothing_and_leaves_the_keys_alone() {
+    let row = || RowId::new("worktree:/work/greeting");
+    let is = |tab| ChangeInput::Tab {
+        row: row(),
+        tab,
+        by: SelectedBy::Itself,
+    };
+    let leaves = [
+        is(Attention::Behind),
+        ChangeInput::Show {
+            subject: Subject::one(RowId::new("worktree:/work/other"), change_of()),
+            by: SelectedBy::Itself,
+        },
+    ];
+    for leaves in leaves {
+        for in_the_list in [false, true] {
+            let mut hq = Desktop::in_one_column();
+            hq.change.handle(is(Attention::InFront));
+            hq.clicks(unified(3, 0));
+            hq.key("c");
+            hq.types("Too long.");
+            if in_the_list {
+                hq.key("enter");
+                hq.run(ChangeCommand::InTheList(ListCommand::Toggle));
+                hq.run(ChangeCommand::InTheList(ListCommand::WriteWords));
+            }
+
+            let events = hq.change.handle(leaves.clone());
+
+            assert!(events.contains(&ChangeEvent::FieldLeft), "{leaves:?}");
+            assert_eq!(said(&events), None, "{leaves:?}");
+            hq.answered(events);
+            let back = hq.change.handle(is(Attention::InFront));
+            assert_eq!(said(&back), None);
+            let first = hq.change.first_command_for("shift-t", Focus::Tab);
+            assert_eq!(first, None, "{leaves:?}");
+        }
+    }
+}
+
+#[test]
+fn the_keys_wait_no_longer_once_i_went_to_another_tab() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    let other = GREETING.replace("good morning", "good evening");
+    let content = ChangeInput::Content {
+        change: change_of(),
+        message: Box::new(message(&other, &[])),
+    };
+    let events = hq.change.handle(content);
+    let about = said(&events).expect("I am told").about.clone();
+
+    let events = hq.change.handle(ChangeInput::Tab {
+        row: RowId::new("worktree:/work/greeting"),
+        tab: Attention::Behind,
+        by: SelectedBy::Itself,
+    });
+
+    assert!(events.contains(&ChangeEvent::Unsay(about)), "{events:?}");
+}
+
+#[test]
+fn a_field_stays_when_the_code_gets_another_width() {
+    let mut hq = Desktop::over(DiffStyle::SplitWhenWide, GREETING);
+    let resized = |hq: &mut Desktop, columns| {
+        let events = hq.change.handle(ChangeInput::CodeResized { columns });
+        assert_eq!(said(&events), None);
+        events
+    };
+    resized(&mut hq, 80);
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    for columns in [400, 80, 400] {
+        resized(&mut hq, columns);
+        assert!(hq.files().words.is_some(), "{columns}");
+    }
+    assert_eq!(added_at(&hq.key("enter")), Some(new(lines(5, 1))));
+
+    // Old and new lines at once are on no side of two columns, so the words are kept where I wrote them.
+    let mut hq = Desktop::over(DiffStyle::SplitWhenWide, GREETING);
+    resized(&mut hq, 80);
+    hq.selects(unified(2, 0), unified(3, 8));
+    hq.key("c");
+    hq.types("Too long.");
+    let events = resized(&mut hq, 400);
+    assert!(events.contains(&ChangeEvent::FieldLeft));
+    assert!(added_at(&events).is_some_and(|it| it.old.is_some() && it.new.is_some()));
+    let first = hq.change.first_command_for("shift-t", Focus::Tab);
+    assert_eq!(first, None, "it was my own doing");
+}
+
+#[test]
+fn the_letters_are_commands_at_once_when_i_left_the_field_myself() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    let events = hq.change.handle(ChangeInput::Show {
+        subject: Subject::one(
+            RowId::new("worktree:/work/other"),
+            ChangeRef {
+                branch: "other".to_owned(),
+                ..change_of()
+            },
+        ),
+        by: SelectedBy::Me,
+    });
+    assert!(events.contains(&ChangeEvent::FieldLeft));
+    assert_eq!(hq.change.first_command_for("shift-t", Focus::Tab), None);
 }
 
 #[test]

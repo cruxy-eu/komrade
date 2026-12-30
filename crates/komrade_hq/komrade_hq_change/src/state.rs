@@ -26,7 +26,7 @@ use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlast
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
-use crate::stamping::{MovedBy, RingAbout, Stamping, There};
+use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::view::{
@@ -152,6 +152,8 @@ pub enum ChangeInput {
     Agents(Agents),
     /// I pressed the button of a toast about this, which goes to what it says.
     ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
     /// The code has room for `columns` columns of its font.
@@ -231,6 +233,8 @@ pub enum ChangeCommand {
     Copy,
     /// End what I selected of the code, and the mark on a line.
     EndSelection,
+    /// I saw that the field for my words closed by itself, and type no more of them.
+    SeeTheFieldClosed,
     /// Set this stamp on what I selected, or on the marked line.
     Stamp { kind: StampKind },
     /// Take off the stamp or the words that are there. One that was sent is resolved.
@@ -280,6 +284,88 @@ pub enum RingOn {
         change: ChangeRef,
         thread: u32,
     },
+}
+
+impl ChangeInput {
+    /// Whose doing it is.
+    fn by(&self) -> SelectedBy {
+        match self {
+            Self::Show { by, .. } | Self::Tab { by, .. } => *by,
+            Self::Command(_) | Self::ShowWhatIsSaid(_) | Self::Dismissed(_) => SelectedBy::Me,
+            Self::Window(_)
+            | Self::Coded(_)
+            | Self::Content { .. }
+            | Self::Worktrees { .. }
+            | Self::Files { .. }
+            | Self::FilesRefused { .. }
+            | Self::Unseen { .. }
+            | Self::FileRead { .. }
+            | Self::Agents(_)
+            | Self::Written(_)
+            | Self::CodeResized { .. }
+            | Self::Counted(_) => SelectedBy::Itself,
+        }
+    }
+
+    /// Whether I did something that nobody does who types on without looking.
+    fn says_that_i_look(&self) -> bool {
+        match self {
+            Self::Command(command) => command.says_that_i_look(),
+            Self::Dismissed(about) => *about == stamping::about_the_field(),
+            other => other.by() == SelectedBy::Me,
+        }
+    }
+}
+
+impl ChangeCommand {
+    fn says_that_i_look(&self) -> bool {
+        match self {
+            // The window says these as it scrolls.
+            Self::InView { .. }
+            | Self::ChangeInView { .. }
+            | Self::WholeInSight { .. }
+            | Self::Sideways { .. }
+            // These have a key with `⌘`, as I press in a field too.
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::SelectAll
+            | Self::Copy
+            | Self::WordsTyped { .. }
+            | Self::InTheList(ListCommand::Nothing) => false,
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::Send => true,
+        }
+    }
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -640,6 +726,35 @@ impl ChangeState {
         self.options
     }
 
+    /// What the keys are meant for once `input` closed the field for my words. A push alone does that under my hands. Whatever
+    /// else takes the field away is my own doing, also where nobody says so, as when I go to another tab.
+    fn keys_when_closed_by(&self, input: &ChangeInput) -> KeysAre {
+        match input {
+            ChangeInput::Content { .. }
+            | ChangeInput::Unseen { .. }
+            | ChangeInput::Worktrees { .. }
+            | ChangeInput::Files { .. }
+            | ChangeInput::FilesRefused { .. }
+            | ChangeInput::FileRead { .. }
+            | ChangeInput::Coded(_)
+            | ChangeInput::Agents(_)
+            | ChangeInput::Written(_)
+            | ChangeInput::Counted(_) => KeysAre::MyWords,
+            // The row that I am at has other changes now, as when another branch of its stack was pushed.
+            ChangeInput::Show {
+                subject,
+                by: SelectedBy::Itself,
+            } if subject.row() == self.subject.row() => KeysAre::MyWords,
+            ChangeInput::Show { .. }
+            | ChangeInput::Tab { .. }
+            | ChangeInput::Window(_)
+            | ChangeInput::Command(_)
+            | ChangeInput::ShowWhatIsSaid(_)
+            | ChangeInput::Dismissed(_)
+            | ChangeInput::CodeResized { .. } => KeysAre::Commands,
+        }
+    }
+
     /// Takes in one input, and returns what happened that the rest of the app may care about.
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
@@ -647,6 +762,11 @@ impl ChangeState {
             ChangeInput::Command(_) => MovedBy::Me,
             _ => MovedBy::TheFiles,
         };
+        let when_closed = self.keys_when_closed_by(&input);
+        let were = self.stamping.keys();
+        if input.says_that_i_look() {
+            self.stamping.i_am_here();
+        }
         let was_writing = self.stamping.field();
         let was_listed = self.stamping.is_listed();
         match input {
@@ -659,6 +779,8 @@ impl ChangeState {
                 let row = self.stamping.shows(&about);
                 events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
             }
+            // It said that I look.
+            ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 self.stamping.goes_to(subject.row());
                 self.show(subject, by);
@@ -717,6 +839,7 @@ impl ChangeState {
             } => events.extend(self.file_was_read(change, &head, path, read)),
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
+                self.select_what_i_write_on();
             }
             ChangeInput::Counted(counting) => self.counting = counting,
             ChangeInput::Command(command) => {
@@ -744,12 +867,18 @@ impl ChangeState {
         self.stamping.stays_at(seen);
         self.stamping.open_what_i_want_to_see(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
-        self.stamping.follow_the_words(there, moved_by);
+        self.stamping.follow_the_words(there, moved_by, when_closed);
+        // What I type goes somewhere else now.
+        if !self.is_in_front() {
+            self.stamping.i_am_here();
+        }
         let selected = self.selected().filter(|_| self.is_in_front());
         self.stamping.follow_the_ring(selected, moved_by);
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
         events.extend(self.stamping.write_on(self.subject.changes(), head_of));
+        events.extend(self.stamping.what_ended_since());
+        events.extend(self.stamping.says_what_the_keys_are(were));
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {
@@ -1073,8 +1202,14 @@ impl ChangeState {
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
             Focus::Tab if self.stamping.has_a_ring() => Some(commands::on_the_ring(key)),
-            Focus::Tab if self.stamping.is_listed() && self.is_in_front() => {
-                commands::in_the_list(key)
+            Focus::Tab if self.is_in_front() && self.stamping.is_listed() => {
+                match self.stamping.keys() {
+                    KeysAre::Commands => commands::in_the_list(key),
+                    KeysAre::MyWords => commands::in_the_list_while_i_type(key),
+                }
+            }
+            Focus::Tab if self.is_in_front() && self.stamping.keys() == KeysAre::MyWords => {
+                commands::on_the_code_while_i_type(key)
             }
             Focus::Tab if self.has_the_letters() => commands::of_the_stamps(key),
             Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
@@ -1763,6 +1898,8 @@ impl ChangeState {
             ChangeCommand::SelectAll => self.select_all(),
             ChangeCommand::Copy => return self.copy(),
             ChangeCommand::EndSelection => self.select(|_| None),
+            // Doing anything says it.
+            ChangeCommand::SeeTheFieldClosed => {}
             ChangeCommand::Stamp { kind } => {
                 return self.stamping.draft(self.there(), Does::Stamp(kind));
             }
@@ -2008,6 +2145,24 @@ impl ChangeState {
             ChangeView::Files(files) if !matches!(files.code, Code::NoFile) => Some(files),
             _ => None,
         }
+    }
+
+    /// Selects what the field for my words is on, when that is still the same place in the code as it is laid out now.
+    fn select_what_i_write_on(&mut self) {
+        let Some(at) = self.stamping.writes_on().cloned() else {
+            return;
+        };
+        let Some(files) = self.showing_code() else {
+            return;
+        };
+        if files.selection.is_some() {
+            return;
+        }
+        let selection = stamps::selects(&files.code, &at.change, &at.path, &at.place);
+        // In two columns a selection is on one side alone.
+        files.selection = selection.filter(|selection| {
+            stamps::place_of(&files.code, *selection).is_ok_and(|it| it.place == at.place)
+        });
     }
 
     /// Changes the selection as `change` says, when there is one.

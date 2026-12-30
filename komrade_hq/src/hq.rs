@@ -468,6 +468,8 @@ pub enum Event {
     },
     /// I pressed the button of a toast about this, which goes to what it says.
     ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -945,6 +947,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::ShowWhatIsSaid(about) => {
             vec![Routed::Change(ChangeInput::ShowWhatIsSaid(about))]
         }
+        Event::Dismissed(about) => vec![Routed::Change(ChangeInput::Dismissed(about))],
     }
 }
 
@@ -1570,6 +1573,10 @@ impl Hq {
                         ShellEffect::Copy { text } => Effect::Copy { text },
                         ShellEffect::ShowWhatIsSaid(about) => {
                             events.push(Event::ShowWhatIsSaid(about));
+                            return None;
+                        }
+                        ShellEffect::Dismissed(about) => {
+                            events.push(Event::Dismissed(about));
                             return None;
                         }
                     })

@@ -56,7 +56,7 @@ pub enum ListCommand {
     WriteWords,
     /// Send to this session from now on, or to the workspace.
     SendTo(Option<SessionId>),
-    /// A key that does nothing while the list has the keys.
+    /// A key that does nothing while the list has the keys, or while I go on typing words whose field closed by itself.
     Nothing,
 }
 
@@ -256,11 +256,16 @@ impl Listed {
         }
     }
 
+    /// I did something that nobody types.
+    pub(crate) fn i_am_here(&mut self) {
+        self.under_me = UnderMe::WhatICameTo;
+    }
+
     /// Goes to `at`.
     pub(crate) fn be_at(&mut self, at: ListAt) {
         self.at = Some(at);
         self.seen = None;
-        self.under_me = UnderMe::WhatICameTo;
+        self.i_am_here();
     }
 
     /// Whether another row came under me since I last did something here. It says so once: then I have seen it.
@@ -281,7 +286,7 @@ impl Listed {
     /// Goes to the row before the one I am at, or to the one after it. It ends at the first and at the last one.
     pub(crate) fn step(&mut self, rows: &[ListRow], toward: Toward) {
         // Also at an end: I saw where I am.
-        self.under_me = UnderMe::WhatICameTo;
+        self.i_am_here();
         let places = places(rows);
         let here = self.index_in(&places);
         let next = match toward {

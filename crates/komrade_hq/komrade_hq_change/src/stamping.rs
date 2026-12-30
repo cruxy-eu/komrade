@@ -35,6 +35,7 @@ pub(crate) struct Stamping {
     drafting: Drafting,
     /// The words that I write.
     writing: Option<Writing>,
+    keys: KeysAre,
     /// How many fields for my words there were: the key of the last one.
     fields: u64,
     /// How often review did not take my words.
@@ -51,9 +52,18 @@ pub(crate) struct Stamping {
     to: BTreeMap<RowId, SessionId>,
     /// The comments whose file could not be read when their change was to be sent.
     hold_up: BTreeMap<ChangeRef, HoldsUp>,
+    /// The changes of which I was told that something may be on its way.
+    not_sure: BTreeMap<ChangeRef, LastSeen>,
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
     ring: Option<RingAt>,
+}
+
+/// Whether anything of a change was on its way when its stream last said how that stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LastSeen {
+    NotOnItsWay,
+    OnItsWay,
 }
 
 /// A comment whose file could not be read, so nothing of its change was sent.
@@ -119,6 +129,15 @@ enum About {
 struct Chosen {
     /// The same rows are other lines in another file, and at another head.
     at: Spot,
+}
+
+/// What the keys that I press are meant for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum KeysAre {
+    #[default]
+    Commands,
+    /// The field for them closed by itself while I typed, and I may not have seen that yet.
+    MyWords,
 }
 
 /// Who changed what is selected.
@@ -284,8 +303,13 @@ impl Stamping {
     }
 
     /// The field for my words goes along with what it is about. When that ends, or another place comes in front, the
-    /// words are kept. `there` is what I selected, while Changes is in front.
-    pub(crate) fn follow_the_words(&mut self, there: Option<There>, moved_by: MovedBy) {
+    /// words are kept. `there` is what I selected, while Changes is in front, and `when_closed` what the keys are meant for when it ends now.
+    pub(crate) fn follow_the_words(
+        &mut self,
+        there: Option<There>,
+        moved_by: MovedBy,
+        when_closed: KeysAre,
+    ) {
         let Some(writing) = &mut self.writing else {
             return;
         };
@@ -297,7 +321,7 @@ impl Stamping {
         else {
             // What says that they cannot be kept has them to copy. In the row of another one they would be about that.
             if self.listed.is_none() || !self.is_written_in_a_row() {
-                self.keep_the_words();
+                self.closes_the_field(when_closed);
             }
             return;
         };
@@ -306,12 +330,55 @@ impl Stamping {
             MovedBy::TheFiles => true,
         });
         let Some(there) = there else {
-            self.keep_the_words();
+            self.closes_the_field(when_closed);
             return;
         };
         *selection = there.selection;
         *at = there.at;
         *rows = there.rows;
+    }
+
+    fn closes_the_field(&mut self, keys: KeysAre) {
+        self.keys = keys;
+        self.keep_the_words();
+    }
+
+    /// What the keys are meant for, in the list and on the code.
+    pub(crate) fn keys(&self) -> KeysAre {
+        self.keys
+    }
+
+    /// The place of the code that I write words on.
+    pub(crate) fn writes_on(&self) -> Option<&Spot> {
+        match &self.writing.as_ref()?.about {
+            About::Code { at, .. } => Some(at),
+            About::Thread { .. } => None,
+        }
+    }
+
+    /// The window says for as long as the keys wait for me that they do. They were `were` before.
+    pub(crate) fn says_what_the_keys_are(&self, were: KeysAre) -> Option<ChangeEvent> {
+        match (were, self.keys) {
+            (KeysAre::Commands, KeysAre::MyWords) => Some(ChangeEvent::Say(Toast {
+                about: about_the_field(),
+                // It stays until I saw it.
+                tone: ToastTone::Failed,
+                title: words::FIELD_CLOSED.to_owned(),
+                reason: match self.is_listed() {
+                    true => words::KEYS_WAIT_IN_THE_LIST,
+                    false => words::KEYS_WAIT_ON_THE_CODE,
+                }
+                .to_owned(),
+                button: None,
+            })),
+            (KeysAre::MyWords, KeysAre::Commands) => Some(ChangeEvent::Unsay(about_the_field())),
+            (KeysAre::Commands, KeysAre::Commands) | (KeysAre::MyWords, KeysAre::MyWords) => None,
+        }
+    }
+
+    /// I did something that nobody types.
+    pub(crate) fn i_am_here(&mut self) {
+        self.keys = KeysAre::Commands;
     }
 
     /// Whether the row that I write words in is there, and they can still change.
@@ -502,8 +569,10 @@ impl Stamping {
         &mut self,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
-    ) -> Option<ChangeEvent> {
-        let asked = self.drafting.answered()?;
+    ) -> Vec<ChangeEvent> {
+        let Some(asked) = self.drafting.answered() else {
+            return Vec::new();
+        };
         if let Ok(wrote) = &answer
             && let Some(heard) = self.heard.get_mut(asked.intent.change())
         {
@@ -513,10 +582,10 @@ impl Stamping {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
             Intent::At { does, .. } | Intent::With { does, .. } => does,
         };
-        Some(match answer {
+        vec![match answer {
             Ok(_) => ChangeEvent::Unsay(about_the_stamps()),
             Err(why) => self.not_done(&does, &why),
-        })
+        }]
     }
 
     /// Goes on with what is sent, now that the last thing it asked for is answered.
@@ -525,7 +594,7 @@ impl Stamping {
         sends: Sends,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
-    ) -> Option<ChangeEvent> {
+    ) -> Vec<ChangeEvent> {
         let change = sends.change().clone();
         match &answer {
             Ok(Wrote::Taken { .. }) => {
@@ -538,8 +607,16 @@ impl Stamping {
             }
             Ok(_) | Err(_) => {}
         }
+        let was_not_sure = self.not_sure.remove(&change).is_some();
         let left = sends.leaves_behind();
-        let ended = matches!(answer, Ok(Wrote::Ended(_)));
+        let ended = match &answer {
+            Ok(Wrote::Ended(_)) => true,
+            // Then nothing is on its way either.
+            Err(NotWritten::Refused(DraftError::NothingToSend | DraftError::OnlyKeep)) => {
+                was_not_sure
+            }
+            Ok(_) | Err(_) => false,
+        };
         let (next, why) = sends.answered(answer);
         let behind = match &next {
             Some(_) => Behind::Nothing,
@@ -548,10 +625,45 @@ impl Stamping {
         if let Some(next) = next {
             self.drafting.resume(Intent::Send(Box::new(next)));
         }
-        match why {
-            Some(why) => Some(self.cannot_send(&change, seen, &why, behind)),
-            None => ended.then(|| ChangeEvent::Unsay(about_sending(&change))),
+        if let Some(
+            CannotSend::MayBeSent { .. }
+            | CannotSend::NotEnded { .. }
+            | CannotSend::NotTaken {
+                why: NotWritten::NotAnswered { .. },
+            },
+        ) = &why
+        {
+            self.not_sure.insert(change.clone(), LastSeen::NotOnItsWay);
         }
+        // What takes its place is said after it.
+        let ended = ended.then(|| ChangeEvent::Unsay(about_sending(&change)));
+        let why = why.map(|why| self.cannot_send(&change, seen, &why, behind));
+        ended.into_iter().chain(why).collect()
+    }
+
+    /// Takes back that something may be on its way, once it was and another window said how it ended, or once nothing is
+    /// left that could be.
+    pub(crate) fn what_ended_since(&mut self) -> Vec<ChangeEvent> {
+        let mut ended = Vec::new();
+        let heard = &self.heard;
+        self.not_sure.retain(|change, last| {
+            let latest = heard.get(change).map(Heard::latest);
+            let Some(Threads::Ready { threads }) = latest else {
+                return true;
+            };
+            let some = |stands: Stands| threads.iter().any(|it| it.thread.stands == stands);
+            match (some(Stands::OnItsWay), *last) {
+                (true, _) => *last = LastSeen::OnItsWay,
+                // The stream may not have said yet that it was taken.
+                (false, LastSeen::NotOnItsWay) if some(Stands::NotSent) => {}
+                (false, LastSeen::NotOnItsWay | LastSeen::OnItsWay) => {
+                    ended.push(ChangeEvent::Unsay(about_sending(change)));
+                    return false;
+                }
+            }
+            true
+        });
+        ended
     }
 
     /// Nothing of `change` was sent, or it is not known whether it was. I may be typing somewhere else by now, so a comment
@@ -673,6 +785,7 @@ impl Stamping {
             return;
         };
         self.keep_the_words();
+        self.i_am_in_the_list();
         if self.drafting.sends_last(row) {
             return;
         }
@@ -689,6 +802,14 @@ impl Stamping {
             Some(session) => self.to.insert(row.clone(), session),
             None => self.to.remove(row),
         };
+        self.i_am_in_the_list();
+    }
+
+    /// I clicked something in the list.
+    fn i_am_in_the_list(&mut self) {
+        if let Some(listed) = &mut self.listed {
+            listed.i_am_here();
+        }
     }
 
     pub(crate) fn is_listed(&self) -> bool {
@@ -934,6 +1055,11 @@ impl Stamping {
                 About::Thread { .. } => None,
             });
     }
+}
+
+/// What names what the window says of a field for my words that closed by itself.
+pub(crate) fn about_the_field() -> ToastSubject {
+    ToastSubject::new("stamps:field")
 }
 
 /// What names what the window says of the stamps.
