@@ -452,6 +452,44 @@ fn i_stay_where_i_am_when_the_forge_says_more_and_next_to_it_when_that_is_gone()
 }
 
 #[test]
+fn after_a_push_i_stay_at_the_check_of_the_same_name_and_with_it_when_it_passed() {
+    let mut stage = Stage::read();
+    stage.press("down");
+    assert_eq!(
+        (stage.goes("down"), stage.goes("down")),
+        ("test".into(), "lint".into())
+    );
+    // The checks of the next head have pages of their own.
+    let next = |lint| {
+        let run = |name: &str, state| Check {
+            url: Some(format!("https://example.com/checks/next/{name}")),
+            ..check(name, state)
+        };
+        LastSaid::Another(ReadContent {
+            checks: HeadChecks::Known {
+                checks: vec![
+                    run("docs", CheckState::Failed),
+                    run("test", CheckState::Running),
+                    run("lint", lint),
+                ],
+                left_out: 0,
+            },
+            ..said()
+        })
+    };
+
+    stage.now(ContentState::Read, next(CheckState::Running));
+    assert_eq!(stage.at(), "lint");
+    let page = stage
+        .press("enter")
+        .map(|OverviewEvent::PageOpened { page }| page);
+    assert!(page.is_some_and(|it| it.as_str().ends_with("next/lint")));
+
+    stage.now(ContentState::Read, next(CheckState::Passed));
+    assert_eq!(stage.at(), "passed");
+}
+
+#[test]
 fn a_place_is_remembered_for_each_change_until_it_leaves() {
     let mut stage = Stage::read();
     stage.goes("s");
@@ -500,7 +538,7 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     let shown = of(105);
     assert_eq!(shown.notice, None);
     let said = shown.said.expect("the forge said it").said;
-    assert!(!said.description.blocks.is_empty() && !said.entries.is_empty());
+    assert!(!said.description.blocks().is_empty() && !said.entries.is_empty());
     assert!(matches!(&said.checks, ChecksSaid::Known { counts, .. } if *counts == of_the_row));
     let old = of(fixtures::NOT_ANSWERED);
     assert!(matches!(old.notice, Some(Notice::NotRead(_))) && old.said.is_some());
