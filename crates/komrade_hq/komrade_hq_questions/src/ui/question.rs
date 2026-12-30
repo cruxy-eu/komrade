@@ -10,8 +10,10 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 use super::{Around, DIMMED, Run};
-use crate::question::{Advice, AnsweredWhere, Asked, Choice, Kind, Part, Pick, Reference, Undoing};
-use crate::state::{Field, QuestionsCommand, RowIs, RowView};
+use crate::question::{
+    Advice, AnsweredWhere, Asked, Choice, Ended, Kind, Part, Pick, Reference, Undoing,
+};
+use crate::state::{Another, Field, QuestionsCommand, RowIs, RowView};
 use crate::words;
 use crate::writing::{Began, Saying, Writing, says};
 
@@ -36,6 +38,8 @@ pub(super) struct Answering<'a> {
 struct Here<'a> {
     began: &'a Began,
     by_enter: Option<usize>,
+    /// What I answered before, with what is said of it, while I give another answer.
+    before: Option<(&'a PartGiven, &'static str)>,
 }
 
 /// The question of `row`, in the middle of so much `width`. Where the facts have no room next to it they are under it.
@@ -134,7 +138,7 @@ fn given_of(row: &RowView) -> Option<&[PartGiven]> {
 
 fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
     let standing = match &row.is {
-        RowIs::Open { standing, .. } => words::standing(*standing, around.now),
+        RowIs::Open { standing, .. } => words::standing(*standing, around.clock.now),
         RowIs::Left | RowIs::Decided(_) => None,
     };
     let ring = ring(theme.blue).child(dot(theme.blue));
@@ -282,7 +286,18 @@ fn to_answer(
     });
     let by_enter = answering.filter(|_| row.takes_an_answer());
     let by_enter = by_enter.and_then(|it| it.writing.enter_takes(&row.question));
-    let here = began.map(|began| Here { began, by_enter });
+    let before = match (&row.is, row.another) {
+        (RowIs::Decided(ended), Another::IsWritten) => {
+            let given = ended.given().get(at);
+            given.map(|it| (it, words::is_the_one_before(ended)))
+        }
+        _ => None,
+    };
+    let here = began.map(|began| Here {
+        began,
+        by_enter,
+        before,
+    });
     let by_its_number = row
         .takes_an_answer()
         .then(|| words::by_its_number(&row.question, part));
@@ -293,7 +308,9 @@ fn to_answer(
             .text_color(theme.muted)
             .child(says)
     });
-    let later = button("later", QuestionsCommand::Later, theme, run).child("Later");
+    let is_changed = row.another == Another::IsWritten;
+    let later =
+        (!is_changed).then(|| button("later", QuestionsCommand::Later, theme, run).child("Later"));
     let field = match answering {
         Some(it) => div()
             .flex_1()
@@ -316,7 +333,7 @@ fn to_answer(
                 .children(that_is_all)
                 .children(you_decide)
                 .children(explain)
-                .child(later)
+                .children(later)
                 .children(none)
         }))
         .child(
@@ -467,6 +484,9 @@ fn choice_of(
     let bright = theme.accent;
     // The frame says that `⏎` takes it.
     let is_marked = here.is_some_and(|it| it.by_enter == Some(number));
+    let before = here.and_then(|it| it.before);
+    let before = before.filter(|(given, _)| given.answers.contains(&number));
+    let before = before.map(|(_, says)| div().text_color(theme.green).child(says));
     let label = match (is_mine, recommended.is_some()) {
         (true, _) => Some(("your answer", theme.green)),
         (false, true) => Some(("recommended", theme.accent_text)),
@@ -517,6 +537,7 @@ fn choice_of(
                                 .text_color(theme.text)
                                 .child(choice.answer.as_str().to_owned()),
                         )
+                        .children(before)
                         .children(label.map(|(says, colour)| div().text_color(colour).child(says))),
                 )
                 .children(
@@ -537,7 +558,7 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         && !row.is_open()
     {
         let id = &row.question.id;
-        let says = words::how_mine_stands(&mine.is, around.now, around.zone);
+        let says = words::how_mine_stands(&mine.is, around.clock.now, around.clock.zone);
         let undo = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. }).then(|| {
             button(
                 "take-back",
@@ -582,8 +603,44 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         ),
         RowIs::Open { .. } => None,
         RowIs::Left => Some(quiet(row.ended.unwrap_or(words::LEFT).to_owned())),
-        RowIs::Decided(ended) => words::without_an_answer(ended).map(|says| quiet(says).italic()),
+        RowIs::Decided(ended) => came_of_it(row, ended, around, theme, run),
     }
+}
+
+/// What is known of an answer that is over, what I answered before it, and the way to another one.
+fn came_of_it(
+    row: &RowView,
+    ended: &Ended,
+    around: &Around,
+    theme: &Theme,
+    run: &Run,
+) -> Option<Div> {
+    let quiet = |says: String| div().text_color(theme.muted).child(says);
+    let line = div().flex().flex_wrap().items_center().gap(px(12.));
+    let change = match row.another {
+        Another::IsWritten => {
+            let told = words::was_told(&row.question, ended);
+            let leave = button("leave-it", QuestionsCommand::LeaveChange, theme, run);
+            let leave = leave.child(words::LEAVE_IT).child(kbd("esc", theme));
+            return Some(line.child(leave).child(quiet(told)));
+        }
+        Another::Offered => {
+            let change = button("change", QuestionsCommand::Change, theme, run);
+            Some(change.child(words::CHANGE).child(kbd("C", theme)))
+        }
+        Another::NotOffered => None,
+    };
+    let is_not_known = words::without_an_answer(ended).map(|it| quiet(it).italic());
+    let before =
+        words::before_that(&row.question, ended, around.clock.now, around.clock.zone).map(quiet);
+    if change.is_none() && is_not_known.is_none() && before.is_none() {
+        return None;
+    }
+    Some(
+        line.children(change)
+            .children(is_not_known)
+            .children(before),
+    )
 }
 
 fn to_its_terminal(theme: &Theme, run: &Run) -> Stateful<Div> {
@@ -617,9 +674,9 @@ fn facts(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Div {
         fact("Can be undone").child(div().text_color(colour).child(words::undoing(it)))
     });
     let answered = match &row.is {
-        RowIs::Decided(ended) => Some(fact(words::ended_by(&ended.how)).child(
-            komrade_hq_shell::words::moment(ended.at, around.now, around.zone),
-        )),
+        RowIs::Decided(ended) => Some(
+            fact(words::answered_as(row, ended)).child(around.clock.moment(ended.answered_at())),
+        ),
         RowIs::Open { .. } | RowIs::Left => None,
     };
     let run = Rc::clone(run);

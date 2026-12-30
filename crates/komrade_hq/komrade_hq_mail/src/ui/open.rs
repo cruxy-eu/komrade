@@ -94,6 +94,7 @@ impl Messages {
         }
     }
 
+    /// All but the [`head`].
     pub(super) fn open(
         &self,
         open: &OpenView,
@@ -125,10 +126,10 @@ impl Messages {
             Contact::Lost { reason } => Some(format!("This may not be current: {reason}")),
         };
         div()
-            .size_full()
+            .flex_1()
+            .min_h_0()
             .flex()
             .flex_col()
-            .child(head(open, theme))
             .children(trouble.map(|says| {
                 div()
                     .flex_none()
@@ -337,8 +338,8 @@ impl Messages {
     }
 }
 
-/// What the safehouse is about, in the words of whoever opened it, and who is in it, that one first.
-fn head(open: &OpenView, theme: &Theme) -> Div {
+/// What the safehouse is about, in the words of whoever opened it, with `says` next to it, and who is in it, that one first.
+pub(super) fn head(open: &OpenView, says: Option<Div>, theme: &Theme) -> Div {
     let Opener { from, written_by } = &open.opened_by;
     let label = |text: String| {
         div()
@@ -363,9 +364,19 @@ fn head(open: &OpenView, theme: &Theme) -> Div {
         .child(
             div()
                 .mb(px(7.))
-                .text_size(px(15.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(on_one_line(open.subject.as_str())),
+                .flex()
+                .items_center()
+                .gap(px(16.))
+                .child(
+                    div()
+                        .min_w_0()
+                        // It stays as high as it is when it gets less room.
+                        .when(says.is_some(), |it| it.truncate())
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(on_one_line(open.subject.as_str())),
+                )
+                .children(says),
         )
         .child(
             div()
@@ -443,8 +454,8 @@ impl Drawing {
         let talk = Talk {
             messages: &self.messages,
             names: &self.names,
-            now: self.around.now,
-            zone: self.around.zone,
+            now: self.around.clock.now,
+            zone: self.around.clock.zone,
         };
         let Some((message, line)) = kept.message.as_ref().zip(talk.line(at)) else {
             return unreadable();
@@ -536,7 +547,7 @@ impl Drawing {
             .flex_none()
             .text_size(theme.small_size)
             .text_color(theme.faint)
-            .child(words::time(message.sent_at, self.around.zone))
+            .child(words::time(message.sent_at, self.around.clock.zone))
     }
 
     /// The message that this one replies to, on one line.

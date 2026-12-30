@@ -6,7 +6,6 @@
 use komrade_control_api::StreamMessage;
 use komrade_hq_shell::PullRequestRef;
 use komrade_questions_api as api;
-use komrade_questions_api::PartGiven;
 
 use crate::question::{
     AnsweredWhere, Asked, Asker, DecidedQuestion, Ended, Facts, ItemId, OpenQuestion, Part,
@@ -22,17 +21,6 @@ pub(crate) fn open(all: &api::OpenQuestions) -> Vec<OpenQuestion> {
     let questions = all.questions.iter().map(OpenQuestion::from);
     let in_terminals = all.in_terminals.iter().map(OpenQuestion::from);
     questions.chain(in_terminals).collect()
-}
-
-/// What was answered to a question that is over, when that is known.
-pub(crate) fn counts(over: &api::Over) -> Option<Vec<PartGiven>> {
-    let sent = || over.sent.as_ref().map(|it| it.given.clone());
-    match &over.how {
-        api::How::InItsTerminal { given } => given.clone(),
-        api::How::WentOn => None,
-        // The daemon has what I sent, whatever its agent did with it.
-        api::How::Answered | api::How::NotKnown | api::How::AskerGone | api::How::Unknown => sent(),
-    }
 }
 
 impl From<&api::OpenQuestion> for OpenQuestion {
@@ -61,6 +49,8 @@ impl From<&api::Over> for DecidedQuestion {
                 how: over.how.clone(),
                 sent: over.sent.clone(),
                 at: over.at,
+                changes: over.changes.clone(),
+                last_answer: over.last_answer().cloned(),
             },
         }
     }

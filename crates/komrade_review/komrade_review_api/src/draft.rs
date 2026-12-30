@@ -139,12 +139,14 @@ impl Operation for ReopenThread {
 /// `take-comments-to-send`: put every comment that was not sent on its way to `address`, under `request`.
 ///
 /// While some are on their way it takes nothing, and answers with those: their request, address and text.
+/// Without an address it only does that, for when there is nobody to send more to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeCommentsToSend {
     pub repository: Repository,
     pub branch: String,
     pub request: String,
-    pub address: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<Address>,
 }
 
 /// What is on its way: what to send, to whom, and under which request.
@@ -217,6 +219,11 @@ pub enum DraftError {
     NoFiles,
     #[error("the change is at `{now}` now, and not at `{head}` any more")]
     AnotherHead { head: String, now: String },
+    /// Two clients look at one head each.
+    #[error(
+        "what is written now is about the head at `{now}`, and `{head}` is the other head of the change"
+    )]
+    OtherHead { head: String, now: String },
     #[error("the change has no file `{path}`")]
     NoSuchFile { path: String },
     #[error("`{path}` could not be read as text")]

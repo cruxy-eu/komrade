@@ -29,6 +29,10 @@ pub enum ReviewOperation {
     Refresh(Refresh),
     MarkRead(MarkRead),
     MarkUnread(MarkUnread),
+    MarkSeen(MarkSeen),
+    UnmarkSeen(UnmarkSeen),
+    MarkViewed(MarkViewed),
+    UnmarkViewed(UnmarkViewed),
     CheckPullRequests(CheckPullRequests),
     ReadItemText(ReadItemText),
     ReadFile(ReadFile),
@@ -47,6 +51,10 @@ impl AnyOperation for ReviewOperation {
         Refresh::NAME,
         MarkRead::NAME,
         MarkUnread::NAME,
+        MarkSeen::NAME,
+        UnmarkSeen::NAME,
+        MarkViewed::NAME,
+        UnmarkViewed::NAME,
         CheckPullRequests::NAME,
         ReadItemText::NAME,
         ReadFile::NAME,
@@ -95,21 +103,45 @@ pub enum RefreshError {
 
 /// `mark-read`: set the read mark of a change to `head`, the head commit that was on the screen.
 ///
-/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…" }`
+/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…", "moves": "anywhere" }`
 ///
-/// It answers with the read mark it replaced, or `null`. The read state of the change on the inbox and on the stream
-/// of the change follows from it.
+/// It answers with [`MarkedRead`]. The read state of the change on the inbox and on the stream of the change follows from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkRead {
     pub repository: Repository,
     pub branch: String,
     pub head: String,
+    #[serde(default)]
+    pub moves: MarkMoves,
+}
+
+/// What came of [`MarkRead`]: `{ "was": "9f86d081…", "is": "60303ae2…" }`. The mark stayed when both are the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkedRead {
+    /// The read mark before, or `null`.
+    pub was: Option<String>,
+    /// Where it is now, which is not the head that was asked for when it stayed. `null` when there is none, and it only
+    /// moves [from](MarkMoves::From) one.
+    pub is: Option<String>,
+}
+
+/// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`, `{ "from": "9f86d081…" }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkMoves {
+    /// To any head, also to one from before.
+    #[default]
+    Anywhere,
+    /// To a head that holds commits past it. At any other one it stays where it is.
+    Forward,
+    /// To any head, but only while it is at this one. An undo says so: whoever read more since keeps that.
+    From(String),
 }
 
 impl Operation for MarkRead {
     type Feature = Review;
     const NAME: &'static str = "mark-read";
-    type Answer = Option<String>;
+    type Answer = MarkedRead;
     type Error = MarkError;
 }
 
@@ -120,6 +152,9 @@ impl Operation for MarkRead {
 pub struct MarkUnread {
     pub repository: Repository,
     pub branch: String,
+    /// The only commit that the mark is taken away from. Missing when it goes wherever it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl Operation for MarkUnread {
@@ -142,6 +177,140 @@ pub enum MarkError {
         repository: Repository,
         branch: String,
     },
+}
+
+/// `mark-seen`: set the seen mark of a change to `head`, the one that was on the screen, and to `base`, the commit it was
+/// compared with there.
+///
+/// It answers with the seen mark it replaced, or `null`: sending that one again undoes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkSeen {
+    pub repository: Repository,
+    pub branch: String,
+    pub head: String,
+    pub base: String,
+}
+
+impl Operation for MarkSeen {
+    type Feature = Review;
+    const NAME: &'static str = "mark-seen";
+    type Answer = Option<SeenMark>;
+    type Error = MarkSeenError;
+}
+
+/// `unmark-seen`: remove the seen mark of a change, so everything in it is new again.
+///
+/// It answers with the seen mark it removed, or `null`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnmarkSeen {
+    pub repository: Repository,
+    pub branch: String,
+}
+
+impl Operation for UnmarkSeen {
+    type Feature = Review;
+    const NAME: &'static str = "unmark-seen";
+    type Answer = Option<SeenMark>;
+    type Error = MarkError;
+}
+
+/// The state of a change that I have seen: `{ "head": "9f86d081…", "base": "4be1c07f…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeenMark {
+    pub head: String,
+    /// The commit that the head was compared with.
+    pub base: String,
+}
+
+/// Why review set no seen mark.
+///
+/// With `serde`: `{ "error": "not-held", "head": "9f86d081…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum MarkSeenError {
+    /// As [`MarkError::UnknownChange`].
+    #[error("review knows no change `{branch}` of `{repository}`")]
+    UnknownChange {
+        repository: Repository,
+        branch: String,
+    },
+    /// Review's clone lacks the head or the commit it was compared with, so nothing could be compared with them later.
+    #[error("review does not have the commit `{head}` with what it was compared with")]
+    NotHeld { head: String },
+    #[error("{reason}")]
+    NotRead { reason: String },
+}
+
+/// `mark-viewed`: mark the file at `path` of a change as viewed, as it is at `head` compared with `base`, which were on the
+/// screen.
+///
+/// It answers with how I stood with the file before. A file whose patch changes is not viewed any more.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkViewed {
+    pub repository: Repository,
+    pub branch: String,
+    pub head: String,
+    /// The commit that the head was compared with on the screen.
+    pub base: String,
+    pub path: String,
+}
+
+impl Operation for MarkViewed {
+    type Feature = Review;
+    const NAME: &'static str = "mark-viewed";
+    type Answer = ViewState;
+    type Error = MarkViewedError;
+}
+
+/// `unmark-viewed`: remove the viewed mark of the file at `path` of a change.
+///
+/// It answers with how I stood with the file before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnmarkViewed {
+    pub repository: Repository,
+    pub branch: String,
+    pub path: String,
+}
+
+impl Operation for UnmarkViewed {
+    type Feature = Review;
+    const NAME: &'static str = "unmark-viewed";
+    type Answer = ViewState;
+    type Error = MarkViewedError;
+}
+
+/// Whether I viewed a file of a change as it is now: `"viewed"` or `"not-viewed"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ViewState {
+    Viewed,
+    /// I never marked it as viewed, or its patch changed since.
+    NotViewed,
+}
+
+/// Why review set or removed no viewed mark.
+///
+/// With `serde`: `{ "error": "another-head", "head": "9f86d081…", "now": "4be1c07f…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum MarkViewedError {
+    /// As [`MarkError::UnknownChange`].
+    #[error("review knows no change `{branch}` of `{repository}`")]
+    UnknownChange {
+        repository: Repository,
+        branch: String,
+    },
+    /// Nobody looks at the change, or its commits cannot be fetched.
+    #[error("review does not hold the files of the change now")]
+    NoFiles,
+    /// It was pushed since it was on the screen, so nobody viewed what it has now.
+    #[error("the change is at `{now}` now, and not at `{head}` any more")]
+    AnotherHead { head: String, now: String },
+    /// The same head is compared with another commit by now, so it is another change.
+    #[error("the change is compared with `{now}` now, and not with `{base}` any more")]
+    AnotherBase { base: String, now: String },
+    #[error("the change has no file `{path}`")]
+    NoSuchFile { path: String },
 }
 
 /// `check-pull-requests`: ask the forges now how the pull request of each of these branches stands, before something is

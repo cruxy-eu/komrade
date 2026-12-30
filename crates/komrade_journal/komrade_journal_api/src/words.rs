@@ -216,6 +216,9 @@ fn asked(question: &ForgeQuestion) -> String {
         ForgeQuestion::Text { number, repository } => {
             format!("for the text of {}#{number}", name(repository))
         }
+        ForgeQuestion::Content { number, repository } => {
+            format!("for all of {}#{number}", name(repository))
+        }
         ForgeQuestion::Unknown => "something that this komrade does not know".to_owned(),
     }
 }
@@ -517,6 +520,18 @@ mod tests {
                 ),
                 "asked github.com for the text of github.com/acme/widgets#13: \
                  must wait until 14:00 (somebody waits for it)",
+            ),
+            (
+                asking(
+                    ForgeQuestion::Content {
+                        number: thirteen(),
+                        repository: widgets(),
+                    },
+                    PullRequestLookedAt,
+                    AskOutcome::NotSignedIn,
+                ),
+                "asked github.com for all of github.com/acme/widgets#13: \
+                 not signed in (somebody looks at a pull request)",
             ),
             (
                 asking(

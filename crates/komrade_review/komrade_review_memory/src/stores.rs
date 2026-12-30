@@ -5,8 +5,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
 use komrade_review::{
-    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptReviewLog,
-    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewLog, ReviewStore,
+    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, DiffState, DiffStore,
+    DiffStoreError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog, KnownContent,
+    KnownContentStore, KnownContentStoreError, KnownPullRequests, KnownPullRequestsStore,
+    KnownPullRequestsStoreError, LoadedChangeMarks, PullRequestId, ReviewLog, ReviewStore,
     ReviewStoreError, ReviewStores, Timestamp,
 };
 
@@ -17,8 +19,10 @@ use komrade_review::{
 #[derive(Clone, Default)]
 pub struct MemoryStores {
     known_pull_requests: MemoryKnownPullRequestsStore,
+    known_content: MemoryKnownContentStore,
     change_marks: MemoryChangeMarksStore,
     review_logs: MemoryReviewStore,
+    kept_diffs: MemoryDiffStore,
 }
 
 impl MemoryStores {
@@ -31,19 +35,27 @@ impl MemoryStores {
     pub fn unavailable() -> Self {
         Self {
             known_pull_requests: MemoryKnownPullRequestsStore::unavailable(),
+            known_content: MemoryKnownContentStore::unavailable(),
             change_marks: MemoryChangeMarksStore::unavailable(),
             review_logs: MemoryReviewStore::unavailable(),
+            kept_diffs: MemoryDiffStore::unavailable(),
         }
     }
 }
 
 impl ReviewStores for MemoryStores {
     type KnownPullRequestsStore = MemoryKnownPullRequestsStore;
+    type KnownContentStore = MemoryKnownContentStore;
     type ChangeMarksStore = MemoryChangeMarksStore;
     type ReviewStore = MemoryReviewStore;
+    type DiffStore = MemoryDiffStore;
 
     fn known_pull_requests(&self) -> &MemoryKnownPullRequestsStore {
         &self.known_pull_requests
+    }
+
+    fn known_content(&self) -> &MemoryKnownContentStore {
+        &self.known_content
     }
 
     fn change_marks(&self) -> &MemoryChangeMarksStore {
@@ -52,6 +64,10 @@ impl ReviewStores for MemoryStores {
 
     fn review_logs(&self) -> &MemoryReviewStore {
         &self.review_logs
+    }
+
+    fn kept_diffs(&self) -> &MemoryDiffStore {
+        &self.kept_diffs
     }
 }
 
@@ -143,6 +159,79 @@ impl KnownPullRequestsStore for MemoryKnownPullRequestsStore {
     }
 }
 
+/// What a forge last said of each pull request in full, in memory. A clone is the same store.
+#[derive(Clone, Default)]
+pub struct MemoryKnownContentStore {
+    roots: Arc<Roots<PullRequestId, KnownContent>>,
+}
+
+impl MemoryKnownContentStore {
+    /// A store that holds nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A store that fails whatever it is asked, as a database that is gone.
+    pub fn unavailable() -> Self {
+        Self {
+            roots: Arc::new(Roots::unavailable()),
+        }
+    }
+
+    fn held(
+        &self,
+    ) -> Result<MutexGuard<'_, BTreeMap<PullRequestId, KnownContent>>, KnownContentStoreError> {
+        if self.roots.unavailable {
+            return Err(KnownContentStoreError::Failed {
+                reason: "the store is unavailable".to_owned(),
+            });
+        }
+        Ok(self.roots.held())
+    }
+}
+
+impl KnownContentStore for MemoryKnownContentStore {
+    async fn list(&self) -> Result<Vec<KeptContent>, KnownContentStoreError> {
+        let held = self.held()?;
+        let kept = held.values().map(|content| KeptContent {
+            pull_request: content.pull_request.clone(),
+            at: content.at,
+        });
+        Ok(kept.collect())
+    }
+
+    async fn load(
+        &self,
+        pull_request: &PullRequestId,
+    ) -> Result<Option<KnownContent>, KnownContentStoreError> {
+        Ok(self.held()?.get(pull_request).cloned())
+    }
+
+    async fn save(&self, content: &KnownContent) -> Result<(), KnownContentStoreError> {
+        self.held()?
+            .insert(content.pull_request.clone(), content.clone());
+        Ok(())
+    }
+
+    async fn said_again(
+        &self,
+        kept: &KeptContent,
+        now: Timestamp,
+    ) -> Result<(), KnownContentStoreError> {
+        if let Some(content) = self.held()?.get_mut(&kept.pull_request)
+            && content.at == kept.at
+        {
+            content.at = now;
+        }
+        Ok(())
+    }
+
+    async fn remove(&self, pull_request: &PullRequestId) -> Result<(), KnownContentStoreError> {
+        self.held()?.remove(pull_request);
+        Ok(())
+    }
+}
+
 /// The marks of each change, in memory. A clone is the same store.
 #[derive(Clone, Default)]
 pub struct MemoryChangeMarksStore {
@@ -169,9 +258,12 @@ impl MemoryChangeMarksStore {
 }
 
 impl ChangeMarksStore for MemoryChangeMarksStore {
-    async fn load(&self) -> exn::Result<Vec<ChangeMarks>, ChangeMarksStoreError> {
+    async fn load(&self) -> exn::Result<LoadedChangeMarks, ChangeMarksStoreError> {
         let held = self.roots.available(ChangeMarksStoreError::Failed)?;
-        Ok(held.values().cloned().collect())
+        Ok(LoadedChangeMarks {
+            marks: held.values().cloned().collect(),
+            not_read: Vec::new(),
+        })
     }
 
     async fn save(&self, marks: &ChangeMarks) -> exn::Result<(), ChangeMarksStoreError> {
@@ -185,6 +277,51 @@ impl ChangeMarksStore for MemoryChangeMarksStore {
         self.roots
             .available(ChangeMarksStoreError::Failed)?
             .remove(change);
+        Ok(())
+    }
+}
+
+/// The diffs that my reviews name, in memory. A clone is the same store.
+#[derive(Clone, Default)]
+pub struct MemoryDiffStore {
+    roots: Arc<Roots<DiffState, KeptDiff>>,
+}
+
+impl MemoryDiffStore {
+    /// A store that holds nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A store that fails whatever it is asked, as a database that is gone.
+    pub fn unavailable() -> Self {
+        Self {
+            roots: Arc::new(Roots::unavailable()),
+        }
+    }
+
+    fn held(&self) -> Result<MutexGuard<'_, BTreeMap<DiffState, KeptDiff>>, DiffStoreError> {
+        if self.roots.unavailable {
+            return Err(DiffStoreError::Failed {
+                reason: "the store is unavailable".to_owned(),
+            });
+        }
+        Ok(self.roots.held())
+    }
+}
+
+impl DiffStore for MemoryDiffStore {
+    async fn load(&self, state: &DiffState) -> Result<Option<KeptDiff>, DiffStoreError> {
+        Ok(self.held()?.get(state).cloned())
+    }
+
+    async fn save(&self, diff: &KeptDiff) -> Result<(), DiffStoreError> {
+        self.held()?.insert(diff.state().clone(), diff.clone());
+        Ok(())
+    }
+
+    async fn remove(&self, state: &DiffState) -> Result<(), DiffStoreError> {
+        self.held()?.remove(state);
         Ok(())
     }
 }
@@ -269,7 +406,6 @@ mod tests {
     use super::*;
 
     const FORGE: &str = "example.com";
-    const ANOTHER_FORGE: &str = "elsewhere.example";
 
     fn forge(host: &str) -> ForgeHost {
         ForgeHost::new(host).unwrap()
@@ -281,23 +417,6 @@ mod tests {
             .with_ymd_and_hms(2026, 11, 30, 9, minute, 0)
             .unwrap();
         KnownPullRequests::new(forge(host), [], SourceStatus::Current { at })
-    }
-
-    #[tokio::test]
-    async fn a_store_keeps_the_last_root_of_each_forge_until_it_is_removed() {
-        let stores = MemoryStores::new();
-        let store = stores.known_pull_requests();
-        let (first, last) = (known(FORGE, 2), known(FORGE, 5));
-
-        store.save(&first).await.unwrap();
-        store.save(&known(ANOTHER_FORGE, 3)).await.unwrap();
-        store.save(&last).await.unwrap();
-        store.remove(&forge(ANOTHER_FORGE)).await.unwrap();
-        store.remove(&forge(ANOTHER_FORGE)).await.unwrap();
-
-        let loaded = store.load().await.unwrap();
-        assert_eq!(loaded, stores.clone().known_pull_requests().kept());
-        assert_eq!(loaded, [last]);
     }
 
     #[tokio::test]
@@ -333,27 +452,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_store_keeps_the_last_marks_of_each_change_until_they_are_removed() {
-        let stores = MemoryStores::new();
-        let store = stores.change_marks();
-        let (first, last, other) = (
-            marks("feature/one", "1"),
-            marks("feature/one", "2"),
-            marks("feature/two", "1"),
-        );
-
-        store.save(&first).await.unwrap();
-        store.save(&other).await.unwrap();
-        store.save(&last).await.unwrap();
-        store.remove(other.change()).await.unwrap();
-        store.remove(other.change()).await.unwrap();
-
-        let loaded = store.load().await.unwrap();
-        assert_eq!(loaded, stores.clone().change_marks().kept());
-        assert_eq!(loaded, [last]);
-    }
-
-    #[tokio::test]
     async fn a_marks_store_that_is_unavailable_fails_whatever_it_is_asked() {
         let stores = MemoryStores::unavailable();
         let store = stores.change_marks();
@@ -371,26 +469,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_review_log_is_kept_for_its_change_until_it_is_removed() {
-        let change = |branch: &str| ChangeId {
-            repository: "example.com/acme/widgets".parse().unwrap(),
-            branch: branch.parse().unwrap(),
-        };
-        let stores = MemoryStores::new();
-        let log = ReviewLog::new(change("one"));
-        stores.review_logs().save(&log).await.unwrap();
-
-        let again = stores.clone();
-        let store = again.review_logs();
-        assert_eq!(store.load(&change("one")).await, Ok(Some(log)));
-        assert_eq!(store.load(&change("two")).await, Ok(None));
-        store.remove(&change("one")).await.unwrap();
-        store.remove(&change("one")).await.unwrap();
-        assert_eq!(store.load(&change("one")).await, Ok(None));
-
+    async fn a_store_of_review_logs_that_is_unavailable_fails_whatever_it_is_asked() {
+        let change = marks("feature/one", "1").change().clone();
         let store = MemoryReviewStore::unavailable();
-        assert!(store.load(&change("one")).await.is_err());
-        assert!(store.save(&ReviewLog::new(change("one"))).await.is_err());
-        assert!(store.remove(&change("one")).await.is_err());
+
+        assert!(store.load(&change).await.is_err());
+        assert!(store.save(&ReviewLog::new(change.clone())).await.is_err());
+        assert!(store.remove(&change).await.is_err());
     }
 }

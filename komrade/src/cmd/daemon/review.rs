@@ -35,6 +35,8 @@ struct Sources {
     clones: GitClones<GitoxideBackend>,
     archive: Archive,
     keep_marks: chrono::TimeDelta,
+    fetch_ahead: usize,
+    keep_content: usize,
 }
 
 impl ReviewContext for Sources {
@@ -63,6 +65,14 @@ impl ReviewContext for Sources {
     fn keep_marks(&self) -> chrono::TimeDelta {
         self.keep_marks
     }
+
+    fn fetch_ahead(&self) -> usize {
+        self.fetch_ahead
+    }
+
+    fn keep_content(&self) -> usize {
+        self.keep_content
+    }
 }
 
 /// `[review]` in the user's `config.toml`. No repository's `.komrade.toml` is read for it.
@@ -71,18 +81,24 @@ impl ReviewContext for Sources {
 struct ReviewSettings {
     /// The most open pull requests read of one forge.
     pull_request_limit: u32,
+    /// Of how many unread changes the pushed head is fetched before I open them. With 0 none is.
+    fetch_ahead: usize,
     /// For how long the marks of a change are kept once it is gone, as `"30d"`.
     #[serde(with = "humantime_serde")]
     keep_marks: Duration,
+    /// Of how many pull requests what their forge says in full is kept, the ones that were read last.
+    keep_content: usize,
 }
 
 impl Default for ReviewSettings {
     fn default() -> Self {
         Self {
             pull_request_limit: GitHubFeedConfig::PULL_REQUEST_LIMIT,
+            fetch_ahead: ReviewConfig::FETCH_AHEAD,
             keep_marks: Duration::from_secs(
                 ReviewConfig::KEEP_MARKS_DAYS.unsigned_abs() * SECONDS_A_DAY,
             ),
+            keep_content: ReviewConfig::KEPT_CONTENTS,
         }
     }
 }
@@ -111,8 +127,9 @@ impl ReviewSettings {
 /// GitHub last delivered, as of that moment, also while GitHub cannot be reached.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
-/// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
-/// no setting says otherwise yet.
+/// follows its change, and ahead for a few unread ones once someone follows review.
+/// A fetch gets in to every forge as the user's own git does, with nothing that komrade adds: no setting says otherwise
+/// yet.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
 pub async fn mounted_on(
     control: Control,
@@ -152,6 +169,8 @@ pub async fn mounted_on(
         clones,
         archive,
         keep_marks,
+        fetch_ahead: settings.fetch_ahead,
+        keep_content: settings.keep_content,
     };
     control
         .with_review(sources, bus)
@@ -203,6 +222,21 @@ mod tests {
     }
 
     #[test]
+    fn review_reads_how_many_heads_it_fetches_ahead_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nfetch_ahead = 3\n").unwrap();
+
+        assert_eq!(
+            ReviewSettings::load(&config_file).unwrap(),
+            ReviewSettings {
+                fetch_ahead: 3,
+                ..ReviewSettings::default()
+            }
+        );
+    }
+
+    #[test]
     fn review_reads_for_how_long_it_keeps_marks_from_its_table() {
         let dir = tempfile::tempdir().unwrap();
         let config_file = dir.path().join("config.toml");
@@ -217,6 +251,18 @@ mod tests {
             ReviewSettings::load(&config_file).unwrap().keep_marks,
             a_week
         );
+    }
+
+    #[test]
+    fn review_reads_of_how_many_pull_requests_it_keeps_the_content_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nkeep_content = 7\n").unwrap();
+
+        let settings = ReviewSettings::load(&config_file).unwrap();
+
+        assert_eq!(settings.keep_content, 7);
+        assert_eq!(ReviewSettings::default().keep_content, 50);
     }
 
     #[test]

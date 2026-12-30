@@ -204,6 +204,11 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::HeadFetched { .. } => None,
         // Said each time I look at a change.
         ReviewEvent::ChangeRead { .. } | ReviewEvent::ChangeMarkedUnread { .. } => None,
+        // How far I am in it, file by file.
+        ReviewEvent::ChangeSeen { .. }
+        | ReviewEvent::ChangeMarkedUnseen { .. }
+        | ReviewEvent::FileViewed { .. }
+        | ReviewEvent::FileMarkedUnviewed { .. } => None,
     }
 }
 
@@ -232,6 +237,10 @@ fn of_a_question(asked: &ForgeAsked) -> Happened {
             repositories: *repositories,
         },
         review::ForgeQuestion::Text { number, repository } => ForgeQuestion::Text {
+            number: *number,
+            repository: repository.clone(),
+        },
+        review::ForgeQuestion::Content { number, repository } => ForgeQuestion::Content {
             number: *number,
             repository: repository.clone(),
         },
@@ -687,6 +696,10 @@ mod tests {
             merged(KnownSince::BeforeTheStart),
             news(PullRequestNews::Edited { number: number(13) }),
             ReviewEvent::ChangeMarkedUnread { change: change() },
+            ReviewEvent::FileViewed {
+                change: change(),
+                path: "src/lib.rs".into(),
+            },
         ] {
             assert_eq!(kind(FeatureEvent::Review(event)), None);
         }
@@ -1004,14 +1017,14 @@ mod tests {
                 ),
             ),
             (
-                review::ForgeQuestion::Text {
+                review::ForgeQuestion::Content {
                     number: thirteen(),
                     repository: change().repository,
                 },
                 review::AskedBecause::PullRequestLookedAt,
                 review::AskOutcome::Answered { points: None },
                 (
-                    ForgeQuestion::Text {
+                    ForgeQuestion::Content {
                         number: thirteen(),
                         repository: change().repository,
                     },

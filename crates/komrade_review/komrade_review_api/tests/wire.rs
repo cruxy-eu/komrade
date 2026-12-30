@@ -12,11 +12,12 @@ use komrade_review_api::{
     AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
     CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
     CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
-    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread, MergedDetails,
-    PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh,
-    RefreshError, ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation,
-    Row, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend,
-    Thread, Timestamp, UnmergedState, Unread, WrittenText,
+    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, PullRequest,
+    ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
+    ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row,
+    SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend,
+    Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -28,6 +29,8 @@ const SESSION: &str = "a1b2c3d4";
 const SESSION_NAME: &str = "widgets/one";
 const STACK: &str = "stack-7";
 const HEAD: &str = "1111111111111111111111111111111111111111";
+/// The commit that a head is compared with.
+const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
 const NINE_O_CLOCK: &str = "2026-11-30T09:00:00Z";
 const RUN: &str = "9f86d081884c7d65";
 const NEW_COMMITS: u32 = 2;
@@ -327,6 +330,10 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::Refresh(_) => Refresh::NAME,
         ReviewOperation::MarkRead(_) => MarkRead::NAME,
         ReviewOperation::MarkUnread(_) => MarkUnread::NAME,
+        ReviewOperation::MarkSeen(_) => MarkSeen::NAME,
+        ReviewOperation::UnmarkSeen(_) => UnmarkSeen::NAME,
+        ReviewOperation::MarkViewed(_) => MarkViewed::NAME,
+        ReviewOperation::UnmarkViewed(_) => UnmarkViewed::NAME,
         ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
         ReviewOperation::ReadItemText(_) => ReadItemText::NAME,
         ReviewOperation::ReadFile(_) => ReadFile::NAME,
@@ -391,6 +398,41 @@ fn mark_read() -> MarkRead {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
         head: HEAD.into(),
+        moves: MarkMoves::Forward,
+    }
+}
+
+fn mark_seen() -> MarkSeen {
+    MarkSeen {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+    }
+}
+
+fn unmark_seen() -> UnmarkSeen {
+    UnmarkSeen {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+    }
+}
+
+fn mark_viewed() -> MarkViewed {
+    MarkViewed {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+        path: "src/lib.rs".into(),
+    }
+}
+
+fn unmark_viewed() -> UnmarkViewed {
+    UnmarkViewed {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+        path: "src/lib.rs".into(),
     }
 }
 
@@ -398,6 +440,7 @@ fn mark_unread() -> MarkUnread {
     MarkUnread {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
+        from: None,
     }
 }
 
@@ -439,6 +482,22 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (
             MarkUnread::NAME,
             serde_json::to_string(&OperationRequest::new(&mark_unread())).unwrap(),
+        ),
+        (
+            MarkSeen::NAME,
+            serde_json::to_string(&OperationRequest::new(&mark_seen())).unwrap(),
+        ),
+        (
+            UnmarkSeen::NAME,
+            serde_json::to_string(&OperationRequest::new(&unmark_seen())).unwrap(),
+        ),
+        (
+            MarkViewed::NAME,
+            serde_json::to_string(&OperationRequest::new(&mark_viewed())).unwrap(),
+        ),
+        (
+            UnmarkViewed::NAME,
+            serde_json::to_string(&OperationRequest::new(&unmark_viewed())).unwrap(),
         ),
         (
             CheckPullRequests::NAME,
@@ -508,18 +567,40 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
 }
 
 #[test]
-fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
+fn marks_name_their_change_and_answer_what_was_there_or_null() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_read())).unwrap(),
-        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD })
+        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD, "moves": "forward" })
     );
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
         json!({ "operation": "mark-unread", "repository": WIDGETS, "branch": "feature/one" })
     );
-    let replaced: <MarkRead as Operation>::Answer = Some(HEAD.into());
+    let went = |was| MarkedRead {
+        was,
+        is: Some(HEAD.into()),
+    };
+    let back = MarkRead {
+        moves: MarkMoves::From(MERGE_BASE.into()),
+        ..mark_read()
+    };
+    assert_eq!(round_trip(&back)["moves"], json!({ "from": MERGE_BASE }));
+    let away = MarkUnread {
+        from: Some(HEAD.into()),
+        ..mark_unread()
+    };
+    assert_eq!(round_trip(&away)["from"], json!(HEAD));
+    let nowhere = MarkedRead {
+        was: None,
+        is: None,
+    };
+    assert_eq!(round_trip(&nowhere), json!({ "was": null, "is": null }));
     let none: <MarkUnread as Operation>::Answer = None;
-    assert_eq!(serde_json::to_value(replaced).unwrap(), json!(HEAD));
+    assert_eq!(round_trip(&went(None)), json!({ "was": null, "is": HEAD }));
+    assert_eq!(
+        round_trip(&went(Some(MERGE_BASE.into()))),
+        json!({ "was": MERGE_BASE, "is": HEAD })
+    );
     assert_eq!(serde_json::to_value(none).unwrap(), Value::Null);
 
     let error = MarkError::UnknownChange {
@@ -530,6 +611,116 @@ fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
         round_trip(&error),
         json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" })
     );
+}
+
+#[test]
+fn the_seen_mark_is_a_head_with_the_commit_it_was_compared_with() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&mark_seen())).unwrap(),
+        json!({
+            "operation": "mark-seen",
+            "repository": WIDGETS,
+            "branch": "feature/one",
+            "head": HEAD,
+            "base": MERGE_BASE,
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&unmark_seen())).unwrap(),
+        json!({ "operation": "unmark-seen", "repository": WIDGETS, "branch": "feature/one" })
+    );
+    let replaced: <MarkSeen as Operation>::Answer = Some(SeenMark {
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+    });
+    let none: <UnmarkSeen as Operation>::Answer = None;
+    assert_eq!(
+        serde_json::to_value(replaced).unwrap(),
+        json!({ "head": HEAD, "base": MERGE_BASE })
+    );
+    assert_eq!(serde_json::to_value(none).unwrap(), Value::Null);
+
+    let unknown = MarkSeenError::UnknownChange {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+    };
+    assert_eq!(
+        round_trip(&unknown),
+        json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" })
+    );
+    let not_held = MarkSeenError::NotHeld { head: HEAD.into() };
+    assert_eq!(
+        round_trip(&not_held),
+        json!({ "error": "not-held", "head": HEAD })
+    );
+    let not_read = MarkSeenError::NotRead {
+        reason: "a lock".into(),
+    };
+    assert_eq!(
+        round_trip(&not_read),
+        json!({ "error": "not-read", "reason": "a lock" })
+    );
+}
+
+#[test]
+fn a_viewed_mark_names_its_file_and_answers_how_i_stood_with_it() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&mark_viewed())).unwrap(),
+        json!({
+            "operation": "mark-viewed",
+            "repository": WIDGETS,
+            "branch": "feature/one",
+            "head": HEAD,
+            "base": MERGE_BASE,
+            "path": "src/lib.rs",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&unmark_viewed())).unwrap(),
+        json!({
+            "operation": "unmark-viewed",
+            "repository": WIDGETS,
+            "branch": "feature/one",
+            "path": "src/lib.rs",
+        })
+    );
+    assert_eq!(round_trip(&ViewState::Viewed), json!("viewed"));
+    assert_eq!(round_trip(&ViewState::NotViewed), json!("not-viewed"));
+
+    let unknown = MarkViewedError::UnknownChange {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+    };
+    assert_eq!(
+        round_trip(&unknown),
+        json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" })
+    );
+    let refused = [
+        (MarkViewedError::NoFiles, json!({ "error": "no-files" })),
+        (
+            MarkViewedError::AnotherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "another-head", "head": "1", "now": "2" }),
+        ),
+        (
+            MarkViewedError::AnotherBase {
+                base: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "another-base", "base": "1", "now": "2" }),
+        ),
+        (
+            MarkViewedError::NoSuchFile {
+                path: "src/lib.rs".into(),
+            },
+            json!({ "error": "no-such-file", "path": "src/lib.rs" }),
+        ),
+    ];
+    for (error, written) in refused {
+        assert_eq!(round_trip(&error), written);
+    }
 }
 
 #[test]
@@ -1173,6 +1364,13 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
                 now: "2".into(),
             },
             json!({ "error": "another-head", "head": "1", "now": "2" }),
+        ),
+        (
+            DraftError::OtherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "other-head", "head": "1", "now": "2" }),
         ),
         (
             DraftError::NoSuchThread { thread: 4 },
