@@ -30,75 +30,82 @@ fn failed(reason: impl ToString) -> LayoutStoreError {
 
 impl LayoutStore for SqliteLayoutStore {
     async fn load(&self) -> Result<Vec<PaneLayout>, LayoutStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT address, root FROM workspace_layouts", ())
-            .await
-            .map_err(failed)?;
-        let mut layouts = Vec::new();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            let (address, root) = match (row.get::<String>(0), row.get::<String>(1)) {
-                (Ok(address), Ok(root)) => (address, root),
-                (Err(error), _) | (_, Err(error)) => {
-                    tracing::error!(%error, "a layout of panes is kept as no text, and is left out");
-                    continue;
-                }
-            };
-            let layout = kept_workspace::address(&address)
-                .map_err(|error| error.to_string())
-                .and_then(|workspace| {
-                    kept_layout::read(workspace, &root).map_err(|error| error.to_string())
-                });
-            match layout {
-                Ok(ReadLayout { layout, left_out }) => {
-                    if left_out > 0 {
-                        tracing::warn!(
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT address, root FROM workspace_layouts", ())
+                .await
+                .map_err(failed)?;
+            let mut layouts = Vec::new();
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                let (address, root) = match (row.get::<String>(0), row.get::<String>(1)) {
+                    (Ok(address), Ok(root)) => (address, root),
+                    (Err(error), _) | (_, Err(error)) => {
+                        tracing::error!(
+                            %error,
+                            "a layout of panes is kept as no text, and is left out",
+                        );
+                        continue;
+                    }
+                };
+                let layout = kept_workspace::address(&address)
+                    .map_err(|error| error.to_string())
+                    .and_then(|workspace| {
+                        kept_layout::read(workspace, &root).map_err(|error| error.to_string())
+                    });
+                match layout {
+                    Ok(ReadLayout { layout, left_out }) => {
+                        if left_out > 0 {
+                            tracing::warn!(
+                                workspace = address,
+                                left_out,
+                                "tabs of a kind that a later komrade kept are left out"
+                            );
+                        }
+                        layouts.push(layout);
+                    }
+                    Err(reason) => {
+                        tracing::error!(
                             workspace = address,
-                            left_out,
-                            "tabs of a kind that a later komrade kept are left out"
+                            reason,
+                            "its panes are laid out as those of a new one"
                         );
                     }
-                    layouts.push(layout);
-                }
-                Err(reason) => {
-                    tracing::error!(
-                        workspace = address,
-                        reason,
-                        "its panes are laid out as those of a new one"
-                    );
                 }
             }
-        }
-        Ok(layouts)
+            Ok(layouts)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, layout: &PaneLayout) -> Result<(), LayoutStoreError> {
         let root = kept_layout::write(layout).map_err(failed)?;
         let address = layout.workspace().to_string();
-        // No other writes until this is let go, so the workspace is there until its layout is written too.
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        let is_kept = {
-            let mut rows = connection
-                .query(
-                    "SELECT 1 FROM workspaces WHERE address = ?1 AND root IS NOT NULL",
-                    [address.clone()],
+        let done = self.database.write(async move |connection| {
+            // No other writes until this is done, so the workspace is there until its layout is written too.
+            let is_kept = {
+                let mut rows = connection
+                    .query(
+                        "SELECT 1 FROM workspaces WHERE address = ?1 AND root IS NOT NULL",
+                        [address.clone()],
+                    )
+                    .await
+                    .map_err(failed)?;
+                rows.next().await.map_err(failed)?.is_some()
+            };
+            if !is_kept {
+                return Ok(());
+            }
+            connection
+                .execute(
+                    "INSERT INTO workspace_layouts (address, root) VALUES (?1, ?2) \
+                     ON CONFLICT(address) DO UPDATE SET root = excluded.root",
+                    [address, root],
                 )
                 .await
                 .map_err(failed)?;
-            rows.next().await.map_err(failed)?.is_some()
-        };
-        if !is_kept {
-            return Ok(());
-        }
-        connection
-            .execute(
-                "INSERT INTO workspace_layouts (address, root) VALUES (?1, ?2) \
-                 ON CONFLICT(address) DO UPDATE SET root = excluded.root",
-                [address, root],
-            )
-            .await
-            .map_err(failed)?;
-        Ok(())
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -109,6 +116,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     async fn write(store: &SqliteLayoutStore, statement: &str) {
         let connection = store.database.connect().expect("a connection");
@@ -135,6 +143,27 @@ mod tests {
             write(archive.layouts(), statement).await;
         }
         (directory, archive)
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_a_layout_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.layouts();
+        let database = &store.database;
+        write(
+            store,
+            "INSERT INTO workspaces (address, project, root) VALUES ('kp/main', 'kp', '{}')",
+        )
+        .await;
+        let main: WorkspaceAddress = "kp/main".parse().expect("an address");
+        let layout = PaneLayout::new(main);
+        let saved = while_the_disk_stands_still(database, store.save(&layout)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded, Ok(vec![layout]));
     }
 
     #[tokio::test]
