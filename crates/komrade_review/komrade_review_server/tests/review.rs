@@ -1644,9 +1644,10 @@ mod changes {
         let restored = client.restore_comment(restore.clone()).await.unwrap();
         assert_eq!(restored.unwrap().thread, thread);
         let number = thread.comment.number;
+        let again = client.restore_comment(restore).await.unwrap().unwrap();
         assert_eq!(
-            client.restore_comment(restore).await.unwrap(),
-            Err(wire::DraftError::NeverWent { comment: number })
+            (again.thread, again.before),
+            (thread.clone(), Some(thread.clone()))
         );
 
         let take = wire::TakeCommentsToSend {
@@ -2213,7 +2214,7 @@ mod changes {
 /// that are kept from one run to the next.
 mod read {
     use komrade_review::ReviewStores;
-    use komrade_review_client::{CountedInboxStream, MarkMoves, MarkRead, MarkUnread};
+    use komrade_review_client::{CountedInboxStream, MarkMoves, MarkRead, MarkUnread, MarkedRead};
 
     use super::*;
 
@@ -2256,6 +2257,11 @@ mod read {
         (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.state))
     }
 
+    fn went(was: Option<&str>, is: &str) -> Result<MarkedRead, wire::MarkError> {
+        let (was, is) = (was.map(str::to_owned), is.to_owned());
+        Ok(MarkedRead { was, is })
+    }
+
     fn mark_read(head: &str) -> MarkRead {
         MarkRead {
             repository: widgets(),
@@ -2289,8 +2295,8 @@ mod read {
         let stays = served.client.mark_read(earlier).await.unwrap();
         let after = served.client.mark_read(mark_read(HEAD)).await.unwrap();
 
-        assert_eq!(stays, Ok(Some(HEAD.to_owned())));
-        assert_eq!(after, Ok(Some(HEAD.to_owned())));
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        assert_eq!(after, went(Some(HEAD), HEAD));
         served.server.stop().await;
     }
 
@@ -2313,8 +2319,8 @@ mod read {
         let again = served.client.mark_read(mark_read(HEAD)).await.unwrap();
         live.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
 
-        assert_eq!(first, Ok(None));
-        assert_eq!(again, Ok(Some(HEAD.to_owned())));
+        assert_eq!(first, went(None, HEAD));
+        assert_eq!(again, went(Some(HEAD), HEAD));
         assert_eq!(
             row(&live.inbox).expect("the row is there").state,
             None,

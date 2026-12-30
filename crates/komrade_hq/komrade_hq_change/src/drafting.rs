@@ -6,16 +6,17 @@
 
 use std::collections::VecDeque;
 
-use komrade_hq_shell::{ChangeRef, FilePath, RowId};
+use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId, StepOutcome};
 use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
-    Place, ReopenThread, ResolveThread, Says, Sending, Sits, StampKind, Stands, Thread, ThreadNow,
-    Threads, Words, WrittenText,
+    Place, ReopenThread, ResolveThread, RestoreComment, Says, Sending, Sits, StampKind, Stands,
+    Thread, ThreadNow, Threads, Words, WrittenText,
 };
 
 use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
+use crate::undoing::{ForHistory, GoneChanges, Operation, StepNews, came_of_writing, step_of};
 
 /// What somebody is asked to do with what I write on the code: review, or the mail that takes it to an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +24,8 @@ pub enum Write {
     Add(AddComment),
     Change(ChangeComment),
     Delete(DeleteComment),
+    /// Put back one that went.
+    Restore(RestoreComment),
     Resolve(ResolveThread),
     Reopen(ReopenThread),
     Take(Take),
@@ -134,6 +137,16 @@ pub(crate) enum Intent {
     },
     /// Send what was not sent.
     Send(Box<Sends>),
+    /// Take something back, or do it again.
+    ForHistory {
+        history: ForHistory,
+        change: ChangeRef,
+        asks: Box<Operation>,
+        /// The other operation of its step.
+        other: Box<Operation>,
+    },
+    /// Take back what this step is, once review answered it.
+    TakeBack { change: ChangeRef, step: StepId },
 }
 
 /// What the state does after a step.
@@ -152,6 +165,11 @@ pub(crate) enum Step {
     },
     /// Nothing is on exactly this place to take off, and something is on a part of it, or on more.
     IsElsewhere,
+    /// Nothing was taken back or set again, as it is on its way.
+    StaysOnItsWay {
+        history: ForHistory,
+        asks: Box<Operation>,
+    },
     /// Nothing went.
     CannotSend {
         change: ChangeRef,
@@ -211,6 +229,8 @@ impl Heard {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Asked {
     pub(crate) intent: Intent,
+    /// The step that it is, when it is something that I did.
+    step: Option<StepId>,
     /// How often the stream had said what is on the change by then.
     heard: u64,
 }
@@ -219,19 +239,80 @@ pub(crate) struct Asked {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Drafting {
     asked: Option<Asked>,
-    waiting: VecDeque<Intent>,
+    waiting: VecDeque<Waits>,
+    /// What is not asked any more, and was not said yet.
+    given_up: Vec<Step>,
     /// How many requests this window made.
     requests: u64,
+    /// How many things I did on the code.
+    gestures: u64,
+    news: Vec<StepNews>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Waits {
+    intent: Intent,
+    step: Option<StepId>,
 }
 
 impl Drafting {
     pub(crate) fn push(&mut self, intent: Intent) {
-        self.waiting.push_back(intent);
+        let step = match &intent {
+            Intent::At { .. } | Intent::With { .. } => {
+                self.gestures += 1;
+                let step = StepId::new("stamps", self.gestures);
+                self.news.push(StepNews::Began(step));
+                Some(step)
+            }
+            Intent::Send(_) | Intent::ForHistory { .. } | Intent::TakeBack { .. } => None,
+        };
+        self.waiting.push_back(Waits { intent, step });
+    }
+
+    /// Takes back what `step` does, once review answered that. What I do after this comes after it. Nothing, when `step` is
+    /// none of what waits for an answer.
+    pub(crate) fn push_back_of(&mut self, step: StepId) {
+        let asked = self.asked.iter().map(|it| (it.step, &it.intent));
+        let waiting = self.waiting.iter().map(|it| (it.step, &it.intent));
+        let of = asked.chain(waiting).find(|(it, _)| *it == Some(step));
+        if let Some(change) = of.map(|(_, intent)| intent.change().clone()) {
+            self.push(Intent::TakeBack { change, step });
+        }
+    }
+
+    /// What `step` was is known now, or that it changed nothing. An undo that waits for it knows what to ask then.
+    fn became(&mut self, step: StepId, what: Option<komrade_hq_shell::Step<Operation>>) {
+        let is_it =
+            |it: &Waits| matches!(&it.intent, Intent::TakeBack { step: of, .. } if *of == step);
+        if let Some(at) = self.waiting.iter().position(is_it) {
+            match &what {
+                Some(what) => {
+                    let change = self.waiting[at].intent.change().clone();
+                    let goes = Goes::Back;
+                    self.waiting[at].intent = Intent::ForHistory {
+                        history: ForHistory { step, goes },
+                        change,
+                        asks: Box::new(what.puts_back.clone()),
+                        other: Box::new(what.sets.clone()),
+                    };
+                }
+                None => {
+                    self.waiting.remove(at);
+                }
+            }
+        }
+        let what = what.map(Box::new);
+        self.news.push(StepNews::Became { step, what });
+    }
+
+    /// What became of the steps since this was asked last.
+    pub(crate) fn news(&mut self) -> Vec<StepNews> {
+        std::mem::take(&mut self.news)
     }
 
     /// Does `intent` before what waits: it is the rest of what was asked for last.
     pub(crate) fn resume(&mut self, intent: Intent) {
-        self.waiting.push_front(intent);
+        self.waiting.push_front(Waits { intent, step: None });
     }
 
     /// Goes on with what waits, as far as review is asked nothing. `heard` is what the stream
@@ -240,15 +321,18 @@ impl Drafting {
         &mut self,
         heard: impl Fn(&ChangeRef) -> Option<(&'a Heard, Option<&'a str>)>,
     ) -> Vec<Step> {
-        let mut steps = Vec::new();
+        let mut steps = std::mem::take(&mut self.given_up);
         while self.asked.is_none()
-            && let Some(intent) = self.waiting.pop_front()
+            && let Some(Waits { intent, step: mine }) = self.waiting.pop_front()
         {
             let (heard, now) = heard(intent.change()).unzip();
             if let Some(now) = now.flatten()
                 && let Some(refused) = intent.is_of_another_head(now)
             {
                 steps.push(refused);
+                if let Some(mine) = mine {
+                    self.became(mine, None);
+                }
                 continue;
             }
             let latest = heard.map_or(&Threads::Loading, Heard::latest);
@@ -263,7 +347,7 @@ impl Drafting {
                         ),
                         Comes::GoesOn(sends, why) => {
                             steps.extend(why.map(cannot));
-                            self.waiting.push_front(Intent::Send(Box::new(sends)));
+                            self.resume(Intent::Send(Box::new(sends)));
                             continue;
                         }
                         Comes::Ends(why) => {
@@ -279,7 +363,13 @@ impl Drafting {
             };
             if let Some(Step::Ask(_)) = &step {
                 let heard = heard.map_or(0, |it| it.times);
-                self.asked = Some(Asked { intent, heard });
+                self.asked = Some(Asked {
+                    intent,
+                    step: mine,
+                    heard,
+                });
+            } else if let Some(mine) = mine {
+                self.became(mine, None);
             }
             steps.extend(step);
         }
@@ -287,40 +377,110 @@ impl Drafting {
     }
 
     /// Review answered: what it was asked for.
-    pub(crate) fn answered(&mut self) -> Option<Asked> {
-        self.asked.take()
+    pub(crate) fn answered(
+        &mut self,
+        answer: &Result<Wrote, NotWritten>,
+        gone: &GoneChanges,
+    ) -> Option<Asked> {
+        let asked = self.asked.take()?;
+        let change = asked.intent.change();
+        if let Some(step) = asked.step {
+            let what = answer.as_ref().ok();
+            self.became(step, what.and_then(|wrote| step_of(change, wrote)));
+        }
+        match (&asked.intent, answer) {
+            (Intent::ForHistory { history, .. }, answer) => self.news.push(StepNews::Came {
+                step: history.step,
+                outcome: Box::new(came_of_writing(change, answer, gone)),
+            }),
+            (Intent::Send(_), Ok(Wrote::Taken { sending, .. })) => {
+                self.news.push(StepNews::Sent {
+                    change: change.clone(),
+                    comments: sending.comments.clone(),
+                });
+                self.gives_up_what_goes(change, &sending.comments);
+            }
+            (
+                Intent::Send(_) | Intent::At { .. } | Intent::With { .. } | Intent::TakeBack { .. },
+                _,
+            ) => {}
+        }
+        Some(asked)
+    }
+
+    /// These `comments` of `change` are on their way, and what waits to take one of them back or to set it again is not
+    /// asked any more. The mail may refuse them, and the steps are gone by then: nothing could bring back what it took.
+    fn gives_up_what_goes(&mut self, change: &ChangeRef, comments: &[u32]) {
+        for waits in std::mem::take(&mut self.waiting) {
+            match waits.intent {
+                Intent::ForHistory {
+                    history,
+                    change: of,
+                    asks,
+                    other,
+                } if of == *change
+                    && [&asks, &other]
+                        .iter()
+                        .filter_map(|it| it.comment())
+                        .any(|number| comments.contains(&number)) =>
+                {
+                    self.news.push(StepNews::Came {
+                        step: history.step,
+                        outcome: Box::new(StepOutcome::Refused),
+                    });
+                    self.given_up.push(Step::StaysOnItsWay { history, asks });
+                }
+                _ => self.waiting.push_back(waits),
+            }
+        }
     }
 
     /// Whether the last thing I did is sending what is on the changes of `row`, and that goes on still.
     pub(crate) fn sends_last(&self, row: &RowId) -> bool {
         let asked = self.asked.as_ref().map(|it| &it.intent);
-        match self.waiting.back().or(asked) {
+        match self.waiting.back().map(|it| &it.intent).or(asked) {
             Some(Intent::Send(sends)) => sends.row() == row,
-            Some(Intent::At { .. } | Intent::With { .. }) | None => false,
+            Some(
+                Intent::At { .. }
+                | Intent::With { .. }
+                | Intent::ForHistory { .. }
+                | Intent::TakeBack { .. },
+            )
+            | None => false,
         }
     }
 
     /// What my words on `at` will be once all this is done, when one of them is about those.
     pub(crate) fn words_at(&self, at: &Spot) -> Option<Option<&WrittenText>> {
         let asked = self.asked.iter().map(|it| &it.intent);
-        let mut last_first = self.waiting.iter().rev().chain(asked);
+        let waiting = self.waiting.iter().rev().map(|it| &it.intent);
+        let mut last_first = waiting.chain(asked);
         last_first.find_map(|intent| match intent {
             Intent::At { at: other, does } if other == at => does.leaves_words(),
-            Intent::At { .. } | Intent::With { .. } | Intent::Send(_) => None,
+            Intent::At { .. }
+            | Intent::With { .. }
+            | Intent::Send(_)
+            | Intent::ForHistory { .. }
+            | Intent::TakeBack { .. } => None,
         })
     }
 
     /// The same for the words of the thread `id` of `change`.
     pub(crate) fn words_of(&self, change: &ChangeRef, id: u32) -> Option<Option<&WrittenText>> {
         let asked = self.asked.iter().map(|it| &it.intent);
-        let mut last_first = self.waiting.iter().rev().chain(asked);
+        let waiting = self.waiting.iter().rev().map(|it| &it.intent);
+        let mut last_first = waiting.chain(asked);
         last_first.find_map(|intent| match intent {
             Intent::With {
                 change: of,
                 thread,
                 does,
             } if (of, *thread) == (change, id) => does.leaves_words(),
-            Intent::At { .. } | Intent::With { .. } | Intent::Send(_) => None,
+            Intent::At { .. }
+            | Intent::With { .. }
+            | Intent::Send(_)
+            | Intent::ForHistory { .. }
+            | Intent::TakeBack { .. } => None,
         })
     }
 }
@@ -340,7 +500,9 @@ impl Intent {
     pub(crate) fn change(&self) -> &ChangeRef {
         match self {
             Self::At { at, .. } => &at.change,
-            Self::With { change, .. } => change,
+            Self::With { change, .. }
+            | Self::ForHistory { change, .. }
+            | Self::TakeBack { change, .. } => change,
             Self::Send(sends) => sends.change(),
         }
     }
@@ -389,7 +551,8 @@ impl Intent {
                     }
                 }
             }
-            Self::Send(_) => None,
+            Self::ForHistory { asks, .. } => asks.clone().writes().and_then(ask),
+            Self::Send(_) | Self::TakeBack { .. } => None,
         }
     }
 }
@@ -539,7 +702,13 @@ fn lay_in(threads: &mut Threads, intent: &Intent, wrote: &Wrote) {
                     let it = threads.iter().find(|it| it.thread.id == *about);
                     it.map(|it| it.sits.clone())
                 }
-                Intent::Send(_) => None,
+                // The stream says where one is that came back on a place of its own.
+                Intent::ForHistory { .. } => {
+                    let of = before.as_ref().map(|it| it.id);
+                    let it = threads.iter().find(|it| Some(it.thread.id) == of);
+                    it.map(|it| it.sits.clone())
+                }
+                Intent::Send(_) | Intent::TakeBack { .. } => None,
             };
             if let Some(before) = before {
                 threads.retain(|it| it.thread.id != before.id || it.thread.id == thread.id);

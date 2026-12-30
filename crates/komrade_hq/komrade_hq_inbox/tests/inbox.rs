@@ -1943,6 +1943,46 @@ fn a_tile_that_leaves_by_itself_stays_in_the_main_area_for_a_moment() {
 }
 
 #[test]
+fn a_change_is_gone_a_moment_after_no_row_names_it_and_not_when_it_goes_to_another_group() {
+    let on_a_branch = || {
+        let mut row = row(LOGIN);
+        row.attachments = vec![branch("feature/login", None)];
+        row
+    };
+    let mut inbox = holding(vec![group(
+        WIDGETS_GROUP,
+        "acme/widgets",
+        vec![on_a_branch()],
+    )]);
+    let mut handle = |input: InboxInput, now: Timestamp| {
+        let gone = inbox.handle(input, now).into_iter();
+        let gone: Vec<_> = gone
+            .filter(|it| matches!(it, InboxEvent::ChangesGone(_)))
+            .collect();
+        (gone, inbox.wakes_at())
+    };
+    let without = |revision| {
+        let empty = group(WIDGETS_GROUP, "acme/widgets", vec![row(SCRATCH)]);
+        InboxInput::Review(group_changed(revision, empty))
+    };
+    let (gone, wakes_at) = handle(without(SECOND_REVISION), morning());
+    assert_eq!(gone, []);
+    let wakes_at = wakes_at.expect("it is gone some time");
+    let elsewhere = group("elsewhere", "elsewhere", vec![on_a_branch()]);
+    let elsewhere = InboxInput::Review(group_changed(SECOND_REVISION + 1, elsewhere));
+    handle(elsewhere, morning());
+    assert_eq!(handle(InboxInput::TimePassed, wakes_at).0, []);
+
+    let gone = InboxInput::Review(group_removed(SECOND_REVISION + 2, "elsewhere"));
+    let (gone, again_at) = handle(gone, wakes_at);
+    assert_eq!(gone, []);
+    let again_at = again_at.expect("it is gone some time");
+    let (gone, _) = handle(InboxInput::TimePassed, again_at);
+    let login = change_ref("feature/login");
+    assert_eq!(gone, [InboxEvent::ChangesGone(vec![login])]);
+}
+
+#[test]
 fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_its_rows() {
     let from = |revision, status, groups| {
         let mut snapshot = snapshot_of(another_run(), revision, groups);
@@ -4976,7 +5016,7 @@ fn the_mail_of_a_workspace_goes_to_its_tile_and_says_so_when_there_is_none() {
 }
 
 #[test]
-fn a_change_of_the_fixtures_has_no_dot_any_more_once_i_read_it() {
+fn a_change_of_the_fixtures_has_no_dot_from_when_i_read_it_until_i_take_that_back() {
     let now = fixtures::as_of();
     let first = fixtures::snapshot_at(now);
     let mut stream = fixtures::InboxOfAStream::of(&first).expect("the first message");
@@ -4991,9 +5031,14 @@ fn a_change_of_the_fixtures_has_no_dot_any_more_once_i_read_it() {
     let changes = fixtures::changes().into_iter().map(|it| it.change);
     let mut mine = changes.filter(|it| it.branch == "feature/api/operations");
     let mine = mine.next().expect("its change");
-    let said = stream.read(&mine).expect("it was unread");
+    let said = stream.read(&mine, "1").expect("it was unread");
     inbox.handle(InboxInput::Review(said), now);
 
     assert_eq!(dot(&inbox), None);
-    assert_eq!(stream.read(&mine), None, "it is read once");
+    assert_eq!(stream.read(&mine, "1"), None, "it is read once");
+
+    let (head, said) = stream.unread(&mine).expect("it was read");
+    inbox.handle(InboxInput::Review(said), now);
+    assert_eq!(head, "1");
+    assert_eq!(dot(&inbox), Some(Dot { new: Some(2) }));
 }

@@ -845,7 +845,7 @@ Delivers:
    An answer that left can be [changed](domains/hq.md#taking-an-answer-back), in `Decided`.
    What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
-   `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
+   `⌘Z` takes back an answer that did not leave yet, as a step of the [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
 4. To change an answer that left, with "Change": built.
@@ -1160,9 +1160,11 @@ Depends on: 17.
 Delivers:
 
 - [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_shell`: the history in memory, a step as an operation and its inverse, and `⌘Z` and `⇧⌘Z`.
+  Built.
 - `komrade_hq` sends the inverse that a step names, one at a time, and takes what the answer says was there before.
-- It works for the marks.
-  The settings join it as they come.
+- It works for the seen mark with the read mark that `R` sets, the viewed marks, the stamps and my answers.
+  Built.
+  Reading and unreading a change by a key of its own, and the settings, join it as they come.
 - The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on the overview once [step 21](#21-the-overview-of-a-pull-request) has built that.
   Until then it opens on the files since my last look.
 
@@ -1232,7 +1234,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it.
    This is built.
-   `⌘Z` needs step 20, and joins when that is there.
+   `⌘Z` came with step 20.
    Redo of a new stamp sends `restore-comment`, so it keeps its number.
    *Not built*: when my workspace is removed while I write a comment in it, the list selects another row by itself, and what I go on typing is a command there at once.
    The app cannot tell that yet from a row that I only pass with the keys.
@@ -1241,7 +1243,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    `⇧T` follows each change before it takes its stamps: review holds the files of a change that somebody follows, and takes nothing without them.
    What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
    After a restart the app learns that something is on its way from the answer of `take-comments-to-send`, and uses the address in that answer.
-   This is built, but for `⌘Z`, which needs step 20 as it does for the letters.
+   This is built.
    It comes after 8: a log with comments that were sent has to say to whom they went, and one without that cannot be read.
    They go to the workspace unless I pick a session: one that is renamed after that may not resolve what went to its old address.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.

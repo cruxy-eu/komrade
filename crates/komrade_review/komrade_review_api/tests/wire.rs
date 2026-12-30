@@ -13,11 +13,11 @@ use komrade_review_api::{
     CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
     CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
     Inbox, InboxChange, InboxName, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen,
-    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile,
-    ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
-    ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row, SeenMark, Sending,
-    SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread, Timestamp,
-    UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, PullRequest,
+    ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
+    ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row,
+    SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend,
+    Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -566,7 +566,7 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
 }
 
 #[test]
-fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
+fn marks_name_their_change_and_answer_what_was_there_or_null() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_read())).unwrap(),
         json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD, "moves": "forward" })
@@ -575,9 +575,16 @@ fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
         serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
         json!({ "operation": "mark-unread", "repository": WIDGETS, "branch": "feature/one" })
     );
-    let replaced: <MarkRead as Operation>::Answer = Some(HEAD.into());
+    let went = |was| MarkedRead {
+        was,
+        is: HEAD.into(),
+    };
     let none: <MarkUnread as Operation>::Answer = None;
-    assert_eq!(serde_json::to_value(replaced).unwrap(), json!(HEAD));
+    assert_eq!(round_trip(&went(None)), json!({ "was": null, "is": HEAD }));
+    assert_eq!(
+        round_trip(&went(Some(MERGE_BASE.into()))),
+        json!({ "was": MERGE_BASE, "is": HEAD })
+    );
     assert_eq!(serde_json::to_value(none).unwrap(), Value::Null);
 
     let error = MarkError::UnknownChange {

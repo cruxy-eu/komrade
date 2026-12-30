@@ -70,12 +70,20 @@ pub enum MarkMoves {
     Forward,
 }
 
+/// What came of [`Request::MarkRead`]. The mark stayed when both are the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedRead {
+    /// The read mark before, which there may not have been.
+    pub was: Option<CommitId>,
+    /// Where it is now: not at the head that was asked for when it only moves forward and is past that.
+    pub is: CommitId,
+}
+
 /// What review answers a [`Request`] with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Refreshed(Result<(), RefreshError>),
-    /// The read mark that there was before `mark-read`, which there may not have been.
-    MarkedRead(Result<Option<CommitId>, MarkError>),
+    MarkedRead(Result<MarkedRead, MarkError>),
     /// The read mark that `mark-unread` removed, which there may not have been.
     MarkedUnread(Result<Option<CommitId>, MarkError>),
     /// The seen mark that `mark-seen` replaced, which there may not have been.

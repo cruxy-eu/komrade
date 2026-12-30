@@ -3,15 +3,16 @@
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
     AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMark, ChangeMessage, ChangeOptions,
-    ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarksNote, MarksView,
-    NoFiles, NotMarked, Shows, Subject, TreeRow, Write, Wrote, fixtures,
+    ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarkWas, Marks,
+    MarksNote, MarksView, NoFiles, NotMarked, Operation, Shows, Subject, TreeRow, Write, Wrote,
+    fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, Goes, RowId, SelectedBy, Sends, StepId};
 use komrade_review_api::{
     AddComment, ChangeContent, ChangeFiles, ChangedFile, ContentChange, FileMarks, FileSince,
     FileStatus, FilesAtHead, FilesMarked, HeadsNow, LineRange, MarkError, MarkMoves, MarkRead,
-    MarkSeen, MarkSeenError, MarkViewed, Place, ReadState, Says, SinceSeen, Sits, Span, StampKind,
-    Stands, ThreadNow, Threads, Timestamp, UnmarkViewed,
+    MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, Place, ReadState, Says, SinceSeen, Sits,
+    Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed, ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -156,7 +157,9 @@ impl Window {
 
     /// Review did what it was asked for last.
     fn is_done(&mut self) -> Vec<ChangeEvent> {
-        self.state.handle(ChangeInput::Marked(Ok(())))
+        self.state.handle(ChangeInput::Marked(Ok(MarkWas::Viewed(
+            ViewState::NotViewed,
+        ))))
     }
 
     fn does(&mut self, command: ChangeCommand) -> Vec<ChangeEvent> {
@@ -867,9 +870,11 @@ fn a_change_that_was_marked_as_seen_and_not_as_read_says_so() {
     let refused = NotMarked::NotRead(MarkError::UnknownChange { repository, branch });
     let events = window.state.handle(ChangeInput::Marked(Err(refused)));
 
-    let [ChangeEvent::Say(toast)] = events.as_slice() else {
-        panic!("a toast says it, and not {events:?}");
-    };
+    let toast = events.iter().find_map(|event| match event {
+        ChangeEvent::Say(toast) => Some(toast),
+        _ => None,
+    });
+    let toast = toast.expect("a toast says it");
     assert_eq!(toast.title, "Marked as seen, but still unread");
 }
 
@@ -1011,5 +1016,38 @@ fn every_line_that_the_fixtures_call_new_is_one_that_its_change_adds_or_removes(
             drawn += window.new_lines().len();
         }
         assert_eq!(drawn, told as usize, "{}", fixture.change);
+    }
+}
+
+#[test]
+fn an_undo_of_a_mark_that_can_be_tried_again_says_so() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    let [step, other] = [not_viewed("b.rs"), viewed("b.rs")]
+        .map(|mark| Operation::Mark(Box::new(Marks { mark, then: None })));
+    for (why, tries_again) in [
+        (MarkViewedError::NoFiles, true),
+        (
+            MarkViewedError::NoSuchFile {
+                path: "b.rs".to_owned(),
+            },
+            false,
+        ),
+    ] {
+        window.state.handle(ChangeInput::Sets(Sends {
+            step: StepId::new("marks", 1),
+            goes: Goes::Back,
+            operation: step.clone(),
+            other: other.clone(),
+        }));
+        let refused = NotMarked::NotViewed(why);
+        let events = window.state.handle(ChangeInput::Marked(Err(refused)));
+        let toast = events.iter().find_map(|event| match event {
+            ChangeEvent::Say(toast) => Some(toast),
+            _ => None,
+        });
+        let toast = toast.expect("I am told");
+        assert_eq!(toast.title, "It was not taken back");
+        let says_so = toast.reason.ends_with(" ⌘Z tries it once more.");
+        assert_eq!(says_so, tries_again, "{toast:?}");
     }
 }

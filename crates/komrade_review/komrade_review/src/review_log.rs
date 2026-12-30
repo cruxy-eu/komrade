@@ -607,7 +607,8 @@ impl ReviewLog {
         Ok(thread)
     }
 
-    /// Puts back a thread that went, under its own numbers. The one on its place that was not sent goes.
+    /// Puts back a thread that went, under its own numbers. The one on its place that was not sent goes. A client that heard
+    /// no answer asks again, so one that is back already stays.
     pub fn restore(
         &mut self,
         thread: Thread,
@@ -615,6 +616,12 @@ impl ReviewLog {
         places: &mut Places,
     ) -> Result<Changed, CommentError> {
         let comment = thread.comment.id;
+        if self.threads.get(&thread.id) == Some(&thread) && self.not_sent(comment).is_ok() {
+            return Ok(Changed {
+                before: Some(thread.clone()),
+                thread,
+            });
+        }
         let went = (1..=self.last_thread).contains(&thread.id.0)
             && (1..=self.last_comment).contains(&comment.0)
             && !self.threads.contains_key(&thread.id)

@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree,
-    Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
+    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends,
+    ShownWorktree, StepId, Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom,
+    command_for, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
@@ -32,6 +33,7 @@ use crate::since::{Marks, Narrowing, Shows};
 use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
+use crate::undoing::{ForHistory, GoneChanges, MarkWas, Operation, StepNews};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
     Fold, Missing, NoFiles,
@@ -141,7 +143,7 @@ pub enum ChangeInput {
     /// The stream of the files of the worktree at `worktree` did not open.
     FilesRefused { worktree: String, refusal: Refusal },
     /// What came of [`ChangeEvent::MarkAsked`]. The mark itself comes on the stream of its change.
-    Marked(Result<(), NotMarked>),
+    Marked(Result<MarkWas, NotMarked>),
     /// What came of [`ChangeEvent::WholeFileAsked`]: what `head` has at `path`, or why nobody says it.
     FileRead {
         change: ChangeRef,
@@ -157,6 +159,13 @@ pub enum ChangeInput {
     Dismissed(ToastSubject),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
+    /// Take back this step, or set it again. What comes of it is told as [`StepNews::Came`].
+    Sets(Sends<Operation>),
+    /// Take back this step, which review did not answer yet. What comes of it is told the same way, unless the step
+    /// changed nothing.
+    TakeBack(StepId),
+    /// These changes left the inbox. Until that is said, one that review does not know may only be new to its daemon.
+    Gone(Vec<ChangeRef>),
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
@@ -308,7 +317,11 @@ impl ChangeInput {
     fn by(&self) -> SelectedBy {
         match self {
             Self::Show { by, .. } | Self::Tab { by, .. } => *by,
-            Self::Command(_) | Self::ShowWhatIsSaid(_) | Self::Dismissed(_) => SelectedBy::Me,
+            Self::Command(_)
+            | Self::ShowWhatIsSaid(_)
+            | Self::Dismissed(_)
+            | Self::Sets(_)
+            | Self::TakeBack(_) => SelectedBy::Me,
             Self::Window(_)
             | Self::Coded(_)
             | Self::Content { .. }
@@ -319,6 +332,7 @@ impl ChangeInput {
             | Self::FileRead { .. }
             | Self::Agents(_)
             | Self::Written(_)
+            | Self::Gone(_)
             | Self::CodeResized { .. }
             | Self::Counted(_)
             | Self::LooksFor(_) => SelectedBy::Itself,
@@ -422,6 +436,8 @@ pub enum ChangeEvent {
     Unsay(ToastSubject),
     /// I copied `text`, what I selected of the code.
     Copied { text: String },
+    /// What became of the steps that I can take back.
+    Step(StepNews),
     /// Review is to set or take back this mark. The answer is [`ChangeInput::Marked`].
     MarkAsked(ChangeMark),
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
@@ -710,6 +726,7 @@ pub struct ChangeState {
     /// Whether the new files alone are listed.
     narrowing: Narrowing,
     marking: Marking,
+    gone: GoneChanges,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -810,6 +827,7 @@ impl ChangeState {
             all: None,
             narrowing: Narrowing::default(),
             marking: Marking::default(),
+            gone: GoneChanges::default(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -861,6 +879,7 @@ impl ChangeState {
             | ChangeInput::Coded(_)
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
+            | ChangeInput::Gone(_)
             | ChangeInput::Counted(_) => KeysAre::MyWords,
             // The row that I am at has other changes now, as when another branch of its stack was pushed.
             ChangeInput::Show {
@@ -874,6 +893,8 @@ impl ChangeState {
             | ChangeInput::ShowWhatIsSaid(_)
             | ChangeInput::Dismissed(_)
             | ChangeInput::LooksFor(_)
+            | ChangeInput::Sets(_)
+            | ChangeInput::TakeBack(_)
             | ChangeInput::CodeResized { .. } => KeysAre::Commands,
         }
     }
@@ -896,7 +917,7 @@ impl ChangeState {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
                 let seen = self.subject.changes();
-                events.extend(self.stamping.was_written(answer, seen));
+                events.extend(self.stamping.was_written(answer, seen, &self.gone));
                 let before = self.before();
                 if self.list_what_was_not_sent() && before.shows == Shows::New {
                     self.renew_the_list(&before, Jumping::Stays);
@@ -909,6 +930,9 @@ impl ChangeState {
             // It said that I look.
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
+                for change in subject.changes() {
+                    self.gone.is_there(change);
+                }
                 self.stamping.goes_to(subject.row());
                 self.show(subject, by);
             }
@@ -941,11 +965,28 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                let asked = self.marking.answered(&answer);
-                if let (Some(ChangeMark::Seen(seen)), Ok(())) = (&asked, &answer) {
-                    self.read_what_i_saw(seen);
+                let asked = self.marking.answered(&answer, &self.gone);
+                events.push(Self::was_marked(asked.as_ref(), answer, &self.gone));
+            }
+            ChangeInput::Sets(Sends {
+                step,
+                goes,
+                operation,
+                other,
+            }) => {
+                let history = ForHistory { step, goes };
+                match (operation, other) {
+                    (Operation::Mark(marks), Operation::Mark(other)) => {
+                        self.marking.push_for(history, *marks, *other);
+                    }
+                    (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
-                events.push(Self::was_marked(asked.as_ref(), answer));
+            }
+            ChangeInput::Gone(changes) => self.gone.left(changes),
+            // It is one of either.
+            ChangeInput::TakeBack(step) => {
+                self.marking.push_back_of(step);
+                self.stamping.takes_back(step);
             }
             ChangeInput::Worktrees {
                 row,
@@ -1030,6 +1071,8 @@ impl ChangeState {
         events.extend(self.stamping.what_ended_since());
         events.extend(self.stamping.says_what_the_keys_are(were));
         events.extend(self.marking.go_on().map(ChangeEvent::MarkAsked));
+        let news = self.marking.news().into_iter().chain(self.stamping.news());
+        events.extend(news.map(ChangeEvent::Step));
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {

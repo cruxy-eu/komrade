@@ -311,7 +311,10 @@ fn undo_brings_back_what_i_wrote_and_the_answer_of_before_counts() {
     does(&mut state, QuestionsCommand::Submit, 0);
     assert!(row(&state).mine.is_some());
     does(&mut state, QuestionsCommand::Show(Filter::Open), 1);
-    does(&mut state, QuestionsCommand::TakeBackTheLast, 2);
+    let steps = state.answers_to_take_back();
+    let last = steps.last().expect("it is held").question.clone();
+    let take_back = QuestionsCommand::TakeBack(ItemId::Question(last));
+    does(&mut state, take_back, 2);
     assert_eq!(state.view().filter, Filter::Decided);
     assert_eq!(row(&state).another, Another::IsWritten);
     let writing = state.view().writing.as_ref().and_then(|it| it.here());
@@ -327,7 +330,9 @@ fn a_question_of_several_parts_is_answered_as_a_whole_and_undo_goes_a_part_back(
     does(&mut state, QuestionsCommand::Choose(1), 0);
     let part = |state: &QuestionsState| state.view().writing.as_ref().map(|it| it.part);
     assert_eq!(part(&state), Some(1));
-    does(&mut state, QuestionsCommand::TakeBackTheLast, 0);
+    let steps = state.answers_to_take_back();
+    let question = steps[0].question.clone();
+    does(&mut state, QuestionsCommand::TakeBackAPart(question), 0);
     assert_eq!(part(&state), Some(0));
     assert_eq!(row(&state).another, Another::IsWritten);
     does(&mut state, QuestionsCommand::Choose(1), 0);

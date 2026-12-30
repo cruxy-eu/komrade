@@ -16,7 +16,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
-use komrade_hq_change::fixtures::{Desk, SendingScene};
+use komrade_hq_change::fixtures::{Desk, RestoringScene, SendingScene};
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::fixtures::InboxOfAStream;
 use komrade_hq_inbox::ui::{Around, InboxPane};
@@ -78,6 +78,8 @@ pub(crate) enum Feed {
     FixturesQuestions(fixtures::QuestionsScene),
     /// The inbox that the state holds itself, where this comes of sending what I wrote on the code.
     FixturesSending(SendingScene),
+    /// The inbox that the state holds itself, where this comes of putting back what I took off.
+    FixturesRestoring(RestoringScene),
 }
 
 /// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
@@ -347,6 +349,10 @@ impl HqWindow {
                     desk: Desk::that_sends(sending),
                     ..Default::default()
                 },
+                Feed::FixturesRestoring(restoring) => fixtures::MadeUp {
+                    desk: Desk::that_restores(restoring),
+                    ..Default::default()
+                },
                 Feed::FixturesWithoutProject => fixtures::MadeUp {
                     projects: fixtures::Projects::None,
                     ..Default::default()
@@ -390,6 +396,7 @@ impl HqWindow {
             | Feed::FixturesTerminal(_)
             | Feed::FixturesQuestions(_)
             | Feed::FixturesSending(_)
+            | Feed::FixturesRestoring(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 // Nobody keeps how the tabs are laid out: the window does so itself.

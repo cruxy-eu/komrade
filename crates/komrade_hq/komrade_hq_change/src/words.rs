@@ -1,7 +1,7 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Refusal, Toast, ToastSubject, ToastTone, Zoom,
+    ChangeRef, Connection, FilePath, Goes, Refusal, Toast, ToastSubject, ToastTone, Zoom,
 };
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::{
@@ -13,7 +13,7 @@ use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 use crate::drafting::{Does, NotWritten};
 use crate::finding::{FOUND_AT_MOST, Found, FoundNote};
 use crate::list::{RowPlace, RowStands, StampRow};
-use crate::marking::{ChangeMark, NotMarked};
+use crate::marking::{Answered, ChangeMark, NotMarked};
 use crate::options::{DiffScope, FileTree};
 use crate::ring::InRow;
 use crate::sending::{Behind, CannotSend};
@@ -244,14 +244,31 @@ pub fn marks_note(marks: &MarksView) -> Option<String> {
     }
 }
 
+/// What the window says when something was not taken back, or not set again.
+pub(crate) fn not_gone(goes: Goes) -> &'static str {
+    match goes {
+        Goes::Back => "It was not taken back",
+        Goes::Again => "It was not set again",
+    }
+}
+
 /// What the window says when review did not set `asked`.
-pub(crate) fn nothing_marked(asked: Option<&ChangeMark>) -> &'static str {
-    match asked {
+pub(crate) fn nothing_marked(asked: Option<&Answered>) -> &'static str {
+    let Some(Answered { mark, history }) = asked else {
+        return "Nothing was marked";
+    };
+    match (history, mark) {
+        (Some(history), _) => not_gone(history.goes),
         // The mark before it was set.
-        Some(ChangeMark::Read(_)) => "Marked as seen, but still unread",
-        Some(ChangeMark::Seen(_) | ChangeMark::Viewed(_) | ChangeMark::NotViewed(_)) | None => {
-            "Nothing was marked"
-        }
+        (None, ChangeMark::Read(_)) => "Marked as seen, but still unread",
+        (
+            None,
+            ChangeMark::Seen(_)
+            | ChangeMark::NotSeen(_)
+            | ChangeMark::NotRead(_)
+            | ChangeMark::Viewed(_)
+            | ChangeMark::NotViewed(_),
+        ) => "Nothing was marked",
     }
 }
 
@@ -263,7 +280,8 @@ pub(crate) fn not_marked(why: &NotMarked) -> String {
         NotMarked::NotSeen(MarkSeenError::NotRead { reason })
         | NotMarked::NotAnswered { reason } => reason.clone(),
         NotMarked::NotSeen(error) => sentence(&error.to_string()),
-        NotMarked::NotRead(error) => sentence(&error.to_string()),
+        NotMarked::NotUnseen(error) => sentence(&error.to_string()),
+        NotMarked::NotRead(error) | NotMarked::NotUnread(error) => sentence(&error.to_string()),
         NotMarked::NotViewed(
             MarkViewedError::AnotherHead { .. } | MarkViewedError::AnotherBase { .. },
         ) => "The change moved on since, so the file may be another one.".to_owned(),
@@ -573,6 +591,18 @@ pub(crate) fn not_done(does: &Does) -> &'static str {
         Does::AskAgain => "It was not asked again",
     }
 }
+
+/// Why nothing was taken back or set again when what stands in the way passes.
+pub(crate) fn not_now(goes: Goes, why: &str) -> String {
+    let key = match goes {
+        Goes::Back => "⌘Z",
+        Goes::Again => "⇧⌘Z",
+    };
+    format!("{why} {key} tries it once more.")
+}
+
+/// Why nothing was taken back or set again when it is being sent.
+pub(crate) const GOES_TO_AN_AGENT: &str = "It goes to an agent now, so it stays as it is.";
 
 /// Why review did not write what I did.
 pub(crate) fn not_written(why: &NotWritten) -> String {

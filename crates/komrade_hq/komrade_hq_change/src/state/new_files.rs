@@ -7,11 +7,12 @@ use komrade_review_api::{MarkMoves, MarkRead, MarkSeen, MarkViewed, ReadState, U
 
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
-use crate::marking::{ChangeMark, NotMarked};
+use crate::marking::{Answered, ChangeMark, NotMarked};
 use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
 use crate::tree::TreeRow;
+use crate::undoing::{GoneChanges, InTheWay, MarkWas};
 use crate::view::ChangeView;
 use crate::words;
 
@@ -178,32 +179,25 @@ impl ChangeState {
         if matches!(files, Files::Unreadable) {
             return None;
         }
-        self.marking.push(ChangeMark::Seen(MarkSeen {
-            repository: on.repository.clone(),
-            branch: on.branch.clone(),
+        let ChangeRef { repository, branch } = on.clone();
+        let seen = ChangeMark::Seen(MarkSeen {
+            repository: repository.clone(),
+            branch: branch.clone(),
             head: head.clone(),
             base: base.clone(),
-        }));
-        Some(())
-    }
-
-    /// Review has my seen mark `seen`, and I have read as much. A read mark that is past what I saw stays: a change that
-    /// counts as read has one, and of any other one review looks.
-    pub(super) fn read_what_i_saw(&mut self, seen: &MarkSeen) {
-        let change = ChangeRef {
-            repository: seen.repository.clone(),
-            branch: seen.branch.clone(),
-        };
-        let state = self.held.get(&change).and_then(|held| held.heads.state);
-        if state == Some(ReadState::Read) {
-            return;
-        }
-        self.marking.push_next(ChangeMark::Read(MarkRead {
-            repository: change.repository,
-            branch: change.branch,
-            head: seen.head.clone(),
+        });
+        // I have read as much. A read mark that is past what I saw stays: a change that counts as read has one, and of any
+        // other one review looks.
+        let read = ChangeMark::Read(MarkRead {
+            repository,
+            branch,
+            head: head.clone(),
             moves: MarkMoves::Forward,
-        }));
+        });
+        let state = self.held.get(on).and_then(|held| held.heads.state);
+        let read = (state != Some(ReadState::Read)).then_some(read);
+        self.marking.push(seen, read, None);
+        Some(())
     }
 
     /// The file I am at is viewed as it is on the screen, or no longer when it was.
@@ -230,37 +224,48 @@ impl ChangeState {
             .will_be_viewed(change, path)
             .unwrap_or(is_viewed);
         let (repository, branch) = (change.repository.clone(), change.branch.clone());
-        let mark = match is_viewed {
-            true => ChangeMark::NotViewed(UnmarkViewed {
-                repository,
-                branch,
-                path: path.to_string(),
-            }),
-            false => ChangeMark::Viewed(MarkViewed {
-                repository,
-                branch,
-                head: head.clone(),
-                base: base.clone(),
-                path: path.to_string(),
-            }),
+        let viewed = MarkViewed {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            head: head.clone(),
+            base: base.clone(),
+            path: path.to_string(),
         };
-        self.marking.push(mark);
+        match is_viewed {
+            true => {
+                let not_viewed = ChangeMark::NotViewed(UnmarkViewed {
+                    repository,
+                    branch,
+                    path: path.to_string(),
+                });
+                self.marking.push(not_viewed, None, Some(viewed));
+            }
+            false => self.marking.push(ChangeMark::Viewed(viewed), None, None),
+        }
         Some(())
     }
 
-    /// What the window says of a mark that review did or did not set.
+    /// What the window says of the mark that review did or did not set.
     pub(super) fn was_marked(
-        asked: Option<&ChangeMark>,
-        answer: Result<(), NotMarked>,
+        asked: Option<&Answered>,
+        answer: Result<MarkWas, NotMarked>,
+        gone: &GoneChanges,
     ) -> ChangeEvent {
         let about = ToastSubject::new("marks");
         match answer {
-            Ok(()) => ChangeEvent::Unsay(about),
+            Ok(_) => ChangeEvent::Unsay(about),
             Err(why) => ChangeEvent::Say(Toast {
                 about,
                 tone: ToastTone::Failed,
                 title: words::nothing_marked(asked).to_owned(),
-                reason: words::not_marked(&why),
+                reason: {
+                    let reason = words::not_marked(&why);
+                    let history = asked.and_then(|it| it.history);
+                    match (history, InTheWay::of_marking(&why, gone)) {
+                        (Some(history), InTheWay::ForNow) => words::not_now(history.goes, &reason),
+                        (Some(_), InTheWay::ForGood) | (None, _) => reason,
+                    }
+                },
                 button: None,
             }),
         }

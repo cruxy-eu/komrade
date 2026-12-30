@@ -10,8 +10,8 @@ use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixture
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, CodePoint, DiffScope,
-    FOUND_AT_MOST, FileTree, Listing, MarksNote, MarksView, NotMarked, NotWritten, Press, Side,
-    Subject, TreeRow, Write,
+    DiffStyle, FOUND_AT_MOST, FileTree, Listing, MarksNote, MarksView, NotMarked, NotWritten,
+    Press, Side, Subject, TreeRow, Write,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
@@ -37,7 +37,7 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
-use komrade_review_client::{Attachment, Row, SourceStatus, StampKind};
+use komrade_review_client::{Attachment, DraftError, Row, SourceStatus, StampKind, WrittenText};
 use komrade_walkie_talkie_client::MailText;
 use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
 
@@ -1417,7 +1417,8 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let of_the_questions = komrade_hq_questions::COMMANDS.iter().map(|it| it.keys);
     let of_the_stamps = komrade_hq_change::STAMPS.iter().map(|it| it.keys);
     let with_a_key = commands.chain(of_the_mail).chain(of_the_questions);
-    let with_a_key = with_a_key.chain(of_the_stamps);
+    let of_the_history = komrade_hq::undoing::COMMANDS.iter().map(|it| it.keys);
+    let with_a_key = with_a_key.chain(of_the_stamps).chain(of_the_history);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
@@ -1548,6 +1549,202 @@ fn r_and_v_are_asked_of_review_and_shown_once_it_says_so() {
     };
     hq.handle(Input::Marked(Err(not_there)), morning());
     assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn the_history_takes_back_what_i_marked_and_what_i_wrote_in_turn_and_sets_it_again() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let stands = |hq: &Hq| {
+        let marks = hq.view().side.marks.clone().expect("files that changed");
+        (marks.viewed, marks.new, hq.view().stamps.not_sent)
+    };
+    let mut stood = vec![stands(&hq)];
+    keys(&mut hq, &["v"], morning(), made_up);
+    stood.push(stands(&hq));
+    mark(&mut hq, 3);
+    keys(&mut hq, &["w"], morning(), made_up);
+    stood.push(stands(&hq));
+    keys(&mut hq, &["escape", "r"], morning(), made_up);
+    stood.push(stands(&hq));
+    assert!(stood.windows(2).all(|it| it[0] != it[1]), "{stood:?}");
+
+    for stood in stood.iter().rev().skip(1) {
+        keys(&mut hq, &["cmd-z"], morning(), made_up);
+        assert_eq!(stands(&hq), *stood);
+    }
+    assert_eq!(hq.command_for("cmd-z"), None);
+    for stood in &stood[1..] {
+        keys(&mut hq, &["cmd-shift-z"], morning(), made_up);
+        assert_eq!(stands(&hq), *stood);
+    }
+    assert_eq!(hq.command_for("cmd-shift-z"), None);
+    assert_eq!(hq.view().toasts.len(), 0);
+}
+
+#[test]
+fn r_and_then_undo_brings_back_what_was_new_and_the_dot_of_the_card() {
+    let first = fixtures::snapshot();
+    let made_up = &mut fixtures::MadeUp {
+        inbox: komrade_hq_inbox::fixtures::InboxOfAStream::of(&first),
+        ..Default::default()
+    };
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let stands = |hq: &Hq| {
+        let view = hq.view();
+        let new = view.side.marks.as_ref().map(|it| it.new);
+        let tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+        let selected = tiles.into_iter().find(|it| it.selected);
+        (new, selected.expect("the workspace I am in").dot)
+    };
+    let before = stands(&hq);
+    assert!(before.1.is_some());
+
+    // One key right after the other, and review answers both later.
+    let asked = press(&mut hq, "r");
+    assert_eq!(press(&mut hq, "cmd-z"), []);
+    for effect in asked {
+        for answer in made_up.answers(effect, morning()) {
+            does(&mut hq, answer, made_up);
+        }
+    }
+    assert_eq!(stands(&hq), before);
+    assert_eq!(hq.command_for("cmd-z"), None, "it was one step");
+
+    keys(&mut hq, &["cmd-shift-z"], morning(), made_up);
+    assert_eq!(stands(&hq), (Some(None), None), "nothing is new or unread");
+    keys(&mut hq, &["cmd-z"], morning(), made_up);
+    assert_eq!(stands(&hq), before);
+    assert_eq!(hq.view().toasts.len(), 0);
+}
+
+#[test]
+fn v_and_then_undo_at_once_takes_back_the_v() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let made_up = &mut fixtures::MadeUp::default();
+    let viewed = |hq: &Hq| hq.view().side.marks.as_ref().map(|it| it.viewed);
+    let before = viewed(&hq);
+    let asked = press(&mut hq, "v");
+    assert_eq!(press(&mut hq, "cmd-z"), [], "it waits for the answer");
+    let [Effect::MarkChange(_)] = &asked[..] else {
+        panic!("review is asked for a mark, and not {asked:?}");
+    };
+    for effect in asked {
+        for answer in made_up.answers(effect, morning()) {
+            does(&mut hq, answer, made_up);
+        }
+    }
+    assert_eq!(viewed(&hq), before);
+    assert_eq!(hq.command_for("cmd-z"), None);
+    assert!(hq.command_for("cmd-shift-z").is_some());
+}
+
+#[test]
+fn the_steps_about_a_change_go_when_it_leaves_the_inbox() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    keys(&mut hq, &["v"], morning(), made_up);
+    assert!(hq.command_for("cmd-z").is_some());
+    let StreamMessage::Snapshot(mut empty) = fixtures::snapshot() else {
+        panic!("it starts with a snapshot");
+    };
+    empty.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Resync(empty)), morning());
+    assert!(hq.command_for("cmd-z").is_some(), "it may be on its way");
+    hq.handle(
+        Input::TimePassed,
+        morning() + chrono::TimeDelta::seconds(10),
+    );
+    assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
+fn words_of_mine_on_a_change_that_left_are_handed_to_me_when_i_undo_what_i_did_with_them() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    mark(&mut hq, 3);
+    keys(&mut hq, &["c"], morning(), made_up);
+    let words = WrittenText::new("Is this right?");
+    let typed = ChangeCommand::WordsTyped { words };
+    does(&mut hq, Input::Command(Command::Change(typed)), made_up);
+    keys(&mut hq, &["enter"], morning(), made_up);
+    let StreamMessage::Snapshot(mut empty) = fixtures::snapshot() else {
+        panic!("it starts with a snapshot");
+    };
+    empty.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Resync(empty)), morning());
+    hq.handle(
+        Input::TimePassed,
+        morning() + chrono::TimeDelta::seconds(10),
+    );
+
+    let asked = press(&mut hq, "cmd-z");
+    let [Effect::Draft(Write::Delete(gone))] = &asked[..] else {
+        panic!("review is asked, and not {asked:?}");
+    };
+    let refused = NotWritten::Refused(DraftError::UnknownChange {
+        repository: gone.repository.clone(),
+        branch: gone.branch.clone(),
+    });
+    hq.handle(Input::Drafted(Err(refused)), morning());
+
+    let toasts = hq.view().toasts;
+    let [toast] = toasts else {
+        panic!("one toast, and not {toasts:?}");
+    };
+    assert_eq!(toast.toast.title, "It was not taken back");
+    let Some(ToastButton::Copies(button)) = &toast.toast.button else {
+        panic!("it has my words");
+    };
+    assert_eq!(button.copies, "Is this right?");
+    assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
+fn the_made_up_review_refuses_to_put_a_stamp_back_in_both_ways() {
+    use komrade_hq_change::fixtures::{Desk, RestoringScene};
+    for (scene, has_copy) in [
+        (RestoringScene::NoFiles, false),
+        (RestoringScene::Refused, true),
+    ] {
+        let made_up = &mut fixtures::MadeUp {
+            desk: Desk::that_restores(scene),
+            ..Default::default()
+        };
+        let mut hq = over_the_fixtures();
+        open_changes(&mut hq);
+        let point = |column| CodePoint {
+            row: 12,
+            side: Side::Unified,
+            column,
+        };
+        let press = Press::Place;
+        let style = DiffStyle::Unified;
+        for command in [
+            ChangeCommand::LayOut { style },
+            ChangeCommand::Press {
+                at: point(11),
+                press,
+            },
+            ChangeCommand::Drag { to: point(19) },
+            ChangeCommand::Release,
+        ] {
+            does(&mut hq, Input::Command(Command::Change(command)), made_up);
+        }
+        keys(&mut hq, &["u", "cmd-z"], morning(), made_up);
+
+        let [toast] = hq.view().toasts else {
+            panic!("one toast says it");
+        };
+        assert_eq!(toast.toast.title, "It was not taken back");
+        assert_eq!(toast.toast.button.is_some(), has_copy);
+        assert_eq!(hq.command_for("cmd-z").is_some(), !has_copy);
+    }
 }
 
 #[test]
@@ -3043,7 +3240,18 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
     assert_eq!(hq.view().front, Screen::Workspace);
     assert_eq!(hq.view().questions.waits, waits - 1);
     assert!(hq.view().questions.leaves.is_some());
-    keys(&mut hq, &["cmd-z"], noon(), made_up);
+    assert_eq!(
+        hq.command_for("cmd-shift-z"),
+        None,
+        "nothing was taken back"
+    );
+    keys(&mut hq, &["/"], noon(), made_up);
+    assert_eq!(hq.focus(), Focus::Text);
+    assert_eq!(hq.command_for("cmd-z"), None, "it is about what I type");
+    keys(&mut hq, &["escape", "cmd-k"], noon(), made_up);
+    let offers = under(&hq, "Commands");
+    assert!(offers.contains(&"Undo") && !offers.contains(&"Redo"));
+    keys(&mut hq, &["escape", "cmd-z"], noon(), made_up);
     assert_eq!(hq.view().questions.leaves, None);
     assert_eq!(hq.view().questions.waits, waits);
     assert_eq!(
@@ -3051,6 +3259,23 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
         None,
         "nothing is left to take back"
     );
+}
+
+#[test]
+fn for_five_seconds_after_an_answer_left_the_key_says_that_it_is_too_late() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    keys(&mut hq, &["1", "escape", "escape"], noon(), made_up);
+    let left = noon() + LEAVES_AFTER;
+    hq.handle(Input::TimePassed, left);
+
+    keys(&mut hq, &["cmd-z"], left, made_up);
+
+    let toasts = hq.view().toasts.iter();
+    let toasts: Vec<_> = toasts.map(|it| it.toast.title.as_str()).collect();
+    assert_eq!(toasts, ["Too late, it has gone to the agent"]);
+    hq.handle(Input::TimePassed, left + komrade_hq_questions::TOO_LATE_FOR);
+    assert_eq!(hq.command_for("cmd-z"), None);
 }
 
 #[test]

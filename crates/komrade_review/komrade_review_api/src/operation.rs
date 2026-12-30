@@ -105,8 +105,7 @@ pub enum RefreshError {
 ///
 /// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…", "moves": "anywhere" }`
 ///
-/// It answers with the read mark that there was before, or `null`. The read state of the change on the inbox and on the stream
-/// of the change follows from it.
+/// It answers with [`MarkedRead`]. The read state of the change on the inbox and on the stream of the change follows from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkRead {
     pub repository: Repository,
@@ -114,6 +113,15 @@ pub struct MarkRead {
     pub head: String,
     #[serde(default)]
     pub moves: MarkMoves,
+}
+
+/// What came of [`MarkRead`]: `{ "was": "9f86d081…", "is": "60303ae2…" }`. The mark stayed when both are the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkedRead {
+    /// The read mark before, or `null`.
+    pub was: Option<String>,
+    /// Where it is now: not at the head that was asked for when it only moves forward and is past that.
+    pub is: String,
 }
 
 /// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`.
@@ -130,7 +138,7 @@ pub enum MarkMoves {
 impl Operation for MarkRead {
     type Feature = Review;
     const NAME: &'static str = "mark-read";
-    type Answer = Option<String>;
+    type Answer = MarkedRead;
     type Error = MarkError;
 }
 

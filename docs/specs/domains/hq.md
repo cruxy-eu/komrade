@@ -976,7 +976,9 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
-  What did not leave yet comes before a question that I left for later, and before a part while the line at the top says what leaves, so that the key takes back what the line names.
+  An answer and a question for later are steps of [the one history of the window](#undo-and-redo), and a part is taken back only at its question.
+  What did not leave yet comes before a question that I left for later, and before a part while the line at the top names it, so that the key takes back what the line names.
+  "Undo" next to an answer takes back that answer, whatever I did after it.
   I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
   Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
@@ -1295,7 +1297,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   A mark that is past that head already stays.
   When review does not set the seen mark, it is not asked for the read mark either.
 - **`R` only ever sets.**
-  Pressed again it takes nothing back: [undo](#undo-and-redo) does, once it is there for the marks, with both in one step.
+  Pressed again it takes nothing back: [undo](#undo-and-redo) does, with both marks in one step.
 - **A mark is shown once review says that it is there**, and a toast says why when it is not.
 
 ### Every file
@@ -1794,34 +1796,60 @@ Undo reverses what I set, and never what happened.
 | Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
 | An answer to a question, [until it leaves](#taking-an-answer-back). | An answer that left. | Its agent may have read it. I send another one after it. |
 | Changing a setting. | Moving through the list or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
-| Later, in a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
+| In a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, opening a thread again. | Resolving a thread. | Its agent has it already. "Open again" makes [a new stamp of it](reviewing.md#what-an-agent-does-with-stamps). |
+| | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
   `komrade_hq_shell` holds it, because a step may be about any feature.
   It is lost when the app quits, and nothing of it is kept or sent anywhere.
 - **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
   The oldest step goes when a new one would be one too many.
-- **One gesture is one step**, because one gesture is one operation.
+- **One gesture is one step**, also `R`, which sets two marks.
+  `⌘Z` takes back the seen mark and the read mark together, and `⇧⌘Z` sets both again.
+  A read mark that `R` did not move stays: it was at that head already, or past it.
+  When nobody answers for the second of the two, the step stays, and the same key asks for both once more.
 - **A step is an operation and its inverse.**
   The app does not guess the inverse.
-  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
+  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, with the one that is there now, and the seen mark that a `mark-seen` replaced.
   Undo sends the operation that puts that back.
-  An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes when it leaves.
+  An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes five seconds after it left.
+  Until then `⌘Z` says that it is [too late](#taking-an-answer-back), unless I set something after it.
+- **A step is in the history from the key on**, and waits there for what its answer says was there before.
+  `⌘Z` right after a key takes back what that key did, and never the step before it: its undo is asked for as soon as the answer is there, before whatever I do next.
 - **A stamp that I took off or replaced comes back as it was**, with its number and its words, in one step.
+  So does a new stamp that I take back and set again: it keeps its number.
 - **Sending drops the steps of what was sent**, so `⌘Z` leaves a stamp that is on its way.
-- **A step that is refused goes**, and a [toast](#toasts) says so.
+  The steps of a stamp that it had replaced go with it.
+  An undo or a redo that waits while its stamp is taken to be sent is not done, and a toast says so: the mail may refuse the stamp, and then it is mine again as it was.
+- **A step that is refused goes**, and a [toast](#toasts) says "It was not taken back" or "It was not set again", with why.
+- **A step stays when what stands in its way passes**: review holds no files of the change now, could not read the file or what I wrote, or could not save.
+  So does one that nobody answered, and one whose stamp is on its way from another window.
+  That review does not know the change passes too, until the change left the inbox: a daemon that just started has yet to find it.
+  It is the same for a mark and for a stamp.
+  The toast says why, and that the same key tries it once more.
+- **An undo never loses my words.**
+  When a step that has some goes because it was refused, its toast has them, with "Copy my words", and nothing that is said later takes its place.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
-- **A new change ends what could be redone.**
+- **Whatever new I set ends what could be redone**, also while a redo waits for its answer: without one it cannot be tried again then.
 - **One undo or redo goes out at a time.**
   While one waits for its answer, `⌘Z` and `⇧⌘Z` do nothing.
 - **A step goes with its change.**
-  When a change leaves the inbox, the steps about it are dropped.
+  When a change leaves the inbox, the steps about it are dropped, except those that have words of mine: undoing one of these hands me the words.
+  One that only goes to another row, or that a daemon that just started has yet to say, did not leave.
 - **It survives a stream that drops, and a daemon that starts again.**
   Marks are kept by the daemon, so a step still fits what the daemon holds.
 - **Undo puts back what I had set, even if the change moved on.**
   Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
-- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text.**
+- **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text**, and while I am in a terminal they are none of the window's.
+- **An answer that the line at the top names comes first**, whatever I set after it, so `⌘Z` takes back what the line names.
+  One that did not leave yet and that its own row tells of comes before what I set after it too, but not before a part of a question that I answered after it.
+- **A part of a question that I answered has its place among the steps**, the last thing first.
+  It is taken back only [at its question](#taking-an-answer-back): elsewhere it is passed over and stays, and in the table of the questions `⌘Z` does nothing while it is the last.
+  It is taken back also while an undo or a redo waits for its answer, since it leaves by itself.
+- *Assumed*: **an answer that I took back is not set again by `⇧⌘Z`.**
+  What I said is a draft at its question then, and `⏎` gives it again.
+- *Assumed*: **an undo that nobody answered stays where it was**, also when I set something new meanwhile, so I can try it again.
 
 The sidebar has no "dismiss": a workspace leaves it when it is archived or removed, a pull request when it is merged or closed, and nothing I press in it removes one.
 
@@ -1988,7 +2016,7 @@ The app holds one aggregate, and it is all in memory.
 | **Root** | `Hq`, in `komrade_hq`: the state of one window. It is the shell and every feature side by side: `Shell`, `InboxState`, `ChangeState` and the state of each other feature, each of its own crate. |
 | **Identifier** | The window. There is one. |
 | **Entities** | None. |
-| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, and later focus mode and the [undo history](#undo-and-redo). In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
+| **Value objects** | In the shell: the screen in front, where the keys are, the state of the connection, the tabs and the panes of each workspace, the panels that are shown, the state of the palette, the [undo history](#undo-and-redo), and later focus mode. In the inbox: the selection, what is collapsed, the search, `Workspaces` or `Inbox`, the window of time, whether only items with a pull request are shown, and what the inbox last sent, as the wire types hold it. In the change: the row it shows, what each row changes, the file I am at, how I want a diff laid out, what is selected or which line is marked, the ring while it is open, and what I say while it listens. In the terminal: the grid of each session whose tab I looked at. In the dialog: its fields and what the input was read as. In each place: what it shows, and what is selected in it. |
 | **Store** | None. It is live state, and a window that opens again starts from what the stream brings. |
 
 Three small things outlive the window, and each is a root of its own:
@@ -2038,7 +2066,7 @@ Decided:
 - Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
 - Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
 - The time filter narrows `Workspaces` and `Inbox` alike, the last line of the list says what it leaves out, and a search looks past it.
-- Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
+- Undo and redo work in memory, in the app, for what I set: my answers, the marks and what I write in a draft, and later the settings.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.
 

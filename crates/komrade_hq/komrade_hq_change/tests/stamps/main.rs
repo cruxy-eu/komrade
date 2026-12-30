@@ -1,6 +1,7 @@
 //! Stamps and words of mine on the code, driven as the app drives the state, with a made-up review that answers.
 
 mod list;
+mod undoing;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -9,11 +10,12 @@ use komrade_hq_change::fixtures::{self, Desk};
 use komrade_hq_change::ring::{Opens, RingInput, Way, WindowPoint};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    CodePoint, DiffScope, DiffStyle, FilesView, ListCommand, NotWritten, Press, RingOn, Side,
-    Subject, Write,
+    CodePoint, DiffScope, DiffStyle, FilesView, ListCommand, NotWritten, Operation, Press, RingOn,
+    Side, Subject, Write,
 };
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
+    Attention, ChangeRef, FilePath, Focus, History, RowId, SelectedBy, Toast, ToastButton,
+    ToastTone,
 };
 use komrade_review_api::{
     AddComment, ChangeFiles, Columns, DraftError, Given, NamedThread, Place, Says, Sits, Span,
@@ -86,6 +88,7 @@ fn message(patch: &str, threads: &[ThreadNow]) -> ChangeMessage {
 struct Desktop {
     change: ChangeState,
     desk: Desk,
+    history: History<Operation>,
 }
 
 impl Desktop {
@@ -101,6 +104,7 @@ impl Desktop {
         let mut this = Self {
             change,
             desk: Desk::default(),
+            history: History::default(),
         };
         this.arrives(message(patch, &[]));
         this.run(ChangeCommand::LayOut { style });
@@ -120,7 +124,19 @@ impl Desktop {
 
     /// Runs `command`, and answers nothing.
     fn run(&mut self, command: ChangeCommand) -> Vec<ChangeEvent> {
-        self.change.handle(ChangeInput::Command(command))
+        self.takes(ChangeInput::Command(command))
+    }
+
+    /// Takes in `input`, and returns what happened but for what the history hears, as it does in the app.
+    fn takes(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
+        let mut others = Vec::new();
+        for event in self.change.handle(input) {
+            match event {
+                ChangeEvent::Step(news) => news.tell(&mut self.history),
+                other => others.push(other),
+            }
+        }
+        others
     }
 
     /// Runs what `key` does, and answers whatever review is asked for.
@@ -144,7 +160,11 @@ impl Desktop {
             for event in events {
                 if let ChangeEvent::WriteAsked(write) = &event {
                     let answer = self.desk.write(write.clone(), Timestamp::UNIX_EPOCH);
-                    next.extend(self.change.handle(ChangeInput::Written(answer)));
+                    if let Write::Restore(_) = write {
+                        let message = self.desk.threads_on(&change_of());
+                        self.arrives(message);
+                    }
+                    next.extend(self.takes(ChangeInput::Written(answer)));
                 }
                 said.push(event);
             }

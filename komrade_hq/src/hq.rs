@@ -15,8 +15,8 @@ use komrade_control_api::StreamMessage;
 use komrade_hq_change::ring::RingInput;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
-    ChangeState, ChangeView, FileTree, FilesMessage, NotMarked, NotRead, NotWritten, SideView,
-    StampsView, Subject, Write, Wrote,
+    ChangeState, ChangeView, FileTree, FilesMessage, MarkWas, NotMarked, NotRead, NotWritten,
+    Operation, SideView, StampsView, StepNews, Subject, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -32,13 +32,13 @@ use komrade_hq_questions::{
 };
 use komrade_hq_replies::{Came, Replies, RepliesEvent, RepliesInput, RequestNumber};
 use komrade_hq_shell::{
-    Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, KeyLine, LayoutAnswer,
-    LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page, PaletteCommand,
-    PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy, SessionMenuView,
-    SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, ShownToast,
-    StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView, Timestamp, Toast,
-    ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key, key_lines,
-    offered, repeats,
+    Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, History, KeyLine,
+    LayoutAnswer, LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page,
+    PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy,
+    SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
+    ShownToast, StartAnswer, Step, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView,
+    Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key,
+    key_lines, offered, repeats,
 };
 use komrade_hq_start::{
     NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
@@ -62,6 +62,7 @@ use crate::factories::{
 use crate::fronts::{Fronts, LeftInFront};
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
+use crate::undoing::{self, HistoryCommand};
 
 /// What reaches the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,8 +149,9 @@ pub enum Input {
     },
     /// What came of [`Effect::Draft`]: what review did, or why it did nothing.
     Drafted(Result<Wrote, NotWritten>),
-    /// What came of [`Effect::MarkChange`]: nothing to say, as the stream of the change brings the mark, or why there is none.
-    Marked(Result<(), NotMarked>),
+    /// What came of [`Effect::MarkChange`]: what was there before, or why there is no mark. The mark comes on the stream of the
+    /// change.
+    Marked(Result<MarkWas, NotMarked>),
     /// What came of adding `repository` to `workspace`, which [`Effect::AddRepository`] asked for.
     Addition {
         workspace: WorkspaceAddress,
@@ -233,6 +235,8 @@ pub enum Command {
     Start(StartCommand),
     /// Something I did with the switch of factories.
     Factories(FactoriesCommand),
+    /// I take back what I set, or set it again.
+    History(HistoryCommand),
     /// Something I did in the command palette.
     Palette(PaletteCommand),
 }
@@ -483,6 +487,10 @@ pub enum Routed {
     Mail(MailInput),
     Replies(RepliesInput),
     Questions(QuestionsInput),
+    /// What became of what I did, for the history.
+    History(StepNews),
+    /// The steps about these changes go out of the history.
+    ForgetSteps(Vec<ChangeRef>),
     Task(Effect),
     /// Hand the terminals [`TerminalInput::Woke`] at this moment.
     WakeTheTerminals(Timestamp),
@@ -568,6 +576,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Task(Effect::ScrollQuestion(toward))]
         }
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
+        Event::Inbox(InboxEvent::ChangesGone(changes)) => vec![
+            Routed::ForgetSteps(changes.clone()),
+            Routed::Change(ChangeInput::Gone(changes)),
+        ],
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
@@ -927,6 +939,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
         Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
         Event::Change(ChangeEvent::WriteAsked(write)) => vec![Routed::Task(Effect::Draft(write))],
+        Event::Change(ChangeEvent::Step(news)) => vec![Routed::History(news)],
         Event::Change(ChangeEvent::MarkAsked(mark)) => vec![Routed::Task(Effect::MarkChange(mark))],
         Event::Change(ChangeEvent::FieldOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
@@ -1027,7 +1040,9 @@ pub struct Hq {
     mail: MailState,
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
-    questions: QuestionsState,
+    pub(crate) questions: QuestionsState,
+    /// What `⌘Z` takes back.
+    pub(crate) history: History<Operation>,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -1068,6 +1083,7 @@ impl Hq {
             mail: MailState::new(),
             replies: Replies::default(),
             questions: QuestionsState::default(),
+            history: History::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
                 ..TerminalConfig::default()
@@ -1152,6 +1168,8 @@ impl Hq {
             let close = Routed::Change(ChangeInput::Command(close));
             self.take(close, now, &mut effects);
         }
+        let answers = self.questions.answers_to_take_back();
+        self.history.answers_are(answers);
         self.show_the_palette();
         // I may be at a session again, where a second one would be typed.
         if enters && self.shell.front() == Screen::Workspace {
@@ -1187,6 +1205,10 @@ impl Hq {
             }
             Input::Command(Command::Mail(command)) => {
                 vec![Routed::Mail(MailInput::Command(command))]
+            }
+            Input::Command(Command::History(command)) => {
+                let goes = self.goes_through_the_history(command);
+                goes.into_iter().collect()
             }
             Input::Command(Command::Questions(command)) => {
                 vec![Routed::Questions(QuestionsInput::Command(command))]
@@ -1477,10 +1499,12 @@ impl Hq {
         let of_the_terminal = of_the_terminal.filter(|_| !is_covered);
         let of_the_mail = self.mail.commands().into_iter();
         let of_the_questions = self.questions.commands().into_iter();
+        let of_the_history = offered(undoing::COMMANDS, self).into_iter();
         let mut commands: Vec<Offer<Command>> = of_the_switch
             .map(|offer| offer.map(Command::Factories))
             .chain(of_the_inbox.map(|offer| offer.map(Command::Inbox)))
             .chain(of_the_shell.map(|offer| offer.map(Command::Shell)))
+            .chain(of_the_history.map(|offer| offer.map(Command::History)))
             .chain(of_the_questions.map(|offer| offer.map(Command::Questions)))
             .chain(of_the_mail.map(|offer| offer.map(Command::Mail)))
             .chain(of_the_change.map(|offer| offer.map(Command::Change)))
@@ -1610,6 +1634,20 @@ impl Hq {
             Routed::Terminal(input) => {
                 let events = self.terminal.handle(input, now);
                 events.into_iter().map(Event::Terminal).collect()
+            }
+            Routed::History(news) => {
+                news.tell(&mut self.history);
+                Vec::new()
+            }
+            Routed::ForgetSteps(changes) => {
+                // One with words of mine stays: taking it back says that the change is gone, and has the words.
+                let is_gone = |step: &Step<Operation>| {
+                    let both = [&step.sets, &step.puts_back];
+                    changes.contains(&step.sets.change())
+                        && both.iter().all(|it| it.words().is_none())
+                };
+                self.history.drop_steps(is_gone);
+                Vec::new()
             }
             Routed::Keep => {
                 effects.push(Effect::Keep(self.settings()));
@@ -1838,20 +1876,13 @@ impl Hq {
                 false => self.inbox.command_for(key, focus).map(Command::Inbox),
             })
             .or_else(|| self.in_the_tab(key, focus))
-            .or_else(|| self.takes_an_answer_back(key, focus))
+            .or_else(|| self.of_the_history(key, focus))
             .or_else(|| self.shell.dismissed_by(key).map(Command::Shell))
             .or_else(|| match self.is_in_the_place() {
                 true => self.questions.goes_back_by(key).map(Command::Questions),
                 false => None,
             })
             .or_else(|| self.shell.left_by(key).map(Command::Shell))
-    }
-
-    /// An answer that did not leave yet can be taken back from anywhere.
-    fn takes_an_answer_back(&self, key: &str, focus: Focus) -> Option<Command> {
-        let command = self.questions.command_for(key, focus);
-        let command = command.filter(|it| *it == QuestionsCommand::TakeBackTheLast);
-        command.map(Command::Questions)
     }
 
     /// Whether the keys are in the place that is in front, and not in the list next to it.
@@ -2020,6 +2051,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
         Command::Factories(_) => false,
+        Command::History(command) => repeats(undoing::COMMANDS, command),
         Command::Palette(command) => command.repeats(),
     }
 }
@@ -2034,6 +2066,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain(key_lines(komrade_hq_change::STAMPS))
         .chain(key_lines(komrade_hq_questions::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
+        .chain(key_lines(undoing::COMMANDS))
         .collect();
     // What a terminal and the code can both do has one line.
     for line in key_lines(komrade_hq_terminal::COMMANDS) {
@@ -2053,7 +2086,7 @@ pub mod fixtures {
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::fixtures::Desk;
-    use komrade_hq_change::{ChangeMark, NotRead};
+    use komrade_hq_change::{ChangeMark, MarkWas, NotRead, Write};
     use komrade_hq_inbox::fixtures::InboxOfAStream;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
@@ -2336,23 +2369,47 @@ pub mod fixtures {
                     self.attached.insert(attach, session);
                     said.map(|said| says(attach, said)).chain(selects).collect()
                 }
+                Effect::Draft(Write::Restore(restore)) => {
+                    let change = ChangeRef {
+                        repository: restore.repository.clone(),
+                        branch: restore.branch.clone(),
+                    };
+                    let written = self.desk.write(Write::Restore(restore), now);
+                    let message = Box::new(self.desk.threads_on(&change));
+                    vec![Input::Change { change, message }, Input::Drafted(written)]
+                }
                 Effect::Draft(write) => vec![Input::Drafted(self.desk.write(write, now))],
                 Effect::MarkChange(ChangeMark::Read(read)) => {
                     let change = ChangeRef {
                         repository: read.repository,
                         branch: read.branch,
                     };
-                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
-                    let said = said.map(Input::Review).into_iter();
-                    said.chain([Input::Marked(Ok(()))]).collect()
+                    let is = Some(read.head.clone());
+                    let mut inbox = self.inbox.as_mut();
+                    let said = inbox.as_mut().and_then(|it| it.read(&change, &read.head));
+                    // One that no row has unread was read already.
+                    let was = is.clone().filter(|_| said.is_none());
+                    let went = Input::Marked(Ok(MarkWas::Read { was, is }));
+                    said.map(Input::Review).into_iter().chain([went]).collect()
+                }
+                Effect::MarkChange(ChangeMark::NotRead(mark)) => {
+                    let change = ChangeRef {
+                        repository: mark.repository,
+                        branch: mark.branch,
+                    };
+                    let unread = self.inbox.as_mut().and_then(|it| it.unread(&change));
+                    let (was, said) = unread.unzip();
+                    let went = Input::Marked(Ok(MarkWas::Read { was, is: None }));
+                    said.map(Input::Review).into_iter().chain([went]).collect()
                 }
                 Effect::MarkChange(mark) => {
-                    let (change, message) = self.desk.mark(mark);
+                    let (change, message, was) = self.desk.mark(mark);
                     let message = Box::new(message);
-                    vec![Input::Change { change, message }, Input::Marked(Ok(()))]
+                    vec![Input::Change { change, message }, Input::Marked(Ok(was))]
                 }
-                Effect::MarkRead { change, .. } => {
-                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
+                Effect::MarkRead { change, head } => {
+                    let inbox = self.inbox.as_mut();
+                    let said = inbox.and_then(|inbox| inbox.read(&change, &head));
                     said.map(Input::Review).into_iter().collect()
                 }
                 Effect::Resize { attach, size, .. } => {

@@ -14,7 +14,9 @@ use crate::event::ReviewEvent;
 use crate::files::FilesAtHead;
 use crate::gone::Keeping;
 use crate::marks::{ChangeMarks, CommitsSince, ViewState};
-use crate::request::{Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, Ticket};
+use crate::request::{
+    Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, MarkedRead, Ticket,
+};
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::CommitId;
 
@@ -75,22 +77,25 @@ impl Review {
         };
     }
 
-    /// Sets the read mark of `change` to `head`, and returns the one it replaced.
+    /// Sets the read mark of `change` to `head`.
     fn mark_read(
         &mut self,
         change: ChangeId,
         head: CommitId,
         outputs: &mut Vec<Output>,
-    ) -> Result<Option<CommitId>, MarkError> {
+    ) -> Result<MarkedRead, MarkError> {
         if self.changes.get(&change).is_none() {
             return Err(MarkError::UnknownChange { change });
         }
-        let replaced = self.marks_to_set(&change).mark_read(head.clone());
-        if replaced.as_ref() != Some(&head) {
+        let was = self.marks_to_set(&change).mark_read(head.clone());
+        if was.as_ref() != Some(&head) {
             self.keep_marks_of(&change, outputs);
-            outputs.push(Output::Emit(ReviewEvent::ChangeRead { change, head }));
+            outputs.push(Output::Emit(ReviewEvent::ChangeRead {
+                change,
+                head: head.clone(),
+            }));
         }
-        Ok(replaced)
+        Ok(MarkedRead { was, is: head })
     }
 
     /// Removes the read mark of `change`, and returns it.

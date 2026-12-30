@@ -12,7 +12,7 @@ use super::*;
 
 const ROW: &str = "worktree:/work/greeting";
 
-fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
+pub(super) fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
     let sessions = sessions.iter().map(|(id, name)| SessionName {
         id: SessionId::from(*id),
         name: (*name).to_owned(),
@@ -84,7 +84,7 @@ fn sending(comments: &[u32], request: &str) -> Sending {
     }
 }
 
-fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
+pub(super) fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
     Ok(Wrote::Taken {
         sending: Box::new(sending(comments, request)),
         since,

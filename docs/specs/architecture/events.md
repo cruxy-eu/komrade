@@ -98,7 +98,7 @@ What I marked:
 
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
-| `ChangeRead` | The change, and the head. | I read the change, up to this commit. | HQ sends `mark-read`, with the head I had on the screen. | The inbox writes the read state of its item again. In the same step review saves `ChangeMarks`, works out unread for both heads, and answers with the mark it replaced. |
+| `ChangeRead` | The change, and the head. | I read the change, up to this commit. | HQ sends `mark-read`, with the head I had on the screen. | The inbox writes the read state of its item again. In the same step review saves `ChangeMarks`, works out unread for both heads, and answers with the mark it replaced and the one that is there now. |
 | `ChangeMarkedUnread` | The change. | I took the read mark away. | HQ sends `mark-unread`. | The inbox: every head of it is unread again. |
 | `ChangeSeen` | The change, the head, and the commit it was compared with. | I looked through it up to this head. | HQ sends `mark-seen`. Later also when I finish a review. | Nobody outside review yet. In the same step review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now. |
 | `FileViewed` | The change, and the path. | I marked a file as viewed. | HQ sends `mark-viewed`. | Nobody outside review yet. In the same step the followers of the change get `6 of 14 viewed`. |

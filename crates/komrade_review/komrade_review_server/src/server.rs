@@ -17,10 +17,10 @@ use komrade_review::{
     Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
     CommitRange, CommitsSince, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom,
     FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch,
-    Input, KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, NewSince, Output,
-    PullRequestFeed, PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent,
-    ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands,
-    Thread, Ticket, TitleWords, TitlesKnown,
+    Input, KnownPullRequestsStore, LookedUp, MarkError, MarkedRead, MergedAt, MergedBranch,
+    NewSince, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
+    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -1335,7 +1335,14 @@ fn reply(answer: Answer) -> Reply {
         Answer::Refreshed(refreshed) => {
             Reply::of::<Refresh>(refreshed.map_err(wire::refresh_error))
         }
-        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(mark(marked)),
+        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(
+            marked
+                .map(|MarkedRead { was, is }| api::MarkedRead {
+                    was: was.map(|commit| commit.to_string()),
+                    is: is.to_string(),
+                })
+                .map_err(wire::mark_error),
+        ),
         Answer::MarkedUnread(marked) => Reply::of::<MarkUnread>(mark(marked)),
         Answer::MarkedSeen(marked) => Reply::of::<MarkSeen>(
             marked
