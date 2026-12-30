@@ -276,6 +276,12 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
                 dirs.archive_backups().display()
             ))
         })?;
+    let machine_sessions = ops
+        .sessions(client_in(sessions, told), GitCheckouts)
+        .with_agents(AgentFiles::new(dirs.agent_files()))
+        .starting_agents_with(&this_komrade)
+        .with_token_key(token_key);
+    let last_lines = machine_sessions.last_lines();
     let mut control = review::mounted_on(
         control,
         &dirs.config_file(),
@@ -292,12 +298,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
-    .with_machine_sessions(
-        ops.sessions(client_in(sessions, told), GitCheckouts)
-            .with_agents(AgentFiles::new(dirs.agent_files()))
-            .starting_agents_with(&this_komrade)
-            .with_token_key(token_key),
-    )
+    .with_machine_sessions(machine_sessions)
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_session_events(session_events, bus.clone());
     match recorded_sessions {
@@ -333,9 +334,13 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     if let Some(relay_url) = relay_url {
         tokio::spawn(join_mesh(dirs, relay_url, mesh.clone()));
     }
-    let served = tokio::select! {
-        served = komrade_daemon::serve_on(ops, listeners, control) => served,
-        () = stopped() => Ok(()),
+    let (served, _nothing_starts) = tokio::select! {
+        served = komrade_daemon::serve_on(ops, listeners, control) => (served, None),
+        // Served meanwhile, because the command of an agent asks the daemon before it becomes the agent.
+        nothing_starts = async {
+            stopped().await;
+            last_lines.done(LINES_WAIT).await
+        } => (Ok(()), nothing_starts),
     };
     let leaves_the_mesh = async {
         if let Ok(mesh) = mesh.mesh() {
@@ -442,6 +447,10 @@ fn client_in(
         client.map_err(|error| error.to_string())
     })
 }
+
+/// How long the daemon waits until the agents start whose terminals it just started. A shell may take ten seconds, and
+/// launchd kills a service that takes twenty to stop.
+const LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long the daemon takes to tell the other machines that it goes.
 const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);

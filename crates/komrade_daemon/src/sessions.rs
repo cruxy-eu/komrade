@@ -36,6 +36,7 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::agents_seen::{AgentsSeen, NotRead, cli_from, conversation_to, report_from};
 use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
+use crate::lines_to_type::{LastLines, LinesToType};
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 use crate::processes;
 
@@ -73,6 +74,7 @@ pub struct MachineSessions<C: Context, K> {
     made: Arc<MadeWorktrees<C, K>>,
     agents: Arc<AgentsSeen>,
     starting: Arc<AgentsStarting>,
+    lines: LinesToType,
     /// The komrade that a shell runs to start an agent, as words of a shell. `None` starts none.
     komrade: Option<Arc<str>>,
     /// What signs the tokens of the sessions. `None` gives none, and takes none.
@@ -155,6 +157,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
     client: &Arc<Client<C>>,
     agents: &AgentsSeen,
     starting: &Arc<AgentsStarting>,
+    lines: &LinesToType,
     komrade: Option<&str>,
     session: &Session,
 ) {
@@ -164,6 +167,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
         return;
     };
     let goes_on = starting.goes_on(session.id.clone());
+    let to_type = lines.begin(session.id.clone());
     let not_there = "an agent does not go on with its conversation";
     let mut terminal =
         match client.hold_terminal(&session.terminal(), &starts_here(last.cli.name())) {
@@ -181,7 +185,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
         let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
             // Its command says when it runs, and to nobody when it does not.
             runtime.spawn(async move {
-                tokio::time::sleep(TAKEN_WITHIN).await;
+                to_type.until_its_agent_starts(TAKEN_WITHIN).await;
                 drop(goes_on);
             });
             return;
@@ -257,6 +261,7 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             }),
             agents: Arc::default(),
             starting: Arc::default(),
+            lines: LinesToType::default(),
             komrade: None,
             token_key: None,
             mounted: Arc::default(),
@@ -289,6 +294,14 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
         Self {
             token_key: key,
             ..self
+        }
+    }
+
+    /// The lines that are waited for when the daemon stops.
+    pub fn last_lines(&self) -> LastLines {
+        LastLines {
+            lines: self.lines.clone(),
+            changing: Arc::clone(&self.changing),
         }
     }
 
@@ -405,7 +418,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
         runs: RunsFirst,
     ) -> Result<api::Session, api::StartSessionError> {
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
-        let starting = Arc::clone(&self.starting);
+        let (starting, lines) = (Arc::clone(&self.starting), self.lines.clone());
         let (going, mains) = (self.going.clone(), Arc::clone(&self.mains));
         let changing = Arc::clone(&self.changing).lock_owned().await;
         let tells = TellsTheRows(Arc::clone(&self.mounted));
@@ -430,8 +443,10 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                                 Some(cli_from(agent.cli).map_or("an agent", |cli| cli.name()))
                             }
                         };
-                        let held =
-                            what.map(|what| client.hold_terminal(&terminal, &starts_here(what)));
+                        let held = what.map(|what| {
+                            let held = client.hold_terminal(&terminal, &starts_here(what));
+                            (lines.begin(started.session.id.clone()), held)
+                        });
                         (started, held)
                     })
                 };
@@ -443,6 +458,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                 })?;
                 // The shell may take seconds to start, and other sessions change meanwhile.
                 let id = started.session.id.clone();
+                let (to_type, held) = held.unzip();
                 let type_line = async |line: &str| match held {
                     Some(held) => held?.type_line(line).await,
                     None => Ok(()),
@@ -466,7 +482,14 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                             reason: error.reason,
                         })?;
                         // Its command runs by now, so it is waited for also when whoever asked stops waiting.
-                        Some(tokio::spawn(expected.within(TAKEN_WITHIN)))
+                        Some(tokio::spawn(async move {
+                            let taken = expected.within(TAKEN_WITHIN).await;
+                            // It still asks for its token.
+                            if let (Ok(()), Some(to_type)) = (&taken, to_type) {
+                                tokio::spawn(to_type.until_its_agent_starts(TAKEN_WITHIN));
+                            }
+                            taken
+                        }))
                     }
                 };
                 let session = answered(&mains, &client, &started.sessions, &started.session).await;
@@ -698,10 +721,14 @@ where
         let (session, report) = report_from(report)
             .ok_or_else(|| not_taken("the daemon does not know this agent CLI".to_owned()))?;
         let id = session.clone();
+        let starts = matches!(report.event, komrade_agents::AgentEvent::Started);
         let reported = self
             .carry_out(move |_| async move { agents.take(session, report) })
             .await
             .map_err(not_taken)?;
+        if starts {
+            self.lines.agent_starts(&id);
+        }
         self.keep_conversation(id);
         Ok(reported)
     }
@@ -1019,12 +1046,20 @@ where
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
         let (starting, mains) = (Arc::clone(&self.starting), Arc::clone(&self.mains));
+        let lines = self.lines.clone();
         let (running, session) = self
             .change(move |client| async move {
                 check_not_going(&going, &client, &id).await?;
                 let started = client.start_terminal(id).await;
                 if let Some(session) = started_again(&started) {
-                    go_on(&client, &agents, &starting, komrade.as_deref(), session);
+                    go_on(
+                        &client,
+                        &agents,
+                        &starting,
+                        &lines,
+                        komrade.as_deref(),
+                        session,
+                    );
                 }
                 match started {
                     Ok(running) => {
@@ -1084,14 +1119,21 @@ where
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
-        let starting = Arc::clone(&self.starting);
+        let (starting, lines) = (Arc::clone(&self.starting), self.lines.clone());
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
                     let started = client.start_terminal(id.clone()).await;
                     if let Some(session) = started_again(&started) {
-                        go_on(&client, &agents, &starting, komrade.as_deref(), session);
+                        go_on(
+                            &client,
+                            &agents,
+                            &starting,
+                            &lines,
+                            komrade.as_deref(),
+                            session,
+                        );
                     }
                     let opened = opened_as(&started?.opened);
                     client.show_session(id.clone(), show_in).await?;
@@ -2293,6 +2335,64 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_daemon_that_stops_first_answers_the_agent_that_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let last_lines = || sessions.last_lines().done(Duration::from_secs(9));
+        assert!(last_lines().await.is_some(), "there is none");
+        sessions.client.pty().unwrap().is_not_ready(3);
+        assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Started));
+
+        let its_command_runs = std::sync::atomic::AtomicBool::new(false);
+        let command = async {
+            soon(async || !typed(&sessions).is_empty()).await;
+            // It asks which conversation it is before its agent starts.
+            sessions.list().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            its_command_runs.store(true, std::sync::atomic::Ordering::Relaxed);
+            let started = told(SESSION, 1, api::AgentEvent::Started);
+            sessions.report_agent(started).await.unwrap();
+        };
+        let stops = async {
+            let nothing_starts = last_lines().await;
+            assert!(
+                its_command_runs.load(std::sync::atomic::Ordering::Relaxed),
+                "it is served"
+            );
+            nothing_starts
+        };
+        let (nothing_starts, ()) = tokio::join!(stops, command);
+
+        assert!(nothing_starts.is_some());
+        let starts = sessions.start_shell(dir.path().to_owned());
+        let starts = tokio::time::timeout(Duration::from_millis(50), starts);
+        assert!(starts.await.is_err(), "its line could be lost");
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_stops_types_the_command_of_a_new_session_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = Arc::new(machine(&dir, MockPtyBackend::new()).await);
+        sessions.client.pty().unwrap().is_not_ready(5);
+        let start = api::StartSession {
+            directory: dir.path().to_owned(),
+            place: None,
+            name: None,
+            prompt: None,
+            command: Some(api::CommandLine::new("just test").unwrap()),
+        };
+        let starting = Arc::clone(&sessions);
+        let started = tokio::spawn(async move { starting.start(AskedBy::Me, start).await });
+        soon(async || !sessions.client.pty().unwrap().spawns().is_empty()).await;
+
+        let nothing_starts = sessions.last_lines().done(Duration::from_secs(10)).await;
+
+        assert!(nothing_starts.is_some());
+        assert_eq!(typed(&sessions), ["just test"]);
+        assert!(started.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
     async fn several_opens_at_once_start_one_agent() {
         let dir = tempfile::tempdir().unwrap();
         let sessions = with_a_conversation(&dir).await;
@@ -2933,6 +3033,26 @@ pub(crate) mod tests {
         let calls = sessions.client.pty().unwrap().calls();
         assert!(!format!("{calls:?}").contains("rm x"));
         assert_eq!(started.prompt, None);
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_stops_answers_a_new_agent_until_it_starts() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let sessions = sessions.starting_agents_with("'/bin/komrade'");
+        let start = with_an_agent(dir.path().join("one"), "fix it");
+        let (started, _) = tokio::join!(
+            sessions.start_with_agent(AskedBy::Me, start),
+            asked_in(&sessions, None)
+        );
+        let id = started.unwrap().id;
+        let stops_within = |limit| sessions.last_lines().done(limit);
+
+        let too_early = stops_within(Duration::from_millis(20)).await;
+        assert!(too_early.is_none(), "it still asks for its token");
+        let started = told(id.as_str(), 1, api::AgentEvent::Started);
+        sessions.report_agent(started).await.unwrap();
+        assert!(stops_within(Duration::from_secs(9)).await.is_some());
     }
 
     #[tokio::test]
