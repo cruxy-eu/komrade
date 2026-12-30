@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::contracts::{
-    Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
-    MailChanges, MailOf, MailStore, MailStoreError, ScopePage, Since,
+    InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook, MailChanges,
+    MailOf, MailStore, MailStoreError, ScopePage, Since,
 };
 use crate::mailbox::Mailbox;
 use crate::message::{Holder, Message, MessageSummary, Reader, Safehouse, Writer};
@@ -208,10 +208,7 @@ impl MailStore for MemoryMailStore {
         let newest_first = mail.messages.iter().rev();
         let listed = newest_first
             .filter(|it| seen.insert(&it.safehouse))
-            .filter(|it| match &filter.among {
-                Among::All => true,
-                Among::Only(ids) => ids.contains(&it.safehouse),
-            })
+            .filter(|it| filter.among.holds(&it.safehouse))
             .map(|newest| (newest, mail.safehouse(&newest.safehouse)))
             .filter(|(_, messages)| messages.iter().any(|it| is_listed(it, &filter.of)))
             .map(|(newest, messages)| {

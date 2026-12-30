@@ -44,38 +44,7 @@ pub fn a_workspace(address: &str, but: impl FnOnce(&mut WorkspaceParts)) -> Work
 ///
 /// When no workspace can be like that.
 pub fn changed(workspace: Workspace, but: impl FnOnce(&mut WorkspaceParts)) -> Workspace {
-    let Workspace {
-        metadata,
-        address,
-        placed_at,
-        machine,
-        directory,
-        layout,
-        title,
-        prompt,
-        placement,
-        parent,
-        first_session,
-        repositories,
-        archived_at,
-        unfinished,
-    } = workspace;
-    let mut parts = WorkspaceParts {
-        metadata,
-        address,
-        placed_at,
-        machine,
-        directory,
-        layout,
-        title,
-        prompt,
-        placement,
-        parent,
-        first_session,
-        repositories,
-        archived_at,
-        unfinished,
-    };
+    let mut parts = workspace.parts().clone();
     but(&mut parts);
     Workspace::from_parts(parts).expect("a workspace")
 }

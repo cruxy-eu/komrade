@@ -234,20 +234,21 @@ fn contents(contents: &core::Contents) -> api::Contents {
 pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
     let kept = &listed.workspace;
     api::Workspace {
-        address: kept.address.clone(),
-        title: kept.title.clone(),
-        prompt: kept.prompt.clone(),
-        placement: match &kept.placement {
+        address: kept.parts().address.clone(),
+        title: kept.parts().title.clone(),
+        prompt: kept.parts().prompt.clone(),
+        placement: match &kept.parts().placement {
             core::Placement::Anywhere => api::Placement::Anywhere,
             core::Placement::Machine { machine } => api::Placement::Machine(machine.clone()),
         },
-        machine: kept.machine.clone(),
+        machine: kept.parts().machine.clone(),
         directory: listed.directory.as_deref().map(readable),
-        parent: kept.parent.clone(),
-        first_session: kept.first_session.map(|session| match session {
+        parent: kept.parts().parent.clone(),
+        first_session: kept.parts().first_session.map(|session| match session {
             core::FirstSession::Shell => api::FirstSession::Shell,
         }),
         repositories: kept
+            .parts()
             .repositories
             .iter()
             .map(|touched| api::WorkspaceRepository {
@@ -258,8 +259,8 @@ pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
             .collect(),
         can_join: listed.can_join.clone(),
         worktrees: worktrees(&listed.worktrees),
-        placed_at: kept.placed_at,
-        archived_at: kept.archived_at,
+        placed_at: kept.parts().placed_at,
+        archived_at: kept.parts().archived_at,
         unfinished: unfinished_work(kept).map(|work| api::Unfinished {
             work,
             reason: listed.not_finished.clone(),
@@ -272,6 +273,7 @@ fn unfinished_work(workspace: &core::Workspace) -> Option<api::UnfinishedWork> {
         Some(End::Archive) => Some(api::UnfinishedWork::Archiving),
         Some(End::Remove) => Some(api::UnfinishedWork::Removing),
         None => workspace
+            .parts()
             .unfinished
             .as_ref()
             .map(|_| api::UnfinishedWork::Making),

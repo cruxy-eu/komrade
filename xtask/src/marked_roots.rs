@@ -26,7 +26,7 @@ use crate::source::{self, SourceError, SourceFile};
 use crate::workspace::Workspace;
 
 /// The roots that a store saves and that are not marked yet. No name joins this list.
-const LET_OFF: [&str; 5] = [
+const LET_OFF: [&str; 4] = [
     // All that an enum holds is public.
     "KeptQuestion",
     // Its fields are `pub`, and two `bool`s, and a constructor takes none: it needs words for them first.
@@ -35,8 +35,6 @@ const LET_OFF: [&str; 5] = [
     "Session",
     // Its field has no name.
     "TokenKey",
-    // Its fields are `pub`.
-    "Workspace",
 ];
 
 /// The roots that a store keeps in parts, because they grow. No `save` takes one, so only this list asks for their mark.

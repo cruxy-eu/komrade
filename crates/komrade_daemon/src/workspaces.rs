@@ -514,7 +514,7 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
             };
             if listed.workspace.may_have_worktrees() {
                 places.extend(places_of(
-                    &listed.workspace.address,
+                    &listed.workspace.parts().address,
                     Some(directory),
                     &listed.of_others,
                 ));
@@ -539,11 +539,11 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
 
 /// The first session of `workspace`, which was made at `directory`, when it was asked for with one.
 pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option<StartSession> {
-    match workspace.first_session.as_ref()? {
+    match workspace.parts().first_session.as_ref()? {
         FirstSession::Shell => Some(StartSession {
             directory,
             place: Some(Place::Workspace {
-                workspace: workspace.address.clone(),
+                workspace: workspace.parts().address.clone(),
             }),
             name: None,
             prompt: None,

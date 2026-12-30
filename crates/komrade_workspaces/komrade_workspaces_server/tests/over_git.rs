@@ -315,7 +315,7 @@ async fn remove(
         lose_work: places(lose_work),
         ..Consent::default()
     };
-    let workspace = authz().address;
+    let workspace = authz().into_parts().address;
     let answer = client.remove_workspace(RemoveWorkspace {
         workspace,
         consent,
@@ -844,7 +844,7 @@ fn head(at: &Path, of: &str) -> String {
 
 async fn add(served: &Served, name: &str) -> Result<Workspace, AddRepositoryError> {
     let added = served.client.add_repository(AddRepository {
-        workspace: authz().address,
+        workspace: authz().into_parts().address,
         repository: format!("github.com/acme/{name}")
             .parse()
             .expect("a repository"),
