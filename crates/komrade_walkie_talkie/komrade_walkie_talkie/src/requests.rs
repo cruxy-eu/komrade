@@ -52,6 +52,8 @@ pub enum Request {
         /// What [`waits_to_wake`](crate::WalkieTalkie::waits_to_wake) said before the addresses were asked for.
         addresses: AddressesAsOf,
     },
+    /// Whether mail that is worth a turn waits for a session. It takes none, and wakes nobody.
+    IsWorthATurn,
     List(ListSafehouses),
     Read(Reference),
     /// The messages of a scope one after the other, for me alone. It marks nothing.
@@ -71,6 +73,7 @@ pub enum Answer {
     /// To [`Request::Printed`], also when nothing is known of that delivery any more.
     PrintedNoted,
     Woken(Result<Wake, DeliveryError>),
+    IsWorthATurn(Result<bool, CheckError>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Heard(Result<HeardMail, HearError>),

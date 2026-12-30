@@ -798,8 +798,11 @@ Delivers:
   Built.
 - A wait for mail looks at once when a message was kept although its save failed.
   Until then it finds that message at its next look, 20 seconds later at most.
-- **An agent that could not be woken is said to me**: Claude Code seems to stop after eight wakes that follow each other at once, and a turn that fails leaves nobody who waits.
-  Its mail comes with the next turn.
+- **An agent that could not be woken is said to me**, with who asks in a terminal: in HQ, in the menu bar and by `komrade questions`.
+  Built, also after the daemon started again.
+  - What was seen with Claude Code 2.1.358, in one or two tries each: after eight wakes that follow each other at once it seems to begin no other turn, and one 20 seconds later seems not to count.
+    A prompt of mine and the end of a command in the background seem to begin the count anew.
+  - komrade leaves that limit alone: it stops two agents that keep each other busy.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 - To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
   With another one, what was printed right before comes a second time.

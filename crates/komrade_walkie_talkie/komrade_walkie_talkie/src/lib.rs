@@ -49,7 +49,7 @@ pub use requests::{
 };
 pub use scope::{Filed, Scope};
 pub use text::{Body, BodyError, ReplyBody, ReplyBodyError, Subject, SubjectError};
-pub use waking::{KnownWake, Rests, WaitToWake, Wake};
+pub use waking::{KnownWake, Resting, Rests, WaitToWake, Wake};
 pub use walkie_talkie::{
     AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,
     Ticket, ToSend, WalkieTalkie, Wanted,

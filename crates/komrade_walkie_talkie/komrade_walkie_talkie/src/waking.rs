@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
-use komrade_kernel::{Address, MessageId};
+use komrade_kernel::{Address, MessageId, SessionAddress, SessionId};
 
 use crate::delivery::{AgentProcess, DeliveryLimits};
 use crate::walkie_talkie::AddressesAsOf;
@@ -57,26 +57,40 @@ pub enum KnownWake {
     },
 }
 
+/// An agent that does nothing since its last turn came to its end, as the sessions say.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resting {
+    pub session: SessionId,
+    pub address: SessionAddress,
+    pub agent: AgentProcess,
+    /// The one whose turn ended.
+    pub conversation: String,
+    pub since: DateTime<Utc>,
+}
+
 /// Who waits last to wake the agent of one session, and how often each message woke it.
 #[derive(Debug)]
 pub(crate) struct Waiter {
     wait: WaitToWake,
     /// Who told the agent last to begin a turn, by its [`since`](WaitToWake::since), and when. None once it began.
     told: Option<(u64, DateTime<Utc>)>,
+    /// When this asked last.
+    asked: DateTime<Utc>,
     woke: BTreeMap<MessageId, usize>,
 }
 
 impl Waiter {
-    pub(crate) fn new(wait: WaitToWake) -> Self {
+    pub(crate) fn new(wait: WaitToWake, now: DateTime<Utc>) -> Self {
         Self {
             wait,
             told: None,
+            asked: now,
             woke: BTreeMap::new(),
         }
     }
 
-    /// Whether `wait` is the last one that waits, after it was heard.
-    pub(crate) fn is_last(&mut self, wait: &WaitToWake) -> bool {
+    /// Whether `wait` is the last one that waits, after it was heard at `now`.
+    pub(crate) fn is_last(&mut self, wait: &WaitToWake, now: DateTime<Utc>) -> bool {
         let is_same_agent = self.wait.agent == wait.agent;
         if is_same_agent && wait.since < self.wait.since {
             return false;
@@ -86,12 +100,19 @@ impl Waiter {
             self.told = None;
         }
         self.wait = wait.clone();
+        self.asked = now;
         true
     }
 
     /// Whether `wait` is the one that waits last.
     pub(crate) fn is_of(&self, wait: &WaitToWake) -> bool {
         self.wait == *wait
+    }
+
+    /// When this asked last, if it does so for `agent`, and not for the conversation before.
+    pub(crate) fn asked_for(&self, agent: &Resting) -> Option<DateTime<Utc>> {
+        let is_its = self.wait.agent == agent.agent && self.wait.conversation == agent.conversation;
+        is_its.then_some(self.asked)
     }
 
     /// The agent is in a turn.

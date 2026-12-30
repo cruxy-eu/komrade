@@ -324,7 +324,7 @@ impl Mail {
         let Actor::Session { id, .. } = &actor else {
             panic!("only a session has an agent");
         };
-        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait) {
+        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait, self.now) {
             KnownWake::LetGo => return Ok(Wake::LetGo),
             KnownWake::Nothing => return Ok(Wake::NotYet),
             KnownWake::NotKnown { addresses } => addresses,
@@ -332,6 +332,14 @@ impl Mail {
         match self.ask(actor, Request::Wake { wait, addresses }).await {
             Answer::Woken(woken) => woken,
             other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    /// Whether mail that is worth a turn waits for `actor`.
+    pub async fn is_worth_a_turn(&mut self, actor: Actor) -> bool {
+        match self.ask(actor, Request::IsWorthATurn).await {
+            Answer::IsWorthATurn(is_worth_it) => is_worth_it.unwrap(),
+            other => panic!("{other:?}"),
         }
     }
 

@@ -228,6 +228,7 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
         on("s2", api::StandsStillOn::Login),
         on("s3", api::StandsStillOn::Question),
         on("s4", api::StandsStillOn::Unknown),
+        on("s5", api::StandsStillOn::Mail),
     ];
     let state = OpenQuestions {
         in_terminals,
@@ -236,11 +237,11 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let waiting = state.waiting().total();
     let questions = with(state);
     let view = questions.view();
-    assert_eq!((view.rows.len(), view.waits), (6, waiting));
+    assert_eq!((view.rows.len(), view.waits), (7, waiting));
     let kinds = view.rows.iter().map(|it| it.question.kind());
     let count = |kind| kinds.clone().filter(|it| *it == kind).count();
     assert_eq!(count(Kind::Permission), 2);
-    assert_eq!((count(Kind::Alarm), count(Kind::SomethingElse)), (1, 2));
+    assert_eq!((count(Kind::Alarm), count(Kind::SomethingElse)), (2, 2));
 }
 
 #[test]
@@ -388,4 +389,36 @@ fn an_empty_list_says_when_it_is_not_known_of_every_agent_whether_it_waits() {
     assert_eq!(with(all(Vec::new())).view().terminals, Terminals::Known);
     let not_known = with(OpenQuestions::default());
     assert_eq!(not_known.view().terminals, Terminals::NotKnown);
+}
+
+#[test]
+fn an_agent_that_could_not_be_woken_says_so_and_what_i_can_do() {
+    let id = ItemId::Terminal {
+        session: SessionId::from("b7b8b9c0"),
+        helper: None,
+    };
+    let mut open = fixtures::open_at(at(0)).into_iter();
+    let not_woken = open.find(|it| it.question.id == id).unwrap();
+
+    let Asked::Alarm { title, more } = &not_woken.question.asked else {
+        panic!("it is something that I have to do");
+    };
+    assert_eq!(title.as_str(), "Could not be woken for its mail");
+    let more = more.as_ref().unwrap().as_str();
+    assert_eq!(more, "Write anything to it, and it has its mail.");
+    assert_eq!(not_woken.answered, AnsweredWhere::InItsTerminal);
+    assert!(not_woken.waits_for_me);
+
+    let mut questions = QuestionsState::default();
+    let open = fixtures::open_at(at(0));
+    questions.handle(QuestionsInput::Open(open), at(0));
+    questions.handle(QuestionsInput::Shown(Shown::List), at(0));
+    // What I have to do is no question, so its line has the name alone.
+    for row in &questions.view().rows {
+        let expected = match row.question.kind() {
+            Kind::Alarm => None,
+            _ => Some("asks"),
+        };
+        assert_eq!(words::asks_or_asked(row), expected);
+    }
 }

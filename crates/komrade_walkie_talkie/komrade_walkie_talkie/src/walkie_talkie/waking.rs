@@ -2,18 +2,19 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, SessionId};
 
 use super::checking::{Looks, looks, mailboxes_of};
 use super::delivering::AddressesAsOf;
-use super::{LoadedMailbox, Stage, Step, WalkieTalkie, Wanted};
+use super::{LoadedMailbox, Output, Stage, Step, WalkieTalkie, Wanted};
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::MailOf;
 use crate::delivery::{DeliveryError, Given, Moment, Speaks, TakeDelivery};
+use crate::events::WalkieTalkieEvent;
 use crate::message::{Holder, Writer};
 use crate::requests::{Actor, Answer};
-use crate::waking::{KnownWake, WaitToWake, Waiter, Wake};
+use crate::waking::{KnownWake, Resting, WaitToWake, Waiter, Wake};
 
 #[derive(Debug)]
 pub(super) struct Waking {
@@ -27,6 +28,26 @@ pub(super) struct Waking {
 
 fn refused(error: DeliveryError) -> Step {
     Step::done(Answer::Woken(Err(error)))
+}
+
+/// Whether mail that is worth a turn waits for `actor`.
+pub(super) fn begin_whether_it_is_worth_a_turn(
+    actor: &Actor,
+    addresses: Result<AddressBook, AddressesError>,
+) -> Step {
+    match looks(actor, addresses) {
+        Ok(Looks { by, holders, .. }) => {
+            let of = MailOf::Holders(holders);
+            Step::Load(Box::new(Stage::ToWeigh { by }), Wanted::Mailboxes { of })
+        }
+        Err(error) => Step::done(Answer::IsWorthATurn(Err(error))),
+    }
+}
+
+/// What the agent was handed counts too, until it went on with it: the turn in which it was may have failed.
+pub(super) fn weighed(by: &Writer, loaded: Vec<LoadedMailbox>) -> Step {
+    let is_worth_it = mailboxes_of(by, loaded).map(|(it, _)| !it.unread_that_wakes().is_empty());
+    Step::done(Answer::IsWorthATurn(is_worth_it))
 }
 
 pub(super) fn begin_waking(
@@ -64,10 +85,15 @@ pub(super) fn begin_waking(
 impl WalkieTalkie {
     /// What is known for `wait`, which the agent of `session` was seen to have begun. Each turn that ends begins another
     /// one, and nothing ends those before it.
-    pub fn waits_to_wake(&mut self, session: &SessionId, wait: &WaitToWake) -> KnownWake {
+    pub fn waits_to_wake(
+        &mut self,
+        session: &SessionId,
+        wait: &WaitToWake,
+        now: DateTime<Utc>,
+    ) -> KnownWake {
         let waiter = self.waiters.entry(session.clone());
-        let waiter = waiter.or_insert_with(|| Waiter::new(wait.clone()));
-        if !waiter.is_last(wait) {
+        let waiter = waiter.or_insert_with(|| Waiter::new(wait.clone(), now));
+        if !waiter.is_last(wait, now) {
             return KnownWake::LetGo;
         }
         match self.nothing_for.contains_key(session) {
@@ -78,11 +104,52 @@ impl WalkieTalkie {
         }
     }
 
-    /// A hook of the agent of `session` says `take`, when it `speaks` for that agent.
-    pub(super) fn hears(&mut self, actor: &Actor, take: &TakeDelivery, speaks: &Speaks) {
-        let (Actor::Session { id, .. }, Speaks::ForTheAgent) = (actor, speaks) else {
-            return;
+    /// Those of the `resting` agents that cannot be woken, each with since when: nobody asked for it to wake, and nothing was
+    /// heard of it. Claude Code did not begin the turn that it was told to, or a turn failed, after which nobody waits. The
+    /// daemon is `up_for` so long. Whether mail waits for them is not looked at.
+    pub fn cannot_be_woken(
+        &mut self,
+        resting: Vec<Resting>,
+        up_for: TimeDelta,
+        now: DateTime<Utc>,
+    ) -> Vec<(Resting, DateTime<Utc>)> {
+        let silent_for = self.config.delivery.asks_within;
+        let before = std::mem::take(&mut self.cannot_be_woken);
+        // Whoever waits asks a daemon that just started once more.
+        if up_for < silent_for {
+            return Vec::new();
+        }
+        let since = |agent: &Resting| {
+            let waiter = self.waiters.get(&agent.session);
+            let asked = waiter.and_then(|it| it.asked_for(agent));
+            let last = asked.max(self.heard.get(&agent.session).copied());
+            // That I look at its session makes the agent rest anew, and changes nothing here.
+            let known = before.get(&agent.session).copied();
+            if known.is_some_and(|since| last.is_none_or(|last| last <= since)) {
+                return known;
+            }
+            let last = last.map_or(agent.since, |last| last.max(agent.since));
+            (now.signed_duration_since(last) >= silent_for).then_some(last)
         };
+        let all = resting.into_iter();
+        let all: Vec<_> = all.filter_map(|it| since(&it).map(|at| (it, at))).collect();
+        let sessions = all.iter().map(|(it, at)| (it.session.clone(), *at));
+        self.cannot_be_woken = sessions.collect();
+        all
+    }
+
+    /// A hook of the agent of `session` says `take` at `now`, when it `speaks` for that agent.
+    pub(super) fn hears(
+        &mut self,
+        actor: &Actor,
+        take: &TakeDelivery,
+        speaks: &Speaks,
+        now: DateTime<Utc>,
+    ) -> Option<Output> {
+        let (Actor::Session { id, .. }, Speaks::ForTheAgent) = (actor, speaks) else {
+            return None;
+        };
+        self.heard.insert(id.clone(), now);
         match take.moment {
             Moment::Prompt | Moment::ToolBoundary => {
                 if let Some(waiter) = self.waiters.get_mut(id) {
@@ -92,6 +159,9 @@ impl WalkieTalkie {
             // It runs next to the one that waits from the end of the same turn, and may be heard after that was answered.
             Moment::TurnEnd => {}
         }
+        self.cannot_be_woken.remove(id)?;
+        let session = id.clone();
+        Some(Output::Event(WalkieTalkieEvent::AgentWentOn { session }))
     }
 
     pub(super) fn wake(

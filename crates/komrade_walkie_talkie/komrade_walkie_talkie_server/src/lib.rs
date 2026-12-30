@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
     FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
@@ -42,8 +42,8 @@ use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
     LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, Output, Reference, Request, Rests, SendError, SendMessage, Sent, Since, Sought,
-    Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
+    MailStores, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since,
+    Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
     WalkieTalkieEvent, Wanted,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
@@ -154,6 +154,10 @@ enum Message {
         wait: WaitToWake,
         reply: oneshot::Sender<KnownWake>,
     },
+    CannotBeWoken {
+        resting: Vec<Resting>,
+        reply: oneshot::Sender<Vec<(Resting, DateTime<Utc>)>>,
+    },
     /// An agent may do something else than before.
     AgentsChanged,
     Snapshot(SnapshotWanted),
@@ -204,6 +208,7 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             waiting: BTreeMap::new(),
             working: None,
             look: Look::default(),
+            started: Instant::now(),
         };
         tokio::spawn(task.run(inbox));
         let server = Self {
@@ -230,6 +235,26 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     /// The turn of an agent ended, or something else of what it does is another one: whoever waits to wake one looks again.
     pub fn agents_changed(&self) {
         let _ = self.messages.send(Message::AgentsChanged);
+    }
+
+    /// Those of the `resting` agents for which mail waits that is worth a turn, and nobody who would wake them, each with since
+    /// when. One whose mail cannot be read is not among them. None when the mail does not run.
+    pub async fn not_woken(&self, resting: Vec<Resting>) -> Option<Vec<(Resting, DateTime<Utc>)>> {
+        let (reply, answered) = oneshot::channel();
+        let asked = Message::CannotBeWoken { resting, reply };
+        self.messages.send(asked).ok()?;
+        let mut not_woken = Vec::new();
+        for (agent, since) in answered.await.ok()? {
+            let actor = komrade_walkie_talkie::Actor::Session {
+                id: agent.session.clone(),
+                address: Some(agent.address.clone()),
+            };
+            let answer = self.ask(actor, Request::IsWorthATurn).await?;
+            if matches!(answer, Answer::IsWorthATurn(Ok(true))) {
+                not_woken.push((agent, since));
+            }
+        }
+        Some(not_woken)
     }
 
     /// The session `id` ended, and its record is gone.
@@ -601,6 +626,7 @@ struct Task<C, A> {
     /// What the state machine waits for. It carries out one request at a time, so there is never a second one.
     working: Option<Work<Input>>,
     look: Look,
+    started: Instant,
 }
 
 impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
@@ -642,7 +668,18 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 wait,
                 reply,
             } => {
-                let _ = reply.send(self.walkie_talkie.waits_to_wake(&session, &wait));
+                let _ = reply.send(
+                    self.walkie_talkie
+                        .waits_to_wake(&session, &wait, Utc::now()),
+                );
+            }
+            Message::CannotBeWoken { resting, reply } => {
+                let up_for = TimeDelta::from_std(self.started.elapsed());
+                let up_for = up_for.unwrap_or(TimeDelta::MAX);
+                let all = self
+                    .walkie_talkie
+                    .cannot_be_woken(resting, up_for, Utc::now());
+                let _ = reply.send(all);
             }
             Message::AgentsChanged => {
                 self.tells.send_replace(());
