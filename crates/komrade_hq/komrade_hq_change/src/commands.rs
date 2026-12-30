@@ -2,6 +2,7 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
 use komrade_review_api::StampKind;
+use komrade_review_diff::FileStatus;
 
 use crate::finding::{Found, FoundFile};
 use crate::list::ListCommand;
@@ -335,14 +336,14 @@ fn found(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
         id: format!("file:{}", file.path),
         under: words::caption_of_the_found(&file.is),
         kind: None,
-        symbol: Some(Symbol::File),
+        symbol: Some(symbol_of(&file.is)),
         title: file.name().to_owned(),
         beside: file.folder().to_owned(),
         right: words::mark_of_the_found(&file.is).to_owned(),
         mark: None,
         words: file.path.to_string(),
         command: match file.is {
-            Found::Changed(_) => ChangeCommand::SelectFile {
+            Found::Changed { .. } => ChangeCommand::SelectFile {
                 path: file.path.clone(),
             },
             Found::Unchanged => ChangeCommand::SelectUnchanged {
@@ -352,6 +353,22 @@ fn found(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
         then: Then::Closes,
     };
     files.map(line).collect()
+}
+
+/// What a file that I found is drawn as, which is how it is drawn at the side.
+fn symbol_of(is: &Found) -> Symbol {
+    match is {
+        Found::Unchanged => Symbol::File,
+        Found::Changed { status, stands } => {
+            let is_gone = *status == FileStatus::Deleted;
+            match (is_gone, stands.is_viewed) {
+                (true, true) => Symbol::ViewedGoneFile,
+                (true, false) => Symbol::GoneFile,
+                (false, true) => Symbol::ViewedFile,
+                (false, false) => Symbol::File,
+            }
+        }
+    }
 }
 
 /// The lines of Display options, each with the value it has. Choosing one goes to its next value.

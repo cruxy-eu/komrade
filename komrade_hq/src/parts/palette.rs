@@ -372,6 +372,15 @@ fn is_meant(click: &ClickEvent, line: &Line, clicked: &Clicked) -> bool {
 fn drawn(line: &Line, clicked: &Clicked, theme: &Theme, run: &Run) -> impl IntoElement + use<> {
     let (pressed, clicked, run) = (line.clone(), Rc::clone(clicked), Rc::clone(run));
     let hover = theme.hover;
+    let is_gone = matches!(line.symbol, Some(Symbol::GoneFile | Symbol::ViewedGoneFile));
+    let is_viewed = matches!(
+        line.symbol,
+        Some(Symbol::ViewedFile | Symbol::ViewedGoneFile)
+    );
+    let of_the_icon = match is_viewed {
+        true => theme.accent_text,
+        false => theme.muted,
+    };
     let small = |words: &SharedString, colour: Hsla| {
         div()
             .text_size(theme.small_size)
@@ -405,13 +414,14 @@ fn drawn(line: &Line, clicked: &Clicked, theme: &Theme, run: &Run) -> impl IntoE
             div()
                 .flex_none()
                 .size(px(14.))
-                .children(line.symbol.map(|it| icon(it).in_colour(theme.muted))),
+                .children(line.symbol.map(|it| icon(it).in_colour(of_the_icon))),
         )
         .child(
             div()
                 .flex_shrink(1.)
                 .min_w_0()
                 .truncate()
+                .when(is_gone, Styled::line_through)
                 .child(line.title.clone()),
         )
         .children((!line.beside.is_empty()).then(|| {
@@ -437,7 +447,8 @@ fn icon(symbol: Symbol) -> Icon {
         Symbol::Claude => Icon::Claude,
         Symbol::PullRequest => Icon::PullRequest,
         Symbol::Draft => Icon::Draft,
-        Symbol::File => Icon::File,
+        Symbol::File | Symbol::GoneFile => Icon::File,
+        Symbol::ViewedFile | Symbol::ViewedGoneFile => Icon::Check,
         Symbol::Search => Icon::Search,
         Symbol::Filter => Icon::Filter,
         Symbol::Refresh => Icon::Refresh,

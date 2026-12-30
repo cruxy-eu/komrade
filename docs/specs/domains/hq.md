@@ -618,7 +618,8 @@ Every session and every tab has them next to it.
 
 - **It searches by words in any order**, over the whole path of a file.
 - **The files that changed come first**, with their `M`, `A` or `D`, and then every other one.
-  *Assumed*: both are in the order of the tree, whatever part of a path has my words.
+  One that was deleted is struck through, and one that I viewed has its tick, as at the side.
+  Among each, a file whose name has all my words comes before one that needs its folders for them, and then the order is that of the tree.
 - **Nothing moves until I press `⏎`**, and `esc` or `⌘P` again leaves everything as it was: the files at the side, the code and where the keys are.
 - **`⏎` does what a click on the file in the tree does.**
   One that changed opens in Changes, and any other is selected at the side.

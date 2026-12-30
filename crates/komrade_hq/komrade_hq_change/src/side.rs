@@ -12,7 +12,7 @@ use komrade_workspaces_api::{FileList, FileListChange};
 
 use crate::every::{EveryFile, Laying, Which, by_name};
 use crate::files::{ReadFiles, below};
-use crate::finding::{Finding, FoundFiles, Words};
+use crate::finding::{Finding, FoundFiles, FoundIn, Words};
 use crate::since::MarksView;
 use crate::tree::{FolderPath, TreeView};
 use crate::view::Fold;
@@ -415,11 +415,17 @@ impl Side {
         if !is_known {
             let parts = self.parts_by_name();
             let mut finding = Finding::by(words);
-            let every = [Which::Changed, Which::Unchanged].into_iter();
-            let mut every = every.flat_map(|which| parts.iter().map(move |part| (which, part)));
+            let in_order = [
+                (Which::Changed, FoundIn::Name),
+                (Which::Changed, FoundIn::Path),
+                (Which::Unchanged, FoundIn::Name),
+                (Which::Unchanged, FoundIn::Path),
+            ];
+            let in_order = in_order.into_iter();
+            let mut every = in_order.flat_map(|those| parts.iter().map(move |part| (those, part)));
             // That it breaks off is what it found too.
-            let _ = every.try_for_each(|(which, part)| match self.files_of(part) {
-                Some(files) => finding.look_through(files, part.folder.as_deref(), which),
+            let _ = every.try_for_each(|(those, part)| match self.files_of(part) {
+                Some(files) => finding.look_through(files, part.folder.as_deref(), those),
                 None => ControlFlow::Continue(()),
             });
             self.found = Some((words.clone(), finding.found()));
@@ -677,7 +683,8 @@ mod tests {
             let found = side.find(Some(&words), &showing(&row));
             assert_eq!(found.files.len(), 1);
         });
-        assert!(on_a_word <= FILES, "{on_a_word} steps for one search");
+        // Once for the names, and once for the whole paths.
+        assert!(on_a_word <= 2 * FILES, "{on_a_word} steps for one search");
         let while_i_type_nothing = steps::of(|| {
             side.find(Some(&words), &showing(&row));
         });

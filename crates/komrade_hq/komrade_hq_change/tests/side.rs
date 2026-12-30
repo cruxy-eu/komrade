@@ -6,7 +6,7 @@ use komrade_hq_change::{
     FilesMessage, Fold, FolderPath, Found, FoundNote, Listing, SideNote, Subject, TreeRow,
 };
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, Page, Refusal, RowId, SelectedBy, ShownWorktree,
+    Attention, ChangeRef, FilePath, Focus, Page, Refusal, RowId, SelectedBy, ShownWorktree, Symbol,
     WorkspaceLayout,
 };
 use komrade_review_api::{
@@ -420,7 +420,7 @@ fn looks_for(change: &mut ChangeState, words: Option<&str>) -> Vec<ChangeEvent> 
 fn found(change: &ChangeState) -> Vec<String> {
     let files = change.found().files.iter();
     let files = files.map(|file| match file.is {
-        Found::Changed(_) => format!("{}!", file.path),
+        Found::Changed { .. } => format!("{}!", file.path),
         Found::Unchanged => file.path.to_string(),
     });
     files.collect()
@@ -457,6 +457,35 @@ fn a_file_is_found_by_words_in_any_order_the_changed_ones_first_and_both_as_in_t
 
     looks_for(&mut change, None);
     assert_eq!(found(&change), [] as [&str; 0]);
+}
+
+#[test]
+fn a_file_whose_name_has_the_words_comes_before_one_whose_folder_does_among_each() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    let paths = [
+        "greeting/lib.rs",
+        "greeting/mod.rs",
+        "notes/lib.rs",
+        "src/greeting.rs",
+        "src/old_greeting.rs",
+        "greetings.toml",
+    ];
+    say(&mut change, &gadgets, snapshot(1, listed(&paths, 0)));
+
+    looks_for(&mut change, Some("greeting"));
+    let names_first = [
+        "src/greeting.rs!",
+        "src/old_greeting.rs",
+        "greetings.toml",
+        "greeting/lib.rs",
+        "greeting/mod.rs",
+    ];
+    assert_eq!(found(&change), names_first);
+    looks_for(&mut change, Some("greeting lib"));
+    assert_eq!(found(&change), ["greeting/lib.rs"]);
+    looks_for(&mut change, Some("notes"));
+    assert_eq!(found(&change), ["old/notes.md!", "notes/lib.rs"]);
 }
 
 #[test]
@@ -596,4 +625,37 @@ fn the_first_of_many_files_are_listed_and_it_says_that_there_are_more() {
     say(&mut change, &gadgets, snapshot(2, listed(&paths[1..], 0)));
     assert_eq!(found(&change), paths[1..]);
     assert_eq!(change.found().note, None, "that is all of them");
+}
+
+#[test]
+fn a_file_that_i_find_is_drawn_as_at_the_side_deleted_or_viewed() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    say(&mut change, &gadgets, snapshot(1, listed(&PATHS, 0)));
+    looks_for(&mut change, Some("s"));
+    let drawn = |change: &ChangeState| {
+        let offers = change.offers(&Page::FILES).into_iter();
+        let drawn = offers.map(|line| (line.title, line.symbol.expect("each has one")));
+        drawn.take(3).collect::<Vec<_>>()
+    };
+    let as_it_is = |notes, greeting| {
+        let lib = ("lib.rs".to_owned(), Symbol::File);
+        let notes = ("notes.md".to_owned(), notes);
+        [notes, ("greeting.rs".to_owned(), greeting), lib]
+    };
+    assert_eq!(drawn(&change), as_it_is(Symbol::GoneFile, Symbol::File));
+
+    let mut viewed = content();
+    if let StreamMessage::Snapshot(snapshot) = &mut viewed
+        && let ChangeFiles::Ready(files) = &mut snapshot.state.files
+    {
+        let paths = ["old/notes.md", "src/greeting.rs"];
+        files.marks.viewed = paths.map(str::to_owned).into_iter().collect();
+    }
+    change.handle(ChangeInput::Content {
+        change: change_of("gadgets"),
+        message: Box::new(viewed),
+    });
+    let both_are_viewed = as_it_is(Symbol::ViewedGoneFile, Symbol::ViewedFile);
+    assert_eq!(drawn(&change), both_are_viewed);
 }

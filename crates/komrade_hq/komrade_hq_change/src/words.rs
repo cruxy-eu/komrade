@@ -179,7 +179,7 @@ pub fn file_mark(status: &FileStatus) -> &'static str {
 /// The mark of a file that I found by its name, which one that did not change has none of.
 pub(crate) fn mark_of_the_found(is: &Found) -> &'static str {
     match is {
-        Found::Changed(status) => file_mark(status),
+        Found::Changed { status, .. } => file_mark(status),
         Found::Unchanged => "",
     }
 }
@@ -187,7 +187,7 @@ pub(crate) fn mark_of_the_found(is: &Found) -> &'static str {
 /// What a file that I found by its name stands under.
 pub(crate) fn caption_of_the_found(is: &Found) -> &'static str {
     match is {
-        Found::Changed(_) => "Changed",
+        Found::Changed { .. } => "Changed",
         Found::Unchanged => "Files",
     }
 }

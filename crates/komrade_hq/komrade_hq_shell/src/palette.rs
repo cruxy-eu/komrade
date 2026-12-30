@@ -53,6 +53,12 @@ pub enum Symbol {
     PullRequest,
     Draft,
     File,
+    /// A file that was deleted. Its name is struck through.
+    GoneFile,
+    /// A file that I viewed, which has its tick.
+    ViewedFile,
+    /// Both.
+    ViewedGoneFile,
     /// Messages.
     WalkieTalkie,
     /// What waits for my answer.
