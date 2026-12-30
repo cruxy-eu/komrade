@@ -1,10 +1,10 @@
 //! The connections to the database of the archive.
 
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use tokio::runtime::Handle;
-use tokio::sync::{Mutex, OwnedMutexGuard};
+use tokio::sync::{Mutex, OwnedMutexGuard, oneshot};
 use turso::{Connection, Database, IntoParams, Row};
 
 /// The open database, as the stores of the archive share it. A clone is the same one, and queues with it.
@@ -91,11 +91,33 @@ impl SharedDatabase {
 }
 
 /// Does `job` on the threads that may be blocked.
+///
+/// A runtime that stops begins no other job there, and still waits for those that have begun. What one of these asks for
+/// is done on a thread of its own then: a session that is being ended is ended to the end.
 async fn on_the_pool<T: Send + 'static>(
     job: impl FnOnce(Handle) -> turso::Result<T> + Send + 'static,
 ) -> turso::Result<T> {
     let runtime = Handle::current();
-    let done = tokio::task::spawn_blocking(move || job(runtime)).await;
+    // Kept here too, because a job that never began is dropped.
+    let job = Arc::new(std::sync::Mutex::new(Some(move || job(runtime))));
+    let take = |job: &std::sync::Mutex<Option<_>>| {
+        let mut job = job.lock().unwrap_or_else(PoisonError::into_inner);
+        job.take()
+    };
+    let on_the_pool = Arc::clone(&job);
+    let done = tokio::task::spawn_blocking(move || take(&on_the_pool).map(|job| job())).await;
+    let broke_off = match done {
+        Ok(Some(done)) => return done,
+        Ok(None) => "somebody else did it".to_owned(),
+        Err(error) => error.to_string(),
+    };
+    let Some(job) = take(&job) else {
+        return Err(turso::Error::Error(broke_off));
+    };
+    let (says, said) = oneshot::channel();
+    // Whoever asked may have left.
+    std::thread::spawn(move || says.send(job()).is_ok());
+    let done = said.await;
     done.unwrap_or_else(|error| Err(turso::Error::Error(error.to_string())))
 }
 
@@ -299,6 +321,39 @@ pub(crate) mod tests {
         lets_it_end.join().expect("no panic");
         let reading = database.connect().expect("a connection");
         assert_eq!(runtime().block_on(count(&reading)), 5);
+    }
+
+    /// The work on the sessions is a job on the pool itself, and asks for one after another.
+    #[test]
+    fn what_a_job_asks_for_is_done_also_when_the_daemon_stops() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let runtime = || tokio::runtime::Runtime::new().expect("a runtime");
+        let stops = runtime();
+        let database = stops.block_on(database(&directory));
+        let handle = stops.handle().clone();
+        let (begins, has_begun) = mpsc::channel();
+        let (says, said) = mpsc::channel();
+        stops.spawn_blocking({
+            let database = database.clone();
+            move || {
+                handle.block_on(async move {
+                    begins.send(()).expect("the test waits for it");
+                    // No other job begins once the runtime stops.
+                    while tokio::task::spawn_blocking(|| {}).await.is_ok() {}
+                    let written = database.write(async |connection| add(connection).await);
+                    let written = written.await;
+                    let read = database.read(async |connection| count(connection).await);
+                    says.send((written, read.await)).expect("the test waits");
+                });
+            }
+        });
+        has_begun.recv().expect("it begins");
+
+        stops.shutdown_timeout(Duration::from_secs(10));
+
+        let (written, read) = said.recv().expect("it was waited for");
+        written.expect("written");
+        assert_eq!(read.expect("read"), 4);
     }
 
     #[tokio::test]
