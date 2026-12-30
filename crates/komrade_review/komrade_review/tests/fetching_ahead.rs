@@ -195,7 +195,7 @@ impl Stage {
         let request = Request::MarkRead {
             change: self.change(branch),
             head: commit(head),
-            moves: MarkMoves::Anywhere,
+            moves: MarkMoves::Forward,
         };
         let id = Ticket::new(self.minute.unsigned_abs());
         let outputs = self.handle(Input::Requested { id, request });

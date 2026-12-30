@@ -72,8 +72,6 @@ pub enum Request {
 /// Where a read mark that is there may go.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkMoves {
-    /// To any head, also to one from before.
-    Anywhere,
     /// To a head that holds commits past it. At any other one it stays where it is.
     Forward,
     /// To any head, but only while it is at this one. Without any mark none is set.

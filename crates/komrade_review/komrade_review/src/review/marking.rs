@@ -275,7 +275,7 @@ impl Review {
         match moves {
             MarkMoves::Forward => {}
             MarkMoves::From(from) if mark != Some(from) => return Known::Yes(mark.cloned()),
-            MarkMoves::From(_) | MarkMoves::Anywhere => return Known::Yes(Some(head.clone())),
+            MarkMoves::From(_) => return Known::Yes(Some(head.clone())),
         }
         let (Some(known), Some(mark)) = (known, mark) else {
             return Known::Yes(Some(head.clone()));

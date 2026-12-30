@@ -943,6 +943,11 @@ fn marks_name_their_change_and_answer_what_was_there_or_null() {
         serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
         json!({ "operation": "mark-unread", "repository": WIDGETS, "branch": "feature/one" })
     );
+    let says_nothing = json!({ "repository": WIDGETS, "branch": "feature/one", "head": HEAD });
+    assert_eq!(
+        serde_json::from_value::<MarkRead>(says_nothing).unwrap(),
+        mark_read()
+    );
     let went = |was| MarkedRead {
         was,
         is: Some(HEAD.into()),

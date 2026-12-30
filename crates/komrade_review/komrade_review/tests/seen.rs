@@ -393,7 +393,7 @@ fn taking_the_seen_mark_back_leaves_the_other_marks_and_keeps_nothing_when_there
     stage.ask(Request::MarkRead {
         change: change.clone(),
         head: commit(HEAD),
-        moves: MarkMoves::Anywhere,
+        moves: MarkMoves::Forward,
     });
     stage.mark_seen(HEAD);
     let read_stays = stage.unmark_seen();
@@ -603,7 +603,7 @@ fn marks_that_could_not_be_read_are_not_written_over() {
         stage.ask(Request::MarkRead {
             change: stage.one.clone(),
             head: commit(HEAD),
-            moves: MarkMoves::Anywhere,
+            moves: MarkMoves::Forward,
         })
     };
 

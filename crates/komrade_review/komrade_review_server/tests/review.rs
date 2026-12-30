@@ -2849,7 +2849,7 @@ mod read {
             repository: widgets(),
             branch: BRANCH.into(),
             head: head.into(),
-            moves: MarkMoves::Anywhere,
+            moves: MarkMoves::Forward,
         }
     }
 

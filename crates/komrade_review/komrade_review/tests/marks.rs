@@ -94,6 +94,8 @@ struct Stage {
     review: Review,
     one: ChangeId,
     next_request: u64,
+    /// Where review said last that my read mark is.
+    read: Option<CommitId>,
 }
 
 impl Stage {
@@ -110,6 +112,7 @@ impl Stage {
             scene,
             review,
             next_request: 0,
+            read: None,
         };
         stage.deliver(0, HEAD);
         stage
@@ -131,7 +134,21 @@ impl Stage {
     }
 
     fn handle(&mut self, minutes: i64, input: Input) -> Vec<Output> {
-        self.review.handle(input, self.scene.at(minutes))
+        let outputs = self.review.handle(input, self.scene.at(minutes));
+        for output in &outputs {
+            match output {
+                Output::Answer {
+                    answer: Answer::MarkedRead(Ok(MarkedRead { is, .. })),
+                    ..
+                } => self.read.clone_from(is),
+                Output::Answer {
+                    answer: Answer::MarkedUnread(Ok(Some(_))),
+                    ..
+                } => self.read = None,
+                _ => {}
+            }
+        }
+        outputs
     }
 
     fn ask(&mut self, minutes: i64, request: Request) -> Vec<Output> {
@@ -140,8 +157,14 @@ impl Stage {
         self.handle(minutes, Input::Requested { id, request })
     }
 
+    /// The read mark goes to `head` at once, wherever it is, and no clone is asked.
     fn mark_read(&mut self, minutes: i64, head: &str) -> Vec<Output> {
-        self.mark_read_moving(minutes, head, MarkMoves::Anywhere)
+        let is = self.read.clone();
+        self.mark_read_moving(
+            minutes,
+            head,
+            is.map_or(MarkMoves::Forward, MarkMoves::From),
+        )
     }
 
     /// I saw all of `head`, so the read mark goes there, and never back.
@@ -273,11 +296,6 @@ fn a_mark_that_only_moves_forward_stays_when_the_head_has_nothing_past_it() {
     let goes = stage.looked(NEXT_HEAD, LOCAL_HEAD, Ok(CommitsSince::Counted(1)));
     assert_eq!(answer(&goes), went(Some(NEXT_HEAD), LOCAL_HEAD));
     assert_eq!(stage.state(), Some(ReadState::Read));
-
-    // Whoever may move it anywhere takes it back, as an undo does, and no clone is asked.
-    let back = stage.mark_read(5, HEAD);
-    assert_eq!(asks_the_clone(&back), []);
-    assert_eq!(answer(&back), went(Some(LOCAL_HEAD), HEAD));
 }
 
 #[test]
@@ -484,7 +502,7 @@ fn a_change_that_review_does_not_know_is_not_marked() {
         Request::MarkRead {
             change: unknown.clone(),
             head: commit(HEAD),
-            moves: MarkMoves::Anywhere,
+            moves: MarkMoves::Forward,
         },
     );
     let unread = stage.ask(
