@@ -749,6 +749,37 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
         self.shared.context.waiting().await
     }
 
+    /// Starts a session, for a client or for the host itself, as `asked_by` whoever asked for it. Whoever follows the
+    /// sessions hears of it.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionsContext::start`] says.
+    pub async fn start_session(
+        &self,
+        asked_by: AskedBy,
+        start: StartSession,
+    ) -> Result<Session, StartSessionError> {
+        let started = self.shared.context.start(asked_by, start).await;
+        self.shared.changed().await;
+        started
+    }
+
+    /// The same as [`start_session`](Self::start_session), with an agent in it.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionsContext::start_with_agent`] says.
+    pub async fn start_session_with_agent(
+        &self,
+        asked_by: AskedBy,
+        start: StartSessionWithAgent,
+    ) -> Result<Session, StartSessionError> {
+        let started = self.shared.context.start_with_agent(asked_by, start).await;
+        self.shared.changed().await;
+        started
+    }
+
     /// Ends the session `id` for the host, with something else that was `asked_by` somebody. No terminal client is in it
     /// that would have to go elsewhere first.
     ///
@@ -844,7 +875,7 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
         let asked_by = AskedBy::from(actor.clone());
         let reply = match operation {
             SessionsOperation::StartSession(start) => {
-                Reply::of::<StartSession>(context.start(asked_by, start).await)
+                return Reply::of::<StartSession>(self.start_session(asked_by, start).await);
             }
             SessionsOperation::StartSessionInWorktree(start) => {
                 Reply::of::<StartSessionInWorktree>(
@@ -852,7 +883,8 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
                 )
             }
             SessionsOperation::StartSessionWithAgent(start) => {
-                Reply::of::<StartSessionWithAgent>(context.start_with_agent(asked_by, start).await)
+                let started = self.start_session_with_agent(asked_by, start).await;
+                return Reply::of::<StartSessionWithAgent>(started);
             }
             SessionsOperation::EndSessionWithWorktree(end) => {
                 Reply::of::<EndSessionWithWorktree>(context.end_with_worktree(asked_by, end).await)
