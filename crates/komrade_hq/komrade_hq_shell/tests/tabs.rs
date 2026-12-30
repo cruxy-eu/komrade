@@ -292,6 +292,31 @@ fn a_place_covers_the_tabs_and_gives_them_back_with_the_keys_where_they_were() {
 }
 
 #[test]
+fn a_session_that_ends_behind_a_place_gives_the_keys_to_the_list_and_not_to_another_session() {
+    let the_other_session = workspace("one", &["b"]);
+    let the_next_workspace = workspace("two", &["c"]);
+    for (place, takes_its_place) in [
+        (Screen::Questions, the_other_session.clone()),
+        (Screen::WalkieTalkie, the_other_session),
+        (Screen::WalkieTalkie, the_next_workspace),
+    ] {
+        let mut shell = Shell::new();
+        open(&mut shell, workspace("one", &["a", "b"]));
+        press(&mut shell, "t");
+        assert_eq!(shell.focus(), Focus::Session);
+        show(&mut shell, place);
+
+        open(&mut shell, takes_its_place);
+        assert_eq!(shell.focus(), Focus::Tab, "the place keeps the keys");
+
+        let leave = ShellInput::Command(ShellCommand::LeavePlace);
+        shell.handle(leave, now());
+        assert_eq!(shell.front(), Screen::Workspace);
+        assert_eq!(shell.focus(), Focus::Commands, "{place:?}");
+    }
+}
+
+#[test]
 fn a_tab_that_i_go_to_leaves_the_place_and_one_that_i_would_close_stays() {
     let mut shell = Shell::new();
     open(&mut shell, workspace("one", &["a"]));

@@ -1352,7 +1352,12 @@ impl Shell {
         // Tabs that come and go behind a place leave the keys where they are.
         let keys = match self.shows_tabs() {
             true => keys,
-            false => KeysGo::Nowhere,
+            false => {
+                if keys == KeysGo::ToTheList {
+                    self.before_the_place = Area::List;
+                }
+                KeysGo::Nowhere
+            }
         };
         match (keys, before) {
             (KeysGo::ToTheTab, _) => {
