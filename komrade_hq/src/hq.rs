@@ -14,7 +14,6 @@ use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::overview::{self, OverviewView};
 use komrade_hq_change::prose::WebPage;
-use komrade_hq_change::ring::RingInput;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
     ChangeState, ChangeView, FileTree, FilesMessage, NotMarked, NotRead, NotWritten,
@@ -1138,7 +1137,8 @@ impl Hq {
         let mut effects = Vec::new();
         // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
         let mut waiting: Vec<Routed> = self.routed(input, now).into_iter().rev().collect();
-        while let Some(next) = waiting.pop() {
+        // A ring stays over what I am at alone, and Changes cannot know that it no longer is.
+        while let Some(next) = waiting.pop().or_else(|| self.code_left()) {
             let events = self.take(next, now, &mut effects);
             let set_off = events.into_iter().flat_map(route);
             waiting.extend(set_off.collect::<Vec<_>>().into_iter().rev());
@@ -1155,17 +1155,18 @@ impl Hq {
         if time_passed && let Some(left) = self.fronts.time_passed(now) {
             effects.push(Effect::KeepInFront(left));
         }
-        if self.change.stamps().ring.is_some() && !self.is_at_the_code() {
-            let close = ChangeCommand::Ring(RingInput::Close);
-            let close = Routed::Change(ChangeInput::Command(close));
-            self.take(close, now, &mut effects);
-        }
         self.show_the_palette();
         // I may be at a session again, where a second one would be typed.
         if enters && self.shell.front() == Screen::Workspace {
             self.enter_rests_until = Some(now + ENTER_RESTS_FOR);
         }
         effects
+    }
+
+    /// What Changes hears when a ring is there, and no longer over what I am at.
+    fn code_left(&self) -> Option<Routed> {
+        let has_a_ring = self.change.stamps().ring.is_some();
+        (has_a_ring && !self.is_at_the_code()).then_some(Routed::Change(ChangeInput::CodeLeft))
     }
 
     /// Whom `input` concerns.

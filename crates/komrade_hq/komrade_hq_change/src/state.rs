@@ -158,6 +158,8 @@ pub enum ChangeInput {
     Dismissed(ToastSubject),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
+    /// The code is no longer in front: something is over it, or the keys went elsewhere. A ring over it closes.
+    CodeLeft,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
@@ -324,6 +326,7 @@ impl ChangeInput {
             | Self::FileRead { .. }
             | Self::Agents(_)
             | Self::Written(_)
+            | Self::CodeLeft
             | Self::CodeResized { .. }
             | Self::Counted(_) => SelectedBy::Itself,
         }
@@ -861,6 +864,7 @@ impl ChangeState {
             | ChangeInput::Command(_)
             | ChangeInput::ShowWhatIsSaid(_)
             | ChangeInput::Dismissed(_)
+            | ChangeInput::CodeLeft
             | ChangeInput::CodeResized { .. } => KeysAre::Commands,
         }
     }
@@ -960,6 +964,7 @@ impl ChangeState {
                 path,
                 read,
             } => events.extend(self.file_was_read(change, &head, path, read)),
+            ChangeInput::CodeLeft => self.stamping.close_the_ring(),
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
                 self.select_what_i_write_on();
