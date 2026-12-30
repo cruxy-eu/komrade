@@ -1527,15 +1527,6 @@ fn the_session_that_i_named_last_is_the_main_one_also_without_an_agent() {
     let (two, _) = names(&records, "two", now() - TimeDelta::hours(1));
     records[2] = two.unwrap();
     assert_eq!(main_of(&records), Some("two".to_owned()));
-    let (kept, outputs) = names(&records, "two", now());
-    assert_eq!(kept, None, "it is the last one already");
-    assert!(matches!(
-        &outputs[..],
-        [Output::Answer {
-            answer: Answer::MainNamed(Ok(_)),
-            ..
-        }]
-    ));
 
     assert_eq!(main_of(&records[..2]), Some("one".to_owned()), "two ended");
     assert_eq!(main_of(&records[..1]), Some("claude".to_owned()));
@@ -1567,4 +1558,41 @@ fn a_session_that_is_not_there_or_in_no_workspace_is_not_named() {
             }]
         );
     }
+}
+
+#[test]
+fn naming_the_last_one_again_wins_over_one_whose_record_could_not_be_read_then() {
+    let names = |records: &[Session], id: &str, minutes| {
+        let request = Request::SetMain { id: id.into() };
+        let at = now() + TimeDelta::minutes(minutes);
+        carried_out(records, request, at).0.unwrap()
+    };
+    let (one, two) = (in_fix_inbox("one", 0), in_fix_inbox("two", 0));
+    let one = names(&[one, two.clone()], "one", 1);
+    let two = names(&[one.clone(), two], "two", 2);
+
+    let again = names(std::slice::from_ref(&one), "one", 3);
+
+    assert_eq!(main_of(&[again, two]), Some("one".to_owned()));
+}
+
+#[test]
+fn the_first_agent_stays_the_first_one_when_the_clock_is_set_back() {
+    let first = Session {
+        first_agent_at: Some(now()),
+        ..in_fix_inbox("first", 0)
+    };
+    let request = Request::KeepConversation {
+        id: "later".into(),
+        conversation: Conversation {
+            cli: AgentCli::Claude,
+            id: ConversationId::new("5d1f0a6e-0000-4000-8000-000000000001").unwrap(),
+        },
+    };
+    let records = [first.clone(), in_fix_inbox("later", 0)];
+
+    let later = carried_out(&records, request, now() - TimeDelta::hours(1));
+
+    let both = [first, later.0.unwrap()];
+    assert_eq!(main_of(&both), Some("first".to_owned()));
 }

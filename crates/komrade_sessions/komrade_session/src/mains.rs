@@ -20,16 +20,21 @@ impl KnownMains {
     /// Puts into `addresses`, which were just read, the main sessions that cannot be read now. Says so when others cannot
     /// be read than at the reading before.
     pub fn read(&mut self, addresses: &mut SessionAddresses) -> Option<SessionsEvent> {
-        for (workspace, main) in &self.mains {
-            if addresses.not_read.contains(main) {
-                addresses.mains.insert(workspace.clone(), main.clone());
-            }
-        }
+        self.put_back(addresses);
         self.mains.clone_from(&addresses.mains);
         let before = self.not_read.replace(addresses.not_read.clone());
         before
             .is_some_and(|before| before != addresses.not_read)
             .then_some(SessionsEvent::RecordsReadable)
+    }
+
+    /// Puts into `addresses` the main sessions that cannot be read, and takes nothing over from them.
+    pub fn put_back(&self, addresses: &mut SessionAddresses) {
+        for (workspace, main) in &self.mains {
+            if addresses.not_read.contains(main) {
+                addresses.mains.insert(workspace.clone(), main.clone());
+            }
+        }
     }
 
     /// I named `main` the main session of `workspace`, also in place of one that cannot be read.

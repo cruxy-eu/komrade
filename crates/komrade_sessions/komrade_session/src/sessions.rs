@@ -1684,25 +1684,26 @@ impl Sessions {
         let Some(address) = self.address_of(session) else {
             return named(Err(SetMainSessionError::InNoWorkspace { id }));
         };
-        let there = self.records.iter().filter(|it| {
-            it.main_since.is_some()
-                && self
-                    .address_of(it)
-                    .is_some_and(|it| it.workspace == address.workspace)
-        });
-        let last = there.max_by_key(|it| it.main_since);
-        if last.is_some_and(|last| last.id == id) {
-            return named(Ok(session.clone()));
-        }
-        // The clock may have been set back since.
-        let after = last.and_then(|it| it.main_since);
-        let after = after.map(|it| it + TimeDelta::microseconds(1));
+        // Also when it is the last one named already: one that was named after it may be a record that cannot be read now.
         let session = Session {
-            main_since: Some(after.map_or(now, |after| after.max(now))),
+            main_since: Some(self.next_moment_there(session, |it| it.main_since, now)),
             ..session.clone()
         };
         let step = Step::Save(session.clone());
         Plan::steps(Pending::of(About::SetMain { session, address }, [step]))
+    }
+
+    /// `now`, or right after the latest `moment` of the sessions where `session` is, when the clock was set back since.
+    fn next_moment_there(
+        &self,
+        session: &Session,
+        moment: impl Fn(&Session) -> Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> DateTime<Utc> {
+        let place = self.place_of(session);
+        let there = self.records.iter().filter(|it| self.place_of(it) == place);
+        let latest = there.filter_map(moment).max();
+        latest.map_or(now, |latest| now.max(latest + TimeDelta::microseconds(1)))
     }
 
     fn keep_conversation(
@@ -1716,8 +1717,11 @@ impl Sessions {
             None => kept(Err(KeepConversationError::NotKnown { id })),
             Some(session) if session.conversation.as_ref() == Some(&conversation) => kept(Ok(())),
             Some(session) => {
+                let first_agent_at = session.had_an_agent_since().unwrap_or_else(|| {
+                    self.next_moment_there(session, Session::had_an_agent_since, now)
+                });
                 let session = Session {
-                    first_agent_at: session.had_an_agent_since().or(Some(now)),
+                    first_agent_at: Some(first_agent_at),
                     conversation: Some(conversation),
                     ..session.clone()
                 };

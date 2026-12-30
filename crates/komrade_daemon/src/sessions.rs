@@ -1,6 +1,6 @@
 //! The sessions of this machine, as the sessions feature of the control plane reaches them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
@@ -406,7 +406,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
     ) -> Result<api::Session, api::StartSessionError> {
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let starting = Arc::clone(&self.starting);
-        let going = self.going.clone();
+        let (going, mains) = (self.going.clone(), Arc::clone(&self.mains));
         let changing = Arc::clone(&self.changing).lock_owned().await;
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         let (session, agent) = self
@@ -469,7 +469,8 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                         Some(tokio::spawn(expected.within(TAKEN_WITHIN)))
                     }
                 };
-                Ok((listed(&started.sessions, &started.session), taken))
+                let session = answered(&mains, &client, &started.sessions, &started.session).await;
+                Ok((session, taken))
             })
             .await
             .map_err(not_started)??;
@@ -566,9 +567,7 @@ where
                 read_with(&mains, &client, &mut addresses).await;
                 let mut seen = seen(&sessions);
                 for session in &mut seen.sessions {
-                    if addresses.mains.values().any(|main| *main == session.id) {
-                        session.role = api::SessionRole::Main;
-                    }
+                    session.role = role_in(&addresses, &session.id);
                 }
                 let unkept = agents.of_all(&mut seen.sessions, now());
                 Ok((seen, unkept))
@@ -817,20 +816,24 @@ where
         rename: api::RenameSession,
     ) -> Result<api::Session, api::RenameSessionError> {
         let not_renamed = |reason| api::RenameSessionError::NotRenamed { reason };
-        let renamed = self
-            .change(|client| async move { client.rename_session(rename.id, rename.name).await })
-            .await
-            .map_err(not_renamed)?
-            .map_err(|error| match error {
-                RenameSessionError::Refused {
-                    error: RenameRefusal::NotKnown { .. },
-                } => api::RenameSessionError::UnknownSession,
-                RenameSessionError::Refused {
-                    error: RenameRefusal::NameTaken { name, .. },
-                } => api::RenameSessionError::NameTaken { name },
-                other => not_renamed(other.to_string()),
-            })?;
-        Ok(listed(&renamed.sessions, &renamed.session))
+        let mains = Arc::clone(&self.mains);
+        self.change(|client| async move {
+            match client.rename_session(rename.id, rename.name).await {
+                Ok(done) => Ok(answered(&mains, &client, &done.sessions, &done.session).await),
+                Err(error) => Err(error),
+            }
+        })
+        .await
+        .map_err(not_renamed)?
+        .map_err(|error| match error {
+            RenameSessionError::Refused {
+                error: RenameRefusal::NotKnown { .. },
+            } => api::RenameSessionError::UnknownSession,
+            RenameSessionError::Refused {
+                error: RenameRefusal::NameTaken { name, .. },
+            } => api::RenameSessionError::NameTaken { name },
+            other => not_renamed(other.to_string()),
+        })
     }
 
     async fn set_main(&self, id: SessionId) -> Result<api::Session, api::SetMainSessionError> {
@@ -867,13 +870,14 @@ where
     ) -> Result<api::Session, api::EndSessionError> {
         let api::EndSession { id, caller } = end;
         let caller = caller_from(caller);
+        let mains = Arc::clone(&self.mains);
         // A caller in the session goes with it, and stops waiting for the answer then.
         self.change(move |client| async move {
             let before = client
                 .sessions_now()
                 .await
                 .map_err(|error| not_ended(error.reason))?;
-            let was = listed(&before, known(&before, &id)?);
+            let was = answered(&mains, &client, &before, known(&before, &id)?).await;
             end_session(&client, id, caller, asked_by).await?;
             Ok(was)
         })
@@ -889,7 +893,7 @@ where
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let making = Arc::clone(&self.making).lock_owned().await;
         let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
-        let going = self.going.clone();
+        let (going, mains) = (self.going.clone(), Arc::clone(&self.mains));
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
             let _tells = tells;
@@ -916,9 +920,9 @@ where
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
             let started = now.records().iter().find(|session| session.id == id);
-            started
-                .map(|session| listed(&now, session))
-                .ok_or_else(|| not_started("it ended as it started".to_owned()))
+            let started =
+                started.ok_or_else(|| not_started("it ended as it started".to_owned()))?;
+            Ok(answered(&mains, &client, &now, started).await)
         })
         .await
         .map_err(not_started)?
@@ -934,6 +938,7 @@ where
         let removing = Arc::clone(&self.removing).lock_owned().await;
         let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
         let (changing, going) = (Arc::clone(&self.changing), self.going.clone());
+        let mains = Arc::clone(&self.mains);
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
             let _tells = tells;
@@ -948,7 +953,7 @@ where
                 (before, going)
             };
             let session = known(&before, &id)?;
-            let was = listed(&before, session);
+            let was = answered(&mains, &client, &before, session).await;
             made.remove(&mounted, &before, session, lose.as_ref())
                 .await?;
             let _changing = changing.lock().await;
@@ -968,6 +973,7 @@ where
         ids: Vec<SessionId>,
     ) -> Result<api::Pruned, api::PruneSessionsError> {
         let not_pruned = |pruned, reason| api::PruneSessionsError::NotPruned { pruned, reason };
+        let mains = Arc::clone(&self.mains);
         self.change(move |client| async move {
             let before = client
                 .sessions_now()
@@ -996,12 +1002,11 @@ where
                     ),
                     other => not_pruned(Vec::new(), other.to_string()),
                 })?;
-            Ok(api::Pruned {
-                sessions: pruned
-                    .iter()
-                    .map(|session| listed(&before, session))
-                    .collect(),
-            })
+            let mut sessions = Vec::new();
+            for session in &pruned {
+                sessions.push(answered(&mains, &client, &before, session).await);
+            }
+            Ok(api::Pruned { sessions })
         })
         .await
         .map_err(|reason| not_pruned(Vec::new(), reason))?
@@ -1013,15 +1018,22 @@ where
     ) -> Result<api::StartedTerminal, api::StartTerminalError> {
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
-        let starting = Arc::clone(&self.starting);
-        let running = self
+        let (starting, mains) = (Arc::clone(&self.starting), Arc::clone(&self.mains));
+        let (running, session) = self
             .change(move |client| async move {
                 check_not_going(&going, &client, &id).await?;
                 let started = client.start_terminal(id).await;
                 if let Some(session) = started_again(&started) {
                     go_on(&client, &agents, &starting, komrade.as_deref(), session);
                 }
-                started
+                match started {
+                    Ok(running) => {
+                        let session = running.opened.session();
+                        let session = answered(&mains, &client, &running.sessions, session).await;
+                        Ok((running, session))
+                    }
+                    Err(error) => Err(error),
+                }
             })
             .await
             .map_err(|reason| api::StartTerminalError::NotStarted { reason })?
@@ -1031,7 +1043,7 @@ where
                 OpenSessionOutput::Shown { .. } => api::TerminalOutcome::Ran,
                 OpenSessionOutput::Restarted { .. } => api::TerminalOutcome::Started,
             },
-            session: listed(&running.sessions, running.opened.session()),
+            session,
         })
     }
 
@@ -1290,6 +1302,34 @@ async fn read_with<C: Context>(
 ) {
     if let Some(event) = known.lock().await.read(addresses) {
         client.context().tell(event);
+    }
+}
+
+/// `session` as an operation answers with it, with whether it is the main one of its workspace in `sessions`.
+async fn answered<C: Context>(
+    known: &Mutex<KnownMains>,
+    client: &Client<C>,
+    sessions: &Sessions,
+    session: &Session,
+) -> api::Session {
+    let kept = client.context().sessions().ids().await;
+    let kept = kept.unwrap_or_else(|error| {
+        tracing::warn!(%error, "whether a main session cannot be read is not known");
+        BTreeSet::new()
+    });
+    let mut addresses = sessions.addresses(kept);
+    known.lock().await.put_back(&mut addresses);
+    api::Session {
+        role: role_in(&addresses, &session.id),
+        ..listed(sessions, session)
+    }
+}
+
+fn role_in(addresses: &komrade_session::SessionAddresses, id: &SessionId) -> api::SessionRole {
+    if addresses.mains.values().any(|main| main == id) {
+        api::SessionRole::Main
+    } else {
+        api::SessionRole::Other
     }
 }
 
@@ -1819,15 +1859,24 @@ pub(crate) mod tests {
         let event = events.try_recv().unwrap();
         assert!(matches!(event, SessionsEvent::MainSessionNamed { .. }));
 
+        let rename = |id: &str, to: &str| api::RenameSession {
+            id: id.into(),
+            name: name(to),
+        };
+        let renamed = sessions.rename(rename("two", "chief")).await.unwrap();
+        assert_eq!(renamed.role, api::SessionRole::Main);
+
         client.context().registry.make_unreadable("two".into());
         assert_eq!(main().await, (Some("two".into()), None), "its mail waits");
         assert_eq!(events.try_recv().unwrap(), SessionsEvent::RecordsReadable);
         assert!(events.try_recv().is_err(), "it is told once");
+        let renamed = sessions.rename(rename("one", "first")).await.unwrap();
+        assert_eq!(renamed.role, api::SessionRole::Other);
 
         sessions.set_main("one".into()).await.unwrap();
         assert_eq!(main().await, both("one"));
         assert_eq!(
-            sessions.set_main(unknown()).await,
+            sessions.set_main("gone".into()).await,
             Err(api::SetMainSessionError::UnknownSession)
         );
     }

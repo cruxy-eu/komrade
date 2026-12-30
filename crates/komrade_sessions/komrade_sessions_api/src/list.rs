@@ -52,8 +52,7 @@ pub struct Session {
     /// session starts again. A session that had none has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<Conversation>,
-    /// Whether it is the main session of its workspace. Of the answers of the operations, that of
-    /// [`SetMainSession`](crate::SetMainSession) alone says it.
+    /// Whether it is the main session of its workspace. The answer of an operation that ended it says what it was.
     #[serde(default, skip_serializing_if = "SessionRole::is_other")]
     pub role: SessionRole,
 }

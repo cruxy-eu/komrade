@@ -46,7 +46,8 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
   A Komrade that sits in a workspace has a session under its own name: `yuri`.
 - **A session keeps its name when its agent changes.**
   A session started as `terminal` that later runs Claude Code is still `terminal@komrade/fix-inbox`.
-- **A workspace has a main session**: the one that I named last, and else the first one that an agent ran in.
+- **A workspace has a main session**: the one that I named last, else the one its dispatch started, and else the first one that an agent ran in.
+  The one its dispatch started comes with [orchestration](../plan.md#phase-d-orchestration).
   It takes the mail addressed to the workspace.
   `sessions` holds which one it is, on the machine of the workspace.
   `komrade session main <session>` names one, also one that no agent ran in: the mail waits there for its first agent.

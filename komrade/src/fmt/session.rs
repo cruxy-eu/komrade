@@ -1,7 +1,7 @@
 use crate::cmd::session::named::short_id;
 use crate::fmt::output::Output;
 use crate::fmt::table::Table;
-use komrade_sessions_client::{Agent, AgentState, BlockedOn, Session, TerminalState};
+use komrade_sessions_client::{Agent, AgentState, BlockedOn, Session, SessionRole, TerminalState};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -46,6 +46,7 @@ impl Output for Listed {
         if self.names == Names::Shown {
             headers.insert(1, "NAME");
         }
+        headers.push("ROLE");
         headers.push("AGENT");
         let mut table = Table::new().headers(headers);
         for (session, record) in self.sessions.iter().zip(self.records()) {
@@ -65,6 +66,13 @@ impl Output for Listed {
             if self.names == Names::Shown {
                 row.insert(1, session.name.clone());
             }
+            row.push(
+                match session.role {
+                    SessionRole::Main => "main",
+                    SessionRole::Other => "",
+                }
+                .to_owned(),
+            );
             row.push(session.agent.map_or("", agent_word).to_owned());
             table = table.row(row);
         }
@@ -125,6 +133,9 @@ pub struct SessionRecord {
     pub created_at: String,
     pub tmux_session: String,
     pub checks: Vec<CheckRecord>,
+    /// Left out when it is not the main session of its workspace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<SessionRole>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -187,6 +198,7 @@ impl SessionRecord {
                 Checks::Shown => vec![CheckRecord::of(session.state)],
                 Checks::Skipped => Vec::new(),
             },
+            role: (session.role == SessionRole::Main).then_some(session.role),
         }
     }
 }
@@ -208,20 +220,22 @@ mod tests {
         assert_eq!(
             with_names.headers,
             [
-                "ID", "NAME", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY", "AGENT"
+                "ID", "NAME", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY", "ROLE", "AGENT"
             ]
         );
         assert_eq!(
             row(&with_names),
-            "a1b2c3d4 | claude | /tmp/feat-login | feat/login | ok | \"add login form\" | up | works"
+            "a1b2c3d4 | claude | /tmp/feat-login | feat/login | ok | \"add login form\" | up | main | works"
         );
         assert_eq!(
             without.headers,
-            ["ID", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY", "AGENT"]
+            [
+                "ID", "PATH", "BRANCH", "STATUS", "PROMPT", "PTY", "ROLE", "AGENT"
+            ]
         );
         assert_eq!(
             row(&without),
-            "a1b2c3d4 | /tmp/feat-login | feat/login | ok | \"add login form\" | up | works"
+            "a1b2c3d4 | /tmp/feat-login | feat/login | ok | \"add login form\" | up | main | works"
         );
     }
 
@@ -243,7 +257,7 @@ mod tests {
                     since: "2026-06-25T14:33:00Z".parse().unwrap(),
                 }),
                 conversation: None,
-                role: komrade_sessions_client::SessionRole::Other,
+                role: SessionRole::Main,
             }],
             checks: Checks::Shown,
             names: Names::Shown,
@@ -264,6 +278,7 @@ mod tests {
                 "created_at": "2026-06-25T14:32:00+00:00",
                 "tmux_session": "feat-login",
                 "checks": checks,
+                "role": "main",
             }])
         };
 
@@ -271,6 +286,8 @@ mod tests {
         assert_eq!(json(&listed), printed(pty));
         listed.checks = Checks::Skipped;
         assert_eq!(json(&listed), printed(serde_json::json!([])));
+        listed.sessions[0].role = SessionRole::Other;
+        assert_eq!(json(&listed)[0].get("role"), None);
     }
 
     #[test]

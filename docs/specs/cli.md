@@ -154,7 +154,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 
 | Command | Does |
 |---|---|
-| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them, each with what its agent does. `-o json` says nothing of the agent. |
+| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them, each with what its agent does, and which one is the main one of its workspace. `-o json` says nothing of the agent. |
 | `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. With no workspace named, it starts in the workspace of the directory I am in, and in a plain directory it starts a [free session](domains/sessions.md#the-free-session) there. |
 | `komrade session open <session>` | Switches my terminal to it, on this machine. |
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
