@@ -159,7 +159,32 @@ pub enum QuestionsCommand {
 impl QuestionsCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::Write(_))
+        match self {
+            Self::Write(_) => true,
+            Self::Next
+            | Self::Previous
+            | Self::GoTo(_)
+            | Self::Show(_)
+            | Self::ToggleBriefing
+            | Self::ToggleDecided
+            | Self::ShowOlder
+            | Self::ShowTable
+            | Self::GoOn
+            | Self::Choose(_)
+            | Self::Say(_)
+            | Self::Later
+            | Self::Change
+            | Self::LeaveChange
+            | Self::BringBackTheLater
+            | Self::GoToPart(_)
+            | Self::EnterField
+            | Self::LeaveField
+            | Self::Submit
+            | Self::TakeBack(_)
+            | Self::TakeBackAPart(_)
+            | Self::SendAllTheSame(_)
+            | Self::GoToSession => false,
+        }
     }
 }
 

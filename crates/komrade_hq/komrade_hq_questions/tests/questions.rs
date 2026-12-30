@@ -34,6 +34,7 @@ fn asked(name: &str, since: i64) -> OpenQuestion {
 /// The screen in front, with these.
 fn with(open: Vec<OpenQuestion>) -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Open(open), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     state
@@ -181,6 +182,7 @@ fn enter_goes_back_from_the_silence_and_not_while_nobody_says_what_is_open() {
     assert_eq!(does(&mut with(Vec::new()), go_on()), [QuestionsEvent::Done]);
 
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(state.view().not_known, Some(NotKnown::NotSaidYet));
     assert_eq!(does(&mut state, go_on()), []);
@@ -205,6 +207,7 @@ fn nobody_says_that_nothing_waits_while_the_daemon_is_away() {
     assert_eq!(enter, [], "it is no silence to go back from");
 
     state.handle(QuestionsInput::Open(Vec::new()), at(9));
+    stands(&mut state, Connection::Live, 9);
     assert_eq!(state.view().not_known, None);
     let enter = does(&mut state, QuestionsCommand::GoOn);
     assert_eq!(enter, [QuestionsEvent::Done]);
@@ -224,6 +227,7 @@ fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
     assert_eq!(state.view().instead_of_the_silence(), None);
 
     state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(9));
+    stands(&mut state, Connection::Live, 9);
     assert_eq!(state.view().may_be_old(), None);
 }
 

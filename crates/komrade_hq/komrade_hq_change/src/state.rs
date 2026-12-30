@@ -372,7 +372,61 @@ impl ChangeInput {
 impl ChangeCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::WordsTyped { .. })
+        match self {
+            Self::WordsTyped { .. } => true,
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::Scrolled
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
+            | Self::InView { .. }
+            | Self::ChangeInView { .. }
+            | Self::WholeInSight { .. }
+            | Self::Sideways { .. }
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::SelectAll
+            | Self::Copy
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Send
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::LeaveTheOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. } => false,
+        }
     }
 
     /// Whether I did something among the files with it, so that they stay as they are from then on.

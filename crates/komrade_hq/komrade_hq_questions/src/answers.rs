@@ -393,11 +393,6 @@ impl Answers {
             AnswersInput::Heard(known) => {
                 self.asks_again(&known.waits);
                 self.known = known;
-                // Who says something is heard.
-                self.stands = Stands {
-                    connection: Connection::Live,
-                    live_at: Some(now),
-                };
                 self.looked_up
                     .retain(|_, said| *said != Some(LookedUp::NotSaid));
                 self.again_at.values_mut().for_each(|it| *it = now);
@@ -923,7 +918,18 @@ mod tests {
             waits,
             ..Known::default()
         };
-        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+        hears(answers, known, now)
+    }
+
+    /// The daemon says it, and is heard.
+    fn hears(answers: &mut Answers, known: Known, now: i64) -> Vec<AnswersEvent> {
+        let mut events = answers.handle(AnswersInput::Heard(known), at(now));
+        let stands = Stands {
+            connection: Connection::Live,
+            live_at: Some(at(now)),
+        };
+        events.extend(answers.handle(AnswersInput::Stands(stands), at(now)));
+        without_changes(events)
     }
 
     /// What the decision log says of the question `a`.
@@ -943,7 +949,7 @@ mod tests {
             over: BTreeMap::from([(id(name), counts)]),
             ..Known::default()
         };
-        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+        hears(answers, known, now)
     }
 
     fn does(answers: &mut Answers, command: AnswerCommand, now: i64) -> Vec<AnswersEvent> {
@@ -1323,18 +1329,18 @@ mod tests {
         };
         let answered = |words| {
             let answered = BTreeMap::from([(id("a"), says(words))]);
-            AnswersInput::Heard(Known {
+            Known {
                 answered,
                 ..Known::default()
-            })
+            }
         };
         let mut answers = may_be_sent();
-        let events = without_changes(answers.handle(answered("Stop"), at(10)));
+        let events = hears(&mut answers, answered("Stop"), 10);
         assert!(matches!(events[..], [AnswersEvent::Dropped { .. }]));
         assert_eq!(passes(&mut answers, 30), []);
 
         let mut answers = may_be_sent();
-        let events = without_changes(answers.handle(answered("Go on"), at(10)));
+        let events = hears(&mut answers, answered("Go on"), 10);
         assert_eq!(events, []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
 

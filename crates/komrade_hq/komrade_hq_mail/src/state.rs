@@ -150,7 +150,25 @@ pub enum MailCommand {
 impl MailCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::Search { .. } | Self::Write { .. })
+        match self {
+            Self::Search { .. } | Self::Write { .. } => true,
+            Self::Next
+            | Self::Previous
+            | Self::OpenSelected
+            | Self::Choose { .. }
+            | Self::Show { .. }
+            | Self::OpenSearch
+            | Self::KeepSearch
+            | Self::CloseSearch
+            | Self::InView { .. }
+            | Self::GoToWorkspace
+            | Self::Reply(_)
+            | Self::Send
+            | Self::SendTo { .. }
+            | Self::CopyReply { .. }
+            | Self::LetGoOfReply { .. }
+            | Self::LeaveReply => false,
+        }
     }
 }
 
