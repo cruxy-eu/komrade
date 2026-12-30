@@ -1,0 +1,71 @@
+//! The marks of the building blocks of a domain.
+//!
+//! The crate is `komrade_ddd`, and the root `Cargo.toml` names it `ddd`, so that a mark reads `#[ddd::aggregate]`.
+
+/// Marks an aggregate root, and writes its `impl` of [`AggregateRoot`].
+///
+/// A root is closed: it is a struct, each of its fields has a name, and none of them is `pub`.
+/// So nobody outside its crate changes it past its methods, or makes one without its constructor.
+///
+/// ```
+/// # extern crate komrade_ddd as ddd;
+/// #[ddd::aggregate]
+/// pub struct Basket {
+///     items: Vec<String>,
+///     pub(crate) changed: bool,
+/// }
+/// # fn root(_: &impl ddd::AggregateRoot) {}
+/// # root(&Basket { items: Vec::new(), changed: false });
+/// ```
+///
+/// `pub(crate)`, `pub(super)` and `pub(in …)` pass, because a root is closed to other crates:
+/// what else is in its crate is its own core.
+///
+/// A field that is `pub` does not compile:
+///
+/// ```compile_fail
+/// # extern crate komrade_ddd as ddd;
+/// #[ddd::aggregate]
+/// pub struct Basket {
+///     pub items: Vec<String>,
+/// }
+/// ```
+///
+/// Nor does a tuple struct, whose field has no name to speak of it by:
+///
+/// ```compile_fail
+/// # extern crate komrade_ddd as ddd;
+/// #[ddd::aggregate]
+/// pub struct Basket(Vec<String>);
+/// ```
+///
+/// Nor an enum, because all that a variant holds is public. Such a root is a struct that keeps the enum in a field:
+///
+/// ```compile_fail
+/// # extern crate komrade_ddd as ddd;
+/// #[ddd::aggregate]
+/// pub enum Basket {
+///     Empty,
+///     Full(Vec<String>),
+/// }
+/// ```
+///
+/// A root with parameters is one for each of them, with the bounds that it has:
+///
+/// ```
+/// # extern crate komrade_ddd as ddd;
+/// #[ddd::aggregate]
+/// pub struct Basket<T: Clone> {
+///     items: Vec<T>,
+/// }
+/// # fn root(_: &impl ddd::AggregateRoot) {}
+/// # root(&Basket { items: vec![1] });
+/// ```
+///
+/// What the mark does not see: a method that hands out `&mut` of a field, and a type that nobody marked.
+pub use komrade_ddd_macros::aggregate;
+
+/// What a store keeps whole, and what holds its own rules: a review log, the panes of a workspace.
+///
+/// [`aggregate`] writes the `impl`. By hand it would say of a type that it is closed, and nothing would have looked.
+pub trait AggregateRoot {}

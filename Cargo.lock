@@ -6375,6 +6375,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_ddd"
+version = "0.1.0"
+dependencies = [
+ "komrade_ddd_macros",
+]
+
+[[package]]
+name = "komrade_ddd_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
 name = "komrade_dev"
 version = "0.1.0"
 dependencies = [
@@ -6907,6 +6923,7 @@ dependencies = [
  "blake3",
  "chrono",
  "exn",
+ "komrade_ddd",
  "komrade_kernel",
  "komrade_review_diff",
  "komrade_text",

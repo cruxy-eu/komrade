@@ -54,8 +54,14 @@ const SERVERS_LET_OFF: [&str; 1] = ["komrade_sessions_server"];
 /// The domain crates that HQ may name, as `crates.md` says under "Layers".
 const OPEN_TO_HQ: [&str; 2] = ["komrade_agents", "komrade_review_diff"];
 
-/// What a domain crate may name besides the domain crates of its own domain: the words that every feature shares.
-const SHARED: [&str; 3] = ["kibernetika_apimachinery", "komrade_kernel", "komrade_text"];
+/// What a domain crate may name besides the domain crates of its own domain: the words that every feature shares,
+/// and the marks of its building blocks.
+const SHARED: [&str; 4] = [
+    "kibernetika_apimachinery",
+    "komrade_ddd",
+    "komrade_kernel",
+    "komrade_text",
+];
 
 /// Every dependency on another feature that is not let off, every one that is let off and is gone,
 /// everything in which a domain crate is not one, and everything above the domain crates that names them wrongly.
@@ -555,8 +561,8 @@ mod tests {
         assert_eq!(
             violations[1].to_string(),
             "`komrade_review` is a domain crate, and depends on `komrade_review_api`, which is not below it: \
-             it may name `kibernetika_apimachinery`, `komrade_kernel`, `komrade_text`, and what says the same \
-             `domain` in its `Cargo.toml`"
+             it may name `kibernetika_apimachinery`, `komrade_ddd`, `komrade_kernel`, `komrade_text`, and what says \
+             the same `domain` in its `Cargo.toml`"
         );
     }
 
