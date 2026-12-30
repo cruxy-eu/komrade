@@ -804,7 +804,9 @@ Its adapter comes [later](../plan.md#28-forgejo).
   The commit that Forgejo names for it is the tip of its branch, which goes on when somebody pushes to it after the merge.
 - **One that was pushed to `refs/for` has no branch**, and counts as one of a fork.
 - **Its token needs to read alone**: `read:user`, `read:issue` and `read:repository`.
-  It goes to the address that is configured and nowhere else: a redirect is followed within that one.
+  It goes to the address that is configured and nowhere else: a redirect is followed below that one alone.
+- **A list that changed while it was read is read again**, once.
+  When it changes again the round fails, so nothing counts as gone, and checks count as not said.
 - **It never asks at an interval.**
 
 ## Aggregates

@@ -743,8 +743,16 @@ fn a_pull_request_says_what_became_of_it() {
         // The head moved and its checks ended between two deliveries.
         (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
         (with(checks(0, 0, 0)), edited),
+        (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
+        // Its forge does not say them for a while, which is no news and makes none of what was said before.
+        (not_said.clone(), edited),
+        (with(checks(2, 0, 0)), edited),
+        (not_said.clone(), edited),
+        (with(checks(1, 0, 1)), edited),
+        (not_said.clone(), edited),
+        (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
         (not_said, edited),
-        (with(checks(0, 1, 0)), ended(checks(0, 1, 0))),
+        (pushed(checks(2, 0, 0)), ended(checks(2, 0, 0))),
     ] {
         let delivery = Input::Delivered(scene.delivery(vec![now.clone()]));
         let said = news(review.handle(delivery, scene.at(1)));

@@ -198,6 +198,8 @@ pub(crate) struct CombinedStatus {
 
 #[derive(Deserialize)]
 pub(crate) struct Status {
+    /// Which check it is of.
+    pub(crate) context: String,
     pub(crate) status: String,
 }
 
@@ -224,6 +226,7 @@ impl GitRef {
 /// A review of a pull request, or that one was asked for.
 #[derive(Deserialize)]
 pub(crate) struct Review {
+    pub(crate) id: u64,
     pub(crate) state: String,
     /// `None` for a team.
     pub(crate) user: Option<User>,
@@ -231,12 +234,12 @@ pub(crate) struct Review {
 
 /// One page of a list. Forgejo writes `null` for an entry that it could not put together, and for a list of none.
 pub(crate) trait Page: DeserializeOwned {
-    type Entry;
+    type Entry: Entry;
 
     fn into_entries(self) -> Vec<Option<Self::Entry>>;
 }
 
-impl<T: DeserializeOwned> Page for Option<Vec<Option<T>>> {
+impl<T: DeserializeOwned + Entry> Page for Option<Vec<Option<T>>> {
     type Entry = T;
 
     fn into_entries(self) -> Vec<Option<T>> {
@@ -249,6 +252,38 @@ impl Page for CombinedStatus {
 
     fn into_entries(self) -> Vec<Option<Status>> {
         self.statuses.unwrap_or_default()
+    }
+}
+
+/// An entry of a list that is read page after page.
+pub(crate) trait Entry {
+    /// What tells it from every other one of its list.
+    fn key(&self) -> String;
+}
+
+impl Entry for Issue {
+    fn key(&self) -> String {
+        let repository = self.repository.as_ref();
+        let repository = repository.map_or("", |it| it.full_name.as_str());
+        format!("{repository}#{}", self.number)
+    }
+}
+
+impl Entry for Pull {
+    fn key(&self) -> String {
+        self.number.to_string()
+    }
+}
+
+impl Entry for Status {
+    fn key(&self) -> String {
+        self.context.clone()
+    }
+}
+
+impl Entry for Review {
+    fn key(&self) -> String {
+        self.id.to_string()
     }
 }
 
@@ -266,6 +301,8 @@ pub(crate) enum Entries {
     Enough,
     /// Some are missing that Forgejo counts.
     NotAll,
+    /// The same one stood on two pages: the list changed while it was read, so another one may have slipped by.
+    Moved,
     /// It went on after the last page that is read of a list.
     WithoutEnd,
 }

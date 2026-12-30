@@ -35,7 +35,7 @@ use crate::item::{
 };
 use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
 use crate::pull_request::{
-    CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
+    CheckedBranch, CheckedPullRequest, Checks, Delivery, MergedAt, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
 };
 use crate::request::{Answer, RefreshError, Request, Ticket};
@@ -553,6 +553,9 @@ pub struct Review {
     /// Every pull request that a forge named as open, in this run or in what was kept of it, and that is not known as
     /// merged since: the merge of one is news, though the clock of this machine may say that it is from before the start.
     seen_open: BTreeSet<PullRequestId>,
+    /// The head of each pull request whose checks had ended when its forge last said them. It is news once, also when the
+    /// forge does not say them for a while.
+    ended: BTreeMap<PullRequestId, CommitId>,
     /// Every merge that this run said. One is said again when its branch comes back after its merges were let go.
     said_merged: BTreeSet<PullRequestId>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
@@ -727,6 +730,7 @@ impl Review {
             looked_for: BTreeMap::new(),
             started: None,
             seen_open: BTreeSet::new(),
+            ended: BTreeMap::new(),
             said_merged: BTreeSet::new(),
             answered: BTreeSet::new(),
             ask_merged: BTreeMap::new(),
@@ -779,6 +783,9 @@ impl Review {
                     });
                 }
                 self.seen_open.extend(pull_requests.iter().map(id_of));
+                if let Some(before) = self.known.get(&host) {
+                    note_ended(&mut self.ended, before.pull_requests());
+                }
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
@@ -1320,21 +1327,33 @@ impl Review {
         for (id, now) in self.changes.iter() {
             let gone = self.may_be_there.remove(id);
             match before.get(id).or(gone.as_ref()) {
-                Some(was) => events.extend(what_changed(id, was, now, known)),
+                Some(was) => events.extend(what_changed(id, was, now, &self.ended, known)),
                 None => {
                     events.push(ReviewEvent::ChangeAppeared {
                         change: id.clone(),
                         known,
                     });
                     if known == KnownSince::ThisRun {
-                        events.extend(pull_requests_changed(id, &Known::default(), now, known));
+                        events.extend(pull_requests_changed(
+                            id,
+                            &Known::default(),
+                            now,
+                            &self.ended,
+                            known,
+                        ));
                     }
                 }
             }
         }
         for (id, was) in before.iter() {
             if self.changes.get(id).is_none() {
-                events.extend(pull_requests_changed(id, was, &Known::default(), known));
+                events.extend(pull_requests_changed(
+                    id,
+                    was,
+                    &Known::default(),
+                    &self.ended,
+                    known,
+                ));
                 let without_any = Known {
                     pull_request: None,
                     others: Vec::new(),
@@ -2276,7 +2295,15 @@ fn id_of(pull_request: &PullRequestSummary) -> PullRequestId {
 }
 
 /// What happened to the change `id`, which `was` known, and is `now`. A pull request that came is `known` since then.
-fn what_changed(id: &ChangeId, was: &Known, now: &Known, known: KnownSince) -> Vec<ReviewEvent> {
+///
+/// `ended` has the heads whose checks had ended before.
+fn what_changed(
+    id: &ChangeId,
+    was: &Known,
+    now: &Known,
+    ended: &BTreeMap<PullRequestId, CommitId>,
+    known: KnownSince,
+) -> Vec<ReviewEvent> {
     let mut events = Vec::new();
     let was_local = was.local.as_ref().map(|was| &was.commit);
     if let Some(local) = &now.local
@@ -2301,7 +2328,7 @@ fn what_changed(id: &ChangeId, was: &Known, now: &Known, known: KnownSince) -> V
             at: now.updated_at,
         });
     }
-    events.extend(pull_requests_changed(id, was, now, known));
+    events.extend(pull_requests_changed(id, was, now, ended, known));
     if was.base != now.base {
         events.push(ReviewEvent::BaseChanged {
             change: id.clone(),
@@ -2316,6 +2343,7 @@ fn pull_requests_changed(
     change: &ChangeId,
     was: &Known,
     now: &Known,
+    ended: &BTreeMap<PullRequestId, CommitId>,
     known: KnownSince,
 ) -> Vec<ReviewEvent> {
     let by_number = |it: &Known| -> BTreeMap<PullRequestNumber, PullRequestSummary> {
@@ -2327,11 +2355,31 @@ fn pull_requests_changed(
         let now = now.get(&number);
         Some(ReviewEvent::PullRequestChanged {
             change: change.clone(),
-            news: became(number, was.get(&number), now, known)?,
+            news: became(number, was.get(&number), now, ended, known)?,
             at: now.map(|it| it.updated_at),
         })
     });
     changed.collect()
+}
+
+/// Notes in `ended` which of `pull_requests`, as their forge last said them, have checks that ended. Those that it did not
+/// say stay as they were.
+fn note_ended<'a>(
+    ended: &mut BTreeMap<PullRequestId, CommitId>,
+    pull_requests: impl Iterator<Item = &'a PullRequestSummary>,
+) {
+    for pull_request in pull_requests {
+        let id = id_of(pull_request);
+        match pull_request.checks {
+            Checks::NotSaid => {}
+            said if said.ended().is_some() => {
+                ended.insert(id, pull_request.head_commit.clone());
+            }
+            Checks::Counted(_) => {
+                ended.remove(&id);
+            }
+        }
+    }
 }
 
 /// What became of the pull request `number`, if anything.
@@ -2339,6 +2387,7 @@ fn became(
     number: PullRequestNumber,
     was: Option<&PullRequestSummary>,
     now: Option<&PullRequestSummary>,
+    ended: &BTreeMap<PullRequestId, CommitId>,
     known: KnownSince,
 ) -> Option<PullRequestNews> {
     match (was, now) {
@@ -2346,8 +2395,8 @@ fn became(
         (None, Some(_)) => Some(PullRequestNews::Came { number, known }),
         (Some(_), None) => Some(PullRequestNews::Went { number }),
         (Some(was), Some(now)) if was == now => None,
-        (Some(was), Some(now)) => {
-            let had_ended = was.head_commit == now.head_commit && was.checks.ended().is_some();
+        (Some(_), Some(now)) => {
+            let had_ended = ended.get(&id_of(now)) == Some(&now.head_commit);
             Some(match now.checks.ended() {
                 Some(checks) if !had_ended => PullRequestNews::ChecksEnded { number, checks },
                 _ => PullRequestNews::Edited { number },

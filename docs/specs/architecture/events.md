@@ -162,6 +162,7 @@ The checks of a head ended when one of them failed, or when every one is done an
   When those are done, the news is only that the pull request was edited, so whoever waits for all of them reads that count, and reads review again.
 - It is said again of the same head when a check runs again and ends, and of each new head.
   So whatever it starts has to expect it more than once.
+- It is not said again when the forge did not say the checks for a while and then says them as they were.
 
 ## An event inside a feature
 

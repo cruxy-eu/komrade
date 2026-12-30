@@ -1,6 +1,6 @@
 //! One Forgejo, asked over HTTP.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::pin::pin;
 
 use futures::{StreamExt, TryStreamExt, future, stream};
@@ -16,8 +16,8 @@ use serde::de::DeserializeOwned;
 use tokio::sync::Semaphore;
 
 use crate::answer::{
-    CombinedStatus, Entries, GitRef, Issue, Listed, Page, Pull, Response, Review, Said, User,
-    not_allowed,
+    CombinedStatus, Entries, Entry, GitRef, Issue, Listed, Page, Pull, Response, Review, Said,
+    User, not_allowed,
 };
 use crate::config::{ForgejoConfig, ForgejoToken, ForgejoTokenError};
 use crate::words::{Asks, OfBranch, checks, head_ref, once_each, repository};
@@ -63,16 +63,18 @@ impl ForgejoClient {
     pub fn new(config: ForgejoConfig, token: &ForgejoToken) -> Result<Self, ForgejoClientError> {
         let signature = token.header();
         let signature = signature.map_err(|error| ForgejoClientError::Token { error })?;
+        let api = config.address.api();
+        let below = api.clone();
         let http = reqwest::Client::builder()
             .timeout(config.timeout)
             .connect_timeout(config.connect_timeout)
-            .redirect(Policy::custom(follow))
+            .redirect(Policy::custom(move |attempt| follow(&below, attempt)))
             .build()
             .map_err(|error| ForgejoClientError::NoHttpClient {
                 reason: error.to_string(),
             })?;
         Ok(Self {
-            api: config.address.api(),
+            api,
             places: Semaphore::new(config.at_once),
             config,
             signature,
@@ -103,10 +105,7 @@ impl ForgejoClient {
         let opened = opened.into_iter().filter(|it| it.was_opened_by(&me.login));
         let opened = opened.map(|it| (it, Concern::OpenedByMe));
         let asking = asking.into_iter().map(|it| (it, Concern::AsksMyReview));
-        let listed = once_each(opened.chain(asking), |(issue, _)| {
-            let repository = issue.repository.as_ref().map(|it| it.full_name.clone());
-            (repository, issue.number)
-        });
+        let listed = once_each(opened.chain(asking), |(issue, _)| issue.key());
 
         let read = stream::iter(listed)
             .map(|(issue, concern)| self.whole(issue, concern, &me.login))
@@ -180,13 +179,14 @@ impl ForgejoClient {
         self.get(&path, &[]).await
     }
 
-    /// Whether the pull request `number` waits for a review that it asked of `me` by name.
+    /// Whether the pull request `number` waits for a review that it asked of `me` by name. It does when I may not read its
+    /// reviews: it names me, and none that waits for me is left out in silence.
     async fn waits_for(&self, of: &Repository, number: u64, me: &str) -> Result<bool, FeedError> {
         let number = number.to_string();
         let path = ["repos", of.owner(), of.name(), "pulls", &number, "reviews"];
         let reviews: Said<Vec<Review>> = self.entries(&path, &[], usize::MAX).await?;
-        let mut reviews = reviews.value().into_iter().flatten();
-        Ok(reviews.any(|review| review.is_asked_of(me)))
+        let reviews = reviews.value();
+        Ok(reviews.is_none_or(|reviews| reviews.iter().any(|review| review.is_asked_of(me))))
     }
 
     /// How the checks of `commit` stand.
@@ -225,10 +225,9 @@ impl ForgejoClient {
         let path = ["repos", of.owner(), of.name(), "pulls"];
         let query = [("state", "all"), ("sort", LAST_CHANGED)];
         let recent = self.entries(&path, &query, self.config.recent_pull_requests);
-        let Some(pulls) = recent.await?.value() else {
+        let Some(pulls): Option<Vec<Pull>> = recent.await?.value() else {
             return Ok(Vec::new());
         };
-        let pulls: Vec<Pull> = once_each(pulls, |pull: &Pull| pull.number);
         let mut found = Vec::new();
         for change in changes {
             let of_branch = OfBranch::of(change, &pulls);
@@ -391,8 +390,9 @@ impl ForgejoClient {
         Ok(issue.map(|issue| ItemText::new(issue.body.unwrap_or_default())))
     }
 
-    /// The entries of the list at `path`, `most` of them. One without an end is an error.
-    async fn entries<T: DeserializeOwned>(
+    /// The entries of the list at `path`, `most` of them. One without an end is an error, and so is one that does not hold
+    /// still: what slipped by would count as gone.
+    async fn entries<T: DeserializeOwned + Entry>(
         &self,
         path: &[&str],
         query: &Query<'_>,
@@ -409,21 +409,40 @@ impl ForgejoClient {
                 value: listed.entries,
                 total: None,
             }),
+            Entries::Moved => Err(FeedError::Unreachable {
+                reason: "a list of Forgejo changed each time it was read".into(),
+            }),
             Entries::WithoutEnd => Err(FeedError::Unreachable {
                 reason: "a list of Forgejo does not end".into(),
             }),
         }
     }
 
-    /// The list at `path`, page after page, until it has `most` entries.
+    /// The list at `path` until it has `most` entries, read again once when it changed meanwhile.
     async fn list<P: Page>(
         &self,
         path: &[&str],
         query: &Query<'_>,
         most: usize,
     ) -> Result<Said<Listed<P::Entry>>, FeedError> {
+        let listed = self.pages::<P>(path, query, most).await?;
+        match listed {
+            Said::Value { ref value, .. } if value.are == Entries::Moved => {
+                self.pages::<P>(path, query, most).await
+            }
+            listed => Ok(listed),
+        }
+    }
+
+    /// The list at `path`, page after page, until it has `most` entries.
+    async fn pages<P: Page>(
+        &self,
+        path: &[&str],
+        query: &Query<'_>,
+        most: usize,
+    ) -> Result<Said<Listed<P::Entry>>, FeedError> {
         let (mut on_pages, mut counted) = (0, None);
-        let mut entries = Vec::new();
+        let (mut entries, mut keys) = (Vec::new(), BTreeSet::new());
         let mut are = Entries::WithoutEnd;
         for number in 1..=self.config.pages_per_list {
             let page = match self.page::<P>(path, query, number).await? {
@@ -437,6 +456,14 @@ impl ForgejoClient {
             let is_empty = page.is_empty();
             on_pages += page.len();
             entries.extend(page.into_iter().flatten());
+            let added = &entries[keys.len()..];
+            if !added
+                .iter()
+                .all(|entry: &P::Entry| keys.insert(entry.key()))
+            {
+                are = Entries::Moved;
+                break;
+            }
             if entries.len() >= most {
                 entries.truncate(most);
                 are = Entries::Enough;
@@ -502,14 +529,13 @@ impl ForgejoClient {
     }
 }
 
-/// Follows a redirect within the same Forgejo alone. Any other address would be told what I ask, and one without `https`
-/// everybody on the way too.
-fn follow(attempt: Attempt<'_>) -> Action {
-    let from = attempt.previous();
-    let stays = from
-        .first()
-        .is_some_and(|first| first.origin() == attempt.url().origin());
-    if stays && from.len() <= SENT_ON {
+/// Follows a redirect below `api` alone. Any other address would be told what I ask, also another service on the same host,
+/// and one without `https` everybody on the way too.
+fn follow(api: &Url, attempt: Attempt<'_>) -> Action {
+    let to = attempt.url();
+    let below = to.path().strip_prefix(api.path());
+    let stays = to.origin() == api.origin() && below.is_some_and(|rest| rest.starts_with('/'));
+    if stays && attempt.previous().len() <= SENT_ON {
         attempt.follow()
     } else {
         attempt.error("not followed")

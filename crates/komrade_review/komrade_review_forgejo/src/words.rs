@@ -28,7 +28,7 @@ pub(crate) enum Asks {
     NotByName,
 }
 
-/// `entries`, each once: a list that changes while it is read has the same one on two pages.
+/// `entries`, each once, and the first of those with the same `key`.
 pub(crate) fn once_each<T, K: Ord>(
     entries: impl IntoIterator<Item = T>,
     key: impl Fn(&T) -> K,
@@ -127,7 +127,7 @@ impl Pull {
         BranchName::new(&self.base.git_ref).ok()
     }
 
-    /// It without its checks. `None` when it says something that review has no word for, such as a branch with a
+    /// It with checks that are not said yet. `None` when it says something that review has no word for, such as a branch with a
     /// space.
     pub(crate) fn summary(self, host: &ForgeHost, concern: Concern) -> Option<PullRequestSummary> {
         let (head, base) = (self.head_branch()?, self.base_branch()?);
@@ -143,7 +143,7 @@ impl Pull {
             head_commit: CommitId::new(&self.head.sha).ok()?,
             base,
             from_fork,
-            checks: Checks::default(),
+            checks: Checks::NotSaid,
             updated_at: self.updated_at,
             url: self.html_url,
             concern: Some(concern),

@@ -30,6 +30,8 @@ const TWO: &str = "2222222222222222222222222222222222222222";
 #[derive(Clone, Default)]
 struct Forgejo {
     answers: Arc<Mutex<BTreeMap<String, Answer>>>,
+    /// What it answers the first time that it is asked something, before its answer in `answers`.
+    at_first: Arc<Mutex<BTreeMap<String, Answer>>>,
     asked: Arc<Mutex<Vec<String>>>,
     at_once: Arc<AtomicUsize>,
     /// The most requests that were with it at once.
@@ -76,7 +78,9 @@ impl Forgejo {
         if signed.is_none_or(|it| it != "token t0ps3cret") {
             return StatusCode::UNAUTHORIZED.into_response();
         }
-        let Some(answer) = self.answers.lock().unwrap().get(&asked).cloned() else {
+        let at_first = self.at_first.lock().unwrap().remove(&asked);
+        let answer = at_first.or_else(|| self.answers.lock().unwrap().get(&asked).cloned());
+        let Some(answer) = answer else {
             return StatusCode::NOT_FOUND.into_response();
         };
         let status = StatusCode::from_u16(answer.status).unwrap();
@@ -123,8 +127,8 @@ impl Forgejo {
     fn holds(&self, pull: &Value, statuses: &[&str]) {
         let (number, commit) = (&pull["number"], pull["head"]["sha"].as_str().unwrap());
         self.says(&format!("/repos/acme/widgets/pulls/{number}"), pull.clone());
-        let of_each = |status: &&str| json!({ "context": "ci", "status": status });
-        let statuses: Vec<_> = statuses.iter().map(of_each).collect();
+        let of_each = |(at, status)| json!({ "context": format!("ci / {at}"), "status": status });
+        let statuses: Vec<_> = statuses.iter().enumerate().map(of_each).collect();
         self.answers_with(
             &format!("/repos/acme/widgets/commits/{commit}/status?limit=50&page=1"),
             200,
@@ -475,18 +479,87 @@ async fn those_that_ask_a_team_or_were_closed_meanwhile_take_no_place_of_the_lim
 }
 
 #[tokio::test]
-async fn a_list_is_read_page_after_page_and_one_that_stands_on_two_counts_once() {
+async fn a_list_is_read_page_after_page() {
     let forgejo = Forgejo::of_tom();
     let page = |page: u64| search("created").replace("page=1", &format!("page={page}"));
     for number in 1..=4 {
         // Forgejo writes `null` for one that it could not put together.
-        let listed = json!([listed(number, "tom"), null, listed(1, "tom")]);
-        forgejo.answers_with(&page(number), 200, Some(12), listed);
+        let listed = json!([listed(number, "tom"), null]);
+        forgejo.answers_with(&page(number), 200, Some(8), listed);
         forgejo.holds(&pull(number, "tom", "one", ONE), &[]);
     }
 
     assert_eq!(numbers(&forgejo.serve().await).await, [1, 2, 3, 4]);
     assert!(!forgejo.asked().contains(&page(5)), "the count was reached");
+}
+
+#[tokio::test]
+async fn a_list_that_changes_while_it_is_read_is_read_again_and_a_second_time_it_is_not_whole() {
+    let forgejo = Forgejo::of_tom();
+    let in_two = |of: &str| [1, 2].map(|page| of.replace("page=1", &format!("page={page}")));
+    let says = |at_first: bool, asked: &str, total, body: Value| {
+        let answers = if at_first {
+            &forgejo.at_first
+        } else {
+            &forgejo.answers
+        };
+        let answer = Answer {
+            status: 200,
+            total,
+            body,
+        };
+        answers.lock().unwrap().insert(asked.to_owned(), answer);
+    };
+    for number in 1..=2 {
+        forgejo.holds(&pull(number, "tom", "one", ONE), &[]);
+    }
+    let client = forgejo.serve().await;
+
+    // The second was changed after the first page was read, so the first slipped back to it.
+    let [first, second] = in_two(&search("created"));
+    says(false, &first, Some(2), json!([listed(2, "tom")]));
+    says(true, &second, Some(2), json!([listed(2, "tom")]));
+    says(false, &second, Some(2), json!([listed(1, "tom")]));
+    assert_eq!(numbers(&client).await, [2, 1]);
+
+    // The one that failed reported again, so the one after it slipped by.
+    let [one, two] = in_two(&format!(
+        "/repos/acme/widgets/commits/{ONE}/status?limit=50&page=1"
+    ));
+    let status = |context: &str, status: &str| json!({ "statuses": [{ "context": context, "status": status }] });
+    says(false, &one, Some(2), status("lint", "success"));
+    says(false, &two, Some(2), status("test", "failure"));
+    let checks = async || client.concerning_me().await.unwrap()[1].checks;
+    let counts = CheckCounts {
+        passed: 1,
+        failed: 1,
+        running: 0,
+    };
+    assert_eq!(checks().await, Checks::Counted(counts));
+    says(false, &two, Some(2), status("lint", "success"));
+    assert_eq!(checks().await, Checks::NotSaid);
+
+    says(false, &second, Some(2), json!([listed(2, "tom")]));
+    let said = client.concerning_me().await.unwrap_err();
+    assert!(said.to_string().contains("changed each time"), "{said}");
+}
+
+#[tokio::test]
+async fn one_whose_reviews_i_may_not_read_still_waits_for_me() {
+    let forgejo = Forgejo::of_tom();
+    forgejo.lists(&search("review_requested"), &[listed(1, "anna")]);
+    let mut asks = pull(1, "anna", "one", ONE);
+    asks["requested_reviewers"] = json!([{ "login": "tom" }]);
+    asks["requested_reviewers_teams"] = json!([{ "id": 3 }]);
+    forgejo.holds(&asks, &[]);
+    let reviews = "/repos/acme/widgets/pulls/1/reviews?limit=50&page=1";
+    let client = forgejo.serve().await;
+
+    let approved = json!({ "id": 1, "state": "APPROVED", "user": { "login": "tom" } });
+    forgejo.lists(reviews, &[approved]);
+    assert!(numbers(&client).await.is_empty(), "it waits for the team");
+    forgejo.answers_with(reviews, 403, None, json!({}));
+    assert_eq!(numbers(&client).await, [1]);
 }
 
 #[tokio::test]
@@ -507,9 +580,11 @@ async fn a_list_without_an_end_is_an_error_and_no_count_of_checks() {
         client.concerning_me().await.unwrap()[0].checks
     };
 
-    let passed = json!({ "status": "success" });
+    let passed = json!({ "context": "one", "status": "success" });
     for page in 1..=9 {
-        answers(page, Some(900), json!([passed]));
+        let context = format!("ci / {page}");
+        let passed = json!([{ "context": context, "status": "success" }]);
+        answers(page, Some(900), passed);
     }
     assert_eq!(checks().await, Checks::NotSaid);
     assert!(!forgejo.asked().contains(&status(4)));
@@ -591,6 +666,18 @@ async fn a_repository_that_was_renamed_is_followed_and_the_token_goes_to_nobody_
         Some(ItemText::new("Closes the gap."))
     );
 
+    // Another service on the same host.
+    for elsewhere in [
+        "/other/git/api/v1/",
+        "/git/api/v1-other/",
+        "/git/api/v1/../../user",
+    ] {
+        sent_on(elsewhere.into());
+        let asked = forgejo.asked().len();
+        let said = text().await.unwrap_err().to_string();
+        assert!(said.contains("sends on to another address"), "{said}");
+        assert_eq!(forgejo.asked().len(), asked + 1);
+    }
     sent_on(format!("{its_address}/git/api/v1{from}"));
     let said = text().await.unwrap_err().to_string();
     assert!(said.contains("sends on to another address"), "{said}");
@@ -630,9 +717,8 @@ async fn a_merge_without_its_ref_is_none_and_one_of_a_fork_is_not_of_the_branch(
     let forgejo = Forgejo::of_tom();
     let of_a_fork = from_a_fork(merged(6, "one", TWO));
     let without = merged(5, "one", TWO);
-    // It changed while the list was read, and stands on it twice.
     let known = merged(4, "one", TWO);
-    forgejo.lists(RECENT, &[of_a_fork, without, known.clone(), known]);
+    forgejo.lists(RECENT, &[of_a_fork, without, known]);
     let at = |name: &str| json!({ "ref": name, "object": { "type": "commit", "sha": ONE } });
     let refs = [at("refs/pull/4/heads"), at("refs/pull/4/head")];
     forgejo.says("/repos/acme/widgets/git/refs/pull/4/head", json!(refs));
