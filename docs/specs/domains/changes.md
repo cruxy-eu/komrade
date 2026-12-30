@@ -791,6 +791,15 @@ Its adapter comes [later](../plan.md#28-forgejo).
 - **The adapter asks once when it starts to work**, and applies each delivery to the set it holds after that.
 - **It asks once more when I ask for a refresh, and each time it starts to work.**
   That heals a delivery that was lost while the laptop slept or was elsewhere.
+- **A round is many requests, a few at a time**: who I am, the two lists, and for each pull request itself and its checks.
+  Its lists hold neither the branches nor the checks of a pull request.
+- **Those that ask for my review by my name count, and not through a team**, as on GitHub.
+  Its list has both, so each is looked at for my name.
+- **What was merged from a branch is found among the last 100 pull requests of its repository that changed.**
+  The oldest Forgejo that is supported cannot be asked for one branch, so a merge that is older is not known.
+- **A merged pull request counts at the commit its ref is at**, `refs/pull/104/head`.
+  The commit that Forgejo names for it is the tip of its branch, which goes on when somebody pushes to it after the merge.
+- **Its token needs to read alone**: `read:user`, `read:issue` and `read:repository`.
 - **It never asks at an interval.**
 
 ## Aggregates

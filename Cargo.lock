@@ -6970,6 +6970,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_forgejo"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "chrono",
+ "futures",
+ "komrade_kernel",
+ "komrade_review",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.17",
+ "tokio",
+]
+
+[[package]]
 name = "komrade_review_git"
 version = "0.1.0"
 dependencies = [
