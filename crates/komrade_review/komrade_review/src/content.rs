@@ -23,8 +23,8 @@ pub struct ChangeContent {
     pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
-    /// When its local head was fetched, while the files are the ones of that head. Nothing says that a pushed head is as of
-    /// a moment: its forge does, in the summary.
+    /// When its local head was fetched, while the files are the ones of that head and its base was read with it. Nothing says
+    /// that a pushed head is as of a moment: its forge does, in the summary.
     pub fetched_at: Option<Timestamp>,
     /// How I stand with those files. While they are not there, it says nothing of them.
     pub marks: FileMarks,

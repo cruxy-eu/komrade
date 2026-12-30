@@ -485,8 +485,37 @@ fn a_forge_that_is_switched_off_is_not_fetched_from_and_my_own_clone_is() {
     let checkouts = vec![stage.checkout("three", '3', 1)];
     assert_eq!(ahead(&stage.state(checkouts)), [local("three", '3')]);
     stage.there("three", '3');
-    stage.handle(switched(ForgeSwitch::On));
-    assert_eq!(ahead(&stage.deliver(open)), []);
+    // It is asked at once when it is on again, and its answer says what is due.
+    assert_eq!(ahead(&stage.handle(switched(ForgeSwitch::On))), []);
+    assert_eq!(ahead(&stage.deliver(open)), [pushed("one", '1')]);
+}
+
+#[test]
+fn the_changes_of_a_forge_that_is_switched_off_take_the_place_of_no_other() {
+    let gitlab: ForgeHost = "gitlab.com".parse().expect("a host");
+    let forges = [
+        (Scene::host(), "GitHub".to_owned()),
+        (gitlab.clone(), "GitLab".to_owned()),
+    ];
+    let mut stage = Stage::of(ReviewConfig::new(forges).fetching_ahead(1));
+    let there: Repository = "gitlab.com/acme/tools".parse().expect("a repository");
+    let changed_last = PullRequestSummary {
+        updated_at: stage.scene.at(9),
+        ..stage.scene.pull_request(&there, 3, "three", "main")
+    };
+    stage.handle(Input::Delivered(Delivery {
+        host: gitlab.clone(),
+        pull_requests: vec![changed_last],
+    }));
+    stage.handle(Input::ForgeSwitched {
+        host: gitlab,
+        switch: ForgeSwitch::Off,
+    });
+    stage.followers(1);
+
+    let open = vec![stage.open("one", '1', 1)];
+
+    assert_eq!(ahead(&stage.deliver(open)), [pushed("one", '1')]);
 }
 
 #[test]

@@ -9,9 +9,9 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, Commit,
-    CommitId, CommitRange, FetchError, FileStatus, HeadToFetch, Input, Output, PullRequestSummary,
-    Request, Review, ReviewConfig, Ticket,
+    Answer, BaseRead, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate,
+    Commit, CommitId, CommitRange, FetchError, FileStatus, HeadToFetch, Input, Output,
+    PullRequestSummary, Request, Review, ReviewConfig, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -83,6 +83,7 @@ fn fetched(scene: &Scene, change: &ChangeId, head: &str) -> Input {
             base: commit(MERGE_BASE),
             head: commit(head),
         },
+        base: BaseRead::Done,
         diff: ChangeDiff {
             commits: vec![Commit {
                 id: commit(head),
@@ -374,6 +375,7 @@ fn a_diff_that_is_no_patch_is_not_there() {
             which: ChangeHead::Pushed,
             against: BranchName::new("main").unwrap(),
             range,
+            base: BaseRead::Done,
             diff: ChangeDiff {
                 commits: Vec::new(),
                 patch: "@@ -1 +1 @@\n-a hunk of no file\n+at all\n".to_owned(),

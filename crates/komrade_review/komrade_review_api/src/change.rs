@@ -135,7 +135,8 @@ pub struct FilesAtHead {
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
     /// When the clones fetched the head from the checkout of the change. It is not there for a head that its forge has: how
-    /// old that is stands with the forge.
+    /// old that is stands with the forge. Nor is it while the branch that the head is compared with still has to be read,
+    /// since the clones are busy with another fetch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fetched_at: Option<Timestamp>,
     /// How I stand with them.
