@@ -36,7 +36,7 @@ use tokio::sync::{Mutex, Semaphore};
 use crate::agents_seen::{AgentsSeen, NotRead, cli_from, conversation_to, report_from};
 use crate::agents_starting::AgentsStarting;
 use crate::control::Mounted;
-use crate::lines_to_type::{LastLines, LinesToType};
+use crate::lines_to_type::{Changing, DaemonStops, LastLines, LinesToType};
 use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 use crate::processes;
 
@@ -61,7 +61,7 @@ pub struct MachineSessions<C: Context, K> {
     client: Arc<Client<C>>,
     /// Held while a session is started, opened, renamed, ended or given its place, so that two requests never hand out
     /// one name. Never while a worktree is made or removed: that takes as long as the disk does, and everyone waits.
-    changing: Arc<Mutex<()>>,
+    changing: Arc<Mutex<Changing>>,
     /// Held while the worktree of a session goes with it, so that no two requests are at the same one. Whoever takes
     /// [`changing`](Self::changing) too takes this one first.
     removing: Arc<Mutex<()>>,
@@ -128,12 +128,10 @@ fn shell_in_going(directory: PathBuf) -> OpenShellError {
     }
 }
 
-fn may_start_shell(lines: &LinesToType) -> Result<(), OpenShellError> {
-    lines
-        .may_start()
-        .map_err(|error| OpenShellError::NotAnswered {
-            reason: error.to_string(),
-        })
+fn shell_not_answered(error: DaemonStops) -> OpenShellError {
+    OpenShellError::NotAnswered {
+        reason: error.to_string(),
+    }
 }
 
 /// The session whose terminal was started again, also when its record could not be kept then.
@@ -210,36 +208,37 @@ fn go_on<C: Context + Send + Sync + 'static>(
     });
 }
 
-/// Refuses to start the terminal of the session `id` again in a worktree that is `going`, where one that runs is left to
-/// be shown, and while the daemon stops.
+/// Refuses to start the terminal of the session `id` again in a worktree that is `going`, and while the daemon stops. One
+/// that runs is left to be shown.
 async fn check_may_start<C: Context>(
     going: &Going,
-    lines: &LinesToType,
+    may_start: Result<(), DaemonStops>,
     client: &Client<C>,
     id: &SessionId,
 ) -> Result<(), OpenSessionError> {
-    let may_start = lines.may_start();
-    may_start.map_err(|error| OpenSessionError::NotAnswered {
-        reason: error.to_string(),
-    })?;
-    if !going.is_any() {
+    if may_start.is_ok() && !going.is_any() {
         return Ok(());
     }
     let now = client.sessions_now().await;
     let now = now.map_err(|error| OpenSessionError::NotLoaded {
         reason: error.reason,
     })?;
-    let session = now.records().iter().find(|session| session.id == *id);
-    match session {
-        Some(session)
-            if going.holds(&session.path) && now.state_of(session) != TerminalState::Live =>
-        {
-            Err(OpenSessionError::NotAnswered {
-                reason: format!("`{}`: {IS_GOING}", session.path.display()),
-            })
-        }
-        _ => Ok(()),
+    let mut records = now.records().iter();
+    let Some(session) = records.find(|session| session.id == *id) else {
+        return Ok(());
+    };
+    if now.state_of(session) == TerminalState::Live {
+        return Ok(());
     }
+    may_start.map_err(|error| OpenSessionError::NotAnswered {
+        reason: error.to_string(),
+    })?;
+    if going.holds(&session.path) {
+        return Err(OpenSessionError::NotAnswered {
+            reason: format!("`{}`: {IS_GOING}", session.path.display()),
+        });
+    }
+    Ok(())
 }
 
 /// `directory` with its symbolic links followed, or as it is when it cannot be looked at.
@@ -395,12 +394,27 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
         T: Send + 'static,
         F: Future<Output = T>,
     {
+        self.start_in_turn(|client, _| work(client)).await
+    }
+
+    /// The same for `work` that may start a terminal, which hears whether one may start.
+    async fn start_in_turn<T, F>(
+        &self,
+        work: impl FnOnce(Arc<Client<C>>, Result<(), DaemonStops>) -> F + Send + 'static,
+    ) -> Result<T, String>
+    where
+        T: Send + 'static,
+        F: Future<Output = T>,
+    {
         let changing = Arc::clone(&self.changing).lock_owned().await;
         let tells = TellsTheRows(Arc::clone(&self.mounted));
-        self.carry_out(|client| async move {
+        let lines = self.lines.clone();
+        self.carry_out(move |client| async move {
             let _tells = tells;
-            let _changing = changing;
-            work(client).await
+            let may_start = lines.may_start(&changing);
+            let done = work(client, may_start).await;
+            drop(changing);
+            done
         })
         .await
     }
@@ -439,8 +453,8 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
             .carry_out(move |client| async move {
                 let started = {
                     let _tells = tells;
-                    let _changing = changing;
-                    let may_start = lines.may_start();
+                    let changing = changing;
+                    let may_start = lines.may_start(&changing);
                     may_start.map_err(|error| not_started(error.to_string()))?;
                     if going.holds(&opts.directory) {
                         return Err(api::StartSessionError::DirectoryUnusable {
@@ -941,8 +955,14 @@ where
         self.carry_out(move |client| async move {
             let _tells = tells;
             let _making = making;
-            let may_start = || lines.may_start().map_err(|error| error.to_string());
-            may_start().map_err(not_started)?;
+            let in_turn = async || {
+                let changing = Arc::clone(&changing).lock_owned().await;
+                let may_start = lines.may_start(&changing);
+                may_start
+                    .map(|()| changing)
+                    .map_err(|error| error.to_string())
+            };
+            drop(in_turn().await.map_err(not_started)?);
             if going.holds(&start.directory) {
                 return Err(api::StartSessionError::DirectoryUnusable {
                     directory: start.directory,
@@ -960,8 +980,7 @@ where
                     "{reason}. The worktree that was made for it is at `{directory}`"
                 ))
             };
-            let _changing = changing.lock().await;
-            may_start().map_err(not_started)?;
+            let _changing = in_turn().await.map_err(not_started)?;
             let id = worktree.start(asked_by).await.map_err(not_started)?;
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
@@ -1067,8 +1086,8 @@ where
         let (starting, mains) = (Arc::clone(&self.starting), Arc::clone(&self.mains));
         let lines = self.lines.clone();
         let (running, session) = self
-            .change(move |client| async move {
-                check_may_start(&going, &lines, &client, &id).await?;
+            .start_in_turn(move |client, may_start| async move {
+                check_may_start(&going, may_start, &client, &id).await?;
                 let started = client.start_terminal(id).await;
                 if let Some(session) = started_again(&started) {
                     go_on(
@@ -1106,10 +1125,10 @@ where
         directory: PathBuf,
     ) -> Result<api::StartedShell, api::StartShellError> {
         let not_started = |reason| api::StartShellError::NotStarted { reason };
-        let (going, lines) = (self.going.clone(), self.lines.clone());
+        let going = self.going.clone();
         let opened = self
-            .change(move |client| async move {
-                may_start_shell(&lines)?;
+            .start_in_turn(move |client, may_start| async move {
+                may_start.map_err(shell_not_answered)?;
                 if going.holds(&directory) {
                     return Err(shell_in_going(directory));
                 }
@@ -1142,8 +1161,8 @@ where
         let (starting, lines) = (Arc::clone(&self.starting), self.lines.clone());
         match open.of {
             api::TerminalOf::Session { id } => self
-                .change(move |client| async move {
-                    check_may_start(&going, &lines, &client, &id).await?;
+                .start_in_turn(move |client, may_start| async move {
+                    check_may_start(&going, may_start, &client, &id).await?;
                     let started = client.start_terminal(id.clone()).await;
                     if let Some(session) = started_again(&started) {
                         go_on(
@@ -1179,8 +1198,8 @@ where
                     other => not_shown(other.to_string()),
                 }),
             api::TerminalOf::Shell { directory } => self
-                .change(move |client| async move {
-                    may_start_shell(&lines)?;
+                .start_in_turn(move |client, may_start| async move {
+                    may_start.map_err(shell_not_answered)?;
                     if going.holds(&directory) {
                         return Err(shell_in_going(directory));
                     }
@@ -2464,6 +2483,17 @@ pub(crate) mod tests {
             assert!(reason.contains("the daemon stops"), "{reason}");
         }
         assert!(sessions.client.pty().unwrap().spawns().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_stops_still_shows_a_session_whose_terminal_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let _ = sessions.last_lines().done(Duration::from_secs(9)).await;
+
+        assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Shown));
+        let ran = sessions.start_terminal(SessionId::from(SESSION)).await;
+        assert_eq!(ran.unwrap().outcome, api::TerminalOutcome::Ran);
     }
 
     #[tokio::test]
