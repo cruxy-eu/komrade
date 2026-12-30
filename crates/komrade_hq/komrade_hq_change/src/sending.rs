@@ -116,6 +116,24 @@ impl Sends {
         &self.row
     }
 
+    /// How many had no room in the message that the mail is asked to take. None are said of one that was on its way from
+    /// before: what is left goes right after it.
+    pub(crate) fn had_no_room(&self) -> Option<u32> {
+        match &self.next {
+            Next::Mail {
+                sending,
+                since: Since::Now,
+            } => Some(sending.left),
+            Next::Mail {
+                since: Since::Before,
+                ..
+            }
+            | Next::Take
+            | Next::End { .. }
+            | Next::Leave => None,
+        }
+    }
+
     /// What is left when it stops at the change it is at.
     pub(crate) fn leaves_behind(&self) -> Behind {
         match self.rest.is_empty() {

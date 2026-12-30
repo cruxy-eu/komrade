@@ -65,9 +65,9 @@ impl Review {
             };
             self.ahead.asked.insert((change.clone(), head.which), asked);
             let counted = (change.clone(), head.head.clone());
-            if matches!(self.counted.get(&counted), Some((_, None))) {
+            if let Some(from) = self.counted.get_mut(&counted) {
                 // Whoever asked before got no count, as while the forge could not be reached.
-                self.counted.remove(&counted);
+                from.retain(|_, since| since.is_some());
             }
             let count_from = self.count_from(&change, &head.head);
             outputs.push(Output::FetchAhead {
@@ -149,15 +149,15 @@ impl Review {
             .collect()
     }
 
-    /// Whether the clone was not asked yet for `head` of `change`, or holds it and did not count from the read mark that the
-    /// change has now.
+    /// Whether the clone was not asked yet for `head` of `change`, or holds it and was not asked to count from the read
+    /// mark and the last verdict that the change has now.
     fn is_missing(&self, change: &ChangeId, head: &HeadToFetch) -> bool {
         let asked = self.ahead.asked.get(&(change.clone(), head.which));
         match asked.filter(|asked| asked.head == head.head) {
             None => true,
             Some(asked) => match asked.became {
                 Became::OnItsWay | Became::NotFetched => false,
-                Became::Fetched => self.not_counted_from(change, &head.head).is_some(),
+                Became::Fetched => !self.not_counted_from(change, &head.head).is_empty(),
             },
         }
     }

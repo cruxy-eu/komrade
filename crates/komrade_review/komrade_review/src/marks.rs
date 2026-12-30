@@ -116,9 +116,9 @@ impl ChangeMarks {
         self.seen.replace(seen)
     }
 
-    /// The seen mark is as `review` left it.
+    /// The seen mark is as `review` left it, or as a later one did: the number never goes down.
     pub(crate) fn note_reviewed(&mut self, review: ReviewId) {
-        self.reviewed = Some(review);
+        self.reviewed = self.reviewed.max(Some(review));
     }
 
     /// Removes the seen mark, and returns it.
@@ -193,6 +193,16 @@ pub enum ReadState {
     Unread { new: Option<u32> },
 }
 
+/// What came after my last verdict, for one of the heads of a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinceVerdict {
+    Nothing,
+    /// So many commits when the clone could count them. It cannot when the branch was pushed again.
+    Commits {
+        new: Option<u32>,
+    },
+}
+
 /// What review's clone says of the commits from a read mark to a head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitsSince {
@@ -203,7 +213,7 @@ pub enum CommitsSince {
     NotAnAncestor,
 }
 
-/// What review's clone counted from a read mark to the head it fetched: the mark, and what it said.
+/// What review's clone counted to the head it fetched, from my read mark or the commit of my last verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinceMark {
     pub mark: CommitId,

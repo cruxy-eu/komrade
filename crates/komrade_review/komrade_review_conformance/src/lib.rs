@@ -265,6 +265,7 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
     };
     // One of two reviews names its diff, and the other one had too large a one.
     let says = || ReviewLogSummary {
+        last_verdict: log("one", 4).last_verdict(),
         answered: 1,
         diffs: [state()].into(),
         last_review: Some(ReviewId(3)),

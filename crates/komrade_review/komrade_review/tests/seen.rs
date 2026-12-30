@@ -141,7 +141,7 @@ impl Stage {
             range: range(head),
             base: BaseRead::Done,
             diff: diff(head),
-            counted: None,
+            counted: Vec::new(),
         });
     }
 

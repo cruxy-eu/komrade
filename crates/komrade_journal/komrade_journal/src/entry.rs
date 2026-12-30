@@ -19,6 +19,10 @@ pub struct Entry {
     pub happened: Happened,
 }
 
+/// The number of a finished review among those of its change, from 1: what review calls its ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewNumber(pub u32);
+
 /// The place of an entry in its journal: one more than that of the entry before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntryNumber(NonZeroU64);
@@ -108,6 +112,11 @@ pub enum Kind {
         to: CommitId,
     },
     ChangeLeft,
+    /// I finished a review of the change.
+    VerdictGiven {
+        review: ReviewNumber,
+        verdict: Verdict,
+    },
     PullRequestChanged {
         number: ItemNumber,
         became: PullRequestBecame,
@@ -268,6 +277,15 @@ pub enum PullRequestBecame {
         failed: u32,
         running: u32,
     },
+}
+
+/// What I decided about a change with a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// I said something, and decided nothing.
+    Comment,
+    Approve,
+    RequestChanges,
 }
 
 /// What a message is.

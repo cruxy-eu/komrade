@@ -9,8 +9,8 @@ mod common;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange,
-    Input, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked, Output,
-    Request, Review, ReviewLogSummary, Ticket,
+    Input, KeptReviewLog, LastVerdict, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks,
+    Looked, Output, Request, Review, ReviewLogSummary, Ticket, Verdict,
 };
 
 const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
@@ -139,7 +139,7 @@ fn heads_that_no_mark_names_and_no_change_is_at_go_and_all_others_stay() {
             commits: Vec::new(),
             patch: String::new(),
         },
-        counted: None,
+        counted: Vec::new(),
     });
     stage.handle(Input::Requested {
         id: Ticket::new(1),
@@ -225,11 +225,17 @@ fn the_head_of_a_review_whose_diff_was_too_large_stays_and_all_do_while_a_log_is
 
     let says = ReviewLogSummary {
         heads: [commit('a')].into(),
+        // What came after my last verdict is counted from its commit.
+        last_verdict: Some(LastVerdict {
+            verdict: Verdict::Approve,
+            head: commit('c'),
+            at: stage.scene.at(0),
+        }),
         ..ReviewLogSummary::default()
     };
     let logs = logs(&stage, Some(says));
     assert_eq!(listed(&stage.logs(logs, 0)).len(), 1);
-    let gone = let_go(&stage.heads(&[commit('a'), commit('b')]));
+    let gone = let_go(&stage.heads(&[commit('a'), commit('b'), commit('c')]));
     assert_eq!(gone, [commit('b')]);
 }
 

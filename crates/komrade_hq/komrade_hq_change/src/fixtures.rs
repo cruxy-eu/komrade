@@ -912,13 +912,18 @@ pub fn without_base() -> ChangeMessage {
 pub fn about(
     mut message: ChangeMessage,
     summary: ChangeSummary,
-    HeadsNow { heads, state }: HeadsNow,
+    HeadsNow {
+        heads,
+        state,
+        last_verdict,
+    }: HeadsNow,
 ) -> ChangeMessage {
     if let StreamMessage::Snapshot(snapshot) = &mut message {
         snapshot.state.content = in_full(&summary);
         snapshot.state.summary = summary;
         snapshot.state.heads = heads;
         snapshot.state.state = state;
+        snapshot.state.last_verdict = last_verdict;
     }
     message
 }

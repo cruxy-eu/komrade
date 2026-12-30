@@ -468,6 +468,8 @@ impl InTheWay {
             | DraftError::InvalidComment { .. }
             | DraftError::NoSuchComment { .. }
             | DraftError::CommentGone { .. }
+            | DraftError::NoSuchReview { .. }
+            | DraftError::NothingWritten
             | DraftError::NoSuchThread { .. }
             | DraftError::WasSent { .. }
             | DraftError::IsFinished { .. }

@@ -616,6 +616,28 @@ fn what_has_no_room_in_one_message_goes_with_the_next_one_also_when_nobody_can_t
 }
 
 #[test]
+fn a_keep_takes_no_room_from_what_asks_for_something_and_is_not_said_to_wait() {
+    let mut draft = Draft::new();
+    let keep = draft.stamp(Sided::New(line(1)), StampKind::Keep);
+    let bad = draft.stamp(data(), StampKind::Bad);
+    let mut whole = draft.log.clone();
+    let whole = whole.take_to_send(draft.send(1), &draft.places).unwrap();
+    assert_eq!(whole.comments, [keep, bad].into());
+
+    let send = ToSend {
+        most: whole.text.len() - 1,
+        ..draft.send(1)
+    };
+    let taken = draft.log.take_to_send(send, &draft.places).unwrap();
+    assert_eq!(taken.comments, [bad].into());
+    assert_eq!(draft.log.left_to_send(), 0);
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.take(2), Err(TakeError::OnlyKeep));
+    draft.stamp(Sided::New(line(3)), StampKind::Why);
+    assert!(draft.take(2).unwrap().contains("KEEP"), "it goes along");
+}
+
+#[test]
 fn a_comment_is_resolved_once_it_was_sent() {
     let mut draft = Draft::new();
     let comment = draft.stamp(data(), StampKind::Bad);
@@ -1500,6 +1522,101 @@ fn a_finished_review_has_what_i_wrote_since_the_one_before() {
     assert_eq!(nothing, Err(FinishError::SaysNothing));
     assert_eq!(draft.finish(Verdict::Approve), [].into());
     assert_eq!(draft.log.last_review().unwrap().id, ReviewId(3));
+}
+
+#[test]
+fn a_finished_comment_whose_file_cannot_be_read_goes_with_the_code_that_it_was_written_on() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(data(), StampKind::Bad);
+    let on = CommitRange {
+        base: commit('1'),
+        head: commit('2'),
+    };
+    let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+    let review = draft
+        .log
+        .finish(request(9), Verdict::Comment, None, (on, diff), now());
+    review.unwrap();
+    let places = std::mem::take(&mut draft.places);
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("This is not there any more."), "{text}");
+    assert!(text.contains("let data = feed.snapshot();"), "{text}");
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.stands(finished), Some(Stands::Sent));
+
+    // One of the draft can be taken off, and still holds up the message.
+    draft.places = places;
+    let comment = draft.stamp(Sided::New(line(3)), StampKind::Why);
+    draft.places = Places::new();
+    assert_eq!(draft.take(2), Err(TakeError::NotPlaced { comment }));
+}
+
+#[test]
+fn a_review_reads_as_what_i_said_with_the_code_that_i_said_it_on() {
+    let mut draft = Draft::new();
+    assert_eq!(draft.log.as_text(None, "komrade#104"), None);
+    draft.stamp(data(), StampKind::Bad);
+    let text = |draft: &Draft, review: Option<u32>| {
+        let text = draft.log.as_text(review.map(ReviewId), "komrade#104");
+        text.expect("a review").as_str().to_owned()
+    };
+    let not_finished = text(&draft, None);
+    assert!(
+        not_finished.starts_with(
+            "What I wrote about komrade#104, at 2222222. This review is not finished.\n\n1. BAD"
+        ),
+        "{not_finished}"
+    );
+
+    let on = CommitRange {
+        base: commit('1'),
+        head: commit('3'),
+    };
+    let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+    let words = Words::new("Not yet.\nSee the stamp.", Given::Typed).unwrap();
+    let finished = draft.log.finish(
+        request(9),
+        Verdict::RequestChanges,
+        Some(words),
+        (on, diff),
+        now(),
+    );
+    finished.unwrap();
+    // What is said later is no part of it.
+    draft.sent(1);
+    let mine = NamedThread::OfComment(CommentId(1));
+    let said = Words::new("Done.", Given::Typed).unwrap();
+    draft.log.reply(mine, &agent(), said, now()).unwrap();
+
+    let review = text(&draft, Some(1));
+    assert!(
+        review.starts_with(
+            "My review of komrade#104, at 3333333: I request changes.\n    I wrote: Not yet.\n    See the stamp.\n\n1. BAD"
+        ),
+        "{review}"
+    );
+    assert!(
+        review.contains("|     let data = feed.snapshot();"),
+        "{review}"
+    );
+    assert!(review.contains("I wrote this at 2222222"), "{review}");
+    assert!(
+        !review.contains("Done.") && !review.contains("komrade stamp"),
+        "{review}"
+    );
+    assert_eq!(draft.log.as_text(Some(ReviewId(2)), "komrade#104"), None);
+    assert_eq!(draft.log.as_text(None, "komrade#104"), None);
+
+    let answer = Words::new("It is not.", Given::Typed).unwrap();
+    draft.log.reply(mine, &Caller::Me, answer, now()).unwrap();
+    let reply = text(&draft, None);
+    assert!(reply.contains("\n3. REPLY to 1, BAD"), "{reply}");
+    assert!(
+        reply.contains("> Done.\n    I reply: It is not."),
+        "{reply}"
+    );
+    let shown = format!("{:?}", draft.log.as_text(None, "komrade#104"));
+    assert!(!shown.contains("It is not"), "{shown}");
 }
 
 #[test]

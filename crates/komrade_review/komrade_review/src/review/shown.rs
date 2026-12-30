@@ -140,14 +140,15 @@ impl Review {
                 }
                 outputs.push(self.fetch(change, head, FetchFrom::WhereItIs, count_from));
                 continue;
-            } else if count_from.is_none() {
+            } else if count_from.is_empty() {
                 continue;
             }
             outputs.push(self.fetch(change, head, FetchFrom::Anywhere, count_from));
         }
         for head in others {
-            if let Some(count_from) = self.count_from(change, &head.head) {
-                outputs.push(self.fetch(change, head, FetchFrom::Anywhere, Some(count_from)));
+            let count_from = self.count_from(change, &head.head);
+            if !count_from.is_empty() {
+                outputs.push(self.fetch(change, head, FetchFrom::Anywhere, count_from));
             }
         }
     }
@@ -187,7 +188,7 @@ impl Review {
         change: &ChangeId,
         head: HeadToFetch,
         from: FetchFrom,
-        count_from: Option<CommitId>,
+        count_from: BTreeSet<CommitId>,
     ) -> Output {
         let is_off = self.is_off(&ForgeHost::of(&change.repository));
         Output::Fetch {

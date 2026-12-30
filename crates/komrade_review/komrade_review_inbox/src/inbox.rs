@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review::{
-    ChangeHead, ChangeId, Changes, PullRequestSummary, ReadState, Source, Timestamp,
+    ChangeHead, ChangeId, Changes, PullRequestSummary, ReadState, Source, Timestamp, VerdictNow,
 };
 
 use crate::names::{GroupId, RowId};
@@ -31,6 +31,8 @@ pub struct Row {
     /// How many threads on the change of its branch a session answered, which wait for me. It makes nothing unread, and is
     /// 0 when no head counts.
     pub answered: usize,
+    /// My last verdict on that change, for the head that counts.
+    pub last_verdict: Option<VerdictNow>,
     /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
     /// There for a workspace: the other repositories of its project that I may add to it now.
@@ -192,14 +194,15 @@ fn with_the_rows_under<'a>(
     })
 }
 
-/// When `change` last moved: a commit here, or what its forge last said of its pull request.
+/// The last activity of `change`: a commit here, what its forge last said of its pull request, or a review that I finished.
 fn last_moved(change: &ChangeId, changes: Changes<'_>) -> Option<Timestamp> {
     let heads = changes.heads(change)?;
     let pushed = changes
         .summary(change)
         .and_then(|summary| summary.pull_request.as_ref())
         .map(|pull_request| pull_request.updated_at);
-    [heads.local.as_ref().map(|local| local.at), pushed]
+    let local = heads.local.as_ref().map(|local| local.at);
+    [local, pushed, changes.reviewed_at(change)]
         .into_iter()
         .flatten()
         .max()
@@ -339,6 +342,7 @@ impl Arranged<'_, '_> {
             folders: Vec::new(),
             state: self.state_of(stated.branch().map(|(change, _)| change)),
             answered: self.answered_in(stated.branch().map(|(change, _)| change)),
+            last_verdict: self.verdict_on(stated.branch().map(|(change, _)| change)),
             adoption: stated.adoption,
             can_join: stated.can_join.clone(),
             badges: stated.badges.clone(),
@@ -354,6 +358,10 @@ impl Arranged<'_, '_> {
             (Some(change), Some(_)) => self.changes.answered(change),
             (None, _) | (_, None) => 0,
         }
+    }
+
+    fn verdict_on(&self, change: Option<&ChangeId>) -> Option<VerdictNow> {
+        self.changes.verdict(change?, self.unread?)
     }
 
     /// How I stand with `change`, for the head that counts, when one does.
@@ -413,6 +421,7 @@ impl Arranged<'_, '_> {
             folders: Vec::new(),
             state: self.state_of(Some(change)),
             answered: self.answered_in(Some(change)),
+            last_verdict: self.verdict_on(Some(change)),
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -577,6 +586,7 @@ impl Arranged<'_, '_> {
             folders: Vec::new(),
             state: self.state_of(Some(change)),
             answered: self.answered_in(Some(change)),
+            last_verdict: self.verdict_on(Some(change)),
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),

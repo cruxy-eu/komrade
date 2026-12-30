@@ -271,6 +271,7 @@ pub fn changes() -> Vec<FixtureChange> {
                 heads: HeadsNow {
                     heads: Heads { local, pushed },
                     state: row.state,
+                    last_verdict: row.last_verdict.clone(),
                 },
             })
         })
@@ -809,6 +810,7 @@ impl Change {
             folders: Vec::new(),
             state: Some(self.state),
             answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -854,6 +856,7 @@ impl Change {
             folders: Vec::new(),
             state: Some(self.state),
             answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -882,6 +885,7 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         folders: Vec::new(),
         state: Some(ReadState::Read),
         answered: 0,
+        last_verdict: None,
         adoption: None,
         can_join: Vec::new(),
         badges: Vec::new(),

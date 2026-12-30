@@ -9,7 +9,8 @@ use komrade_review::{
     Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
     HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
     MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
-    Source, SourceStatus, StackPlace, StackedChange, Timestamp, UnmergedState, ViewState,
+    SinceVerdict, Source, SourceStatus, StackPlace, StackedChange, Timestamp, UnmergedState,
+    Verdict, VerdictNow, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -310,8 +311,29 @@ pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
         content: content::content(content.on_forge.as_ref()),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
+        last_verdict: content.last_verdict.as_ref().map(last_verdict),
         files: files(&content.files, content.fetched_at, &content.marks),
         threads: crate::drafts::threads(&content.threads),
+    }
+}
+
+fn last_verdict(now: &VerdictNow) -> api::LastVerdict {
+    api::LastVerdict {
+        verdict: verdict(now.last.verdict),
+        head: now.last.head.to_string(),
+        at: now.last.at,
+        since: match now.since {
+            SinceVerdict::Nothing => api::SinceVerdict::Nothing,
+            SinceVerdict::Commits { new } => api::SinceVerdict::Commits { new },
+        },
+    }
+}
+
+pub(crate) fn verdict(verdict: Verdict) -> api::Verdict {
+    match verdict {
+        Verdict::Comment => api::Verdict::Comment,
+        Verdict::Approve => api::Verdict::Approve,
+        Verdict::RequestChanges => api::Verdict::RequestChanges,
     }
 }
 
@@ -357,9 +379,14 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
             fetched_at: *fetched_at,
             marks: file_marks(marks),
         }),
-        ChangeUpdate::Heads { heads, state } => api::ContentChange::HeadsChanged(api::HeadsNow {
+        ChangeUpdate::Heads {
+            heads,
+            state,
+            last_verdict,
+        } => api::ContentChange::HeadsChanged(api::HeadsNow {
             heads: self::heads(heads),
             state: state.map(read_state),
+            last_verdict: last_verdict.as_ref().map(self::last_verdict),
         }),
         ChangeUpdate::Threads(now) => api::ContentChange::ThreadsChanged {
             threads: crate::drafts::threads(now),
@@ -559,6 +586,7 @@ fn row(row: &Row) -> api::Row {
         folders: row.folders.clone(),
         state: row.state.map(read_state),
         answered: u32::try_from(row.answered).unwrap_or(u32::MAX),
+        last_verdict: row.last_verdict.as_ref().map(last_verdict),
         adoption: row.adoption.map(|adoption| match adoption {
             Adoption::NotAdopted => api::Adoption::NotAdopted,
         }),

@@ -19,8 +19,8 @@ use komrade_review::{
     Input, KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked,
     NamedThread, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig, ReviewEvent,
     ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary, ReviewedDiff,
-    Says, SendingEnded, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, Ticket,
-    Verdict, Words,
+    Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands, Suggestion, TakeError, Thread,
+    ThreadId, Ticket, Verdict, Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -343,7 +343,7 @@ impl Desk {
             range: range(head),
             base: BaseRead::Done,
             diff,
-            counted: None,
+            counted: Vec::new(),
         });
     }
 
@@ -1730,10 +1730,38 @@ fn the_same_request_finishes_one_review_however_often_it_is_asked() {
 
     // And a retry, though the diff could not be read now.
     desk.diffs = Diffs::NotKept;
-    let again = desk.finished(request);
+    let again = desk.finished(request.clone());
     assert_eq!(
         (again.id, &desk.steps[..]),
         (ReviewId(1), &[Step::Answer][..])
+    );
+
+    // It is no other review.
+    let DraftRequest::Finish { request: id, .. } = &request else {
+        unreachable!("it finishes one")
+    };
+    let mut other = finish(Verdict::Comment, Some("Hm."), HEAD);
+    if let DraftRequest::Finish { request, .. } = &mut other {
+        *request = id.clone();
+    }
+    let error = FinishError::RequestUsed {
+        request: id.clone(),
+    };
+    assert_eq!(desk.ask(other), Err(DraftError::NotFinished { error }));
+}
+
+#[test]
+fn a_retry_after_a_restart_is_answered_before_the_change_is_known_and_a_new_review_is_not() {
+    let mut desk = Desk::new();
+    let request = finish(Verdict::Approve, None, HEAD);
+    desk.finished(request.clone());
+    let mut next = desk.restarted();
+    assert_eq!(next.finished(request).id, ReviewId(1));
+    assert_eq!(next.steps, [Step::Answer]);
+    let new = next.ask(finish(Verdict::Approve, None, HEAD));
+    assert!(
+        matches!(new, Err(DraftError::UnknownChange { .. })),
+        "{new:?}"
     );
 }
 
@@ -1749,22 +1777,31 @@ fn what_a_session_says_does_not_wait_for_the_diff_of_a_review() {
     .unwrap();
     desk.diffs = Diffs::Waiting;
     desk.begin(finish(Verdict::Approve, None, HEAD));
+    // What I do waits for my review, as it is of the next one.
+    desk.begin(add(line(3), StampKind::Why));
     let by = Caller::Session {
         id: "s-1".into(),
         address: Some("claude@komrade/one".parse().unwrap()),
     };
     let words = Words::new("Done.", Given::Typed).unwrap();
-    let replied = desk.ask(DraftRequest::Reply {
+    let reply = DraftRequest::Reply {
         thread: NamedThread::Thread(thread.id),
         by,
         words,
-    });
+    };
+    let replied = desk.ask(reply.clone());
     assert!(
         matches!(replied, Ok(DraftAnswer::Changed(_))),
         "{replied:?}"
     );
-    // What I do waits for my review, as it is of the next one.
-    desk.begin(add(line(3), StampKind::Why));
+    assert_eq!(desk.answers, []);
+    // It may be about what I did with a thread that it has.
+    let resolve = DraftRequest::ResolveThread {
+        thread: NamedThread::Thread(thread.id),
+        by: Caller::Me,
+    };
+    desk.begin(resolve);
+    desk.begin(reply);
     assert_eq!(desk.answers, []);
 
     let change = desk.change.clone();
@@ -1777,9 +1814,11 @@ fn what_a_session_says_does_not_wait_for_the_diff_of_a_review() {
     let [
         Ok(DraftAnswer::Finished(review)),
         Ok(DraftAnswer::Changed(_)),
+        Ok(DraftAnswer::Resolved(_)),
+        Ok(DraftAnswer::Changed(_)),
     ] = &desk.answers[..]
     else {
-        panic!("the review and then my stamp, and not {:?}", desk.answers)
+        panic!("all in the order of before, and not {:?}", desk.answers)
     };
     assert_eq!(review.comments, [CommentId(1)].into());
 }
@@ -1838,6 +1877,60 @@ fn a_log_that_is_read_late_does_not_change_the_seen_mark_that_i_set_or_took_back
         assert_eq!(next.applied(), Some(ReviewId(1)));
         assert_eq!(next.seen(), mine);
     }
+}
+
+#[test]
+fn my_last_verdict_is_known_from_the_start_and_goes_with_the_change() {
+    let at = |desk: &Desk| {
+        let changes = desk.review.changes();
+        let now = changes.verdict(&desk.change, ChangeHead::Pushed);
+        now.map(|it| (it.last.verdict, it.since))
+    };
+    let mut desk = Desk::new();
+    assert_eq!(at(&desk), None);
+    desk.finished(finish(Verdict::Comment, Some("Hm."), HEAD));
+    desk.finished(finish(Verdict::Approve, None, HEAD));
+    let approved = Some((Verdict::Approve, SinceVerdict::Nothing));
+    assert_eq!(at(&desk), approved);
+    let content = desk.review.content(&desk.change, ChangeHead::Pushed);
+    let told = content.and_then(|it| it.last_verdict);
+    assert_eq!(told.map(|it| it.last.verdict), Some(Verdict::Approve));
+
+    let mut next = desk.restarted();
+    next.delivered(HEAD);
+    assert_eq!(at(&next), approved, "and nobody looked at the change");
+
+    let scene = Scene::new();
+    let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
+    for minutes in [0, kept_for] {
+        next.minute += minutes;
+        next.take(scene.stated(next.minute, Vec::new()));
+        next.take(Input::Delivered(scene.delivery(Vec::new())));
+    }
+    next.delivered(HEAD);
+    assert_eq!(at(&next), None);
+    assert_eq!(next.review.changes().reviewed_at(&next.change), None);
+}
+
+#[test]
+fn a_review_is_read_as_text_also_when_its_files_are_not_there_and_nothing_is_kept_for_that() {
+    let mut desk = Desk::new();
+    let read = |review: Option<u32>| DraftRequest::ReadAsText {
+        review: review.map(ReviewId),
+    };
+    assert_eq!(desk.ask(read(None)), Err(DraftError::NothingWritten));
+    desk.add(line(2), StampKind::Bad);
+    desk.finished(finish(Verdict::Comment, None, HEAD));
+    let mut next = desk.restarted();
+    next.steps.clear();
+    let Ok(DraftAnswer::AsText(text)) = next.ask(read(Some(1))) else {
+        panic!("a text");
+    };
+    assert!(text.as_str().contains("1. BAD"), "{}", text.as_str());
+    let review = ReviewId(2);
+    let none = Err(DraftError::NoSuchReview { review });
+    assert_eq!(next.ask(read(Some(2))), none);
+    assert_eq!(next.steps, [Step::Answer, Step::Answer]);
 }
 
 #[test]

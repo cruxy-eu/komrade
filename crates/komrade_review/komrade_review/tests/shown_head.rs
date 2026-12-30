@@ -200,7 +200,7 @@ impl Stage {
                 commits: Vec::new(),
                 patch: patch.to_owned(),
             },
-            counted: None,
+            counted: Vec::new(),
         })
     }
 
@@ -750,7 +750,7 @@ fn a_head_that_stays_is_fetched_again_once_it_is_compared_with_another_branch() 
                 commits: Vec::new(),
                 patch: PATCH.to_owned(),
             },
-            counted: None,
+            counted: Vec::new(),
         });
         assert_eq!(stage.shown(which), Some(range(which, head)));
     }

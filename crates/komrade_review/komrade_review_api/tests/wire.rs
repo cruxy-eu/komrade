@@ -11,14 +11,15 @@ use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
     AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
     CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
-    CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
-    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen,
-    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, PullRequest,
-    ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
-    ReopenThread, ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review,
-    ReviewOperation, Row, Says, SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind,
+    CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, FinishReview,
+    FinishedReview, ForgeError, Group, Inbox, InboxChange, InboxName, ItemText, LastVerdict,
+    MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed,
+    MarkViewedError, MarkedRead, MergedDetails, PullRequest, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ReplyToThread,
+    ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText, ReviewOperation, ReviewedDiff,
+    Row, Says, SeenMark, Sending, SendingEnded, SinceVerdict, Source, SourceStatus, StampKind,
     Stands, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
-    ViewState, WrittenText,
+    Verdict, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -125,6 +126,7 @@ fn widgets() -> Group {
                 new: Some(NEW_COMMITS),
             }),
             answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -155,6 +157,7 @@ fn widgets() -> Group {
                 folders: Vec::new(),
                 state: Some(ReadState::Read),
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: vec!["new".into()],
@@ -305,6 +308,7 @@ fn notes() -> Group {
             folders: Vec::new(),
             state: None,
             answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -350,6 +354,8 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::ReopenThread(_) => ReopenThread::NAME,
         ReviewOperation::TakeCommentsToSend(_) => TakeCommentsToSend::NAME,
         ReviewOperation::EndSending(_) => EndSending::NAME,
+        ReviewOperation::FinishReview(_) => FinishReview::NAME,
+        ReviewOperation::ReviewAsText(_) => ReviewAsText::NAME,
     }
 }
 
@@ -380,6 +386,14 @@ fn draft_json(name: &str) -> Value {
         EndSending::NAME => {
             json!({ "request": "r-00000001", "ended": { "how": "sent", "message": "msg-7f3a9c-813" } })
         }
+        FinishReview::NAME => json!({
+            "request": "r-00000001",
+            "verdict": "request-changes",
+            "words": { "text": "Not yet.", "given": "typed" },
+            "head": HEAD,
+            "base": MERGE_BASE,
+        }),
+        ReviewAsText::NAME => json!({ "review": 2 }),
         other => panic!("{other} is no operation on what I write"),
     };
     let mut operation =
@@ -387,6 +401,81 @@ fn draft_json(name: &str) -> Value {
     let what = what.as_object().unwrap().clone();
     operation.as_object_mut().unwrap().extend(what);
     operation
+}
+
+#[test]
+fn a_finished_review_says_whether_its_diff_is_kept() {
+    for (diff, json) in [
+        (ReviewedDiff::Kept, json!({ "state": "kept" })),
+        (
+            ReviewedDiff::TooLarge { most_bytes: 20 },
+            json!({ "state": "too-large", "most_bytes": 20 }),
+        ),
+    ] {
+        let review = FinishedReview {
+            review: 2,
+            verdict: Verdict::Approve,
+            head: HEAD.into(),
+            at: nine_o_clock(),
+            diff,
+        };
+        let expected = json!({
+            "review": 2,
+            "verdict": "approve",
+            "head": HEAD,
+            "at": NINE_O_CLOCK,
+            "diff": json,
+        });
+        assert_eq!(round_trip(&review), expected);
+    }
+}
+
+#[test]
+fn my_last_verdict_says_what_came_after_it() {
+    for (verdict, since, called, more) in [
+        (
+            Verdict::Comment,
+            SinceVerdict::Nothing,
+            "comment",
+            json!({ "since": "nothing" }),
+        ),
+        (
+            Verdict::Approve,
+            SinceVerdict::Commits { new: Some(2) },
+            "approve",
+            json!({ "since": "commits", "new": 2 }),
+        ),
+        (
+            Verdict::RequestChanges,
+            SinceVerdict::Commits { new: None },
+            "request-changes",
+            json!({ "since": "commits" }),
+        ),
+    ] {
+        let last = LastVerdict {
+            verdict,
+            head: HEAD.into(),
+            at: nine_o_clock(),
+            since,
+        };
+        let mut expected = json!({ "verdict": called, "head": HEAD, "at": NINE_O_CLOCK });
+        let more = more.as_object().unwrap().clone();
+        expected.as_object_mut().unwrap().extend(more);
+        assert_eq!(round_trip(&last), expected);
+    }
+}
+
+#[test]
+fn a_row_stays_when_a_client_does_not_know_the_verdict_on_it() {
+    let mut json = widgets_json();
+    json["rows"][0]["last_verdict"] = json!({
+        "verdict": "dismiss",
+        "head": HEAD,
+        "at": NINE_O_CLOCK,
+        "since": "nothing",
+    });
+    let read: Group = serde_json::from_value(json).unwrap();
+    assert_eq!(read, widgets(), "with no verdict on it");
 }
 
 #[test]
@@ -564,6 +653,8 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             draft_operation::<TakeCommentsToSend>(),
         ),
         (EndSending::NAME, draft_operation::<EndSending>()),
+        (FinishReview::NAME, draft_operation::<FinishReview>()),
+        (ReviewAsText::NAME, draft_operation::<ReviewAsText>()),
     ];
 
     for (sent, body) in &every_operation {
@@ -1431,6 +1522,23 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::ReplyWaits { comment: 4 },
             json!({ "error": "reply-waits", "comment": 4 }),
+        ),
+        (
+            DraftError::IsFinished { comment: 5 },
+            json!({ "error": "is-finished", "comment": 5 }),
+        ),
+        (DraftError::SaysNothing, json!({ "error": "says-nothing" })),
+        (
+            DraftError::DiffNotRead { head: HEAD.into() },
+            json!({ "error": "diff-not-read", "head": HEAD }),
+        ),
+        (
+            DraftError::NoSuchReview { review: 2 },
+            json!({ "error": "no-such-review", "review": 2 }),
+        ),
+        (
+            DraftError::NothingWritten,
+            json!({ "error": "nothing-written" }),
         ),
         (
             DraftError::CommentGone { comment: 5 },

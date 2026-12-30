@@ -93,7 +93,7 @@ fn fetched(scene: &Scene, change: &ChangeId, head: &str) -> Input {
             }],
             patch: PATCH.to_owned(),
         },
-        counted: None,
+        counted: Vec::new(),
     }
 }
 
@@ -380,7 +380,7 @@ fn a_diff_that_is_no_patch_is_not_there() {
                 commits: Vec::new(),
                 patch: "@@ -1 +1 @@\n-a hunk of no file\n+at all\n".to_owned(),
             },
-            counted: None,
+            counted: Vec::new(),
         },
     );
 

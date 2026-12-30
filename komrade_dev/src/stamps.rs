@@ -2,9 +2,9 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, NamedThread,
-    NewComment, PlacedAt, Places, ReviewLog, Says, SendingEnded, Sits, Stamp, StampKind, Thread,
-    Timestamp, ToSend, Words,
+    Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, KeptDiff,
+    NamedThread, NewComment, PlacedAt, Places, ReviewLog, ReviewedDiff, Says, SendingEnded, Sits,
+    Stamp, StampKind, Thread, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -18,9 +18,10 @@ pub struct Stamped<'a> {
 
 impl Stamped<'_> {
     /// The log of the change: one comment that a session answered and resolved, one that it asks about, with my
-    /// reply that was not sent, and two comments that were not.
+    /// reply that was not sent, and two comments that were not. The first two are of a finished review, whose diff is
+    /// `diff`.
     /// `text_of` says what a file has at the head.
-    pub fn log(&self, text_of: impl Fn(&str) -> String) -> ReviewLog {
+    pub fn log(&self, diff: &KeptDiff, text_of: impl Fn(&str) -> String) -> ReviewLog {
         let mut log = ReviewLog::new(self.change.clone());
         let mut places = Places::new();
         let app = text_of("web/app.js");
@@ -48,6 +49,11 @@ impl Stamped<'_> {
             "const form = render(",
             stamp(StampKind::Rename),
         );
+        let said = words("Two things before this may merge.");
+        let on = (self.range.clone(), ReviewedDiff::Kept(diff.state().clone()));
+        let request = RequestId::new("f-made-up").expect("a request");
+        let review = log.finish(request, Verdict::RequestChanges, Some(said), on, self.at);
+        review.expect("it has two stamps");
         self.send(&mut log, &mut places);
         self.resolved(&mut log, &why).expect("it was sent");
 

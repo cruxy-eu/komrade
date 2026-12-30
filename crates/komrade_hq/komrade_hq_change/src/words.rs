@@ -760,6 +760,17 @@ pub(crate) enum Named {
 /// What a toast is called when no agent reads what I sent.
 pub(crate) const NOBODY_READS: &str = "No agent reads them now";
 
+/// What a toast is called when one message had no room for all that I sent.
+pub(crate) const NO_ROOM: &str = "Not all of them had room";
+
+/// How many wait for the next message.
+pub(crate) fn wait(left: u32) -> String {
+    match left {
+        1 => "1 waits for the next ⇧T.".to_owned(),
+        left => format!("{left} wait for the next ⇧T."),
+    }
+}
+
 /// `reason`, which is about `change`.
 pub(crate) fn of_change(change: &ChangeRef, named: Named, reason: String) -> String {
     match named {

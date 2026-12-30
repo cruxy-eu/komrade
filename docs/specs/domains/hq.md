@@ -1549,6 +1549,8 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   They [wake an agent that is idle](walkie-talkie.md#who-is-woken).
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why, and when no agent reads them now, another one says that, as for [mail](#answering-in-a-safehouse).
+  When [one message had no room for all](reviewing.md#sending-stamps), a toast says how many wait for the next `⇧T`.
+  It goes [after ten seconds](#toasts), as every warning, or once those went.
 - *Assumed*: **they go to the workspace unless I pick a session of it in the list**, next to "Send".
   That counts for its workspace, also while I look at another one, until the session is gone or the app quits.
 - **One whose file cannot be read [holds up its change](reviewing.md#sending-stamps)**, and a toast says so.

@@ -19,6 +19,8 @@
 //! | [`ReadFile`], [`FileAtHead`], [`FileText`], [`ReadFileError`] | The operation `read-file`, one file whole as a head has it, and why it was not read. |
 //! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
 //! | [`ReplyToThread`], [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Replying in a thread, closing it and asking again, and how the comments go to an agent. |
+//! | [`FinishReview`], [`FinishedReview`], [`ReviewAsText`] | Finishing my draft with a [`Verdict`], what it answers, and a review as text for an agent. |
+//! | [`LastVerdict`], [`SinceVerdict`] | My last verdict on a change, with what came after it. |
 //! | [`DraftError`] | Why nothing was done with what I wrote. |
 //! | [`Threads`], [`ThreadNow`], [`Thread`], [`Sits`], [`Stands`] | What I wrote, as live state of a change: each thread, where it is now and how it stands. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
@@ -45,6 +47,7 @@ mod content;
 mod draft;
 mod inbox;
 mod operation;
+mod review;
 mod thread;
 
 pub use change::{
@@ -74,6 +77,9 @@ pub use operation::{
     MarkUnread, MarkViewed, MarkViewedError, MarkedRead, ReadFile, ReadFileError, ReadItemText,
     ReadItemTextError, Refresh, RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen,
     UnmarkViewed, ViewState,
+};
+pub use review::{
+    FinishReview, FinishedReview, LastVerdict, ReviewAsText, ReviewedDiff, SinceVerdict, Verdict,
 };
 pub use thread::{
     AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, Reply, ReplyBy,

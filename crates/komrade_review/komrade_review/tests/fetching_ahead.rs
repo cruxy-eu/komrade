@@ -10,8 +10,10 @@ use common::Scene;
 use komrade_kernel::Repository;
 use komrade_review::{
     Answer, BranchName, ChangeHead, ChangeId, CommitId, CommitsSince, Delivery, FetchError,
-    FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, MarkMoves, Output, PullRequestSummary,
-    ReadState, Request, Review, ReviewConfig, ReviewEvent, SinceMark, StatedBranch, Ticket,
+    FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, KeptReviewLog, LastVerdict,
+    ListedReviewLog, ListedReviewLogs, MarkMoves, Output, PullRequestSummary, ReadState, Request,
+    Review, ReviewConfig, ReviewEvent, ReviewLogSummary, SinceMark, SinceVerdict, StatedBranch,
+    Ticket, Verdict,
 };
 
 /// The commit whose every digit is `digit`.
@@ -19,9 +21,9 @@ fn commit(digit: char) -> CommitId {
     CommitId::new(&digit.to_string().repeat(40)).unwrap()
 }
 
-/// A head that review asked for ahead: of which change, which head it is and its first digit, and the first digit of the
-/// read mark that its commits are counted from.
-type Ahead = (String, ChangeHead, char, Option<char>);
+/// A head that review asked for ahead: of which change, which head it is and its first digit, and the first digits of the
+/// commits that its own are counted from.
+type Ahead = (String, ChangeHead, char, String);
 
 fn digit(commit: &CommitId) -> char {
     commit.as_str().chars().next().unwrap()
@@ -38,7 +40,7 @@ fn ahead(outputs: &[Output]) -> Vec<Ahead> {
             change.branch.to_string(),
             head.which,
             digit(&head.head),
-            count_from.as_ref().map(digit),
+            count_from.iter().map(digit).collect(),
         )),
         _ => None,
     });
@@ -46,11 +48,25 @@ fn ahead(outputs: &[Output]) -> Vec<Ahead> {
 }
 
 fn pushed(branch: &str, head: char) -> Ahead {
-    (branch.to_owned(), ChangeHead::Pushed, head, None)
+    (branch.to_owned(), ChangeHead::Pushed, head, String::new())
 }
 
 fn local(branch: &str, head: char) -> Ahead {
-    (branch.to_owned(), ChangeHead::Local, head, None)
+    (branch.to_owned(), ChangeHead::Local, head, String::new())
+}
+
+/// The pushed head of `branch`, counted from the commits with the digits `from`.
+fn counted_from(from: &str, branch: &str, head: char) -> Ahead {
+    let (branch, which, head, _) = pushed(branch, head);
+    (branch, which, head, from.to_owned())
+}
+
+/// What the clones counted: `commits` past the commit of `mark`.
+fn past(mark: char, commits: u32) -> SinceMark {
+    SinceMark {
+        mark: commit(mark),
+        commits: CommitsSince::Counted(commits),
+    }
 }
 
 /// Review of widgets, and what it returns at each input, a minute after the last.
@@ -115,6 +131,29 @@ impl Stage {
             .checkout_at(&self.widgets, branch, "main", commit.as_str(), minutes)
     }
 
+    /// The logs are read, and I approved `branch` at the commit of `head`.
+    fn approved(&mut self, branch: &str, head: char) -> Vec<Output> {
+        let last_verdict = LastVerdict {
+            verdict: Verdict::Approve,
+            head: commit(head),
+            at: self.scene.at(self.minute),
+        };
+        let log = ListedReviewLog {
+            log: KeptReviewLog {
+                change: self.change(branch),
+                gone_since: None,
+            },
+            says: Some(ReviewLogSummary {
+                last_verdict: Some(last_verdict),
+                ..ReviewLogSummary::default()
+            }),
+        };
+        self.handle(Input::ReviewLogsListed(ListedReviewLogs {
+            logs: vec![log],
+            nameless: 0,
+        }))
+    }
+
     fn state(&mut self, checkouts: Vec<StatedBranch>) -> Vec<Output> {
         self.handle(self.scene.stated(self.minute, checkouts))
     }
@@ -124,7 +163,7 @@ impl Stage {
         self.handle(Input::FetchedAhead {
             change: self.change(branch),
             head: commit(head),
-            counted: None,
+            counted: Vec::new(),
         })
     }
 
@@ -312,17 +351,11 @@ fn a_head_past_my_read_mark_is_counted_from_it_and_the_inbox_hears_that_it_is_th
     let one = stage.change("one");
 
     let moved = stage.deliver(vec![stage.open("one", '2', 2)]);
-    assert_eq!(
-        ahead(&moved),
-        [("one".to_owned(), ChangeHead::Pushed, '2', Some('1'))]
-    );
+    assert_eq!(ahead(&moved), [counted_from("1", "one", '2')]);
     let there = stage.handle(Input::FetchedAhead {
         change: one.clone(),
         head: commit('2'),
-        counted: Some(SinceMark {
-            mark: commit('1'),
-            commits: CommitsSince::Counted(3),
-        }),
+        counted: vec![past('1', 3)],
     });
 
     assert_eq!(
@@ -340,13 +373,57 @@ fn a_head_past_my_read_mark_is_counted_from_it_and_the_inbox_hears_that_it_is_th
 }
 
 #[test]
+fn a_head_is_counted_from_my_last_verdict_too_before_anyone_opens_its_change() {
+    let mut stage = Stage::followed(1);
+    stage.deliver(vec![stage.open("one", '2', 1)]);
+    stage.there("one", '2');
+    stage.read("one", '2');
+    stage.approved("one", '1');
+    let one = stage.change("one");
+
+    let moved = stage.deliver(vec![stage.open("one", '3', 2)]);
+    assert_eq!(ahead(&moved), [counted_from("12", "one", '3')]);
+    stage.handle(Input::FetchedAhead {
+        change: one.clone(),
+        head: commit('3'),
+        counted: vec![past('1', 4), past('2', 3)],
+    });
+
+    let changes = stage.review.changes();
+    assert_eq!(
+        changes.read_state(&one, ChangeHead::Pushed),
+        Some(ReadState::Unread { new: Some(3) })
+    );
+    let verdict = changes.verdict(&one, ChangeHead::Pushed).unwrap();
+    assert_eq!(verdict.since, SinceVerdict::Commits { new: Some(4) });
+}
+
+#[test]
+fn a_head_that_is_there_is_counted_again_only_from_the_verdict_that_came_after() {
+    let mut stage = Stage::followed(1);
+    stage.deliver(vec![stage.open("one", '2', 1)]);
+    stage.there("one", '2');
+    stage.read("one", '2');
+    stage.deliver(vec![stage.open("one", '3', 2)]);
+    stage.handle(Input::FetchedAhead {
+        change: stage.change("one"),
+        head: commit('3'),
+        counted: vec![past('2', 3)],
+    });
+
+    let decided = stage.approved("one", '1');
+
+    assert_eq!(ahead(&decided), [counted_from("1", "one", '3')]);
+}
+
+#[test]
 fn what_could_not_be_fetched_is_left_until_its_wait_is_over_also_at_a_delivery() {
     let mut stage = Stage::followed(2);
     stage.deliver(vec![stage.open("one", '1', 1)]);
     stage.there("one", '1');
     stage.read("one", '1');
     let open = vec![stage.open("one", '2', 3), stage.open("two", '3', 2)];
-    let from_the_mark = ("one".to_owned(), ChangeHead::Pushed, '2', Some('1'));
+    let from_the_mark = counted_from("1", "one", '2');
     let asked = ahead(&stage.deliver(open.clone()));
     assert_eq!(asked, std::slice::from_ref(&from_the_mark));
 
@@ -444,7 +521,7 @@ fn a_change_that_i_opened_in_vain_and_closed_is_fetched_ahead_with_its_count() {
     // It is due since that delivery.
     let closed = stage.follow("one", 0);
 
-    let from_the_mark = ("one".to_owned(), ChangeHead::Pushed, '2', Some('1'));
+    let from_the_mark = counted_from("1", "one", '2');
     assert_eq!(ahead(&closed), [from_the_mark]);
 }
 

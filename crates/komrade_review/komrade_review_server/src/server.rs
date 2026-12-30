@@ -487,6 +487,10 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::TakeCommentsToSend(take) => {
                 self.draft(&actor, Draft::Take(take)).await
             }
+            ReviewOperation::FinishReview(finish) => {
+                self.draft(&actor, Draft::Finish(finish)).await
+            }
+            ReviewOperation::ReviewAsText(read) => self.draft(&actor, Draft::AsText(read)).await,
             ReviewOperation::EndSending(end) => self.draft(&actor, Draft::End(end)).await,
             ReviewOperation::Refresh(Refresh { repository }) => {
                 self.ask(Request::Refresh { repository }).await
@@ -1510,7 +1514,7 @@ struct Fetch {
     change: ChangeId,
     head: HeadToFetch,
     from: FetchFrom,
-    count_from: Option<CommitId>,
+    count_from: BTreeSet<CommitId>,
 }
 
 /// Asks the clones for a head of a change, for what it changes and for its commits past the read mark,
@@ -1578,7 +1582,7 @@ async fn fetch_ahead<C: ReviewContext>(
     context: &C,
     change: ChangeId,
     head: &HeadToFetch,
-    count_from: Option<CommitId>,
+    count_from: BTreeSet<CommitId>,
 ) -> Input {
     if let Err(error) = context.clones().fetch(head).await {
         tracing::warn!(%change, head = %head.head, ?error, "a head could not be fetched ahead");
@@ -1593,22 +1597,24 @@ async fn fetch_ahead<C: ReviewContext>(
     }
 }
 
-/// How many commits `head` of `change` has past the read mark, when there is one to count from and its clone can count.
+/// How many commits `head` of `change` has past each of `count_from`, where its clone can count.
 async fn count<C: ReviewContext>(
     context: &C,
     change: &ChangeId,
     head: &CommitId,
-    count_from: Option<CommitId>,
-) -> Option<SinceMark> {
-    let mark = count_from?;
+    count_from: BTreeSet<CommitId>,
+) -> Vec<SinceMark> {
     let clones = context.clones();
-    let counted = clones.count(&change.repository, &mark, head).await;
-    let commits = counted
-        .inspect_err(|error| {
-            tracing::warn!(%change, %head, ?error, "the commits past a read mark could not be counted");
-        })
-        .ok()?;
-    Some(SinceMark { mark, commits })
+    let mut counted = Vec::new();
+    for mark in count_from {
+        match clones.count(&change.repository, &mark, head).await {
+            Ok(commits) => counted.push(SinceMark { mark, commits }),
+            Err(error) => {
+                tracing::warn!(%change, %head, ?error, "the commits past a read mark or a verdict could not be counted");
+            }
+        }
+    }
+    counted
 }
 
 /// Hands `input` to review. It may be gone by now, and then nobody waits for it.

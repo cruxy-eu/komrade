@@ -178,7 +178,7 @@ The content of a change is everything about it that the inbox leaves out.
   When I open the change its head is asked for at once.
 - **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most, and for none when its head is there.
 - **Fetching ahead reads no diff.**
-  The commits are in the clone, and [counted](#read-mark) from the read mark.
+  The commits are in the clone, and [counted](#read-mark) from the read mark and from the commit of my last verdict.
   The diff is read when I open the change.
 - **Review keeps the content of a bounded number of changes**, the ones read last.
 
@@ -272,7 +272,8 @@ A review is what I say about a change at one moment: comments on lines, a text, 
   It is written, kept and handed over with no forge and no internet.
 - **Finishing a review sets the [seen mark](#seen-mark).**
 - **Asking twice finishes one review.**
-  A client finishes with a request ID, as it sends with one, and the same one is answered with the review that it made.
+  A client finishes with a request ID, as it sends with one, and the same one is answered with the review that it made, also after a restart.
+  With another verdict, text or commits it is refused.
   So a double click, or another try after a lost answer, makes no second one.
 - **I finish on the diff that I had on the screen**, also when the change moved on since.
 - **An approval needs no word and no comment.**
@@ -284,7 +285,10 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A change can have several**, one after the other, as I review it again.
   Its threads carry over from one to the next until they are resolved.
 - **My last verdict shows on the row**, with how many commits came after it.
-  The inbox hears `ChangeReviewed` for that, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
+  The inbox hears `LastVerdictChanged` for that, also at a start, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
+- **A review can be read as text**, a finished one and a draft, for whoever is to act on it.
+  Each comment stands with the lines and the code that I wrote it on, wherever they are now.
+  It says nothing of what was sent or resolved, and names no command.
 - **Only a finished review is an event.**
   A draft and a single comment say nothing outside review.
 
@@ -514,9 +518,10 @@ The comments of the draft that have no stamp go along.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
-- **One message has as many as it has room for**, in their order.
+- **[One message](walkie-talkie.md#limits) has as many as it has room for**, in their order.
   The others wait for the next `⇧T`, and I hear how many those are.
   Nothing goes only when the first one alone is too long.
+  A Keep goes along when there is room, takes none from one that asks for something, and is not counted.
 - **It tells the agent to read all of it**, because a [check](walkie-talkie.md#limits) prints only the beginning of a long message.
 - *Assumed*: **code is shown short**: the first ten lines of a range, and 200 characters of a line, those around the part it is on.
   It says how much is left out.
@@ -566,8 +571,8 @@ Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it 
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
 - **One comment whose file cannot be read holds up the message of its change**, because nobody knows where it is now.
   The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
+  One of a finished review, which I cannot take off, goes all the same: as one whose code is not there any more, with the code that it was written on.
   The other changes of the workspace go all the same.
-- **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
@@ -700,7 +705,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 | 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
-| 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. No table changed: a build from before cannot read such a log, and would write the marks back without the number. |
+| 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. And the word of the journal for a verdict. No table changed: a build from before cannot read such a log or entry, and would write the marks back without the number. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -869,8 +874,9 @@ A log is small, so loading and saving it whole costs nothing that matters.
   So one is still to be set when that number is below the one of the last review in the log: the next start sets it, and says no event again.
   One that I took back does not come back, because its number stays.
   *Assumed*: when a log can be read only later in a run, what I did with the mark in that run counts, and only the number is noted.
+  That holds for that run alone: when it ends before the log was read, the next start sets the mark of that review over mine.
 - **While a review waits for its diff, what I do on the change waits too**, because it is of the next review.
-  What a session says or resolves there does not wait.
+  What a session says or resolves there does not wait, unless I sent, answered or resolved something before it, which it may be about.
 - **What I do is said to be there once it is kept**, and not before.
   When it cannot be kept, nothing is done or taken, and I hear so.
   Only what resolves by itself stays without that, as it does so again after a restart.

@@ -1212,7 +1212,7 @@ Delivers:
   Finishing a review is not undone.
 - In the app: [the stamps](domains/hq.md#stamps) with their letters, the ring, the list, `⇧T` and voice.
 - In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and my last verdict on the row.
-  The inbox hears `ChangeReviewed` for that, and a review counts as [activity](domains/changes.md#the-last-activity-of-an-item) of its item.
+  The inbox hears `LastVerdictChanged` for that, and a review counts as [activity](domains/changes.md#the-last-activity-of-an-item) of its item.
 
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
@@ -1281,8 +1281,9 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
     It needs step 18, because finishing sets the seen mark.
     That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.
     1. The core and the stores: a finished review with its verdict, its text and its diff, the order in which all that is kept, and the diffs that go because no review names them.
-       This is built, and nothing asks for it yet.
+       This is built.
     2. Served: `finish-review` and `review-as-text`, my last verdict in the live state of a change and in the inbox, and `verdict-given` in the journal.
+       This is built, and nothing in HQ sends or shows one yet.
     3. In HQ: `R` with the three verdicts and a text, and the verdict on the row.
 12. **Outdated threads in the overview.**
     It needs step 21, which builds the overview.
