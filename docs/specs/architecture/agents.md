@@ -421,6 +421,7 @@ For a session, what the recipient is doing decides how and when.
   That the mail was printed is said last, once the report is done, and the daemon has 200 ms again to hear it: Claude Code throws away what a hook that takes too long has printed.
   So the end of a turn takes 400 ms on a daemon that never answers, with the write to disk.
   Reading the event and writing the report to disk have a second in all, so on a disk that hangs an agent waits that long at each batch of its tools.
+  What an agent asks in a dialog is written next to that report, and neither waits for the other.
 - **Two things go wrong on a machine that is that slow, and are known.**
   A disk that takes some 800 ms for the report leaves no time to say that the mail was printed, so it comes a second time, or to tell the daemon that the agent is done.
   When the hook at the end of a turn takes some 1.8 seconds to start, Claude Code, which counts from before that, throws away what it prints: the agent stops, and counts as working until my next prompt.

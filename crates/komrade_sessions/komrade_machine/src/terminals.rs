@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use komrade_pty::{AlivePty, ConnectError, Pty, PtyBackend, PtyName};
 use komrade_session::{
     AttachTerminalError, EndTerminalError, ListTerminalsError, LiveTerminal, ReadTerminalError,
-    RenameTerminalError, Runs, Sizing, StartTerminal, StartTerminalError, StartedBy, TerminalName,
-    TerminalSize, TerminalWindow, Terminals,
+    RenameTerminalError, Runs, SessionId, Sizing, StartTerminal, StartTerminalError, StartedBy,
+    TerminalName, TerminalSize, TerminalWindow, Terminals,
 };
 
 use crate::attached::{AttachedPty, pty_size, pty_sizing};
@@ -54,6 +54,7 @@ fn live_terminal(pty: AlivePty) -> LiveTerminal {
             komrade_pty::StartedBy::Komrade => StartedBy::Komrade,
             komrade_pty::StartedBy::NotKnown => StartedBy::NotKnown,
         },
+        renamed_for: pty.renamed_for.map(SessionId::from),
         attached: pty.attached,
         last_active: pty.last_active,
         windows: pty
@@ -142,6 +143,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
 
     async fn rename(
         &self,
+        of: &SessionId,
         from: &TerminalName,
         to: &TerminalName,
     ) -> Result<(), RenameTerminalError> {
@@ -151,7 +153,7 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             reason,
         };
         let pty = self.pty(from).map_err(failed)?;
-        pty.rename(&pty_name(to))
+        pty.rename(&pty_name(to), of.as_str())
             .map_err(|error| failed(error.to_string()))
     }
 
