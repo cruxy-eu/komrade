@@ -44,7 +44,7 @@ pub use asked::{AskOutcome, AskedBecause, ForgeAsked, ForgeQuestion, Points};
 pub use change::ChangeId;
 pub use changes::StackPlace;
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
-pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
+pub use commits::{BaseRead, ChangeDiff, Commit, CommitRange, FetchedHead, HeadToFetch};
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
 };

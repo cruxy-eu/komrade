@@ -11,6 +11,7 @@ use komrade_review_api::{
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
 use crate::drafting::{Does, NotWritten};
+use crate::finding::{FOUND_AT_MOST, Found, FoundNote};
 use crate::list::{RowPlace, RowStands, StampRow};
 use crate::marking::{Answered, ChangeMark, NotMarked};
 use crate::options::{DiffScope, FileTree};
@@ -21,8 +22,8 @@ use crate::since::{MarksNote, MarksView, NthNew, Shows};
 use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
 use crate::view::{
-    About, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView,
-    Missing, NoFiles, Syntax,
+    About, ChangeHead, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES,
+    HunkView, Missing, NoFiles, Syntax,
 };
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
@@ -110,6 +111,37 @@ pub fn as_of(about: &About, moment: &str) -> String {
     }
 }
 
+/// All that the head of a change says on its line, which a narrow window cuts. `moment` is when its files were fetched from
+/// its checkout.
+pub fn whole_line(head: &ChangeHead, moment: Option<&str>) -> String {
+    let mut said: Vec<String> = head.repository.clone().into_iter().collect();
+    match &head.about {
+        About::PullRequest {
+            number,
+            title,
+            draft,
+            author,
+            base,
+            checks,
+        } => {
+            said.extend([reference(head.code.as_ref(), *number), title.clone()]);
+            said.extend(by_whom_and_into(author.as_deref(), base.as_deref()));
+            said.extend(draft.then(|| DRAFT.to_owned()));
+            said.extend(checks.map(|it| self::checks(it).to_owned()));
+        }
+        About::NotSaid => said.push(head.change.branch.clone()),
+        About::NoPullRequest { base } => {
+            said.extend([NO_PULL_REQUEST.to_owned(), head.change.branch.clone()]);
+            said.extend(base.as_deref().map(compared_with));
+        }
+    }
+    said.extend(moment.map(|moment| as_of(&head.about, moment)));
+    said.join(" · ")
+}
+
+/// That a pull request is not ready to be looked at.
+pub const DRAFT: &str = "draft";
+
 /// How a pull request is called, as its card calls it: `w#12` with the code of its repository, and `#12` when that has
 /// none.
 pub fn reference(code: Option<&RepositoryCode>, number: u64) -> String {
@@ -141,6 +173,30 @@ pub fn file_mark(status: &FileStatus) -> &'static str {
         FileStatus::Added | FileStatus::Copied { .. } => "A",
         FileStatus::Deleted => "D",
         FileStatus::Modified | FileStatus::Renamed { .. } => "M",
+    }
+}
+
+/// The mark of a file that I found by its name, which one that did not change has none of.
+pub(crate) fn mark_of_the_found(is: &Found) -> &'static str {
+    match is {
+        Found::Changed { status, .. } => file_mark(status),
+        Found::Unchanged => "",
+    }
+}
+
+/// What a file that I found by its name stands under.
+pub(crate) fn caption_of_the_found(is: &Found) -> &'static str {
+    match is {
+        Found::Changed { .. } => "Changed",
+        Found::Unchanged => "Files",
+    }
+}
+
+/// Why not every file that has my words is listed.
+pub fn found_note(note: &FoundNote) -> String {
+    match note {
+        FoundNote::More => format!("These are the first {FOUND_AT_MOST}: more words find fewer."),
+        FoundNote::Side(note) => side_note(note),
     }
 }
 
@@ -840,6 +896,44 @@ mod tests {
         assert_eq!(compared_with("main"), "against main");
         assert_eq!(as_of(&without, "14:02"), "as of 14:02");
         assert_eq!(as_of(&with, "14:02"), "what is here, as of 14:02");
+    }
+
+    #[test]
+    fn the_whole_line_of_a_head_has_each_part_that_a_narrow_window_leaves_out() {
+        let of = |about| ChangeHead {
+            change: ChangeRef {
+                repository: "example.com/acme/widgets".parse().unwrap(),
+                branch: "feature/links".to_owned(),
+            },
+            repository: Some("widgets".to_owned()),
+            code: Some("w".parse().unwrap()),
+            about,
+            fetched_at: None,
+        };
+        let without = of(About::NoPullRequest {
+            base: Some("main".to_owned()),
+        });
+        let with = of(About::PullRequest {
+            number: 12,
+            title: "Links".to_owned(),
+            draft: true,
+            author: Some("robin".to_owned()),
+            base: None,
+            checks: Some(ChecksMark::Passed),
+        });
+
+        assert_eq!(
+            whole_line(&without, Some("14:02")),
+            "widgets · no pull request · feature/links · against main · as of 14:02"
+        );
+        assert_eq!(
+            whole_line(&with, None),
+            "widgets · w#12 · Links · by robin · draft · checks passed"
+        );
+        assert_eq!(
+            whole_line(&of(About::NotSaid), None),
+            "widgets · feature/links"
+        );
     }
 
     #[test]

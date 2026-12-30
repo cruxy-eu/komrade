@@ -55,7 +55,7 @@ The sketch shows the shape of the interface, not its final names.
 | `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. While the daemon keeps review current with nothing open, that counts as one. |
 | `BringUpToDate`, `ForgeSwitched` | The daemon: ask every forge now, or ask one nothing from now on, or again. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
-| `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
+| `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, and whether its base was read for them or waits for another fetch, or why they are not there. |
 | `FetchedAhead`, `FetchAheadFailed` | Review's clones: that they have a head that nobody looks at yet, with how many commits it has past the read mark, or that they do not. |
 | `WaitedToFetchAhead` | The edge: the wait for a head that could not be fetched ahead is over. |
 | `CommitsLookedFor` | Review's clones: whether they hold the head and the base that I want as the seen mark of a change. |

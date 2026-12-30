@@ -134,6 +134,7 @@ Each workspace is a card, always drawn as one, with a border.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.
 - **A session is a line**: its name, its title, its [status](sessions.md#status) in a word, in the colour of its sign, and its age, which is the time since its agent came to that status.
+  In a narrow list its title goes first, and then the word for its status is cut: a short name such as `claude` is always whole, and so is the age.
   An agent that is idle has no word here, only its age: the word `idle` is for the [CLI](sessions.md#status).
 - **A session with no agent is a plain shell, and has no status**: its line has the time since it started, and no word while it runs.
   *Assumed*: one that does not run says `stopped`.
@@ -562,6 +563,8 @@ A [branch with no pull request](changes.md#a-branch-with-no-pull-request) has "n
 When the files are the ones of its checkout, the head ends with the moment that review fetched them: "as of 14:02", and a [refresh](#connection) moves it.
 *Assumed*: a change that has a pull request says "what is here, as of 14:02" then, when I follow it with [what is here](#display-options).
 What was pushed has no moment there: the list says how old it is.
+In a narrow window the moment goes first, then the branch that it is compared with, and only then the name or the title is cut.
+The tooltip has the whole line.
 
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
   The head above the code is the one of the repository I am at, and a repository that has no files to show says why.
@@ -601,12 +604,29 @@ Every session and every tab has them next to it.
   *Assumed*: in a project of several repositories a workspace with one of them has that folder too, as it has on the disk, and a worktree that I adopted there has none.
 - **A click on a file that changed goes to it in Changes**, and opens that tab when it is not there.
   A click on any other file selects it and opens nothing: HQ shows no file that did not change.
+- **[`⌘P` finds a file by its name](#a-file-by-its-name)**, also while the files are hidden.
 - **It hides with `⌥F`** or with its button, and the choice is a [setting](#settings).
   While they are hidden, the head of Changes has the button that brings them back.
 - **The files are the ones that [git tracks](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree)**, as the daemon lists them.
   A file that changed is there also when git does not track it in the worktree.
   A line under the tree says when the daemon has not read them yet, cannot read them, or leaves some out, and the changed ones are there all the same.
   When the daemon is gone the files that it listed last stay, and the line says that first.
+
+### A file by its name
+
+`⌘P` lists the files of the open workspace in the [command palette](#command-palette), also from a session.
+
+- **It searches by words in any order**, over the whole path of a file.
+- **The files that changed come first**, with their `M`, `A` or `D`, and then every other one.
+  One that was deleted is struck through, and one that I viewed has its tick, as at the side.
+  Among each, a file whose name has all my words comes before one that needs its folders for them, and then the order is that of the tree.
+- **Nothing moves until I press `⏎`**, and `esc` or `⌘P` again leaves everything as it was: the files at the side, the code and where the keys are.
+- **`⏎` does what a click on the file in the tree does.**
+  One that changed opens in Changes, and any other is selected at the side.
+  *Assumed*: for that one the side goes to `Files`, comes back when it is hidden, and expands the folders around it.
+- *Assumed*: **it lists 200 files at most**, and a line under them says when there are more.
+  That line also says when the daemon has not read the files yet, cannot read them, or leaves some out.
+- *Assumed*: **of a pull request that has no workspace, it lists the files that changed.**
 
 ## Places
 
@@ -1574,7 +1594,6 @@ Each one toggles with a key.
 - **A setting decides the default, a key overrides it on the spot.**
 - **The overview is a part of Changes, and remembers where I was.**
   `I` slides it over the code, and `I` again drops back into the diff at the same line.
-- **`⌘P` finds a file by name**, also while the files are hidden.
 
 ## Focus mode
 
@@ -1615,7 +1634,7 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 - *Assumed*: **a workspace counts as opened when it is on the screen for two seconds**, and at once when I chose it in the palette, so one that I pass with `J` does not count.
 - **[Display options](#display-options) open in it too**, one line for each, with its value.
   `⏎` goes to the next value, and the palette stays open.
-- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted).
+- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted), and so do [the files](#a-file-by-its-name).
 - **A page with nothing left in it closes**, as the one of those worktrees does when the last one goes.
 
 ## Keymap
@@ -1670,6 +1689,7 @@ The bindings are fixed in the first version.
 | `N` | New workspace: in the project and the folder of the selected heading or card, and from Changes in those of the open workspace |
 | `⌘N` | New workspace in the project and the folder of the open workspace, from anywhere |
 | `⌘T` | New session, or a tab for one that runs |
+| `⌘P` | [Go to a file](#a-file-by-its-name), also from a session |
 | `U` | [The worktrees that are not adopted](#worktrees-that-are-not-adopted) |
 | `⌘R` | [Refresh](#connection): ask review to ask its forges now |
 | `⌘1` … `⌘9` | A tab of the pane |
@@ -1715,7 +1735,6 @@ These come with what they are about, and are not on the main screen yet:
 
 | Key | Command |
 |---|---|
-| `⌘P` | Go to a file |
 | `F` | [Focus mode](#focus-mode) |
 | `I` | Hide or show the overview |
 | `S` | Go to the stack, in the overview |

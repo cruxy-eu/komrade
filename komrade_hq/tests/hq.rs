@@ -10,8 +10,8 @@ use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixture
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, CodePoint, DiffScope,
-    DiffStyle, FileTree, MarksNote, MarksView, NotMarked, NotWritten, Press, Side, Subject,
-    TreeRow, Write,
+    DiffStyle, FOUND_AT_MOST, FileTree, Listing, MarksNote, MarksView, NotMarked, NotWritten,
+    Press, Side, Subject, TreeRow, Write,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
@@ -39,7 +39,7 @@ use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
 use komrade_review_client::{Attachment, DraftError, Row, SourceStatus, StampKind, WrittenText};
 use komrade_walkie_talkie_client::MailText;
-use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
+use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -1234,7 +1234,7 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..13],
+        commands[..14],
         [
             "Filter: Inbox",
             "New workspace",
@@ -1243,6 +1243,7 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
             "Briefing",
             "Refresh",
             "New session",
+            "Go to a file",
             "Go to its session",
             "Open in my terminal",
             "Open Changes",
@@ -3515,4 +3516,104 @@ fn the_mail_and_the_inbox_hear_which_factory_i_chose() {
 
     assert!(heard.contains(&Routed::Mail(MailInput::ListWithin(within.clone()))));
     assert!(heard.contains(&Routed::Inbox(InboxInput::ListWithin(within))));
+}
+
+/// The titles of the lines of the palette, each with what stands beside it.
+fn files_found(hq: &Hq) -> Vec<String> {
+    let lines = palette(hq).lines.iter();
+    lines
+        .map(|line| match line.beside.as_str() {
+            "" => line.title.clone(),
+            folder => format!("{folder} / {}", line.title),
+        })
+        .collect()
+}
+
+#[test]
+fn a_file_that_i_find_by_its_name_opens_in_changes_and_escape_leaves_me_where_i_was() {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "t");
+    let was = (hq.focus(), hq.view().tabs.front().cloned());
+    assert_eq!(was.0, Focus::Session);
+
+    press(&mut hq, "cmd-p");
+    assert_eq!(palette(&hq).page, Page::FILES);
+    typed(&mut hq, "stream server");
+    assert_eq!(files_found(&hq), ["gadgets_server/src / stream.rs"]);
+    typed(&mut hq, "nothing like it");
+    assert_eq!(files_found(&hq), [] as [&str; 0]);
+    assert_eq!(press(&mut hq, "enter"), []);
+    assert_eq!(hq.focus(), Focus::Menu, "it stays open");
+    press(&mut hq, "escape");
+    assert_eq!((hq.focus(), hq.view().tabs.front().cloned()), was);
+
+    press(&mut hq, "cmd-p");
+    typed(&mut hq, "stream server");
+    press(&mut hq, "enter");
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
+    assert_eq!(at(&hq), "gadgets_server/src/stream.rs");
+}
+
+#[test]
+fn a_file_that_did_not_change_is_found_beside_changes_and_selected_in_the_tree() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let was = at(&hq);
+    let open = hq.command_for("cmd-p").expect("a key of the palette");
+    let effects = hq.handle(Input::Command(open), morning());
+    let [Effect::FollowFiles { worktrees }] = &effects[..] else {
+        panic!("every file is asked for: {effects:?}");
+    };
+    assert_eq!(palette(&hq).note.as_deref(), Some("Reading the files…"));
+    let worktrees = worktrees.clone();
+    let said = fixtures::MadeUp::default().answers(Effect::FollowFiles { worktrees }, morning());
+    for said in said {
+        hq.handle(said, morning());
+    }
+    assert_eq!(palette(&hq).note, None);
+    assert_eq!(hq.view().side.listing, Listing::Changed, "nothing moved");
+
+    typed(&mut hq, "docs start");
+    assert_eq!(files_found(&hq), ["docs / start.md"]);
+    let enter = hq.command_for("enter").expect("a key of the palette");
+    let effects = hq.handle(Input::Command(enter), morning());
+    assert_eq!(effects, [], "the files are followed on as they are");
+    assert_eq!(hq.view().side.listing, Listing::Files);
+    let side = &hq.view().side;
+    let row = side.at.and_then(|at| side.tree.rows.get(at));
+    assert!(matches!(row, Some(TreeRow::Unchanged(file)) if file.name == "start.md"));
+    assert_eq!(at(&hq), was, "the code stays");
+}
+
+#[test]
+fn what_i_type_is_looked_for_among_every_file_at_once_and_escape_lets_go_of_them() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let command = |hq: &mut Hq, key: &str| {
+        let command = hq.command_for(key).expect("the key runs a command");
+        hq.handle(Input::Command(command), morning())
+    };
+    let effects = command(&mut hq, "cmd-p");
+    let [Effect::FollowFiles { worktrees }] = &effects[..] else {
+        panic!("every file is asked for: {effects:?}");
+    };
+    let message = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::new(1),
+        state: FileList::Listed {
+            paths: (1000..2000).map(|file| format!("{file}.rs")).collect(),
+            left_out: 0,
+        },
+    });
+    let (worktree, message) = (worktrees[0].clone(), Box::new(message));
+    hq.handle(Input::Files { worktree, message }, morning());
+    assert_eq!(palette(&hq).lines.len(), FOUND_AT_MOST);
+    assert!(palette(&hq).note.is_some(), "there are more");
+
+    typed(&mut hq, "1999");
+    assert_eq!(files_found(&hq), ["1999.rs"]);
+    let worktrees = Vec::new();
+    let follows_none = Effect::FollowFiles { worktrees };
+    assert_eq!(command(&mut hq, "escape"), [follows_none]);
 }

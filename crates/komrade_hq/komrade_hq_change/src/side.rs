@@ -1,16 +1,18 @@
 //! The files at the side: every file of the worktrees of the shown row, or only the ones that changed.
 //!
-//! A daemon says which files a worktree has, on a stream that is followed only while they are listed. What is held of
-//! them is of the shown row alone.
+//! A daemon says which files a worktree has, on a stream that is followed only while they are listed, or while I look
+//! for one by its name. What is held of them is of the shown row alone.
 
 use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 use komrade_control_api::{Revision, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath, Refusal, RowId, ShownWorktree, WorkspaceLayout};
 use komrade_workspaces_api::{FileList, FileListChange};
 
-use crate::every::{EveryFile, Laying, by_name};
+use crate::every::{EveryFile, Laying, Which, by_name};
 use crate::files::{ReadFiles, below};
+use crate::finding::{Finding, FoundFiles, FoundIn, Words};
 use crate::since::MarksView;
 use crate::tree::{FolderPath, TreeView};
 use crate::view::Fold;
@@ -225,6 +227,8 @@ pub(crate) struct Side {
     parts: Option<Vec<Part>>,
     /// The tree of every file, until a row or a fold of it is another one.
     laid: Option<Laid>,
+    /// What was found by the words I typed last, until a file or a word is another one.
+    found: Option<(Words, FoundFiles)>,
 }
 
 /// One repository in the tree of every file.
@@ -234,6 +238,16 @@ struct Part {
     folder: Option<String>,
     owner: FolderOwner,
     files: FilesOf,
+}
+
+impl Part {
+    /// Those of `folds` that are of it, by their path in it.
+    fn of_it<'a>(&self, folds: &'a Folds) -> BTreeMap<&'a str, Fold> {
+        let of_it = folds.iter().filter(|((owner, _), _)| *owner == self.owner);
+        of_it
+            .map(|((_, path), fold)| (path.as_str(), *fold))
+            .collect()
+    }
 }
 
 /// Where the files of a repository are held.
@@ -296,6 +310,7 @@ impl Side {
         let held = self.lists.entry(worktree.to_owned()).or_default();
         if held.take(message) == Rows::Others {
             self.laid = None;
+            self.found = None;
         }
     }
 
@@ -333,6 +348,28 @@ impl Side {
         })
     }
 
+    /// The collapsed folders of the tree of every file that hold the one at `path` of it, which did not change, with the
+    /// folders folded as `folds` says.
+    pub(crate) fn collapsed_around(
+        &self,
+        path: &FilePath,
+        folds: &Folds,
+    ) -> Vec<(FolderOwner, FolderPath)> {
+        let path = FolderPath::new(path.as_str());
+        let around = self.parts.iter().flatten().find_map(|part| {
+            let folder = part.folder.as_deref();
+            let path = path.in_repository(folder)?;
+            let files = self.files_of(part)?;
+            let is_there = files.has_unchanged(path.as_str());
+            is_there.then(|| {
+                let around = files.collapsed_around(path.as_str(), folder, &part.of_it(folds));
+                let whose = |path| (part.owner.clone(), FolderPath::new(path));
+                around.into_iter().map(whose).collect()
+            })
+        });
+        around.unwrap_or_default()
+    }
+
     /// What is drawn at the side of `showing`, with the folders folded as `folds` says.
     pub(crate) fn view(&mut self, showing: &Showing<'_>, folds: &Folds) -> SideView {
         let has_worktrees = !self.worktrees_of(showing.row).is_empty();
@@ -356,21 +393,71 @@ impl Side {
                 ..view
             };
         }
-        if self.parts.is_none() {
-            self.parts = Some(self.parts_of(showing));
-            self.laid = None;
-        }
+        self.tell_the_parts(showing);
         let tree = self.laid_out(folds);
-        let notes = self.worktrees.iter().map(|worktree| {
-            let held = self.lists.get(&worktree.path);
-            held.map_or(Some(SideNote::Reading), HeldList::note)
-        });
         SideView {
             at: self.at(showing).and_then(|path| tree.row_of(&path)),
             tree,
-            note: notes.flatten().min_by_key(SideNote::rank),
+            note: self.note(showing.row),
             ..view
         }
+    }
+
+    /// The files of `showing` that have every one of `words`, looked for again only when one of either is another one.
+    pub(crate) fn find(&mut self, words: Option<&Words>, showing: &Showing<'_>) -> FoundFiles {
+        let Some(words) = words else {
+            self.found = None;
+            return FoundFiles::default();
+        };
+        self.tell_the_parts(showing);
+        let note = self.note(showing.row);
+        let is_known = matches!(&self.found, Some((by, _)) if by == words);
+        if !is_known {
+            let parts = self.parts_by_name();
+            let mut finding = Finding::by(words);
+            let in_order = [
+                (Which::Changed, FoundIn::Name),
+                (Which::Changed, FoundIn::Path),
+                (Which::Unchanged, FoundIn::Name),
+                (Which::Unchanged, FoundIn::Path),
+            ];
+            let in_order = in_order.into_iter();
+            let mut every = in_order.flat_map(|those| parts.iter().map(move |part| (those, part)));
+            // That it breaks off is what it found too.
+            let _ = every.try_for_each(|(those, part)| match self.files_of(part) {
+                Some(files) => finding.look_through(files, part.folder.as_deref(), those),
+                None => ControlFlow::Continue(()),
+            });
+            self.found = Some((words.clone(), finding.found()));
+        }
+        let found = self.found.as_ref().map(|(_, found)| found.clone());
+        found.unwrap_or_default().or_say(note)
+    }
+
+    /// Works out what the repositories of the row are, once they may be others.
+    fn tell_the_parts(&mut self, showing: &Showing<'_>) {
+        if self.parts.is_none() {
+            self.parts = Some(self.parts_of(showing));
+            self.laid = None;
+            self.found = None;
+        }
+    }
+
+    /// Why not every file of `row` is there, when one is not.
+    fn note(&self, row: Option<&RowId>) -> Option<SideNote> {
+        let notes = self.worktrees_of(row).iter().map(|worktree| {
+            let held = self.lists.get(&worktree.path);
+            held.map_or(Some(SideNote::Reading), HeldList::note)
+        });
+        notes.flatten().min_by_key(SideNote::rank)
+    }
+
+    /// The repositories in the order in which they are listed.
+    fn parts_by_name(&self) -> Vec<&Part> {
+        let mut parts: Vec<&Part> = self.parts.iter().flatten().collect();
+        let name = |part: &Part| part.folder.clone().unwrap_or_default();
+        parts.sort_by(|one, other| by_name(&name(one), &name(other)));
+        parts
     }
 
     /// The tree of every file, laid out again only when it is another one.
@@ -378,15 +465,10 @@ impl Side {
         if let Some(laid) = self.laid.as_ref().filter(|laid| laid.folds == *folds) {
             return laid.tree.clone();
         }
-        let mut parts: Vec<&Part> = self.parts.iter().flatten().collect();
-        let name = |part: &Part| part.folder.clone().unwrap_or_default();
-        parts.sort_by(|one, other| by_name(&name(one), &name(other)));
         let mut laying = Laying::default();
-        for part in parts {
-            let of_it = folds.iter().filter(|((owner, _), _)| *owner == part.owner);
-            let of_it = of_it.map(|((_, path), fold)| (path.as_str(), *fold));
+        for part in self.parts_by_name() {
             if let Some(files) = self.files_of(part) {
-                laying.add(files, part.folder.as_deref(), &of_it.collect());
+                laying.add(files, part.folder.as_deref(), &part.of_it(folds));
             }
         }
         let tree = TreeView {
@@ -432,14 +514,15 @@ impl Side {
     /// The repositories of the shown row, each told which of its files changed.
     fn parts_of(&mut self, showing: &Showing<'_>) -> Vec<Part> {
         let mut parts: Vec<Part> = Vec::new();
+        let worktrees = self.worktrees_of(showing.row).to_vec();
         for (at, (change, name)) in showing.changes.iter().enumerate() {
             let changed = showing.read.into_iter().flat_map(|read| {
                 let files = read.of_change(at).filter_map(|file| read.file(file));
                 files.map(|file| (file.view.path_in_repository.to_string(), file.view.clone()))
             });
             let changed = changed.collect();
-            let mut worktrees = self.worktrees.iter();
-            let files = match worktrees.find(|it| it.change.as_ref() == Some(*change)) {
+            let mut of_the_row = worktrees.iter();
+            let files = match of_the_row.find(|it| it.change.as_ref() == Some(*change)) {
                 Some(worktree) => {
                     let held = self.lists.entry(worktree.path.clone()).or_default();
                     held.files.changed_are(changed);
@@ -457,7 +540,7 @@ impl Side {
                 files,
             });
         }
-        for worktree in &self.worktrees {
+        for worktree in &worktrees {
             let is_of_a_change =
                 |change: &ChangeRef| showing.changes.iter().any(|it| it.0 == change);
             if worktree.change.as_ref().is_some_and(is_of_a_change) {
@@ -478,21 +561,18 @@ impl Side {
                 files: FilesOf::Worktree(worktree.path.clone()),
             });
         }
-        if let ([only], WorkspaceLayout::IsWorktree) = (parts.as_mut_slice(), self.layout) {
+        if let ([only], WorkspaceLayout::IsWorktree) =
+            (parts.as_mut_slice(), self.layout_of(showing.row))
+        {
             only.folder = None;
         }
         parts
     }
 
-    /// The worktrees whose files are listed in `view`, which is of `row`.
-    pub(crate) fn looked_at(&self, view: &SideView, row: Option<&RowId>) -> Vec<String> {
-        match view.listing {
-            Listing::Changed => Vec::new(),
-            Listing::Files => {
-                let worktrees = self.worktrees_of(row).iter();
-                worktrees.map(|it| it.path.clone()).collect()
-            }
-        }
+    /// The paths of the worktrees of `row`.
+    pub(crate) fn paths_of(&self, row: Option<&RowId>) -> Vec<String> {
+        let worktrees = self.worktrees_of(row).iter();
+        worktrees.map(|it| it.path.clone()).collect()
     }
 }
 
@@ -597,6 +677,23 @@ mod tests {
             side.view(&showing(&row), &folds);
         });
         assert_eq!(while_nothing_changes, 0);
+
+        let words = Words::of("crate_099 file_999");
+        let on_a_word = steps::of(|| {
+            let found = side.find(Some(&words), &showing(&row));
+            assert_eq!(found.files.len(), 1);
+        });
+        // Once for the names, and once for the whole paths.
+        assert!(on_a_word <= 2 * FILES, "{on_a_word} steps for one search");
+        let while_i_type_nothing = steps::of(|| {
+            side.find(Some(&words), &showing(&row));
+        });
+        assert_eq!(while_i_type_nothing, 0);
+        let of_many = Words::of("file");
+        let of_many = steps::of(|| {
+            side.find(Some(&of_many), &showing(&row));
+        });
+        assert!(of_many < A_FEW, "{of_many} steps to fill the list");
 
         let expanded = Folds::from([(
             (

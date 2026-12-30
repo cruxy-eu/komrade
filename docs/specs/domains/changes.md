@@ -150,6 +150,7 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
   The summary of a pull request says where git finds it: `refs/pull/104/head` on GitHub, and the same on a Forgejo.
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so an older head stays readable.
   A refresh fetches the base branch again for the head on the screen, since it can have moved, and a second refresh waits for no second fetch.
+  Nor does a refresh ask again for a head that is still on its way, from its forge or from my clone.
 - **A fetch happens when someone looks.**
   It happens when I select a row whose change has a head the clone does not have, when that head moves or gets another base while the row is selected, when I refresh then, and ahead of time for a bounded number of unread changes.
 - **A local head is fetched from my clone on this machine**: from the git directory and the ref that its source names, with no network.
@@ -176,12 +177,18 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   Asking for it reaches no network, and answers with the same commits.
   That the clone has the commit is not enough: an agent on this machine makes it before it is pushed, and by then the base in the clone may be an old one.
   So a head counts as fetched from its forge once it came together with the base that it is compared with, and a pull request that gets another base has that one fetched.
+- **A pushed head that is there waits for no fetch**: it opens while another head of its repository is on its way, or a base that a refresh asked for.
 - **The base of a local head is read again each time that the head is asked for**, from my clone and with no network.
+- **A local head that is there waits for no fetch either.**
+  While another fetch into the clone is on its way, it opens compared with the base as that was last read, and says no moment that it is as of.
+  Its base is read once that fetch is over, and the files change when the base moved.
+  A new commit that the clone does not have yet waits for its turn.
 - **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
 - **A clone keeps what review looked at under refs of its own.**
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
-  That a pushed head came from its forge with that base is said by `refs/komrade/pushed/<commit>/<branch>`.
+  The commit that the base was at when a pushed head was fetched with it is kept for that head, under `refs/komrade/forge-bases/<commit>/<branch>`.
+  The head is compared with that one until a refresh fetches the base again, so what is fetched for another head changes nothing that a pull request shows.
   The base of a local head comes from my clone, which is often behind the forge, so it has refs of its own below `refs/komrade/local-bases`.
   A pull request is never compared with those, or it would show commits of others as its own.
   A clone has no remote and no branch, and it never collects garbage by itself.

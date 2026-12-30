@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::{FetchFrom, Output, Review, local_head_to_fetch, pushed_head_to_fetch};
 use crate::change::ChangeId;
-use crate::commits::{CommitRange, HeadToFetch};
+use crate::commits::{BaseRead, CommitRange, HeadToFetch};
 use crate::content::ChangeContent;
 use crate::event::ChangeHead;
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -23,17 +23,26 @@ pub(super) struct Held {
     /// The branch that the head is compared with. The same head has other files once that is another branch.
     against: BranchName,
     pub(super) files: ChangeFiles,
-    /// When the clones last fetched them, while they are the ones of a local head.
+    /// When the clones last fetched them, while they are the ones of a local head whose base they read.
     fetched_at: Option<Timestamp>,
-    refresh: Refresh,
+    asked: Asked,
 }
 
-/// Whether the clones were asked for files again that are there.
+/// Whether the clones still have to answer about the files that they were asked for, or for once more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refresh {
-    /// Nobody asks a second time: each would wait for the one before it, and a change that is opened for them all.
+enum Asked {
+    /// No refresh asks a second time: each would wait for the one before it, and a change that is opened for them all.
     OnItsWay,
-    NotAsked,
+    /// They answered with what they hold, compared with an old base. They are asked once more, which waits for the fetch that
+    /// was in the way.
+    BaseWaits,
+    Answered,
+}
+
+/// What the clones answered about a head: its files, or why they are not there.
+pub(super) struct FilesAnswer {
+    pub(super) files: ChangeFiles,
+    pub(super) base: BaseRead,
 }
 
 impl Held {
@@ -41,12 +50,11 @@ impl Held {
         self.files.ready()
     }
 
-    /// Whether a refresh asks for them again. A local head that is on its way may be one that was amended meanwhile, of
-    /// which no answer comes.
-    fn can_be_fetched_again(&self, which: ChangeHead) -> bool {
+    /// Whether a refresh asks for them again. A local head that was amended before it was fetched is waited for, though the
+    /// clones answered: it may be there again.
+    fn can_be_fetched_again(&self) -> bool {
         match &self.files {
-            ChangeFiles::Ready(_) => self.refresh == Refresh::NotAsked,
-            ChangeFiles::Fetching { .. } => which == ChangeHead::Local,
+            ChangeFiles::Ready(_) | ChangeFiles::Fetching { .. } => self.asked == Asked::Answered,
             ChangeFiles::NoPullRequest
             | ChangeFiles::NoBase { .. }
             | ChangeFiles::Unavailable { .. } => false,
@@ -114,7 +122,8 @@ impl Review {
             let key = (change.clone(), head.which);
             let held = self.files.get(&key);
             let is_refreshed = self.refreshed.contains(change)
-                && held.is_some_and(|held| held.can_be_fetched_again(head.which));
+                && held.is_some_and(|held| held.can_be_fetched_again());
+            let base_waits = held.is_some_and(|held| held.asked == Asked::BaseWaits);
             if !held.is_some_and(|held| held.is_of(&head.head, &head.base)) {
                 let fetching = Held {
                     against: head.base.clone(),
@@ -122,12 +131,12 @@ impl Review {
                         head: head.head.clone(),
                     },
                     fetched_at: None,
-                    refresh: Refresh::NotAsked,
+                    asked: Asked::OnItsWay,
                 };
                 self.files.insert(key, fetching);
-            } else if is_refreshed {
+            } else if is_refreshed || base_waits {
                 if let Some(held) = self.files.get_mut(&key) {
-                    held.refresh = Refresh::OnItsWay;
+                    held.asked = Asked::OnItsWay;
                 }
                 outputs.push(self.fetch(change, head, FetchFrom::WhereItIs, count_from));
                 continue;
@@ -195,34 +204,44 @@ impl Review {
 
     /// The clones answered about the commit `head`, as the head `which` of `change`, compared with the branch `against`.
     /// An answer about another commit or another branch than review waits for came too late, and is left out.
-    /// The base of a head that is held and was asked for again can have moved. When that fails, what is held stays.
+    /// The base of a head that is held and was asked for again can have moved. When that fails, what is held stays, and so it
+    /// does when the clones have no more to say than what it was before.
     pub(super) fn fetched(
         &mut self,
         change: ChangeId,
         which: ChangeHead,
         head: &CommitId,
         against: &BranchName,
-        files: ChangeFiles,
+        FilesAnswer { files, base }: FilesAnswer,
         now: Timestamp,
     ) {
         let key = (change, which);
-        let Some(held) = self.files.get_mut(&key) else {
+        let held = self.files.get_mut(&key);
+        let Some(held) = held.filter(|held| held.is_of(head, against)) else {
             return;
         };
-        if held.is_of(head, against) {
-            held.refresh = Refresh::NotAsked;
-        }
         let is_ready = files.ready().is_some();
-        let is_taken = match held.files {
-            ChangeFiles::Fetching { .. } => true,
-            ChangeFiles::Ready(_) => is_ready,
-            ChangeFiles::NoPullRequest
-            | ChangeFiles::NoBase { .. }
-            | ChangeFiles::Unavailable { .. } => false,
+        let is_taken = match (&held.files, base) {
+            (ChangeFiles::Fetching { .. }, BaseRead::Done) => true,
+            (ChangeFiles::Fetching { .. }, BaseRead::Waits)
+            | (ChangeFiles::Ready(_), BaseRead::Done) => is_ready,
+            // Someone asked for a count alone, and these files are as new or newer.
+            (ChangeFiles::Ready(_), BaseRead::Waits) => return,
+            (
+                ChangeFiles::NoPullRequest
+                | ChangeFiles::NoBase { .. }
+                | ChangeFiles::Unavailable { .. },
+                BaseRead::Done | BaseRead::Waits,
+            ) => false,
         };
-        if is_taken && held.is_of(head, against) {
+        held.asked = match base {
+            BaseRead::Done => Asked::Answered,
+            BaseRead::Waits => Asked::BaseWaits,
+        };
+        if is_taken {
             held.files = files;
-            held.fetched_at = (which == ChangeHead::Local && is_ready).then_some(now);
+            let is_as_of_now = which == ChangeHead::Local && is_ready && base == BaseRead::Done;
+            held.fetched_at = is_as_of_now.then_some(now);
         }
     }
 
