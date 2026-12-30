@@ -11,7 +11,7 @@ use komrade_kernel::MailMark;
 use komrade_review_client::{NamedThread, ResolveThread, ReviewClient};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, KnownProject, KnownWorkspace,
-    KnownWorkspaces, MailStores, MemoryMailStore, Placed, Speaks, Stands,
+    KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
 };
 use komrade_walkie_talkie_client::{Check, Message, Send, Then, WalkieTalkieClient};
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
@@ -86,6 +86,10 @@ impl Addresses for OneAgent {
 impl Agents for OneAgent {
     async fn speaks(&self, _: &SessionId, _: &AgentProcess) -> Speaks {
         Speaks::ForTheAgent
+    }
+
+    async fn rests(&self, _: &SessionId, _: &AgentProcess, _: &str) -> Rests {
+        Rests::ForAnother
     }
 }
 

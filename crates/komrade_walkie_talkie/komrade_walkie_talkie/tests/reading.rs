@@ -8,7 +8,7 @@ use common::{
 use komrade_walkie_talkie::{
     Actor, AddressesError, Answer, Body, CheckError, CheckMail, Entry, FindAddressError, Holder,
     ListError, MailChanges, MailConfig, MailStore, Mailbox, Only, ReadError, Reference, Request,
-    SendMessage, Then, Writer,
+    SendMessage, Then, Wakes, Writer,
 };
 
 /// A message from the session at `API` to me, whose body has so many characters.
@@ -210,6 +210,7 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
         safehouse: safehouse_id(1),
         from: API.parse().unwrap(),
         by: Writer::Session { id: API.into() },
+        wakes: Wakes::Nobody,
         position: 1,
     }];
     let changes = MailChanges {

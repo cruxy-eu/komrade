@@ -25,7 +25,7 @@ use komrade_sessions_api::{
 use komrade_walkie_talkie_api::{
     Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
     ListSafehouses, ListedSafehouses, MyMail, MyMailChange, Reply as ReplyToMessage, Send,
-    SendError, Sent, TakeDelivery, WalkieTalkie, WalkieTalkieOperation,
+    SendError, Sent, TakeDelivery, WaitToWake, Wake, WalkieTalkie, WalkieTalkieOperation,
 };
 use komrade_workspaces_api::{
     ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
@@ -110,6 +110,8 @@ pub struct Mail {
     pub checked: Result<Checked, CheckError>,
     pub listed: Result<ListedSafehouses, ListError>,
     pub delivered: Result<Delivery, DeliveryError>,
+    /// What whoever waits to wake the agent is answered, one after the other.
+    pub wakes: Vec<Result<Wake, DeliveryError>>,
 }
 
 impl Default for Mail {
@@ -119,6 +121,7 @@ impl Default for Mail {
             checked: Err(CheckError::NoAddress),
             listed: Err(ListError::NoAddress),
             delivered: Err(DeliveryError::NotASession),
+            wakes: Vec::new(),
         }
     }
 }
@@ -163,6 +166,7 @@ struct Exchange {
     of_workspace: Mutex<VecDeque<Result<Ended, EndWorkspaceError>>>,
     asked: Mutex<Vec<String>>,
     reported_as: Mutex<Vec<&'static str>>,
+    wakes: Mutex<VecDeque<Result<Wake, DeliveryError>>>,
 }
 
 impl Exchange {
@@ -531,6 +535,14 @@ impl FeatureServer for FakeMail {
                 ask(serde_json::to_string(&printed).unwrap());
                 Reply::of::<DeliveryPrinted>(Ok(()))
             }
+            WalkieTalkieOperation::WaitToWake(wait) => {
+                ask(serde_json::to_string(&wait).unwrap());
+                let mut wakes = self.0.wakes.lock().unwrap();
+                let wake = wakes
+                    .pop_front()
+                    .expect("another answer to who waits to wake");
+                Reply::of::<WaitToWake>(wake)
+            }
             other @ (WalkieTalkieOperation::Read(_)
             | WalkieTalkieOperation::WaitForMail(_)
             | WalkieTalkieOperation::Messages(_)
@@ -589,7 +601,9 @@ impl FakeDaemon {
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,
     ) -> Self {
+        let wakes = answers.mail.as_ref().map(|it| it.wakes.clone());
         let exchange = Arc::new(Exchange {
+            wakes: Mutex::new(wakes.unwrap_or_default().into()),
             answers,
             with_worktree: Mutex::new(with_worktree.into_iter().collect()),
             of_workspace: Mutex::new(of_workspace.into_iter().collect()),

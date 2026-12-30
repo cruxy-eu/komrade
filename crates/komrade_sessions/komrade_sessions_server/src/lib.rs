@@ -170,6 +170,18 @@ pub enum Speaks {
     NotKnown { reason: String },
 }
 
+/// Whether a process is the agent of a session that does nothing, and begins nothing by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rests {
+    /// Its last turn came to its end, and it waits for nobody.
+    Yes,
+    No,
+    ForAnother,
+    NotKnown {
+        reason: String,
+    },
+}
+
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
     /// What one follower of a terminal is attached to.
@@ -351,6 +363,18 @@ pub trait SessionsContext: Send + Sync + 'static {
         _process: u32,
     ) -> impl Future<Output = Speaks> + Send {
         std::future::ready(Speaks::ForAnother)
+    }
+
+    /// Whether `process`, which `run` is said to have started, is the agent of the session `id` and does nothing. A context
+    /// whose sessions run nowhere has no agents.
+    fn rests(
+        &self,
+        _id: SessionId,
+        _run: String,
+        _process: u32,
+        _conversation: String,
+    ) -> impl Future<Output = Rests> + Send {
+        std::future::ready(Rests::ForAnother)
     }
 
     /// Whether whoever asked something then still waits. A context whose sessions run nowhere does not know.
@@ -652,6 +676,18 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     /// Whether a process is the agent of a session, for the host itself: see [`SessionsContext::speaks`].
     pub async fn speaks(&self, id: SessionId, run: String, process: u32) -> Speaks {
         self.shared.context.speaks(id, run, process).await
+    }
+
+    /// Whether an agent does nothing, for the host itself: see [`SessionsContext::rests`].
+    pub async fn rests(
+        &self,
+        id: SessionId,
+        run: String,
+        process: u32,
+        conversation: String,
+    ) -> Rests {
+        let context = &self.shared.context;
+        context.rests(id, run, process, conversation).await
     }
 
     /// Whether somebody still waits for me, for the host itself: see [`SessionsContext::waits_since`].

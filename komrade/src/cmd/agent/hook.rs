@@ -1,5 +1,6 @@
 //! `komrade hook <cli>`: what every hook of an agent that komrade started runs, and `komrade hook <cli> --waits`, which
-//! waits next to a dialog for my answer from elsewhere.
+//! waits next to a dialog for my answer from elsewhere. `komrade hook <cli> --wakes` waits next to an agent whose turn is over,
+//! until there is mail that is worth another one.
 
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
@@ -16,13 +17,15 @@ use komrade_machine::agent_files::now;
 use komrade_machine::dialog_files::DialogFiles;
 use komrade_sessions_client::{Actor, SessionId};
 use komrade_walkie_talkie_client::{AgentProcess, WalkieTalkieClient};
-use rustix::process::getppid;
+use rustix::io::Errno;
+use rustix::process::{Pid, getppid, test_kill_process};
 use tokio::time::Instant;
 
 use crate::cmd::agent::AgentCliArg;
 use crate::cmd::agent::dialog::{self, AgentOfHook, WaitsForMe};
 use crate::cmd::agent::mail::{Handed, Hook};
 use crate::cmd::agent::report::Reports;
+use crate::cmd::agent::wake::WaitsToWake;
 use crate::local_daemon::asking::{Asks, as_who_asks};
 use crate::local_daemon::daemon_socket;
 
@@ -75,6 +78,40 @@ async fn wait_for_me(cli: AgentCli, moment: Moment) -> Option<()> {
     let waits = WaitsForMe::at(hook, &agent, files, socket, Asks::from_env().ok()?)?;
     let given = waits.answer().await?;
     print_out(&cli.dialog_answer(waits.dialog(), &given)?).ok()
+}
+
+/// Waits until the agent whose turn ended is to begin another one, and prints what wakes it. It prints nothing when it is
+/// not to wait any more, which the hook in the plugin takes for no reason to wake.
+pub async fn hook_that_wakes(cli: AgentCliArg) -> ExitCode {
+    let since = now().order;
+    let _ = wake(cli.into(), since).await;
+    std::process::exit(0)
+}
+
+/// `None` when nothing woke it.
+async fn wake(cli: AgentCli, since: u64) -> Option<()> {
+    let of = OfSession::from_env(cli)?;
+    let conversation = cli.read_end_of_turn(&told().await?)?;
+    let process = of.process?;
+    let agent = AgentProcess {
+        run: of.run.as_str().to_owned(),
+        process,
+    };
+    let socket = daemon_socket(std::env::var_os("KOMRADE_SOCKET").map(Into::into)).ok()?;
+    let waits = WaitsToWake::new(agent, &conversation, since, socket, Asks::from_env().ok()?);
+    let text = tokio::select! {
+        text = waits.text(cli) => text?,
+        () = is_gone(process) => return None,
+    };
+    print_out(&text).ok()
+}
+
+/// The parent of this hook is a shell, which would outlive the agent as this does.
+async fn is_gone(process: u32) {
+    let agent = i32::try_from(process).ok().and_then(Pid::from_raw);
+    while agent.is_some_and(|agent| test_kill_process(agent) != Err(Errno::SRCH)) {
+        tokio::time::sleep(LOOKS_AT_ITS_AGENT_EVERY).await;
+    }
 }
 
 /// The hook becomes this process, so its parent is the agent CLI.

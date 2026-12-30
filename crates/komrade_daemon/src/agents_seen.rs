@@ -13,7 +13,7 @@ use komrade_machine::agent_files::{self, AgentFiles};
 use komrade_machine::{Client, Context};
 use komrade_session::{AgentIs, Session, SessionStoreError, TerminalState};
 use komrade_sessions_api as api;
-use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
+use komrade_sessions_server::{AskedAt, Rests, WaitsForMe, WaitsSince};
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
 /// did not hear, as before it ran.
@@ -203,6 +203,26 @@ impl AgentsSeen {
     ) -> bool {
         let standing = self.standing(session, now);
         standing.is_some_and(|it| it.is_process(run, process))
+    }
+
+    /// Whether `process` is the agent of `session` that `run` started, and does nothing at `now`. It waits for the disk.
+    pub(crate) fn rests(
+        &self,
+        session: &SessionId,
+        run: &AgentRun,
+        process: u32,
+        conversation: &str,
+        now: Moment,
+    ) -> Rests {
+        match self.standing(session, now) {
+            Some(standing) if standing.is_process(run, process) => {
+                match standing.rests(conversation) {
+                    true => Rests::Yes,
+                    false => Rests::No,
+                }
+            }
+            _ => Rests::ForAnother,
+        }
     }
 
     /// Whether the agent of `session` runs at `now`, and is one of these processes. It waits for the disk.

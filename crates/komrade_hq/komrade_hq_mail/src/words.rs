@@ -24,12 +24,13 @@ pub fn empty(empty: Empty) -> (&'static str, &'static str) {
     }
 }
 
-pub fn kind(kind: Kind) -> &'static str {
+/// What stands next to a message for its type. A note has nothing, because most are one.
+pub fn kind(kind: Kind) -> Option<&'static str> {
     match kind {
-        Kind::Note => "note",
-        Kind::Escalation => "escalation",
+        Kind::Note => None,
+        Kind::Escalation => Some("escalation"),
         // The daemon is newer than this window, and its text is there all the same.
-        Kind::Unknown => "message",
+        Kind::Unknown => Some("message"),
     }
 }
 
@@ -182,6 +183,12 @@ mod tests {
         assert_eq!(over(Some("Re: RE: Offsets: which order?")), None);
         assert_eq!(over(Some(" ")), None);
         assert_eq!(over(None), None);
+    }
+
+    #[test]
+    fn an_escalation_has_a_tag_and_a_note_has_none() {
+        assert_eq!(kind(Kind::Escalation), Some("escalation"));
+        assert_eq!(kind(Kind::Note), None);
     }
 
     #[test]

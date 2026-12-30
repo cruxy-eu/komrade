@@ -585,7 +585,7 @@ impl Drawing {
             .whitespace_nowrap()
             .child(writer)
             .children(to)
-            .children(head.kind.map(|it| kind(it, theme)))
+            .children(head.kind.and_then(|it| kind(it, theme)))
     }
 
     fn body(&self, message: &Message) -> Div {

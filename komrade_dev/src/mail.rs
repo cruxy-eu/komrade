@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
     Body, Entry, Holder, Kind, MailBook, MailChanges, MailStore, MailStores, Mailbox, Message,
-    NewMessage, RequestId, Subject, Writer,
+    NewMessage, RequestId, Subject, Wakes, Writer,
 };
 use komrade_walkie_talkie_server::WalkieTalkieContext;
 
@@ -105,6 +105,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
         safehouse: safehouse.clone(),
         from: from.clone(),
         by: by.clone(),
+        wakes: Wakes::Nobody,
         position: book.last.get(),
     });
     let message = Message {

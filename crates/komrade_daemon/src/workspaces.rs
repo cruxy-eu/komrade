@@ -14,8 +14,8 @@ use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as 
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{self as sessions_api, Place, SessionList, StartSession, TerminalState};
 use komrade_sessions_server::{
-    AskedAt, EndAllError, ListSessionsError, SessionAddresses, SessionOfWorkspace, SessionsContext,
-    SessionsServer, Speaks, Waiting, WaitsSince,
+    AskedAt, EndAllError, ListSessionsError, Rests, SessionAddresses, SessionOfWorkspace,
+    SessionsContext, SessionsServer, Speaks, Waiting, WaitsSince,
 };
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
@@ -261,6 +261,15 @@ pub(crate) trait ServedSessions: Send + Sync {
     /// Whether a process is the agent of the session `id`.
     fn speaks(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Speaks>;
 
+    /// Whether a process is the agent of the session `id`, and does nothing now.
+    fn rests(
+        &self,
+        id: SessionId,
+        run: String,
+        process: u32,
+        conversation: String,
+    ) -> Answered<'_, Rests>;
+
     /// Whether whoever asked something then still waits for me.
     fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince>;
 
@@ -290,6 +299,16 @@ impl<C: SessionsContext> ServedSessions for SessionsServer<C> {
 
     fn speaks(&self, id: SessionId, run: String, process: u32) -> Answered<'_, Speaks> {
         Box::pin(self.speaks(id, run, process))
+    }
+
+    fn rests(
+        &self,
+        id: SessionId,
+        run: String,
+        process: u32,
+        conversation: String,
+    ) -> Answered<'_, Rests> {
+        Box::pin(self.rests(id, run, process, conversation))
     }
 
     fn waits_since(&self, asked: AskedAt) -> Answered<'_, WaitsSince> {

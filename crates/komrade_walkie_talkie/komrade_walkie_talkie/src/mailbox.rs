@@ -6,6 +6,14 @@ use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::message::{Holder, Writer};
 
+/// Whether a message is worth a turn of an agent that does nothing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wakes {
+    AnIdleAgent,
+    /// It waits for the next turn, whoever begins that.
+    Nobody,
+}
+
 /// A message in a mailbox, which its recipient did not read yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
@@ -14,6 +22,7 @@ pub struct Entry {
     /// What whoever wrote it was called then.
     pub from: Address,
     pub by: Writer,
+    pub wakes: Wakes,
     /// Where it stands among all that this daemon kept.
     pub position: u64,
 }
@@ -147,6 +156,7 @@ mod tests {
             by: Writer::Session {
                 id: "a1b2c3d4".into(),
             },
+            wakes: Wakes::Nobody,
             position: number,
         }
     }
