@@ -227,8 +227,9 @@ impl Review {
         let is_too_large = matches!(files, ChangeFiles::TooLarge { .. });
         let is_taken = match (&held.files, base) {
             (ChangeFiles::Fetching { .. }, BaseRead::Done) => true,
-            (ChangeFiles::Fetching { .. }, BaseRead::Waits)
-            | (ChangeFiles::Ready(_), BaseRead::Done) => is_ready || is_too_large,
+            // Against the base that is waited for it may be small enough, and what is too large is not read again.
+            (ChangeFiles::Fetching { .. }, BaseRead::Waits) => is_ready,
+            (ChangeFiles::Ready(_), BaseRead::Done) => is_ready || is_too_large,
             // Someone asked for a count alone, and these files are as new or newer.
             (ChangeFiles::Ready(_), BaseRead::Waits) => return,
             (
