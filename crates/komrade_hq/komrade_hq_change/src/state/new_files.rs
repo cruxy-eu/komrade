@@ -256,7 +256,8 @@ impl ChangeState {
     ) -> ChangeEvent {
         let history = asked.and_then(|it| it.history);
         let stands = history.zip(answer.as_ref().err());
-        let stands = stands.map(|(history, why)| self.refusals.of_marking(history, why));
+        let stands =
+            stands.map(|(history, why)| self.refusals.of_marking(history, why, &self.gone));
         if let Some(history) = history {
             self.refusals.marked(history, answer.as_ref().map(|_| ()));
         }

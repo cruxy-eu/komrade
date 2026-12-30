@@ -886,6 +886,9 @@ pub struct ChangeState {
     narrowing: Narrowing,
     marking: Marking,
     refusals: Refusals,
+    /// The changes that left the inbox and did not come back. Nothing is held of one that is not shown, and an undo on it is
+    /// refused for good.
+    gone: BTreeSet<ChangeRef>,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -994,6 +997,7 @@ impl ChangeState {
             narrowing: Narrowing::default(),
             marking: Marking::default(),
             refusals: Refusals::default(),
+            gone: BTreeSet::new(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -1092,7 +1096,11 @@ impl ChangeState {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
                 let seen = self.subject.changes();
-                events.extend(self.stamping.was_written(answer, seen, &mut self.refusals));
+                let refusals = &mut self.refusals;
+                let written = self
+                    .stamping
+                    .was_written(answer, seen, refusals, &self.gone);
+                events.extend(written);
                 let before = self.before();
                 if self.list_what_was_not_sent() && before.shows == Shows::New {
                     self.renew_the_list(&before, Jumping::Stays);
@@ -1107,7 +1115,7 @@ impl ChangeState {
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 for change in subject.changes() {
-                    self.refusals.is_there(change);
+                    self.gone.remove(change);
                 }
                 self.stamping.goes_to(subject.row());
                 let going = self.going.take();
@@ -1138,6 +1146,14 @@ impl ChangeState {
             ChangeInput::Content { change, message } => {
                 let is_shown = self.subject.changes().contains(&change);
                 let before = is_shown.then(|| self.before());
+                // Review says nothing more of one that left until it knows it again.
+                let has_left = matches!(
+                    &*message,
+                    StreamMessage::Change(change) if change.change == ContentChange::Left
+                );
+                if is_shown && !has_left {
+                    self.gone.remove(&change);
+                }
                 let heard = self.stamping.heard(&change);
                 let held = self.held.entry(change.clone()).or_default();
                 let took = held.take(*message, heard);
@@ -1155,7 +1171,7 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                let asked = self.marking.answered(&answer, &self.refusals);
+                let asked = self.marking.answered(&answer, &self.refusals, &self.gone);
                 events.push(self.was_marked(asked.as_ref(), answer));
             }
             ChangeInput::Sets(Sends {
@@ -1173,7 +1189,7 @@ impl ChangeState {
                 }
             }
             ChangeInput::Gone(changes) => {
-                self.refusals.left(changes);
+                self.gone.extend(changes);
                 self.let_go_of_what_is_gone();
             }
             // It is one of either.
@@ -2084,7 +2100,7 @@ impl ChangeState {
     /// Lets go of the changes that left the inbox. What the shown row names is drawn, and stays.
     fn let_go_of_what_is_gone(&mut self) {
         let shown = self.subject.changes();
-        let stays = |it: &ChangeRef| shown.contains(it) || !self.refusals.is_gone(it);
+        let stays = |it: &ChangeRef| shown.contains(it) || !self.gone.contains(it);
         self.held.retain(|change, _| stays(change));
         self.whole_files.retain(|(change, _), _| stays(change));
     }
