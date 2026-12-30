@@ -25,15 +25,15 @@ pub(super) struct Held {
     pub(super) files: ChangeFiles,
     /// When the clones last fetched them, while they are the ones of a local head.
     fetched_at: Option<Timestamp>,
-    refresh: Refresh,
+    asked: Asked,
 }
 
-/// Whether the clones were asked for files again that are there.
+/// Whether the clones still have to answer about the files that they were asked for, or for once more.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Refresh {
-    /// Nobody asks a second time: each would wait for the one before it, and a change that is opened for them all.
+enum Asked {
+    /// No refresh asks a second time: each would wait for the one before it, and a change that is opened for them all.
     OnItsWay,
-    NotAsked,
+    Answered,
 }
 
 impl Held {
@@ -41,12 +41,11 @@ impl Held {
         self.files.ready()
     }
 
-    /// Whether a refresh asks for them again. A local head that is on its way may be one that was amended meanwhile, of
-    /// which no answer comes.
-    fn can_be_fetched_again(&self, which: ChangeHead) -> bool {
+    /// Whether a refresh asks for them again. A local head that was amended before it was fetched is waited for, though the
+    /// clones answered: it may be there again.
+    fn can_be_fetched_again(&self) -> bool {
         match &self.files {
-            ChangeFiles::Ready(_) => self.refresh == Refresh::NotAsked,
-            ChangeFiles::Fetching { .. } => which == ChangeHead::Local,
+            ChangeFiles::Ready(_) | ChangeFiles::Fetching { .. } => self.asked == Asked::Answered,
             ChangeFiles::NoPullRequest
             | ChangeFiles::NoBase { .. }
             | ChangeFiles::Unavailable { .. } => false,
@@ -114,7 +113,7 @@ impl Review {
             let key = (change.clone(), head.which);
             let held = self.files.get(&key);
             let is_refreshed = self.refreshed.contains(change)
-                && held.is_some_and(|held| held.can_be_fetched_again(head.which));
+                && held.is_some_and(|held| held.can_be_fetched_again());
             if !held.is_some_and(|held| held.is_of(&head.head, &head.base)) {
                 let fetching = Held {
                     against: head.base.clone(),
@@ -122,12 +121,12 @@ impl Review {
                         head: head.head.clone(),
                     },
                     fetched_at: None,
-                    refresh: Refresh::NotAsked,
+                    asked: Asked::OnItsWay,
                 };
                 self.files.insert(key, fetching);
             } else if is_refreshed {
                 if let Some(held) = self.files.get_mut(&key) {
-                    held.refresh = Refresh::OnItsWay;
+                    held.asked = Asked::OnItsWay;
                 }
                 outputs.push(self.fetch(change, head, FetchFrom::WhereItIs, count_from));
                 continue;
@@ -210,7 +209,7 @@ impl Review {
             return;
         };
         if held.is_of(head, against) {
-            held.refresh = Refresh::NotAsked;
+            held.asked = Asked::Answered;
         }
         let is_ready = files.ready().is_some();
         let is_taken = match held.files {

@@ -1,8 +1,10 @@
 //! Review's clones over repositories in a temporary directory: a repository that plays the forge, and the clones
 //! that fetch from it. Nothing reaches a network.
 
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use komrade_git::GitoxideBackend;
 use komrade_kernel::Repository;
@@ -669,6 +671,60 @@ async fn a_head_that_was_here_before_it_was_pushed_is_compared_with_the_base_tha
     drop(forge);
     assert_eq!(kept.clones.fetch(&pushed).await.expect("held"), range);
     assert_eq!(kept.clones.held(&pushed).await.expect("held"), range);
+}
+
+#[tokio::test]
+async fn a_pushed_head_that_is_held_opens_while_the_fetch_of_another_one_hangs() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let next = forge.commit("one.txt", "one, and more\n", "say more of one");
+    let kept = Kept::new();
+    let wanted = forge.wanted(7, &head, "main");
+    let fetched = kept.clones.fetch(&wanted).await.expect("fetched");
+
+    let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = silent.local_addr().expect("an address").port();
+    let mut hangs = forge.wanted(7, &next, "main");
+    hangs.source.address = format!("http://127.0.0.1:{port}/widgets.git");
+    let clones = kept.clones.clone();
+    let hanging = tokio::spawn(async move { clones.fetch(&hangs).await.is_err() });
+    let connected = tokio::task::spawn_blocking(move || silent.accept()).await;
+    let (says_nothing, _) = connected.expect("it runs").expect("a connection");
+
+    let opened = tokio::time::timeout(Duration::from_secs(10), kept.clones.fetch(&wanted)).await;
+
+    let opened = opened.expect("it waits for no other fetch");
+    assert_eq!(opened.expect("held"), fetched);
+    assert!(!hanging.is_finished());
+    drop(says_nothing);
+    assert!(hanging.await.expect("it ends"));
+}
+
+#[tokio::test]
+async fn an_older_base_that_comes_late_changes_nothing_for_a_pull_request_that_was_fetched() {
+    let forge = Forge::new();
+    let old = forge.head();
+    let main = forge.commit("README.md", "widgets, and more\n", "say more");
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let wanted = forge.wanted(7, &head, "main");
+    let fetched = kept.clones.fetch(&wanted).await.expect("fetched");
+    assert_eq!(fetched.base, main);
+
+    // As a fetch leaves it that was given up, and wrote its refs after the next one.
+    let late = Command::new("git")
+        .arg("-C")
+        .arg(kept.clone_path())
+        .args(["update-ref", "refs/komrade/bases/main", old.as_str()])
+        .status();
+    assert!(late.expect("git runs").success());
+
+    assert_eq!(kept.clones.held(&wanted).await.expect("held"), fetched);
+    assert_eq!(kept.clones.fetch(&wanted).await.expect("held"), fetched);
 }
 
 #[tokio::test]

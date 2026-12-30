@@ -36,17 +36,25 @@ pub(crate) fn head_of(reference: &str) -> Option<CommitId> {
     CommitId::new(reference.strip_prefix(HEADS)?).ok()
 }
 
-/// What the refs start with that say of the head `commit` that it was fetched from its forge.
-pub(crate) fn from_forge(commit: &CommitId) -> String {
-    format!("refs/komrade/pushed/{commit}/")
+/// What the refs start with that keep the bases of the head `commit`, each as its forge had it when the head was fetched.
+pub(crate) fn forge_bases(commit: &CommitId) -> String {
+    format!("refs/komrade/forge-bases/{commit}/")
 }
 
-/// The ref that says that the head `commit` was fetched from its forge together with the branch `base`.
+/// The ref that keeps the commit that `base` was at when the head `commit` was fetched with it from its forge.
 ///
 /// A head can be in the clone before it is pushed, from the clone of the user, and the base that was fetched for another
 /// head may be old by then. Compared with that one, a pull request would show commits of others as its own.
-pub(crate) fn from_forge_with(commit: &CommitId, base: &BranchName) -> String {
-    format!("{}{}", from_forge(commit), segment(base))
+pub(crate) fn forge_base(commit: &CommitId, base: &BranchName) -> String {
+    format!("{}{}", forge_bases(commit), segment(base))
+}
+
+/// The refs of the bases that `head`, one of the heads `which`, is compared with.
+pub(crate) fn compared_with(which: ChangeHead, head: &CommitId, base: &BranchName) -> Vec<String> {
+    match which {
+        ChangeHead::Pushed => vec![forge_base(head, base)],
+        ChangeHead::Local => bases(which, base).into_iter().map(|it| it.local).collect(),
+    }
 }
 
 /// A base branch as it is where a head is fetched from, and the ref of the clone that holds it as it was last fetched.
@@ -136,13 +144,13 @@ mod tests {
 
         assert_eq!(head_ref(&commit), format!("refs/komrade/heads/{commit}"));
         assert_eq!(head_of(&head_ref(&commit)), Some(commit.clone()));
-        let pushed = from_forge_with(&commit, &branch);
+        let base = forge_base(&commit, &branch);
         assert_eq!(
-            pushed,
-            format!("refs/komrade/pushed/{commit}/feature%2F50%25%2Fone")
+            base,
+            format!("refs/komrade/forge-bases/{commit}/feature%2F50%25%2Fone")
         );
-        assert!(pushed.starts_with(&from_forge(&commit)));
-        assert_eq!(head_of(&pushed), None);
+        assert!(base.starts_with(&forge_bases(&commit)));
+        assert_eq!(head_of(&base), None);
         assert_eq!(
             fetched(ChangeHead::Pushed),
             [refs(

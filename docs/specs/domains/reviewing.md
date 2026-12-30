@@ -158,12 +158,13 @@ The content of a change is everything about it that the inbox leaves out.
 - **What is fetched ahead is worked out at each delivery of a forge.**
   Of the unread changes of every forge together, the ones that changed last are due, as many as the setting says: each of them whose pushed head was not fetched yet is.
   One that I read leaves its place to the next one at the next delivery, of whichever forge.
-  A forge that is [switched off](changes.md#a-forge-that-is-switched-off) is not fetched from.
+  A forge that is [switched off](changes.md#a-forge-that-is-switched-off) is not fetched from, and its changes take the place of no other.
 - **A local head costs no network, and does not count against that number.**
   Each unread one is fetched as soon as its source states it, and at once when someone begins to follow the inbox.
 - **What could not be fetched ahead is asked for again after a minute, and then ever longer apart**, up to an hour, whatever is delivered meanwhile.
+  Once the head is there, that begins anew.
   When I open the change its head is asked for at once.
-- **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most.
+- **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most, and for none when its pushed head is there.
 - **Fetching ahead reads no diff.**
   The commits are in the clone, and [counted](#read-mark) from the read mark.
   The diff is read when I open the change.

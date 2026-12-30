@@ -264,6 +264,10 @@ impl GitoxideClone {
                 reference: missing.remote.clone(),
             });
         }
+        // Without a commit to bring, `receive` looks at nothing before it sets the refs.
+        if given_up.load(Ordering::Relaxed) {
+            exn::bail!(failed());
+        }
         prepared
             .receive(gix::progress::Discard, given_up)
             .map_err(said)
@@ -764,6 +768,26 @@ mod tests {
             .expect_err("nothing was sent");
 
         assert_eq!(*failed, FetchError::TookTooLong { address, limit });
+    }
+
+    #[test]
+    fn a_fetch_that_was_given_up_sets_no_ref_also_when_there_is_no_commit_to_bring() {
+        let remote = Remote::new();
+        remote.commit("one.txt", "one\n", "the first");
+        let directory = tempfile::tempdir().expect("a directory");
+        let clone = clone_in(&directory);
+        let into = |local| [branch("main", Some(local))];
+        clone
+            .fetch(&remote.address(), &into("refs/komrade/main"), LIMIT)
+            .expect("fetched");
+
+        let late = into("refs/komrade/late");
+        let given_up = AtomicBool::new(true);
+        clone
+            .fetch_until(&remote.address(), &late, &given_up)
+            .expect_err("it was given up");
+
+        assert_eq!(clone.commit("refs/komrade/late").expect("asked"), None);
     }
 
     #[test]
