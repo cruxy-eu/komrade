@@ -1520,9 +1520,10 @@ mod changes {
         let restored = client.restore_comment(restore.clone()).await.unwrap();
         assert_eq!(restored.unwrap().thread, thread);
         let number = thread.comment.number;
+        let again = client.restore_comment(restore).await.unwrap().unwrap();
         assert_eq!(
-            client.restore_comment(restore).await.unwrap(),
-            Err(wire::DraftError::NeverWent { comment: number })
+            (again.thread, again.before),
+            (thread.clone(), Some(thread.clone()))
         );
 
         let take = wire::TakeCommentsToSend {

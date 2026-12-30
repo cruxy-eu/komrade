@@ -279,6 +279,21 @@ fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number(
     let back = back.unwrap();
     assert_eq!(back.thread, gone);
     assert_eq!(back.before.unwrap().comment.id, other);
+    let threads = draft.log.clone();
+    let again = draft
+        .log
+        .restore(gone.clone(), sits.clone(), &mut draft.places);
+    let again = again.unwrap();
+    assert_eq!(
+        (again.thread, again.before),
+        (gone.clone(), Some(gone.clone()))
+    );
+    assert_eq!(draft.log, threads, "it counts once");
+
+    draft
+        .log
+        .change_comment(comment, words("x"), &draft.places)
+        .unwrap();
     let again = draft.log.restore(gone, sits, &mut draft.places);
     assert_eq!(again, Err(CommentError::NeverWent { comment }));
 }
