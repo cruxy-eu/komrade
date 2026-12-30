@@ -116,6 +116,7 @@ komrade_questions_server = { path = "crates/komrade_questions/komrade_questions_
 komrade_review = { path = "crates/komrade_review/komrade_review" }
 komrade_review_api = { path = "crates/komrade_review/komrade_review_api" }
 komrade_review_client = { path = "crates/komrade_review/komrade_review_client" }
+komrade_review_conformance = { path = "crates/komrade_review/komrade_review_conformance" }
 komrade_review_diff = { path = "crates/komrade_review/komrade_review_diff" }
 komrade_review_git = { path = "crates/komrade_review/komrade_review_git" }
 komrade_review_github = { path = "crates/komrade_review/komrade_review_github" }

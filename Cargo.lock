@@ -6223,6 +6223,7 @@ dependencies = [
  "komrade_questions",
  "komrade_questions_conformance",
  "komrade_review",
+ "komrade_review_conformance",
  "komrade_review_diff",
  "komrade_session",
  "komrade_session_conformance",
@@ -6949,6 +6950,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_review",
+]
+
+[[package]]
 name = "komrade_review_diff"
 version = "0.1.0"
 dependencies = [
@@ -7001,6 +7010,7 @@ dependencies = [
  "exn",
  "komrade_kernel",
  "komrade_review",
+ "komrade_review_conformance",
  "komrade_review_inbox",
  "tokio",
 ]

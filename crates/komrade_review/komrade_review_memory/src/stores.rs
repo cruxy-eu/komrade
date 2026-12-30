@@ -353,7 +353,6 @@ mod tests {
     use super::*;
 
     const FORGE: &str = "example.com";
-    const ANOTHER_FORGE: &str = "elsewhere.example";
 
     fn forge(host: &str) -> ForgeHost {
         ForgeHost::new(host).unwrap()
@@ -365,23 +364,6 @@ mod tests {
             .with_ymd_and_hms(2026, 11, 30, 9, minute, 0)
             .unwrap();
         KnownPullRequests::new(forge(host), [], SourceStatus::Current { at })
-    }
-
-    #[tokio::test]
-    async fn a_store_keeps_the_last_root_of_each_forge_until_it_is_removed() {
-        let stores = MemoryStores::new();
-        let store = stores.known_pull_requests();
-        let (first, last) = (known(FORGE, 2), known(FORGE, 5));
-
-        store.save(&first).await.unwrap();
-        store.save(&known(ANOTHER_FORGE, 3)).await.unwrap();
-        store.save(&last).await.unwrap();
-        store.remove(&forge(ANOTHER_FORGE)).await.unwrap();
-        store.remove(&forge(ANOTHER_FORGE)).await.unwrap();
-
-        let loaded = store.load().await.unwrap();
-        assert_eq!(loaded, stores.clone().known_pull_requests().kept());
-        assert_eq!(loaded, [last]);
     }
 
     #[tokio::test]
@@ -417,27 +399,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_store_keeps_the_last_marks_of_each_change_until_they_are_removed() {
-        let stores = MemoryStores::new();
-        let store = stores.change_marks();
-        let (first, last, other) = (
-            marks("feature/one", "1"),
-            marks("feature/one", "2"),
-            marks("feature/two", "1"),
-        );
-
-        store.save(&first).await.unwrap();
-        store.save(&other).await.unwrap();
-        store.save(&last).await.unwrap();
-        store.remove(other.change()).await.unwrap();
-        store.remove(other.change()).await.unwrap();
-
-        let loaded = store.load().await.unwrap();
-        assert_eq!(loaded.marks, stores.clone().change_marks().kept());
-        assert_eq!(loaded.marks, [last]);
-    }
-
-    #[tokio::test]
     async fn a_marks_store_that_is_unavailable_fails_whatever_it_is_asked() {
         let stores = MemoryStores::unavailable();
         let store = stores.change_marks();
@@ -455,26 +416,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_review_log_is_kept_for_its_change_until_it_is_removed() {
-        let change = |branch: &str| ChangeId {
-            repository: "example.com/acme/widgets".parse().unwrap(),
-            branch: branch.parse().unwrap(),
-        };
-        let stores = MemoryStores::new();
-        let log = ReviewLog::new(change("one"));
-        stores.review_logs().save(&log).await.unwrap();
-
-        let again = stores.clone();
-        let store = again.review_logs();
-        assert_eq!(store.load(&change("one")).await, Ok(Some(log)));
-        assert_eq!(store.load(&change("two")).await, Ok(None));
-        store.remove(&change("one")).await.unwrap();
-        store.remove(&change("one")).await.unwrap();
-        assert_eq!(store.load(&change("one")).await, Ok(None));
-
+    async fn a_store_of_review_logs_that_is_unavailable_fails_whatever_it_is_asked() {
+        let change = marks("feature/one", "1").change().clone();
         let store = MemoryReviewStore::unavailable();
-        assert!(store.load(&change("one")).await.is_err());
-        assert!(store.save(&ReviewLog::new(change("one"))).await.is_err());
-        assert!(store.remove(&change("one")).await.is_err());
+
+        assert!(store.load(&change).await.is_err());
+        assert!(store.save(&ReviewLog::new(change.clone())).await.is_err());
+        assert!(store.remove(&change).await.is_err());
     }
 }

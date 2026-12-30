@@ -186,7 +186,7 @@ mod tests {
                 number: PullRequestNumber::new(number).expect("a number"),
             },
             at: at.parse().expect("a moment"),
-            content: kept_content::tests::content(),
+            content: komrade_review_conformance::content(),
         }
     }
 
@@ -224,27 +224,6 @@ mod tests {
         store.save(&last).await.expect("it takes the place of that");
         assert_eq!(store.load(&last.pull_request).await, Ok(Some(last)));
     }
-    #[tokio::test]
-    async fn what_a_forge_said_again_moves_its_moment_and_only_from_the_one_that_is_kept() {
-        let directory = tempfile::tempdir().expect("a temporary directory");
-        let path = directory.path().join("archive.db");
-        let archive = SqliteArchive::open(path).await.expect("it opens");
-        let store = archive.known_content();
-        let (kept, later) = (known(1, 1), known(1, 5));
-        store.save(&kept).await.expect("saved");
-        let at = |minute| KeptContent {
-            pull_request: kept.pull_request.clone(),
-            at: known(1, minute).at,
-        };
-
-        let of_another = store.said_again(&at(2), later.at).await;
-        assert_eq!(of_another, Ok(()));
-        assert_eq!(store.load(&kept.pull_request).await, Ok(Some(kept.clone())));
-
-        store.said_again(&at(1), later.at).await.expect("noted");
-        assert_eq!(store.load(&kept.pull_request).await, Ok(Some(later)));
-    }
-
     #[tokio::test]
     async fn a_row_that_names_nothing_that_can_be_read_is_removed_when_the_start_finds_it() {
         let directory = tempfile::tempdir().expect("a temporary directory");

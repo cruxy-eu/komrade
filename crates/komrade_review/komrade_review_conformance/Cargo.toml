@@ -1,0 +1,15 @@
+[package]
+name = "komrade_review_conformance"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "What every store of review does, as one check"
+
+[dependencies]
+chrono.workspace = true
+komrade_review.workspace = true
+
+[package.metadata.komrade]
+test_support = true
