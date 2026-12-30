@@ -111,20 +111,17 @@ async fn how_the_last_question_to_a_forge_ended_is_kept<T: StoresUnderTest>() {
 
 /// What a forge said in full of the pull request `number`, read at `minutes`.
 fn in_full(number: u64, minutes: i64) -> KnownContent {
-    KnownContent {
-        pull_request: PullRequestId {
-            repository: change("main").repository,
-            number: PullRequestNumber::new(number).expect("a number"),
-        },
-        at: moment(minutes),
-        content: content(),
-    }
+    let pull_request = PullRequestId {
+        repository: change("main").repository,
+        number: PullRequestNumber::new(number).expect("a number"),
+    };
+    KnownContent::new(pull_request, moment(minutes), content())
 }
 
 fn kept(content: &KnownContent) -> KeptContent {
     KeptContent {
-        pull_request: content.pull_request.clone(),
-        at: content.at,
+        pull_request: content.pull_request().clone(),
+        at: content.at(),
     }
 }
 
@@ -133,7 +130,7 @@ async fn what_a_forge_said_in_full_is_kept_until_it_is_removed<T: StoresUnderTes
     let store = under_test.stores().known_content();
     let (first, last, other) = (in_full(1, 1), in_full(1, 2), in_full(2, 1));
     assert_eq!(store.list().await, Ok(Vec::new()));
-    assert_eq!(store.load(&first.pull_request).await, Ok(None));
+    assert_eq!(store.load(first.pull_request()).await, Ok(None));
 
     for content in [&first, &other, &last] {
         store.save(content).await.expect("saved");
@@ -141,13 +138,16 @@ async fn what_a_forge_said_in_full_is_kept_until_it_is_removed<T: StoresUnderTes
     let listed = store.list().await.expect("listed");
     assert_eq!(listed.len(), 2);
     assert!(listed.contains(&kept(&last)) && listed.contains(&kept(&other)));
-    assert_eq!(store.load(&last.pull_request).await, Ok(Some(last.clone())));
+    assert_eq!(
+        store.load(last.pull_request()).await,
+        Ok(Some(last.clone()))
+    );
 
     for _ in 0..2 {
-        let removed = store.remove(&other.pull_request).await;
+        let removed = store.remove(other.pull_request()).await;
         removed.expect("removing it again changes nothing");
     }
-    assert_eq!(store.load(&other.pull_request).await, Ok(None));
+    assert_eq!(store.load(other.pull_request()).await, Ok(None));
     assert_eq!(store.list().await, Ok(vec![kept(&last)]));
 }
 
@@ -156,21 +156,21 @@ async fn what_a_forge_says_again_moves_only_the_moment_that_is_kept<T: StoresUnd
     let store = under_test.stores().known_content();
     let (first, later) = (in_full(1, 1), in_full(1, 5));
 
-    let of_none = store.said_again(&kept(&first), later.at).await;
+    let of_none = store.said_again(&kept(&first), later.at()).await;
     assert_eq!(of_none, Ok(()));
     assert_eq!(store.list().await, Ok(Vec::new()));
 
     store.save(&first).await.expect("saved");
-    let of_another_moment = store.said_again(&kept(&in_full(1, 2)), later.at).await;
+    let of_another_moment = store.said_again(&kept(&in_full(1, 2)), later.at()).await;
     assert_eq!(of_another_moment, Ok(()));
     assert_eq!(
-        store.load(&first.pull_request).await,
+        store.load(first.pull_request()).await,
         Ok(Some(first.clone()))
     );
 
-    let again = store.said_again(&kept(&first), later.at).await;
+    let again = store.said_again(&kept(&first), later.at()).await;
     assert_eq!(again, Ok(()));
-    assert_eq!(store.load(&first.pull_request).await, Ok(Some(later)));
+    assert_eq!(store.load(first.pull_request()).await, Ok(Some(later)));
 }
 
 async fn the_marks_of_each_change_are_kept_until_they_are_removed<T: StoresUnderTest>() {

@@ -232,12 +232,41 @@ pub enum ForgeVerdict {
 /// What a forge last said of one pull request in full, with when it did.
 ///
 /// It is an aggregate root, named by the pull request, and [`KnownContentStore`](crate::KnownContentStore) keeps it whole.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownContent {
-    pub pull_request: PullRequestId,
+    pull_request: PullRequestId,
+    at: Timestamp,
+    content: ForgeContent,
+}
+
+impl KnownContent {
+    /// What the forge of `pull_request` said of it when it was read, `at` that moment: also a root as it was kept.
+    pub fn new(pull_request: PullRequestId, at: Timestamp, content: ForgeContent) -> Self {
+        Self {
+            pull_request,
+            at,
+            content,
+        }
+    }
+
+    /// The forge said the same again at `now`.
+    pub fn said_again(&mut self, now: Timestamp) {
+        self.at = now;
+    }
+
+    pub fn pull_request(&self) -> &PullRequestId {
+        &self.pull_request
+    }
+
     /// When it was read.
-    pub at: Timestamp,
-    pub content: ForgeContent,
+    pub fn at(&self) -> Timestamp {
+        self.at
+    }
+
+    pub fn content(&self) -> &ForgeContent {
+        &self.content
+    }
 }
 
 /// That a store keeps what a forge said of a pull request, and when that was read.

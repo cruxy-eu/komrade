@@ -9,7 +9,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 | `sans-io` | [Sans-IO code](../architecture/crates.md#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness, or a feature that does IO is on by default. |
 | `dependencies` | A crate has no row in a file of [a group](../architecture/crates.md#the-groups), or two of them, in one file or in two, or one in [the crate layout](../architecture/crates.md) itself. It depends on a workspace crate that its row does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
 | `boundaries` | A crate of one feature depends on a crate of [another feature](../architecture/crates.md#principles), or a [domain crate](../architecture/crates.md#domain-crates) on a crate that is not below it, or says a domain that is not its own. A feature has no domain crate, or its `_server` does not name its core, or an `_api`, a `_client` or HQ names one that is not open to it. A feature is a directory in `crates/` that holds crates, but for three: the archive, where the features keep things, the control plane, which they are served on, and HQ, the app that shows them. A dependency of its tests alone passes. |
-| `marked-roots` | The `save` of a store takes something that is not marked as an [aggregate root](../architecture/crates.md#domain-crates), an `impl AggregateRoot` is written by hand, or a marked root derives `Default` or `Deserialize`. |
+| `marked-roots` | The `save` of a store takes something that is not marked as an [aggregate root](../architecture/crates.md#domain-crates), one of the three roots that a store keeps in parts is not marked, an `impl AggregateRoot` is written by hand, or a marked root derives `Default` or `Deserialize`. |
 | `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
 | `crate-names` | A crate's name does not start with `komrade_` or `kibernetika_` and is not `komrade`, is not in snake case, or is not the name of its directory. A crate lives in the directory of the group its name starts with, or of the group it declares; it may declare only `komrade_sessions` or `komrade_fleet`, the groups that hold crates of other names, and only when its name belongs to no other group. The only crates it lets pass are the 11 hyphenated ones that leave, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
 | `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. It also holds the lists of the crates that the error checks let off: see below. |
@@ -36,7 +36,8 @@ A crate that depends on `exn` and is not on the first list fails, and so does a 
 It lets off `komrade_sessions_server` too, which does not name `komrade_session` until it owns the core of [the sessions](../architecture/crates/sessions.md).
 Its lists only shrink as well: what is on them and gone fails.
 
-`marked-roots` lets off the six roots that are not marked yet, in a list that only shrinks.
+`marked-roots` lets off five roots that a store saves and that are not marked yet, in a list that only shrinks.
+A sixth is open, `MailBook`: no `save` takes it itself, so the check does not see it.
 What one request writes over several roots, `MailChanges`, is no root, and the check names it as that.
 
 No other check has an exception for one crate.

@@ -1316,7 +1316,7 @@ impl<C: ReviewContext> Task<C> {
             Output::SaveKnownContent(content) => {
                 // Saved here, as a root of a forge is: in the order in which review said so.
                 if let Err(error) = context.stores().known_content().save(&content).await {
-                    let PullRequestId { repository, number } = &content.pull_request;
+                    let PullRequestId { repository, number } = content.pull_request();
                     tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be kept");
                 }
             }

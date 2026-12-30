@@ -154,19 +154,20 @@ impl Review {
         reading.question = Question::None;
         reading.failed = match answer {
             Ok(content) => {
-                let known = Arc::new(KnownContent {
-                    pull_request: pull_request.clone(),
-                    at: now,
-                    content: content.up_to(self.config.texts),
-                });
+                let known = Arc::new(KnownContent::new(
+                    pull_request.clone(),
+                    now,
+                    content.up_to(self.config.texts),
+                ));
                 let before = reading.known.replace(Arc::clone(&known));
                 let kept = self.on_forge.kept.insert(pull_request.clone(), now);
-                let same = before.filter(|it| it.content == known.content && kept == Some(it.at));
+                let same =
+                    before.filter(|it| it.content() == known.content() && kept == Some(it.at()));
                 outputs.push(match same {
                     Some(before) => Output::NoteSaidAgain {
                         kept: KeptContent {
                             pull_request: pull_request.clone(),
-                            at: before.at,
+                            at: before.at(),
                         },
                         now,
                     },
