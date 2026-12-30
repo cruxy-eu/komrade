@@ -16,7 +16,7 @@
 //! | [`MarkViewed`], [`UnmarkViewed`], [`ViewState`], [`MarkViewedError`] | The operations `mark-viewed` and `unmark-viewed`, how I stood with the file before, and why one failed. |
 //! | [`CheckPullRequests`], [`CheckedBranch`], [`CheckPullRequestsError`] | The operation `check-pull-requests`, what it answers of each branch, and why it failed. |
 //! | [`ReadItemText`], [`ItemText`], [`ReadItemTextError`] | The operation `read-item-text`, the text of a pull request or an issue, and why there is none. |
-//! | [`Merge`], [`CanMerge`], [`Mergeable`], [`MergeError`] | The operations `merge` and `can-merge`, what the forge says of the pull request, and why nothing was merged. |
+//! | [`Merge`], [`CanMerge`], [`Mergeable`], [`CanMergeError`], [`MergeError`] | The operations `merge` and `can-merge`, what the forge says of the pull request, and why nothing was merged. |
 //! | [`ReadFile`], [`FileAtHead`], [`FileText`], [`ReadFileError`] | The operation `read-file`, one file whole as a head has it, and why it was not read. |
 //! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
 //! | [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Closing a thread and asking again, and how the comments go to an agent. |
@@ -70,8 +70,8 @@ pub use inbox::{
     Timestamp, UnmergedState, Unread,
 };
 pub use merge::{
-    CanMerge, ChecksAtMerge, Merge, MergeError, MergeMethod, MergeStands, Mergeable,
-    ReviewsAtMerge, StopsMerge,
+    CanMerge, CanMergeError, ChecksAtMerge, FailedChecks, Merge, MergeError, MergeMethod,
+    MergeStands, Mergeable, ReviewsAtMerge, StopsMerge,
 };
 pub use operation::{
     BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,

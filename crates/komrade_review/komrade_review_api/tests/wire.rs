@@ -9,16 +9,17 @@ use komrade_control_api::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
-    AddComment, Adoption, Attachment, BranchToCheck, CanMerge, ChangeComment, Changed,
-    CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt,
-    Checks, ChecksAtMerge, Concern, CountedInbox, DeleteComment, DraftError, EndSending,
-    FileAtHead, FileText, ForgeError, Group, Inbox, InboxChange, InboxName, ItemText, MarkError,
-    MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, Merge, MergeError,
-    MergeMethod, MergeStands, Mergeable, MergedDetails, PullRequest, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
-    ResolvedBy, RestoreComment, Review, ReviewOperation, ReviewsAtMerge, Row, SeenMark, Sending,
-    SendingEnded, Source, SourceStatus, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread,
-    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    AddComment, Adoption, Attachment, BranchToCheck, CanMerge, CanMergeError, ChangeComment,
+    Changed, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
+    CheckoutAt, Checks, ChecksAtMerge, Concern, CountedInbox, DeleteComment, DraftError,
+    EndSending, FailedChecks, FileAtHead, FileText, ForgeError, Group, Inbox, InboxChange,
+    InboxName, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed,
+    MarkViewedError, Merge, MergeError, MergeMethod, MergeStands, Mergeable, MergedDetails,
+    PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh,
+    RefreshError, ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation,
+    ReviewsAtMerge, Row, SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands,
+    StopsMerge, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState,
+    Unread, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -467,14 +468,16 @@ fn merge() -> Merge {
         head: HEAD.into(),
         base: "main".into(),
         method: MergeMethod::Squash,
-        checks: failed(),
+        checks: ChecksAtMerge::Failed(failed()),
         reviews: ReviewsAtMerge::NoneAgainst,
     }
 }
 
-fn failed() -> ChecksAtMerge {
-    let checks = ["CI / test".to_owned()].into();
-    ChecksAtMerge::Failed { checks }
+fn failed() -> FailedChecks {
+    FailedChecks {
+        named: vec!["CI / test (push)".into()],
+        unnamed: 2,
+    }
 }
 
 fn can_merge() -> CanMerge {
@@ -576,7 +579,7 @@ fn a_merge_names_what_was_on_the_screen() {
             "head": HEAD,
             "base": "main",
             "method": "squash",
-            "checks": { "is": "failed", "checks": ["CI / test"] },
+            "checks": { "is": "failed", "named": ["CI / test (push)"], "unnamed": 2 },
             "reviews": "none-against",
         })
     );
@@ -604,8 +607,14 @@ fn whether_it_can_be_merged_has_a_word_for_each_method_and_each_thing_in_the_way
         for (checks, says) in [
             (ChecksAtMerge::NoChecks, json!({ "is": "no-checks" })),
             (ChecksAtMerge::Passed, json!({ "is": "passed" })),
-            (failed(), json!({ "is": "failed", "checks": ["CI / test"] })),
-            (ChecksAtMerge::Running, json!({ "is": "running" })),
+            (
+                ChecksAtMerge::Failed(failed()),
+                json!({ "is": "failed", "named": ["CI / test (push)"], "unnamed": 2 }),
+            ),
+            (
+                ChecksAtMerge::Running(FailedChecks::default()),
+                json!({ "is": "running", "named": [], "unnamed": 0 }),
+            ),
             (ChecksAtMerge::NotSaid, json!({ "is": "not-said" })),
         ] {
             for (reviews, review) in [
@@ -704,8 +713,10 @@ fn a_merge_that_did_not_happen_says_why_and_one_that_may_have_says_so() {
             json!({ "error": "merged-already", "head": HEAD }),
         ),
         (
-            MergeError::OtherChecks { now: failed() },
-            json!({ "error": "other-checks", "now": { "is": "failed", "checks": ["CI / test"] } }),
+            MergeError::OtherChecks {
+                now: ChecksAtMerge::Failed(failed()),
+            },
+            json!({ "error": "other-checks", "now": { "is": "failed", "named": ["CI / test (push)"], "unnamed": 2 } }),
         ),
         (
             MergeError::OtherReviews {
@@ -1562,6 +1573,45 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
             },
             json!({ "error": "ended-otherwise", "request": "r-00000001" }),
         ),
+    ] {
+        assert_eq!(round_trip(&error), json);
+    }
+}
+
+#[test]
+fn why_it_is_not_said_whether_a_pull_request_can_be_merged_is_a_case_each() {
+    let repository = || WIDGETS.parse::<Repository>().unwrap();
+    let branch = || "feature/one".to_owned();
+    for (error, json) in [
+        (
+            CanMergeError::UnknownChange {
+                repository: repository(),
+                branch: branch(),
+            },
+            json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            CanMergeError::NoPullRequest {
+                repository: repository(),
+                branch: branch(),
+            },
+            json!({ "error": "no-pull-request", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            CanMergeError::ForgeCannotMerge,
+            json!({ "error": "forge-cannot-merge" }),
+        ),
+        (
+            CanMergeError::SwitchedOff,
+            json!({ "error": "switched-off" }),
+        ),
+        (
+            CanMergeError::NotAnswered {
+                reason: "not signed in to the forge".into(),
+            },
+            json!({ "error": "not-answered", "reason": "not signed in to the forge" }),
+        ),
+        (CanMergeError::NotYours, json!({ "error": "not-yours" })),
     ] {
         assert_eq!(round_trip(&error), json);
     }

@@ -982,6 +982,22 @@ async fn is_merged(feed: &MemoryFeed, served: &mut Served) {
     assert_eq!(feed.merges().len(), 1);
 }
 
+#[tokio::test]
+async fn a_merge_whose_adapter_panics_is_not_known_and_another_one_may_be_sent() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    feed.break_merge();
+
+    let broken = served.client.merge(merge_at(HEAD)).await.unwrap();
+    let reason = "komrade failed as it merged".to_owned();
+    assert_eq!(broken, Err(wire::MergeError::NotKnown { reason }));
+
+    let second = served.client.merge(merge_at(HEAD)).await.unwrap();
+    assert_eq!(second, Ok(()));
+    is_merged(&feed, &mut served).await;
+    served.server.stop().await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_merge_that_takes_longer_than_the_limit_is_not_known_and_goes_on_to_its_end() {
     let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -992,7 +1008,8 @@ async fn a_merge_that_takes_longer_than_the_limit_is_not_known_and_goes_on_to_it
 
     let late = served.review.carry_out(Actor::Me, merge()).await;
     let limit = ReviewServer::MERGE_LIMIT.as_secs();
-    let reason = format!("its forge did not answer within {limit} seconds");
+    let reason =
+        format!("its forge did not answer within {limit} seconds, and the merge may still be sent");
     let not_known = answer(wire::MergeError::NotKnown { reason });
     assert_eq!(format!("{late:?}"), not_known);
     let second = served.review.carry_out(Actor::Me, merge()).await;
@@ -1032,7 +1049,7 @@ async fn no_session_merges_or_asks_whether_it_can_with_its_token_or_without() {
     let without_its_token = served.client.merge(merge_at(HEAD)).await.unwrap();
     assert_eq!(without_its_token, Err(wire::MergeError::NotYours));
     let asks = served.client.can_merge(can_merge()).await.unwrap();
-    assert_eq!(asks, Err(wire::MergeError::NotYours));
+    assert_eq!(asks, Err(wire::CanMergeError::NotYours));
     let merge = komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
     let reply = served.review.carry_out(session(), merge).await;
     let not_yours = Reply::of::<wire::Merge>(Err(wire::MergeError::NotYours));

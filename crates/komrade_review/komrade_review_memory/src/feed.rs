@@ -73,6 +73,8 @@ struct Forge {
     /// How often it was asked for its open pull requests.
     rounds: u32,
     stands: MergeStands,
+    /// The next merge panics.
+    merge_breaks: bool,
     /// What it says of the next merge in place of merging.
     refuses: Option<NotMerged>,
     /// The merges that were sent to it, in that order.
@@ -124,6 +126,7 @@ impl MemoryFeed {
                     looked_up: Vec::new(),
                     searched: Vec::new(),
                     rounds: 0,
+                    merge_breaks: false,
                     stands: MergeStands::Ready {
                         checks: ChecksAtMerge::Passed,
                         reviews: ReviewsAtMerge::NoneAgainst,
@@ -159,6 +162,11 @@ impl MemoryFeed {
     /// The next merge that is sent to it ends so, and merges nothing.
     pub fn refuse_merge(&self, error: NotMerged) {
         self.forge().refuses = Some(error);
+    }
+
+    /// The next merge panics, as one does through a fault in an adapter.
+    pub fn break_merge(&self) {
+        self.forge().merge_breaks = true;
     }
 
     /// The merges that were sent to it, each with the head that it named, in that order.
@@ -506,41 +514,19 @@ impl PullRequestMerge for MemoryFeed {
     }
 
     async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> Result<(), NotMerged> {
-        let MergeWhat {
-            head,
-            base,
-            method: _,
-            checks: saw_checks,
-            reviews: saw_reviews,
-        } = what;
-        self.answers().await;
+        let forge_says = self.mergeable(pull_request.clone()).await;
+        what.may_be_merged(&forge_says.map_err(|error| match error {
+            MergeableError::CannotMerge => NotMerged::CannotMerge,
+            MergeableError::NoPullRequest => NotMerged::NoPullRequest,
+            MergeableError::NotAnswered { error } => NotMerged::NotAnswered { error },
+        })?)?;
+        let breaks = std::mem::take(&mut self.forge().merge_breaks);
+        assert!(!breaks, "a fault in an adapter");
         let mut forge = self.forge();
         let mut open = forge.pull_requests.iter();
         let at = open.position(|it| it.id() == pull_request);
         let at = at.ok_or(NotMerged::NoPullRequest)?;
-        let open = &forge.pull_requests[at];
-        if open.head_commit != head {
-            return Err(NotMerged::AnotherHead);
-        }
-        if open.base != base {
-            let now = open.base.clone();
-            return Err(NotMerged::AnotherBase { now });
-        }
-        match forge.stands.clone() {
-            MergeStands::Ready { checks, .. }
-                if checks != saw_checks && checks != ChecksAtMerge::Passed =>
-            {
-                return Err(NotMerged::OtherChecks { now: checks });
-            }
-            MergeStands::Ready { reviews, .. }
-                if reviews != saw_reviews && reviews != ReviewsAtMerge::NoneAgainst =>
-            {
-                return Err(NotMerged::OtherReviews { now: reviews });
-            }
-            MergeStands::Ready { .. } => {}
-            MergeStands::Merged => return Err(NotMerged::MergedAlready { head }),
-            MergeStands::Stopped { by } => return Err(NotMerged::Stopped { by }),
-        }
+        let head = what.head;
         forge.merges.push((pull_request, head.clone()));
         if let Some(error) = forge.refuses.take() {
             return Err(error);

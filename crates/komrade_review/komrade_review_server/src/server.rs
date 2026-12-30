@@ -2,7 +2,6 @@
 //! reach it.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -512,7 +511,7 @@ impl FeatureServer for ReviewServer {
             }
             ReviewOperation::CanMerge(ask) => match (&actor, wire::can_merge(ask)) {
                 (Actor::Session { .. }, _) => {
-                    Reply::of::<api::CanMerge>(Err(api::MergeError::NotYours))
+                    Reply::of::<api::CanMerge>(Err(api::CanMergeError::NotYours))
                 }
                 (Actor::Me, Ok(request)) => self.ask(request).await,
                 (Actor::Me, Err(error)) => Reply::of::<api::CanMerge>(Err(error)),
@@ -1102,19 +1101,28 @@ impl<C: ReviewContext> Task<C> {
                             let _ = messages.send(Message::Input(input));
                         }
                     };
-                    let mut merge = pin!(merge(&*context, &host, pull_request, what));
+                    // And one more, so that a fault in an adapter ends the merge, and not what tells its end.
+                    let mut merge =
+                        tokio::spawn(
+                            async move { merge(&*context, &host, pull_request, what).await },
+                        );
                     let limit = ReviewServer::MERGE_LIMIT;
                     let answer = match tokio::time::timeout(limit, &mut merge).await {
                         Ok(answer) => answer,
                         Err(_) => {
                             let reason = format!(
-                                "its forge did not answer within {} seconds",
+                                "its forge did not answer within {} seconds, and the merge may still be sent",
                                 limit.as_secs()
                             );
                             say(Input::MergeIsLate { id, reason });
                             merge.await
                         }
                     };
+                    let answer = answer.unwrap_or_else(|_| {
+                        Err(NotMerged::NotKnown {
+                            reason: "komrade failed as it merged".into(),
+                        })
+                    });
                     say(Input::MergeAnswered { id, answer });
                 });
             }
@@ -1443,7 +1451,7 @@ fn reply(answer: Answer) -> Reply {
         }
         Answer::ItemTextRead(read) => Reply::of::<ReadItemText>(wire::item_text(read)),
         Answer::CanMerge(answer) => {
-            Reply::of::<api::CanMerge>(answer.map(wire::mergeable).map_err(wire::merge_error))
+            Reply::of::<api::CanMerge>(answer.map(wire::mergeable).map_err(wire::can_merge_error))
         }
         Answer::Merged(answer) => Reply::of::<api::Merge>(answer.map_err(wire::merge_error)),
     }

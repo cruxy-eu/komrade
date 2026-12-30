@@ -12,7 +12,7 @@ mod api;
 
 pub use api::{
     Answer, AskError, BRANCHES_PER_QUESTION, Budget, Check, CheckState, CommitChecks, Cursor,
-    FoundPullRequests, FullCommitId, FullCommitIdError, GitHubApi, GitHubClient,
+    FailedChecks, FoundPullRequests, FullCommitId, FullCommitIdError, GitHubApi, GitHubClient,
     GitHubClientConfig, GitHubClientError, GitHubMerges, Happened, HeadBranch, HeadChecks,
     HeadChecksAre, Item, ItemKind, ItemState, ItemText, ListPage, Merge, MergeError, MergeMethod,
     MergeStands, Mergeable, MergedBranch, MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE,

@@ -272,30 +272,6 @@ impl GitHubMerges for GitHubClient {
     }
 
     async fn merge(&self, merge: &Merge) -> Result<(), MergeError> {
-        let asked = self.mergeable(merge.number, &merge.repository).await;
-        let found = asked.found.map_err(|error| not_asked(&error))?;
-        merging::may_be_sent(merge, found.ok_or(MergeError::NotThere)?)?;
-        match self.send_merge(merge).await {
-            Err(error) if merging::may_be_merged(&error) => {
-                let asked = self.mergeable(merge.number, &merge.repository).await;
-                // Without an answer it stays with what is known.
-                merging::looked_at_again(merge, error, asked.found.ok().flatten())
-            }
-            merged => merged,
-        }
-    }
-}
-
-/// GitHub got no merge, because of `error`.
-fn not_asked(error: &Exn<AskError>) -> MergeError {
-    MergeError::NotAsked {
-        error: (**error).clone(),
-    }
-}
-
-impl GitHubClient {
-    /// Sends `merge`, once.
-    async fn send_merge(&self, merge: &Merge) -> Result<(), MergeError> {
         let token = self.token().await.map_err(|error| not_asked(&error))?;
         let (path, body) = merging::request(merge);
         let sent = self
@@ -326,6 +302,13 @@ impl GitHubClient {
             *self.token.lock().await = None;
         }
         merged
+    }
+}
+
+/// GitHub got no merge, because of `error`.
+fn not_asked(error: &Exn<AskError>) -> MergeError {
+    MergeError::NotAsked {
+        error: (**error).clone(),
     }
 }
 
@@ -435,7 +418,7 @@ mod tests {
     use tokio::net::TcpListener;
 
     use super::super::spent::RATE_LIMIT;
-    use super::super::{Budget, FullCommitId, HeadChecksAre, MergeMethod, ReviewsAre, StopsMerge};
+    use super::super::{Budget, FullCommitId, MergeMethod};
     use super::*;
 
     /// GitHub that finds nothing, whatever it is asked, says `cost` where it is asked for that and `errors` next to it,
@@ -636,10 +619,7 @@ mod tests {
             repository: widgets(),
             number: 4,
             head: FullCommitId::new(HEAD).expect("a whole name"),
-            base: "main".into(),
             method: MergeMethod::Squash,
-            checks: HeadChecksAre::NoChecks,
-            reviews: ReviewsAre::NoneAgainst,
         }
     }
 
@@ -667,36 +647,6 @@ mod tests {
             assert_eq!(client.merge(&merge()).await, expected, "{takes:?}");
             let body = json!({ "sha": HEAD, "merge_method": "squash" });
             assert_eq!(*sent.lock().expect("nothing panicked"), [body], "{takes:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn nothing_is_sent_when_something_changed_since_or_github_does_not_say() {
-        let blocked = json!({ "mergeStateStatus": "BLOCKED", "reviewDecision": "REVIEW_REQUIRED" });
-        let by = StopsMerge::ReviewMissing;
-        let now = "release".to_owned();
-        for (question, expected) in [
-            (mergeable(&blocked), MergeError::Stopped { by }),
-            (
-                mergeable(&json!({ "baseRefName": "release" })),
-                MergeError::AnotherBase { now },
-            ),
-            (
-                json!({ "data": { "repository": null } }),
-                MergeError::NotThere,
-            ),
-            (
-                json!({ "errors": [{ "message": "Something" }] }),
-                MergeError::NotAsked {
-                    error: AskError::Unreachable {
-                        reason: "GitHub refused the question".into(),
-                    },
-                },
-            ),
-        ] {
-            let (client, sent) = that_merges(question, Takes::Answers(200)).await;
-            assert_eq!(client.merge(&merge()).await, Err(expected));
-            assert_eq!(*sent.lock().expect("nothing panicked"), Vec::<Value>::new());
         }
     }
 
@@ -787,6 +737,8 @@ mod tests {
         let client = client_of(address).await;
 
         for _ in 0..3 {
+            let asked = client.mergeable(4, &widgets()).await;
+            assert!(asked.found.is_ok(), "it answers");
             assert_eq!(client.merge(&merge()).await, Ok(()));
         }
 
@@ -804,6 +756,8 @@ mod tests {
             take_one(&mut stream).await;
         });
         let client = client_of(address).await;
+        let asked = client.mergeable(4, &widgets()).await;
+        assert!(asked.found.is_ok(), "it answers");
 
         let merged = client.merge(&merge()).await;
 

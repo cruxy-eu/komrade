@@ -35,7 +35,8 @@ use crate::item::{
 };
 use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
 use crate::merging::{
-    self, MergeError, MergeWhat, Mergeable, MergeableError, Merging, NotMerged, Waits, WantsOfMerge,
+    self, CanMergeError, Ended, MergeError, MergeWhat, Mergeable, MergeableError, Merges, Merging,
+    NotMerged,
 };
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -1046,15 +1047,13 @@ impl Review {
                             None
                         }
                         Request::CanMerge { change } => self
-                            .asked_to_merge(id, change, WantsOfMerge::ToKnow, &mut outputs)
+                            .asked_whether_it_can_be_merged(id, change, now, &mut outputs)
                             .err()
                             .map(|error| Answer::CanMerge(Err(error))),
-                        Request::Merge { change, what } => {
-                            let merge = WantsOfMerge::Merge(what);
-                            self.asked_to_merge(id, change, merge, &mut outputs)
-                                .err()
-                                .map(|error| Answer::Merged(Err(error)))
-                        }
+                        Request::Merge { change, what } => self
+                            .asked_to_merge(id, change, what, now, &mut outputs)
+                            .err()
+                            .map(|error| Answer::Merged(Err(error))),
                         Request::ReadItemText { repository, number } => {
                             match self.forge_to_ask(&repository) {
                                 Ok(host) => {
@@ -1818,8 +1817,68 @@ impl Review {
         Ok(host)
     }
 
-    /// Asks the forge of `change` whether its pull request can be merged, or to merge it, for the one who asked under
-    /// `id`.
+    /// The open pull request of `change`, whose forge can be asked now.
+    ///
+    /// # Errors
+    ///
+    /// There is none, or its forge is not to be asked.
+    fn to_merge(
+        &self,
+        change: &ChangeId,
+        now: Timestamp,
+    ) -> Result<&PullRequestSummary, CanMergeError> {
+        if !self.contents.contains_key(change) {
+            let change = change.clone();
+            return Err(CanMergeError::UnknownChange { change });
+        }
+        let Some(open) = self.changes.pull_request(change) else {
+            let change = change.clone();
+            return Err(CanMergeError::NoPullRequest { change });
+        };
+        let host = ForgeHost::of(&change.repository);
+        if self.is_off(&host) {
+            let error = FeedError::SwitchedOff;
+            return Err(CanMergeError::NotAnswered { error });
+        }
+        // Its feed may have been asked to wait, and so may a question about a merge.
+        let of_feed = match self.known.get(&host).map(KnownPullRequests::status) {
+            Some(SourceStatus::Old {
+                error: FeedError::AskedToWait { until },
+                ..
+            }) => Some(*until).filter(|until| now < *until),
+            Some(
+                SourceStatus::Old { .. } | SourceStatus::Current { .. } | SourceStatus::Waiting,
+            )
+            | None => None,
+        };
+        match of_feed.max(self.merging.waits_until(&host, now)) {
+            Some(until) => {
+                let error = FeedError::AskedToWait { until };
+                Err(CanMergeError::NotAnswered { error })
+            }
+            None => Ok(open),
+        }
+    }
+
+    /// Asks the forge of `change` whether its pull request can be merged, for the one who asked under `id`.
+    fn asked_whether_it_can_be_merged(
+        &mut self,
+        id: Ticket,
+        change: ChangeId,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) -> Result<(), CanMergeError> {
+        let pull_request = self.to_merge(&change, now)?.id();
+        outputs.push(Output::AskMergeable {
+            id,
+            host: ForgeHost::of(&change.repository),
+            pull_request,
+        });
+        self.merging.asked(id, change);
+        Ok(())
+    }
+
+    /// Has the forge of `change` merge its pull request, for the one who asked under `id`.
     ///
     /// # Errors
     ///
@@ -1828,82 +1887,82 @@ impl Review {
         &mut self,
         id: Ticket,
         change: ChangeId,
-        wants: WantsOfMerge,
+        what: MergeWhat,
+        now: Timestamp,
         outputs: &mut Vec<Output>,
     ) -> Result<(), MergeError> {
-        if !self.contents.contains_key(&change) {
-            return Err(MergeError::UnknownChange { change });
+        let open = self.to_merge(&change, now).map_err(merging::not_asked)?;
+        if open.head_commit != what.head {
+            return Err(MergeError::AnotherHead {
+                head: what.head,
+                now: Some(open.head_commit.clone()),
+            });
         }
-        let Some(open) = self.changes.pull_request(&change) else {
-            return Err(MergeError::NoPullRequest { change });
-        };
+        if open.base != what.base {
+            return Err(MergeError::AnotherBase {
+                base: what.base,
+                now: open.base.clone(),
+            });
+        }
         let pull_request = open.id();
-        if let WantsOfMerge::Merge(what) = &wants {
-            if open.head_commit != what.head {
-                return Err(MergeError::AnotherHead {
-                    head: what.head.clone(),
-                    now: Some(open.head_commit.clone()),
-                });
-            }
-            if open.base != what.base {
-                return Err(MergeError::AnotherBase {
-                    base: what.base.clone(),
-                    now: open.base.clone(),
-                });
-            }
-            if self.merging.is_on_its_way(&pull_request) {
-                return Err(MergeError::OnItsWay);
-            }
+        if self.merging.is_on_its_way(&pull_request) {
+            return Err(MergeError::OnItsWay);
         }
-        let host = ForgeHost::of(&change.repository);
-        if self.is_off(&host) {
-            let error = FeedError::SwitchedOff;
-            return Err(MergeError::NotAnswered { error });
-        }
-        outputs.push(match &wants {
-            WantsOfMerge::ToKnow => Output::AskMergeable {
-                id,
-                host: host.clone(),
-                pull_request: pull_request.clone(),
-            },
-            WantsOfMerge::Merge(what) => Output::Merge {
-                id,
-                host: host.clone(),
-                pull_request: pull_request.clone(),
-                what: what.clone(),
-            },
+        outputs.push(Output::Merge {
+            id,
+            host: ForgeHost::of(&change.repository),
+            pull_request: pull_request.clone(),
+            what: what.clone(),
         });
-        let waits = Waits {
+        let merges = Merges {
             change,
-            host,
             pull_request,
-            wants,
+            what,
         };
-        self.merging.wait(id, waits);
+        self.merging.sent(id, merges);
         Ok(())
     }
 
+    /// The forge said whether a pull request can be merged. When it says something else of it than review knows, the feed
+    /// asks: a merge of what I see now would be refused here until then.
     fn mergeable_answered(
         &mut self,
         id: Ticket,
         answer: Result<Mergeable, MergeableError>,
         outputs: &mut Vec<Output>,
     ) {
-        let Some(waits) = self.merging.answered(id) else {
+        let Some(change) = self.merging.answered(id) else {
             return;
         };
-        let said = answer.map_err(|error| merging::not_said(waits.change, error));
+        let host = ForgeHost::of(&change.repository);
+        let is_known = match &answer {
+            Ok(said) => {
+                let known = self.changes.pull_request(&change);
+                known.is_none_or(|it| it.head_commit == said.head && it.base == said.base)
+            }
+            Err(MergeableError::NoPullRequest) => false,
+            Err(MergeableError::CannotMerge) => true,
+            Err(MergeableError::NotAnswered { error }) => {
+                self.merging.heard(&host, error);
+                true
+            }
+        };
+        let said = answer.map_err(|error| merging::not_said(change, error));
         let answer = Answer::CanMerge(said);
         outputs.push(Output::Answer { id, answer });
+        if !is_known && !self.is_off(&host) {
+            outputs.push(Output::AskNow { host });
+        }
     }
 
     /// Whoever asked is told that it is not known. The pull request stays on its way: a second merge of it could overlap.
     fn merge_is_late(&mut self, id: Ticket, reason: String, outputs: &mut Vec<Output>) {
-        let Some(host) = self.merging.is_late(id) else {
+        let Some(change) = self.merging.is_late(id) else {
             return;
         };
         let answer = Answer::Merged(Err(MergeError::NotKnown { reason }));
         outputs.push(Output::Answer { id, answer });
+        let host = ForgeHost::of(&change.repository);
         if !self.is_off(&host) {
             outputs.push(Output::AskNow { host });
         }
@@ -1917,12 +1976,19 @@ impl Review {
         answer: Result<(), NotMerged>,
         outputs: &mut Vec<Output>,
     ) {
+        let Some(ended) = self.merging.ended(id) else {
+            return;
+        };
+        let host = ForgeHost::of(match &ended {
+            Ended::InTime(merges) => &merges.pull_request.repository,
+            Ended::Late(pull_request) => &pull_request.repository,
+        });
         let is_old = match &answer {
             Ok(())
             | Err(
                 NotMerged::NoPullRequest
                 | NotMerged::MergedAlready { .. }
-                | NotMerged::AnotherHead
+                | NotMerged::AnotherHead { .. }
                 | NotMerged::AnotherBase { .. }
                 | NotMerged::Stopped { .. }
                 | NotMerged::OtherChecks { .. }
@@ -1930,24 +1996,21 @@ impl Review {
                 | NotMerged::Refused { .. }
                 | NotMerged::NotKnown { .. },
             ) => true,
-            Err(NotMerged::CannotMerge | NotMerged::NotAnswered { .. }) => false,
-        };
-        let host = match self.merging.late_ended(id) {
-            // I have my answer.
-            Some(late) => late.host,
-            None => {
-                let Some(waits) = self.merging.answered(id) else {
-                    return;
-                };
-                let WantsOfMerge::Merge(what) = waits.wants else {
-                    return;
-                };
-                let answer = answer.map_err(|error| merging::not_merged(waits.change, what, error));
-                let answer = Answer::Merged(answer);
-                outputs.push(Output::Answer { id, answer });
-                waits.host
+            Err(NotMerged::CannotMerge) => false,
+            Err(NotMerged::NotAnswered { error }) => {
+                self.merging.heard(&host, error);
+                false
             }
         };
+        match ended {
+            Ended::InTime(Merges { change, what, .. }) => {
+                let answer = answer.map_err(|error| merging::not_merged(change, what, error));
+                let answer = Answer::Merged(answer);
+                outputs.push(Output::Answer { id, answer });
+            }
+            // I have my answer.
+            Ended::Late(_) => {}
+        }
         if is_old && !self.is_off(&host) {
             outputs.push(Output::AskNow { host });
         }

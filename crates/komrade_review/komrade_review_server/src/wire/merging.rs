@@ -1,8 +1,9 @@
 //! Merging as the wire has it.
 
 use komrade_review::{
-    BranchName, ChangeId, ChecksAtMerge, CommitId, FeedError, MergeError, MergeMethod, MergeStands,
-    MergeWhat, Mergeable, Request, ReviewsAtMerge, StopsMerge,
+    BranchName, CanMergeError, ChangeId, ChecksAtMerge, CommitId, FailedChecks, FeedError,
+    MergeError, MergeMethod, MergeStands, MergeWhat, Mergeable, Request, ReviewsAtMerge,
+    StopsMerge,
 };
 use komrade_review_api as api;
 
@@ -48,8 +49,8 @@ pub(crate) fn merge(merge: api::Merge) -> Result<Request, api::MergeError> {
             checks: match checks {
                 api::ChecksAtMerge::NoChecks => ChecksAtMerge::NoChecks,
                 api::ChecksAtMerge::Passed => ChecksAtMerge::Passed,
-                api::ChecksAtMerge::Failed { checks } => ChecksAtMerge::Failed { checks },
-                api::ChecksAtMerge::Running => ChecksAtMerge::Running,
+                api::ChecksAtMerge::Failed(failed) => ChecksAtMerge::Failed(seen_failed(failed)),
+                api::ChecksAtMerge::Running(failed) => ChecksAtMerge::Running(seen_failed(failed)),
                 api::ChecksAtMerge::NotSaid => ChecksAtMerge::NotSaid,
             },
             reviews: match reviews {
@@ -66,13 +67,13 @@ pub(crate) fn merge(merge: api::Merge) -> Result<Request, api::MergeError> {
 /// # Errors
 ///
 /// Its branch is none that git has, so review knows no such change.
-pub(crate) fn can_merge(ask: api::CanMerge) -> Result<Request, api::MergeError> {
+pub(crate) fn can_merge(ask: api::CanMerge) -> Result<Request, api::CanMergeError> {
     let api::CanMerge { repository, branch } = ask;
     match BranchName::new(&branch) {
         Ok(branch) => Ok(Request::CanMerge {
             change: ChangeId { repository, branch },
         }),
-        Err(_) => Err(api::MergeError::UnknownChange { repository, branch }),
+        Err(_) => Err(api::CanMergeError::UnknownChange { repository, branch }),
     }
 }
 
@@ -96,13 +97,23 @@ pub(crate) fn mergeable(mergeable: Mergeable) -> api::Mergeable {
     }
 }
 
+fn seen_failed(failed: api::FailedChecks) -> FailedChecks {
+    let api::FailedChecks { named, unnamed } = failed;
+    FailedChecks { named, unnamed }
+}
+
+fn said_failed(failed: FailedChecks) -> api::FailedChecks {
+    let FailedChecks { named, unnamed } = failed;
+    api::FailedChecks { named, unnamed }
+}
+
 fn said_checks(checks: ChecksAtMerge) -> api::ChecksAtMerge {
     match checks {
         ChecksAtMerge::NoChecks => api::ChecksAtMerge::NoChecks,
         ChecksAtMerge::NotSaid => api::ChecksAtMerge::NotSaid,
         ChecksAtMerge::Passed => api::ChecksAtMerge::Passed,
-        ChecksAtMerge::Failed { checks } => api::ChecksAtMerge::Failed { checks },
-        ChecksAtMerge::Running => api::ChecksAtMerge::Running,
+        ChecksAtMerge::Failed(failed) => api::ChecksAtMerge::Failed(said_failed(failed)),
+        ChecksAtMerge::Running(failed) => api::ChecksAtMerge::Running(said_failed(failed)),
     }
 }
 
@@ -128,6 +139,26 @@ fn stops(by: StopsMerge) -> api::StopsMerge {
         StopsMerge::ChecksRunning => api::StopsMerge::ChecksRunning,
         StopsMerge::Rule => api::StopsMerge::Rule,
         StopsMerge::NotKnownYet => api::StopsMerge::NotKnownYet,
+    }
+}
+
+pub(crate) fn can_merge_error(error: CanMergeError) -> api::CanMergeError {
+    match error {
+        CanMergeError::UnknownChange { change } => api::CanMergeError::UnknownChange {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+        CanMergeError::NoPullRequest { change } => api::CanMergeError::NoPullRequest {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+        CanMergeError::ForgeCannotMerge => api::CanMergeError::ForgeCannotMerge,
+        CanMergeError::NotAnswered {
+            error: FeedError::SwitchedOff,
+        } => api::CanMergeError::SwitchedOff,
+        CanMergeError::NotAnswered { error } => api::CanMergeError::NotAnswered {
+            reason: error.to_string(),
+        },
     }
 }
 

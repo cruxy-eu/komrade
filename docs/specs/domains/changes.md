@@ -644,17 +644,23 @@ I merge the open pull request of a change through its forge.
 - **A check or a review that no rule asks for stops nothing, when I saw it.**
   How they stand is in the answer to whether it can be merged: a check that failed, still runs or is not there, a review that asks for changes, or that the forge did not say it.
   One that came up after I looked stops the merge all the same, and I may merge again having seen it.
-  A check counts by its name: when one failed that I saw and another one fails after it, that one came up.
+  A check counts by its name with its workflow and what started that, `CI / test (push)`: when one failed that I saw and another one fails after it, that one came up.
+  GitHub names 100 checks of a head at most and says how many failed, so of the others the number counts.
 - **The method is the one the forge offers me for the repository**, which is in that answer.
   *Assumed*: on GitHub that is the one that I used last there, and else the default of the repository.
 - **A merge is sent once, and never dropped halfway.**
-  When it takes longer than twenty seconds, it is not known whether it was merged, and komrade says so.
+  When it takes longer than twenty seconds, it is not known whether it was merged, and komrade says so, and that it may still be sent.
   The merge goes on, also when whoever asked is gone.
 - **A pull request has one merge at a time.**
   A second one is refused until the forge is done with the first, also when I was told that it is not known.
 - **A refusal does not say that it is not merged**: an earlier merge may still go through.
   So a forge that refused or did not answer is asked once more whether it is merged by now.
   When it still says that it is open, that proves nothing, and what came of the merge stays as it was.
+- **When the forge asks to wait, nothing is asked about a merge until that moment**, whether it said it to the feed or to a question about a merge, and whoever asked is told until when.
+  The feed does not hear of the second: it asks once, and is told itself.
+- **What the forge says otherwise than review knows has the feed ask at once**: another head or another base in the answer to whether it can be merged.
+- **These questions do not say what they cost.**
+  That needs a new kind of question in the [journal](journal.md), which comes with a version of the archive.
 - **That it is merged is said by the feed**, as of every other merge: review sets nothing itself, and has the feed ask at once.
 - **komrade deletes no branch** and writes no message of its own for the commit.
 

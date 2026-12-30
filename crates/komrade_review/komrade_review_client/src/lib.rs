@@ -27,23 +27,23 @@ use komrade_control_client::{
 };
 
 pub use komrade_review_api::{
-    AddComment, AtBase, Attachment, BranchToCheck, CanMerge, Change, ChangeComment, ChangeContent,
-    ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, Check, CheckPullRequests,
-    CheckPullRequestsError, CheckState, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks,
-    ChecksAtMerge, Clue, CodeLines, Columns, Comment, Commit, Concern, ContentChange, ContentNow,
-    ContentState, CountedInbox, DeleteComment, DraftError, EndSending, FetchFailure, FileAtHead,
-    FileMarks, FileSince, FileStatus, FileText, FilesAtHead, FilesMarked, ForgeError, ForgeVerdict,
-    Given, Group, Happened, HeadAt, HeadChecks, Heads, HeadsNow, Inbox, InboxChange, InboxName,
-    ItemText, LastSaid, LineRange, LongText, MarkError, MarkRead, MarkSeen, MarkSeenError,
-    MarkUnread, MarkViewed, MarkViewedError, Merge, MergeError, MergeMethod, MergeStands,
-    Mergeable, MergedDetails, NamedThread, Opened, Place, PullRequest, PullRequestContent, Pushed,
-    ReadContent, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh,
-    RefreshError, ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewsAtMerge,
-    Row, Says, SeenMark, Sending, SendingEnded, Shown, SinceSeen, Sits, Source, SourceStatus, Span,
-    StackPlace, StackedChange, StackedPullRequest, Stamp, StampKind, Stands, StopsMerge,
-    TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline, TimelineEntry, Timestamp, UnmarkSeen,
-    UnmarkViewed, UnmergedState, Unread, ViewState, WhyNotRead, Words, Written, WrittenLines,
-    WrittenText,
+    AddComment, AtBase, Attachment, BranchToCheck, CanMerge, CanMergeError, Change, ChangeComment,
+    ChangeContent, ChangeFiles, ChangeName, ChangeSummary, Changed, ChangedFile, Check,
+    CheckPullRequests, CheckPullRequestsError, CheckState, CheckedBranch, CheckedPullRequest,
+    CheckoutAt, Checks, ChecksAtMerge, Clue, CodeLines, Columns, Comment, Commit, Concern,
+    ContentChange, ContentNow, ContentState, CountedInbox, DeleteComment, DraftError, EndSending,
+    FailedChecks, FetchFailure, FileAtHead, FileMarks, FileSince, FileStatus, FileText,
+    FilesAtHead, FilesMarked, ForgeError, ForgeVerdict, Given, Group, Happened, HeadAt, HeadChecks,
+    Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText, LastSaid, LineRange, LongText,
+    MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, Merge,
+    MergeError, MergeMethod, MergeStands, Mergeable, MergedDetails, NamedThread, Opened, Place,
+    PullRequest, PullRequestContent, Pushed, ReadContent, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread, ResolvedBy,
+    RestoreComment, Review, ReviewsAtMerge, Row, Says, SeenMark, Sending, SendingEnded, Shown,
+    SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, StackedChange, StackedPullRequest,
+    Stamp, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline,
+    TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState,
+    WhyNotRead, Words, Written, WrittenLines, WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -289,7 +289,7 @@ impl ReviewClient {
     pub async fn can_merge(
         &self,
         ask: CanMerge,
-    ) -> exn::Result<Result<Mergeable, MergeError>, SendError> {
+    ) -> exn::Result<Result<Mergeable, CanMergeError>, SendError> {
         self.control.send(ask).await
     }
 

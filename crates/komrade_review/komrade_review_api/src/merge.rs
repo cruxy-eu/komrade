@@ -1,6 +1,5 @@
 //! The operations that merge the pull request of a change on its forge, for me alone.
 
-use std::collections::BTreeSet;
 use std::fmt;
 
 use komrade_control_api::Operation;
@@ -49,7 +48,7 @@ impl Operation for CanMerge {
     type Feature = Review;
     const NAME: &'static str = "can-merge";
     type Answer = Mergeable;
-    type Error = MergeError;
+    type Error = CanMergeError;
 }
 
 /// What the forge says of a pull request that may be merged.
@@ -99,14 +98,22 @@ pub enum ChecksAtMerge {
     /// It has none.
     NoChecks,
     Passed,
-    /// The names of those that failed, as the forge says them.
-    Failed {
-        checks: BTreeSet<String>,
-    },
-    Running,
+    /// One failed. Others may still run.
+    Failed(FailedChecks),
+    /// The forge says no more than that one still runs. Some may have failed all the same.
+    Running(FailedChecks),
     /// The forge did not say it, or in a word that this komrade does not know.
     #[serde(other)]
     NotSaid,
+}
+
+/// The checks of a head that failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedChecks {
+    /// By the names that their forge gives them, in order. Two of one name are there twice.
+    pub named: Vec<String>,
+    /// How many failed besides, which the forge does not name.
+    pub unnamed: u32,
 }
 
 /// How the reviews on its forge stand of a pull request that can be merged.
@@ -163,7 +170,36 @@ impl fmt::Display for StopsMerge {
     }
 }
 
-/// Why nothing was merged, why it is not said whether it can be, or that it is not known whether it was.
+/// Why it is not said whether a pull request can be merged.
+///
+/// With `serde`: `{ "error": "forge-cannot-merge" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum CanMergeError {
+    #[error("review knows no change `{branch}` of `{repository}`")]
+    UnknownChange {
+        repository: Repository,
+        branch: String,
+    },
+    /// None that is open. Or the forge has it no more, or I may not read it.
+    #[error("`{branch}` of `{repository}` has no open pull request")]
+    NoPullRequest {
+        repository: Repository,
+        branch: String,
+    },
+    #[error("its forge cannot merge")]
+    ForgeCannotMerge,
+    #[error("its forge is switched off")]
+    SwitchedOff,
+    /// It may be that the forge asks to wait, and until when.
+    #[error("{reason}")]
+    NotAnswered { reason: String },
+    /// A session asked. Only I merge.
+    #[error("only you can merge")]
+    NotYours,
+}
+
+/// Why nothing was merged, or that it is not known whether it was.
 ///
 /// With `serde`: `{ "error": "stopped", "by": "conflicts" }`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
@@ -216,10 +252,10 @@ pub enum MergeError {
     Refused { reason: String },
     #[error("its forge is switched off")]
     SwitchedOff,
-    /// Nothing was merged.
+    /// Nothing was sent. It may be that the forge asks to wait, and until when.
     #[error("{reason}")]
     NotAnswered { reason: String },
-    /// It may be merged. What the forge says of the pull request next tells it.
+    /// It may be merged, or be merged yet. What the forge says of the pull request next tells it.
     #[error("it is not known whether it was merged: {reason}")]
     NotKnown { reason: String },
     /// The method is one that this daemon does not know.

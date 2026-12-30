@@ -7,7 +7,7 @@ use crate::commits::CommitRange;
 use crate::contracts::ReadError;
 use crate::item::{ItemText, ItemTextError};
 use crate::marks::ViewState;
-use crate::merging::{MergeError, MergeWhat, Mergeable};
+use crate::merging::{CanMergeError, MergeError, MergeWhat, Mergeable};
 use crate::pull_request::CheckedBranch;
 use crate::vocabulary::CommitId;
 
@@ -81,7 +81,7 @@ pub enum Answer {
     /// Each branch that was asked about, in the order it was asked in.
     PullRequestsChecked(Vec<CheckedBranch>),
     ItemTextRead(Result<ItemText, ItemTextError>),
-    CanMerge(Result<Mergeable, MergeError>),
+    CanMerge(Result<Mergeable, CanMergeError>),
     Merged(Result<(), MergeError>),
 }
 

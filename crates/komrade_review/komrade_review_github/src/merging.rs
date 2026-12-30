@@ -2,8 +2,9 @@
 
 use komrade_github::{FullCommitId, GitHubMerges, HeadChecksAre, Merge, MergeError, ReviewsAre};
 use komrade_review::{
-    BranchName, ChecksAtMerge, CommitId, FeedError, MergeMethod, MergeStands, MergeWhat, Mergeable,
-    MergeableError, NotMerged, PullRequestId, PullRequestMerge, ReviewsAtMerge, StopsMerge,
+    BranchName, ChecksAtMerge, CommitId, FailedChecks, FeedError, MergeMethod, MergeStands,
+    MergeWhat, Mergeable, MergeableError, NotMerged, PullRequestId, PullRequestMerge,
+    ReviewsAtMerge, StopsMerge,
 };
 
 use crate::feed::{asked, items};
@@ -17,10 +18,11 @@ impl<G: GitHubMerges> GitHubMerging<G> {
     pub fn new(github: G) -> Self {
         Self { github }
     }
-}
 
-impl<G: GitHubMerges> PullRequestMerge for GitHubMerging<G> {
-    async fn mergeable(&self, pull_request: PullRequestId) -> Result<Mergeable, MergeableError> {
+    async fn ask(
+        &self,
+        pull_request: &PullRequestId,
+    ) -> Result<komrade_github::Mergeable, MergeableError> {
         let repository = items::name_of(&pull_request.repository);
         let number = pull_request.number.get();
         let answer = self.github.mergeable(number, &repository).await;
@@ -33,47 +35,63 @@ impl<G: GitHubMerges> PullRequestMerge for GitHubMerging<G> {
                 error: asked::feed_error((*error).clone()),
             }
         })?;
-        mergeable(found.ok_or(MergeableError::NoPullRequest)?)
+        found.ok_or(MergeableError::NoPullRequest)
+    }
+}
+
+impl<G: GitHubMerges> PullRequestMerge for GitHubMerging<G> {
+    async fn mergeable(&self, pull_request: PullRequestId) -> Result<Mergeable, MergeableError> {
+        mergeable(self.ask(&pull_request).await?)
     }
 
     async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> Result<(), NotMerged> {
-        let not_sent = |reason: &str| NotMerged::NotAnswered {
-            error: FeedError::Unreachable {
-                reason: reason.into(),
-            },
-        };
+        let repository = items::name_of(&pull_request.repository);
+        let found = self.ask(&pull_request).await.map_err(not_asked)?;
+        let is_called = found.repository.clone();
+        what.may_be_merged(&mergeable(found).map_err(not_asked)?)?;
+        // GitHub answers a question to an older name too, and takes no merge to one.
+        if !is_called.eq_ignore_ascii_case(&repository.to_string()) {
+            return Err(NotMerged::Refused {
+                reason: format!("the repository is called `{is_called}` now"),
+            });
+        }
         let merge = Merge {
-            repository: items::name_of(&pull_request.repository),
+            repository,
             number: pull_request.number.get(),
-            head: FullCommitId::new(what.head.to_string())
-                .map_err(|_| not_sent("the head is no whole name of a commit"))?,
-            base: what.base.to_string(),
+            head: FullCommitId::new(what.head.to_string()).map_err(|error| {
+                NotMerged::NotAnswered {
+                    error: FeedError::Unreachable {
+                        reason: format!("GitHub was not asked: {error}"),
+                    },
+                }
+            })?,
             method: match what.method {
                 MergeMethod::Merge => komrade_github::MergeMethod::Merge,
                 MergeMethod::Squash => komrade_github::MergeMethod::Squash,
                 MergeMethod::Rebase => komrade_github::MergeMethod::Rebase,
             },
-            checks: match what.checks {
-                ChecksAtMerge::NoChecks => HeadChecksAre::NoChecks,
-                ChecksAtMerge::Passed => HeadChecksAre::Passed,
-                ChecksAtMerge::Failed { checks } => HeadChecksAre::Failed { checks },
-                ChecksAtMerge::Running => HeadChecksAre::Running,
-                ChecksAtMerge::NotSaid => HeadChecksAre::NotSaid,
-            },
-            reviews: match what.reviews {
-                ReviewsAtMerge::NoneAgainst => ReviewsAre::NoneAgainst,
-                ReviewsAtMerge::ChangesRequested => ReviewsAre::ChangesRequested,
-                ReviewsAtMerge::NotSaid => ReviewsAre::NotSaid,
-            },
         };
-        self.github.merge(&merge).await.map_err(not_merged)
+        let Err(error) = self.github.merge(&merge).await else {
+            return Ok(());
+        };
+        let error = not_merged(error);
+        if !error.leaves_open_whether_it_is_merged() {
+            return Err(error);
+        }
+        match self.mergeable(pull_request).await {
+            Ok(after) => what.came_to(error, &after),
+            // Without an answer it stays with what is known.
+            Err(_) => Err(error),
+        }
     }
 }
 
-/// GitHub named a commit or a branch by what is no name of one.
-fn unreadable() -> FeedError {
-    FeedError::Unreachable {
-        reason: "GitHub names a head or a base that is none".into(),
+/// Nothing was sent, since GitHub did not say whether it can be merged.
+fn not_asked(error: MergeableError) -> NotMerged {
+    match error {
+        MergeableError::CannotMerge => NotMerged::CannotMerge,
+        MergeableError::NoPullRequest => NotMerged::NoPullRequest,
+        MergeableError::NotAnswered { error } => NotMerged::NotAnswered { error },
     }
 }
 
@@ -81,7 +99,9 @@ fn mergeable(found: komrade_github::Mergeable) -> Result<Mergeable, MergeableErr
     let head = CommitId::new(&found.head).ok();
     let named = head.zip(BranchName::new(&found.base).ok());
     let (head, base) = named.ok_or_else(|| MergeableError::NotAnswered {
-        error: unreadable(),
+        error: FeedError::Unreachable {
+            reason: "GitHub names a head or a base that is none".into(),
+        },
     })?;
     Ok(Mergeable {
         head,
@@ -98,30 +118,27 @@ fn mergeable(found: komrade_github::Mergeable) -> Result<Mergeable, MergeableErr
 fn stands(stands: komrade_github::MergeStands) -> MergeStands {
     match stands {
         komrade_github::MergeStands::Ready { checks, reviews } => MergeStands::Ready {
-            checks: checks_are(checks),
-            reviews: reviews_are(reviews),
+            checks: match checks {
+                HeadChecksAre::NoChecks => ChecksAtMerge::NoChecks,
+                HeadChecksAre::Passed => ChecksAtMerge::Passed,
+                HeadChecksAre::Failed(checks) => ChecksAtMerge::Failed(failed(checks)),
+                HeadChecksAre::Running(checks) => ChecksAtMerge::Running(failed(checks)),
+                HeadChecksAre::NotSaid => ChecksAtMerge::NotSaid,
+            },
+            reviews: match reviews {
+                ReviewsAre::NoneAgainst => ReviewsAtMerge::NoneAgainst,
+                ReviewsAre::ChangesRequested => ReviewsAtMerge::ChangesRequested,
+                ReviewsAre::NotSaid => ReviewsAtMerge::NotSaid,
+            },
         },
         komrade_github::MergeStands::Merged => MergeStands::Merged,
         komrade_github::MergeStands::Stopped { by } => MergeStands::Stopped { by: stops(by) },
     }
 }
 
-fn checks_are(checks: HeadChecksAre) -> ChecksAtMerge {
-    match checks {
-        HeadChecksAre::NoChecks => ChecksAtMerge::NoChecks,
-        HeadChecksAre::Passed => ChecksAtMerge::Passed,
-        HeadChecksAre::Failed { checks } => ChecksAtMerge::Failed { checks },
-        HeadChecksAre::Running => ChecksAtMerge::Running,
-        HeadChecksAre::NotSaid => ChecksAtMerge::NotSaid,
-    }
-}
-
-fn reviews_are(reviews: ReviewsAre) -> ReviewsAtMerge {
-    match reviews {
-        ReviewsAre::NoneAgainst => ReviewsAtMerge::NoneAgainst,
-        ReviewsAre::ChangesRequested => ReviewsAtMerge::ChangesRequested,
-        ReviewsAre::NotSaid => ReviewsAtMerge::NotSaid,
-    }
+fn failed(checks: komrade_github::FailedChecks) -> FailedChecks {
+    let komrade_github::FailedChecks { named, unnamed } = checks;
+    FailedChecks { named, unnamed }
 }
 
 fn stops(by: komrade_github::StopsMerge) -> StopsMerge {
@@ -144,26 +161,15 @@ fn stops(by: komrade_github::StopsMerge) -> StopsMerge {
 }
 
 fn not_merged(error: MergeError) -> NotMerged {
-    let unreadable = || NotMerged::NotAnswered {
-        error: unreadable(),
-    };
     match error {
         MergeError::NotAsked { error } => NotMerged::NotAnswered {
             error: asked::feed_error(error),
         },
         MergeError::NotThere => NotMerged::NoPullRequest,
-        MergeError::MergedAlready { head } => CommitId::new(&head)
-            .map_or_else(|_| unreadable(), |head| NotMerged::MergedAlready { head }),
-        MergeError::AnotherHead => NotMerged::AnotherHead,
-        MergeError::AnotherBase { now } => BranchName::new(&now)
-            .map_or_else(|_| unreadable(), |now| NotMerged::AnotherBase { now }),
-        MergeError::Stopped { by } => NotMerged::Stopped { by: stops(by) },
-        MergeError::OtherChecks { now } => NotMerged::OtherChecks {
-            now: checks_are(now),
+        MergeError::NoRight => NotMerged::Stopped {
+            by: StopsMerge::NoRight,
         },
-        MergeError::OtherReviews { now } => NotMerged::OtherReviews {
-            now: reviews_are(now),
-        },
+        MergeError::AnotherHead => NotMerged::AnotherHead { now: None },
         MergeError::Refused { reason } => NotMerged::Refused { reason },
         MergeError::NotKnown { reason } => NotMerged::NotKnown { reason },
     }
@@ -171,6 +177,7 @@ fn not_merged(error: MergeError) -> NotMerged {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     use komrade_github::{Answer, AskError, RepositoryName, Spent};
@@ -180,11 +187,23 @@ mod tests {
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
 
-    /// GitHub that says `found` of every pull request, and `merged` of every merge, which it holds.
+    type Found = Result<Option<komrade_github::Mergeable>, AskError>;
+
+    /// GitHub that says each of `found` in turn, and `merged` of every merge, which it holds.
     struct GitHub {
-        found: Result<Option<komrade_github::Mergeable>, AskError>,
+        found: Mutex<VecDeque<Found>>,
         merged: Result<(), MergeError>,
         merges: Mutex<Vec<Merge>>,
+    }
+
+    impl GitHub {
+        fn new(found: impl IntoIterator<Item = Found>, merged: Result<(), MergeError>) -> Self {
+            Self {
+                found: Mutex::new(found.into_iter().collect()),
+                merged,
+                merges: Mutex::default(),
+            }
+        }
     }
 
     impl GitHubMerges for &GitHub {
@@ -194,8 +213,9 @@ mod tests {
             repository: &RepositoryName,
         ) -> Answer<Option<komrade_github::Mergeable>> {
             assert_eq!((number, repository.to_string()), (4, "acme/widgets".into()));
+            let found = self.found.lock().unwrap().pop_front();
             Answer {
-                found: self.found.clone().map_err(exn::Exn::new),
+                found: found.expect("a question less").map_err(exn::Exn::new),
                 spent: Spent::NotSaid,
             }
         }
@@ -206,18 +226,6 @@ mod tests {
         }
     }
 
-    fn github(merged: Result<(), MergeError>) -> GitHub {
-        GitHub {
-            found: Ok(None),
-            merged,
-            merges: Mutex::default(),
-        }
-    }
-
-    fn failed() -> std::collections::BTreeSet<String> {
-        ["CI / test".to_owned()].into()
-    }
-
     fn pull_request() -> PullRequestId {
         PullRequestId {
             repository: "github.com/acme/widgets".parse().unwrap(),
@@ -225,26 +233,56 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn whether_it_can_be_merged_is_what_github_says() {
-        let said = |head: &str| komrade_github::Mergeable {
-            repository: "acme/widgets".into(),
+    fn said(head: &str) -> komrade_github::Mergeable {
+        komrade_github::Mergeable {
+            repository: "Acme/widgets".into(),
             head: head.into(),
             base: "main".into(),
             method: komrade_github::MergeMethod::Rebase,
             stands: komrade_github::MergeStands::Ready {
-                checks: HeadChecksAre::Failed { checks: failed() },
+                checks: HeadChecksAre::Failed(komrade_github::FailedChecks {
+                    named: vec!["CI / test (push)".into()],
+                    unnamed: 1,
+                }),
                 reviews: ReviewsAre::ChangesRequested,
             },
-        };
-        let ready = Mergeable {
+        }
+    }
+
+    fn is_merged() -> komrade_github::Mergeable {
+        komrade_github::Mergeable {
+            stands: komrade_github::MergeStands::Merged,
+            ..said(HEAD)
+        }
+    }
+
+    fn what() -> MergeWhat {
+        MergeWhat {
             head: CommitId::new(HEAD).unwrap(),
             base: BranchName::new("main").unwrap(),
+            method: MergeMethod::Squash,
+            checks: ChecksAtMerge::Failed(FailedChecks {
+                named: vec!["CI / test (push)".into()],
+                unnamed: 1,
+            }),
+            reviews: ReviewsAtMerge::ChangesRequested,
+        }
+    }
+
+    #[tokio::test]
+    async fn whether_it_can_be_merged_is_what_github_says() {
+        let MergeWhat {
+            head,
+            base,
+            checks,
+            reviews,
+            ..
+        } = what();
+        let ready = Mergeable {
+            head,
+            base,
             method: MergeMethod::Rebase,
-            stands: MergeStands::Ready {
-                checks: ChecksAtMerge::Failed { checks: failed() },
-                reviews: ReviewsAtMerge::ChangesRequested,
-            },
+            stands: MergeStands::Ready { checks, reviews },
         };
         let not_answered = |error| Err(MergeableError::NotAnswered { error });
         let no_commit = FeedError::Unreachable {
@@ -259,10 +297,7 @@ mod tests {
                 not_answered(FeedError::NotSignedIn),
             ),
         ] {
-            let github = GitHub {
-                found,
-                ..github(Ok(()))
-            };
+            let github = GitHub::new([found], Ok(()));
             let merging = GitHubMerging::new(&github);
             assert_eq!(merging.mergeable(pull_request()).await, expected);
             assert_eq!(*github.merges.lock().unwrap(), []);
@@ -270,78 +305,99 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_merge_names_what_i_saw_and_what_github_refuses_is_a_case_each() {
-        let reason = || "it said so".to_owned();
-        for (merged, expected) in [
-            (Ok(()), Ok(())),
-            (Err(MergeError::AnotherHead), Err(NotMerged::AnotherHead)),
+    async fn nothing_is_sent_when_it_is_not_what_i_saw_or_github_does_not_say() {
+        let blocked = komrade_github::Mergeable {
+            stands: komrade_github::MergeStands::Stopped {
+                by: komrade_github::StopsMerge::ReviewMissing,
+            },
+            ..said(HEAD)
+        };
+        let by = StopsMerge::ReviewMissing;
+        let renamed = komrade_github::Mergeable {
+            repository: "acme/gadgets".into(),
+            ..said(HEAD)
+        };
+        let reason = "the repository is called `acme/gadgets` now".into();
+        let next = "2".repeat(40);
+        let now = Some(CommitId::new(&next).unwrap());
+        for (found, expected) in [
+            (Ok(Some(blocked)), NotMerged::Stopped { by }),
+            (Ok(Some(said(&next))), NotMerged::AnotherHead { now }),
+            (Ok(Some(renamed)), NotMerged::Refused { reason }),
+            (Ok(None), NotMerged::NoPullRequest),
             (
-                Err(MergeError::Stopped {
-                    by: komrade_github::StopsMerge::NoRight,
-                }),
+                Err(AskError::NotSignedIn),
+                NotMerged::NotAnswered {
+                    error: FeedError::NotSignedIn,
+                },
+            ),
+        ] {
+            let github = GitHub::new([found], Ok(()));
+            let merging = GitHubMerging::new(&github);
+            let merged = merging.merge(pull_request(), what()).await;
+            assert_eq!(merged, Err(expected));
+            assert_eq!(*github.merges.lock().unwrap(), []);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_merge_is_sent_once_and_what_came_of_it_is_asked_when_it_is_open() {
+        let reason = || "it said so".to_owned();
+        let refused = || MergeError::Refused { reason: reason() };
+        let not_known = || MergeError::NotKnown { reason: reason() };
+        let head = CommitId::new(HEAD).unwrap();
+        for (merged, after, expected) in [
+            (Ok(()), None, Ok(())),
+            (
+                Err(MergeError::NoRight),
+                None,
                 Err(NotMerged::Stopped {
                     by: StopsMerge::NoRight,
                 }),
             ),
             (
-                Err(MergeError::OtherChecks {
-                    now: HeadChecksAre::Running,
-                }),
-                Err(NotMerged::OtherChecks {
-                    now: ChecksAtMerge::Running,
-                }),
-            ),
-            (
-                Err(MergeError::OtherReviews {
-                    now: ReviewsAre::NotSaid,
-                }),
-                Err(NotMerged::OtherReviews {
-                    now: ReviewsAtMerge::NotSaid,
-                }),
-            ),
-            (
-                Err(MergeError::MergedAlready { head: HEAD.into() }),
-                Err(NotMerged::MergedAlready {
-                    head: CommitId::new(HEAD).unwrap(),
-                }),
-            ),
-            (
-                Err(MergeError::AnotherBase {
-                    now: "release".into(),
-                }),
-                Err(NotMerged::AnotherBase {
-                    now: BranchName::new("release").unwrap(),
-                }),
-            ),
-            (Err(MergeError::NotThere), Err(NotMerged::NoPullRequest)),
-            (
-                Err(MergeError::Refused { reason: reason() }),
-                Err(NotMerged::Refused { reason: reason() }),
+                Err(MergeError::NotThere),
+                None,
+                Err(NotMerged::NoPullRequest),
             ),
             (
                 Err(MergeError::NotAsked {
                     error: AskError::NotSignedIn,
                 }),
+                None,
                 Err(NotMerged::NotAnswered {
                     error: FeedError::NotSignedIn,
                 }),
             ),
             (
-                Err(MergeError::NotKnown { reason: reason() }),
+                Err(MergeError::AnotherHead),
+                Some(Ok(Some(said(HEAD)))),
+                Err(NotMerged::AnotherHead { now: None }),
+            ),
+            (
+                Err(refused()),
+                Some(Ok(Some(said(HEAD)))),
+                Err(NotMerged::Refused { reason: reason() }),
+            ),
+            (
+                Err(refused()),
+                Some(Ok(Some(is_merged()))),
+                Err(NotMerged::MergedAlready { head }),
+            ),
+            (Err(not_known()), Some(Ok(Some(is_merged()))), Ok(())),
+            (
+                Err(not_known()),
+                Some(Err(AskError::NotSignedIn)),
                 Err(NotMerged::NotKnown { reason: reason() }),
             ),
         ] {
-            let github = github(merged);
+            let github = GitHub::new([Ok(Some(said(HEAD)))].into_iter().chain(after), merged);
             let merging = GitHubMerging::new(&github);
-            let what = MergeWhat {
-                head: CommitId::new(HEAD).unwrap(),
-                base: BranchName::new("main").unwrap(),
-                method: MergeMethod::Squash,
-                checks: ChecksAtMerge::Failed { checks: failed() },
-                reviews: ReviewsAtMerge::ChangesRequested,
-            };
-            let merged = merging.merge(pull_request(), what);
-            assert_eq!(merged.await, expected);
+
+            let merged = merging.merge(pull_request(), what()).await;
+
+            assert_eq!(merged, expected);
+            assert_eq!(*github.found.lock().unwrap(), [], "each was asked");
             let sent = Merge {
                 repository: RepositoryName {
                     owner: "acme".into(),
@@ -349,10 +405,7 @@ mod tests {
                 },
                 number: 4,
                 head: FullCommitId::new(HEAD).unwrap(),
-                base: "main".into(),
                 method: komrade_github::MergeMethod::Squash,
-                checks: HeadChecksAre::Failed { checks: failed() },
-                reviews: ReviewsAre::ChangesRequested,
             };
             assert_eq!(*github.merges.lock().unwrap(), [sent]);
         }

@@ -3,14 +3,14 @@
 //! I merge what I saw: its head, its base and the method. A merge that was sent is never sent again: when no answer came,
 //! it may have happened.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::change::ChangeId;
 use crate::contracts::FeedError;
 use crate::pull_request::PullRequestId;
 use crate::request::Ticket;
-use crate::vocabulary::{BranchName, CommitId, ForgeHost};
+use crate::vocabulary::{BranchName, CommitId, ForgeHost, Timestamp};
 
 /// What a forge says of a pull request that I may want to merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,11 +30,92 @@ pub struct MergeWhat {
     pub head: CommitId,
     pub base: BranchName,
     pub method: MergeMethod,
-    /// No rule asks for them, so the forge would merge over one that failed after I looked. They may have passed since, but none may have
-    /// failed that I did not see.
+    /// No rule asks for them, so the forge would merge over one that failed after I looked. They may have passed since.
     pub checks: ChecksAtMerge,
     /// The same of a review. None may be against it any more.
     pub reviews: ReviewsAtMerge,
+}
+
+impl NotMerged {
+    /// Whether it was sent to its forge and may be merged by now all the same, by it or by another merge.
+    pub fn leaves_open_whether_it_is_merged(&self) -> bool {
+        match self {
+            Self::AnotherHead { .. } | Self::Refused { .. } | Self::NotKnown { .. } => true,
+            Self::CannotMerge
+            | Self::NoPullRequest
+            | Self::MergedAlready { .. }
+            | Self::AnotherBase { .. }
+            | Self::Stopped { .. }
+            | Self::OtherChecks { .. }
+            | Self::OtherReviews { .. }
+            | Self::NotAnswered { .. } => false,
+        }
+    }
+}
+
+impl MergeWhat {
+    /// Whether it is still what I saw, by what the forge says of it now. A forge may let me merge past a rule, and it does
+    /// not know what I saw, so whoever merges asks this right before.
+    ///
+    /// # Errors
+    ///
+    /// It is over, it is somewhere else, something stands in the way, or something came up against it that I did not see.
+    pub fn may_be_merged(&self, forge: &Mergeable) -> Result<(), NotMerged> {
+        match &forge.stands {
+            // What is over says so, whatever it is at now.
+            MergeStands::Merged => Err(NotMerged::MergedAlready {
+                head: forge.head.clone(),
+            }),
+            MergeStands::Stopped {
+                by: by @ StopsMerge::Closed,
+            } => Err(NotMerged::Stopped { by: *by }),
+            MergeStands::Stopped { by } => {
+                self.is_there(forge)?;
+                Err(NotMerged::Stopped { by: *by })
+            }
+            MergeStands::Ready { checks, reviews } => {
+                self.is_there(forge)?;
+                if checks.are_against_what_i_saw(&self.checks) {
+                    let now = checks.clone();
+                    return Err(NotMerged::OtherChecks { now });
+                }
+                if *reviews != self.reviews && *reviews != ReviewsAtMerge::NoneAgainst {
+                    return Err(NotMerged::OtherReviews { now: *reviews });
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether the pull request has the head and the base that I saw.
+    fn is_there(&self, forge: &Mergeable) -> Result<(), NotMerged> {
+        if forge.head != self.head {
+            let now = Some(forge.head.clone());
+            return Err(NotMerged::AnotherHead { now });
+        }
+        if forge.base != self.base {
+            let now = forge.base.clone();
+            return Err(NotMerged::AnotherBase { now });
+        }
+        Ok(())
+    }
+
+    /// What came of a merge that was sent and ended with `error`, by what the forge says of the pull request after it.
+    ///
+    /// # Errors
+    ///
+    /// It is not merged, or another merge did it. One that is still open proves nothing: the forge may be at it.
+    pub fn came_to(&self, error: NotMerged, forge: &Mergeable) -> Result<(), NotMerged> {
+        match forge.stands {
+            MergeStands::Ready { .. } | MergeStands::Stopped { .. } => Err(error),
+            MergeStands::Merged => match error {
+                NotMerged::NotKnown { .. } if self.is_there(forge).is_ok() => Ok(()),
+                _ => Err(NotMerged::MergedAlready {
+                    head: forge.head.clone(),
+                }),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,13 +147,53 @@ pub enum ChecksAtMerge {
     /// It has none.
     NoChecks,
     Passed,
-    /// The names of those that failed, as the forge says them.
-    Failed {
-        checks: BTreeSet<String>,
-    },
-    Running,
+    /// One failed. Others may still run.
+    Failed(FailedChecks),
+    /// The forge says no more than that one still runs. Some may have failed all the same.
+    Running(FailedChecks),
     /// The forge did not say it.
     NotSaid,
+}
+
+impl ChecksAtMerge {
+    /// Whether something speaks against a merge in these that I did not see in `seen`. No rule asks for any of it, so
+    /// the forge would merge.
+    fn are_against_what_i_saw(&self, seen: &Self) -> bool {
+        let nothing = FailedChecks::default();
+        let seen_failed = match seen {
+            Self::Failed(failed) | Self::Running(failed) => failed,
+            Self::NoChecks | Self::Passed | Self::NotSaid => &nothing,
+        };
+        match self {
+            Self::Passed => false,
+            Self::Failed(failed) => failed.has_more_than(seen_failed),
+            Self::Running(failed) => {
+                !matches!(seen, Self::Running(_)) || failed.has_more_than(seen_failed)
+            }
+            Self::NoChecks | Self::NotSaid => self != seen,
+        }
+    }
+}
+
+/// The checks of a head that failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FailedChecks {
+    /// By the names that their forge gives them, in order. Two of one name are there twice.
+    pub named: Vec<String>,
+    /// How many failed besides, which the forge does not name.
+    pub unnamed: u32,
+}
+
+impl FailedChecks {
+    /// Whether one failed here that is not in `seen`.
+    fn has_more_than(&self, seen: &Self) -> bool {
+        let count = |failed: &Self, name: &String| {
+            let named = failed.named.iter().filter(|it| *it == name);
+            named.count()
+        };
+        let mut named = self.named.iter();
+        self.unnamed > seen.unnamed || named.any(|name| count(self, name) > count(seen, name))
+    }
 }
 
 /// How the reviews on its forge stand of a pull request that can be merged.
@@ -148,9 +269,10 @@ pub enum NotMerged {
     /// It was merged before, with its head at this commit.
     #[error("the pull request was merged already")]
     MergedAlready { head: CommitId },
-    /// The head of the pull request is another one than the merge names.
+    /// The head of the pull request is another one than the merge names. `now` is `None` when the forge said so as it
+    /// refused.
     #[error("the pull request is at another commit by now")]
-    AnotherHead,
+    AnotherHead { now: Option<CommitId> },
     #[error("the pull request merges into `{now}` now")]
     AnotherBase { now: BranchName },
     #[error("{by}")]
@@ -165,12 +287,26 @@ pub enum NotMerged {
     /// The forge did not take the request, so nothing was merged.
     #[error("{error}")]
     NotAnswered { error: FeedError },
-    /// The forge has the request, and did not say what came of it.
+    /// The forge may have the request, and did not say what came of it.
     #[error("it is not known whether it was merged: {reason}")]
     NotKnown { reason: String },
 }
 
-/// Why review did not merge, does not say whether it can, or does not know whether it did.
+/// Why review does not say whether the pull request of a change can be merged.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CanMergeError {
+    #[error("review knows no change `{change}`")]
+    UnknownChange { change: ChangeId },
+    /// None that is open. Or the forge has it no more, or I may not read it.
+    #[error("`{change}` has no open pull request")]
+    NoPullRequest { change: ChangeId },
+    #[error("its forge cannot merge")]
+    ForgeCannotMerge,
+    #[error("{error}")]
+    NotAnswered { error: FeedError },
+}
+
+/// Why review did not merge, or does not know whether it did.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MergeError {
     #[error("review knows no change `{change}`")]
@@ -217,82 +353,94 @@ pub enum MergeError {
 /// Who waits for a forge to say whether something can be merged, or to merge it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Merging {
-    waits: BTreeMap<Ticket, Waits>,
+    asks: BTreeMap<Ticket, ChangeId>,
+    merges: BTreeMap<Ticket, Merges>,
     /// The merges that a forge is still at, though I was told that it is not known whether they were merged.
-    late: BTreeMap<Ticket, Late>,
+    late: BTreeMap<Ticket, PullRequestId>,
+    /// Until when a forge asked to wait, as it was asked here.
+    waits: BTreeMap<ForgeHost, Timestamp>,
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Late {
-    pub(crate) host: ForgeHost,
-    pull_request: PullRequestId,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct Waits {
+pub(crate) struct Merges {
     pub(crate) change: ChangeId,
-    pub(crate) host: ForgeHost,
     pub(crate) pull_request: PullRequestId,
-    pub(crate) wants: WantsOfMerge,
+    pub(crate) what: MergeWhat,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum WantsOfMerge {
-    /// To know whether it can be merged.
-    ToKnow,
-    /// To have it merged as I saw it.
-    Merge(MergeWhat),
+/// A merge that ended.
+pub(crate) enum Ended {
+    /// Somebody waits for it.
+    InTime(Merges),
+    /// I was told that it is not known.
+    Late(PullRequestId),
 }
 
 impl Merging {
     /// Whether `pull_request` is being merged, also when nobody waits for it any more.
     pub(crate) fn is_on_its_way(&self, pull_request: &PullRequestId) -> bool {
-        let merges = |it: &&Waits| matches!(it.wants, WantsOfMerge::Merge(_));
-        let merging = self.waits.values().filter(merges);
-        let late = self.late.values().map(|it| &it.pull_request);
+        let merging = self.merges.values().map(|it| &it.pull_request);
         merging
-            .map(|it| &it.pull_request)
-            .chain(late)
+            .chain(self.late.values())
             .any(|it| it == pull_request)
     }
 
-    pub(crate) fn wait(&mut self, id: Ticket, waits: Waits) {
-        self.waits.insert(id, waits);
+    pub(crate) fn asked(&mut self, id: Ticket, change: ChangeId) {
+        self.asks.insert(id, change);
     }
 
-    /// Whoever waits for the merge `id` waits no longer. The host of its forge, when somebody waits for such a merge.
-    pub(crate) fn is_late(&mut self, id: Ticket) -> Option<ForgeHost> {
-        let waits = self.waits.get(&id)?;
-        let WantsOfMerge::Merge(_) = waits.wants else {
-            return None;
-        };
-        let Waits {
-            host, pull_request, ..
-        } = self.waits.remove(&id)?;
-        let late = Late {
-            host: host.clone(),
-            pull_request,
-        };
-        self.late.insert(id, late);
-        Some(host)
+    pub(crate) fn answered(&mut self, id: Ticket) -> Option<ChangeId> {
+        self.asks.remove(&id)
     }
 
-    /// The late merge `id` ended.
-    pub(crate) fn late_ended(&mut self, id: Ticket) -> Option<Late> {
-        self.late.remove(&id)
+    pub(crate) fn sent(&mut self, id: Ticket, merges: Merges) {
+        self.merges.insert(id, merges);
     }
 
-    pub(crate) fn answered(&mut self, id: Ticket) -> Option<Waits> {
-        self.waits.remove(&id)
+    /// Whoever waits for the merge `id` waits no longer. The change that it is of, when somebody waits for such a merge.
+    pub(crate) fn is_late(&mut self, id: Ticket) -> Option<ChangeId> {
+        let merges = self.merges.remove(&id)?;
+        self.late.insert(id, merges.pull_request);
+        Some(merges.change)
+    }
+
+    pub(crate) fn ended(&mut self, id: Ticket) -> Option<Ended> {
+        if let Some(merges) = self.merges.remove(&id) {
+            return Some(Ended::InTime(merges));
+        }
+        self.late.remove(&id).map(Ended::Late)
+    }
+
+    /// The forge of `host` said `error`, which may be that it asks to wait.
+    pub(crate) fn heard(&mut self, host: &ForgeHost, error: &FeedError) {
+        if let FeedError::AskedToWait { until } = error {
+            let waits = self.waits.entry(host.clone()).or_insert(*until);
+            *waits = (*waits).max(*until);
+        }
+    }
+
+    /// Until when the forge of `host` asked to wait, when that is after `now`.
+    pub(crate) fn waits_until(&self, host: &ForgeHost, now: Timestamp) -> Option<Timestamp> {
+        self.waits.get(host).copied().filter(|until| now < *until)
     }
 }
 
 /// What it means for `change` that its forge did not say whether it can be merged.
-pub(crate) fn not_said(change: ChangeId, error: MergeableError) -> MergeError {
+pub(crate) fn not_said(change: ChangeId, error: MergeableError) -> CanMergeError {
     match error {
-        MergeableError::CannotMerge => MergeError::ForgeCannotMerge,
-        MergeableError::NoPullRequest => MergeError::NoPullRequest { change },
-        MergeableError::NotAnswered { error } => MergeError::NotAnswered { error },
+        MergeableError::CannotMerge => CanMergeError::ForgeCannotMerge,
+        MergeableError::NoPullRequest => CanMergeError::NoPullRequest { change },
+        MergeableError::NotAnswered { error } => CanMergeError::NotAnswered { error },
+    }
+}
+
+/// What it means for a merge that its forge is not asked at all.
+pub(crate) fn not_asked(error: CanMergeError) -> MergeError {
+    match error {
+        CanMergeError::UnknownChange { change } => MergeError::UnknownChange { change },
+        CanMergeError::NoPullRequest { change } => MergeError::NoPullRequest { change },
+        CanMergeError::ForgeCannotMerge => MergeError::ForgeCannotMerge,
+        CanMergeError::NotAnswered { error } => MergeError::NotAnswered { error },
     }
 }
 
@@ -303,7 +451,7 @@ pub(crate) fn not_merged(change: ChangeId, what: MergeWhat, error: NotMerged) ->
         NotMerged::CannotMerge => MergeError::ForgeCannotMerge,
         NotMerged::NoPullRequest => MergeError::NoPullRequest { change },
         NotMerged::MergedAlready { head } => MergeError::MergedAlready { head },
-        NotMerged::AnotherHead => MergeError::AnotherHead { head, now: None },
+        NotMerged::AnotherHead { now } => MergeError::AnotherHead { head, now },
         NotMerged::AnotherBase { now } => MergeError::AnotherBase { base, now },
         NotMerged::Stopped { by } => MergeError::Stopped { by },
         NotMerged::OtherChecks { now } => MergeError::OtherChecks { now },

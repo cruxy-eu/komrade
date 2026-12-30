@@ -131,10 +131,10 @@ pub trait PullRequestMerge: Send + Sync {
     ) -> impl Future<Output = Result<Mergeable, MergeableError>> + Send;
 
     /// Merges `pull_request` when it is still `what` I saw, and only then. A forge may let me merge past a rule by the same
-    /// request, so an adapter asks [once more](Self::mergeable) right before, and sends nothing when something stands in
-    /// the way, or came up that I did not see. It is sent once: what came of a merge that got no answer is
-    /// [not known](NotMerged::NotKnown), and no adapter sends it again. After one that was refused or not answered it asks
-    /// whether the pull request is merged by now.
+    /// request, so an adapter asks [once more](Self::mergeable) right before, and sends it only when
+    /// [that is so](MergeWhat::may_be_merged). It is sent once: what came of a merge that got no answer is
+    /// [not known](NotMerged::NotKnown), and no adapter sends it again. After one that
+    /// [leaves it open](NotMerged::leaves_open_whether_it_is_merged) it asks [what came of it](MergeWhat::came_to).
     ///
     /// It ends in a time of the adapter's own. Whoever calls it lets it end, however long nobody waits any more.
     fn merge(
