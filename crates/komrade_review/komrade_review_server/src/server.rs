@@ -15,12 +15,12 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
-    DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead, FilesRead,
-    ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp,
-    MarkError, MergedAt, MergedBranch, NewSince, Output, PullRequestFeed, PullRequestNumber,
-    ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved,
-    ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords,
-    TitlesKnown,
+    CommitsSince, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead,
+    FilesRead, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore,
+    LookedUp, MarkError, MergedAt, MergedBranch, NewSince, Output, PullRequestFeed,
+    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded,
+    ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket,
+    TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -481,7 +481,7 @@ impl FeatureServer for ReviewServer {
                 self.ask(Request::Refresh { repository }).await
             }
             ReviewOperation::MarkRead(mark) => match wire::marked_read(&mark) {
-                Some((change, head)) => self.ask(Request::MarkRead { change, head }).await,
+                Some(request) => self.ask(request).await,
                 None => Reply::of::<MarkRead>(Err(api::MarkError::UnknownChange {
                     repository: mark.repository,
                     branch: mark.branch,
@@ -1515,17 +1515,17 @@ async fn what_is_new<C: ReviewContext>(
         .ok()?
 }
 
-/// Whether the clone of `repository` holds both ends of `range`. It is asked to count between them, which needs both, and
-/// reads no file.
+/// How many commits the clone of `repository` has from the one end of `range` to the other, for which it has to hold both.
+/// It reads no file.
 async fn look_for_commits<C: ReviewContext>(
     context: &C,
     repository: &Repository,
     range: &CommitRange,
-) -> Result<(), ReadError> {
+) -> Result<CommitsSince, ReadError> {
     let clones = context.clones();
     let counted = clones.count(repository, &range.base, &range.head).await;
-    counted.map(drop).map_err(|error| {
-        tracing::warn!(%repository, head = %range.head, ?error, "what I have seen of a change is not in the clone");
+    counted.map_err(|error| {
+        tracing::warn!(%repository, head = %range.head, ?error, "what I have seen or read of a change is not in the clone");
         (*error).clone()
     })
 }

@@ -24,7 +24,7 @@ pub(super) fn list(
     theme: &Theme,
     run: &Run,
 ) -> Div {
-    let moment = |at| komrade_hq_shell::words::moment(at, around.now, around.zone);
+    let moment = |at| around.clock.moment(at);
     let as_of = around.as_of.map(moment);
     let notice = words::notice(around.connection, as_of.as_deref());
     let notices = notice.into_iter().chain(list.trouble.clone());
@@ -252,7 +252,11 @@ fn row(row: &RowView, around: Around, theme: &Theme, run: &Run) -> Stateful<Div>
                         .flex_none()
                         .text_size(px(11.5))
                         .text_color(theme.faint)
-                        .child(words::when(row.last_at, around.now, around.zone)),
+                        .child(words::when(
+                            row.last_at,
+                            around.clock.now,
+                            around.clock.zone,
+                        )),
                 ),
         )
         .child(

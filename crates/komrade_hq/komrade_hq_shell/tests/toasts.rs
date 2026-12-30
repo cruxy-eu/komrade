@@ -3,7 +3,7 @@
 use chrono::TimeDelta;
 use komrade_hq_shell::{
     CopyButton, Shell, ShellCommand, ShellEffect, ShellInput, TOASTS_IN_SIGHT, Timestamp, Toast,
-    ToastCommand, ToastId, ToastSubject, ToastTone, WARNING_SHOWN_FOR,
+    ToastButton, ToastCommand, ToastId, ToastSubject, ToastTone, WARNING_SHOWN_FOR,
 };
 
 fn nine() -> Timestamp {
@@ -43,8 +43,14 @@ fn a_failure_stays_until_i_dismiss_it() {
     shell.handle(ShellInput::TimePassed, nine() + TimeDelta::days(1));
     assert_eq!(titles(&shell), ["failed"]);
 
-    run(&mut shell, failed, ToastCommand::Dismiss, nine());
+    let told = run(&mut shell, failed, ToastCommand::Dismiss, nine());
     assert_eq!(titles(&shell), Vec::<&str>::new());
+    let about = ToastSubject::new("failed");
+    assert_eq!(
+        told,
+        [ShellEffect::Dismissed(about)],
+        "who said it hears so"
+    );
 }
 
 #[test]
@@ -127,16 +133,33 @@ fn the_button_copies_its_text_and_the_toast_stays() {
         copies: "a command".to_owned(),
     };
     let failed = Toast {
-        button: Some(button),
+        button: Some(ToastButton::Copies(button)),
         ..toast("failed", ToastTone::Failed)
     };
     let failed = say(&mut shell, failed, nine());
     let text = "a command".to_owned();
     assert_eq!(
-        run(&mut shell, failed, ToastCommand::Copy, nine()),
+        run(&mut shell, failed, ToastCommand::Press, nine()),
         [ShellEffect::Copy { text }]
     );
     assert_eq!(titles(&shell), ["failed"]);
+}
+
+#[test]
+fn a_button_that_shows_something_says_what_the_toast_is_about_and_takes_it_away() {
+    let mut shell = Shell::new();
+    let label = "Show it";
+    let failed = Toast {
+        button: Some(ToastButton::Shows { label }),
+        ..toast("failed", ToastTone::Failed)
+    };
+    let about = failed.about.clone();
+    let failed = say(&mut shell, failed, nine());
+    assert_eq!(
+        run(&mut shell, failed, ToastCommand::Press, nine()),
+        [ShellEffect::ShowWhatIsSaid(about)]
+    );
+    assert_eq!(titles(&shell), Vec::<&str>::new());
 }
 
 #[test]

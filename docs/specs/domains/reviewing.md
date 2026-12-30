@@ -38,9 +38,16 @@ Review works that out for the local head and for the pushed head, each by itself
 
 - **Reading sets the mark to the head I had on the screen.**
   Opening a change reads it, when the [setting](hq.md#settings) says so.
-  Otherwise viewing its last file or marking it as seen does.
+  Otherwise viewing its last file does.
   The app sends `mark-read` in each case, so the setting stays a matter of the app.
   Review saves the marks, and says `ChangeRead`, with the change and that head.
+- *Assumed*: **marking a change as [seen](#seen-mark) reads it too**, up to the same head, whatever that setting says.
+  I have seen all of it, so no commit of it is new to me.
+  The app sends `mark-read` for that as well, once review has the seen mark.
+- **Seeing a change never takes the read mark back.**
+  The screen can have an earlier head than the one I read up to, as when the new one could not be fetched.
+  So that `mark-read` says that the mark only goes forward, and review asks its clone which of the two is later.
+  When git cannot tell, as after a rebase, the mark goes to a head that the change has now, and not to one from before.
 - **I can mark a change unread again.**
   `mark-unread` removes its read mark, and review says `ChangeMarkedUnread`.
   Every head of the change is unread again.
@@ -216,7 +223,7 @@ A rebase onto a newer base therefore shows nothing as new, and a force-push by a
 
 | The app shows | Meaning |
 |---|---|
-| **New** | Only the new files, and in them the new lines with a yellow edge. The default. |
+| **New** | Only the new files, and in them the new lines with a yellow edge. The default. A file with [something of mine that was not sent](hq.md#what-is-new-and-what-i-viewed) is there too. |
 | **All** | Every file. New lines keep their yellow edge. |
 | `2 of 3 new` | Where I am among the new files. |
 
@@ -481,6 +488,7 @@ Reply only when there is something to say, once and at the end: what they ask yo
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
+- **The first line of the text is the subject of the message**, and the rest its body.
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
   A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
@@ -489,9 +497,13 @@ Reply only when there is something to say, once and at the end: what they ask yo
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
   That needs neither the files nor the pull request, so it can end after that was closed.
+  It needs no workspace either: it goes to the address that it was taken for, because only the mail knows whether it went before.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
+- **One comment whose file cannot be read holds up the message of its change**, because nobody knows where it is now.
+  The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
+  The other changes of the workspace go all the same.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
