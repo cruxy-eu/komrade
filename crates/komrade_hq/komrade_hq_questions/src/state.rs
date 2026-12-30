@@ -32,6 +32,10 @@ use crate::writing::{Saying, Writing};
 /// How long the keys that answer rest at a question that came under them by itself, or changed.
 pub const ANSWERS_REST_FOR: TimeDelta = TimeDelta::milliseconds(700);
 
+/// How long the stream is cut off before a line over the questions says so. The line moves what is under it, and a daemon
+/// that starts again is back before.
+pub const CUT_OFF_IS_SAID_AFTER: TimeDelta = TimeDelta::seconds(2);
+
 /// How long a question has to stand there before a number answers it, when nothing takes the answer back.
 pub const FINAL_STANDS_FOR: TimeDelta = TimeDelta::seconds(1);
 
@@ -261,6 +265,7 @@ pub struct QuestionsView {
     pub terminals: Terminals,
     /// Why nobody can say that nothing is open.
     pub not_known: Option<NotKnown>,
+    pub cut_off: CutOff,
     pub kept: Kept,
     /// Whether more is decided than the rows say.
     pub has_older: bool,
@@ -305,6 +310,7 @@ impl Default for QuestionsView {
             is_at_later: false,
             terminals: Terminals::Known,
             not_known: Some(NotKnown::NotSaidYet),
+            cut_off: CutOff::Lasts,
             kept: Kept::NotSaidYet,
             has_older: false,
             not_read: None,
@@ -318,6 +324,15 @@ impl Default for QuestionsView {
             leaves: None,
         }
     }
+}
+
+/// For how long the stream of the questions is cut off, when it is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CutOff {
+    /// It may be back in a moment. A line would say so from `said_at` on.
+    JustNow { said_at: Timestamp },
+    #[default]
+    Lasts,
 }
 
 /// Whether the keys are in the field of the question.
@@ -497,6 +512,9 @@ impl QuestionsView {
     /// Why what is shown may have changed since, for a line over it. Where the silence would stand, that says it.
     pub fn may_be_old(&self) -> Option<NotKnown> {
         let why = self.not_known?;
+        if matches!(self.cut_off, CutOff::JustNow { .. }) {
+            return None;
+        }
         match why {
             NotKnown::Connecting { .. } | NotKnown::NoDaemon { .. } => {
                 self.instead_of_the_silence().is_none().then_some(why)
@@ -551,6 +569,7 @@ pub struct QuestionsState {
     field: Field,
     /// Until when no key answers, because the question came or changed under me.
     rests_until: Option<Timestamp>,
+    cut_off: CutOff,
     /// Since when I am at the question that I am at.
     stands_since: Option<Timestamp>,
     /// How many were last said to be open.
@@ -584,7 +603,11 @@ impl QuestionsState {
 
     /// When it has to be told that time passed, if it has to.
     pub fn wakes_at(&self) -> Option<Timestamp> {
-        let moves = self.moving.wakes_at().into_iter();
+        let line = match self.cut_off {
+            CutOff::JustNow { said_at } => Some(said_at),
+            CutOff::Lasts => None,
+        };
+        let moves = self.moving.wakes_at().into_iter().chain(line);
         moves.chain(self.answers.wakes_at()).min()
     }
 
@@ -682,6 +705,7 @@ impl QuestionsState {
             let last = self.log.read_the_last();
             events.extend(last.map(QuestionsEvent::LogAsked));
         }
+        self.cut_off = self.cut_off_at(now);
         self.renew(list);
         if self.shown != Shown::Briefing {
             self.moving.stop();
@@ -1281,6 +1305,22 @@ impl QuestionsState {
         }
     }
 
+    fn cut_off_at(&self, now: Timestamp) -> CutOff {
+        let stands = self.answers.stands();
+        let since = stands.live_at.filter(|_| match stands.connection {
+            Connection::Connecting | Connection::NoDaemon => true,
+            Connection::Live | Connection::NotServed | Connection::NotKnown => false,
+        });
+        match since {
+            // The clock may have been set back.
+            Some(since) if (since..since + CUT_OFF_IS_SAID_AFTER).contains(&now) => {
+                let said_at = since + CUT_OFF_IS_SAID_AFTER;
+                CutOff::JustNow { said_at }
+            }
+            Some(_) | None => CutOff::Lasts,
+        }
+    }
+
     /// Why nobody can say that nothing is open.
     fn not_known(&self) -> Option<NotKnown> {
         let Stands {
@@ -1357,6 +1397,7 @@ impl QuestionsState {
                 None => Terminals::Known,
             },
             not_known,
+            cut_off: self.cut_off,
             kept: self.log.kept(),
             has_older: self.log.has_older(),
             not_read: match self.filter {
