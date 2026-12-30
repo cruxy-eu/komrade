@@ -17,4 +17,5 @@ komrade_text.workspace = true
 thiserror.workspace = true
 
 [package.metadata.komrade]
+domain = "questions"
 io_features = ["memory"]

@@ -22,4 +22,5 @@ komrade_walkie_talkie = { workspace = true, features = ["memory"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [package.metadata.komrade]
+domain = "walkie_talkie"
 io_features = ["memory"]

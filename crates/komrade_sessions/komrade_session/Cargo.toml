@@ -22,5 +22,6 @@ komrade_agents.workspace = true
 proptest.workspace = true
 
 [package.metadata.komrade]
+domain = "sessions"
 group = "komrade_sessions"
 io_features = ["memory"]

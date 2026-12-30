@@ -15,4 +15,5 @@ komrade_kernel.workspace = true
 thiserror.workspace = true
 
 [package.metadata.komrade]
+domain = "fleet"
 io_features = ["memory"]

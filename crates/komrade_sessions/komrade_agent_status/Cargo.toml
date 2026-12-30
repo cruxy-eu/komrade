@@ -12,4 +12,5 @@ chrono.workspace = true
 komrade_agents.workspace = true
 
 [package.metadata.komrade]
+domain = "sessions"
 group = "komrade_sessions"

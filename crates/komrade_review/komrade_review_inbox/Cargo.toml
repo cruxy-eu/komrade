@@ -13,3 +13,6 @@ komrade_review.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true
+
+[package.metadata.komrade]
+domain = "review"

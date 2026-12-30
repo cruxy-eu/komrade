@@ -56,7 +56,7 @@ enum Check {
     SansIo,
     /// Every new crate has one row in the files of the groups, and depends on what it lists.
     Dependencies,
-    /// No feature depends on another one.
+    /// No feature depends on another one, and a domain crate only on what is below it.
     Boundaries,
     /// One of the rules of `errors.md`.
     Errors(ErrorRule),
@@ -130,7 +130,7 @@ impl Check {
             Check::CrateNames => "new crate names start with komrade_",
             Check::SansIo => "sans-IO code does no IO",
             Check::Dependencies => "every new crate depends on what its row lists",
-            Check::Boundaries => "no feature depends on another one",
+            Check::Boundaries => "features are apart, and a domain crate names what is below it",
             Check::Errors(ErrorRule::WrappedErrors) => "a held error is in a field error",
             Check::Errors(ErrorRule::DynErrors) => "no dyn Error",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "no non_exhaustive error",
