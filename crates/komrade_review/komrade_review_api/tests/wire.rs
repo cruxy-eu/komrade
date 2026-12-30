@@ -1399,6 +1399,10 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
             json!({ "error": "reply-waits", "comment": 4 }),
         ),
         (
+            DraftError::CommentGone { comment: 5 },
+            json!({ "error": "comment-gone", "comment": 5 }),
+        ),
+        (
             DraftError::ReplyOnItsWay { comment: 5 },
             json!({ "error": "reply-on-its-way", "comment": 5 }),
         ),

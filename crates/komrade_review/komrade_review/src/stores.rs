@@ -136,11 +136,10 @@ pub trait ReviewStore: Send + Sync {
     /// gone stays as it is.
     fn save(&self, log: &ReviewLog) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
 
-    /// Removes the root of `change`. Removing one that is not kept changes nothing.
-    fn remove(
-        &self,
-        change: &ChangeId,
-    ) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
+    /// Keeps the root of `change` [emptied](ReviewLog::emptied) in its place, as one of a change that is not gone.
+    /// It changes nothing when none is kept. One that cannot be read is removed: its numbers are lost with it.
+    fn empty(&self, change: &ChangeId)
+    -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
 }
 
 /// Why what I wrote about a change was not loaded, saved or removed.

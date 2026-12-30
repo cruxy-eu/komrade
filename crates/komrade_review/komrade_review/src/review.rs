@@ -401,8 +401,9 @@ pub enum Output {
     SaveReviewLog(Box<ReviewLog>),
     /// Keep with the review log of a change since when that is gone, or that it is back.
     NoteReviewLogGone(KeptReviewLog),
-    /// The change is gone for good: remove what is kept of what I wrote about it.
-    RemoveReviewLog(ChangeId),
+    /// The change is gone for good: remove what is kept of what I wrote about it, but for [its last
+    /// numbers](ReviewLog::emptied).
+    EmptyReviewLog(ChangeId),
     /// Ask review's clones for the text of `files` at the commits of `range`, which they hold, and hand them back as
     /// [`Input::FilesRead`].
     ReadFiles {

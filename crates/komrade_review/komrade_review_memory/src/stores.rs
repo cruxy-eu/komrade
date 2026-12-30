@@ -261,8 +261,11 @@ impl ReviewStore for MemoryReviewStore {
         Ok(())
     }
 
-    async fn remove(&self, change: &ChangeId) -> Result<(), ReviewStoreError> {
-        self.held()?.remove(change);
+    async fn empty(&self, change: &ChangeId) -> Result<(), ReviewStoreError> {
+        if let Some(kept) = self.held()?.get_mut(change) {
+            kept.log = kept.log.clone().emptied();
+            kept.gone_since = None;
+        }
         Ok(())
     }
 }
@@ -390,13 +393,15 @@ mod tests {
         let store = again.review_logs();
         assert_eq!(store.load(&change("one")).await, Ok(Some(log)));
         assert_eq!(store.load(&change("two")).await, Ok(None));
-        store.remove(&change("one")).await.unwrap();
-        store.remove(&change("one")).await.unwrap();
-        assert_eq!(store.load(&change("one")).await, Ok(None));
+        store.empty(&change("one")).await.unwrap();
+        store.empty(&change("two")).await.unwrap();
+        let emptied = Ok(Some(ReviewLog::new(change("one"))));
+        assert_eq!(store.load(&change("one")).await, emptied);
+        assert_eq!(store.load(&change("two")).await, Ok(None));
 
         let store = MemoryReviewStore::unavailable();
         assert!(store.load(&change("one")).await.is_err());
         assert!(store.save(&ReviewLog::new(change("one"))).await.is_err());
-        assert!(store.remove(&change("one")).await.is_err());
+        assert!(store.empty(&change("one")).await.is_err());
     }
 }

@@ -1182,8 +1182,8 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(change = %log.change, %error, "it could not be kept that a change is gone or back");
                 }
             }
-            Output::RemoveReviewLog(change) => {
-                if let Err(error) = context.stores().review_logs().remove(&change).await {
+            Output::EmptyReviewLog(change) => {
+                if let Err(error) = context.stores().review_logs().empty(&change).await {
                     tracing::warn!(%change, %error, "what was written about a change could not be removed");
                 }
             }

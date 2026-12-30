@@ -257,6 +257,9 @@ pub enum DraftError {
     InvalidComment { reason: String },
     #[error("there is no comment {comment} on this change")]
     NoSuchComment { comment: u32 },
+    /// It was there once: it was taken off, or its change was gone for long. An old message still names it.
+    #[error("comment {comment} is not there any more, so nothing is left to do for it")]
+    CommentGone { comment: u32 },
     #[error("there is no thread {thread} on this change")]
     NoSuchThread { thread: u32 },
     #[error("comment {comment} is on its way to an agent, so it does not change now")]
