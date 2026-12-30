@@ -23,7 +23,8 @@ pub struct WorkspaceOpenArgs {
 /// Open the last session of a workspace, or a new terminal in it when it has none.
 pub async fn workspace_open(args: WorkspaceOpenArgs, seat: &impl Seat) -> Result<(), CmdError> {
     let daemon = as_proven(args.workspace.daemon.clone()).await?;
-    let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
+    let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
+    let workspace = named_in(&tree, &fleet, &args.workspace)?;
     let sessions = daemon.session_list().await?.sessions;
     let session = match last_of(&workspace.address, &sessions) {
         Some(session) => session.clone(),

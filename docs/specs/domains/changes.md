@@ -890,6 +890,7 @@ Everything outside names the root by its identifier, and reaches what is inside 
 
 **A store works on an aggregate root, and on nothing else.**
 It loads a whole root and saves a whole root, and no entity or value inside one.
+Where its contract has a method for it, it may also note one value of a root that it keeps: the moment of a [known content](#known-content), or the place of a session.
 Only [the journal](journal.md#aggregates) and [mail](walkie-talkie.md#aggregates) are kept in parts, because they grow.
 
 ### Change
@@ -954,6 +955,7 @@ Invariants:
 - Review keeps those of the last `review.keep_content` pull requests, 50 until someone sets it, by when each was read, and those that somebody looks at besides.
   That holds for a pull request that was merged or closed too: it goes once newer ones take its place.
   When the forge says the same again, only the moment changes.
+  The moment is the one of the clock, also when that was put back and is earlier than before.
   A root that is not kept, or cannot be read, is no loss: the forge says it again.
 - It holds no commit and no patch: both are git's.
   The ID and the title of a commit may be in it, as an entry of the timeline, which is what the forge says of the pull request.

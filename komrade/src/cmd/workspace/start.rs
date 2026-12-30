@@ -90,7 +90,8 @@ async fn start_from(
         .collect::<Result<Vec<_>, _>>()?;
     let parent = match &args.parent {
         Some(words) => {
-            let (Named::Exactly(parent) | Named::Loosely(parent)) = named(&tree, words, here)?;
+            let (Named::Exactly(parent) | Named::Loosely(parent)) =
+                named(&tree, &fleet, words, here)?;
             let parent = workspaces_of(&tree).find(|it| it.address == parent);
             Some(
                 parent

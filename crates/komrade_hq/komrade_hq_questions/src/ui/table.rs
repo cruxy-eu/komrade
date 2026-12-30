@@ -93,9 +93,11 @@ pub(super) fn table(
         .flex_col()
         .bg(theme.bg)
         .child(head(view, around, theme, run, leave))
-        .children(list::faults_in_lines(view, theme).map(|it| it.px(px(MARGIN)).pb(px(8.))));
+        .children(
+            list::faults_in_lines(view, around, theme).map(|it| it.px(px(MARGIN)).pb(px(8.))),
+        );
     if view.rows.is_empty() && view.for_later == 0 {
-        return screen.child(super::no_question(view, theme, run));
+        return screen.child(super::no_question(view, around, theme, run));
     }
     screen.child(names(view.filter, &columns, theme)).child(
         div()

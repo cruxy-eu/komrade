@@ -428,7 +428,7 @@ impl FleetDirectory {
     /// # Errors
     ///
     /// [`FleetDirectoryError`] when what was kept breaks an invariant of the directory.
-    pub fn restore(
+    pub fn from_parts(
         this_machine: MachineName,
         me: KomradeName,
         machines: impl IntoIterator<Item = Machine>,
@@ -1158,7 +1158,7 @@ mod tests {
         ];
         let kp = project("kp", &[], &[]);
         let mut directory =
-            FleetDirectory::restore(machine("laptop"), tom(), machines, factories, [kp])
+            FleetDirectory::from_parts(machine("laptop"), tom(), machines, factories, [kp])
                 .expect("kept");
         let mut goes_to = |text: &str| {
             let change = ProjectChange {
@@ -1436,7 +1436,7 @@ mod tests {
     fn what_was_kept_of_a_factory_with_an_unknown_hub_or_a_project_with_none_is_not_restored() {
         let restored = |factories: Vec<Factory>, projects: Vec<Project>| {
             let laptop = machine("laptop");
-            FleetDirectory::restore(
+            FleetDirectory::from_parts(
                 laptop.clone(),
                 tom(),
                 [Machine::new(laptop)],
@@ -1469,15 +1469,16 @@ mod tests {
     fn what_was_kept_is_checked_as_it_is_restored() {
         let laptop = Machine::new(machine("laptop"));
 
-        let missing = FleetDirectory::restore(machine("devbox"), tom(), [laptop.clone()], [], []);
-        let twice = FleetDirectory::restore(
+        let missing =
+            FleetDirectory::from_parts(machine("devbox"), tom(), [laptop.clone()], [], []);
+        let twice = FleetDirectory::from_parts(
             machine("laptop"),
             tom(),
             [laptop.clone(), laptop.clone()],
             [],
             [],
         );
-        let clash = FleetDirectory::restore(
+        let clash = FleetDirectory::from_parts(
             machine("laptop"),
             tom(),
             [laptop],
@@ -1597,14 +1598,14 @@ mod tests {
             )
         };
 
-        let of_none = FleetDirectory::restore(
+        let of_none = FleetDirectory::from_parts(
             machine("laptop"),
             tom(),
             [laptop(&[("kp", "/git/kp")])],
             [],
             [],
         );
-        let twice = FleetDirectory::restore(
+        let twice = FleetDirectory::from_parts(
             machine("laptop"),
             tom(),
             [laptop(&[("kp", "/git/kp"), ("gmq", "/git/kp")])],

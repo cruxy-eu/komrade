@@ -202,7 +202,7 @@ impl QuestionsPane {
             .find(|it| Some(&it.question.id) == selected);
         let shown = match selected {
             Some(row) => self.scrolled(row, view, around, around.width - list_width, theme, run),
-            None => no_question(view, theme, run),
+            None => no_question(view, around, theme, run),
         };
         div()
             .size_full()
@@ -316,7 +316,7 @@ fn way_back(to: SharedString, theme: &Theme, leave: Leave) -> Stateful<Div> {
 }
 
 /// What stands in the place of a question when I am at none.
-fn no_question(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
+fn no_question(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run) -> Div {
     match view.filter {
         Filter::Decided => {
             let (says, under) = match (&view.not_read, view.kept) {
@@ -327,10 +327,11 @@ fn no_question(view: &QuestionsView, theme: &Theme, run: &Run) -> Div {
             };
             nothing(says, under, theme)
         }
-        Filter::Open => match view.not_known {
+        Filter::Open => match view.instead_of_the_silence() {
             Some(why) => {
-                let (says, under) = words::not_known(why);
-                nothing(says, under, theme)
+                let clock = &around.clock;
+                let (says, under) = words::not_known(why, clock.now, clock.zone);
+                nothing(says, &under, theme)
             }
             None => {
                 let under = match (view.terminals, view.rows.is_empty()) {

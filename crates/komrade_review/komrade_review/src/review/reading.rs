@@ -7,7 +7,7 @@ use super::{Output, Review};
 use crate::change::ChangeId;
 use crate::content::ChangeSummary;
 use crate::contracts::{ContentError, FeedError};
-use crate::forge_content::{ContentNow, ForgeContent, KeptContent, KnownContent};
+use crate::forge_content::{ContentNow, ForgeContent, KeptContent, KnownContent, LastSaid};
 use crate::pull_request::{Checks, PullRequestId, PullRequestSummary};
 use crate::vocabulary::{CommitId, ForgeHost, Timestamp};
 
@@ -154,25 +154,29 @@ impl Review {
         reading.question = Question::None;
         reading.failed = match answer {
             Ok(content) => {
-                let known = Arc::new(KnownContent::new(
-                    pull_request.clone(),
-                    now,
-                    content.up_to(self.config.texts),
-                ));
-                let before = reading.known.replace(Arc::clone(&known));
+                let content = content.up_to(self.config.texts);
+                let before = reading.known.as_ref().map(|it| it.at());
+                let last = match &mut reading.known {
+                    Some(known) => known.read_again(content, now),
+                    none @ None => {
+                        let known = KnownContent::new(pull_request.clone(), now, content);
+                        *none = Some(Arc::new(known));
+                        LastSaid::Another
+                    }
+                };
                 let kept = self.on_forge.kept.insert(pull_request.clone(), now);
-                let same =
-                    before.filter(|it| it.content() == known.content() && kept == Some(it.at()));
-                outputs.push(match same {
-                    Some(before) => Output::NoteSaidAgain {
-                        kept: KeptContent {
-                            pull_request: pull_request.clone(),
-                            at: before.at(),
-                        },
-                        now,
-                    },
-                    None => Output::SaveKnownContent(known),
-                });
+                match (last, before) {
+                    // The store has it from that moment too, so the moment is all that it is told.
+                    (LastSaid::AsBefore, Some(at)) if kept == Some(at) => {
+                        let pull_request = pull_request.clone();
+                        let kept = KeptContent { pull_request, at };
+                        outputs.push(Output::NoteSaidAgain { kept, now });
+                    }
+                    (LastSaid::AsBefore | LastSaid::Another, _) => {
+                        let known = reading.known.clone();
+                        outputs.extend(known.map(Output::SaveKnownContent));
+                    }
+                }
                 None
             }
             Err(error) => Some(error),

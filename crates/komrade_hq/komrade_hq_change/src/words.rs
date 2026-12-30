@@ -303,6 +303,10 @@ pub fn side_note(note: &SideNote) -> String {
         SideNote::Refused(Refusal::NotKnown) => {
             "The daemon does not know this worktree yet.".to_owned()
         }
+        SideNote::Refused(Refusal::Closed) => "The daemon cannot list the files now.".to_owned(),
+        SideNote::Outdated(Refusal::Closed) => {
+            "The daemon cannot list the files now: these are the last ones.".to_owned()
+        }
         SideNote::Outdated(Refusal::Unreachable) => {
             "No daemon answers: these are the files that it listed last.".to_owned()
         }

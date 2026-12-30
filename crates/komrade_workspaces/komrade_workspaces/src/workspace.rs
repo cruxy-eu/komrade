@@ -1,5 +1,6 @@
 //! What the hub of a project keeps of a workspace.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -46,6 +47,32 @@ pub struct Workspace {
     /// What its machine began and did not finish. None once its worktrees were all made, and once they were all
     /// removed: one that is missing then was not cut off, and one that is there then is somebody's.
     pub unfinished: Option<Unfinished>,
+}
+
+/// Everything of a [`Workspace`] as a store kept it, for [`Workspace::from_parts`]. Each field is the one of that name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceParts {
+    pub metadata: ObjectMeta,
+    pub address: WorkspaceAddress,
+    pub placed_at: Option<DateTime<Utc>>,
+    pub machine: MachineName,
+    pub directory: WorkspaceDir,
+    pub layout: Layout,
+    pub title: String,
+    pub prompt: Option<String>,
+    pub placement: Placement,
+    pub parent: Option<WorkspaceAddress>,
+    pub first_session: Option<FirstSession>,
+    pub repositories: Vec<WorkspaceRepository>,
+    pub archived_at: Option<DateTime<Utc>>,
+    pub unfinished: Option<Unfinished>,
+}
+
+/// Why a workspace was not made again from what was kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorkspaceError {
+    #[error("the repository `{repository}` is in it twice")]
+    RepositoryTwice { repository: Repository },
 }
 
 /// What the directory of a workspace is.
@@ -96,6 +123,51 @@ pub enum FirstSession {
 pub const WORKTREES: &str = "komrade.io/worktrees";
 
 impl Workspace {
+    /// The workspace again, from what a store kept of it.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError`] when what was kept breaks an invariant of a workspace.
+    pub fn from_parts(parts: WorkspaceParts) -> Result<Self, WorkspaceError> {
+        let WorkspaceParts {
+            metadata,
+            address,
+            placed_at,
+            machine,
+            directory,
+            layout,
+            title,
+            prompt,
+            placement,
+            parent,
+            first_session,
+            repositories,
+            archived_at,
+            unfinished,
+        } = parts;
+        let mut seen = BTreeSet::new();
+        if let Some(twice) = repositories.iter().find(|it| !seen.insert(&it.repository)) {
+            let repository = twice.repository.clone();
+            return Err(WorkspaceError::RepositoryTwice { repository });
+        }
+        Ok(Self {
+            metadata,
+            address,
+            placed_at,
+            machine,
+            directory,
+            layout,
+            title,
+            prompt,
+            placement,
+            parent,
+            first_session,
+            repositories,
+            archived_at,
+            unfinished,
+        })
+    }
+
     /// The metadata of a workspace that has worktrees.
     pub fn with_worktrees() -> ObjectMeta {
         let mut metadata = ObjectMeta::default();

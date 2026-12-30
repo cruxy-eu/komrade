@@ -516,3 +516,20 @@ fn what_the_forge_says_again_is_not_written_again_but_when_it_did() {
     stage.refresh();
     assert_eq!(stored(&stage.answer(1, Ok(says("Two.")))), ["save 1"]);
 }
+
+#[test]
+fn what_is_read_after_the_clock_was_put_back_has_the_earlier_moment() {
+    let mut stage = Stage::new(Scene::config().keeping_contents(1));
+    stage.follow(1, 1);
+    stage.minutes = 60;
+    stage.answer(1, Ok(says("One.")));
+
+    for (minutes, text, told) in [(40, "One.", "again 1"), (20, "Two.", "save 1")] {
+        stage.minutes = minutes;
+        stage.refresh();
+        assert_eq!(stored(&stage.answer(1, Ok(says(text)))), [told]);
+        let content = stage.content(1);
+        let known = content.as_ref().and_then(ContentNow::known);
+        assert_eq!(known.map(|it| it.at()), Some(stage.now()));
+    }
+}

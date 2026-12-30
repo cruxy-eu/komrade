@@ -62,8 +62,9 @@ pub struct GitHubClientError;
 /// GitHub's GraphQL API, with the login of `gh`.
 ///
 /// It keeps one HTTP client.
-/// It asks `gh` for its token when it first needs one, and again after GitHub refused the one it holds:
-/// it starts no process and opens no connection until it is asked something.
+/// It asks `gh` for its token when it first needs one, again after GitHub refused the one it holds, and where it counts
+/// which account `gh` is switched to: as the lists are read from their start, and before a merge.
+/// It starts no process and opens no connection until it is asked something.
 /// The token stays in memory.
 pub struct GitHubClient {
     config: GitHubClientConfig,
@@ -75,6 +76,15 @@ pub struct GitHubClient {
     token: Mutex<Option<String>>,
     /// What GitHub said went wrong with a part of an answer, so that each message is logged once.
     logged: std::sync::Mutex<BTreeSet<String>>,
+}
+
+/// Whose token a question is asked with.
+#[derive(Clone, Copy)]
+enum Login {
+    /// The one that is held, or that of `gh` when none is.
+    Held,
+    /// The one that `gh` is switched to now.
+    Now,
 }
 
 /// The query for the lists: a page of each list of open pull requests that concern the login, each pull request whole.
@@ -119,11 +129,11 @@ impl GitHubClient {
         })
     }
 
-    /// The token of `gh`, which is asked for it when none is held.
+    /// The token of `login`.
     ///
     /// The limit covers the wait for another question that asks `gh` already, so no question waits longer than it.
-    async fn token(&self) -> exn::Result<String, AskError> {
-        tokio::time::timeout(self.config.token_timeout, self.token_of_gh())
+    async fn token(&self, login: Login) -> exn::Result<String, AskError> {
+        tokio::time::timeout(self.config.token_timeout, self.token_of_gh(login))
             .await
             .unwrap_or_else(|_| {
                 Err(Exn::new(AskError::Unreachable {
@@ -132,11 +142,13 @@ impl GitHubClient {
             })
     }
 
-    async fn token_of_gh(&self) -> exn::Result<String, AskError> {
+    async fn token_of_gh(&self, login: Login) -> exn::Result<String, AskError> {
         let mut held = self.token.lock().await;
-        if let Some(token) = held.as_ref() {
+        if let (Login::Held, Some(token)) = (login, held.as_ref()) {
             return Ok(token.clone());
         }
+        // Without a word of `gh`, nothing more is asked as the account that it may have been switched away from.
+        *held = None;
         let output = Command::new(self.gh)
             .args(["auth", "token", "--hostname", &self.config.host])
             // A `gh` that hangs ends with the question that gave up on it.
@@ -196,7 +208,7 @@ async fn arrived(answered: reqwest::Response) -> exn::Result<Response, AskError>
 impl GitHubClient {
     /// Sends GitHub `question`, and returns its answer as it arrived.
     async fn post(&self, question: &serde_json::Value) -> Answer<Response> {
-        let token = match self.token().await {
+        let token = match self.token(Login::Held).await {
             Ok(token) => token,
             Err(error) => return Answer::unasked(Err(error)),
         };
@@ -222,15 +234,15 @@ impl GitHubClient {
     }
 
     /// Logs what GitHub said went wrong with a part of an answer. The same is said each time that part is asked for.
-    fn log_once(&self, errors: Vec<GraphError>) {
+    fn log_once(&self, errors: &[GraphError]) {
         let mut logged = self
             .logged
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for GraphError { message, .. } in errors {
-            if !logged.contains(&message) {
+            if !logged.contains(message) {
                 tracing::warn!(%message, "GitHub left out a part of its answer");
-                logged.insert(message);
+                logged.insert(message.clone());
             }
         }
     }
@@ -255,6 +267,17 @@ impl GitHubClient {
         }
         said
     }
+
+    /// As [`ask`](Self::ask), as the account that `gh` is switched to now. So is what is asked and merged after it.
+    async fn ask_as_now<T: DeserializeOwned>(
+        &self,
+        question: &serde_json::Value,
+    ) -> Answer<Said<T>> {
+        match self.token(Login::Now).await {
+            Ok(_) => self.ask(question).await,
+            Err(error) => Answer::unasked(Err(error)),
+        }
+    }
 }
 
 impl GitHubMerges for GitHubClient {
@@ -267,12 +290,16 @@ impl GitHubMerges for GitHubClient {
         if i32::try_from(number).is_err() {
             return Answer::unasked(Ok(None));
         }
-        let said = self.ask(&merging::question(number, repository)).await;
+        let question = merging::question(number, repository);
+        let said = self.ask_as_now(&question).await;
         said.and_then(|said| merging::found(said.data, &said.errors).map_err(Exn::new))
     }
 
     async fn merge(&self, merge: &Merge) -> Result<(), MergeError> {
-        let token = self.token().await.map_err(|error| not_asked(&error))?;
+        let token = self
+            .token(Login::Held)
+            .await
+            .map_err(|error| not_asked(&error))?;
         let (path, body) = merging::request(merge);
         let sent = self
             .merges
@@ -331,8 +358,17 @@ impl GitHubApi for GitHubClient {
                 "afterAsking": cursor(asking),
             },
         });
-        let said = self.ask(&question).await;
-        said.and_then(|said| answer::found(said, pages))
+        let is_from_the_start = |page: &Page| page.after.is_none();
+        let said = if opened.into_iter().chain(asking).any(is_from_the_start) {
+            self.ask_as_now(&question).await
+        } else {
+            self.ask(&question).await
+        };
+        said.and_then(|said| {
+            // A pull request that is left out has no name, so it reads as one that is closed.
+            self.log_once(&said.errors);
+            answer::found(said, pages)
+        })
     }
 
     async fn merged_from(&self, branches: &[HeadBranch]) -> Answer<Vec<MergedBranch>> {
@@ -341,7 +377,7 @@ impl GitHubApi for GitHubClient {
         }
         let said = self.ask(&merged::question(branches)).await;
         said.and_then(|said| {
-            self.log_once(said.errors);
+            self.log_once(&said.errors);
             Ok(merged::merged(branches, said.data))
         })
     }
@@ -431,7 +467,7 @@ mod tests {
     }
 
     impl GitHub {
-        /// Serves it, and returns a client of it that has a token, so that no `gh` is started.
+        /// Serves it, and returns a client of it.
         async fn serve(cost: Option<Value>, errors: Value) -> (GitHubClient, Self) {
             let github = Self {
                 cost,
@@ -444,13 +480,7 @@ mod tests {
                 .route("/graphql", post(Self::answer))
                 .with_state(github.clone());
             tokio::spawn(async move { axum::serve(listener, router).await });
-            let client = GitHubClient::new(GitHubClientConfig {
-                api_url: format!("http://{address}"),
-                ..GitHubClientConfig::default()
-            })
-            .expect("a client");
-            *client.token.lock().await = Some("a token".into());
-            (client, github)
+            (client_of(address).await, github)
         }
 
         async fn answer(State(github): State<Self>, Json(question): Json<Value>) -> Json<Value> {
@@ -703,12 +733,14 @@ mod tests {
         Some(is_merge)
     }
 
+    /// A client of the GitHub at `address`. It holds a token, and its `gh` is `echo`, so that no real one is started.
     async fn client_of(address: std::net::SocketAddr) -> GitHubClient {
-        let client = GitHubClient::new(GitHubClientConfig {
+        let mut client = GitHubClient::new(GitHubClientConfig {
             api_url: format!("http://{address}"),
             ..GitHubClientConfig::default()
         })
         .expect("a client");
+        client.gh = "echo";
         *client.token.lock().await = Some("a token".into());
         client
     }
@@ -776,6 +808,103 @@ mod tests {
         };
         assert_eq!(client.merge(&merge()).await, Err(not_signed_in));
         assert_eq!(*client.token.lock().await, None);
+    }
+
+    /// What the `gh` of a test, which is `echo`, hands out as its token.
+    const TOKEN_NOW: &str = "Bearer auth token --hostname github.com";
+
+    /// Serves a GitHub that answers each question with `answer` and takes each merge, and holds with which token each
+    /// came. The client holds the token of the account that `gh` was switched away from.
+    async fn after_a_switch(answer: Value) -> (GitHubClient, Arc<Shared<Vec<String>>>) {
+        let came: Arc<Shared<Vec<String>>> = Arc::default();
+        let see = |headers: &HeaderMap, came: &Shared<Vec<String>>| {
+            let token = headers[AUTHORIZATION].to_str().expect("a text").to_owned();
+            came.lock().expect("nothing panicked").push(token);
+        };
+        let (asked, merged) = (Arc::clone(&came), Arc::clone(&came));
+        let router = Router::new()
+            .route(
+                "/graphql",
+                post(move |headers: HeaderMap| async move {
+                    see(&headers, &asked);
+                    Json(answer)
+                }),
+            )
+            .route(
+                "/repos/acme/widgets/pulls/4/merge",
+                put(move |headers: HeaderMap| async move {
+                    see(&headers, &merged);
+                    Json(json!({ "merged": true }))
+                }),
+            );
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("it is bound");
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        (client_of(address).await, came)
+    }
+
+    #[tokio::test]
+    async fn a_merge_goes_out_as_the_account_that_gh_is_switched_to() {
+        let (client, came) = after_a_switch(mergeable(&json!({}))).await;
+
+        let asked = client.mergeable(4, &widgets()).await;
+        let merged = client.merge(&merge()).await;
+
+        assert!(asked.found.is_ok(), "it answers");
+        assert_eq!(merged, Ok(()));
+        assert_eq!(
+            *came.lock().expect("nothing panicked"),
+            [TOKEN_NOW, TOKEN_NOW]
+        );
+    }
+
+    /// The page of what the login opened that starts `after` a cursor, or at the start of the list.
+    fn page_of_opened(after: Option<&str>) -> Pages {
+        Pages {
+            opened: Some(Page {
+                first: 1,
+                after: after.map(Cursor::new),
+            }),
+            asking_review: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_lists_are_read_from_their_start_as_the_account_that_gh_is_switched_to() {
+        let empty = json!({ "pageInfo": { "hasNextPage": false }, "nodes": [] });
+        let (mut client, came) = after_a_switch(json!({ "data": { "opened": empty } })).await;
+
+        for after in [None, Some("a page")] {
+            let answer = client.pull_requests(&page_of_opened(after)).await;
+            assert!(answer.found.is_ok(), "it answers");
+        }
+        // The pages of one list are those of one account.
+        client.gh = "false";
+        let next = client.pull_requests(&page_of_opened(Some("a page"))).await;
+
+        assert!(next.found.is_ok(), "gh is not asked for it");
+        assert_eq!(*came.lock().expect("nothing panicked"), [TOKEN_NOW; 3]);
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_that_is_left_out_of_a_list_is_logged() {
+        let sign_on = "Resource protected by organization SAML enforcement.";
+        let (client, _) = after_a_switch(json!({
+            "data": { "opened": { "pageInfo": { "hasNextPage": false }, "nodes": [null] } },
+            "errors": [{
+                "type": "FORBIDDEN",
+                "path": ["opened", "nodes", 0],
+                "message": sign_on,
+            }],
+        }))
+        .await;
+
+        let answer = client.pull_requests(&page_of_opened(None)).await;
+
+        let opened = answer.found.expect("an answer").opened.expect("a list");
+        assert!(opened.pull_requests.is_empty(), "it has no name");
+        let logged = client.logged.lock().expect("nothing panicked");
+        assert_eq!(*logged, BTreeSet::from([sign_on.to_owned()]));
     }
 
     #[tokio::test]

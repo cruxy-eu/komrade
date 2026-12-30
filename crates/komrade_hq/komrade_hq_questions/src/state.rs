@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
-use komrade_hq_shell::{AnswerStands, AnswerStep, Names, SessionName, Sight, Timestamp};
+use komrade_hq_shell::{
+    AnswerStands, AnswerStep, Connection, Names, SessionName, Sight, Timestamp,
+};
 use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionAddress, SessionId, WorkspaceAddress};
 use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
@@ -13,7 +15,7 @@ use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
 use crate::answers::{
     AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, Known,
-    LookedUp, MyAnswer, MyAnswers, Was, is_the_same, is_under_way,
+    LookedUp, MyAnswer, MyAnswers, Stands, Was, is_the_same, is_under_way,
 };
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
@@ -43,8 +45,6 @@ pub enum QuestionsInput {
     Said(QuestionsMessage),
     /// These are all that are open now, with more around them than the daemon says yet.
     Open(Vec<OpenQuestion>),
-    /// The daemon that answers does not serve the questions.
-    NotServed,
     /// This came of reading the decision log.
     LogRead {
         read: ReadLog,
@@ -63,8 +63,8 @@ pub enum QuestionsInput {
     Shown(Shown),
     /// Something I did, by a key or a click.
     Command(QuestionsCommand),
-    /// Nobody says what is open until the daemon is heard again. It is still as it was, as far as anybody knows.
-    Away,
+    /// The stream of the questions stands so now. While it is not live, what was open is so still, as far as anybody knows.
+    Stands(Stands),
     /// What came of a [`QuestionsEvent::Answer`].
     Came {
         question: QuestionId,
@@ -301,6 +301,14 @@ pub enum NotKnown {
     NotSaidYet,
     /// The daemon does not serve them.
     NotServed,
+    /// The stream ended, and is being opened. What was open is so still, as far as anybody knows.
+    Connecting {
+        as_of: Option<Timestamp>,
+    },
+    /// No daemon answers, or none did yet when there is no `as_of`.
+    NoDaemon {
+        as_of: Option<Timestamp>,
+    },
 }
 
 /// Whether anybody keeps what is decided.
@@ -419,8 +427,15 @@ impl RowView {
 enum Said {
     #[default]
     NotYet,
-    NotServed,
     Open(Vec<OpenQuestion>),
+}
+
+/// Whether a daemon whose stream stands so serves the questions, as far as anybody knows.
+fn serves(connection: Connection) -> bool {
+    match connection {
+        Connection::Live | Connection::Connecting | Connection::NoDaemon => true,
+        Connection::NotServed | Connection::NotKnown => false,
+    }
 }
 
 /// How the rows of what is open are made.
@@ -435,6 +450,27 @@ impl QuestionsView {
     pub fn place_of_the_selected(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.rows.iter().position(|it| it.question.id == *selected)
+    }
+
+    /// Why the silence cannot be said where it would stand, with no question that I am at. What came since and what is for
+    /// later stand there all the same.
+    pub fn instead_of_the_silence(&self) -> Option<NotKnown> {
+        let is_silent = self.filter == Filter::Open
+            && self.selected.is_none()
+            && self.came == 0
+            && !self.is_at_later;
+        self.not_known.filter(|_| is_silent)
+    }
+
+    /// Why what is shown may have changed since, for a line over it. Where the silence would stand, that says it.
+    pub fn may_be_old(&self) -> Option<NotKnown> {
+        let why = self.not_known?;
+        match why {
+            NotKnown::Connecting { .. } | NotKnown::NoDaemon { .. } => {
+                self.instead_of_the_silence().is_none().then_some(why)
+            }
+            NotKnown::NotSaidYet | NotKnown::NotServed => None,
+        }
     }
 }
 
@@ -532,6 +568,7 @@ impl QuestionsState {
         let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         let (was_shown, was_field) = (self.shown, self.field);
         let (was_filter, was_look) = (self.filter, self.look);
+        let had_a_line_over_it = self.view.may_be_old().is_some();
         let has_ended = matches!(&input, QuestionsInput::Said(message) if ends_something(message));
         // Only what the daemon says changes a question under me.
         let was_asked = match input {
@@ -540,7 +577,7 @@ impl QuestionsState {
         };
         // Nothing is over because nobody says any more what is open.
         let mut list = match (self.shown, &self.said) {
-            (Shown::Away, _) | (_, Said::NotYet | Said::NotServed) => Listing::Anew,
+            (Shown::Away, _) | (_, Said::NotYet) => Listing::Anew,
             (Shown::List | Shown::Briefing | Shown::BehindAnotherPlace, Said::Open(_)) => {
                 Listing::GoesOn
             }
@@ -555,10 +592,12 @@ impl QuestionsState {
                 self.said = Said::Open(open);
                 events.extend(self.hears_what_waits(now));
             }
-            QuestionsInput::NotServed => {
-                self.said = Said::NotServed;
-                list = Listing::Anew;
-                events.extend(self.tells(AnswersInput::Away, now));
+            QuestionsInput::Stands(stands) => {
+                if !serves(stands.connection) {
+                    self.said = Said::NotYet;
+                    list = Listing::Anew;
+                }
+                events.extend(self.tells(AnswersInput::Stands(stands), now));
             }
             QuestionsInput::LogRead { read, said } => {
                 let next = self.log.said(&read, said);
@@ -598,7 +637,6 @@ impl QuestionsState {
                 }
                 None => {}
             },
-            QuestionsInput::Away => events.extend(self.tells(AnswersInput::Away, now)),
             QuestionsInput::Came { question, outcome } => {
                 let came = AnswersInput::Came { question, outcome };
                 events.extend(self.tells(came, now));
@@ -625,6 +663,10 @@ impl QuestionsState {
         self.view.motion = self.moving.motion().clone();
         let was_in_sight = (was_shown, was_look, was_filter);
         self.settles_the_keys(was_asked, was_at.as_ref(), was_in_sight, now);
+        // The line moves the answers under my mouse.
+        if self.view.may_be_old().is_some() != had_a_line_over_it {
+            self.rests_until = Some(now + ANSWERS_REST_FOR);
+        }
         events.extend(match (was_field, self.field) {
             (Field::HasNot, Field::HasTheKeys) => Some(QuestionsEvent::FieldEntered),
             // Whoever brought another screen put the keys there.
@@ -1064,10 +1106,10 @@ impl QuestionsState {
                     return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
                 }
                 let is_at_none = self.filter == Filter::Open && self.open.selected().is_none();
-                if is_at_none && self.view.not_known.is_none() {
-                    if self.view.came == 0 {
-                        return Some(Wants::Event(QuestionsEvent::Done));
-                    }
+                if is_at_none && self.view.came == 0 && self.view.not_known.is_none() {
+                    return Some(Wants::Event(QuestionsEvent::Done));
+                }
+                if is_at_none && self.view.came > 0 {
                     self.open.go_to_the_first();
                     if self.shown == Shown::List {
                         self.look = Look::WithTheQuestion;
@@ -1207,19 +1249,38 @@ impl QuestionsState {
         }
     }
 
+    /// Why nobody can say that nothing is open.
+    fn not_known(&self) -> Option<NotKnown> {
+        let Stands {
+            connection,
+            live_at: as_of,
+        } = self.answers.stands();
+        match (connection, &self.said) {
+            (Connection::NotServed | Connection::NotKnown, _) => Some(NotKnown::NotServed),
+            (Connection::NoDaemon, _) => Some(NotKnown::NoDaemon { as_of }),
+            (Connection::Live | Connection::Connecting, Said::NotYet) => Some(NotKnown::NotSaidYet),
+            (Connection::Connecting, Said::Open(_)) => Some(NotKnown::Connecting { as_of }),
+            (Connection::Live, Said::Open(_)) => None,
+        }
+    }
+
     fn renew(&mut self, list: Listing) {
         self.leaves_a_change_out_of_sight();
-        let (now, not_known): (&[_], _) = match &self.said {
-            Said::Open(open) => (open, None),
-            Said::NotYet => (&[], Some(NotKnown::NotSaidYet)),
-            Said::NotServed => (&[], Some(NotKnown::NotServed)),
+        let now: Option<&[_]> = match &self.said {
+            Said::Open(open) => Some(open),
+            Said::NotYet => None,
         };
-        match (list, not_known) {
+        match (list, now) {
             // Nobody ended the question that I type an answer to.
-            (_, Some(_)) if self.is_typing() => self.open.take(&self.mine),
-            (Listing::Anew, _) if !self.is_typing() => self.open.anew(now, &self.mine),
-            (Listing::Anew | Listing::GoesOn, _) => self.open.go_on(now, &self.mine),
+            (_, None) if self.is_typing() => self.open.take(&self.mine),
+            (Listing::Anew, _) if !self.is_typing() => {
+                self.open.anew(now.unwrap_or_default(), &self.mine)
+            }
+            (Listing::Anew | Listing::GoesOn, _) => {
+                self.open.go_on(now.unwrap_or_default(), &self.mine)
+            }
         }
+        let not_known = self.not_known();
         let over = |id: &ItemId| match id {
             ItemId::Question(id) => self.followed.as_ref()?.over(id),
             ItemId::Terminal { .. } => None,

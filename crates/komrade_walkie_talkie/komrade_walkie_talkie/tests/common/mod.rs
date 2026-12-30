@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{MailMark, MessageId, SafehouseId};
+use komrade_kernel::{MailMark, MessageId, SafehouseId, SessionId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, Body, CheckError, CheckMail,
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
@@ -321,6 +321,31 @@ impl Mail {
         }
     }
 
+    /// What is known for `wait` of the agent of `session` without reading any mail.
+    pub fn waits_to_wake(&mut self, session: &SessionId, wait: &WaitToWake) -> KnownWake {
+        let (session, wait) = (session.clone(), wait.clone());
+        let answer = self.answered_at_once(|ticket| Input::WaitsToWake {
+            ticket,
+            session,
+            wait,
+        });
+        match answer {
+            Answer::KnownWake(known) => known,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    /// The answer to the input that `asks`, before anything else is read or kept.
+    pub fn answered_at_once(&mut self, asks: impl FnOnce(Ticket) -> Input) -> Answer {
+        self.tickets += 1;
+        let ticket = Ticket(self.tickets);
+        let mut outputs = self.walkie_talkie.handle(asks(ticket), self.now);
+        match (outputs.pop(), outputs.as_slice()) {
+            (Some(Output::Answer { ticket: of, answer }), []) if of == ticket => answer,
+            (last, before) => panic!("not answered alone: {before:?}, {last:?}"),
+        }
+    }
+
     /// Asks for an agent that rests, as a daemon does.
     pub async fn wait_to_wake(
         &mut self,
@@ -330,7 +355,7 @@ impl Mail {
         let Actor::Session { id, .. } = &actor else {
             panic!("only a session has an agent");
         };
-        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait, self.now) {
+        let addresses = match self.waits_to_wake(id, &wait) {
             KnownWake::LetGo => return Ok(Wake::LetGo),
             KnownWake::Nothing => return Ok(Wake::NotYet),
             KnownWake::NotKnown { addresses } => addresses,

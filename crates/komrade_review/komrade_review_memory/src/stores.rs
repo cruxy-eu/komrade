@@ -222,7 +222,8 @@ impl KnownContentStore for MemoryKnownContentStore {
         if let Some(content) = self.held()?.get_mut(&kept.pull_request)
             && content.at() == kept.at
         {
-            content.said_again(now);
+            let said = content.content().clone();
+            *content = KnownContent::new(kept.pull_request.clone(), now, said);
         }
         Ok(())
     }
