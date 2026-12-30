@@ -2264,6 +2264,10 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
         .map(|line| change_of(&line.id))
         .collect();
     let row = workspace.id.clone();
+    let select = || Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
+    let selected = hq.handle(Input::Command(select()), now);
+    let is_read = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+    assert!(!selected.iter().any(is_read), "no tab is open");
     for change in &changes {
         let message = unread_at(HEAD, HEAD);
         let change = change.clone();
@@ -2279,14 +2283,11 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
         });
         read.collect()
     };
-    let select = || Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
-    let selected = read_by(select());
     let changes_tab = TabCommand::GoTo(Tab::Changes);
     let first = read_by(Command::Shell(ShellCommand::Tabs(changes_tab)));
     let again = read_by(select());
     let second = read_by(Command::Inbox(InboxCommand::NextRepository));
 
-    assert_eq!(selected, [], "no tab is open");
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(again, []);
     assert_eq!(second.len(), 1, "{second:?}");
@@ -2564,8 +2565,11 @@ fn factory(hq: &Hq) -> Option<String> {
     switch.chosen.map(|it| it.to_string())
 }
 
+/// The commit that [`its_stream_says_the_new_commits`] says.
+const NEW_COMMIT: &str = "3333333333333333333333333333333333333333";
+
 /// The fixtures with Changes in front of their first workspace, which I read and left for the next one. New commits came
-/// since. Hands out the change, and the row of that workspace.
+/// since, which nobody says of a change that no selected row names. Hands out the change, and the row of that workspace.
 fn left_with_new_commits(beside_its_session: bool) -> (Hq, ChangeRef, RowId) {
     let mut hq = over_the_fixtures();
     let row = open(&hq);
@@ -2582,14 +2586,18 @@ fn left_with_new_commits(beside_its_session: bool) -> (Hq, ChangeRef, RowId) {
         tiles.find(|tile| tile.selected).map(|tile| tile.id.clone())
     };
     assert_ne!(next.expect("a tile is selected"), row);
-    let commit = "3333333333333333333333333333333333333333";
-    let message = unread_at(commit, commit);
-    let pushed = Input::Change {
-        change: change.clone(),
-        message,
-    };
-    hq.handle(pushed, morning());
+    let streams = hq.view().streams;
+    assert!(streams.iter().all(|(followed, _)| *followed != change));
     (hq, change, row)
+}
+
+/// The stream of `change`, which opened again as I came back, begins.
+fn its_stream_says_the_new_commits(hq: &mut Hq, change: &ChangeRef, now: Timestamp) -> Vec<Effect> {
+    let begins = Input::Change {
+        change: change.clone(),
+        message: unread_at(NEW_COMMIT, NEW_COMMIT),
+    };
+    hq.handle(begins, now)
 }
 
 fn pass(hq: &mut Hq, command: InboxCommand, now: Timestamp) -> Vec<Effect> {
@@ -2611,6 +2619,8 @@ fn passing_a_workspace_whose_changes_are_in_sight_reads_nothing_until_the_select
     assert_eq!(open(&hq), row);
     assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
     assert!(!reads(&comes, &change));
+    let said = its_stream_says_the_new_commits(&mut hq, &change, morning());
+    assert!(!reads(&said, &change));
     let leaves = pass(&mut hq, InboxCommand::NextWorkspace, soon);
     assert!(!reads(&leaves, &change));
     let later = hq.handle(Input::TimePassed, soon + RESTS_AFTER);
@@ -2618,6 +2628,7 @@ fn passing_a_workspace_whose_changes_are_in_sight_reads_nothing_until_the_select
 
     let back = noon();
     pass(&mut hq, InboxCommand::PreviousWorkspace, back);
+    its_stream_says_the_new_commits(&mut hq, &change, back);
     let early = hq.handle(Input::TimePassed, back + RESTS_AFTER / 2);
     assert!(!reads(&early, &change));
     let rested = hq.handle(Input::TimePassed, back + RESTS_AFTER);
@@ -2633,6 +2644,8 @@ fn a_session_that_i_move_aside_reads_none_of_the_changes_behind_it_until_i_go_th
     pass(&mut hq, InboxCommand::NextWorkspace, morning());
     pass(&mut hq, InboxCommand::SelectRow { row }, morning());
     press(&mut hq, "t");
+    let said = its_stream_says_the_new_commits(&mut hq, &change, morning());
+    assert!(!reads(&said, &change), "its session is in front of them");
 
     let moves = press(&mut hq, "cmd-shift-right");
     let shown = hq.view().tabs;
@@ -2654,18 +2667,36 @@ fn going_into_a_workspace_that_i_was_passing_reads_its_changes_at_once() {
     for key in ["enter", "t"] {
         let (mut hq, change, _) = left_with_new_commits(true);
         pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+        its_stream_says_the_new_commits(&mut hq, &change, morning());
         assert!(reads(&press(&mut hq, key), &change), "{key}");
     }
     let (mut hq, change, row) = left_with_new_commits(true);
     pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    its_stream_says_the_new_commits(&mut hq, &change, morning());
     let click = InboxCommand::SelectRow { row };
     assert!(reads(&pass(&mut hq, click, morning()), &change), "a click");
 
     let (mut hq, change, _) = left_with_new_commits(false);
     pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    its_stream_says_the_new_commits(&mut hq, &change, morning());
     let covered = press(&mut hq, "t");
     assert_eq!(hq.focus(), Focus::Session);
     assert!(!reads(&covered, &change), "its session is in front of them");
+}
+
+#[test]
+fn a_workspace_that_i_click_back_to_is_read_at_the_commits_that_came_while_i_was_elsewhere() {
+    let (mut hq, change, row) = left_with_new_commits(false);
+
+    let clicks = pass(&mut hq, InboxCommand::SelectRow { row }, morning());
+    let says = its_stream_says_the_new_commits(&mut hq, &change, morning());
+    let says_again = its_stream_says_the_new_commits(&mut hq, &change, noon());
+
+    assert!(!reads(&clicks, &change), "its stream said nothing yet");
+    let head = NEW_COMMIT.to_owned();
+    assert!(!reads(&says_again, &change), "I opened it once");
+    let read = Effect::MarkRead { change, head };
+    assert!(says.contains(&read), "{says:?}");
 }
 
 #[test]
