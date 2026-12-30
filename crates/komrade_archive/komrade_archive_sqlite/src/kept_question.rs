@@ -66,6 +66,10 @@ struct KeptChange {
     reached: KeptReached,
 }
 
+/// What the document of a question has when a [change](KeptChange) of it is still to be told, and no other: a quote in what
+/// somebody wrote has a backslash before it.
+pub(crate) const WAITS_TO_BE_TOLD: &str = r#""reached":"not-yet""#;
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum KeptReached {

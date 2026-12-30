@@ -99,7 +99,7 @@ These are all the steps:
   That its agent went on, or is gone, says least, then that nothing was answered, then that something was, and with what is all there is to say.
   So an answer in the terminal that is heard after an interrupt counts.
 - One that is over never comes back.
-  The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
+  The daemon knows the last 1,000 and each one whose agent is still to be told a [change](#another-answer), and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
   So it is with one that cannot be a question here, such as one with nine parts.
@@ -130,7 +130,7 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
    From the moment it is sent, no other answer takes its place, and a command that waits is told that the question is open until the mail has arrived or failed.
    When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
    One that was surely not sent, as to a full mailbox, can be corrected meanwhile.
-   When nobody knows it, it may have arrived, so no other answer takes its place.
+   When nobody knows it, it may have arrived, so no other answer takes its place, also when a later try finds no mailbox.
    A failure that lasts, such as a full mailbox, keeps the question open until the mail is through or the session has ended.
 3. A free session has no mail, so my answer stays on the list until a command waits for it again, or its agent is gone.
 

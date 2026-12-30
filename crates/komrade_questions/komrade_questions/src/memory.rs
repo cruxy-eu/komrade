@@ -102,8 +102,11 @@ impl QuestionStore for MemoryQuestionStore {
         let open = open.filter(|it| matches!(it, KeptQuestion::Open { .. }));
         let (open, unreadable): (Vec<_>, Vec<_>) =
             open.partition(|it| held.is_readable(&it.question().id));
-        let log = held.log().into_iter().take(over);
-        let log = log.filter(|it| held.is_readable(&it.question.id));
+        let log = held.log().into_iter().enumerate();
+        let log = log.filter(|(at, it)| *at < over || it.has_a_change_to_tell());
+        let log = log
+            .map(|(_, it)| it)
+            .filter(|it| held.is_readable(&it.question.id));
         let log = log.map(|it| KeptQuestion::Over(it.clone()));
         Ok(LoadedQuestions {
             questions: open.into_iter().cloned().chain(log).collect(),
