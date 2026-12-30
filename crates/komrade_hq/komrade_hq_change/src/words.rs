@@ -507,6 +507,18 @@ pub(crate) fn not_done(does: &Does) -> &'static str {
     }
 }
 
+/// Why nothing was taken back or set again when what stands in the way passes.
+pub(crate) fn not_now(goes: Goes, why: &NotWritten) -> String {
+    let key = match goes {
+        Goes::Back => "⌘Z",
+        Goes::Again => "⇧⌘Z",
+    };
+    format!("{} {key} tries it once more.", not_written(why))
+}
+
+/// Why nothing was taken back or set again when it is being sent.
+pub(crate) const GOES_TO_AN_AGENT: &str = "It goes to an agent now, so it stays as it is.";
+
 /// Why review did not write what I did.
 pub(crate) fn not_written(why: &NotWritten) -> String {
     match why {

@@ -913,20 +913,13 @@ impl ChangeState {
                 step,
                 goes,
                 operation,
+                other,
             }) => {
                 let history = ForHistory { step, goes };
-                let change = operation.change();
                 match operation {
                     Operation::Mark(mark) => self.marking.push_for(history, mark),
-                    Operation::Change(it) => {
-                        self.stamping.writes_for(history, change, Write::Change(it));
-                    }
-                    Operation::Delete(it) => {
-                        self.stamping.writes_for(history, change, Write::Delete(it));
-                    }
-                    Operation::Restore(it) => {
-                        self.stamping
-                            .writes_for(history, change, Write::Restore(it));
+                    Operation::Change(_) | Operation::Delete(_) | Operation::Restore(_) => {
+                        self.stamping.writes_for(history, operation, other);
                     }
                 }
             }

@@ -6,7 +6,7 @@
 
 use std::collections::VecDeque;
 
-use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId};
+use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId, StepOutcome};
 use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
@@ -141,7 +141,9 @@ pub(crate) enum Intent {
     ForHistory {
         history: ForHistory,
         change: ChangeRef,
-        write: Box<Write>,
+        asks: Box<Operation>,
+        /// The other operation of its step.
+        other: Box<Operation>,
     },
     /// Take back what this step is, once review answered it.
     TakeBack { change: ChangeRef, step: StepId },
@@ -163,6 +165,11 @@ pub(crate) enum Step {
     },
     /// Nothing is on exactly this place to take off, and something is on a part of it, or on more.
     IsElsewhere,
+    /// Nothing was taken back or set again, as it is on its way.
+    StaysOnItsWay {
+        history: ForHistory,
+        asks: Box<Operation>,
+    },
     /// Nothing went.
     CannotSend {
         change: ChangeRef,
@@ -233,6 +240,8 @@ pub(crate) struct Asked {
 pub(crate) struct Drafting {
     asked: Option<Asked>,
     waiting: VecDeque<Waits>,
+    /// What is not asked any more, and was not said yet.
+    given_up: Vec<Step>,
     /// How many requests this window made.
     requests: u64,
     /// How many things I did on the code.
@@ -276,15 +285,15 @@ impl Drafting {
         let is_it =
             |it: &Waits| matches!(&it.intent, Intent::TakeBack { step: of, .. } if *of == step);
         if let Some(at) = self.waiting.iter().position(is_it) {
-            let write = what.as_ref().and_then(|it| it.puts_back.clone().writes());
-            match write {
-                Some(write) => {
+            match &what {
+                Some(what) => {
                     let change = self.waiting[at].intent.change().clone();
                     let goes = Goes::Back;
                     self.waiting[at].intent = Intent::ForHistory {
                         history: ForHistory { step, goes },
                         change,
-                        write: Box::new(write),
+                        asks: Box::new(what.puts_back.clone()),
+                        other: Box::new(what.sets.clone()),
                     };
                 }
                 None => {
@@ -312,7 +321,7 @@ impl Drafting {
         &mut self,
         heard: impl Fn(&ChangeRef) -> Option<(&'a Heard, Option<&'a str>)>,
     ) -> Vec<Step> {
-        let mut steps = Vec::new();
+        let mut steps = std::mem::take(&mut self.given_up);
         while self.asked.is_none()
             && let Some(Waits { intent, step: mine }) = self.waiting.pop_front()
         {
@@ -380,16 +389,46 @@ impl Drafting {
                 step: history.step,
                 outcome: Box::new(came_of_writing(change, answer)),
             }),
-            (Intent::Send(_), Ok(Wrote::Taken { sending, .. })) => self.news.push(StepNews::Sent {
-                change: change.clone(),
-                comments: sending.comments.clone(),
-            }),
+            (Intent::Send(_), Ok(Wrote::Taken { sending, .. })) => {
+                self.news.push(StepNews::Sent {
+                    change: change.clone(),
+                    comments: sending.comments.clone(),
+                });
+                self.gives_up_what_goes(change, &sending.comments);
+            }
             (
                 Intent::Send(_) | Intent::At { .. } | Intent::With { .. } | Intent::TakeBack { .. },
                 _,
             ) => {}
         }
         Some(asked)
+    }
+
+    /// These `comments` of `change` are on their way, and what waits to take one of them back or to set it again is not
+    /// asked any more. The mail may refuse them, and the steps are gone by then: nothing could bring back what it took.
+    fn gives_up_what_goes(&mut self, change: &ChangeRef, comments: &[u32]) {
+        for waits in std::mem::take(&mut self.waiting) {
+            match waits.intent {
+                Intent::ForHistory {
+                    history,
+                    change: of,
+                    asks,
+                    other,
+                } if of == *change
+                    && [&asks, &other]
+                        .iter()
+                        .filter_map(|it| it.comment())
+                        .any(|number| comments.contains(&number)) =>
+                {
+                    self.news.push(StepNews::Came {
+                        step: history.step,
+                        outcome: Box::new(StepOutcome::Refused),
+                    });
+                    self.given_up.push(Step::StaysOnItsWay { history, asks });
+                }
+                _ => self.waiting.push_back(waits),
+            }
+        }
     }
 
     /// Whether the last thing I did is sending what is on the changes of `row`, and that goes on still.
@@ -508,7 +547,7 @@ impl Intent {
                     }
                 }
             }
-            Self::ForHistory { write, .. } => Some(Step::Ask(write.clone())),
+            Self::ForHistory { asks, .. } => asks.clone().writes().and_then(ask),
             Self::Send(_) | Self::TakeBack { .. } => None,
         }
     }

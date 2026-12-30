@@ -1038,7 +1038,7 @@ pub struct Hq {
     /// What I have to send, which every feature that shows messages is handed.
     replies: Replies,
     pub(crate) questions: QuestionsState,
-    /// What `⌘Z` takes back. No feature hands it an operation yet, so its steps are my answers.
+    /// What `⌘Z` takes back.
     pub(crate) history: History<Operation>,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
@@ -1626,7 +1626,12 @@ impl Hq {
                 Vec::new()
             }
             Routed::ForgetSteps(changes) => {
-                let is_gone = |step: &Step<Operation>| changes.contains(&step.sets.change());
+                // One with words of mine stays: taking it back says that the change is gone, and has the words.
+                let is_gone = |step: &Step<Operation>| {
+                    let both = [&step.sets, &step.puts_back];
+                    changes.contains(&step.sets.change())
+                        && both.iter().all(|it| it.words().is_none())
+                };
                 self.history.drop_steps(is_gone);
                 Vec::new()
             }

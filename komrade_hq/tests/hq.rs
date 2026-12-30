@@ -10,7 +10,8 @@ use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixture
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, CodePoint, DiffScope,
-    FileTree, MarksNote, MarksView, NotMarked, NotWritten, Press, Side, Subject, TreeRow, Write,
+    DiffStyle, FileTree, MarksNote, MarksView, NotMarked, NotWritten, Press, Side, Subject,
+    TreeRow, Write,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
@@ -36,7 +37,7 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
-use komrade_review_client::{Attachment, Row, SourceStatus, StampKind};
+use komrade_review_client::{Attachment, DraftError, Row, SourceStatus, StampKind, WrittenText};
 use komrade_walkie_talkie_client::MailText;
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
@@ -1616,6 +1617,91 @@ fn the_steps_about_a_change_go_when_it_leaves_the_inbox() {
         morning() + chrono::TimeDelta::seconds(10),
     );
     assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
+fn words_of_mine_on_a_change_that_left_are_handed_to_me_when_i_undo_what_i_did_with_them() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    mark(&mut hq, 3);
+    keys(&mut hq, &["c"], morning(), made_up);
+    let words = WrittenText::new("Is this right?");
+    let typed = ChangeCommand::WordsTyped { words };
+    does(&mut hq, Input::Command(Command::Change(typed)), made_up);
+    keys(&mut hq, &["enter"], morning(), made_up);
+    let StreamMessage::Snapshot(mut empty) = fixtures::snapshot() else {
+        panic!("it starts with a snapshot");
+    };
+    empty.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Resync(empty)), morning());
+    hq.handle(
+        Input::TimePassed,
+        morning() + chrono::TimeDelta::seconds(10),
+    );
+
+    let asked = press(&mut hq, "cmd-z");
+    let [Effect::Draft(Write::Delete(gone))] = &asked[..] else {
+        panic!("review is asked, and not {asked:?}");
+    };
+    let refused = NotWritten::Refused(DraftError::UnknownChange {
+        repository: gone.repository.clone(),
+        branch: gone.branch.clone(),
+    });
+    hq.handle(Input::Drafted(Err(refused)), morning());
+
+    let toasts = hq.view().toasts;
+    let [toast] = toasts else {
+        panic!("one toast, and not {toasts:?}");
+    };
+    assert_eq!(toast.toast.title, "It was not taken back");
+    let Some(ToastButton::Copies(button)) = &toast.toast.button else {
+        panic!("it has my words");
+    };
+    assert_eq!(button.copies, "Is this right?");
+    assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
+fn the_made_up_review_refuses_to_put_a_stamp_back_in_both_ways() {
+    use komrade_hq_change::fixtures::{Desk, RestoringScene};
+    for (scene, has_copy) in [
+        (RestoringScene::NoFiles, false),
+        (RestoringScene::ChangeGone, true),
+    ] {
+        let made_up = &mut fixtures::MadeUp {
+            desk: Desk::that_restores(scene),
+            ..Default::default()
+        };
+        let mut hq = over_the_fixtures();
+        open_changes(&mut hq);
+        let point = |column| CodePoint {
+            row: 12,
+            side: Side::Unified,
+            column,
+        };
+        let press = Press::Place;
+        let style = DiffStyle::Unified;
+        for command in [
+            ChangeCommand::LayOut { style },
+            ChangeCommand::Press {
+                at: point(11),
+                press,
+            },
+            ChangeCommand::Drag { to: point(19) },
+            ChangeCommand::Release,
+        ] {
+            does(&mut hq, Input::Command(Command::Change(command)), made_up);
+        }
+        keys(&mut hq, &["u", "cmd-z"], morning(), made_up);
+
+        let [toast] = hq.view().toasts else {
+            panic!("one toast says it");
+        };
+        assert_eq!(toast.toast.title, "It was not taken back");
+        assert_eq!(toast.toast.button.is_some(), has_copy);
+        assert_eq!(hq.command_for("cmd-z").is_some(), !has_copy);
+    }
 }
 
 #[test]

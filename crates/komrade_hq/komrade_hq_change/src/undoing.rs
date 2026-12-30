@@ -7,8 +7,8 @@ use std::collections::BTreeSet;
 
 use komrade_hq_shell::{ChangeRef, Goes, History, Step, StepId, StepOutcome};
 use komrade_review_api::{
-    ChangeComment, Changed, DeleteComment, MarkSeen, MarkViewed, RestoreComment, Says, SeenMark,
-    Thread, UnmarkSeen, UnmarkViewed, ViewState,
+    ChangeComment, Changed, DeleteComment, DraftError, MarkSeen, MarkViewed, RestoreComment, Says,
+    SeenMark, Thread, UnmarkSeen, UnmarkViewed, ViewState, WrittenText,
 };
 
 use crate::drafting::{NotWritten, Write, Wrote};
@@ -109,6 +109,16 @@ impl Operation {
             Self::Delete(it) => Some(it.comment),
             Self::Restore(it) => Some(it.thread.comment.number),
         }
+    }
+
+    /// What I wrote that it holds.
+    pub fn words(&self) -> Option<&WrittenText> {
+        let words = match self {
+            Self::Mark(_) | Self::Delete(_) => None,
+            Self::Change(it) => it.says.words.as_ref(),
+            Self::Restore(it) => it.thread.comment.words.as_ref(),
+        };
+        words.map(|it| &it.text)
     }
 }
 
@@ -222,8 +232,52 @@ pub(crate) fn came_of_writing(
         Ok(wrote) => StepOutcome::Done {
             before: step_of(change, wrote).map(|step| step.puts_back),
         },
-        Err(NotWritten::Refused(_)) => StepOutcome::Refused,
-        Err(NotWritten::NotAnswered { .. }) => StepOutcome::NotKnown,
+        Err(why) => match stands_in_the_way(why) {
+            InTheWay::ForNow => StepOutcome::NotNow,
+            InTheWay::ForGood => StepOutcome::Refused,
+        },
+    }
+}
+
+/// How long something stands in the way of an undo or a redo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InTheWay {
+    /// The same may be done a little later.
+    ForNow,
+    ForGood,
+}
+
+pub(crate) fn stands_in_the_way(why: &NotWritten) -> InTheWay {
+    let NotWritten::Refused(error) = why else {
+        return InTheWay::ForNow;
+    };
+    match error {
+        DraftError::NotRead
+        | DraftError::NotSaved
+        | DraftError::NoFiles
+        | DraftError::FileNotRead { .. }
+        | DraftError::NotPlaced { .. }
+        | DraftError::OnItsWay { .. } => InTheWay::ForNow,
+        DraftError::NotYours
+        | DraftError::UnknownChange { .. }
+        | DraftError::AnotherHead { .. }
+        | DraftError::NoSuchFile { .. }
+        | DraftError::NoPlace { .. }
+        | DraftError::InvalidComment { .. }
+        | DraftError::NoSuchComment { .. }
+        | DraftError::NoSuchThread { .. }
+        | DraftError::WasSent { .. }
+        | DraftError::NotSent { .. }
+        | DraftError::SentToAnother { .. }
+        | DraftError::NotResolved { .. }
+        | DraftError::NeverWent { .. }
+        | DraftError::NothingToSend
+        | DraftError::OnlyKeep
+        | DraftError::TooLong { .. }
+        | DraftError::InvalidRequest
+        | DraftError::RequestUsed { .. }
+        | DraftError::NoSuchRequest { .. }
+        | DraftError::EndedOtherwise { .. } => InTheWay::ForGood,
     }
 }
 
@@ -237,7 +291,7 @@ pub(crate) fn came_of_marking(
             // What puts a viewed mark back is what the step has already.
             before: step_of_mark(mark, was, None).map(|step| step.puts_back),
         },
-        Err(NotMarked::NotAnswered { .. }) => StepOutcome::NotKnown,
+        Err(NotMarked::NotAnswered { .. }) => StepOutcome::NotNow,
         Err(NotMarked::NotSeen(_) | NotMarked::NotUnseen(_) | NotMarked::NotViewed(_)) => {
             StepOutcome::Refused
         }

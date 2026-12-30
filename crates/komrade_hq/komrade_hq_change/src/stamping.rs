@@ -8,14 +8,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use komrade_hq_shell::{
-    ChangeRef, CopyButton, FilePath, RowId, StepId, Toast, ToastButton, ToastSubject, ToastTone,
+    ChangeRef, CopyButton, FilePath, Goes, RowId, StepId, Toast, ToastButton, ToastSubject,
+    ToastTone,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
-use crate::drafting::{
-    Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Write, Wrote, path_of,
-};
+use crate::drafting::{Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Wrote, path_of};
 use crate::list::{
     self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
     StampsView, Toward,
@@ -25,7 +24,7 @@ use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::{ChangeCommand, ChangeEvent};
-use crate::undoing::{ForHistory, StepNews};
+use crate::undoing::{ForHistory, InTheWay, Operation, StepNews, stands_in_the_way};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -515,6 +514,10 @@ impl Stamping {
                 reason: words::IS_ELSEWHERE.to_owned(),
                 button: None,
             }),
+            Step::StaysOnItsWay { history, asks } => {
+                let reason = words::GOES_TO_AN_AGENT.to_owned();
+                self.not_gone(history.goes, reason, asks.words())
+            }
             Step::CannotSend { change, why } => {
                 self.cannot_send(&change, seen, &why, Behind::Nothing)
             }
@@ -522,14 +525,31 @@ impl Stamping {
         said.collect()
     }
 
+    /// Words that are nowhere else any more have a subject of their own, so nothing that is said later takes their place.
+    fn about_my_words(&mut self) -> ToastSubject {
+        self.words_lost += 1;
+        ToastSubject::new(format!("words:{}", self.words_lost))
+    }
+
+    /// Nothing was taken back or set again. `mine` is what I wrote that only the step has.
+    fn not_gone(&mut self, goes: Goes, reason: String, mine: Option<&WrittenText>) -> ChangeEvent {
+        ChangeEvent::Say(Toast {
+            about: match mine {
+                Some(_) => self.about_my_words(),
+                None => about_the_stamps(),
+            },
+            tone: ToastTone::Failed,
+            title: words::not_gone(goes).to_owned(),
+            reason,
+            button: mine.map(copies),
+        })
+    }
+
     /// What the window says about `does`, which was not done. Words that are nowhere else any more have a subject of their
     /// own, so nothing that is said later takes their place.
     fn about(&mut self, does: Option<&Does>) -> ToastSubject {
         match does {
-            Some(Does::Say(_)) => {
-                self.words_lost += 1;
-                ToastSubject::new(format!("words:{}", self.words_lost))
-            }
+            Some(Does::Say(_)) => self.about_my_words(),
             Some(Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain) | None => {
                 about_the_stamps()
             }
@@ -584,16 +604,37 @@ impl Stamping {
         let does = match asked.intent {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
             Intent::At { does, .. } | Intent::With { does, .. } => does,
-            Intent::ForHistory { history, .. } => {
-                return vec![match answer {
-                    Ok(_) => ChangeEvent::Unsay(about_the_stamps()),
-                    Err(why) => ChangeEvent::Say(Toast {
-                        about: about_the_stamps(),
-                        tone: ToastTone::Failed,
-                        title: words::not_gone(history.goes).to_owned(),
-                        reason: words::not_written(&why),
-                        button: None,
-                    }),
+            Intent::ForHistory {
+                history,
+                asks,
+                other,
+                ..
+            } => {
+                let Err(why) = answer else {
+                    return vec![ChangeEvent::Unsay(about_the_stamps())];
+                };
+                let goes = history.goes;
+                return vec![match stands_in_the_way(&why) {
+                    InTheWay::ForNow => {
+                        let mine = match goes {
+                            // The step has my words still.
+                            Goes::Back => None,
+                            // It may be gone by now: whatever I set meanwhile ended the redo.
+                            Goes::Again => asks.words(),
+                        };
+                        self.not_gone(goes, words::not_now(goes, &why), mine)
+                    }
+                    InTheWay::ForGood => {
+                        // Those of the other one went with what is not there any more.
+                        let gone = match &why {
+                            NotWritten::Refused(
+                                DraftError::UnknownChange { .. } | DraftError::NoSuchComment { .. },
+                            ) => other.words(),
+                            NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
+                        };
+                        let mine = asks.words().or(gone);
+                        self.not_gone(goes, words::not_written(&why), mine)
+                    }
                 }];
             }
             Intent::TakeBack { .. } => return Vec::new(),
@@ -604,13 +645,13 @@ impl Stamping {
         }]
     }
 
-    /// An undo or a redo asks review for `write` on `change`.
-    pub(crate) fn writes_for(&mut self, history: ForHistory, change: ChangeRef, write: Write) {
-        let write = Box::new(write);
+    /// An undo or a redo `asks` this of review. `other` is the other operation of its step.
+    pub(crate) fn writes_for(&mut self, history: ForHistory, asks: Operation, other: Operation) {
         self.drafting.push(Intent::ForHistory {
             history,
-            change,
-            write,
+            change: asks.change(),
+            asks: Box::new(asks),
+            other: Box::new(other),
         });
     }
 
@@ -1134,10 +1175,14 @@ fn is_no_place(why: NoPlace) -> ChangeEvent {
 /// The button that copies the words that `does` was to keep.
 fn copies_my_words(does: &Does) -> Option<ToastButton> {
     match does {
-        Does::Say(words) => Some(ToastButton::Copies(CopyButton {
-            label: words::COPY_MY_WORDS,
-            copies: words.as_str().to_owned(),
-        })),
+        Does::Say(words) => Some(copies(words)),
         Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain => None,
     }
+}
+
+fn copies(words: &WrittenText) -> ToastButton {
+    ToastButton::Copies(CopyButton {
+        label: words::COPY_MY_WORDS,
+        copies: words.as_str().to_owned(),
+    })
 }

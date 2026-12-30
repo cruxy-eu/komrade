@@ -84,7 +84,7 @@ fn sending(comments: &[u32], request: &str) -> Sending {
     }
 }
 
-fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
+pub(super) fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
     Ok(Wrote::Taken {
         sending: Box::new(sending(comments, request)),
         since,

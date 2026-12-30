@@ -1,10 +1,13 @@
 //! Taking back what I wrote on the code, and setting it again.
 
-use komrade_hq_change::{ChangeCommand, ChangeEvent, ChangeInput, NotWritten, Write};
-use komrade_hq_shell::Undo;
+use komrade_hq_change::{
+    ChangeCommand, ChangeEvent, ChangeInput, Mailed, NotWritten, Since, Write, Wrote,
+};
+use komrade_hq_shell::{ChangeRef, Toast, ToastButton, Undo};
 use komrade_review_api::{DraftError, StampKind, Stands, WrittenText};
 
-use super::{Desktop, GREETING, asked, lines, message, new, said, thread, unified};
+use super::list::taken;
+use super::{Desktop, GREETING, asked, change_of, lines, message, new, said, thread, unified};
 
 /// What `⌘Z` does, before review answered.
 fn takes_back(hq: &mut Desktop) -> Vec<ChangeEvent> {
@@ -130,23 +133,142 @@ fn sending_drops_the_steps_of_what_was_sent_with_those_of_what_it_replaced() {
     assert!(!hq.history.can_undo() && !hq.history.can_redo());
 }
 
-#[test]
-fn an_undo_that_review_refuses_says_so_and_its_step_goes() {
-    let refused = NotWritten::Refused(DraftError::NotSaved);
-    let not_answered = NotWritten::NotAnswered {
-        reason: "no daemon answers".to_owned(),
-    };
-    for (why, stays) in [(refused, false), (not_answered, true)] {
-        let mut hq = Desktop::in_one_column();
-        hq.clicks(unified(2, 0));
-        hq.key("d");
-        takes_back(&mut hq);
-        let events = hq.takes(ChangeInput::Written(Err(why)));
+const MY_WORDS: &str = "Is this right?";
 
-        let title = said(&events).map(|it| it.title.as_str());
-        assert_eq!(title, Some("It was not taken back"));
-        assert_eq!(hq.history.can_undo(), stays);
+/// I wrote [`MY_WORDS`] next to a stamp.
+fn with_my_words() -> Desktop {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("d");
+    hq.key("c");
+    hq.types(MY_WORDS);
+    hq.key("enter");
+    hq
+}
+
+/// What I am told when review answers `why`, with what its button copies.
+fn told(hq: &mut Desktop, why: NotWritten) -> (Toast, Option<String>) {
+    let events = hq.takes(ChangeInput::Written(Err(why)));
+    let toast = said(&events).expect("I am told").clone();
+    let copies = toast.button.as_ref().map(|button| match button {
+        ToastButton::Copies(button) => button.copies.clone(),
+        ToastButton::Shows { label } => panic!("it copies, and does not {label}"),
+    });
+    (toast, copies)
+}
+
+fn what_passes() -> [NotWritten; 4] {
+    let path = "src/lib.rs".to_owned();
+    [
+        NotWritten::Refused(DraftError::NotSaved),
+        NotWritten::Refused(DraftError::NoFiles),
+        NotWritten::Refused(DraftError::FileNotRead { path }),
+        NotWritten::NotAnswered {
+            reason: "No daemon answers.".to_owned(),
+        },
+    ]
+}
+
+/// No refusal that passes.
+fn is_gone() -> NotWritten {
+    let ChangeRef { repository, branch } = change_of();
+    NotWritten::Refused(DraftError::UnknownChange { repository, branch })
+}
+
+#[test]
+fn an_undo_stays_when_what_stands_in_its_way_passes_and_brings_my_words_back_later() {
+    let mut hq = with_my_words();
+    let written = stamps(&hq);
+    hq.key("u");
+    for why in what_passes() {
+        takes_back(&mut hq);
+        let (toast, _) = told(&mut hq, why);
+        assert_eq!(toast.title, "It was not taken back");
+        assert!(
+            toast.reason.ends_with(". ⌘Z tries it once more."),
+            "{toast:?}"
+        );
+        assert!(hq.history.can_undo());
     }
+    undo(&mut hq);
+    assert_eq!(stamps(&hq), written);
+}
+
+#[test]
+fn a_redo_stays_when_what_stands_in_its_way_passes_and_my_words_can_be_copied() {
+    let mut hq = with_my_words();
+    let written = stamps(&hq);
+    undo(&mut hq);
+    for why in what_passes() {
+        let sends = hq.history.redo().expect("it can be set again");
+        hq.takes(ChangeInput::Sets(sends));
+        let (toast, copies) = told(&mut hq, why);
+        assert_eq!(toast.title, "It was not set again");
+        assert!(
+            toast.reason.ends_with(". ⇧⌘Z tries it once more."),
+            "{toast:?}"
+        );
+        assert_eq!(copies.as_deref(), Some(MY_WORDS));
+    }
+    redo(&mut hq);
+    assert_eq!(stamps(&hq), written);
+}
+
+#[test]
+fn a_step_that_is_refused_for_good_goes_and_hands_me_the_words_that_it_had() {
+    // The undo that brings them back, and the one that takes them away where they are not any more.
+    for takes_off in [true, false] {
+        let mut hq = with_my_words();
+        if takes_off {
+            hq.key("u");
+        }
+        takes_back(&mut hq);
+        let (toast, copies) = told(&mut hq, is_gone());
+        assert_eq!(toast.title, "It was not taken back");
+        assert_eq!(copies.as_deref(), Some(MY_WORDS));
+
+        takes_back(&mut hq);
+        let (other, _) = told(&mut hq, is_gone());
+        assert_ne!(toast.about, other.about, "nothing takes the place of it");
+    }
+}
+
+#[test]
+fn a_step_without_words_that_is_refused_for_good_goes_with_a_word() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("d");
+    takes_back(&mut hq);
+    let (toast, copies) = told(&mut hq, is_gone());
+    assert_eq!(
+        (toast.title.as_str(), copies),
+        ("It was not taken back", None)
+    );
+    assert!(!hq.history.can_undo());
+}
+
+#[test]
+fn an_undo_of_what_is_being_sent_is_not_done_also_when_the_mail_refuses_it() {
+    let mut hq = with_my_words();
+    hq.takes(super::list::agents(&[("one", "claude")]));
+    let written = stamps(&hq);
+    hq.run(ChangeCommand::Send);
+    assert_eq!(takes_back(&mut hq), []);
+
+    let number = written[0].0;
+    let events = hq.takes(ChangeInput::Written(taken(&[number], "first", Since::Now)));
+    assert!(matches!(asked(&events)[..], [Write::Mail(_)]));
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "It was not taken back");
+    assert!(!hq.history.can_undo() && !hq.history.can_redo());
+
+    let reason = "The workspace is gone.".to_owned();
+    let refuses = Wrote::Mailed(Mailed::Refused { reason });
+    let events = hq.takes(ChangeInput::Written(Ok(refuses)));
+    assert!(matches!(asked(&events)[..], [Write::End(_)]));
+    let events = hq.takes(ChangeInput::Written(Ok(Wrote::Ended(Vec::new()))));
+    assert_eq!(asked(&events), Vec::<&Write>::new());
+    assert_eq!(stamps(&hq), written);
 }
 
 #[test]

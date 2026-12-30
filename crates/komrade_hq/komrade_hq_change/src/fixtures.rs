@@ -461,6 +461,17 @@ pub enum SendingScene {
     NotRead,
 }
 
+/// What comes of putting back what I took off or replaced.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RestoringScene {
+    #[default]
+    Restored,
+    /// Review holds no files of the change now, which passes.
+    NoFiles,
+    /// The change is gone.
+    ChangeGone,
+}
+
 /// The review of a daemon that is not there: it does what I write on the code, and forgets it when the app quits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Desk {
@@ -470,6 +481,7 @@ pub struct Desk {
     on_its_way: Vec<(ChangeRef, Sending)>,
     messages: u32,
     sending: SendingScene,
+    restoring: RestoringScene,
     /// How I stand with the files of each change that I marked something on.
     marks: Vec<(ChangeRef, FileMarks)>,
     /// The seen mark of each change that I marked as seen.
@@ -487,6 +499,14 @@ impl Desk {
     pub fn that_sends(sending: SendingScene) -> Self {
         Self {
             sending,
+            ..Self::default()
+        }
+    }
+
+    /// One where `restoring` comes of putting something back.
+    pub fn that_restores(restoring: RestoringScene) -> Self {
+        Self {
+            restoring,
             ..Self::default()
         }
     }
@@ -614,6 +634,17 @@ impl Desk {
                 return Ok(Wrote::Mailed(Mailed::Sent(message)));
             }
             Write::End(end) => return self.end(change, end),
+            Write::Restore(restore) => match self.restoring {
+                RestoringScene::Restored => Write::Restore(restore),
+                RestoringScene::NoFiles => {
+                    return Err(NotWritten::Refused(DraftError::NoFiles));
+                }
+                RestoringScene::ChangeGone => {
+                    let ChangeRef { repository, branch } = change;
+                    let gone = DraftError::UnknownChange { repository, branch };
+                    return Err(NotWritten::Refused(gone));
+                }
+            },
             write => write,
         };
         let went = match &write {

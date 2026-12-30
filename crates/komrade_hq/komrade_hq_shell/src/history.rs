@@ -93,6 +93,8 @@ pub struct Sends<O> {
     pub step: StepId,
     pub goes: Goes,
     pub operation: O,
+    /// The other one of the step, which takes back what this does.
+    pub other: O,
 }
 
 /// Which way a step goes.
@@ -109,8 +111,8 @@ pub enum StepOutcome<O> {
     Done { before: Option<O> },
     /// It is not possible any more, so the step goes.
     Refused,
-    /// No answer came. The step is where it was, and can be tried again.
-    NotKnown,
+    /// No answer came, or what stands in its way passes. The step is where it was, and can be tried again.
+    NotNow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -369,6 +371,7 @@ impl<O> History<O> {
                     step: *id,
                     goes: Goes::Back,
                     operation: step.puts_back.clone(),
+                    other: step.sets.clone(),
                 };
                 (*id, Undo::Send(sends))
             }
@@ -395,6 +398,7 @@ impl<O> History<O> {
             step: *id,
             goes: Goes::Again,
             operation: step.sets.clone(),
+            other: step.puts_back.clone(),
         };
         self.sent = Some(Sent {
             step: sends.step,
@@ -411,7 +415,7 @@ impl<O> History<O> {
             return;
         };
         match (sent.goes, outcome) {
-            (Goes::Back, StepOutcome::NotKnown) => {}
+            (Goes::Back, StepOutcome::NotNow) => {}
             (Goes::Back, StepOutcome::Refused) => {
                 self.takes_out(step);
             }
@@ -432,8 +436,8 @@ impl<O> History<O> {
                     return;
                 };
                 match outcome {
-                    StepOutcome::NotKnown if sent.redo == Redo::Stays => {}
-                    StepOutcome::NotKnown | StepOutcome::Refused => {
+                    StepOutcome::NotNow if sent.redo == Redo::Stays => {}
+                    StepOutcome::NotNow | StepOutcome::Refused => {
                         self.took_back.remove(at);
                     }
                     StepOutcome::Done { before } => {
@@ -575,13 +579,13 @@ mod tests {
         history.did(step("mark a", "unmark a"));
         history.did(step("mark b", "unmark b"));
 
-        assert_eq!(undo(&mut history, StepOutcome::NotKnown), Some("unmark b"));
+        assert_eq!(undo(&mut history, StepOutcome::NotNow), Some("unmark b"));
         assert!(!history.can_redo());
         assert_eq!(undo(&mut history, StepOutcome::Refused), Some("unmark b"));
         assert!(!history.can_redo());
         assert_eq!(undo(&mut history, DONE), Some("unmark a"));
 
-        assert_eq!(redo(&mut history, StepOutcome::NotKnown), Some("mark a"));
+        assert_eq!(redo(&mut history, StepOutcome::NotNow), Some("mark a"));
         assert!(!history.can_undo());
         assert_eq!(redo(&mut history, StepOutcome::Refused), Some("mark a"));
         assert!(!history.can_undo() && !history.can_redo());
@@ -611,7 +615,7 @@ mod tests {
         };
 
         history.drop_steps(|step| step.sets != "mark two");
-        history.came(sends.step, StepOutcome::NotKnown);
+        history.came(sends.step, StepOutcome::NotNow);
 
         assert!(!history.can_redo());
         assert_eq!(undo(&mut history, DONE), Some("unmark two"));
@@ -659,13 +663,13 @@ mod tests {
             panic!("a mark is taken back")
         };
         history.did(step("mark b", "unmark b"));
-        history.came(back.step, StepOutcome::NotKnown);
+        history.came(back.step, StepOutcome::NotNow);
         assert_eq!(undo(&mut history, DONE), Some("unmark b"));
         assert_eq!(undo(&mut history, DONE), Some("unmark a"));
 
         let again = history.redo().unwrap();
         history.did(step("mark c", "unmark c"));
-        history.came(again.step, StepOutcome::NotKnown);
+        history.came(again.step, StepOutcome::NotNow);
         assert!(!history.can_redo());
         assert_eq!(undo(&mut history, DONE), Some("unmark c"));
         assert!(!history.can_undo());
