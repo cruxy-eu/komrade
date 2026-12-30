@@ -14,7 +14,7 @@ Three kinds of user type them: me, a script, and an agent in a session.
 |---|---|---|
 | A factory | Its name or an alias. No address names one. | `acme` |
 | A project | Its name or an alias. | `komrade`, `platform` |
-| A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them. | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection` |
+| A workspace | Its project, its folders and its name. Inside a workspace: `.`. Loosely: words of its name, its branch or its prompt, as the picker matches them, and a branch with a slash where [no project is called so](architecture/addresses.md#the-four-forms). | `komrade/fix-inbox`, `platform/0.19/main`, `.`, `inbox selection`, `fix/offset` |
 | A session | Its name in its workspace. The project may be left out when it is the one I am in, or when one project alone has that workspace. A free session: its name on this machine. Any: its ID, or the 8 characters of it that komrade prints. Inside a session: nothing, it is this one. | `claude@komrade/fix-inbox`, `claude@fix-inbox`, `terminal@.`, `notes` |
 | A Komrade | Its name. | `yuri` |
 | Me | My name. | `tom` |
@@ -25,6 +25,7 @@ No command needs a machine to find a workspace, a session or a Komrade.
 
 Every command takes `--json`, which prints what the operation answered.
 A command that changes something takes `--request <id>`: sent twice with the same id, it happens once.
+A command whose lines nobody reads any more, as in `komrade workspace list | head -1`, leaves them out and does the rest of its work.
 
 ## Inside a session
 
@@ -147,6 +148,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
   When nobody can be asked, or the popup gives no answer because another one is open, nothing goes.
   They say what I run in a terminal to be asked, and `rm` says too that `--force` asks nothing and loses all of it.
 - **A workspace that I name by words of it is asked about first**, unless I force it.
+  Words with a slash are refused with `--force`, because they may be an address that I mistyped, and the refusal names the address to use.
   `rename` asks too, and in no terminal it is refused.
 - **No consent ends a workspace while the directory of its project is missing or cannot be read**, and `--force` does not either.
 

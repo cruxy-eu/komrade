@@ -276,6 +276,12 @@ async fn end(
     let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
     let named = named(&tree, &fleet, &words, &here()?)?;
     let workspace = match (named, &asked) {
+        // It may be an address that I mistyped, or a branch that is elsewhere by now, and nobody asks me.
+        (Named::Loosely(workspace), HowIAmAsked::NotAtAll) if words.contains('/') => {
+            bail!(CmdError::failed(format!(
+                "`{words}` means `{workspace}`: with `--force`, name it so."
+            )))
+        }
         (Named::Exactly(workspace), _) | (Named::Loosely(workspace), HowIAmAsked::NotAtAll) => {
             workspace
         }
@@ -795,6 +801,47 @@ mod tests {
         for none in ["web", "No Name"] {
             let refused = Err(format!("There is no project `{none}`"));
             assert_eq!(listed(none).await, refused);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forced_removal_takes_no_guess_with_a_slash() {
+        for (there, words) in [
+            ("kp/login", "feat/login"),
+            // The branch of it is `feat/login-2`.
+            ("kp/login-2", "feat/login"),
+            // The project is mistyped.
+            ("kp/login", "p/login"),
+        ] {
+            let ended = Ok(Ended {
+                workspace: workspace(there),
+                nothing_at: Vec::new(),
+                merged: Vec::new(),
+                left: None,
+            });
+            let has = Answers {
+                tree: tree_of(vec![workspace(there)]),
+                ..Answers::default()
+            };
+            let daemon = FakeDaemon::serving(has, [], [ended]);
+            let args = WorkspaceRmArgs {
+                workspace: WorkspaceArg {
+                    workspace: vec![words.to_owned()],
+                    daemon: daemon.socket(),
+                },
+                force: true,
+            };
+
+            let nobody: HowIAmAsked<'_, MemorySeat> = HowIAmAsked::NobodyIsThere;
+            let refused = soon(remove_from(args, None, nobody)).await;
+
+            assert_eq!(
+                refused.map_err(|error| error.to_string()),
+                Err(format!(
+                    "`{words}` means `{there}`: with `--force`, name it so."
+                ))
+            );
+            assert_eq!(daemon.asked(), Vec::<String>::new(), "{words}");
         }
     }
 

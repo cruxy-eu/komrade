@@ -46,6 +46,7 @@ name      = a lowercase letter, then lowercase letters, digits and hyphens
 - **An alias of a project works wherever its name does.**
   `kom/fix-inbox` is `komrade/fix-inbox`.
   The name is what is kept and shown.
+- **A branch with a slash, as `fix/offset`, is an address only where a project is called `fix`**, and elsewhere a guess: a command that takes nothing away takes it without a question, one that does asks first, and `rm --force`, which asks nothing, refuses it and names the address.
 - **A Komrade in a workspace is a session under its own name.**
   `yuri` is the Komrade at home, and `yuri@komrade/fix-inbox` is the session in which it sits in that workspace.
   They are two addresses with two mailboxes.

@@ -4,7 +4,7 @@
 use crate::caller::name_of;
 use crate::cmd::agent::{AgentArgs, not_started, start_session};
 use crate::cmd::session::named::short_id;
-use crate::cmd::workspace::named::workspaces_of;
+use crate::cmd::workspace::named::{project_called, workspaces_of};
 use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
 use crate::error::CmdError;
@@ -180,8 +180,14 @@ async fn refuse_workspace(daemon: &ControlPlane, description: &[String]) -> Resu
         true
     } else if let Ok(address) = text.parse::<WorkspaceAddress>() {
         // A daemon whose workspaces do not run still makes a worktree, and what was made is said.
-        let tree = daemon.tree().await;
-        tree.is_ok_and(|tree| workspaces_of(&tree).any(|it| it.address == address))
+        match (daemon.tree().await, daemon.fleet_directory().await) {
+            (Ok(tree), Ok(fleet)) => {
+                let project = project_called(&tree, &fleet, &address.project);
+                let address = project.map(|project| WorkspaceAddress { project, ..address });
+                workspaces_of(&tree).any(|it| Some(&it.address) == address.as_ref())
+            }
+            (Err(_), _) | (_, Err(_)) => false,
+        }
     } else {
         false
     };
@@ -211,7 +217,7 @@ mod tests {
     use super::*;
     use crate::cmd::agent::AgentCliArg;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Answers, FakeDaemon, session_in};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, fleet_with, session_in};
     use crate::local_daemon::tests::{OlderDaemon, at, soon};
 
     #[tokio::test]
@@ -312,6 +318,7 @@ mod tests {
     async fn a_workspace_without_a_name_is_refused_but_with_switch_every_text_is_a_description() {
         let daemon = FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login")]),
+            fleet: fleet_with("kp", "platform"),
             ..Answers::default()
         });
         let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
@@ -327,7 +334,7 @@ mod tests {
         };
 
         let seat = MemorySeat::in_terminal("notes").called("/dev/ttys004");
-        for text in [".", "kp/login"] {
+        for text in [".", "kp/login", "platform/login"] {
             let refused = soon(session_start(args(text, false), &seat)).await;
             let said = refused.unwrap_err().to_string();
             let instead = format!("`komrade session start {text} --name <name>`");
