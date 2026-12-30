@@ -491,6 +491,7 @@ fn a_terminal_that_i_started_says_whether_a_client_shows_it_and_which_windows_it
         directory: PathBuf::from("/home/me"),
         is_marked: false,
         started_by: StartedBy::NotKnown,
+        renamed_for: None,
         last_active: 0,
         attached: true,
         windows: vec![vim.clone()],
@@ -545,6 +546,7 @@ fn renaming_a_session_renames_its_running_terminal_and_keeps_it() {
         outputs,
         [Output::Rename {
             ticket: TICKET,
+            of: ID.into(),
             from: terminal("fix-inbox"),
             to: terminal("komrade/fix-inbox/claude"),
         }]
@@ -556,6 +558,67 @@ fn renaming_a_session_renames_its_running_terminal_and_keeps_it() {
     assert_eq!(renamed.terminal(), terminal("komrade/fix-inbox/claude"));
     assert!(renamed.made_worktree());
     assert_eq!(sessions.records(), [renamed]);
+}
+
+/// The daemon was killed once the terminal of `kept` had its new name, and before its record had it.
+fn cut_off_while_renaming(kept: &Session) -> Sessions {
+    let mut sessions = sessions(std::slice::from_ref(kept), &[]);
+    let renamed = LiveTerminal {
+        renamed_for: Some(kept.id.clone()),
+        ..LiveTerminal::started_in(WORKTREE)
+    };
+    let sight = Sight {
+        live: LiveTerminals::Listed([(terminal("claude"), renamed)].into()),
+        ..Sight::default()
+    };
+    sessions.handle(Input::Seen { sight }, now());
+    sessions
+}
+
+#[test]
+fn a_session_keeps_its_terminal_when_its_renaming_was_cut_off() {
+    let kept = session(ID, "fix-inbox");
+    let mut sessions = cut_off_while_renaming(&kept);
+
+    let [found] = sessions.records() else {
+        panic!("there is one session");
+    };
+    assert_eq!(sessions.state_of(found), TerminalState::Live);
+    assert_eq!(found.terminal(), terminal("claude"));
+    // Renaming it again only has to keep it.
+    assert!(matches!(
+        ask(&mut sessions, rename(ID, "claude")).as_slice(),
+        [Output::Save { session, .. }] if session.name == Some(name("claude"))
+    ));
+}
+
+#[test]
+fn a_session_that_runs_and_one_that_is_anothers_take_no_other_terminal() {
+    let [kept, other] = [session(ID, "fix-inbox"), session("other", "claude")];
+    let mut sessions = cut_off_while_renaming(&kept);
+    let records = [kept, other];
+    let loaded = Input::Loaded {
+        sessions: records.to_vec(),
+    };
+    sessions.handle(loaded, now());
+
+    assert_eq!(sessions.records(), records);
+    let live = LiveTerminals::Listed(BTreeMap::from([
+        (terminal("fix-inbox"), LiveTerminal::started_in(WORKTREE)),
+        (
+            terminal("free"),
+            LiveTerminal {
+                renamed_for: Some(ID.into()),
+                ..LiveTerminal::started_in(WORKTREE)
+            },
+        ),
+    ]));
+    let sight = Sight {
+        live,
+        ..Sight::default()
+    };
+    sessions.handle(Input::Seen { sight }, now());
+    assert_eq!(sessions.records(), records);
 }
 
 #[test]
@@ -636,6 +699,7 @@ fn a_new_name_that_cannot_be_kept_gives_the_terminal_its_old_one_back() {
         outputs,
         [Output::Rename {
             ticket: TICKET,
+            of: ID.into(),
             from: terminal("claude"),
             to: terminal("fix-inbox"),
         }]
