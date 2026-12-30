@@ -397,6 +397,37 @@ fn a_head_that_could_not_be_fetched_is_asked_for_again_when_someone_starts_to_fo
 }
 
 #[test]
+fn a_commit_that_was_amended_before_it_was_fetched_is_waited_for_until_the_checkout_states_the_next()
+ {
+    let missed = |stage: &mut Stage| {
+        stage.handle(Input::FetchFailed {
+            change: stage.one.clone(),
+            which: ChangeHead::Local,
+            against: BranchName::new("main").unwrap(),
+            head: commit(LOCAL_HEAD),
+            error: FetchError::HeadNotFound,
+        })
+    };
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+
+    assert_eq!(told(&missed(&mut stage)), []);
+    assert_eq!(stage.files(ChangeHead::Local), fetching(LOCAL_HEAD));
+    let next = stage.checkout_at(NEXT_LOCAL_HEAD);
+    assert_eq!(fetches(&next), [local(NEXT_LOCAL_HEAD)]);
+
+    // It is there again, and nobody saw it leave.
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+    missed(&mut stage);
+    assert_eq!(fetches(&stage.refresh()), [local(LOCAL_HEAD)]);
+    missed(&mut stage);
+    stage.followed(ChangeHead::Local, 0);
+    let again = stage.followed(ChangeHead::Local, 1);
+    assert_eq!(fetches(&again), [local(LOCAL_HEAD)]);
+}
+
+#[test]
 fn a_file_is_viewed_as_it_was_on_the_screen_at_either_head() {
     let mut stage = Stage::with_both_heads();
     stage.followed(ChangeHead::Pushed, 1);

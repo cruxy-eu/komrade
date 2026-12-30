@@ -272,6 +272,8 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
   When two clients look at the two heads of one change, my [stamps](reviewing.md#stamps) are about the one that a client began to follow last.
   They have no place in the files of the other head, and a stamp that I put there is refused, with a reason of its own, until a client begins to follow that head or only that one is looked at.
   Each stamp keeps which head it was written at, and [only that one settles it](reviewing.md#where-a-thread-sits).
+- **A local commit that was amended while it was fetched is no failure.**
+  The code stays as it was until the checkout states the commit that took its place.
 
 [Step 22](../plan.md#22-a-branch-with-no-pull-request) builds this, and says what of it is there.
 

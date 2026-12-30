@@ -32,6 +32,18 @@ impl Held {
         self.files.ready()
     }
 
+    /// Whether a refresh asks for them again. A local head that is on its way may be one that was amended meanwhile, of
+    /// which no answer comes.
+    fn can_be_fetched_again(&self, which: ChangeHead) -> bool {
+        match &self.files {
+            ChangeFiles::Ready(_) => true,
+            ChangeFiles::Fetching { .. } => which == ChangeHead::Local,
+            ChangeFiles::NoPullRequest
+            | ChangeFiles::NoBase { .. }
+            | ChangeFiles::Unavailable { .. } => false,
+        }
+    }
+
     fn is_of(&self, head: &CommitId, against: &BranchName) -> bool {
         self.files.head() == Some(head) && self.against == *against
     }
@@ -92,8 +104,8 @@ impl Review {
             let count_from = self.count_from(change, &head.head);
             let key = (change.clone(), head.which);
             let held = self.files.get(&key);
-            let is_ready = held.and_then(Held::ready).is_some();
-            let is_refreshed = is_ready && self.refreshed.contains(change);
+            let is_refreshed = self.refreshed.contains(change)
+                && held.is_some_and(|held| held.can_be_fetched_again(head.which));
             if !held.is_some_and(|held| held.is_of(&head.head, &head.base)) {
                 let fetching = Held {
                     against: head.base.clone(),
@@ -195,8 +207,16 @@ impl Review {
             return;
         };
         let key = (change.clone(), shown);
-        let held = self.files.get(&key).map(|held| &held.files);
-        if matches!(held, Some(ChangeFiles::Unavailable { .. })) {
+        let is_missing = match self.files.get(&key).map(|held| &held.files) {
+            Some(ChangeFiles::Unavailable { .. }) => true,
+            // It may have been amended before it was fetched, and is there again.
+            Some(ChangeFiles::Fetching { .. }) => shown == ChangeHead::Local,
+            Some(
+                ChangeFiles::Ready(_) | ChangeFiles::NoPullRequest | ChangeFiles::NoBase { .. },
+            )
+            | None => false,
+        };
+        if is_missing {
             self.files.remove(&key);
         }
     }

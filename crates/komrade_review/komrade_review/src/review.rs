@@ -888,11 +888,16 @@ impl Review {
                 head,
                 error,
             } => {
-                let files = ChangeFiles::Unavailable {
-                    head: head.clone(),
-                    error,
-                };
-                self.fetched(change, which, &head, &against, files, now);
+                let was_amended =
+                    which == ChangeHead::Local && matches!(error, FetchError::HeadNotFound);
+                // The checkout of an amended one is at another commit by now, and states it in a moment: that is fetched.
+                if !was_amended {
+                    let files = ChangeFiles::Unavailable {
+                        head: head.clone(),
+                        error,
+                    };
+                    self.fetched(change, which, &head, &against, files, now);
+                }
             }
             Input::FetchedAhead {
                 change,
