@@ -5,7 +5,7 @@
 /// Marks an aggregate root, and writes its `impl` of [`AggregateRoot`].
 ///
 /// A root is closed: it is a struct, each of its fields has a name, and none of them is `pub`.
-/// So nobody outside its crate changes it past its methods, or makes one without its constructor.
+/// So no other crate writes its fields, and none makes one by writing them down.
 ///
 /// ```
 /// # extern crate komrade_ddd as ddd;
@@ -39,6 +39,14 @@
 /// pub struct Basket(Vec<String>);
 /// ```
 ///
+/// Nor a struct without a field, which has nothing to close, so every crate could make one:
+///
+/// ```compile_fail
+/// # extern crate komrade_ddd as ddd;
+/// #[ddd::aggregate]
+/// pub struct Basket {}
+/// ```
+///
 /// Nor an enum, because all that a variant holds is public. Such a root is a struct that keeps the enum in a field:
 ///
 /// ```compile_fail
@@ -62,7 +70,11 @@
 /// # root(&Basket { items: vec![1] });
 /// ```
 ///
-/// What the mark does not see: a method that hands out `&mut` of a field, and a type that nobody marked.
+/// What the mark does not see:
+///
+/// - A method that hands out `&mut` of a field.
+/// - A derived `Default` or `Deserialize`, which makes a root past its constructor.
+/// - A type that nobody marked.
 pub use komrade_ddd_macros::aggregate;
 
 /// What a store keeps whole, and what holds its own rules: a review log, the panes of a workspace.

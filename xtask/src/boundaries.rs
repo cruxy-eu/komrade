@@ -189,7 +189,7 @@ fn above_the_domain_crates(
         .collect();
     // Whether the directory of each feature holds one.
     let mut directories: BTreeMap<&str, bool> = BTreeMap::new();
-    let mut servers_without: BTreeMap<&str, &str> = BTreeMap::new();
+    let mut servers_without: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     let mut violations = Vec::new();
     for member in &workspace.members {
         let name = member.name.as_str();
@@ -203,11 +203,15 @@ fn above_the_domain_crates(
             .map(String::as_str)
             .filter(|dependency| domain_crates.contains(dependency));
         if name.ends_with("_server") && feature.is_some() {
-            let without = cores
+            let without: Vec<&str> = cores
                 .iter()
-                .filter(|core| features.get(*core) == feature)
-                .find(|core| !member.dependencies.contains(**core));
-            servers_without.extend(without.map(|core| (name, *core)));
+                .copied()
+                .filter(|core| features.get(core) == feature)
+                .filter(|core| !member.dependencies.contains(*core))
+                .collect();
+            if !without.is_empty() {
+                servers_without.insert(name, without);
+            }
         } else if let Some(open) = open_to(member) {
             // One of another feature is a crossing, and not told twice.
             violations.extend(
@@ -227,12 +231,16 @@ fn above_the_domain_crates(
             feature: feature.to_owned(),
         }),
     );
-    for (name, core) in &servers_without {
+    for (name, without) in &servers_without {
         if !SERVERS_LET_OFF.contains(name) {
-            violations.push(BoundaryViolation::ServerWithoutCore {
-                name: (*name).to_owned(),
-                core: (*core).to_owned(),
-            });
+            violations.extend(
+                without
+                    .iter()
+                    .map(|core| BoundaryViolation::ServerWithoutCore {
+                        name: (*name).to_owned(),
+                        core: (*core).to_owned(),
+                    }),
+            );
         }
     }
     for name in SERVERS_LET_OFF {
@@ -656,6 +664,25 @@ mod tests {
             violations[0].to_string(),
             "`komrade_review_server` does not depend on `komrade_review`, which is the core of its feature or stands \
              on it, and a `_server` owns the core"
+        );
+    }
+
+    #[test]
+    fn a_server_that_lacks_two_is_told_both() {
+        let violations = violations(&workspace(vec![
+            domain_crate("komrade_review/komrade_review", "review", &[]),
+            domain_crate("komrade_review/komrade_review_inbox", "review", &[]),
+            member("komrade_review/komrade_review_server", &[]),
+        ]));
+
+        assert_eq!(
+            violations,
+            ["komrade_review", "komrade_review_inbox"].map(|core| {
+                BoundaryViolation::ServerWithoutCore {
+                    name: "komrade_review_server".to_owned(),
+                    core: core.to_owned(),
+                }
+            })
         );
     }
 
