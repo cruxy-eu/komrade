@@ -144,7 +144,7 @@ pub enum TabCommand {
     /// Open the session in front in my terminal, or the first one of the workspace.
     OpenInMyTerminal,
     /// Start a session in the workspace, unless one that I asked for there is not answered yet. It comes to the front
-    /// with the keys, unless I went elsewhere or typed in a session meanwhile.
+    /// with the keys, unless I went elsewhere or typed meanwhile.
     Start(NewSession),
     /// The same with a plain shell, in a new pane at the right of the one I am in. With no tab in that, it comes there.
     StartShellBeside,
@@ -650,7 +650,7 @@ impl AllTabs {
         }
     }
 
-    /// I went somewhere else, or typed in the session in front: a session that I started before has a tab, and stays behind.
+    /// I went somewhere else, or typed: a session that I started before has a tab, and stays behind.
     pub fn stay_here(&mut self) {
         self.coming = None;
     }

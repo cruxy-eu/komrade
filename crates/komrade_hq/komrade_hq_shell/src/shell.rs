@@ -636,11 +636,11 @@ pub enum ShellInput {
         answer: StartAnswer,
     },
     /// This session started because I asked a feature for it. It comes to the front with the keys once the open
-    /// workspace has it, unless I go elsewhere or type in another session before.
+    /// workspace has it, unless I go elsewhere or type before.
     SessionComes(SessionId),
-    /// I typed in the session in front. One that I started before does not come to the front any more: it would get the
-    /// rest of what I type.
-    TypedInASession,
+    /// I typed, in the session in front or in a field. One that I started before does not come to the front any more: it
+    /// would get the rest of what I type.
+    Typed,
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
@@ -977,7 +977,7 @@ impl Shell {
                 let done = self.tabs.start_answered(start.id, session);
                 self.tell(done)
             }
-            ShellInput::TypedInASession => {
+            ShellInput::Typed => {
                 self.tabs.stay_here();
                 Vec::new()
             }
@@ -1202,6 +1202,8 @@ impl Shell {
                         self.uncovers_the_tabs();
                     }
                     self.list = Panel::Shown;
+                }
+                if matches!(focus, Focus::Text | Focus::TextInPlace) {
                     self.tabs.stay_here();
                 }
                 self.put_the_keys(focus);

@@ -1255,8 +1255,14 @@ impl Hq {
                 let goes_to_the_list = command.goes_to_a_line();
                 let to_the_list =
                     goes_to_the_list.then_some(Routed::Shell(ShellInput::WentToTheList));
+                let is_typed = matches!(command, InboxCommand::Search { .. });
+                let typed = is_typed.then_some(Routed::Shell(ShellInput::Typed));
                 let command = Routed::Inbox(InboxInput::Command(command));
-                to_the_list.into_iter().chain([command]).collect()
+                to_the_list
+                    .into_iter()
+                    .chain(typed)
+                    .chain([command])
+                    .collect()
             }
             Input::Command(Command::Mail(command)) => {
                 vec![Routed::Mail(MailInput::Command(command))]
@@ -1303,7 +1309,7 @@ impl Hq {
                         | TerminalInput::Typed { .. }
                         | TerminalInput::Paste { .. }
                 );
-                let typed = is_typed.then_some(Routed::Shell(ShellInput::TypedInASession));
+                let typed = is_typed.then_some(Routed::Shell(ShellInput::Typed));
                 // The inbox works its view out again for each input, so it only hears of a key that matters to it.
                 let stays = is_typed && self.inbox.is_to_select();
                 let stays = stays.then_some(Routed::Inbox(InboxInput::TypedInASession));
@@ -1320,7 +1326,10 @@ impl Hq {
                 chosen.map_or_else(Vec::new, |chosen| self.routed(Input::Command(chosen), now))
             }
             Input::Command(Command::Change(command)) => {
-                vec![Routed::Change(ChangeInput::Command(command))]
+                let is_typed = matches!(command, ChangeCommand::WordsTyped { .. });
+                let typed = is_typed.then_some(Routed::Shell(ShellInput::Typed));
+                let command = Routed::Change(ChangeInput::Command(command));
+                typed.into_iter().chain([command]).collect()
             }
             Input::Review(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Inbox)),
