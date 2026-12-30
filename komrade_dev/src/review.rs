@@ -23,8 +23,8 @@ use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, CheckState, Checks, Commit, CommitId, CommitRange, Concern,
-    FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent, ForgeHost, Happened, ItemText,
-    LocalHead, Looked, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
+    FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent, ForgeHost, Happened, LocalHead,
+    LongText, Looked, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
     ReviewStore, ReviewStoreError, SourceId, Timeline, TimelineEntry, Timestamp, Unmerged,
     UnmergedState,
 };
@@ -613,7 +613,7 @@ fn in_full(seed: &Seed) -> ForgeContent {
             at: commit.authored_at,
             what: Happened::Commit {
                 commit: commit.id,
-                title: ItemText::new(commit.title),
+                title: LongText::whole(commit.title),
             },
         })
         .collect();
@@ -621,13 +621,13 @@ fn in_full(seed: &Seed) -> ForgeContent {
         by: Some(SOMEONE_ELSE.to_owned()),
         at: seeded_at(),
         what: Happened::Comment {
-            text: ItemText::new("Can the *second* case have a test of its own?"),
+            text: LongText::whole("Can the *second* case have a test of its own?"),
             url: format!("{page}#comment"),
         },
     });
     ForgeContent {
         head_commit: commit(seed.head_commit),
-        description: ItemText::new(format!(
+        description: LongText::whole(format!(
             "{}.\n\n- It comes from `{}`\n- It goes into `{}`",
             seed.title, seed.head, seed.base
         )),

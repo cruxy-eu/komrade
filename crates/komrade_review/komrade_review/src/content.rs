@@ -4,7 +4,7 @@ use crate::changes::StackPlace;
 use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
-use crate::forge_content::ContentNow;
+use crate::forge_content::{ContentNow, LastSaid};
 use crate::marks::{FileMarks, ReadState};
 use crate::pull_request::PullRequestSummary;
 use crate::review_log::{Sits, Stands, Thread};
@@ -69,11 +69,13 @@ pub struct ChangeSummary {
 /// What became of a change that someone follows: one part of its live state, whole, or that it left.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChangeUpdate {
-    /// What review knows of it now, with what the forge says of its pull request in full. It is by far the largest of
-    /// them, so it is kept apart.
-    Summary {
-        summary: Box<ChangeSummary>,
-        on_forge: Option<ContentNow>,
+    /// What review knows of it now. It is by far the largest of them, so it is kept apart.
+    Summary(Box<ChangeSummary>),
+    /// How the forge's part of its content stands now, and whether its follower holds already what the forge said last.
+    /// None when it has no pull request.
+    OnForge {
+        now: Option<ContentNow>,
+        last: LastSaid,
     },
     /// What its heads are now, and how I stand with it for the head that its follower counts.
     Heads {

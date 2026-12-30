@@ -25,7 +25,7 @@ pub struct WholePullRequest {
 pub enum HeadChecks {
     /// None when it has no check at all.
     Known {
-        /// In the order of GitHub, 100 at most. Of one that ran more than once the last run counts alone.
+        /// In the order of GitHub, 100 at most. Of one that ran again in another check suite the last run counts alone.
         checks: Vec<Check>,
         /// How many it has besides: more than GitHub hands out at once, and those that the login may not read.
         left_out: u32,
@@ -38,11 +38,23 @@ pub enum HeadChecks {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub name: String,
+    /// The app that it is of. None for a status of the older kind.
+    pub app: Option<String>,
     /// The workflow of GitHub Actions that it is a job of.
-    pub workflow: Option<String>,
+    pub workflow: Option<WorkflowOf>,
     pub state: CheckState,
     /// Its page, when it has one.
     pub url: Option<String>,
+}
+
+/// The workflow of a check, with what tells it apart from another one of its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowOf {
+    pub name: String,
+    /// The path of its page, which ends in the name of its file.
+    pub path: String,
+    /// What started it: `push`, or `pull_request`.
+    pub event: String,
 }
 
 /// What happened to a pull request, the oldest first.
@@ -171,6 +183,7 @@ enum CheckNode {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Suite {
+    id: String,
     app: Option<App>,
     /// `null` when GitHub Actions did not start it.
     workflow_run: Option<WorkflowRun>,
@@ -189,8 +202,11 @@ struct WorkflowRun {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Workflow {
     name: String,
+    /// The path of its page, which names its file: two files can give their workflows one name.
+    resource_path: String,
 }
 
 #[derive(Deserialize)]
@@ -334,38 +350,42 @@ fn head_checks(contexts: Contexts) -> HeadChecks {
 /// One run of a check, with what tells the runs of one check apart from those of another.
 struct Run {
     check: Check,
-    /// The app that it is of, and what started its workflow.
-    of: (Option<String>, Option<String>),
+    /// The check suite that it is in. None for a status of the older kind, which GitHub names once.
+    suite: Option<String>,
     started_at: Option<DateTime<Utc>>,
 }
 
 impl Run {
-    /// Whether both are runs of one check, as a workflow that was started again leaves them.
     fn is_of_the_check_of(&self, other: &Self) -> bool {
-        (&self.check.name, &self.check.workflow, &self.of)
-            == (&other.check.name, &other.check.workflow, &other.of)
-    }
-
-    /// One that did not start yet is the newest.
-    fn is_older_than(&self, other: &Self) -> bool {
-        match (self.started_at, other.started_at) {
-            (Some(this), Some(other)) => this < other,
-            (this, other) => this.is_some() && other.is_none(),
-        }
+        (&self.check.name, &self.check.app, &self.check.workflow)
+            == (&other.check.name, &other.check.app, &other.check.workflow)
     }
 }
 
-/// The last run of each check. One that failed or was cancelled says nothing once the check ran again.
+/// When the last of `runs` started. One that did not start yet is the newest.
+fn last_start<'a>(runs: impl Iterator<Item = &'a Run>) -> (bool, Option<DateTime<Utc>>) {
+    let starts = runs.map(|run| (run.started_at.is_none(), run.started_at));
+    starts.max().unwrap_or_default()
+}
+
+/// The checks of `runs`, without those that ran again. A run that failed or was cancelled says nothing once a later check
+/// suite has the same check.
+///
+/// Two of one name in one suite are two jobs, and both stay: a job that failed is never hidden by another one.
 fn last_runs(runs: Vec<Run>) -> Vec<Check> {
-    let mut last: Vec<Run> = Vec::new();
-    for run in runs {
-        match last.iter_mut().find(|it| it.is_of_the_check_of(&run)) {
-            Some(before) if before.is_older_than(&run) => *before = run,
-            Some(_) => {}
-            None => last.push(run),
-        }
-    }
-    last.into_iter().map(|run| run.check).collect()
+    let ran_again: Vec<bool> = runs.iter().map(|run| ran_again(run, &runs)).collect();
+    let last = runs.into_iter().zip(ran_again);
+    last.filter(|(_, ran_again)| !ran_again)
+        .map(|(run, _)| run.check)
+        .collect()
+}
+
+/// Whether a later check suite than the one of `run` has its check.
+fn ran_again(run: &Run, runs: &[Run]) -> bool {
+    let of_its_check = |it: &&Run| it.suite.is_some() && it.is_of_the_check_of(run);
+    let same = || runs.iter().filter(of_its_check);
+    let here = last_start(same().filter(|it| it.suite == run.suite));
+    run.suite.is_some() && last_start(same().filter(|it| it.suite != run.suite)) > here
 }
 
 /// None for a kind that is not known.
@@ -379,18 +399,24 @@ fn run(node: CheckNode) -> Option<Run> {
             started_at,
             check_suite,
         } => {
-            let (app, workflow_run) = check_suite
-                .map(|suite| (suite.app, suite.workflow_run))
-                .unwrap_or_default();
-            let (event, workflow) = workflow_run.map(|it| (it.event, it.workflow.name)).unzip();
+            let (suite, app, workflow_run) = match check_suite {
+                Some(suite) => (Some(suite.id), suite.app, suite.workflow_run),
+                None => (None, None, None),
+            };
+            let workflow = workflow_run.map(|it| WorkflowOf {
+                name: it.workflow.name,
+                path: it.workflow.resource_path,
+                event: it.event,
+            });
             Run {
                 check: Check {
                     name,
+                    app: app.map(|app| app.slug),
                     workflow,
                     state: check_state(conclusion.as_deref().unwrap_or(&status)),
                     url: details_url,
                 },
-                of: (app.map(|app| app.slug), event),
+                suite,
                 started_at,
             }
         }
@@ -401,11 +427,12 @@ fn run(node: CheckNode) -> Option<Run> {
         } => Run {
             check: Check {
                 name: context,
+                app: None,
                 workflow: None,
                 state: check_state(&state),
                 url: target_url,
             },
-            of: (None, None),
+            suite: None,
             started_at: None,
         },
         CheckNode::Unknown => return None,
@@ -531,13 +558,15 @@ mod tests {
             json!({
                 "__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
                 "detailsUrl": format!("https://github.com/{name}"),
-                "checkSuite": { "workflowRun": workflow },
+                "checkSuite": { "id": "one", "workflowRun": workflow },
             })
         };
         let status = json!({
             "__typename": "StatusContext", "context": "cla", "state": "ERROR", "targetUrl": null,
         });
-        let ci = json!({ "event": "push", "workflow": { "name": "CI" } });
+        let ci = json!({
+            "event": "push", "workflow": { "name": "CI", "resourcePath": "/actions/workflows/ci.yml" },
+        });
         let rollup = json!({ "contexts": { "totalCount": 104, "nodes": [
             run("lint", "COMPLETED", json!("SUCCESS"), ci.clone()),
             run("test", "COMPLETED", json!("TIMED_OUT"), ci.clone()),
@@ -550,7 +579,12 @@ mod tests {
 
         let check = |name: &str, workflow: Option<&str>, state| Check {
             name: name.into(),
-            workflow: workflow.map(str::to_owned),
+            app: None,
+            workflow: workflow.map(|name| WorkflowOf {
+                name: name.into(),
+                path: "/actions/workflows/ci.yml".into(),
+                event: "push".into(),
+            }),
             state,
             url: Some(format!("https://github.com/{name}")),
         };
@@ -609,47 +643,74 @@ mod tests {
         assert_eq!(checks_of(0, &[]), none);
     }
 
+    /// A run of the job `test`, in the suite `suite`, of the workflow `CI` in the file `file`.
+    fn run_of(suite: &str, file: &str, conclusion: &str, started_at: Option<&str>) -> Value {
+        json!({
+            "__typename": "CheckRun", "name": "test", "status": "COMPLETED",
+            "conclusion": conclusion, "detailsUrl": null, "startedAt": started_at,
+            "checkSuite": { "id": suite, "app": { "slug": "github-actions" }, "workflowRun": {
+                "event": "push", "workflow": { "name": "CI", "resourcePath": file },
+            } },
+        })
+    }
+
+    /// The states of the checks of `nodes`, in their order.
+    fn states(nodes: &[Value]) -> Vec<CheckState> {
+        let count = u32::try_from(nodes.len()).expect("a few");
+        let HeadChecks::Known { checks, left_out } = checks_of(count, nodes) else {
+            panic!("they can be read");
+        };
+        assert_eq!(left_out, 0, "an older run is not left out");
+        checks.iter().map(|it| it.state).collect()
+    }
+
+    const NINE: Option<&str> = Some("2026-12-29T09:00:00Z");
+    const TEN: Option<&str> = Some("2026-12-29T10:00:00Z");
+    const CI: &str = "/acme/widgets/actions/workflows/ci.yml";
+
     #[test]
-    fn of_a_check_that_ran_again_the_last_run_counts() {
-        let run = |conclusion: &str, started_at: Option<&str>, app: &str, event: Option<&str>| {
-            let workflow = event.map(|it| json!({ "event": it, "workflow": { "name": "CI" } }));
-            json!({
-                "__typename": "CheckRun", "name": "test", "status": "COMPLETED",
-                "conclusion": conclusion, "detailsUrl": null, "startedAt": started_at,
-                "checkSuite": { "app": { "slug": app }, "workflowRun": workflow },
-            })
-        };
-        let states = |nodes: &[Value]| {
-            let HeadChecks::Known { checks, left_out } = checks_of(2, nodes) else {
-                panic!("they can be read");
-            };
-            assert_eq!(left_out, 0, "an older run is not left out");
-            checks.iter().map(|it| it.state).collect::<Vec<_>>()
-        };
-        let (nine, ten) = (Some("2026-12-29T09:00:00Z"), Some("2026-12-29T10:00:00Z"));
-        let actions = "github-actions";
-        let (push, label) = (Some("push"), Some("pull_request"));
+    fn of_a_check_that_ran_again_in_another_suite_the_last_run_counts() {
+        let cancelled = run_of("one", CI, "CANCELLED", NINE);
+        let passed = run_of("two", CI, "SUCCESS", TEN);
+        let both_ways = [
+            [cancelled.clone(), passed.clone()],
+            [passed.clone(), cancelled],
+        ];
+        for nodes in both_ways {
+            assert_eq!(states(&nodes), [CheckState::Passed]);
+        }
+        let waits = run_of("three", CI, "FAILURE", None);
+        assert_eq!(states(&[waits, passed]), [CheckState::Failed]);
+    }
 
-        let cancelled = run("CANCELLED", nine, actions, push);
-        let passed = run("SUCCESS", ten, actions, push);
-        assert_eq!(
-            states(&[cancelled.clone(), passed.clone()]),
-            [CheckState::Passed]
-        );
-        assert_eq!(
-            states(&[passed.clone(), cancelled.clone()]),
-            [CheckState::Passed]
-        );
-        let waits = run("FAILURE", None, actions, push);
-        assert_eq!(states(&[waits, passed.clone()]), [CheckState::Failed]);
-
-        // The same name is another check when something else started it, or when another app has it.
+    #[test]
+    fn a_check_that_failed_is_never_hidden_by_another_one_of_its_name() {
         let both = [CheckState::Failed, CheckState::Passed];
-        let of_the_label = run("SUCCESS", ten, actions, label);
-        assert_eq!(states(&[cancelled, of_the_label]), both);
-        let one = run("FAILURE", nine, "one", None);
-        let other = run("SUCCESS", ten, "other", None);
-        assert_eq!(states(&[one, other]), both);
+        let failed = run_of("one", CI, "FAILURE", NINE);
+
+        // Two jobs of one workflow, and two files that call their workflow the same.
+        let another_job = run_of("one", CI, "SUCCESS", TEN);
+        assert_eq!(states(&[failed.clone(), another_job.clone()]), both);
+        let file = "/acme/widgets/actions/workflows/nightly.yml";
+        let another_file = run_of("two", file, "SUCCESS", TEN);
+        assert_eq!(states(&[failed.clone(), another_file]), both);
+
+        // Another event started it, and another app has it.
+        let mut of_the_label = run_of("two", CI, "SUCCESS", TEN);
+        of_the_label["checkSuite"]["workflowRun"]["event"] = json!("pull_request");
+        assert_eq!(states(&[failed.clone(), of_the_label]), both);
+        let mut of_another_app = run_of("two", CI, "SUCCESS", TEN);
+        of_another_app["checkSuite"]["app"]["slug"] = json!("another");
+        assert_eq!(states(&[failed.clone(), of_another_app]), both);
+
+        // Both jobs ran again, and one of them failed again.
+        let again = [
+            failed,
+            another_job,
+            run_of("two", CI, "SUCCESS", TEN),
+            run_of("two", CI, "FAILURE", Some("2026-12-29T10:01:00Z")),
+        ];
+        assert_eq!(states(&again), [CheckState::Passed, CheckState::Failed]);
     }
 
     #[test]

@@ -27,7 +27,7 @@ use crate::drafts::{
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::forge_content::ForgeContent;
+use crate::forge_content::{ForgeContent, LastSaid, TextLimits};
 use crate::gone::{Found, Gone, Keeping};
 use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
@@ -54,6 +54,7 @@ pub struct ReviewConfig {
     forges: BTreeMap<ForgeHost, String>,
     kept_changes: usize,
     kept_contents: usize,
+    texts: TextLimits,
     keep_marks: chrono::TimeDelta,
     longest_message: usize,
 }
@@ -84,6 +85,7 @@ impl ReviewConfig {
             forges: forges.into_iter().collect(),
             kept_changes: Self::KEPT_CHANGES,
             kept_contents: Self::KEPT_CONTENTS,
+            texts: TextLimits::default(),
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
             longest_message: usize::MAX,
         }
@@ -101,6 +103,13 @@ impl ReviewConfig {
     #[must_use]
     pub fn keeping_contents(mut self, pull_requests: usize) -> Self {
         self.kept_contents = pull_requests;
+        self
+    }
+
+    /// The same, with no text of a forge that is longer than `limits` say.
+    #[must_use]
+    pub fn with_texts_up_to(mut self, limits: TextLimits) -> Self {
+        self.texts = limits;
         self
     }
 
@@ -465,7 +474,8 @@ pub enum Output {
 /// A client looks at a change by following it, and review says what [became](ChangeUpdate) of each followed change,
 /// and tells each forge which of its pull requests someone looks at.
 /// What a forge says of such a pull request in full is [read](Output::ReadContent) when its change gets its first
-/// follower, when its head or its checks are others than they were, and on a refresh.
+/// follower, when its forge says that it is another one than it was, on the first delivery after it was not read, and on a
+/// refresh.
 /// While a change with a pull request is followed, review asks its clones for the head of that pull request:
 /// when the change gets its first follower, and when its head moves.
 /// It keeps what they read after the last follower left, for as many changes as its configuration says.
@@ -741,6 +751,7 @@ impl Review {
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
+                self.ask_after_a_failure(&host);
                 self.delivered.insert(host);
             }
             Input::MergesFound(MergesFound { host, branches }) => {
@@ -1404,12 +1415,17 @@ impl Review {
             let mut updates = Vec::new();
             match &now {
                 Some(now) => {
-                    if was.map(|was| (&was.summary, &was.on_forge))
-                        != Some((&now.summary, &now.on_forge))
-                    {
-                        updates.push(ChangeUpdate::Summary {
-                            summary: Box::new(now.summary.clone()),
-                            on_forge: now.on_forge.clone(),
+                    if was.map(|was| &was.summary) != Some(&now.summary) {
+                        updates.push(ChangeUpdate::Summary(Box::new(now.summary.clone())));
+                    }
+                    let on_forge = was.map(|was| &was.on_forge);
+                    if on_forge != Some(&now.on_forge) {
+                        updates.push(ChangeUpdate::OnForge {
+                            now: now.on_forge.clone(),
+                            last: LastSaid::between(
+                                on_forge.and_then(Option::as_ref),
+                                now.on_forge.as_ref(),
+                            ),
                         });
                     }
                     if was.map(|was| (&was.heads, was.state)) != Some((&now.heads, now.state)) {

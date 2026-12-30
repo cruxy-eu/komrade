@@ -605,7 +605,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 | Contract | Review asks a forge |
 |---|---|
 | `PullRequestFeed` | For the open pull requests that concern me there. See [the feed](#the-feed). |
-| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. Asked when a change gets its first follower, when its head moves or its forge counts other checks while it is followed, and on a refresh. |
+| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. Asked when a change gets its first follower, when its forge says that it is another one while it is followed, by its head, its checks or the moment that it changed, on the first delivery after a question that brought nothing, and on a refresh. |
 
 - **One adapter serves one kind of forge**, and fills both contracts for it.
   GitHub has one now, and Forgejo gets one later.
@@ -880,9 +880,13 @@ Invariants:
 - It holds no commit and no patch: both are git's.
   The ID and the title of a commit may be in it, as an entry of the timeline, which is what the forge says of the pull request.
 - The checks are those of the head commit it was read at.
-  When the change is at another one by now, they are of an older commit, and whoever shows them says so.
+  When the change is at another one by now, they are of another commit, and whoever shows them says so.
+- A text that is very long is cut, and says so: the page of the forge has all of it.
 - The timeline is in the order that the forge gives, the oldest first, and never sorted by time: a commit may carry the time that it was made, and be pushed later.
 - What the forge did not name, or I may not read, is counted, and checks that it did not say are never no checks.
+- **A check that failed is never hidden by another one of its name**: an older run is left out only when the same check ran again, in a later check suite of the same workflow file.
+  Where two of them would read the same, their names say what tells them apart: `CI / test (push)`, `CI / test (pull_request)`.
+  The numbers that a [delivery](#the-feed) counts hold the older runs too, so whoever shows the checks counts these, and not the numbers of the row.
 
 ## Decided and open
 

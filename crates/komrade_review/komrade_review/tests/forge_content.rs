@@ -9,8 +9,8 @@ mod common;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     ChangeHead, ChangeId, ChangeUpdate, CommitId, ContentError, ContentNow, FeedError, ForgeChecks,
-    ForgeContent, ForgeSwitch, Input, ItemText, Output, PullRequestSummary, Request, Review,
-    Ticket, Timeline, Timestamp,
+    ForgeContent, ForgeSwitch, Happened, Input, LastSaid, LongText, Output, PullRequestSummary,
+    Request, Review, Shown, TextLimits, Ticket, Timeline, TimelineEntry, Timestamp,
 };
 
 /// Review whose forge has pull request 1 of `feature/one` and 2 of `feature/two`.
@@ -112,9 +112,9 @@ fn asked(outputs: &[Output]) -> Vec<u64> {
 fn told(outputs: &[Output]) -> Vec<Option<ContentNow>> {
     let told = outputs.iter().filter_map(|output| match output {
         Output::PublishChange {
-            update: ChangeUpdate::Summary { on_forge, .. },
+            update: ChangeUpdate::OnForge { now, .. },
             ..
-        } => Some(on_forge.clone()),
+        } => Some(now.clone()),
         _ => None,
     });
     told.collect()
@@ -123,7 +123,7 @@ fn told(outputs: &[Output]) -> Vec<Option<ContentNow>> {
 fn says(text: &str) -> ForgeContent {
     ForgeContent {
         head_commit: CommitId::new(HEAD).unwrap(),
-        description: ItemText::new(text),
+        description: LongText::whole(text),
         checks: ForgeChecks::NotSaid,
         timeline: Timeline::default(),
     }
@@ -135,7 +135,7 @@ fn last(now: Option<&ContentNow>) -> Option<(String, Timestamp)> {
         ContentNow::Reading { known } | ContentNow::NotRead { known, .. } => known.as_ref()?,
         ContentNow::Read(known) => known,
     };
-    let text = known.content.description.clone().into_string();
+    let text = known.content.description.text.clone().into_string();
     Some((text, known.at))
 }
 
@@ -167,7 +167,7 @@ fn the_first_follower_has_the_forge_asked_and_every_follower_is_told_what_it_sai
 }
 
 #[test]
-fn a_moved_head_other_checks_and_a_refresh_have_it_read_again_and_nothing_else_does() {
+fn a_moved_head_other_checks_a_comment_and_a_refresh_have_it_read_again_and_nothing_else_does() {
     let mut stage = Stage::new(Scene::config());
     stage.follow(1, 1);
     stage.answer(1, Ok(says("It stops.")));
@@ -196,8 +196,14 @@ fn a_moved_head_other_checks_and_a_refresh_have_it_read_again_and_nothing_else_d
     now.checks.failed += 1;
     let mut other = two;
     other.checks.failed += 1;
-    assert_eq!(asked(&stage.deliver(vec![now, other])), [1]);
+    assert_eq!(asked(&stage.deliver(vec![now.clone(), other.clone()])), [1]);
     stage.answer(1, Ok(says("It goes on.")));
+
+    now.updated_at = stage.now();
+    let commented = vec![now, other];
+    assert_eq!(asked(&stage.deliver(commented.clone())), [1]);
+    stage.answer(1, Ok(says("It goes on.")));
+    assert_eq!(asked(&stage.deliver(commented)), [] as [u64; 0]);
 
     assert_eq!(asked(&stage.refresh()), [1]);
 }
@@ -221,7 +227,7 @@ fn while_a_question_is_with_the_forge_the_next_one_waits_and_only_a_head_that_mo
 }
 
 #[test]
-fn a_forge_that_does_not_say_it_leaves_what_it_said_and_is_asked_again_by_a_refresh_alone() {
+fn a_forge_that_does_not_say_it_leaves_what_it_said_and_is_asked_again_once_it_delivers() {
     let mut stage = Stage::new(Scene::config());
     stage.follow(1, 1);
     stage.answer(1, Ok(says("It stops.")));
@@ -240,7 +246,75 @@ fn a_forge_that_does_not_say_it_leaves_what_it_said_and_is_asked_again_by_a_refr
     };
     assert_eq!(*why, error);
     assert_eq!(last(now.as_ref()), Some(("It stops.".into(), read_at)));
+    let both = vec![stage.pull_request(1), stage.pull_request(2)];
+    assert_eq!(asked(&stage.deliver(both)), [1]);
+    stage.answer(1, Err(error));
     assert_eq!(asked(&stage.refresh()), [1]);
+}
+
+#[test]
+fn what_the_forge_said_is_told_once_and_a_delivery_that_changes_nothing_tells_nothing_of_it() {
+    let last = |outputs: &[Output]| {
+        let last = outputs.iter().filter_map(|output| match output {
+            Output::PublishChange {
+                update: ChangeUpdate::OnForge { last, .. },
+                ..
+            } => Some(*last),
+            _ => None,
+        });
+        last.collect::<Vec<_>>()
+    };
+    let mut stage = Stage::new(Scene::config());
+    stage.follow(1, 1);
+    let answered = stage.answer(1, Ok(says("It stops.")));
+    assert_eq!(last(&answered), [LastSaid::Another]);
+
+    let both = vec![stage.pull_request(1), stage.pull_request(2)];
+    assert_eq!(last(&stage.deliver(both)), []);
+    assert_eq!(last(&stage.refresh()), [LastSaid::AsBefore]);
+    let the_same = stage.answer(1, Ok(says("It stops.")));
+    assert_eq!(last(&the_same), [LastSaid::AsBefore]);
+    stage.refresh();
+    let another = stage.answer(1, Ok(says("It goes on.")));
+    assert_eq!(last(&another), [LastSaid::Another]);
+}
+
+#[test]
+fn a_text_that_is_too_long_is_cut_at_a_character_and_says_so() {
+    let limits = TextLimits {
+        description: 4,
+        entry: 3,
+    };
+    let mut stage = Stage::new(Scene::config().with_texts_up_to(limits));
+    let comment = |text: LongText| Happened::Comment {
+        text,
+        url: "https://example.com/c".into(),
+    };
+    let at = stage.now();
+    let entry = |text: &str| TimelineEntry {
+        by: None,
+        at,
+        what: comment(LongText::whole(text)),
+    };
+    let mut content = says("héé, it stops");
+    content.timeline.entries = vec![entry("why"), entry("why?")];
+    stage.follow(1, 1);
+    stage.answer(1, Ok(content));
+
+    let Some(ContentNow::Read(known)) = stage.content(1) else {
+        panic!("it was read");
+    };
+    let cut = |text: &str| LongText {
+        shown: Shown::Cut,
+        ..LongText::whole(text)
+    };
+    assert_eq!(known.content.description, cut("hé"));
+    let entries = known.content.timeline.entries.iter();
+    let texts: Vec<_> = entries.map(|it| it.what.clone()).collect();
+    assert_eq!(
+        texts,
+        [comment(LongText::whole("why")), comment(cut("why"))]
+    );
 }
 
 #[test]

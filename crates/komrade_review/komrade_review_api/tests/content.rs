@@ -1,9 +1,10 @@
 //! The JSON of what a forge says of a pull request in full.
 
-use chrono::{TimeZone, Utc};
+use chrono::{TimeDelta, TimeZone, Utc};
 use komrade_review_api::{
-    ChangeSummary, Check, CheckState, ForgeError, ForgeVerdict, Happened, HeadChecks, ItemText,
-    PullRequestContent, Pushed, ReadContent, Timeline, TimelineEntry, Timestamp, WhyNotRead,
+    ChangeContent, Check, CheckState, Checks, ContentChange, ContentNow, ContentState, ForgeError,
+    ForgeVerdict, Happened, HeadChecks, ItemText, LastSaid, LongText, PullRequestContent, Pushed,
+    ReadContent, Shown, Timeline, TimelineEntry, Timestamp, WhyNotRead,
 };
 use serde_json::{Value, json};
 
@@ -13,8 +14,15 @@ fn nine() -> Timestamp {
     Utc.with_ymd_and_hms(2026, 12, 29, 9, 0, 0).unwrap()
 }
 
-fn text(text: &str) -> ItemText {
-    ItemText::new(text)
+fn text(text: &str) -> LongText {
+    LongText {
+        text: ItemText::new(text),
+        shown: Shown::Whole,
+    }
+}
+
+fn whole(text: &str) -> Value {
+    json!({ "text": text, "shown": "whole" })
 }
 
 fn read(checks: HeadChecks, what: Vec<Happened>) -> ReadContent {
@@ -77,8 +85,15 @@ fn what_was_read_says_when_and_at_which_head_and_each_entry_what_happened() {
         },
     ];
 
-    let written = round_trip(&PullRequestContent::Read {
-        last: read(checks, what),
+    let last = read(checks, what);
+    let counted = Checks {
+        failed: 1,
+        ..Checks::default()
+    };
+    assert_eq!(last.checks.counted(), Some(counted));
+    let written = round_trip(&PullRequestContent {
+        state: ContentState::Read,
+        last: Some(last),
     });
 
     let by_ada = |what: Value| {
@@ -94,7 +109,7 @@ fn what_was_read_says_when_and_at_which_head_and_each_entry_what_happened() {
         json!({ "state": "read", "last": {
             "at": NINE,
             "head_commit": "9f86",
-            "description": "It stops.",
+            "description": whole("It stops."),
             "checks": {
                 "state": "known",
                 "checks": [{ "name": "CI / test", "state": "failed", "url": null }],
@@ -102,10 +117,10 @@ fn what_was_read_says_when_and_at_which_head_and_each_entry_what_happened() {
             },
             "timeline": { "left_out": 2, "entries": [
                 by_ada(json!({ "what": "push", "head": null, "how": "replaced" })),
-                by_ada(json!({ "what": "commit", "commit": "9f86", "title": "Stop it" })),
-                by_ada(json!({ "what": "comment", "text": "Why?", "url": "https://example.com/c" })),
+                by_ada(json!({ "what": "commit", "commit": "9f86", "title": whole("Stop it") })),
+                by_ada(json!({ "what": "comment", "text": whole("Why?"), "url": "https://example.com/c" })),
                 by_ada(json!({
-                    "what": "review", "verdict": "requested-changes", "text": "", "comments": 3,
+                    "what": "review", "verdict": "requested-changes", "text": whole(""), "comments": 3,
                     "url": "https://example.com/r",
                 })),
                 by_ada(json!({ "what": "merge", "commit": "c51f" })),
@@ -116,32 +131,74 @@ fn what_was_read_says_when_and_at_which_head_and_each_entry_what_happened() {
 
 #[test]
 fn what_is_on_its_way_or_was_not_read_says_why_and_keeps_what_was_said_last() {
-    assert_eq!(
-        round_trip(&PullRequestContent::Reading { last: None }),
-        json!({ "state": "reading", "last": null })
-    );
-    let not_there = PullRequestContent::NotRead {
-        why: WhyNotRead::NoPullRequest,
-        last: None,
+    let written = |state: ContentState, last: Option<ReadContent>| {
+        round_trip(&PullRequestContent { state, last })
     };
     assert_eq!(
-        round_trip(&not_there),
+        written(ContentState::NoPullRequest, None),
+        json!({ "state": "no-pull-request", "last": null })
+    );
+    assert_eq!(
+        written(ContentState::Reading, None),
+        json!({ "state": "reading", "last": null })
+    );
+    let not_there = ContentState::NotRead {
+        why: WhyNotRead::NoPullRequest,
+    };
+    assert_eq!(
+        written(not_there, None),
         json!({ "state": "not-read", "why": { "why": "no-pull-request" }, "last": null })
     );
-    let last = read(HeadChecks::NotSaid, vec![]);
-    let not_answered = PullRequestContent::NotRead {
+    let not_answered = ContentState::NotRead {
         why: WhyNotRead::NotAnswered(ForgeError::Unreachable {
             reason: "timed out".into(),
         }),
-        last: Some(last.clone()),
     };
-    let written = round_trip(&not_answered);
+    let last = read(HeadChecks::NotSaid, vec![]);
+    assert_eq!(last.checks.counted(), None);
+    let written = written(not_answered, Some(last));
     assert_eq!(
         written["why"],
         json!({ "why": "not-answered", "error": "unreachable", "reason": "timed out" })
     );
     assert_eq!(written["last"]["checks"], json!({ "state": "not-said" }));
-    assert_eq!(not_answered.last(), Some(&last));
+}
+
+#[test]
+fn what_a_client_holds_already_does_not_travel_again() {
+    let mut held = PullRequestContent::default();
+    let mut says = |state: ContentState, last: LastSaid| {
+        let now = ContentNow { state, last };
+        let change = ContentChange::ContentChanged(Box::new(now.clone()));
+        let written = serde_json::to_value(&change).unwrap();
+        let back: ContentChange = serde_json::from_value(written.clone()).unwrap();
+        assert_eq!(back, change);
+        held.apply(now);
+        (written, held.clone())
+    };
+    let said = read(HeadChecks::NotSaid, vec![]);
+
+    let (written, _) = says(ContentState::Reading, LastSaid::Nothing);
+    assert_eq!(
+        written,
+        json!({ "change": "content-changed", "state": "reading", "last": { "is": "nothing" } })
+    );
+    let (written, holds) = says(ContentState::Read, LastSaid::Another(said.clone()));
+    assert_eq!(written["last"]["is"], "another");
+    assert_eq!(written["last"]["description"], whole("It stops."));
+    assert_eq!(holds.last, Some(said.clone()));
+    let at = nine() + TimeDelta::hours(1);
+    let (written, holds) = says(ContentState::Read, LastSaid::Same { at });
+    assert_eq!(
+        written,
+        json!({
+            "change": "content-changed", "state": "read",
+            "last": { "is": "same", "at": "2026-12-29T10:00:00Z" },
+        })
+    );
+    assert_eq!(holds.last, Some(ReadContent { at, ..said }));
+    let (_, holds) = says(ContentState::NoPullRequest, LastSaid::Nothing);
+    assert_eq!(holds, PullRequestContent::default());
 }
 
 #[test]
@@ -150,10 +207,11 @@ fn an_entry_that_is_not_known_yet_reads_as_unknown_and_an_older_daemon_says_no_c
     let entry: TimelineEntry = serde_json::from_value(entry).unwrap();
     assert_eq!(entry.what, Happened::Unknown);
 
-    let older = json!({ "base": null, "pull_request": null, "stack": null, "forge": null });
-    let summary: ChangeSummary = serde_json::from_value(older.clone()).unwrap();
-    assert_eq!(summary.content, None);
-    assert_eq!(serde_json::to_value(&summary).unwrap(), older);
+    let mut older = serde_json::to_value(ChangeContent::default()).unwrap();
+    let keys = older.as_object_mut().expect("a map");
+    assert!(keys.remove("content").is_some());
+    let older: ChangeContent = serde_json::from_value(older).unwrap();
+    assert_eq!(older, ChangeContent::default());
 }
 
 #[test]
@@ -170,5 +228,9 @@ fn debug_repeats_nothing_that_somebody_wrote() {
     ];
     let mut last = read(HeadChecks::NotSaid, what);
     last.description = text("secret");
-    assert!(!format!("{:?}", PullRequestContent::Read { last }).contains("secret"));
+    let content = PullRequestContent {
+        state: ContentState::Read,
+        last: Some(last),
+    };
+    assert!(!format!("{content:?}").contains("secret"));
 }

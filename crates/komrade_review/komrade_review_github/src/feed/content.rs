@@ -1,9 +1,9 @@
 //! What GitHub says of a pull request in full, in the words of review.
 
-use komrade_github::{HeadChecks, Verdict, WholePullRequest};
+use komrade_github::{Check, HeadChecks, Verdict, WholePullRequest};
 use komrade_review::{
     CheckState, CommitId, ContentError, FeedError, ForgeCheck, ForgeChecks, ForgeContent,
-    ForgeVerdict, Happened, ItemText, Pushed, Timeline, TimelineEntry,
+    ForgeVerdict, Happened, LongText, Pushed, Timeline, TimelineEntry,
 };
 
 /// `whole` in the words of review, or that GitHub has no such pull request.
@@ -17,11 +17,11 @@ pub(crate) fn content(whole: Option<WholePullRequest>) -> Result<ForgeContent, C
     let entries = whole.timeline.entries.into_iter().filter_map(entry);
     Ok(ForgeContent {
         head_commit,
-        description: ItemText::new(whole.description.0),
+        description: LongText::whole(whole.description.0),
         checks: match whole.checks {
             HeadChecks::NotSaid => ForgeChecks::NotSaid,
             HeadChecks::Known { checks, left_out } => ForgeChecks::Known {
-                checks: checks.into_iter().map(check).collect(),
+                checks: checks_of(checks),
                 left_out,
             },
         },
@@ -32,26 +32,64 @@ pub(crate) fn content(whole: Option<WholePullRequest>) -> Result<ForgeContent, C
     })
 }
 
-/// Its name has its workflow before it, as GitHub shows it: `CI / test`.
-fn check(check: komrade_github::Check) -> ForgeCheck {
-    ForgeCheck {
-        name: match check.workflow {
-            Some(workflow) => format!("{workflow} / {}", check.name),
-            None => check.name,
-        },
-        state: match check.state {
-            komrade_github::CheckState::Passed => CheckState::Passed,
-            komrade_github::CheckState::Failed => CheckState::Failed,
-            komrade_github::CheckState::Running => CheckState::Running,
-        },
-        url: check.url,
+/// The checks, each under its workflow as GitHub shows it: `CI / test`.
+/// Where that would be one name for two of them, it says what tells them apart: `CI / test (push)`.
+fn checks_of(checks: Vec<Check>) -> Vec<ForgeCheck> {
+    let names: Vec<String> = checks
+        .iter()
+        .map(|check| {
+            let of_its_name = |other: &&Check| name_of(other) == name_of(check);
+            let same: Vec<&Check> = checks.iter().filter(of_its_name).collect();
+            let apart: Vec<&str> = [event_of, file_of, app_of]
+                .into_iter()
+                .filter(|part| same.iter().any(|other| part(other) != part(check)))
+                .filter_map(|part| part(check))
+                .collect();
+            match apart.as_slice() {
+                [] => name_of(check),
+                apart => format!("{} ({})", name_of(check), apart.join(", ")),
+            }
+        })
+        .collect();
+    let named = names.into_iter().zip(checks);
+    named
+        .map(|(name, check)| ForgeCheck {
+            name,
+            state: match check.state {
+                komrade_github::CheckState::Passed => CheckState::Passed,
+                komrade_github::CheckState::Failed => CheckState::Failed,
+                komrade_github::CheckState::Running => CheckState::Running,
+            },
+            url: check.url,
+        })
+        .collect()
+}
+
+fn name_of(check: &Check) -> String {
+    match &check.workflow {
+        Some(workflow) => format!("{} / {}", workflow.name, check.name),
+        None => check.name.clone(),
     }
+}
+
+fn event_of(check: &Check) -> Option<&str> {
+    check.workflow.as_ref().map(|it| it.event.as_str())
+}
+
+/// The name of the file of its workflow, which is the end of its path.
+fn file_of(check: &Check) -> Option<&str> {
+    let path = &check.workflow.as_ref()?.path;
+    path.rsplit('/').next()
+}
+
+fn app_of(check: &Check) -> Option<&str> {
+    check.app.as_deref()
 }
 
 /// `None` for a commit whose name is none.
 fn entry(entry: komrade_github::TimelineEntry) -> Option<TimelineEntry> {
     let named = |commit: Option<String>| commit.and_then(|it| CommitId::new(&it).ok());
-    let text = |text: komrade_github::ItemText| ItemText::new(text.0);
+    let text = |text: komrade_github::ItemText| LongText::whole(text.0);
     Some(TimelineEntry {
         by: entry.by,
         at: entry.at,
@@ -147,7 +185,7 @@ mod tests {
                 },
                 Happened::Commit {
                     commit: head,
-                    title: ItemText::new("Stop it"),
+                    title: LongText::whole("Stop it"),
                 },
                 Happened::Merge { commit: None },
             ]
@@ -155,20 +193,56 @@ mod tests {
         assert_eq!(timeline.left_out, 7);
     }
 
-    #[test]
-    fn a_check_has_its_workflow_before_its_name_and_checks_that_are_not_said_stay_so() {
-        let named = |workflow: Option<&str>| {
-            check(komrade_github::Check {
-                name: "test".into(),
-                workflow: workflow.map(str::to_owned),
-                state: komrade_github::CheckState::Failed,
-                url: None,
-            })
-        };
-        assert_eq!(named(Some("CI")).name, "CI / test");
-        assert_eq!(named(None).name, "test");
-        assert_eq!(named(None).state, CheckState::Failed);
+    /// The check `test` of the workflow `CI` in `file`, which `event` started.
+    fn check(file: &str, event: &str) -> Check {
+        Check {
+            name: "test".into(),
+            app: Some("github-actions".into()),
+            workflow: Some(komrade_github::WorkflowOf {
+                name: "CI".into(),
+                path: format!("/acme/widgets/actions/workflows/{file}"),
+                event: event.into(),
+            }),
+            state: komrade_github::CheckState::Failed,
+            url: None,
+        }
+    }
 
+    fn names(checks: Vec<Check>) -> Vec<String> {
+        checks_of(checks).into_iter().map(|it| it.name).collect()
+    }
+
+    #[test]
+    fn a_check_has_its_workflow_before_its_name_and_says_more_only_where_two_would_read_the_same() {
+        let push = check("ci.yml", "push");
+        let of_an_app = |app: &str| Check {
+            app: Some(app.into()),
+            workflow: None,
+            ..push.clone()
+        };
+
+        assert_eq!(
+            names(vec![push.clone(), of_an_app("cla")]),
+            ["CI / test", "test"]
+        );
+        assert_eq!(
+            names(vec![push.clone(), check("ci.yml", "pull_request")]),
+            ["CI / test (push)", "CI / test (pull_request)"]
+        );
+        assert_eq!(
+            names(vec![push.clone(), check("nightly.yml", "push")]),
+            ["CI / test (ci.yml)", "CI / test (nightly.yml)"]
+        );
+        assert_eq!(
+            names(vec![of_an_app("one"), of_an_app("two")]),
+            ["test (one)", "test (two)"]
+        );
+        // Nothing that GitHub says tells them apart, but their pages.
+        assert_eq!(names(vec![push.clone(), push]), ["CI / test", "CI / test"]);
+    }
+
+    #[test]
+    fn checks_that_are_not_said_stay_so_and_a_pull_request_that_is_not_there_is_none() {
         let read = content(Some(said(vec![]))).expect("it is there");
         assert_eq!(read.checks, ForgeChecks::NotSaid);
         assert_eq!(content(None), Err(ContentError::NoPullRequest));

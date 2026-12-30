@@ -139,7 +139,7 @@ The content of a change is everything about it that the inbox leaves out.
   A [local head](changes.md#heads) is the branch of a worktree, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
   What the forge said last stays until it says more: while it is asked again, when it does not answer, and while it is switched off.
-  A comment alone changes neither the head nor the checks, so it is there after the next refresh.
+  A pull request that I look at is read again when its forge delivers it as another one, also when somebody only wrote a comment, and once for each delivery.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
   Content of an older state is of no use for the files and is dropped.

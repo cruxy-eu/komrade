@@ -62,7 +62,7 @@ pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
 pub use forge_content::{
     CheckState, ContentNow, ForgeCheck, ForgeChecks, ForgeContent, ForgeVerdict, Happened,
-    KnownContent, Pushed, Timeline, TimelineEntry,
+    KnownContent, LastSaid, LongText, Pushed, Shown, TextLimits, Timeline, TimelineEntry,
 };
 pub use item::{
     AskForge, Extent, ForgeItem, FoundTitles, IssueState, ItemKind, ItemText, ItemTextError,

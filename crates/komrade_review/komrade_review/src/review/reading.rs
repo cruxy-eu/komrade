@@ -41,6 +41,8 @@ enum Question {
 struct Seen {
     head: CommitId,
     checks: Checks,
+    /// It is another one after a comment too, which changes neither of the others.
+    updated_at: Timestamp,
 }
 
 impl Seen {
@@ -48,6 +50,7 @@ impl Seen {
         Self {
             head: pull_request.head_commit.clone(),
             checks: pull_request.checks,
+            updated_at: pull_request.updated_at,
         }
     }
 }
@@ -84,8 +87,8 @@ impl Review {
         })
     }
 
-    /// Asks the forge of the followed `pull_request` for its content, when nobody did since its head or its checks were
-    /// others. While a question is with the forge the next one waits for the answer.
+    /// Asks the forge of the followed `pull_request` for its content, when nobody did since it was another
+    /// one. While a question is with the forge the next one waits for the answer.
     pub(super) fn ask_for_the_content(
         &mut self,
         pull_request: &PullRequestSummary,
@@ -125,7 +128,7 @@ impl Review {
                 reading.known = Some(Arc::new(KnownContent {
                     pull_request: pull_request.clone(),
                     at: now,
-                    content,
+                    content: content.up_to(self.config.texts),
                 }));
                 None
             }
@@ -140,6 +143,18 @@ impl Review {
                 && let Some(pull_request) = &content.summary.pull_request
             {
                 self.on_forge.read_again(&pull_request.id());
+            }
+        }
+    }
+
+    /// The forge of `host` delivered, so it may say now what it did not say when it was last asked.
+    pub(super) fn ask_after_a_failure(&mut self, host: &ForgeHost) {
+        for (pull_request, reading) in &mut self.on_forge.of {
+            if reading.failed.is_some()
+                && reading.question == Question::None
+                && ForgeHost::of(&pull_request.repository) == *host
+            {
+                reading.asked_at = None;
             }
         }
     }

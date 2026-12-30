@@ -8,7 +8,8 @@ use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp, Unread,
+    ContentNow, PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp,
+    Unread,
 };
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
@@ -43,6 +44,9 @@ pub struct ChangeContent {
     /// What the inbox says of it. Its keys are keys of the content itself.
     #[serde(flatten)]
     pub summary: ChangeSummary,
+    /// What the forge says of its pull request in full. From a daemon that does not say it, it is as with no pull request.
+    #[serde(default)]
+    pub content: PullRequestContent,
     /// Its heads: the local one and the pushed one, each when it has one.
     pub heads: Heads,
     /// How I stand with it, for the head that its stream was followed with, as `state` and `new`, as a row of the
@@ -261,9 +265,6 @@ pub struct ChangeSummary {
     /// The forge of its repository, as the source of the inbox it is, with how current what it said is.
     /// `null` when the host of the repository has no forge.
     pub forge: Option<Source>,
-    /// What its forge says of its pull request in full. No key when it has no pull request, or from an older daemon.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub content: Option<PullRequestContent>,
 }
 
 /// The place of a branch in its stack: `1` of `4` is the branch nearest to the trunk.
@@ -286,6 +287,8 @@ pub enum ContentChange {
     /// What the inbox says of the change now: its pull request, or that it has none, and how old that is.
     /// It is larger than a change that left, so it is kept apart.
     PullRequestChanged(Box<ChangeSummary>),
+    /// How the forge's part of its content stands now: its description, its checks and its timeline.
+    ContentChanged(Box<ContentNow>),
     /// How the commits and the files of the change stand now: the files at its head, each with its patch,
     /// or that its commits are on their way, or not there, and why.
     FilesChanged(ChangeFiles),
@@ -306,6 +309,7 @@ impl ChangeContent {
     pub fn apply(&mut self, change: ContentChange) {
         match change {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
+            ContentChange::ContentChanged(now) => self.content.apply(*now),
             ContentChange::FilesChanged(files) => self.files = files,
             ContentChange::FilesMarked(FilesMarked { head, base, marks }) => {
                 if let ChangeFiles::Ready(files) = &mut self.files

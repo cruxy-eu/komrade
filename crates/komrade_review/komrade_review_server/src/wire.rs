@@ -6,10 +6,10 @@ use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
     ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
-    Concern, ContentNow, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus,
-    FilesAtHead, HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError,
-    MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
-    Source, SourceStatus, StackPlace, UnmergedState, ViewState,
+    Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
+    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError, MarkViewedError,
+    PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen, Source,
+    SourceStatus, StackPlace, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -295,7 +295,8 @@ pub(crate) fn change_name(change: &ChangeId, unread: ChangeHead) -> api::ChangeN
 
 pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
-        summary: summary(&content.summary, content.on_forge.as_ref()),
+        summary: summary(&content.summary),
+        content: content::content(content.on_forge.as_ref()),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
         files: files(&content.files, &content.marks),
@@ -323,10 +324,13 @@ fn read_state(state: ReadState) -> api::ReadState {
 
 pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
     match update {
-        ChangeUpdate::Summary {
-            summary: now,
-            on_forge,
-        } => api::ContentChange::PullRequestChanged(Box::new(summary(now, on_forge.as_ref()))),
+        ChangeUpdate::Summary(now) => {
+            api::ContentChange::PullRequestChanged(Box::new(summary(now)))
+        }
+        ChangeUpdate::OnForge { now, last } => {
+            let now = content::content_now(now.as_ref(), *last);
+            api::ContentChange::ContentChanged(Box::new(now))
+        }
         ChangeUpdate::Files { files, marks } => {
             api::ContentChange::FilesChanged(self::files(files, marks))
         }
@@ -440,13 +444,12 @@ fn changed_file(file: &ChangedFile) -> api::ChangedFile {
     }
 }
 
-fn summary(summary: &ChangeSummary, on_forge: Option<&ContentNow>) -> api::ChangeSummary {
+fn summary(summary: &ChangeSummary) -> api::ChangeSummary {
     api::ChangeSummary {
         base: summary.base.as_ref().map(ToString::to_string),
         pull_request: summary.pull_request.as_ref().map(pull_request),
         stack: summary.stack.as_ref().map(stack_place),
         forge: summary.forge.as_ref().map(source),
-        content: on_forge.map(content::content),
     }
 }
 

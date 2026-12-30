@@ -54,8 +54,8 @@ pub use change::{
 };
 
 pub use content::{
-    Check, CheckState, ForgeVerdict, Happened, HeadChecks, PullRequestContent, Pushed, ReadContent,
-    Timeline, TimelineEntry, WhyNotRead,
+    Check, CheckState, ContentNow, ContentState, ForgeVerdict, Happened, HeadChecks, LastSaid,
+    LongText, PullRequestContent, Pushed, ReadContent, Shown, Timeline, TimelineEntry, WhyNotRead,
 };
 pub use draft::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,

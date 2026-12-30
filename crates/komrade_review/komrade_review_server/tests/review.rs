@@ -14,9 +14,9 @@ use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
     AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
     CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeChecks,
-    ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind, ItemText,
-    KnownSince, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber,
-    PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
+    ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind,
+    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest,
+    PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -1254,7 +1254,7 @@ mod changes {
     fn in_full(text: &str) -> ForgeContent {
         ForgeContent {
             head_commit: CommitId::new(HEAD).unwrap(),
-            description: ItemText::new(text),
+            description: LongText::whole(text),
             checks: ForgeChecks::NotSaid,
             timeline: Timeline::default(),
         }
@@ -1270,9 +1270,10 @@ mod changes {
         let (served, _inbox) = served_with_a_pull_request(&rows, &feed).await;
         assert_eq!(feed.contents_read(), [], "nobody looks at it");
         let says = |follower: &ChangeFollower, said: &str| {
-            let content = follower.content.summary.content.as_ref();
-            matches!(content, Some(wire::PullRequestContent::Read { last })
-                if last.description == wire::ItemText::new(said))
+            let content = &follower.content.content;
+            let last = content.last.as_ref();
+            content.state == wire::ContentState::Read
+                && last.is_some_and(|it| it.description.text == wire::ItemText::new(said))
         };
 
         let mut follower = ChangeFollower::follow(&served.client, &change()).await;
@@ -1304,8 +1305,8 @@ mod changes {
                     pull_request: None,
                     stack: None,
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
-                    content: None,
                 },
+                content: wire::PullRequestContent::default(),
                 heads: wire::Heads::default(),
                 state: None,
                 files: wire::ChangeFiles::NoPullRequest,

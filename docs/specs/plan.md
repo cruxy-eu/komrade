@@ -1189,7 +1189,7 @@ Delivers:
 - `komrade_github` reads the description, the checks one by one and the timeline of one pull request.
   *Built.*
 - In `komrade_review`: the contract `PullRequestContent`, with its errors, and the forge's part of the [content](domains/reviewing.md#content) in the live state of a change, with how old it is.
-  It is read when a change with a pull request gets its first follower, when its head moves or its forge counts other checks while it is followed, and when I refresh while it is followed.
+  It is read when a change with a pull request gets its first follower, when its forge delivers it as another one while it is followed, and when I refresh while it is followed.
   *Built.*
 - `komrade_review_github` fills `PullRequestContent`.
   *Built.* The app shows none of it yet.

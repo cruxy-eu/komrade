@@ -15,7 +15,7 @@ query ($owner: String!, $name: String!, $number: Int!) {
               conclusion
               detailsUrl
               startedAt
-              checkSuite { app { slug } workflowRun { event workflow { name } } }
+              checkSuite { id app { slug } workflowRun { event workflow { name resourcePath } } }
             }
             ... on StatusContext {
               context

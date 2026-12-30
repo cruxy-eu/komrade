@@ -1,24 +1,44 @@
 //! What a forge says of a pull request in full, as the wire's.
 
 use komrade_review::{
-    CheckState, ContentError, ContentNow, ForgeChecks, ForgeVerdict, Happened, ItemText,
-    KnownContent, Pushed, TimelineEntry,
+    CheckState, ContentError, ContentNow, ForgeChecks, ForgeVerdict, Happened, KnownContent,
+    LastSaid, LongText, Pushed, Shown, TimelineEntry,
 };
 use komrade_review_api as api;
 
-pub(super) fn content(now: &ContentNow) -> api::PullRequestContent {
-    let last = |known: &Option<_>| known.as_deref().map(read);
+/// All of it, as a snapshot says it.
+pub(super) fn content(now: Option<&ContentNow>) -> api::PullRequestContent {
+    api::PullRequestContent {
+        state: state(now),
+        last: now.and_then(ContentNow::known).map(read),
+    }
+}
+
+/// What a follower that holds `last` or not is told.
+pub(super) fn content_now(now: Option<&ContentNow>, last: LastSaid) -> api::ContentNow {
+    let known = now.and_then(ContentNow::known);
+    api::ContentNow {
+        state: state(now),
+        last: match (known, last) {
+            (None, _) => api::LastSaid::Nothing,
+            (Some(known), LastSaid::AsBefore) => api::LastSaid::Same { at: known.at },
+            (Some(known), LastSaid::Another) => api::LastSaid::Another(read(known)),
+        },
+    }
+}
+
+fn state(now: Option<&ContentNow>) -> api::ContentState {
     match now {
-        ContentNow::Reading { known } => api::PullRequestContent::Reading { last: last(known) },
-        ContentNow::Read(known) => api::PullRequestContent::Read { last: read(known) },
-        ContentNow::NotRead { error, known } => api::PullRequestContent::NotRead {
+        None => api::ContentState::NoPullRequest,
+        Some(ContentNow::Reading { .. }) => api::ContentState::Reading,
+        Some(ContentNow::Read(_)) => api::ContentState::Read,
+        Some(ContentNow::NotRead { error, .. }) => api::ContentState::NotRead {
             why: match error {
                 ContentError::NoPullRequest => api::WhyNotRead::NoPullRequest,
                 ContentError::NotAnswered { error } => {
                     api::WhyNotRead::NotAnswered(super::forge_error(error))
                 }
             },
-            last: last(known),
         },
     }
 }
@@ -97,6 +117,12 @@ fn entry(entry: &TimelineEntry) -> api::TimelineEntry {
     }
 }
 
-fn text(text: &ItemText) -> api::ItemText {
-    api::ItemText::new(text.clone().into_string())
+fn text(text: &LongText) -> api::LongText {
+    api::LongText {
+        text: api::ItemText::new(text.text.clone().into_string()),
+        shown: match text.shown {
+            Shown::Whole => api::Shown::Whole,
+            Shown::Cut => api::Shown::Cut,
+        },
+    }
 }

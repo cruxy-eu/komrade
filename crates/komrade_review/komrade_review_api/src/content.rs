@@ -2,35 +2,72 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ForgeError, ItemText, Timestamp};
+use crate::{Checks, ForgeError, ItemText, Timestamp};
 
-/// How that stands. What the forge last said stays until it says more, and says how old it is.
+/// The forge's part of the content of a change: how it stands, and what the forge said last, which stays until it says
+/// more.
 ///
-/// With `serde`, its `state` key names it: `{ "state": "reading", "last": null }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `{ "state": "reading", "last": null }`
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PullRequestContent {
+    #[serde(flatten)]
+    pub state: ContentState,
+    /// `null` when the forge never said it.
+    pub last: Option<ReadContent>,
+}
+
+/// How the forge's part of a change stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
-pub enum PullRequestContent {
-    /// It is on its way. `last` is `null` when the forge never said it.
-    Reading {
-        last: Option<ReadContent>,
+pub enum ContentState {
+    /// No forge knows a pull request of the change.
+    #[default]
+    NoPullRequest,
+    /// It is on its way.
+    Reading,
+    /// The forge said it.
+    Read,
+    /// The forge did not say it when it was last to be read, and `why`. It is asked again when somebody starts to look at
+    /// the change, when the forge says that it is another one or delivers again, and on `refresh`.
+    NotRead { why: WhyNotRead },
+}
+
+/// How the forge's part of a change stands now: what `content-changed` says. What the forge said is in it only when it is
+/// another one than the stream said last, so it travels once.
+///
+/// `{ "state": "read", "last": { "is": "same", "at": "2026-11-28T09:14:05Z" } }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ContentNow {
+    #[serde(flatten)]
+    pub state: ContentState,
+    pub last: LastSaid,
+}
+
+/// What the forge said last, next to what the stream said of it before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum LastSaid {
+    /// It never said it.
+    Nothing,
+    /// The same, and it said so at `at`.
+    Same {
+        at: Timestamp,
     },
-    Read {
-        last: ReadContent,
-    },
-    /// The forge did not say it when it was last to be read, and `why`. It is asked again when someone starts to look at the
-    /// change, when its head or its checks are others, and on `refresh`.
-    NotRead {
-        why: WhyNotRead,
-        last: Option<ReadContent>,
-    },
+    Another(ReadContent),
 }
 
 impl PullRequestContent {
-    /// What the forge last said.
-    pub fn last(&self) -> Option<&ReadContent> {
-        match self {
-            Self::Reading { last } | Self::NotRead { last, .. } => last.as_ref(),
-            Self::Read { last } => Some(last),
+    /// Takes in how it stands now.
+    pub fn apply(&mut self, now: ContentNow) {
+        self.state = now.state;
+        match now.last {
+            LastSaid::Nothing => self.last = None,
+            LastSaid::Same { at } => {
+                if let Some(last) = &mut self.last {
+                    last.at = at;
+                }
+            }
+            LastSaid::Another(last) => self.last = Some(last),
         }
     }
 }
@@ -51,15 +88,35 @@ pub enum WhyNotRead {
 pub struct ReadContent {
     /// When it was read.
     pub at: Timestamp,
-    /// The head that the forge had then, which the checks are of: those of an older commit when the change is at another one.
+    /// The head that the forge had then, which the checks are of. The change may be at another commit.
     pub head_commit: String,
     /// In Markdown, as it was written. Empty when it says nothing.
-    pub description: ItemText,
+    pub description: LongText,
     pub checks: HeadChecks,
     pub timeline: Timeline,
 }
 
+/// Something that somebody wrote on a forge: `{ "text": "It stops.", "shown": "whole" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LongText {
+    pub text: ItemText,
+    pub shown: Shown,
+}
+
+/// How much of a text is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Shown {
+    Whole,
+    /// Its beginning, as it is very long. The page on its forge has all of it: that of the entry, or that of the pull
+    /// request.
+    Cut,
+}
+
 /// The checks of the head of a pull request, by the `state` key.
+///
+/// Of a check that ran again the last run is here alone. The numbers of a [row](crate::Checks) are the forge's own count,
+/// with the older runs in it, so next to these stands what [`counted`](Self::counted) says, and never those.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum HeadChecks {
@@ -71,6 +128,24 @@ pub enum HeadChecks {
     },
     /// The forge did not say them, which is not that there are none.
     NotSaid,
+}
+
+impl HeadChecks {
+    /// How many of these passed, failed and still run. None when the forge did not say them.
+    pub fn counted(&self) -> Option<Checks> {
+        let Self::Known { checks, .. } = self else {
+            return None;
+        };
+        let mut counted = Checks::default();
+        for check in checks {
+            match check.state {
+                CheckState::Passed => counted.passed += 1,
+                CheckState::Failed => counted.failed += 1,
+                CheckState::Running => counted.running += 1,
+            }
+        }
+        Some(counted)
+    }
 }
 
 /// One check, as its last run stands.
@@ -120,17 +195,17 @@ pub enum Happened {
     /// Commits were pushed. `head` is the one after it, and `null` when the forge does not say it.
     Push { head: Option<String>, how: Pushed },
     /// A commit that is in the pull request, from a forge that does not say when it was pushed. It was made then.
-    Commit { commit: String, title: ItemText },
+    Commit { commit: String, title: LongText },
     Comment {
         /// In Markdown, as it was written.
-        text: ItemText,
+        text: LongText,
         url: String,
     },
     /// A review that somebody wrote on the forge.
     Review {
         verdict: ForgeVerdict,
         /// In Markdown, as it was written. Empty when it says nothing.
-        text: ItemText,
+        text: LongText,
         /// How many comments on lines it has.
         comments: u32,
         url: String,

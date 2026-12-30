@@ -1094,7 +1094,10 @@ mod tests {
     async fn a_resting_feed_says_what_a_pull_request_says_in_full_and_why_it_does_not() {
         let feed = GitHubFeed::start(OneIssue, config());
         let content = feed.content(pull_request(NUMBER)).await.unwrap();
-        assert_eq!(content.description, ItemText::new("It stops."));
+        assert_eq!(
+            content.description,
+            komrade_review::LongText::whole("It stops.")
+        );
         let (question, because, _) = asked_next(&feed).await;
         assert_eq!(because, AskedBecause::PullRequestLookedAt);
         assert!(matches!(question, ForgeQuestion::Text { number, .. } if number.get() == NUMBER));

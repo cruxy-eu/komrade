@@ -336,6 +336,8 @@ impl Held {
                         self.summary = *summary;
                         false
                     }
+                    // Nothing here shows what the forge says of it in full yet.
+                    ContentChange::ContentChanged(_) => false,
                     ContentChange::HeadsChanged(heads) => {
                         self.heads = heads;
                         false

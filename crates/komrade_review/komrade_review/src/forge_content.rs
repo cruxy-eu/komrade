@@ -14,9 +14,82 @@ use crate::vocabulary::{CommitId, Timestamp};
 pub struct ForgeContent {
     /// The head that the forge had then, which the checks are of. The change may be at another one by now.
     pub head_commit: CommitId,
-    pub description: ItemText,
+    pub description: LongText,
     pub checks: ForgeChecks,
     pub timeline: Timeline,
+}
+
+/// Something that somebody wrote on a forge, as much of it as review holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LongText {
+    pub text: ItemText,
+    pub shown: Shown,
+}
+
+/// How much of a text is there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Whole,
+    /// Its beginning. The page on its forge has all of it.
+    Cut,
+}
+
+impl LongText {
+    /// All of `text`.
+    pub fn whole(text: impl Into<String>) -> Self {
+        Self {
+            text: ItemText::new(text),
+            shown: Shown::Whole,
+        }
+    }
+
+    /// The same with `bytes` at most, or a few less where that is in the middle of a character.
+    fn up_to(self, bytes: usize) -> Self {
+        let mut text = self.text.into_string();
+        let shown = match text.len() > bytes {
+            true => {
+                text.truncate(text.floor_char_boundary(bytes));
+                Shown::Cut
+            }
+            false => self.shown,
+        };
+        Self {
+            text: ItemText::new(text),
+            shown,
+        }
+    }
+}
+
+/// How many bytes review holds of each text that a forge has, so that a change stays small enough for one message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextLimits {
+    pub description: usize,
+    /// Of one entry of the timeline.
+    pub entry: usize,
+}
+
+impl Default for TextLimits {
+    fn default() -> Self {
+        Self {
+            description: 64 * 1024,
+            entry: 16 * 1024,
+        }
+    }
+}
+
+impl ForgeContent {
+    /// The same with no text that is longer than `limits` say.
+    pub(crate) fn up_to(self, limits: TextLimits) -> Self {
+        let entries = self.timeline.entries.into_iter();
+        Self {
+            description: self.description.up_to(limits.description),
+            timeline: Timeline {
+                entries: entries.map(|it| it.up_to(limits.entry)).collect(),
+                ..self.timeline
+            },
+            ..self
+        }
+    }
 }
 
 /// The checks of the head of a pull request.
@@ -69,6 +142,34 @@ pub struct TimelineEntry {
     pub what: Happened,
 }
 
+impl TimelineEntry {
+    fn up_to(self, bytes: usize) -> Self {
+        let what = match self.what {
+            Happened::Commit { commit, title } => Happened::Commit {
+                commit,
+                title: title.up_to(bytes),
+            },
+            Happened::Comment { text, url } => Happened::Comment {
+                text: text.up_to(bytes),
+                url,
+            },
+            Happened::Review {
+                verdict,
+                text,
+                comments,
+                url,
+            } => Happened::Review {
+                verdict,
+                text: text.up_to(bytes),
+                comments,
+                url,
+            },
+            other @ (Happened::Push { .. } | Happened::Merge { .. }) => other,
+        };
+        Self { what, ..self }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Happened {
     /// Commits were pushed.
@@ -80,16 +181,16 @@ pub enum Happened {
     /// A commit that is in the pull request, from a forge that does not say when it was pushed. It was made then.
     Commit {
         commit: CommitId,
-        title: ItemText,
+        title: LongText,
     },
     Comment {
-        text: ItemText,
+        text: LongText,
         url: String,
     },
     /// A review that somebody wrote on the forge.
     Review {
         verdict: ForgeVerdict,
-        text: ItemText,
+        text: LongText,
         /// How many comments on lines it has.
         comments: u32,
         url: String,
@@ -141,4 +242,34 @@ pub enum ContentNow {
         error: ContentError,
         known: Option<Arc<KnownContent>>,
     },
+}
+
+impl ContentNow {
+    /// What the forge said last.
+    pub fn known(&self) -> Option<&KnownContent> {
+        match self {
+            Self::Reading { known } | Self::NotRead { known, .. } => known.as_deref(),
+            Self::Read(known) => Some(known),
+        }
+    }
+}
+
+/// Whether a follower holds already what a forge said last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastSaid {
+    /// The forge said the same as before, or it is what the follower was told.
+    AsBefore,
+    Another,
+}
+
+impl LastSaid {
+    /// What `now` says to a follower that was told `was`.
+    pub(crate) fn between<'a>(was: Option<&'a ContentNow>, now: Option<&'a ContentNow>) -> Self {
+        let known = |it: Option<&'a ContentNow>| it.and_then(ContentNow::known);
+        let said = |it: &'a KnownContent| (&it.pull_request, &it.content);
+        match known(was).map(said) == known(now).map(said) {
+            true => Self::AsBefore,
+            false => Self::Another,
+        }
+    }
 }
