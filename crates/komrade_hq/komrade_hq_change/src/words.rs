@@ -11,6 +11,7 @@ use komrade_review_api::{
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
 use crate::drafting::{Does, NotWritten};
+use crate::finding::{FOUND_AT_MOST, Found, FoundNote};
 use crate::list::{RowPlace, RowStands, StampRow};
 use crate::marking::{ChangeMark, NotMarked};
 use crate::options::{DiffScope, FileTree};
@@ -172,6 +173,30 @@ pub fn file_mark(status: &FileStatus) -> &'static str {
         FileStatus::Added | FileStatus::Copied { .. } => "A",
         FileStatus::Deleted => "D",
         FileStatus::Modified | FileStatus::Renamed { .. } => "M",
+    }
+}
+
+/// The mark of a file that I found by its name, which one that did not change has none of.
+pub(crate) fn mark_of_the_found(is: &Found) -> &'static str {
+    match is {
+        Found::Changed { status, .. } => file_mark(status),
+        Found::Unchanged => "",
+    }
+}
+
+/// What a file that I found by its name stands under.
+pub(crate) fn caption_of_the_found(is: &Found) -> &'static str {
+    match is {
+        Found::Changed { .. } => "Changed",
+        Found::Unchanged => "Files",
+    }
+}
+
+/// Why not every file that has my words is listed.
+pub fn found_note(note: &FoundNote) -> String {
+    match note {
+        FoundNote::More => format!("These are the first {FOUND_AT_MOST}: more words find fewer."),
+        FoundNote::Side(note) => side_note(note),
     }
 }
 

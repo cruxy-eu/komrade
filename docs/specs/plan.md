@@ -142,6 +142,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | In HQ: the command palette behind `⌘K` and every key behind `?`, made from the commands that the shell and each feature state, with Display options and the worktrees that nobody adopted in it, `⌘[`, `⌘]`, `\` and `G` `I`. | H2. |
 | In HQ: the files at the right side of the window, under folders that nest and collapse, which `⌥F` hides, and Changes in the whole main area, with a head for each repository of a workspace. | H3. |
 | In HQ: every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. `⌘R`. | Step 3 of the first plan, and later pull requests. |
+| In HQ: every file of the worktrees of a workspace at the side, next to the ones that changed, and `⌘P`, which finds one by its name. | H7. |
 | `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, `T` opens the session of a workspace. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
@@ -678,10 +679,7 @@ It delivers:
 - `Files` next to `Changed`: every file of the worktrees of the open workspace.
 - "List only the changed files" in the palette.
 - The files of each worktree, as git tracks them, as the subject [`worktree-files`](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) of the feature `workspaces`, which is worked out while a client looks.
-
-Not in this step:
-
-- `⌘P`, which finds a file by name.
+- `⌘P`, which finds a file [by its name](domains/hq.md#a-file-by-its-name).
 
 Depends on: H3.
 

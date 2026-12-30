@@ -1033,6 +1033,8 @@ pub struct Hq {
     terminal_wakes_at: Option<Timestamp>,
     /// Who has the keys, as the terminals were last told.
     told_keys: Option<KeysAt>,
+    /// The words that Changes was last told I look for a file by.
+    told_words: Option<String>,
     /// Whether the keys were in the mail when it was last told.
     keys_in_the_mail: bool,
     /// The workspaces that I opened last.
@@ -1072,6 +1074,7 @@ impl Hq {
             }),
             terminal_wakes_at: None,
             told_keys: None,
+            told_words: None,
             keys_in_the_mail: false,
             opening: Opening::default(),
             fronts: Fronts::default(),
@@ -1122,14 +1125,19 @@ impl Hq {
         let mut effects = Vec::new();
         // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
         let mut waiting: Vec<Routed> = self.routed(input, now).into_iter().rev().collect();
-        while let Some(next) = waiting.pop() {
+        loop {
+            // The terminal that I am at is the one it stays before that hears whether it has the keys. What I type in the
+            // palette is an input for nobody, so this comes first and not after one.
+            if waiting.is_empty() {
+                waiting.extend(self.keys_moved());
+                waiting.extend(self.looks_for_another_file());
+            }
+            let Some(next) = waiting.pop() else {
+                break;
+            };
             let events = self.take(next, now, &mut effects);
             let set_off = events.into_iter().flat_map(route);
             waiting.extend(set_off.collect::<Vec<_>>().into_iter().rev());
-            // The terminal that I am at is the one it stays before that hears whether it has the keys.
-            if waiting.is_empty() {
-                waiting.extend(self.keys_moved());
-            }
         }
         self.opening.shows(self.inbox.view().open.as_ref(), now);
         if time_passed && let Some(recently) = self.opening.time_passed(now) {
@@ -1436,6 +1444,9 @@ impl Hq {
             }
         };
         self.palette = self.shell.palette_over(offers);
+        if let Some(palette) = &mut self.palette {
+            palette.note = self.change.note_on(&palette.page);
+        }
     }
 
     /// What the shell and every feature offer on `page`, with the places that I opened last on top while I typed
@@ -1697,6 +1708,27 @@ impl Hq {
         let left = was_in_the_mail && !is_in_the_mail;
         let left = left.then_some(Routed::Mail(MailInput::KeysLeft));
         moved.into_iter().chain(left).collect()
+    }
+
+    /// Tells Changes what I look for a file by, once that is something else. It looks through the files itself: they are
+    /// too many to be offered to the palette whole.
+    fn looks_for_another_file(&mut self) -> Option<Routed> {
+        let words = match self.shell.over() {
+            Over::Palette(palette) if *palette.page() == Page::FILES => {
+                Some(palette.query().to_owned())
+            }
+            Over::Palette(_)
+            | Over::Nothing
+            | Over::SessionMenu(_)
+            | Over::Keys
+            | Over::Factories
+            | Over::Dialog => None,
+        };
+        if words == self.told_words {
+            return None;
+        }
+        self.told_words.clone_from(&words);
+        Some(Routed::Change(ChangeInput::LooksFor(words)))
     }
 
     /// What the window shows now.

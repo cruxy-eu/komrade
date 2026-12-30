@@ -96,6 +96,7 @@ flowchart BT
   `komrade_hq_shell` holds what belongs to none of them: which screen is in front, where the keys are, and how each stream stands.
   It also holds the words that every feature writes its keys in, so a feature holds its own table of commands, and the root asks each in turn what a key runs where the keys are.
   The palette is there too, over offers that it does not know the makers of: the root joins them, and runs the command that the palette hands back.
+  The files of a worktree are too many to be offered: the root tells Changes the words that I look for one by, and Changes offers those that have them.
 - **State that two features change, and that neither may own, is a crate of its own.**
   That is `komrade_hq_replies` alone: what I begin for a message stays for every feature that shows it.
   The root holds the one there is, a feature tells it what I do as an event, and the root hands every feature what is in it.
