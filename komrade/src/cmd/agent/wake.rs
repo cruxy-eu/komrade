@@ -81,9 +81,6 @@ impl WaitsToWake {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::OpenOptions;
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
     use std::path::Path;
     use std::process::Command;
     use std::time::Duration;
@@ -93,6 +90,7 @@ mod tests {
     use super::*;
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
+    use crate::test_program::write_program;
 
     /// What an agent is woken with by a daemon that answers `wakes`, one after the other, and what that was asked.
     async fn woken(
@@ -192,9 +190,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = |name: &str, script: &str| {
             let path = dir.path().join(name);
-            let mut file = OpenOptions::new();
-            let file = file.create(true).write(true).mode(0o755).open(&path);
-            write!(file.unwrap(), "#!/bin/sh\n{script}\n").unwrap();
+            write_program(&path, &format!("#!/bin/sh\n{script}\n"));
             path
         };
 

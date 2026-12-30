@@ -22,6 +22,8 @@ mod prompt;
 mod runtime;
 mod service;
 mod shell;
+#[cfg(test)]
+mod test_program;
 
 use std::process::ExitCode;
 use std::sync::Arc;
