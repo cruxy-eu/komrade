@@ -1298,21 +1298,25 @@ impl Sessions {
         Plan::steps(Pending::of(About::EndShells, steps))
     }
 
-    /// The first of `names` that no terminal has, nor a session whose terminal is down: that one would take the new
-    /// terminal for its own.
+    /// The names that a new terminal cannot have: those of what is alive, and of the sessions whose terminal is down. Such
+    /// a one would take the new terminal for its own, and end it with itself.
+    fn taken_terminals(
+        &self,
+        live: &BTreeMap<TerminalName, LiveTerminal>,
+    ) -> BTreeMap<TerminalName, ()> {
+        let of_sessions = self.records.iter().map(Session::terminal);
+        let names = live.keys().cloned().chain(of_sessions);
+        names.map(|name| (name, ())).collect()
+    }
+
+    /// The first of `names` that is not [taken](Self::taken_terminals).
     fn free_terminal(
         &self,
         live: &BTreeMap<TerminalName, LiveTerminal>,
         names: &[TerminalName],
         directory: &Path,
     ) -> TerminalName {
-        let of_sessions = self.records.iter().map(Session::terminal);
-        let taken: BTreeMap<TerminalName, ()> = live
-            .keys()
-            .cloned()
-            .chain(of_sessions)
-            .map(|name| (name, ()))
-            .collect();
+        let taken = self.taken_terminals(live);
         let is_free = |name: &&TerminalName| name.free_among(&taken) == **name;
         names.iter().find(is_free).cloned().unwrap_or_else(|| {
             let last = names.last().cloned();
@@ -1421,7 +1425,8 @@ impl Sessions {
         };
         let (place, own_name, name) = match start.called {
             Called::AfterDirectory => {
-                let name = TerminalName::for_directory(&start.directory).free_among(live);
+                let taken = self.taken_terminals(live);
+                let name = TerminalName::for_directory(&start.directory).free_among(&taken);
                 (Place::Free, None, name)
             }
             Called::In { place, name } => {

@@ -461,6 +461,23 @@ fn start(directory: &str) -> StartSession {
 }
 
 #[test]
+fn a_session_in_a_worktree_takes_no_terminal_of_one_that_is_down() {
+    let down = session("old", "fix-login");
+    let mut sessions = sessions(std::slice::from_ref(&down), &[], &[]);
+
+    let outputs = ask(
+        &mut sessions,
+        Request::Start(Box::new(start("/other/fix-login"))),
+    );
+
+    let [Output::Save { session, .. }] = &outputs[..] else {
+        panic!("{outputs:?}");
+    };
+    assert_eq!(session.terminal(), name("fix-login-2"));
+    assert_eq!(down.terminal(), name("fix-login"));
+}
+
+#[test]
 fn starting_a_session_keeps_it_starts_its_terminal_and_shows_it() {
     let mut sessions = sessions(&[], &["fix-login", "fix-login-2"], &[]);
     let kept = Session::builder()
