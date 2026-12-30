@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use komrade_review_diff::{FileSince, NewSince};
 
+use super::shown::Held;
 use super::{Output, Review};
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
@@ -64,7 +65,7 @@ impl Review {
         };
         for head in self.heads_shown(change) {
             let key = (change.clone(), head);
-            let Some(files) = self.files.get(&key).and_then(ChangeFiles::ready) else {
+            let Some(files) = self.files.get(&key).and_then(Held::ready) else {
                 continue;
             };
             let known = self.compared.get(&key);
@@ -114,7 +115,8 @@ impl Review {
     pub(super) fn let_go_of_comparisons(&mut self) {
         let files = &self.files;
         self.compared.retain(|key, known| {
-            matches!(files.get(key), Some(ChangeFiles::Ready(files)) if files.range == known.now)
+            let files = files.get(key).and_then(Held::ready);
+            files.is_some_and(|files| files.range == known.now)
         });
     }
 }

@@ -169,6 +169,7 @@ impl Stage {
         self.handle(Input::Fetched {
             change: self.one.clone(),
             which,
+            against: BranchName::new("main").unwrap(),
             range,
             diff: ChangeDiff {
                 commits: Vec::new(),
@@ -380,6 +381,7 @@ fn a_head_that_could_not_be_fetched_is_asked_for_again_when_someone_starts_to_fo
     stage.handle(Input::FetchFailed {
         change: stage.one.clone(),
         which: ChangeHead::Local,
+        against: BranchName::new("main").unwrap(),
         head: commit(LOCAL_HEAD),
         error: FetchError::RefNotFound,
     });
@@ -507,6 +509,7 @@ fn a_refresh_that_finds_another_base_shows_the_files_against_it_and_one_that_fai
     let failed = stage.handle(Input::FetchFailed {
         change: stage.one.clone(),
         which: ChangeHead::Local,
+        against: BranchName::new("main").unwrap(),
         head: commit(LOCAL_HEAD),
         error: FetchError::Failed,
     });
@@ -516,13 +519,69 @@ fn a_refresh_that_finds_another_base_shows_the_files_against_it_and_one_that_fai
 }
 
 #[test]
-fn a_pushed_head_has_no_moment_and_a_refresh_leaves_it_to_the_feed_of_its_forge() {
+fn a_pushed_head_has_no_moment_and_a_refresh_fetches_it_again_too() {
     let mut stage = Stage::with_both_heads();
     stage.followed(ChangeHead::Pushed, 1);
     stage.fetched(ChangeHead::Pushed, HEAD);
 
     let refreshed = stage.refresh();
+    let moved = stage.fetched_at(ChangeHead::Pushed, range(ChangeHead::Local, HEAD));
 
-    assert_eq!(fetches(&refreshed), []);
+    assert_eq!(fetches(&refreshed), [pushed(HEAD)]);
+    assert_eq!(told(&refreshed), []);
+    assert_eq!(told(&moved).len(), 1);
     assert_eq!(stage.as_of(ChangeHead::Pushed), None);
+}
+
+#[test]
+fn a_head_that_stays_is_fetched_again_once_it_is_compared_with_another_branch() {
+    for which in [ChangeHead::Local, ChangeHead::Pushed] {
+        let mut stage = match which {
+            ChangeHead::Local => Stage::on_this_machine(),
+            ChangeHead::Pushed => {
+                let mut stage = Stage::with_nothing();
+                stage.delivered(Some(HEAD));
+                stage
+            }
+        };
+        let head = match which {
+            ChangeHead::Local => LOCAL_HEAD,
+            ChangeHead::Pushed => HEAD,
+        };
+        stage.followed(which, 1);
+        stage.fetched(which, head);
+
+        let next = BranchName::new("next").unwrap();
+        let compared = match which {
+            ChangeHead::Local => {
+                let mut checkout = stage.checkout(head);
+                checkout.base = Some(next.clone());
+                stage.stated(checkout)
+            }
+            ChangeHead::Pushed => {
+                let widgets = stage.scene.widgets();
+                let onto_next = stage.scene.pull_request(&widgets, 1, "feature/one", "next");
+                let delivery = stage.scene.delivery(vec![onto_next]);
+                stage.handle(Input::Delivered(delivery))
+            }
+        };
+        let too_late = stage.fetched(which, head);
+
+        assert_eq!(fetches(&compared).len(), 1);
+        assert_eq!(told(&compared), [(which, fetching(head))]);
+        // It was compared with the branch from before.
+        assert_eq!(told(&too_late), []);
+        stage.handle(Input::Fetched {
+            change: stage.one.clone(),
+            which,
+            against: next,
+            range: range(which, head),
+            diff: ChangeDiff {
+                commits: Vec::new(),
+                patch: PATCH.to_owned(),
+            },
+            counted: None,
+        });
+        assert_eq!(stage.shown(which), Some(range(which, head)));
+    }
 }

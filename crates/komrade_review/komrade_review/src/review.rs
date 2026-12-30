@@ -42,7 +42,7 @@ use crate::request::{Answer, RefreshError, Request, Ticket};
 use crate::review_log::{Places, ReviewLog};
 use crate::source::{Source, SourceStatus};
 use crate::stores::LoadedChangeMarks;
-use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
+use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
 use self::comparing::Comparison;
 use self::fetching_ahead::{Became, FetchingAhead};
@@ -178,6 +178,8 @@ pub enum Input {
     Fetched {
         change: ChangeId,
         which: ChangeHead,
+        /// The branch that the head was compared with, as review asked for it.
+        against: BranchName,
         range: CommitRange,
         diff: ChangeDiff,
         counted: Option<SinceMark>,
@@ -186,6 +188,7 @@ pub enum Input {
     FetchFailed {
         change: ChangeId,
         which: ChangeHead,
+        against: BranchName,
         head: CommitId,
         error: FetchError,
     },
@@ -548,8 +551,6 @@ pub struct Review {
     /// How the commits and the files stand of each head that review asked its clones about.
     /// One that is not here has none: nobody was shown it.
     files: HeldFiles,
-    /// When the clones last fetched the local head of each change whose files at it are held.
-    fetched_at: BTreeMap<ChangeId, Timestamp>,
     /// The followed changes that I refreshed with the input that is being taken.
     refreshed: BTreeSet<ChangeId>,
     /// Which head the one who began to follow each change last followed it with. What I write on the change is about that one.
@@ -715,7 +716,6 @@ impl Review {
             changes: KnownChanges::default(),
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
-            fetched_at: BTreeMap::new(),
             refreshed: BTreeSet::new(),
             followed_last: BTreeMap::new(),
             compared: BTreeMap::new(),
@@ -864,6 +864,7 @@ impl Review {
             Input::Fetched {
                 change,
                 which,
+                against,
                 range,
                 diff,
                 counted,
@@ -878,11 +879,12 @@ impl Review {
                         error: FetchError::Failed,
                     },
                 };
-                self.fetched(change, which, &head, files, now);
+                self.fetched(change, which, &head, &against, files, now);
             }
             Input::FetchFailed {
                 change,
                 which,
+                against,
                 head,
                 error,
             } => {
@@ -890,7 +892,7 @@ impl Review {
                     head: head.clone(),
                     error,
                 };
-                self.fetched(change, which, &head, files, now);
+                self.fetched(change, which, &head, &against, files, now);
             }
             Input::FetchedAhead {
                 change,
@@ -1276,8 +1278,8 @@ impl Review {
     fn ask_again_for_missing_files(&mut self, are_meant: impl Fn(&ChangeId) -> bool) {
         let followed = self.followed();
         let asked = |change: &ChangeId| followed.contains(change) && are_meant(change);
-        self.files.retain(|(change, _), files| {
-            !(asked(change) && matches!(files, ChangeFiles::Unavailable { .. }))
+        self.files.retain(|(change, _), held| {
+            !(asked(change) && matches!(held.files, ChangeFiles::Unavailable { .. }))
         });
         self.counted
             .retain(|(change, _), (_, since)| !(asked(change) && since.is_none()));
@@ -1310,10 +1312,7 @@ impl Review {
         );
         let before = std::mem::replace(&mut self.changes, changes);
         self.follow_up_changes(outputs);
-        let ready = self
-            .files
-            .iter()
-            .filter(|(_, files)| files.ready().is_some());
+        let ready = self.files.iter().filter(|(_, held)| held.ready().is_some());
         let mut with_drafts: BTreeSet<ChangeId> = self.drafts.changes().cloned().collect();
         with_drafts.extend(ready.map(|((change, _), _)| change.clone()));
         for change in with_drafts {
@@ -2316,7 +2315,8 @@ fn about<'a>(
     let content = contents.get(change);
     let files = content.and_then(|content| {
         let head = written_on(content, followed_last.get(change));
-        files.get(&(change.clone(), head))
+        let held = files.get(&(change.clone(), head))?;
+        Some(&held.files)
     });
     let pull_request = content.and_then(|it| it.summary.pull_request.as_ref());
     let name = change.repository.name();

@@ -10,9 +10,9 @@ mod common;
 use chrono::TimeDelta;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId, CommitRange,
-    CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, Output, PullRequestSummary,
-    ReadState, Request, Review, ReviewEvent, SinceMark, Ticket,
+    Answer, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId,
+    CommitRange, CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, Output,
+    PullRequestSummary, ReadState, Request, Review, ReviewEvent, SinceMark, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -153,6 +153,7 @@ impl Stage {
                     LOCAL_HEAD => ChangeHead::Local,
                     _ => ChangeHead::Pushed,
                 },
+                against: BranchName::new("main").unwrap(),
                 range: CommitRange {
                     base: commit(MERGE_BASE),
                     head: commit(head),

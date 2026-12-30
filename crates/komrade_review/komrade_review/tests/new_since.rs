@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId, CommitRange, FileMarks,
-    FileSince, FilesAtHead, Input, LineRange, NewLines, NewSince, Output, PullRequestSummary,
-    Request, Review, SinceSeen, Ticket,
+    BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId, CommitRange,
+    FileMarks, FileSince, FilesAtHead, Input, LineRange, NewLines, NewSince, Output,
+    PullRequestSummary, Request, Review, SinceSeen, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -160,6 +160,7 @@ impl Stage {
         self.handle(Input::Fetched {
             change: self.one.clone(),
             which: ChangeHead::Pushed,
+            against: BranchName::new("main").unwrap(),
             range: range(head),
             diff: diff(head),
             counted: None,

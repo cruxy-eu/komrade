@@ -4,6 +4,7 @@
 //! A change can have two heads, and two clients can follow it with one each, so the files are held for each head by itself.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::{FetchFrom, Output, Review, local_head_to_fetch, pushed_head_to_fetch};
 use crate::change::ChangeId;
@@ -11,10 +12,30 @@ use crate::commits::{CommitRange, HeadToFetch};
 use crate::content::ChangeContent;
 use crate::event::ChangeHead;
 use crate::files::{ChangeFiles, FilesAtHead};
-use crate::vocabulary::{CommitId, ForgeHost, Timestamp};
+use crate::vocabulary::{BranchName, CommitId, ForgeHost, Timestamp};
 
 /// The files that review holds or waits for, of each head of a change that somebody followed it with.
-pub(super) type HeldFiles = BTreeMap<(ChangeId, ChangeHead), ChangeFiles>;
+pub(super) type HeldFiles = BTreeMap<(ChangeId, ChangeHead), Held>;
+
+/// The files at one head of a change.
+#[derive(Debug, Clone)]
+pub(super) struct Held {
+    /// The branch that the head is compared with. The same head has other files once that is another branch.
+    against: BranchName,
+    pub(super) files: ChangeFiles,
+    /// When the clones last fetched them, while they are the ones of a local head.
+    fetched_at: Option<Timestamp>,
+}
+
+impl Held {
+    pub(super) fn ready(&self) -> Option<&Arc<FilesAtHead>> {
+        self.files.ready()
+    }
+
+    fn is_of(&self, head: &CommitId, against: &BranchName) -> bool {
+        self.files.head() == Some(head) && self.against == *against
+    }
+}
 
 /// Both heads that a change can have.
 const HEADS: [ChangeHead; 2] = [ChangeHead::Pushed, ChangeHead::Local];
@@ -37,7 +58,7 @@ impl Review {
             return ChangeFiles::NoBase { head };
         }
         let held = self.files.get(&(change.clone(), shown));
-        held.cloned().unwrap_or_default()
+        held.map(|held| held.files.clone()).unwrap_or_default()
     }
 
     /// When the files that who follows the change of `content` with `unread` is shown were fetched, when they are the ones of
@@ -48,10 +69,8 @@ impl Review {
         content: &ChangeContent,
         unread: ChangeHead,
     ) -> Option<Timestamp> {
-        let is_local = content.heads.shown(unread) == Some(ChangeHead::Local);
-        let files = self.files_shown(change, content, unread);
-        files.ready().filter(|_| is_local)?;
-        self.fetched_at.get(change).copied()
+        let shown = content.heads.shown(unread)?;
+        self.files.get(&(change.clone(), shown))?.fetched_at
     }
 
     /// Asks for the heads of the followed `change`: for the files at each that someone is shown, when they are not held,
@@ -73,13 +92,17 @@ impl Review {
             let count_from = self.count_from(change, &head.head);
             let key = (change.clone(), head.which);
             let held = self.files.get(&key);
-            let is_held = held.and_then(ChangeFiles::ready).is_some();
-            // The feed of a forge brings a pushed head up to date. Nobody else does it for a local one.
-            let is_refreshed =
-                is_held && head.which == ChangeHead::Local && self.refreshed.contains(change);
-            if held.and_then(ChangeFiles::head) != Some(&head.head) {
-                let head = head.head.clone();
-                self.files.insert(key, ChangeFiles::Fetching { head });
+            let is_ready = held.and_then(Held::ready).is_some();
+            let is_refreshed = is_ready && self.refreshed.contains(change);
+            if !held.is_some_and(|held| held.is_of(&head.head, &head.base)) {
+                let fetching = Held {
+                    against: head.base.clone(),
+                    files: ChangeFiles::Fetching {
+                        head: head.head.clone(),
+                    },
+                    fetched_at: None,
+                };
+                self.files.insert(key, fetching);
             } else if count_from.is_none() && !is_refreshed {
                 continue;
             }
@@ -135,32 +158,34 @@ impl Review {
         }
     }
 
-    /// The clones answered about the commit `head`, as the head `which` of `change`.
-    /// An answer about another commit than the one review waits for came too late, and is left out.
-    /// A local head that is held and was asked for again can have another base by now. When that fails, what is held stays.
+    /// The clones answered about the commit `head`, as the head `which` of `change`, compared with the branch `against`.
+    /// An answer about another commit or another branch than review waits for came too late, and is left out.
+    /// The base of a head that is held and was asked for again can have moved. When that fails, what is held stays.
     pub(super) fn fetched(
         &mut self,
         change: ChangeId,
         which: ChangeHead,
         head: &CommitId,
+        against: &BranchName,
         files: ChangeFiles,
         now: Timestamp,
     ) {
         let key = (change, which);
-        let is_waited_for = match (self.files.get(&key), which) {
-            (Some(ChangeFiles::Fetching { head: asked }), _) => asked == head,
-            (Some(ChangeFiles::Ready(held)), ChangeHead::Local) => {
-                held.range.head == *head && files.ready().is_some()
-            }
-            _ => false,
-        };
-        if !is_waited_for {
+        let Some(held) = self.files.get_mut(&key) else {
             return;
+        };
+        let is_ready = files.ready().is_some();
+        let is_taken = match held.files {
+            ChangeFiles::Fetching { .. } => true,
+            ChangeFiles::Ready(_) => is_ready,
+            ChangeFiles::NoPullRequest
+            | ChangeFiles::NoBase { .. }
+            | ChangeFiles::Unavailable { .. } => false,
+        };
+        if is_taken && held.is_of(head, against) {
+            held.files = files;
+            held.fetched_at = (which == ChangeHead::Local && is_ready).then_some(now);
         }
-        if which == ChangeHead::Local && files.ready().is_some() {
-            self.fetched_at.insert(key.0.clone(), now);
-        }
-        self.files.insert(key, files);
     }
 
     /// Someone starts to follow `change` with `unread`: the files that were not there are asked for again.
@@ -170,7 +195,8 @@ impl Review {
             return;
         };
         let key = (change.clone(), shown);
-        if matches!(self.files.get(&key), Some(ChangeFiles::Unavailable { .. })) {
+        let held = self.files.get(&key).map(|held| &held.files);
+        if matches!(held, Some(ChangeFiles::Unavailable { .. })) {
             self.files.remove(&key);
         }
     }
@@ -182,14 +208,13 @@ impl Review {
 
     pub(super) fn let_go_of_files(&mut self, change: &ChangeId) {
         self.files.retain(|(held, _), _| held != change);
-        self.fetched_at.remove(change);
         self.followed_last.remove(change);
     }
 
     /// The files of `change` at `range`, when they are held.
     pub(super) fn files_at(&self, change: &ChangeId, range: &CommitRange) -> Option<&FilesAtHead> {
         let held = HEADS.map(|head| self.files.get(&(change.clone(), head)));
-        let ready = held.into_iter().flatten().filter_map(ChangeFiles::ready);
+        let ready = held.into_iter().flatten().filter_map(Held::ready);
         ready.map(AsRef::as_ref).find(|files| files.range == *range)
     }
 }

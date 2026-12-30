@@ -8,8 +8,8 @@ mod common;
 
 use common::{DEFAULT_BRANCH, HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeHead, ChangeId, CheckedPullRequest, CommitId, FeedError, FetchFrom, ForgeSwitch,
-    Input, MergedAt, Output, Request, Review, SourceStatus, Ticket,
+    Answer, BranchName, ChangeHead, ChangeId, CheckedPullRequest, CommitId, FeedError, FetchFrom,
+    ForgeSwitch, Input, MergedAt, Output, Request, Review, SourceStatus, Ticket,
 };
 
 fn switched(switch: ForgeSwitch) -> Input {
@@ -148,6 +148,7 @@ fn a_forge_that_is_on_again_is_asked_at_once_and_goes_on_resting_when_nobody_fol
         Input::FetchFailed {
             change,
             which: ChangeHead::Pushed,
+            against: BranchName::new("main").unwrap(),
             head: CommitId::new(HEAD).unwrap(),
             error: komrade_review::FetchError::SwitchedOff,
         },

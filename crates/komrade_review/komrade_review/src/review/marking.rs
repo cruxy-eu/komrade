@@ -5,13 +5,13 @@ use std::collections::BTreeSet;
 
 use komrade_kernel::Repository;
 
-use super::shown::written_on;
+use super::shown::{Held, written_on};
 use super::{Output, Review};
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::contracts::ReadError;
 use crate::event::ReviewEvent;
-use crate::files::{ChangeFiles, FilesAtHead};
+use crate::files::FilesAtHead;
 use crate::gone::Keeping;
 use crate::marks::{ChangeMarks, ViewState};
 use crate::request::{Answer, MarkError, MarkSeenError, MarkViewedError, Ticket};
@@ -296,7 +296,7 @@ impl Review {
         };
         let head = written_on(content, self.followed_last.get(&change));
         let files = self.files.get(&(change.clone(), head));
-        let files = files.and_then(ChangeFiles::ready);
+        let files = files.and_then(Held::ready);
         Ok(files.ok_or(MarkViewedError::NoFiles { change })?)
     }
 

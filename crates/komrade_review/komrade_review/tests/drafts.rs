@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError, CommitId,
-    CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Input, KeptReviewLog,
-    Looked, NamedThread, Output, ReadError, Request, Resolver, Review, ReviewConfig, ReviewLog,
-    ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind, TakeError, Thread,
-    ThreadId, Ticket,
+    BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError,
+    CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Input,
+    KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Resolver, Review, ReviewConfig,
+    ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind,
+    TakeError, Thread, ThreadId, Ticket,
 };
 use komrade_review_diff::{LineRange, Placed, Sided, Span};
 
@@ -185,6 +185,7 @@ impl Desk {
         self.take(Input::Fetched {
             change: self.change.clone(),
             which: ChangeHead::Pushed,
+            against: BranchName::new("main").unwrap(),
             range: range(head),
             diff,
             counted: None,
@@ -943,6 +944,7 @@ fn a_thread_has_its_place_in_the_files_of_the_one_who_began_to_follow_last_and_n
     desk.take(Input::Fetched {
         change: desk.change.clone(),
         which: ChangeHead::Local,
+        against: BranchName::new("main").unwrap(),
         range: range(LOCAL_HEAD),
         diff: ChangeDiff {
             commits: Vec::new(),

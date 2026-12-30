@@ -9,9 +9,9 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, Commit, CommitId,
-    CommitRange, FetchError, FileStatus, HeadToFetch, Input, Output, PullRequestSummary, Request,
-    Review, ReviewConfig, Ticket,
+    Answer, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, Commit,
+    CommitId, CommitRange, FetchError, FileStatus, HeadToFetch, Input, Output, PullRequestSummary,
+    Request, Review, ReviewConfig, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -78,6 +78,7 @@ fn fetched(scene: &Scene, change: &ChangeId, head: &str) -> Input {
     Input::Fetched {
         change: change.clone(),
         which: ChangeHead::Pushed,
+        against: BranchName::new("main").unwrap(),
         range: CommitRange {
             base: commit(MERGE_BASE),
             head: commit(head),
@@ -316,6 +317,7 @@ fn a_head_that_cannot_be_fetched_says_why_and_is_asked_for_again_when_i_look_aga
     let failure = Input::FetchFailed {
         change: one.clone(),
         which: ChangeHead::Pushed,
+        against: BranchName::new("main").unwrap(),
         head: commit(HEAD),
         error: FetchError::Unreachable,
     };
@@ -370,6 +372,7 @@ fn a_diff_that_is_no_patch_is_not_there() {
         Input::Fetched {
             change,
             which: ChangeHead::Pushed,
+            against: BranchName::new("main").unwrap(),
             range,
             diff: ChangeDiff {
                 commits: Vec::new(),
