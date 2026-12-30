@@ -128,6 +128,14 @@ fn shell_in_going(directory: PathBuf) -> OpenShellError {
     }
 }
 
+fn may_start_shell(lines: &LinesToType) -> Result<(), OpenShellError> {
+    lines
+        .may_start()
+        .map_err(|error| OpenShellError::NotAnswered {
+            reason: error.to_string(),
+        })
+}
+
 /// The session whose terminal was started again, also when its record could not be kept then.
 fn started_again(started: &Result<RunningSession, OpenSessionError>) -> Option<&Session> {
     match started {
@@ -185,7 +193,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
         let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
             // Its command says when it runs, and to nobody when it does not.
             runtime.spawn(async move {
-                to_type.until_its_agent_starts(TAKEN_WITHIN).await;
+                to_type.stays_for(TAKEN_WITHIN).await;
                 drop(goes_on);
             });
             return;
@@ -202,13 +210,18 @@ fn go_on<C: Context + Send + Sync + 'static>(
     });
 }
 
-/// Refuses to start the terminal of the session `id` again in a worktree that is `going`. One that runs is left to be
-/// shown.
-async fn check_not_going<C: Context>(
+/// Refuses to start the terminal of the session `id` again in a worktree that is `going`, where one that runs is left to
+/// be shown, and while the daemon stops.
+async fn check_may_start<C: Context>(
     going: &Going,
+    lines: &LinesToType,
     client: &Client<C>,
     id: &SessionId,
 ) -> Result<(), OpenSessionError> {
+    let may_start = lines.may_start();
+    may_start.map_err(|error| OpenSessionError::NotAnswered {
+        reason: error.to_string(),
+    })?;
     if !going.is_any() {
         return Ok(());
     }
@@ -427,6 +440,8 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                 let started = {
                     let _tells = tells;
                     let _changing = changing;
+                    let may_start = lines.may_start();
+                    may_start.map_err(|error| not_started(error.to_string()))?;
                     if going.holds(&opts.directory) {
                         return Err(api::StartSessionError::DirectoryUnusable {
                             directory: opts.directory,
@@ -486,7 +501,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                             let taken = expected.within(TAKEN_WITHIN).await;
                             // It still asks for its token.
                             if let (Ok(()), Some(to_type)) = (&taken, to_type) {
-                                tokio::spawn(to_type.until_its_agent_starts(TAKEN_WITHIN));
+                                tokio::spawn(to_type.stays_for(TAKEN_WITHIN));
                             }
                             taken
                         }))
@@ -922,9 +937,12 @@ where
         let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
         let (going, mains) = (self.going.clone(), Arc::clone(&self.mains));
         let tells = TellsTheRows(Arc::clone(&self.mounted));
+        let lines = self.lines.clone();
         self.carry_out(move |client| async move {
             let _tells = tells;
             let _making = making;
+            let may_start = || lines.may_start().map_err(|error| error.to_string());
+            may_start().map_err(not_started)?;
             if going.holds(&start.directory) {
                 return Err(api::StartSessionError::DirectoryUnusable {
                     directory: start.directory,
@@ -943,6 +961,7 @@ where
                 ))
             };
             let _changing = changing.lock().await;
+            may_start().map_err(not_started)?;
             let id = worktree.start(asked_by).await.map_err(not_started)?;
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
@@ -1049,7 +1068,7 @@ where
         let lines = self.lines.clone();
         let (running, session) = self
             .change(move |client| async move {
-                check_not_going(&going, &client, &id).await?;
+                check_may_start(&going, &lines, &client, &id).await?;
                 let started = client.start_terminal(id).await;
                 if let Some(session) = started_again(&started) {
                     go_on(
@@ -1087,9 +1106,10 @@ where
         directory: PathBuf,
     ) -> Result<api::StartedShell, api::StartShellError> {
         let not_started = |reason| api::StartShellError::NotStarted { reason };
-        let going = self.going.clone();
+        let (going, lines) = (self.going.clone(), self.lines.clone());
         let opened = self
             .change(move |client| async move {
+                may_start_shell(&lines)?;
                 if going.holds(&directory) {
                     return Err(shell_in_going(directory));
                 }
@@ -1123,7 +1143,7 @@ where
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
-                    check_not_going(&going, &client, &id).await?;
+                    check_may_start(&going, &lines, &client, &id).await?;
                     let started = client.start_terminal(id.clone()).await;
                     if let Some(session) = started_again(&started) {
                         go_on(
@@ -1160,6 +1180,7 @@ where
                 }),
             api::TerminalOf::Shell { directory } => self
                 .change(move |client| async move {
+                    may_start_shell(&lines)?;
                     if going.holds(&directory) {
                         return Err(shell_in_going(directory));
                     }
@@ -2339,7 +2360,6 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sessions = with_a_conversation(&dir).await;
         let last_lines = || sessions.last_lines().done(Duration::from_secs(9));
-        assert!(last_lines().await.is_some(), "there is none");
         sessions.client.pty().unwrap().is_not_ready(3);
         assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Started));
 
@@ -2354,19 +2374,58 @@ pub(crate) mod tests {
             sessions.report_agent(started).await.unwrap();
         };
         let stops = async {
-            let nothing_starts = last_lines().await;
+            let done = last_lines().await;
             assert!(
                 its_command_runs.load(std::sync::atomic::Ordering::Relaxed),
                 "it is served"
             );
-            nothing_starts
+            done
         };
-        let (nothing_starts, ()) = tokio::join!(stops, command);
+        let (done, ()) = tokio::join!(stops, command);
 
-        assert!(nothing_starts.is_some());
-        let starts = sessions.start_shell(dir.path().to_owned());
-        let starts = tokio::time::timeout(Duration::from_millis(50), starts);
-        assert!(starts.await.is_err(), "its line could be lost");
+        assert!(done.is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_stops_starts_no_terminal_any_more_also_when_it_waited_in_vain() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let still = sessions.lines.begin(SessionId::from("another"));
+        let _ = sessions.last_lines().done(Duration::from_millis(1)).await;
+        drop(still);
+        let _ = sessions.last_lines().done(Duration::from_secs(9)).await;
+
+        let id = SessionId::from(SESSION);
+        let directory = dir.path().join("one");
+        let start = with_an_agent(directory.clone(), "fix it");
+        let refused = [
+            sessions
+                .open(by_id(SESSION))
+                .await
+                .map(drop)
+                .map_err(|it| it.to_string()),
+            sessions
+                .start_terminal(id)
+                .await
+                .map(drop)
+                .map_err(|it| it.to_string()),
+            sessions
+                .start_with_agent(AskedBy::Me, start)
+                .await
+                .map(drop)
+                .map_err(|it| it.to_string()),
+            sessions
+                .start_shell(directory)
+                .await
+                .map(drop)
+                .map_err(|it| it.to_string()),
+        ];
+
+        for refused in refused {
+            let reason = refused.unwrap_err();
+            assert!(reason.contains("the daemon stops"), "{reason}");
+        }
+        assert!(sessions.client.pty().unwrap().spawns().is_empty());
     }
 
     #[tokio::test]
@@ -2385,9 +2444,9 @@ pub(crate) mod tests {
         let started = tokio::spawn(async move { starting.start(AskedBy::Me, start).await });
         soon(async || !sessions.client.pty().unwrap().spawns().is_empty()).await;
 
-        let nothing_starts = sessions.last_lines().done(Duration::from_secs(10)).await;
+        let done = sessions.last_lines().done(Duration::from_secs(10)).await;
 
-        assert!(nothing_starts.is_some());
+        assert!(done.is_ok());
         assert_eq!(typed(&sessions), ["just test"]);
         assert!(started.await.unwrap().is_ok());
     }
@@ -3049,10 +3108,10 @@ pub(crate) mod tests {
         let stops_within = |limit| sessions.last_lines().done(limit);
 
         let too_early = stops_within(Duration::from_millis(20)).await;
-        assert!(too_early.is_none(), "it still asks for its token");
+        assert!(too_early.is_err(), "it still asks for its token");
         let started = told(id.as_str(), 1, api::AgentEvent::Started);
         sessions.report_agent(started).await.unwrap();
-        assert!(stops_within(Duration::from_secs(9)).await.is_some());
+        assert!(stops_within(Duration::from_secs(9)).await.is_ok());
     }
 
     #[tokio::test]

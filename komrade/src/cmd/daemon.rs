@@ -339,13 +339,18 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     if let Some(relay_url) = relay_url {
         tokio::spawn(join_mesh(dirs, relay_url, mesh.clone()));
     }
-    let (served, _nothing_starts) = tokio::select! {
-        served = komrade_daemon::serve_on(ops, listeners, control) => (served, None),
+    let served = tokio::select! {
+        served = komrade_daemon::serve_on(ops, listeners, control) => served,
         // Served meanwhile, because the command of an agent asks the daemon before it becomes the agent.
-        nothing_starts = async {
+        done = async {
             stopped().await;
             last_lines.done(LINES_WAIT).await
-        } => (Ok(()), nothing_starts),
+        } => {
+            if let Err(error) = done {
+                tracing::warn!(%error, "its session may be left with the shell alone");
+            }
+            Ok(())
+        }
     };
     let leaves_the_mesh = async {
         if let Ok(mesh) = mesh.mesh() {

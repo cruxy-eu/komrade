@@ -52,7 +52,7 @@ pub use event::FeatureEvent;
 pub use former_polling::read_former_polling;
 pub use health::PollingHealth;
 pub use kibernetika_controller_runtime::Nudge;
-pub use lines_to_type::{LastLines, NothingStarts};
+pub use lines_to_type::{LastLines, StillStarting};
 pub use made_worktrees::ClientIn;
 pub use mesh::MeshPlace;
 pub use open_files::raise_open_files;
