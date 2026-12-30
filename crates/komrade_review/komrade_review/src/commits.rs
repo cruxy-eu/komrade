@@ -2,6 +2,7 @@
 
 use komrade_kernel::Repository;
 
+use crate::event::ChangeHead;
 use crate::pull_request::FetchSource;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -11,7 +12,9 @@ pub struct HeadToFetch {
     pub repository: Repository,
     /// Where git finds the head, as its forge lays it out.
     pub source: FetchSource,
-    /// The commit that the forge named as the head.
+    /// Whether it is on this machine or on its forge: the branch it is compared with is another one there.
+    pub which: ChangeHead,
+    /// The commit that its source named as the head.
     pub head: CommitId,
     /// The branch that the head merges into, which is fetched with it.
     pub base: BranchName,
@@ -24,6 +27,23 @@ pub struct CommitRange {
     /// It is no part of the change.
     pub base: CommitId,
     pub head: CommitId,
+}
+
+/// What review's clones answer when they are asked for a head: which commits make its change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedHead {
+    pub range: CommitRange,
+    pub base: BaseRead,
+}
+
+/// Whether the branch that a head is compared with was read for the answer about that head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BaseRead {
+    /// It was, or there was no need to: a pushed head keeps the base that it was fetched with.
+    Done,
+    /// Another fetch into the clone is on its way, which can take minutes. Until the head is asked for
+    /// [again](crate::Clones::fetch_again), it is compared with what an earlier fetch left of its base.
+    Waits,
 }
 
 /// One commit of a change.

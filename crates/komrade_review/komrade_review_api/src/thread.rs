@@ -205,6 +205,8 @@ pub enum ResolvedBy {
 pub struct Written {
     /// The head that was on the screen, and the commit that it was compared with.
     pub head: String,
+    /// Which head of the change that was.
+    pub of_head: ChangeHead,
     pub base: String,
     pub path: String,
     pub at_base: AtBase,
@@ -212,6 +214,16 @@ pub struct Written {
     pub old: Option<WrittenLines>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new: Option<WrittenLines>,
+}
+
+/// One of the two heads that a change can have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChangeHead {
+    /// The head commit of its pull request, as its forge has it.
+    Pushed,
+    /// The commit that a checkout on the daemon's machine has its branch at.
+    Local,
 }
 
 /// What the file was at the base.

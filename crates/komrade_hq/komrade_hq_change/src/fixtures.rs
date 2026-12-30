@@ -10,14 +10,15 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    AddComment, AtBase, Changed, CodeLines, Columns, Comment, DraftError, EndSending, Given,
-    NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp, StampKind,
-    Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines, WrittenText,
+    AddComment, AtBase, ChangeHead, Changed, CodeLines, Columns, Comment, DraftError, EndSending,
+    Given, NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp,
+    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
+    WrittenText,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FileAtHead, FileMarks,
     FileSince, FileStatus as WireStatus, FileText, FilesAtHead, FilesMarked, HeadsNow, LineRange,
-    SinceSeen,
+    MarkViewed, SeenMark, SinceSeen, UnmarkViewed, ViewState,
 };
 use komrade_review_api::{
     Check, CheckState, Checks, ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks,
@@ -28,7 +29,8 @@ use komrade_review_diff::{FileStatus, Layout, LineKind, Patch};
 use komrade_workspaces_api::FileList;
 
 use crate::{
-    ChangeMark, ChangeMessage, FilesMessage, Mailed, NotWritten, Side, Since, Take, Write, Wrote,
+    ChangeMark, ChangeMessage, FilesMessage, Mailed, MarkWas, NotWritten, Side, Since, Take, Write,
+    Wrote,
 };
 
 const GADGETS: &str = "example.com/acme/gadgets";
@@ -36,7 +38,7 @@ const GIZMOS: &str = "example.com/acme/gizmos";
 const WIDGETS: &str = "example.com/acme/widgets";
 
 /// The diff of each change, by its repository and its branch.
-const PATCHES: [(&str, &str, &str); 13] = [
+const PATCHES: [(&str, &str, &str); 14] = [
     (
         GADGETS,
         "feature/api/operations",
@@ -102,7 +104,22 @@ const PATCHES: [(&str, &str, &str); 13] = [
         "fix/links",
         include_str!("../fixtures/links-widgets.patch"),
     ),
+    (
+        SPIKE.0,
+        SPIKE.1,
+        include_str!("../fixtures/partitions.patch"),
+    ),
 ];
+
+/// The change that has no pull request, by its repository and its branch: its files are the ones of its checkout.
+const SPIKE: (&str, &str) = (GIZMOS, "spike/partitions");
+
+/// When the files of `change` were fetched from its checkout, when they are the ones of that.
+fn fetched_at(change: &ChangeRef) -> Option<Timestamp> {
+    let of = change.repository.to_string();
+    ((of.as_str(), change.branch.as_str()) == SPIKE)
+        .then(|| "2026-11-30T13:58:00Z".parse().expect("a moment"))
+}
 
 /// The files that git tracks in each repository, by its name. The ones that a change makes are listed with it.
 const TRACKED: [(&str, &[&str]); 3] = [
@@ -210,6 +227,8 @@ const VIEWED: [&str; 2] = ["Cargo.toml", "docs/api.md"];
 /// The commits that every fixture is at: a head, and the commit it is compared with.
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const BASE: &str = "0000000000000000000000000000000000000000";
+/// The head that I saw of the changes that say what is new since then.
+const SEEN_HEAD: &str = "3333333333333333333333333333333333333333";
 
 /// What one change holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +253,7 @@ pub fn changes() -> Vec<FixtureChange> {
             let mut marked = None;
             if let StreamMessage::Snapshot(snapshot) = &mut message {
                 if let ChangeFiles::Ready(at) = &mut snapshot.state.files {
+                    at.fetched_at = fetched_at(&change);
                     marked = marks_of((repository, branch), at);
                     if marked.is_some() {
                         at.marks.since = SinceSeen::Comparing;
@@ -282,6 +302,7 @@ fn marks_of(of: (&str, &str), at: &FilesAtHead) -> Option<FilesMarked> {
     Some(FilesMarked {
         head: at.head.clone(),
         base: at.base.clone(),
+        fetched_at: at.fetched_at,
         marks: FileMarks {
             since: SinceSeen::Compared {
                 files: files.collect(),
@@ -443,6 +464,7 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
         stands: Stands::NotSent,
         written: Written {
             head: HEAD.to_owned(),
+            of_head: ChangeHead::Pushed,
             base: BASE.to_owned(),
             path: path.to_owned(),
             at_base: AtBase::SamePath,
@@ -464,6 +486,17 @@ pub enum SendingScene {
     NotRead,
 }
 
+/// What comes of putting back what I took off or replaced.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RestoringScene {
+    #[default]
+    Restored,
+    /// Review holds no files of the change now, which passes.
+    NoFiles,
+    /// It is refused for good.
+    Refused,
+}
+
 /// The review of a daemon that is not there: it does what I write on the code, and forgets it when the app quits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Desk {
@@ -473,10 +506,17 @@ pub struct Desk {
     on_its_way: Vec<(ChangeRef, Sending)>,
     messages: u32,
     sending: SendingScene,
+    restoring: RestoringScene,
     /// How I stand with the files of each change that I marked something on.
     marks: Vec<(ChangeRef, FileMarks)>,
-    /// How many marks it set or took back: each is a message of a stream.
-    marked: u64,
+    /// The seen mark of each change that I marked as seen.
+    seen: Vec<(ChangeRef, SeenMark)>,
+    /// What was new on each of those that I had seen before, at [`SEEN_HEAD`].
+    since_before: Vec<(ChangeRef, SinceSeen)>,
+    /// The threads that went, each with where it was.
+    went: Vec<ThreadNow>,
+    /// How many messages of a stream it gave.
+    messages_of_a_stream: u64,
 }
 
 impl Desk {
@@ -488,40 +528,94 @@ impl Desk {
         }
     }
 
+    /// One where `restoring` comes of putting something back.
+    pub fn that_restores(restoring: RestoringScene) -> Self {
+        Self {
+            restoring,
+            ..Self::default()
+        }
+    }
+
     /// Sets `mark` or takes it back, and says what the stream of its change says then.
-    pub fn mark(&mut self, mark: ChangeMark) -> (ChangeRef, ChangeMessage) {
-        let (repository, branch) = match &mark {
-            ChangeMark::Seen(it) => (&it.repository, &it.branch),
-            ChangeMark::Viewed(it) => (&it.repository, &it.branch),
-            ChangeMark::NotViewed(it) => (&it.repository, &it.branch),
-        };
-        let change = ChangeRef {
-            repository: repository.clone(),
-            branch: branch.clone(),
-        };
+    pub fn mark(&mut self, mark: ChangeMark) -> (ChangeRef, ChangeMessage, MarkWas) {
+        let change = mark.change();
+        let seen = self.seen.iter().position(|(it, _)| *it == change);
+        let mut seen = seen.map(|at| self.seen.remove(at).1);
+        let since = self.marks_on(&change).since.clone();
+        if seen.is_none() && since != SinceSeen::NeverSeen {
+            seen = Some(SeenMark {
+                head: SEEN_HEAD.to_owned(),
+                base: BASE.to_owned(),
+            });
+            self.since_before.push((change.clone(), since));
+        }
+        let since_before = self.since_before.iter().find(|(it, _)| *it == change);
+        let since_before = since_before.map(|(_, since)| since.clone());
         let marks = self.marks_on(&change);
+        let was = match &mark {
+            ChangeMark::Seen(_)
+            | ChangeMark::NotSeen(_)
+            | ChangeMark::Read(_)
+            | ChangeMark::NotRead(_) => MarkWas::Seen(seen.clone()),
+            ChangeMark::Viewed(MarkViewed { path, .. })
+            | ChangeMark::NotViewed(UnmarkViewed { path, .. }) => {
+                MarkWas::Viewed(match marks.viewed.contains(path) {
+                    true => ViewState::Viewed,
+                    false => ViewState::NotViewed,
+                })
+            }
+        };
         match mark {
-            ChangeMark::Seen(_) => {
-                marks.since = SinceSeen::Compared {
+            ChangeMark::NotSeen(_) => {
+                seen = None;
+                marks.since = SinceSeen::NeverSeen;
+            }
+            ChangeMark::Seen(it) => {
+                let nothing_new = SinceSeen::Compared {
                     files: Vec::new(),
                     left: Vec::new(),
                 };
+                let before = since_before.filter(|_| it.head == SEEN_HEAD);
+                marks.since = before.unwrap_or(nothing_new);
+                seen = Some(SeenMark {
+                    head: it.head,
+                    base: it.base,
+                });
             }
-            ChangeMark::Viewed(it) => marks.viewed.push(it.path),
+            ChangeMark::Viewed(it) => {
+                marks.viewed.retain(|path| *path != it.path);
+                marks.viewed.push(it.path);
+            }
+            // The card of the change says that, and not its files.
+            ChangeMark::Read(_) | ChangeMark::NotRead(_) => {}
             ChangeMark::NotViewed(it) => marks.viewed.retain(|path| *path != it.path),
         }
         let marks = marks.clone();
-        self.marked += 1;
-        let message = StreamMessage::Change(Change {
+        self.seen.extend(seen.map(|seen| (change.clone(), seen)));
+        let message = self.next_message(ContentChange::FilesMarked(FilesMarked {
+            head: HEAD.to_owned(),
+            base: BASE.to_owned(),
+            fetched_at: fetched_at(&change),
+            marks,
+        }));
+        (change, message, was)
+    }
+
+    fn next_message(&mut self, change: ContentChange) -> ChangeMessage {
+        self.messages_of_a_stream += 1;
+        StreamMessage::Change(Change {
             // The first two are the ones of the change.
-            revision: Revision::new(2 + self.marked),
-            change: ContentChange::FilesMarked(FilesMarked {
-                head: HEAD.to_owned(),
-                base: BASE.to_owned(),
-                marks,
-            }),
-        });
-        (change, message)
+            revision: Revision::new(2 + self.messages_of_a_stream),
+            change,
+        })
+    }
+
+    /// What the stream of `change` says is written on it now. Of a comment that came back only that says where it is.
+    pub fn threads_on(&mut self, change: &ChangeRef) -> ChangeMessage {
+        let threads = self.of(change.clone()).clone();
+        self.next_message(ContentChange::ThreadsChanged {
+            threads: Threads::Ready { threads },
+        })
     }
 
     fn marks_on(&mut self, change: &ChangeRef) -> &mut FileMarks {
@@ -547,6 +641,7 @@ impl Desk {
             Write::Add(it) => (&it.repository, &it.branch),
             Write::Change(it) => (&it.repository, &it.branch),
             Write::Delete(it) => (&it.repository, &it.branch),
+            Write::Restore(it) => (&it.repository, &it.branch),
             Write::Resolve(it) => (&it.repository, &it.branch),
             Write::Reopen(it) => (&it.repository, &it.branch),
             Write::Take(it) => (&it.change.repository, &it.change.branch),
@@ -570,12 +665,53 @@ impl Desk {
                 return Ok(Wrote::Mailed(Mailed::Sent(message)));
             }
             Write::End(end) => return self.end(change, end),
+            Write::Restore(restore) => match self.restoring {
+                RestoringScene::Restored => Write::Restore(restore),
+                RestoringScene::NoFiles => {
+                    return Err(NotWritten::Refused(DraftError::NoFiles));
+                }
+                RestoringScene::Refused => {
+                    let comment = restore.thread.comment.number;
+                    return Err(NotWritten::Refused(DraftError::NeverWent { comment }));
+                }
+            },
             write => write,
         };
+        let went = match &write {
+            Write::Restore(restore) => {
+                let of_it = |it: &ThreadNow| it.thread.id == restore.thread.id;
+                let at = self.went.iter().position(of_it);
+                at.map(|at| self.went.remove(at))
+            }
+            _ => None,
+        };
+        // No number is given twice.
+        let gone = self.went.iter().map(|it| it.thread.comment.number).max();
         let threads = self.of(change);
+        let there = threads.iter().map(|it| it.thread.comment.number).max();
+        let last = there.max(gone).unwrap_or(0);
         let no_comment = |comment| NotWritten::Refused(DraftError::NoSuchComment { comment });
         match write {
-            Write::Add(add) => Ok(Wrote::Changed(Box::new(added(threads, add, at)))),
+            Write::Add(add) => {
+                let (changed, went) = added(threads, add, last + 1, at);
+                self.went.extend(went);
+                Ok(Wrote::Changed(Box::new(changed)))
+            }
+            Write::Restore(restore) => {
+                let thread = *restore.thread;
+                let sits = went.map_or(Sits::NotKnown, |it| it.sits);
+                let is_there =
+                    |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
+                let there = threads.iter().position(is_there);
+                let there = there.map(|there| threads.remove(there));
+                threads.push(ThreadNow {
+                    thread: thread.clone(),
+                    sits,
+                });
+                let before = there.as_ref().map(|it| it.thread.clone());
+                self.went.extend(there);
+                Ok(Wrote::Changed(Box::new(Changed { thread, before })))
+            }
             Write::Change(change) => {
                 let number = change.comment;
                 let mut there = threads.iter_mut().map(|it| &mut it.thread);
@@ -595,7 +731,9 @@ impl Desk {
                 let mut there = threads.iter();
                 let there = there.position(|it| it.thread.comment.number == number);
                 let there = there.ok_or_else(|| no_comment(number))?;
-                Ok(Wrote::Deleted(Box::new(threads.remove(there).thread)))
+                let gone = threads.remove(there);
+                self.went.push(gone.clone());
+                Ok(Wrote::Deleted(Box::new(gone.thread)))
             }
             Write::Resolve(resolve) => {
                 let mut there = threads.iter_mut().map(|it| &mut it.thread);
@@ -619,8 +757,7 @@ impl Desk {
                 let there = threads.iter().find(|it| it.thread.id == id);
                 let there =
                     there.ok_or(NotWritten::Refused(DraftError::NoSuchThread { thread: id }))?;
-                let numbers = threads.iter().map(|it| it.thread.comment.number);
-                let number = numbers.max().unwrap_or(0) + 1;
+                let number = last + 1;
                 let mut again = there.clone();
                 again.thread.id = number;
                 again.thread.again = Some(again.thread.comment.number);
@@ -710,7 +847,12 @@ impl Desk {
 }
 
 /// Adds the comment `add` to `threads`, or to the one of its place that was not sent.
-fn added(threads: &mut Vec<ThreadNow>, add: AddComment, at: Timestamp) -> Changed {
+fn added(
+    threads: &mut Vec<ThreadNow>,
+    add: AddComment,
+    number: u32,
+    at: Timestamp,
+) -> (Changed, Option<ThreadNow>) {
     let sits = Sits::At {
         path: add.path.clone(),
         place: add.place.clone(),
@@ -719,13 +861,12 @@ fn added(threads: &mut Vec<ThreadNow>, add: AddComment, at: Timestamp) -> Change
         Some(StampKind::Delete) if add.place.new.is_none() => Some(StampKind::PutBack),
         stamp => stamp,
     };
-    let numbers = threads.iter().map(|it| it.thread.comment.number);
-    let number = numbers.max().unwrap_or(0) + 1;
     let words = add.says.words;
     let mut thread = thread(number, &add.path, Says { stamp, words }, at);
     let is_there = |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
     let there = threads.iter().position(is_there);
-    let before = there.map(|there| threads.remove(there).thread);
+    let went = there.map(|there| threads.remove(there));
+    let before = went.as_ref().map(|it| it.thread.clone());
     if let Some(before) = &before {
         let (now, was) = (&mut thread.comment, &before.comment);
         now.stamp = now.stamp.take().or_else(|| was.stamp.clone());
@@ -735,13 +876,15 @@ fn added(threads: &mut Vec<ThreadNow>, add: AddComment, at: Timestamp) -> Change
         thread: thread.clone(),
         sits,
     });
-    Changed { thread, before }
+    (Changed { thread, before }, went)
 }
 
-/// What review says of a change that no forge knows a pull request of, as the first message of its stream:
-/// for a row of the inbox that names a branch and has no pull request.
-pub fn without_pull_request() -> ChangeMessage {
-    said(ChangeFiles::NoPullRequest)
+/// What review says of a change that has no pull request and that nobody says the base of, as the first message of its
+/// stream: for a row of the inbox that names a branch alone.
+pub fn without_base() -> ChangeMessage {
+    said(ChangeFiles::NoBase {
+        head: HEAD.to_owned(),
+    })
 }
 
 /// `message`, the first message of the stream of a change, with what the inbox says of that change in it.
@@ -925,6 +1068,7 @@ pub(crate) fn snapshot(patch: &str) -> ChangeMessage {
         }
     });
     said(ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.to_owned(),
         base: BASE.to_owned(),
         commits: Vec::new(),

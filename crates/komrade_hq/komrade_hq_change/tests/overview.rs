@@ -511,7 +511,7 @@ fn its_stack_says_every_change_of_it_and_where_i_am() {
     let mut summary = summary(HEAD);
     summary.stack_changes[1].branch = change().branch;
     stage.hear(fixtures::about(
-        fixtures::without_pull_request(),
+        fixtures::without_base(),
         summary,
         HeadsNow::default(),
     ));
@@ -751,11 +751,7 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     let of = |number| {
         let mut summary = summary(HEAD);
         summary.pull_request.as_mut().expect("one").number = number;
-        let message = fixtures::about(
-            fixtures::without_pull_request(),
-            summary,
-            HeadsNow::default(),
-        );
+        let message = fixtures::about(fixtures::without_base(), summary, HeadsNow::default());
         let mut stage = Stage::silent();
         stage.hear(message);
         stage.view()
@@ -770,7 +766,7 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     assert!(matches!(old.notice, Some(Notice::NotRead(_))) && old.said.is_some());
     assert_eq!(of(fixtures::ON_ITS_WAY).notice, Some(Notice::Reading));
     let branch = fixtures::about(
-        fixtures::without_pull_request(),
+        fixtures::without_base(),
         ChangeSummary::default(),
         HeadsNow::default(),
     );
