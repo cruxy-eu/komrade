@@ -1,12 +1,12 @@
 //! Finishing a draft: the diff that the review is made on is kept first, then the log, and then the seen mark.
 
-use super::{About, DiffNotSaved, Draft, DraftError, Next, ThenAnswer};
-use crate::commits::{ChangeDiff, CommitRange};
+use super::{About, DiffNotSaved, Draft, DraftError, Next};
+use crate::commits::{ChangeDiff, CommitRange, PatchUpTo};
 use crate::contracts::ReadError;
 use crate::files::FilesAtHead;
 use crate::kept_diff::KeptDiff;
 use crate::review::Output;
-use crate::review_log::{MarkOfTheLast, ReviewedDiff};
+use crate::review_log::ReviewedDiff;
 use crate::vocabulary::DiffState;
 
 /// How far the diff of a review is that I finish. The review is kept once it is ready.
@@ -18,18 +18,6 @@ pub(super) enum DiffToKeep {
 }
 
 impl Draft {
-    /// Has the log say that the seen mark of its last review is kept, once it is.
-    pub(super) fn forget_owed_mark(&mut self, outputs: &mut Vec<Output>) {
-        if self.saving.is_none()
-            && self.seen_mark == MarkOfTheLast::Kept
-            && self.log.owed_seen_mark().is_some()
-        {
-            let before = (self.log.clone(), self.placing.places.clone());
-            self.log.seen_mark_is_kept();
-            self.save(before, ThenAnswer::Nobody, outputs);
-        }
-    }
-
     /// The diffs that its reviews name, and the one of a review that is being finished.
     pub(super) fn diffs(&self) -> impl Iterator<Item = &DiffState> {
         let to_keep = match &self.diff {
@@ -56,6 +44,7 @@ impl Draft {
                     outputs.push(Output::ReadDiff {
                         change: self.log.change().clone(),
                         range: on.clone(),
+                        most_bytes: about.largest_diff,
                     });
                 }
             }
@@ -66,11 +55,11 @@ impl Draft {
         }
     }
 
-    /// Has the diff of `files` kept, unless it has more than `largest` bytes.
-    fn keep_diff(&mut self, files: &FilesAtHead, largest: usize, outputs: &mut Vec<Output>) {
-        let bytes = files.files.iter().map(|it| it.patch.len()).sum();
-        self.diff = Some(if bytes > largest {
-            DiffToKeep::Ready(Ok(ReviewedDiff::TooLarge { bytes }))
+    /// Has the diff of `files` kept, unless it has more than `most_bytes`.
+    fn keep_diff(&mut self, files: &FilesAtHead, most_bytes: usize, outputs: &mut Vec<Output>) {
+        let bytes: usize = files.files.iter().map(|it| it.patch.len()).sum();
+        self.diff = Some(if bytes > most_bytes {
+            DiffToKeep::Ready(Ok(ReviewedDiff::TooLarge { most_bytes }))
         } else {
             let diff = Box::new(KeptDiff::of(files));
             let state = diff.state().clone();
@@ -83,19 +72,29 @@ impl Draft {
     pub(super) fn diff_read(
         &mut self,
         range: &CommitRange,
-        diff: Result<ChangeDiff, ReadError>,
+        diff: Result<PatchUpTo, ReadError>,
         about: &About<'_>,
         outputs: &mut Vec<Output>,
     ) {
         if !matches!(&self.diff, Some(DiffToKeep::Reading(on)) if on == range) {
             return;
         }
-        let files = diff.and_then(|diff| {
-            // Nobody made such a patch from the commits.
-            FilesAtHead::read(range.clone(), diff).ok_or(ReadError::Failed)
+        let files = diff.and_then(|diff| match diff {
+            PatchUpTo::TooLarge => Ok(None),
+            PatchUpTo::Whole(patch) => {
+                let commits = Vec::new();
+                let files = FilesAtHead::read(range.clone(), ChangeDiff { commits, patch });
+                // Nobody made such a patch from the commits.
+                files.map(Some).ok_or(ReadError::Failed)
+            }
         });
         match files {
-            Ok(files) => self.keep_diff(&files, about.largest_diff, outputs),
+            Ok(Some(files)) => self.keep_diff(&files, about.largest_diff, outputs),
+            Ok(None) => {
+                let most_bytes = about.largest_diff;
+                let too_large = ReviewedDiff::TooLarge { most_bytes };
+                self.diff = Some(DiffToKeep::Ready(Ok(too_large)));
+            }
             Err(error) => {
                 let head = range.head.clone();
                 self.diff = Some(DiffToKeep::Ready(Err(DraftError::DiffNotRead {

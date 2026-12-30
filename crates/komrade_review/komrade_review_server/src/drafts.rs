@@ -170,18 +170,19 @@ pub(crate) fn answer(
         }
         DraftAnswer::Deleted(gone) => Answer::Thread(Box::new(thread(&gone))),
         DraftAnswer::Resolved(resolved) => Answer::Thread(Box::new(thread(&resolved))),
-        DraftAnswer::Taken(taken) => Answer::Sending(sending(taken)),
+        DraftAnswer::Taken { sending, left } => Answer::Sending(self::sending(sending, left)),
         DraftAnswer::Ended(threads) => Answer::Threads(threads.iter().map(thread).collect()),
         DraftAnswer::Finished(_) => Answer::Finished,
     })
 }
 
-fn sending(sending: Sending) -> api::Sending {
+fn sending(sending: Sending, left: usize) -> api::Sending {
     api::Sending {
         request: sending.request.to_string(),
         address: sending.to,
         text: api::WrittenText::new(sending.text),
         comments: sending.comments.into_iter().map(|it| it.0).collect(),
+        left: u32::try_from(left).unwrap_or(u32::MAX),
     }
 }
 

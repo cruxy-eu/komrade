@@ -4,7 +4,7 @@ use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::pull_request::Checks;
-use crate::review_log::Verdict;
+use crate::review_log::{ReviewId, Verdict};
 use crate::source::SourceStatus;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
@@ -134,6 +134,8 @@ pub enum ReviewEvent {
     /// once.
     ChangeReviewed {
         change: ChangeId,
+        /// Its number in the review log of the change, which has the review itself.
+        review: ReviewId,
         head: CommitId,
         verdict: Verdict,
         at: Timestamp,

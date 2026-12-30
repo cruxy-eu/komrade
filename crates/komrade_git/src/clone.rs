@@ -86,6 +86,18 @@ pub trait GitClone: Debug {
     /// [`GitCloneError::Failed`] when the clone lacks one of the two, or could not be read.
     fn diff(&self, base: &str, head: &str) -> exn::Result<String, GitCloneError>;
 
+    /// The same patch, or `None` once it has more than `most_bytes`: it is not worked out any further then.
+    ///
+    /// # Errors
+    ///
+    /// As those of [`diff`](Self::diff).
+    fn diff_up_to(
+        &self,
+        base: &str,
+        head: &str,
+        most_bytes: usize,
+    ) -> exn::Result<Option<String>, GitCloneError>;
+
     /// What is at `path` in the tree of `commit`, or `None` when no file is. `path` is written as git writes it, with
     /// `/` between its parts. It is looked up in the tree alone and never on the disk, and no link in it is followed.
     ///

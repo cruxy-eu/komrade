@@ -11,9 +11,9 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, RequestId, SessionId};
 use komrade_review::{
-    ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, MarkOfTheLast,
-    Reply, ReplyBy, Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp,
-    StampKind, Suggestion, Thread, ThreadId, Words,
+    ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply, ReplyBy,
+    Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind,
+    Suggestion, Thread, ThreadId, Words,
 };
 use komrade_review_diff::{
     Anchor, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Sided, Stood,
@@ -47,7 +47,6 @@ pub(crate) fn write(log: &ReviewLog) -> Result<String, KeptReviewLogError> {
         last_review,
         threads,
         reviews,
-        mark_of_the_last,
         sending,
         ended,
     } = log.parts();
@@ -57,10 +56,6 @@ pub(crate) fn write(log: &ReviewLog) -> Result<String, KeptReviewLogError> {
         last_review,
         threads: threads.into_iter().map(KeptThread::of).collect(),
         reviews: reviews.into_iter().map(KeptReview::of).collect(),
-        seen_mark_owed: match mark_of_the_last {
-            MarkOfTheLast::Kept => false,
-            MarkOfTheLast::Owed => true,
-        },
         sending: sending.map(|it| KeptSending {
             request: it.request.as_str().to_owned(),
             to: it.to,
@@ -106,10 +101,6 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
         last_review: document.last_review,
         threads: threads.collect::<Result<_, _>>()?,
         reviews: reviews.collect::<Result<_, _>>()?,
-        mark_of_the_last: match document.seen_mark_owed {
-            false => MarkOfTheLast::Kept,
-            true => MarkOfTheLast::Owed,
-        },
         sending: sending.transpose()?,
         ended: ended.transpose()?,
     })
@@ -143,8 +134,6 @@ struct Document {
     threads: Vec<KeptThread>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     reviews: Vec<KeptReview>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    seen_mark_owed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sending: Option<KeptSending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -634,7 +623,7 @@ pub(crate) mod tests {
         let state = "cd".repeat(32);
         let reviews = r#""last_review":2,"threads""#;
         let finished = format!(
-            r#""reviews":[{{"id":1,"verdict":"request-changes","words":{{"spoken":"Not yet."}},"base":"{0}","head":"{1}","diff":{{"kept":"{state}"}},"comments":[1,3],"finished_at":"2026-12-29T14:05:11Z"}},{{"id":2,"verdict":"approve","base":"{0}","head":"{1}","diff":{{"too-large":20000000}},"comments":[],"finished_at":"2026-12-29T15:05:11Z"}}],"seen_mark_owed":true,"sending""#,
+            r#""reviews":[{{"id":1,"request":"r-00000001","verdict":"request-changes","words":{{"spoken":"Not yet."}},"base":"{0}","head":"{1}","diff":{{"kept":"{state}"}},"comments":[1,3],"finished_at":"2026-12-29T14:05:11Z"}},{{"id":2,"request":"r-00000002","verdict":"approve","base":"{0}","head":"{1}","diff":{{"too-large":20000000}},"comments":[],"finished_at":"2026-12-29T15:05:11Z"}}],"sending""#,
             "0".repeat(40),
             "1".repeat(40),
         );
@@ -646,10 +635,10 @@ pub(crate) mod tests {
 
         assert_eq!(write(&log), Ok(document.clone()));
         assert_eq!(log.reviews().count(), 2);
-        assert!(log.owed_seen_mark().is_some());
         for (right, wrong) in [
             (r#""approve""#, r#""merge""#),
             (state.as_str(), "no state"),
+            ("r-00000002", "r-00000001"),
             (r#""comments":[1,3]"#, r#""comments":[1,9]"#),
             (r#""last_review":2"#, r#""last_review":1"#),
         ] {

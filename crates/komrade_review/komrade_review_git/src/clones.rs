@@ -9,7 +9,7 @@ use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone, GitFile};
 use komrade_kernel::Repository;
 use komrade_review::{
     ChangeDiff, Clones, Commit, CommitId, CommitRange, CommitsSince, FetchError, FileAtHead,
-    ForgeHost, HeadToFetch, ReadError,
+    ForgeHost, HeadToFetch, PatchUpTo, ReadError,
 };
 
 use crate::layout;
@@ -108,6 +108,19 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
         let (shared, repository, range) =
             (Arc::clone(&self.shared), repository.clone(), range.clone());
         tokio::task::spawn_blocking(move || shared.read(&repository, &range))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
+
+    async fn read_patch(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        most_bytes: usize,
+    ) -> exn::Result<PatchUpTo, ReadError> {
+        let (shared, repository, range) =
+            (Arc::clone(&self.shared), repository.clone(), range.clone());
+        tokio::task::spawn_blocking(move || shared.read_patch(&repository, &range, most_bytes))
             .await
             .or_raise(|| ReadError::Failed)?
     }
@@ -271,6 +284,19 @@ impl<G: GitBackend> Shared<G> {
             .collect::<exn::Result<_, _>>()?;
         let patch = clone.diff(base, head).or_raise(failed)?;
         Ok(ChangeDiff { commits, patch })
+    }
+
+    fn read_patch(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        most_bytes: usize,
+    ) -> exn::Result<PatchUpTo, ReadError> {
+        let (base, head) = (range.base.as_str(), range.head.as_str());
+        let clone = self.holding(repository, [base, head])?;
+        let patch = clone.diff_up_to(base, head, most_bytes);
+        let patch = patch.or_raise(|| ReadError::Failed)?;
+        Ok(patch.map_or(PatchUpTo::TooLarge, PatchUpTo::Whole))
     }
 
     /// How many commits `to` has past `from` in the clone of `repository`, none when `to` is `from` or comes before

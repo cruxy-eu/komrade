@@ -108,6 +108,7 @@ pub(crate) fn marks(branch: &str, read: char) -> ChangeMarks {
     let viewed = [("src/lib.rs".to_owned(), PatchHash::of("a patch"))];
     ChangeMarks::new(change(branch), Some(commit(read)), Some(moment(0)))
         .with_seen(Some(seen))
+        .with_reviewed(Some(ReviewId(2)))
         .with_viewed(viewed.into())
 }
 
@@ -245,6 +246,7 @@ pub(crate) fn state() -> DiffState {
 pub(crate) fn reviews() -> Vec<FinishedReview> {
     let review = |id, verdict, diff| FinishedReview {
         id: ReviewId(id),
+        request: request(id),
         verdict,
         words: None,
         on: CommitRange {
@@ -264,7 +266,9 @@ pub(crate) fn reviews() -> Vec<FinishedReview> {
         review(
             3,
             Verdict::Approve,
-            ReviewedDiff::TooLarge { bytes: 20_000_000 },
+            ReviewedDiff::TooLarge {
+                most_bytes: 16_000_000,
+            },
         ),
     ]
 }

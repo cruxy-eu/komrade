@@ -1,4 +1,4 @@
-//! Which heads review's clones keep: the ones that a mark names, that a change is at, and that someone may look at.
+//! Which heads review's clones keep: the ones that a mark or a review names, that a change is at, and that someone may look at.
 
 use std::collections::BTreeSet;
 
@@ -51,7 +51,9 @@ impl Review {
     }
 
     fn knows_what_to_keep(&self, repository: &Repository, found: &Found) -> bool {
-        found.can_tell(repository) && self.knows_marks_of(repository)
+        found.can_tell(repository)
+            && self.knows_marks_of(repository)
+            && self.drafts.knows_heads_of(repository)
     }
 
     fn needed_heads(&self, repository: &Repository) -> BTreeSet<&CommitId> {
@@ -77,6 +79,7 @@ impl Review {
                 }));
             }
         }
+        needed.extend(self.drafts.heads_of(repository));
         // Also the ones that nobody follows any more and that are held for whoever comes back.
         for (change, files) in &self.files {
             if change.repository == *repository {

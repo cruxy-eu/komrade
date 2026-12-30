@@ -163,7 +163,8 @@ impl Operation for ReopenThread {
     type Error = DraftError;
 }
 
-/// `take-comments-to-send`: put every comment that was not sent on its way to `address`, under `request`.
+/// `take-comments-to-send`: put the comments that were not sent on their way to `address`, under `request`: as many as one
+/// message has room for.
 ///
 /// While some are on their way it takes nothing, and answers with those: their request, address and text.
 /// Without an address it only does that, for when there is nobody to send more to.
@@ -184,6 +185,9 @@ pub struct Sending {
     pub text: WrittenText,
     /// The number of each comment in it.
     pub comments: Vec<u32>,
+    /// How many had no room in it, and go with the next `take-comments-to-send`.
+    #[serde(default)]
+    pub left: u32,
 }
 
 impl Operation for TakeCommentsToSend {

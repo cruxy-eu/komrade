@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 use exn::{Result, ResultExt};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, ChangeMarks, CommitId, CommitIdError, CommitRange, PatchHash,
+    BranchName, ChangeId, ChangeMarks, CommitId, CommitIdError, CommitRange, PatchHash, ReviewId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,7 @@ pub(crate) fn write(marks: &ChangeMarks) -> Result<String, KeptMarksError> {
             head: seen.head.to_string(),
             base: seen.base.to_string(),
         }),
+        reviewed: marks.reviewed().map(|review| review.0),
         viewed: marks
             .viewed()
             .iter()
@@ -82,6 +83,7 @@ pub(crate) fn read(
         .collect::<Result<_, KeptMarksError>>()?;
     Ok(ChangeMarks::new(change, read, document.gone_since)
         .with_seen(seen)
+        .with_reviewed(document.reviewed.map(ReviewId))
         .with_viewed(viewed))
 }
 
@@ -91,6 +93,9 @@ struct KeptChangeMarks {
     /// Marks that were kept before version 15 have none of these two.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seen: Option<KeptSeenMark>,
+    /// The number of the last finished review that set the seen mark, since version 19.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reviewed: Option<u32>,
     /// The hash of the patch of each file that I viewed, by the path of the file.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     viewed: BTreeMap<String, String>,
@@ -163,7 +168,10 @@ mod tests {
             "src/lib.rs".to_owned(),
             PatchHash::new(&patch).expect("a hash"),
         )];
-        let marks = marks(None).with_seen(Some(seen)).with_viewed(viewed.into());
+        let marks = marks(None)
+            .with_seen(Some(seen))
+            .with_reviewed(Some(ReviewId(3)))
+            .with_viewed(viewed.into());
 
         let document = written(&marks);
         assert_eq!(
@@ -171,6 +179,7 @@ mod tests {
             json!({
                 "read": READ,
                 "seen": { "head": head, "base": base },
+                "reviewed": 3,
                 "viewed": { "src/lib.rs": patch },
                 "gone_since": null,
             })

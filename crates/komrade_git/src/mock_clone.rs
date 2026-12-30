@@ -190,6 +190,16 @@ impl GitClone for MockGitClone {
         }
     }
 
+    fn diff_up_to(
+        &self,
+        base: &str,
+        head: &str,
+        most_bytes: usize,
+    ) -> exn::Result<Option<String>, GitCloneError> {
+        let patch = self.diff(base, head)?;
+        Ok((patch.len() <= most_bytes).then_some(patch))
+    }
+
     fn file(
         &self,
         commit: &str,

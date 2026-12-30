@@ -8,17 +8,19 @@
 mod common;
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    Caller, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError, CommentId,
-    CommitId, CommitRange, DiffNotSaved, DiffState, DraftAnswer, DraftError, DraftRequest,
-    FileAtHead, FileOf, FinishError, FinishedReview, Given, Input, KeptDiff, KeptReviewLog,
-    ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked, NamedThread, Output, ReadError,
-    Request, Review, ReviewConfig, ReviewEvent, ReviewId, ReviewLog, ReviewLogNotLoaded,
-    ReviewLogNotSaved, ReviewLogSummary, ReviewedDiff, Says, SendingEnded, Stamp, StampKind,
-    Suggestion, TakeError, Thread, ThreadId, Ticket, Verdict, Words,
+    Caller, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeThreads, ChangeUpdate,
+    CommentError, CommentId, CommitId, CommitRange, DiffNotSaved, DiffState, DraftAnswer,
+    DraftError, DraftRequest, FileAtHead, FileOf, FinishError, FinishedReview, Given, Input,
+    KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked,
+    NamedThread, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig, ReviewEvent,
+    ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary, ReviewedDiff,
+    Says, SendingEnded, Stamp, StampKind, Suggestion, TakeError, Thread, ThreadId, Ticket, Verdict,
+    Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -105,8 +107,12 @@ fn listed_as(log: &ReviewLog) -> Input {
     })
 }
 
+/// Finishes a review, with a request that none before it had.
 fn finish(verdict: Verdict, words: Option<&str>, head: &str) -> DraftRequest {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let number = LAST.fetch_add(1, Ordering::Relaxed);
     DraftRequest::Finish {
+        request: RequestId::new(&format!("f-{number:08}")).unwrap(),
         verdict,
         words: words.map(|it| Words::new(it, Given::Typed).unwrap()),
         on: range(head),
@@ -143,8 +149,9 @@ struct Desk {
     steps: Vec<Step>,
     diffs: Diffs,
     marks: Marks,
-    /// The seen mark, as review handed it over last.
-    marked: Option<CommitRange>,
+    /// The marks, as review handed them over last, and as they are kept.
+    marked: Option<ChangeMarks>,
+    kept_marks: Option<ChangeMarks>,
 }
 
 /// One thing that is done for a finished review.
@@ -166,6 +173,8 @@ enum Diffs {
     NotKept,
     /// The clones cannot read it.
     NotRead,
+    /// They stopped reading it.
+    TooLarge,
     /// The store does not answer.
     Waiting,
 }
@@ -219,6 +228,7 @@ impl Desk {
             diffs: Diffs::Kept,
             marks: Marks::Kept,
             marked: None,
+            kept_marks: None,
         };
         desk.has(BASE, OLD);
         desk.has(HEAD, NEW);
@@ -305,14 +315,19 @@ impl Desk {
                 let log = self.store.clone().map(|log| log.map(Box::new));
                 Some(Input::ReviewLogLoaded { change, log })
             }
-            Output::ReadDiff { change, range } => {
+            Output::RemoveChangeMarks(_) => {
+                self.marked = None;
+                self.kept_marks = None;
+                None
+            }
+            Output::ReadDiff { change, range, .. } => {
                 self.steps.push(Step::ReadDiff);
                 let diff = match self.diffs {
                     Diffs::NotRead => Err(ReadError::Failed),
-                    Diffs::Kept | Diffs::NotKept | Diffs::Waiting => Ok(ChangeDiff {
-                        commits: Vec::new(),
-                        patch: PATCH.to_owned(),
-                    }),
+                    Diffs::TooLarge => Ok(PatchUpTo::TooLarge),
+                    Diffs::Kept | Diffs::NotKept | Diffs::Waiting => {
+                        Ok(PatchUpTo::Whole(PATCH.to_owned()))
+                    }
                 };
                 Some(Input::DiffRead {
                     change,
@@ -326,7 +341,7 @@ impl Desk {
                 let saved = match self.diffs {
                     Diffs::Kept => Ok(()),
                     Diffs::NotKept => Err(DiffNotSaved),
-                    Diffs::NotRead | Diffs::Waiting => return None,
+                    Diffs::NotRead | Diffs::TooLarge | Diffs::Waiting => return None,
                 };
                 Some(Input::DiffSaved {
                     change,
@@ -336,11 +351,11 @@ impl Desk {
             }
             Output::SaveChangeMarks(marks) => {
                 self.steps.push(Step::KeepMarks);
-                self.marked = marks.seen().cloned();
-                (self.marks == Marks::Kept).then(|| Input::ChangeMarksKept {
-                    change: marks.change().clone(),
-                    seen: marks.seen().cloned(),
-                })
+                self.marked = Some(marks.clone());
+                if self.marks == Marks::Kept {
+                    self.kept_marks = Some(marks);
+                }
+                None
             }
             Output::Emit(ReviewEvent::ChangeReviewed { verdict, .. }) => {
                 self.steps.push(Step::Say(verdict));
@@ -530,7 +545,7 @@ fn a_new_head_places_the_threads_again_and_resolves_what_is_done() {
     let mut desk = Desk::new();
     desk.add(line(4), StampKind::Bad);
     desk.add(line(2), StampKind::Delete);
-    let Ok(DraftAnswer::Taken(sending)) = desk.ask(send()) else {
+    let Ok(DraftAnswer::Taken { sending, .. }) = desk.ask(send()) else {
         panic!("it is on its way");
     };
     let first = sending.text.lines().next().unwrap();
@@ -686,7 +701,7 @@ fn what_is_taken_right_after_a_push_has_the_lines_of_its_head_and_nothing_that_i
     assert_eq!(desk.answers, []);
 
     desk.let_go();
-    let Some(Ok(DraftAnswer::Taken(sending))) = desk.answers.pop() else {
+    let Some(Ok(DraftAnswer::Taken { sending, .. })) = desk.answers.pop() else {
         panic!("it is on its way");
     };
     assert!(
@@ -781,7 +796,7 @@ fn nothing_is_said_to_be_there_before_it_is_kept() {
     };
     assert!(log.sending().is_some());
     kept(&mut desk);
-    assert!(matches!(desk.answers[1], Ok(DraftAnswer::Taken(_))));
+    assert!(matches!(desk.answers[1], Ok(DraftAnswer::Taken { .. })));
 }
 
 #[test]
@@ -1310,20 +1325,36 @@ impl Desk {
     }
 
     fn seen(&self) -> Option<CommitRange> {
-        self.marked.clone()
+        self.marked.as_ref()?.seen().cloned()
     }
 
     fn kept_log(&self) -> ReviewLog {
         self.store.clone().unwrap().unwrap()
     }
 
-    /// The next run, which starts from the log that this one kept and from no marks.
+    /// The number of the review whose seen mark is kept.
+    fn applied(&self) -> Option<ReviewId> {
+        self.kept_marks.as_ref()?.reviewed()
+    }
+
+    /// Does `request` with the seen mark.
+    fn by_hand(&mut self, request: Request) {
+        let id = Ticket::new(900);
+        self.take(Input::Requested { id, request });
+    }
+
+    /// The next run, which starts from the log and the marks that this one kept.
     fn restarted(self) -> Self {
         let log = self.kept_log();
         let mut next = Self::keeping(self.store);
         next.review = Review::new(Scene::config());
         next.steps.clear();
-        next.take(Input::ChangeMarksLoaded(LoadedChangeMarks::default()));
+        next.marked.clone_from(&self.kept_marks);
+        next.kept_marks.clone_from(&self.kept_marks);
+        next.take(Input::ChangeMarksLoaded(LoadedChangeMarks {
+            marks: self.kept_marks.into_iter().collect(),
+            not_read: Vec::new(),
+        }));
         next.take(listed_as(&log));
         next
     }
@@ -1341,8 +1372,6 @@ fn a_review_is_finished_once_its_diff_and_its_log_are_kept_and_then_i_have_seen_
         Step::KeepMarks,
         Step::Say(Verdict::RequestChanges),
         Step::Answer,
-        // It forgets that the seen mark was to be set.
-        Step::KeepLog(1),
     ];
     assert_eq!(desk.steps, steps);
     assert_eq!(review.on, range(HEAD));
@@ -1351,13 +1380,12 @@ fn a_review_is_finished_once_its_diff_and_its_log_are_kept_and_then_i_have_seen_
     assert_eq!(desk.seen(), Some(range(HEAD)));
     let log = desk.kept_log();
     assert_eq!(log.last_review(), Some(&review));
-    assert_eq!(log.owed_seen_mark(), None);
+    assert_eq!(desk.applied(), Some(ReviewId(1)));
 
-    // What I had on the screen again is no other mark, and the stamp goes to the agent all the same.
+    // The same commits again, and the stamp goes to the agent all the same.
     desk.finished(finish(Verdict::Approve, None, HEAD));
-    assert!(!desk.steps.contains(&Step::KeepMarks));
-    assert_eq!(desk.kept_log().owed_seen_mark(), None);
-    assert!(matches!(desk.ask(send()), Ok(DraftAnswer::Taken(_))));
+    assert_eq!(desk.applied(), Some(ReviewId(2)));
+    assert!(matches!(desk.ask(send()), Ok(DraftAnswer::Taken { .. })));
 }
 
 #[test]
@@ -1422,29 +1450,151 @@ fn a_diff_over_the_limit_is_not_kept_and_the_review_says_so() {
     };
     let bytes = PATCH.len();
 
-    let review = finished(&mut desk, bytes - 1);
-    assert_eq!(review.diff, ReviewedDiff::TooLarge { bytes });
+    let most_bytes = bytes - 1;
+    let review = finished(&mut desk, most_bytes);
+    assert_eq!(review.diff, ReviewedDiff::TooLarge { most_bytes });
     assert!(!desk.steps.contains(&Step::KeepDiff(state())));
     assert_eq!(desk.seen(), Some(range(HEAD)));
     let review = finished(&mut desk, bytes);
     assert_eq!(review.diff, ReviewedDiff::Kept(state()));
+
+    // The clones stopped reading one that review does not hold.
+    desk.diffs = Diffs::TooLarge;
+    let review = desk.finished(finish(Verdict::Approve, None, NEXT_HEAD));
+    let most_bytes = bytes;
+    assert_eq!(review.diff, ReviewedDiff::TooLarge { most_bytes });
+}
+
+#[test]
+fn the_same_request_finishes_one_review_however_often_it_is_asked() {
+    let mut desk = Desk::new();
+    desk.saves = Saves::Waiting(None);
+    let request = finish(Verdict::Approve, None, HEAD);
+    // A double click: the second one comes while the first one is being kept.
+    desk.begin(request.clone());
+    desk.begin(request.clone());
+    let change = desk.change.clone();
+    desk.saves = Saves::Kept;
+    desk.take(Input::ReviewLogSaved {
+        change,
+        saved: Ok(()),
+    });
+    let [first, second] = &desk.answers[..] else {
+        panic!("two answers, and not {:?}", desk.answers)
+    };
+    assert_eq!(first, second);
+    assert!(matches!(first, Ok(DraftAnswer::Finished(it)) if it.id == ReviewId(1)));
+
+    // And a retry, though the diff could not be read now.
+    desk.diffs = Diffs::NotKept;
+    let again = desk.finished(request);
+    assert_eq!(
+        (again.id, &desk.steps[..]),
+        (ReviewId(1), &[Step::Answer][..])
+    );
+}
+
+#[test]
+fn what_a_session_says_does_not_wait_for_the_diff_of_a_review() {
+    let mut desk = Desk::new();
+    let thread = desk.add(line(2), StampKind::Bad);
+    desk.ask(send()).unwrap();
+    desk.ask(DraftRequest::EndSending {
+        request: RequestId::new("r-00000001").unwrap(),
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+    desk.diffs = Diffs::Waiting;
+    desk.begin(finish(Verdict::Approve, None, HEAD));
+    let by = Caller::Session {
+        id: "s-1".into(),
+        address: Some("claude@komrade/one".parse().unwrap()),
+    };
+    let words = Words::new("Done.", Given::Typed).unwrap();
+    let replied = desk.ask(DraftRequest::Reply {
+        thread: NamedThread::Thread(thread.id),
+        by,
+        words,
+    });
+    assert!(
+        matches!(replied, Ok(DraftAnswer::Changed(_))),
+        "{replied:?}"
+    );
+    // What I do waits for my review, as it is of the next one.
+    desk.begin(add(line(3), StampKind::Why));
+    assert_eq!(desk.answers, []);
+
+    let change = desk.change.clone();
+    let state = state();
+    desk.take(Input::DiffSaved {
+        change,
+        state,
+        saved: Ok(()),
+    });
+    let [
+        Ok(DraftAnswer::Finished(review)),
+        Ok(DraftAnswer::Changed(_)),
+    ] = &desk.answers[..]
+    else {
+        panic!("the review and then my stamp, and not {:?}", desk.answers)
+    };
+    assert_eq!(review.comments, [CommentId(1)].into());
 }
 
 #[test]
 fn the_next_start_sets_the_seen_mark_that_was_not_kept_and_says_nothing_again() {
     let mut desk = Desk::new();
     desk.marks = Marks::Failed;
-    desk.finished(finish(Verdict::Approve, None, HEAD));
-    assert_eq!(desk.kept_log().owed_seen_mark(), Some(&range(HEAD)));
+    for verdict in [Verdict::RequestChanges, Verdict::Approve] {
+        desk.finished(finish(verdict, Some("Again."), HEAD));
+        assert_eq!(desk.applied(), None);
+    }
 
-    let desk = desk.restarted();
-    assert_eq!(desk.steps, [Step::KeepMarks, Step::KeepLog(1)]);
+    let mut desk = desk.restarted();
+    assert_eq!(desk.steps, [Step::KeepMarks]);
     assert_eq!(desk.seen(), Some(range(HEAD)));
+    assert_eq!(desk.applied(), Some(ReviewId(2)));
 
     // Once it is kept, one that I take back does not come back.
+    desk.delivered(HEAD);
+    let change = desk.change.clone();
+    desk.by_hand(Request::UnmarkSeen { change });
+    assert_eq!(desk.seen(), None);
     let desk = desk.restarted();
     assert_eq!(desk.steps, []);
-    assert_eq!(desk.seen(), None);
+    assert_eq!((desk.seen(), desk.applied()), (None, Some(ReviewId(2))));
+}
+
+#[test]
+fn a_log_that_is_read_late_does_not_change_the_seen_mark_that_i_set_or_took_back_since() {
+    let mut desk = Desk::new();
+    desk.marks = Marks::Failed;
+    desk.finished(finish(Verdict::Approve, None, HEAD));
+    let store = desk.store;
+
+    for takes_back in [false, true] {
+        let mut next = Desk::keeping(Err(ReviewLogNotLoaded));
+        next.take(Input::ChangeMarksLoaded(LoadedChangeMarks::default()));
+        let change = next.change.clone();
+        let seen = range(HEAD);
+        next.by_hand(Request::MarkSeen {
+            change: change.clone(),
+            seen,
+        });
+        if takes_back {
+            next.by_hand(Request::UnmarkSeen { change });
+        } else {
+            next.moves_to(NEXT_HEAD, MOVED);
+            let seen = range(NEXT_HEAD);
+            next.by_hand(Request::MarkSeen { change, seen });
+        }
+        let mine = next.seen();
+        next.store.clone_from(&store);
+        next.follow(0);
+        next.follow(1);
+        assert_eq!(next.applied(), Some(ReviewId(1)));
+        assert_eq!(next.seen(), mine);
+    }
 }
 
 #[test]
@@ -1460,22 +1610,6 @@ fn a_seen_mark_is_not_set_over_marks_that_cannot_be_read() {
     next.take(Input::ChangeMarksNotLoaded);
     next.take(listed_as(&log));
     assert_eq!(next.steps, []);
-    assert_eq!(next.kept_log().owed_seen_mark(), Some(&range(HEAD)));
-}
-
-#[test]
-fn a_mark_that_was_kept_for_something_else_does_not_count_for_the_review() {
-    let mut desk = Desk::new();
-    desk.marks = Marks::Failed;
-    desk.finished(finish(Verdict::Approve, None, HEAD));
-    let kept = |seen| Input::ChangeMarksKept {
-        change: Scene::new().change(&Scene::new().widgets(), "one"),
-        seen,
-    };
-    desk.take(kept(None));
-    assert!(desk.kept_log().owed_seen_mark().is_some());
-    desk.take(kept(Some(range(HEAD))));
-    assert_eq!(desk.kept_log().owed_seen_mark(), None);
 }
 
 /// Which of `diffs` review has removed when the store says that it keeps them.

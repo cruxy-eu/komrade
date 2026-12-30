@@ -1341,6 +1341,7 @@ fn what_is_done_with_my_comments_answers_with_whole_threads_or_with_what_to_send
         address: "claude@widgets/one".parse().unwrap(),
         text: WrittenText::new("5. PUT BACK"),
         comments: vec![5],
+        left: 2,
     };
     assert_eq!(
         round_trip(&sending),
@@ -1349,6 +1350,7 @@ fn what_is_done_with_my_comments_answers_with_whole_threads_or_with_what_to_send
             "address": "claude@widgets/one",
             "text": "5. PUT BACK",
             "comments": [5],
+            "left": 2,
         })
     );
 }

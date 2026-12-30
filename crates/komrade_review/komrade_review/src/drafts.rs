@@ -5,11 +5,11 @@ mod finishing;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use komrade_kernel::{Address, RequestId};
+use komrade_kernel::{Address, Repository, RequestId};
 use komrade_review_diff::{Anchor, AnchorError, FileSides, FileStatus, Patch, Sided, Span};
 
 use crate::change::ChangeId;
-use crate::commits::{ChangeDiff, CommitRange};
+use crate::commits::{CommitRange, PatchUpTo};
 use crate::content::{ChangeThreads, ThreadNow};
 use crate::contracts::ReadError;
 use crate::event::ReviewEvent;
@@ -19,8 +19,8 @@ use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
     Caller, Changed, CommentError, CommentId, EndError, FileHash, FinishError, FinishedReview,
-    MarkOfTheLast, NamedThread, NewComment, Places, ReviewLog, Sending, SendingEnded, Sits,
-    TakeError, Thread, ThreadId, ToSend, Verdict,
+    NamedThread, NewComment, Places, ReviewId, ReviewLog, Sending, SendingEnded, Sits, TakeError,
+    Thread, ThreadId, ToSend, Verdict,
 };
 use crate::stamp::{Says, Words};
 use crate::vocabulary::{CommitId, DiffState, Timestamp};
@@ -72,8 +72,10 @@ pub enum DraftRequest {
         request: RequestId,
         how: SendingEnded,
     },
-    /// Finish the draft as a review made on `on`: the commits I had on the screen, which the change may have left since.
+    /// Finish the draft as a review made on `on`: the commits I had on the screen, which the change may have left since. The
+    /// same `request` finishes one review, however often it is asked.
     Finish {
+        request: RequestId,
         verdict: Verdict,
         words: Option<Words>,
         on: CommitRange,
@@ -87,7 +89,11 @@ pub enum DraftAnswer {
     Deleted(Box<Thread>),
     Resolved(Box<Thread>),
     /// What is on its way now.
-    Taken(Sending),
+    Taken {
+        sending: Sending,
+        /// How many comments had no room in the message, and wait for the next one.
+        left: usize,
+    },
     /// The threads that were on their way.
     Ended(Vec<Thread>),
     Finished(Box<FinishedReview>),
@@ -184,8 +190,24 @@ pub(crate) struct Drafts {
     /// How many threads of a change wait for me, as was last said. Changes with none are not in it.
     answered: BTreeMap<ChangeId, usize>,
     listing: Listing,
+    listed: Listed,
     /// The diffs that the logs name, while the store is asked which it keeps.
     named_diffs: Option<BTreeSet<DiffState>>,
+}
+
+/// What the store said of the logs that it keeps.
+#[derive(Debug, Clone, Default)]
+enum Listed {
+    #[default]
+    Not,
+    Logs {
+        /// The heads that the reviews of each change need, as they were listed.
+        heads: BTreeMap<ChangeId, BTreeSet<CommitId>>,
+        /// The changes whose log could not be read.
+        but: BTreeSet<ChangeId>,
+        /// How many logs there are besides, of which not even the change is known.
+        nameless: usize,
+    },
 }
 
 /// Whether the store said which logs it keeps.
@@ -221,7 +243,9 @@ pub struct ReviewLogSummary {
     pub answered: usize,
     /// The diffs that its reviews name.
     pub diffs: BTreeSet<DiffState>,
-    pub mark_of_the_last: MarkOfTheLast,
+    pub last_review: Option<ReviewId>,
+    /// The heads of its reviews whose diff was [too large](ReviewLog::heads_without_diff) to keep.
+    pub heads: BTreeSet<CommitId>,
 }
 
 impl ReviewLogSummary {
@@ -229,10 +253,8 @@ impl ReviewLogSummary {
         Self {
             answered: log.answered_threads(),
             diffs: log.diffs().cloned().collect(),
-            mark_of_the_last: match log.owed_seen_mark() {
-                Some(_) => MarkOfTheLast::Owed,
-                None => MarkOfTheLast::Kept,
-            },
+            last_review: log.last_review().map(|it| it.id),
+            heads: log.heads_without_diff().cloned().collect(),
         }
     }
 }
@@ -268,8 +290,6 @@ struct Draft {
     reading: Option<(CommitRange, BTreeSet<FileOf>)>,
     /// The diff of the review that the first of them finishes.
     diff: Option<DiffToKeep>,
-    /// Whether the seen mark of the last review is kept by now, which the log does not say yet.
-    seen_mark: MarkOfTheLast,
     /// What is being saved. Nothing else is done until it is known whether it was.
     saving: Option<Saving>,
 }
@@ -383,14 +403,23 @@ impl Drafts {
         ChangeThreads::Ready(threads.collect())
     }
 
-    /// The store said which logs it keeps.
-    pub(crate) fn listed(&mut self, listed: ListedReviewLogs, outputs: &mut Vec<Output>) {
+    /// The store said which logs it keeps. `owes` says whether the seen mark of the last review of a change is still to be
+    /// set, and the log is loaded for that.
+    pub(crate) fn listed(
+        &mut self,
+        listed: ListedReviewLogs,
+        owes: impl Fn(&ChangeId, ReviewId) -> bool,
+        outputs: &mut Vec<Output>,
+    ) {
+        let (mut heads, mut but) = (BTreeMap::new(), BTreeSet::new());
+        let nameless = listed.nameless;
         // One that cannot be read may name any diff.
         let mut named = (listed.nameless == 0).then(BTreeSet::new);
         for ListedReviewLog { log, says } in listed.logs {
             let is_newer_here = self.get(&log.change).is_some();
             let Some(says) = says else {
                 named = None;
+                but.insert(log.change.clone());
                 self.kept.entry(log.change).or_insert(log.gone_since);
                 continue;
             };
@@ -400,8 +429,11 @@ impl Drafts {
             if !is_newer_here {
                 self.now_answered(&log.change, says.answered, outputs);
             }
-            if says.mark_of_the_last == MarkOfTheLast::Owed && !self.held.contains_key(&log.change)
-            {
+            if !says.heads.is_empty() {
+                heads.insert(log.change.clone(), says.heads);
+            }
+            let owed = says.last_review.is_some_and(|last| owes(&log.change, last));
+            if owed && !self.held.contains_key(&log.change) {
                 self.load(&log.change, Vec::new(), outputs);
             }
             self.kept.entry(log.change).or_insert(log.gone_since);
@@ -410,6 +442,11 @@ impl Drafts {
             outputs.push(Output::ListDiffs);
         }
         self.named_diffs = named;
+        self.listed = Listed::Logs {
+            heads,
+            but,
+            nameless,
+        };
     }
 
     /// The store said which diffs it keeps: has those removed that no review names. One of a review that is being
@@ -438,29 +475,45 @@ impl Drafts {
         }
     }
 
-    /// Which commits of `change` I have seen by finishing a review of them, while no seen mark is kept of that.
-    pub(crate) fn owed_seen_mark(&self, change: &ChangeId) -> Option<&CommitRange> {
-        self.get(change)?.0.owed_seen_mark()
+    /// The last review of `change` that is kept, and the commits it was made on.
+    pub(crate) fn last_review(&self, change: &ChangeId) -> Option<(ReviewId, &CommitRange)> {
+        let last = self.get(change)?.0.last_review()?;
+        Some((last.id, &last.on))
     }
 
-    /// The seen mark of `change` is kept as it is now, so its log need not remember to set one.
-    pub(crate) fn seen_mark_kept(&mut self, change: &ChangeId) {
-        if let Some(Held::Loaded(draft)) = self.held.get_mut(change) {
-            draft.seen_mark = MarkOfTheLast::Kept;
+    /// Whether review knows every head that a review of a change of `repository` was made on without its diff.
+    pub(crate) fn knows_heads_of(&self, repository: &Repository) -> bool {
+        match &self.listed {
+            Listed::Not => false,
+            Listed::Logs { but, nameless, .. } => {
+                *nameless == 0 && !but.iter().any(|it| it.repository == *repository)
+            }
         }
     }
 
-    /// Goes on with the draft of `change`, if one is held.
-    pub(crate) fn go_on(
-        &mut self,
-        change: &ChangeId,
-        about: &About<'_>,
-        now: Timestamp,
-        outputs: &mut Vec<Output>,
-    ) {
-        if let Some(Held::Loaded(draft)) = self.held.get_mut(change) {
-            draft.go_on(about, now, outputs);
-        }
+    /// The heads that reviews of the changes of `repository` have to be read at: those whose diff was too large to keep, and
+    /// the one of a review that is being finished.
+    pub(crate) fn heads_of(&self, repository: &Repository) -> impl Iterator<Item = &CommitId> {
+        let listed = match &self.listed {
+            Listed::Not => None,
+            Listed::Logs { heads, .. } => Some(heads),
+        };
+        let listed = listed.into_iter().flatten();
+        let listed = listed.filter(move |(change, _)| change.repository == *repository);
+        let held = self.held.iter();
+        let held = held.filter(move |(change, _)| change.repository == *repository);
+        let held = held.filter_map(|(_, held)| match held {
+            Held::Loaded(draft) => Some(draft),
+            Held::Loading { .. } | Held::NotLoaded => None,
+        });
+        let held = held.flat_map(|draft| {
+            let asked = draft.queue.iter().filter_map(|(_, request)| match request {
+                DraftRequest::Finish { on, .. } => Some(&on.head),
+                _ => None,
+            });
+            draft.log.heads_without_diff().chain(asked)
+        });
+        listed.flat_map(|(_, heads)| heads).chain(held)
     }
 
     /// The clones read the diff of `change` at `range`, or could not.
@@ -468,7 +521,7 @@ impl Drafts {
         &mut self,
         change: &ChangeId,
         range: &CommitRange,
-        diff: Result<ChangeDiff, ReadError>,
+        diff: Result<PatchUpTo, ReadError>,
         about: &About<'_>,
         now: Timestamp,
         outputs: &mut Vec<Output>,
@@ -552,6 +605,9 @@ impl Drafts {
         }
         for change in expired {
             self.kept.remove(&change);
+            if let Listed::Logs { heads, .. } = &mut self.listed {
+                heads.remove(&change);
+            }
             self.forget(&change, outputs);
             self.now_answered(&change, 0, outputs);
             outputs.push(Output::EmptyReviewLog(change));
@@ -664,6 +720,9 @@ impl Drafts {
             }));
             return;
         };
+        if let Listed::Logs { but, .. } = &mut self.listed {
+            but.remove(change);
+        }
         self.list_again(outputs);
         if log.is_none() && about.change == KnownChange::Unknown {
             self.forget_unknown(change, waiting, outputs);
@@ -671,7 +730,6 @@ impl Drafts {
         }
         let log = log.map_or_else(|| ReviewLog::new(change.clone()), |log| *log);
         let mut draft = Box::new(Draft {
-            seen_mark: MarkOfTheLast::Owed,
             diff: None,
             log,
             placing: Placing::default(),
@@ -825,7 +883,6 @@ impl Draft {
         }
         self.follow_files(about.files, now, outputs);
         self.answer(&FilesRead::new(), about, now, outputs);
-        self.forget_owed_mark(outputs);
     }
 
     /// Asks for the files of the threads that have no place in `files` yet, and places those at once that need none.
@@ -902,7 +959,11 @@ impl Draft {
             let before = (self.log.clone(), self.placing.places.clone());
             let answer = match self.wait_for_files(&request, read, about, outputs) {
                 Ok(Next::Later) => {
+                    let waits_for_diff = matches!(request, DraftRequest::Finish { .. });
                     self.queue.push_front((id, request));
+                    if waits_for_diff && self.let_a_session_pass(read, about, now, outputs) {
+                        continue;
+                    }
                     return;
                 }
                 Ok(Next::Now) => self.carry_out(request, read, about, now),
@@ -912,6 +973,47 @@ impl Draft {
             self.diff = None;
             self.save(before, ThenAnswer::One(id, answer), outputs);
         }
+    }
+
+    /// While the first request finishes a review and waits for its diff, carries out the one after it when that is what a
+    /// session says or resolves: that is no part of my review, and a diff can take seconds. Returns whether it did.
+    fn let_a_session_pass(
+        &mut self,
+        read: &FilesRead,
+        about: &About<'_>,
+        now: Timestamp,
+        outputs: &mut Vec<Output>,
+    ) -> bool {
+        let is_of_a_session = matches!(
+            self.queue.get(1),
+            Some((
+                _,
+                DraftRequest::Reply {
+                    by: Caller::Session { .. },
+                    ..
+                } | DraftRequest::ResolveThread {
+                    by: Caller::Session { .. },
+                    ..
+                }
+            ))
+        );
+        if !is_of_a_session {
+            return false;
+        }
+        let Some((id, request)) = self.queue.remove(1) else {
+            return false;
+        };
+        let before = (self.log.clone(), self.placing.places.clone());
+        let answer = match self.wait_for_files(&request, read, about, outputs) {
+            Ok(Next::Later) => {
+                self.queue.insert(1, (id, request));
+                return false;
+            }
+            Ok(Next::Now) => self.carry_out(request, read, about, now),
+            Err(error) => Err(error),
+        };
+        self.save(before, ThenAnswer::One(id, answer), outputs);
+        true
     }
 
     /// Saves the log when it is another one than `before`, and answers once it is kept. Otherwise it answers at once.
@@ -999,7 +1101,16 @@ impl Draft {
         about: &About<'_>,
         outputs: &mut Vec<Output>,
     ) -> Result<Next, DraftError> {
-        if let DraftRequest::Finish { verdict, words, on } = request {
+        if let DraftRequest::Finish {
+            request,
+            verdict,
+            words,
+            on,
+        } = request
+        {
+            if self.log.finished_with(request).is_some() {
+                return Ok(Next::Now);
+            }
             let may = self.log.may_finish(*verdict, words.as_ref());
             may.map_err(|error| DraftError::NotFinished { error })?;
             return Ok(self.wait_for_diff(on, about, outputs));
@@ -1090,16 +1201,23 @@ impl Draft {
         let changed = |it| DraftAnswer::Changed(Box::new(it));
         let (log, places) = (&mut self.log, &mut self.placing.places);
         match request {
-            DraftRequest::Finish { verdict, words, on } => {
+            DraftRequest::Finish {
+                request,
+                verdict,
+                words,
+                on,
+            } => {
+                if let Some(finished) = log.finished_with(&request) {
+                    return Ok(DraftAnswer::Finished(Box::new(finished.clone())));
+                }
                 let diff = match self.diff.take() {
                     Some(DiffToKeep::Ready(diff)) => diff?,
                     Some(DiffToKeep::Reading(_) | DiffToKeep::Saving(_)) | None => {
                         return Err(DraftError::DiffNotSaved);
                     }
                 };
-                let finished = log.finish(verdict, words, (on, diff), now);
+                let finished = log.finish(request, verdict, words, (on, diff), now);
                 let review = finished.map_err(|error| DraftError::NotFinished { error })?;
-                self.seen_mark = MarkOfTheLast::Owed;
                 Ok(DraftAnswer::Finished(Box::new(review)))
             }
             DraftRequest::AddComment {
@@ -1138,7 +1256,9 @@ impl Draft {
             }
             DraftRequest::TakeCommentsToSend { request, to } => {
                 if let Some(sending) = log.sending() {
-                    return Ok(DraftAnswer::Taken(sending.clone()));
+                    let sending = sending.clone();
+                    let left = log.left_to_send();
+                    return Ok(DraftAnswer::Taken { sending, left });
                 }
                 let Some(to) = to else {
                     let error = TakeError::NothingToSend;
@@ -1152,8 +1272,9 @@ impl Draft {
                     most: about.longest_message,
                 };
                 let taken = log.take_to_send(send, places);
+                let left = log.left_to_send();
                 taken
-                    .map(DraftAnswer::Taken)
+                    .map(|sending| DraftAnswer::Taken { sending, left })
                     .map_err(|error| DraftError::NotTaken { error })
             }
             DraftRequest::EndSending { request, how } => {

@@ -17,7 +17,7 @@ use crate::commits::CommitRange;
 use crate::stamp::{Says, Stamp, StampKind, Words};
 use crate::vocabulary::{CommitId, Timestamp};
 
-pub use finished::{FinishError, FinishedReview, MarkOfTheLast, ReviewId, ReviewedDiff, Verdict};
+pub use finished::{FinishError, FinishedReview, ReviewId, ReviewedDiff, Verdict};
 
 /// The number of a thread in the log of its change, from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -46,7 +46,6 @@ pub struct ReviewLog {
     last_review: u32,
     threads: BTreeMap<ThreadId, Thread>,
     reviews: BTreeMap<ReviewId, FinishedReview>,
-    mark_of_the_last: MarkOfTheLast,
     sending: Option<Sending>,
     /// How the last sending ended, so that whoever asks again hears the same.
     ended: Option<Ended>,
@@ -159,7 +158,6 @@ pub struct ReviewLogParts {
     pub last_review: u32,
     pub threads: Vec<Thread>,
     pub reviews: Vec<FinishedReview>,
-    pub mark_of_the_last: MarkOfTheLast,
     pub sending: Option<Sending>,
     pub ended: Option<Ended>,
 }
@@ -178,12 +176,10 @@ pub enum ReviewLogError {
     #[error("comment {} is on its way, and was sent or is not there", comment.0)]
     NotOnItsWay { comment: CommentId },
     #[error(
-        "the number of review {} was never handed out or is there twice, or it has a comment that is not its own",
+        "the number of review {} was never handed out or is there twice, or it has a comment or a request that is not its own",
         review.0
     )]
     Review { review: ReviewId },
-    #[error("a seen mark is to be set for a review, and there is none")]
-    OwedByNone,
 }
 
 impl Reply {
@@ -485,6 +481,7 @@ pub enum TakeError {
     /// It asks for nothing, and goes along with the others.
     #[error("only Keep was set, which asks for nothing by itself")]
     OnlyKeep,
+    /// The first comment alone is.
     #[error("one message has at most {most} bytes, and this one would have {given}")]
     TooLong { most: usize, given: usize },
     #[error(
@@ -527,7 +524,6 @@ impl ReviewLog {
             last_review: 0,
             threads: BTreeMap::new(),
             reviews: BTreeMap::new(),
-            mark_of_the_last: MarkOfTheLast::Kept,
             sending: None,
             ended: None,
         }
@@ -562,7 +558,6 @@ impl ReviewLog {
             last_review,
             threads: all,
             reviews: finished,
-            mark_of_the_last,
             sending,
             ended,
         } = parts;
@@ -587,7 +582,6 @@ impl ReviewLog {
             last_review,
             threads,
             reviews,
-            mark_of_the_last,
             sending,
             ended,
         };
@@ -642,7 +636,6 @@ impl ReviewLog {
             last_review: self.last_review,
             threads: self.threads.values().cloned().collect(),
             reviews: self.reviews.values().cloned().collect(),
-            mark_of_the_last: self.mark_of_the_last,
             sending: self.sending.clone(),
             ended: self.ended.clone(),
         }
@@ -1089,7 +1082,26 @@ impl ReviewLog {
         Ok(Changed { thread, before })
     }
 
-    /// Puts every comment that was not sent on its way. While some are on their way, it is those again.
+    /// How many comments wait to be sent and are not on their way.
+    pub fn left_to_send(&self) -> usize {
+        let sending = self.sending.as_ref();
+        let taken = |comment| sending.is_some_and(|it| it.comments.contains(&comment));
+        self.not_sent_yet().filter(|(_, it)| !taken(*it)).count()
+    }
+
+    /// Each thread with something to send, and the number of that. A reply goes out from a thread that is resolved too.
+    fn not_sent_yet(&self) -> impl Iterator<Item = (&Thread, CommentId)> {
+        self.threads
+            .values()
+            .filter_map(|it| match it.waiting_reply() {
+                Some(reply) => Some((it, reply.id)),
+                None => (self.stands(it) == Stands::NotSent).then_some((it, it.comment.id)),
+            })
+    }
+
+    /// Puts the comments that were not sent on their way, in their order: as many as one message has room for. Nobody can
+    /// take off what a finished review says, so what is too much for one message may not hold up all of it. While some are
+    /// on their way, it is those again.
     pub fn take_to_send(&mut self, send: ToSend, places: &Places) -> Result<Sending, TakeError> {
         if let Some(sending) = &self.sending {
             return Ok(sending.clone());
@@ -1103,13 +1115,7 @@ impl ReviewLog {
         for thread in self.threads.keys() {
             next.goes_last(*thread);
         }
-        let threads = next.threads.values();
-        // A reply goes out from a thread that is resolved too.
-        let threads = threads.filter_map(|it| match it.waiting_reply() {
-            Some(reply) => Some((it, reply.id)),
-            None => (next.stands(it) == Stands::NotSent).then_some((it, it.comment.id)),
-        });
-        let threads: Vec<(&Thread, CommentId)> = threads.collect();
+        let threads: Vec<(&Thread, CommentId)> = next.not_sent_yet().collect();
         if threads.is_empty() {
             return Err(TakeError::NothingToSend);
         }
@@ -1124,18 +1130,36 @@ impl ReviewLog {
             let comment = *comment;
             Ok((*it, sits.ok_or(TakeError::NotPlaced { comment })?))
         });
-        let text = for_agent::text(&self.change, &send, &placed.collect::<Result<Vec<_>, _>>()?);
+        let placed = placed.collect::<Result<Vec<_>, _>>()?;
+        let text_of = |count: usize| for_agent::text(&self.change, &send, &placed[..count]);
+        let mut text = text_of(placed.len());
+        let mut count = placed.len();
         if text.len() > send.most {
-            return Err(TakeError::TooLong {
-                most: send.most,
-                given: text.len(),
-            });
+            text = text_of(1);
+            if text.len() > send.most {
+                return Err(TakeError::TooLong {
+                    most: send.most,
+                    given: text.len(),
+                });
+            }
+            // So many fit, and `too_many` do not.
+            let mut too_many = count;
+            count = 1;
+            while count + 1 < too_many {
+                let more = count.midpoint(too_many);
+                let longer = text_of(more);
+                if longer.len() > send.most {
+                    too_many = more;
+                } else {
+                    (count, text) = (more, longer);
+                }
+            }
         }
         let sending = Sending {
             request: send.request,
             to: send.to,
             text,
-            comments: threads.iter().map(|(_, comment)| *comment).collect(),
+            comments: threads[..count].iter().map(|(_, it)| *it).collect(),
         };
         next.sending = Some(sending.clone());
         *self = next;

@@ -737,6 +737,7 @@ async fn review_that_starts_again_opens_with_what_its_forge_last_delivered_as_of
 
 #[tokio::test]
 async fn a_start_sets_the_seen_mark_of_a_finished_review_and_removes_the_diffs_that_none_names() {
+    use komrade_kernel::RequestId;
     use komrade_review::{
         ChangeMarksStore, DiffStore, KeptDiff, ReviewLog, ReviewStore, ReviewStores, ReviewedDiff,
         Verdict,
@@ -754,7 +755,8 @@ async fn a_start_sets_the_seen_mark_of_a_finished_review_and_removes_the_diffs_t
     };
     let mut log = ReviewLog::new(change.clone());
     let diff = ReviewedDiff::Kept(named.state().clone());
-    log.finish(Verdict::Approve, None, (on.clone(), diff), at(1))
+    let request = RequestId::new("r-00000001").unwrap();
+    log.finish(request, Verdict::Approve, None, (on.clone(), diff), at(1))
         .unwrap();
     let stores = MemoryStores::new();
     stores.review_logs().save(&log).await.unwrap();
@@ -766,9 +768,9 @@ async fn a_start_sets_the_seen_mark_of_a_finished_review_and_removes_the_diffs_t
     let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
     let done = async {
         loop {
-            let log = stores.review_logs().load(&change).await.unwrap().unwrap();
+            let marks = stores.change_marks().load().await.unwrap().marks;
             let kept = stores.kept_diffs().list().await.unwrap();
-            if log.owed_seen_mark().is_none() && kept.len() == 1 {
+            if !marks.is_empty() && kept.len() == 1 {
                 return kept;
             }
             tokio::time::sleep(std::time::Duration::from_millis(5)).await;

@@ -81,6 +81,7 @@ fn sending(comments: &[u32], request: &str) -> Sending {
             .expect("an address"),
         text: WrittenText::new("a stamp"),
         comments: comments.to_vec(),
+        left: 0,
     }
 }
 

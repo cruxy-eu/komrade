@@ -10,7 +10,7 @@ use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
-use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::commits::{ChangeDiff, CommitRange, HeadToFetch, PatchUpTo};
 use crate::forge_content::ForgeContent;
 use crate::item::{ForgeItem, FoundTitles, ItemText, TitleWords};
 use crate::marks::CommitsSince;
@@ -151,6 +151,14 @@ pub trait Clones: Send + Sync {
         repository: &Repository,
         range: &CommitRange,
     ) -> impl Future<Output = Result<ChangeDiff, Exn<ReadError>>> + Send;
+
+    /// The diff of `range` alone, as [`read`](Self::read) has it. Reading stops once it has more than `most_bytes`.
+    fn read_patch(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        most_bytes: usize,
+    ) -> impl Future<Output = Result<PatchUpTo, Exn<ReadError>>> + Send;
 
     /// How many commits `to` has past `from`, both of which the clone of `repository` holds: none when `to` is
     /// `from` or a commit before it. Or that the two went apart. It reaches no network.

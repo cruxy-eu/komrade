@@ -163,6 +163,7 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
 |---|---|
 | Fetch this head: its repository, the address and the ref its forge names, its commit, and the branch it merges into. | The commit that the head is compared with: the merge base of the head and that branch. Or why the head is not there. |
 | Read this range, from that commit to the head. | Its commits, the oldest first, and its diff as one patch. |
+| Read the diff of this range, up to so many bytes. | The patch, or that it has more: reading stops there. |
 | Read the file at this path as that head has it. | [The whole of it](#the-whole-of-one-file), or that no file is there. |
 | Say which heads you keep, and let go of these. | The heads that it keeps. One that was let go is fetched again when somebody wants it. |
 | Count the commits from this commit to that head. | How many commits the head holds that the first one does not. Or that the first is no ancestor of the head: the branch was pushed again. |
@@ -174,12 +175,12 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
   A clone has no remote and no branch, and it never collects garbage by itself.
-- **A head goes when nothing needs it any more**: no [mark](reviewing.md#marks-of-a-change) names it, no change is at it, neither pushed nor local, and review holds no files of it.
+- **A head goes when nothing needs it any more**: no [mark](reviewing.md#marks-of-a-change) names it, no change is at it, neither pushed nor local, review holds no files of it, and no [review](reviewing.md#review-log) was made on it whose diff was too large to keep.
   A head that waits to be marked as seen stays too, until its mark is set or refused.
   Review asks a clone once in each run of the daemon which heads it keeps, as soon as it can tell [which changes are gone](reviewing.md#where-marks-are-kept).
   The clone of a repository of which review knows no change and no mark is never asked, so it keeps what it has.
   It does not do that when I set a mark: undo sets the one from before again.
-  While a mark of the repository is there and cannot be read, all its heads stay.
+  While a mark or a review log of the repository is there and cannot be read, all its heads stay.
   What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
   As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.

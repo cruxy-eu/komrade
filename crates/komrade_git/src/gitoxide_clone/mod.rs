@@ -350,6 +350,16 @@ impl GitClone for GitoxideClone {
     }
 
     fn diff(&self, base: &str, head: &str) -> exn::Result<String, GitCloneError> {
+        let patch = self.diff_up_to(base, head, usize::MAX)?;
+        patch.ok_or_raise(|| self.failed())
+    }
+
+    fn diff_up_to(
+        &self,
+        base: &str,
+        head: &str,
+        most_bytes: usize,
+    ) -> exn::Result<Option<String>, GitCloneError> {
         let failed = || self.failed();
         let repo = self.reading()?;
         let tree = |commit: &str| {
@@ -358,7 +368,7 @@ impl GitClone for GitoxideClone {
             commit.tree().map_err(said).or_raise(failed)
         };
         let (old, new) = (tree(base)?, tree(head)?);
-        patch::between(&repo, &old, &new).or_raise(failed)
+        patch::between(&repo, &old, &new, most_bytes).or_raise(failed)
     }
 
     fn file(
@@ -757,6 +767,9 @@ mod tests {
         );
         assert_eq!(clone.commits_between(&third, &third).expect("read"), []);
         assert_eq!(clone.diff(&third, &third).expect("read"), "");
+        let up_to = |most| clone.diff_up_to(&base, &third, most).expect("read");
+        assert_eq!(up_to(diff.len()), Some(diff.clone()));
+        assert_eq!(up_to(diff.len() - 1), None);
     }
 
     #[test]

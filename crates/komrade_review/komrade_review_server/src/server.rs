@@ -1206,25 +1206,13 @@ impl<C: ReviewContext> Task<C> {
             }
             Output::SaveChangeMarks(marks) => {
                 // Saved here, as a root of a forge is: in the order in which review said so.
-                match context.stores().change_marks().save(&marks).await {
-                    Ok(()) => self.next.push_back(Input::ChangeMarksKept {
-                        change: marks.change().clone(),
-                        seen: marks.seen().cloned(),
-                    }),
-                    Err(error) => {
-                        tracing::warn!(change = %marks.change(), error = ?error, "the marks of a change could not be kept");
-                    }
+                if let Err(error) = context.stores().change_marks().save(&marks).await {
+                    tracing::warn!(change = %marks.change(), error = ?error, "the marks of a change could not be kept");
                 }
             }
             Output::RemoveChangeMarks(change) => {
-                match context.stores().change_marks().remove(&change).await {
-                    Ok(()) => {
-                        let seen = None;
-                        self.next.push_back(Input::ChangeMarksKept { change, seen });
-                    }
-                    Err(error) => {
-                        tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
-                    }
+                if let Err(error) = context.stores().change_marks().remove(&change).await {
+                    tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
                 }
             }
             Output::LoadReviewLog { change } => {
@@ -1250,12 +1238,17 @@ impl<C: ReviewContext> Task<C> {
                 let change = log.change().clone();
                 self.next.push_back(Input::ReviewLogSaved { change, saved });
             }
-            Output::ReadDiff { change, range } => {
+            Output::ReadDiff {
+                change,
+                range,
+                most_bytes,
+            } => {
                 let context = Arc::clone(&self.context);
                 let messages = self.messages.clone();
                 tokio::spawn(async move {
-                    let diff = context.clones().read(&change.repository, &range).await;
-                    let diff = diff.map_err(|error| {
+                    let clones = context.clones();
+                    let diff = clones.read_patch(&change.repository, &range, most_bytes);
+                    let diff = diff.await.map_err(|error| {
                         tracing::warn!(%change, head = %range.head, ?error, "the diff of a review could not be read");
                         (*error).clone()
                     });

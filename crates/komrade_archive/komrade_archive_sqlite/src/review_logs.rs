@@ -170,7 +170,7 @@ impl ReviewStore for SqliteReviewStore {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review::{MarkOfTheLast, ReviewLogParts, ReviewStores};
+    use komrade_review::{ReviewLogParts, ReviewStores};
 
     use super::*;
     use crate::SqliteArchive;
@@ -186,7 +186,6 @@ mod tests {
             last_review: 0,
             threads: Vec::new(),
             reviews: Vec::new(),
-            mark_of_the_last: MarkOfTheLast::Kept,
             sending: None,
             ended: None,
         })

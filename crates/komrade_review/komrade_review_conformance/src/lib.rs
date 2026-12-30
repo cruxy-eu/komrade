@@ -11,12 +11,12 @@ mod examples;
 use komrade_review::{
     ChangeMarksStore, DiffStore, FeedError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog,
     KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, ListedReviewLog,
-    ListedReviewLogs, LoadedChangeMarks, MarkOfTheLast, PullRequestId, PullRequestNumber,
-    ReviewLog, ReviewLogParts, ReviewLogSummary, ReviewStore, ReviewStores, SourceStatus,
+    ListedReviewLogs, LoadedChangeMarks, PullRequestId, PullRequestNumber, ReviewId, ReviewLog,
+    ReviewLogParts, ReviewLogSummary, ReviewStore, ReviewStores, SourceStatus,
 };
 
 use examples::{
-    change, content, marks, moment, pull_request, reviews, sending, state, threads,
+    change, commit, content, marks, moment, pull_request, reviews, sending, state, threads,
     whole_pull_request,
 };
 
@@ -210,7 +210,6 @@ fn log(branch: &str, last: u32) -> ReviewLog {
         last_review: 3,
         threads: threads(),
         reviews: reviews(),
-        mark_of_the_last: MarkOfTheLast::Owed,
         sending: Some(sending()),
         ended: None,
     };
@@ -265,7 +264,8 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
     let says = || ReviewLogSummary {
         answered: 1,
         diffs: [state()].into(),
-        mark_of_the_last: MarkOfTheLast::Owed,
+        last_review: Some(ReviewId(3)),
+        heads: [commit('1')].into(),
     };
 
     store.note_gone(&gone).await.expect("noted");

@@ -1,7 +1,7 @@
 //! The marks of a change: what sets the read mark, the seen mark and the viewed marks, what takes each back, when they are
 //! kept, and when they go.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::Repository;
 
@@ -14,6 +14,7 @@ use crate::files::{ChangeFiles, FilesAtHead};
 use crate::gone::Keeping;
 use crate::marks::{ChangeMarks, ViewState};
 use crate::request::{Answer, MarkError, MarkSeenError, MarkViewedError, Ticket};
+use crate::review_log::ReviewId;
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::CommitId;
 
@@ -35,6 +36,21 @@ pub(super) enum KeptMarks {
     Loaded { but: BTreeSet<ChangeId> },
     /// The store gave none, so nobody knows which there are, and nothing is written over any.
     NotRead,
+}
+
+/// Whether the seen mark of `review`, the last one of `change`, is still to be set. Of marks that are not known nobody can
+/// tell, and nothing is set over those.
+pub(super) fn owes_seen_mark(
+    kept: &KeptMarks,
+    marks: &BTreeMap<ChangeId, ChangeMarks>,
+    change: &ChangeId,
+    review: ReviewId,
+) -> bool {
+    let is_known = match kept {
+        KeptMarks::Loaded { but } => !but.contains(change),
+        KeptMarks::NotLoaded | KeptMarks::NotRead => false,
+    };
+    is_known && marks.get(change).and_then(ChangeMarks::reviewed) < Some(review)
 }
 
 /// What the clone of `repository` said when it was asked for both ends of `range`.
@@ -179,40 +195,47 @@ impl Review {
         }))
     }
 
-    /// I finished a review of `change` made on `seen`: I have seen it so.
+    /// `review` of `change` was finished on `on`: I have seen it so. One write of the marks keeps both, so whether the mark
+    /// is still to be set is known for certain after a restart.
     pub(super) fn mark_reviewed(
         &mut self,
         change: &ChangeId,
-        seen: CommitRange,
+        review: ReviewId,
+        on: CommitRange,
         outputs: &mut Vec<Output>,
     ) {
-        let marks = self.marks.get(change);
-        match marks.and_then(ChangeMarks::seen) == Some(&seen) {
-            true => self.drafts.seen_mark_kept(change),
-            false => {
-                self.mark_seen(change.clone(), seen, outputs);
-            }
+        let marks = self.marks_to_set(change);
+        marks.note_reviewed(review);
+        let replaced = marks.mark_seen(on.clone());
+        self.keep_marks_of(change, outputs);
+        if replaced.as_ref() != Some(&on) {
+            let change = change.clone();
+            outputs.push(Output::Emit(ReviewEvent::ChangeSeen { change, seen: on }));
         }
     }
 
-    /// The last review of `change` was kept in a run before, and the daemon ended before its seen mark was.
+    /// The log of `change` was read: sets the seen mark of its last review when that was never kept, because the daemon
+    /// ended before or the marks could not be written.
     pub(super) fn set_owed_seen_mark(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
-        // Which one is kept has to be known: it is not set over one that cannot be read.
-        let is_known = match &self.kept_marks {
-            KeptMarks::Loaded { but } => !but.contains(change),
-            KeptMarks::NotLoaded | KeptMarks::NotRead => false,
+        let Some((review, on)) = self.drafts.last_review(change) else {
+            return;
         };
-        if is_known && let Some(seen) = self.drafts.owed_seen_mark(change).cloned() {
-            self.mark_reviewed(change, seen, outputs);
+        if !owes_seen_mark(&self.kept_marks, &self.marks, change, review) {
+            return;
         }
-    }
-
-    /// The marks of `change` are kept with the seen mark at `seen`. They can have another one since.
-    pub(super) fn marks_kept(&mut self, change: &ChangeId, seen: Option<&CommitRange>) {
-        let now = self.marks.get(change).and_then(ChangeMarks::seen);
-        if now == seen {
-            self.drafts.seen_mark_kept(change);
-        }
+        // What I did with the mark in this run came after that review, which was finished in one before.
+        let on = match self.seen_by_hand.contains(change) {
+            false => on.clone(),
+            true => match self.marks.get(change).and_then(ChangeMarks::seen) {
+                Some(seen) => seen.clone(),
+                None => {
+                    self.marks_to_set(change).note_reviewed(review);
+                    self.keep_marks_of(change, outputs);
+                    return;
+                }
+            },
+        };
+        self.mark_reviewed(change, review, on, outputs);
     }
 
     /// Sets the seen mark of the known `change` to `seen`, and returns the one it replaced.
@@ -222,6 +245,7 @@ impl Review {
         seen: CommitRange,
         outputs: &mut Vec<Output>,
     ) -> Option<CommitRange> {
+        self.seen_by_hand.insert(change.clone());
         let replaced = self.marks_to_set(&change).mark_seen(seen.clone());
         if replaced.as_ref() != Some(&seen) {
             self.keep_marks_of(&change, outputs);
@@ -240,6 +264,7 @@ impl Review {
             let change = change.clone();
             return Err(MarkError::UnknownChange { change });
         }
+        self.seen_by_hand.insert(change.clone());
         let marks = self.marks.get_mut(change);
         let Some(seen) = marks.and_then(ChangeMarks::unmark_seen) else {
             return Ok(None);

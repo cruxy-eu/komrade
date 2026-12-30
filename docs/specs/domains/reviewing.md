@@ -246,6 +246,9 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A review needs nothing but komrade.**
   It is written, kept and handed over with no forge and no internet.
 - **Finishing a review sets the [seen mark](#seen-mark).**
+- **Asking twice finishes one review.**
+  A client finishes with a request ID, as it sends with one, and the same one is answered with the review that it made.
+  So a double click, or another try after a lost answer, makes no second one.
 - **I finish on the diff that I had on the screen**, also when the change moved on since.
 - **An approval needs no word and no comment.**
   *Assumed*: the two others do, because whoever acts on them needs something to act on.
@@ -478,6 +481,9 @@ The comments of the draft that have no stamp go along.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
+- **One message has as many as it has room for**, in their order.
+  The others wait for the next `⇧T`, and I hear how many those are.
+  Nothing goes only when the first one alone is too long.
 - **It tells the agent to read all of it**, because a [check](walkie-talkie.md#limits) prints only the beginning of a long message.
 - *Assumed*: **code is shown short**: the first ten lines of a range, and 200 characters of a line, those around the part it is on.
   It says how much is left out.
@@ -577,7 +583,7 @@ For review that is five kinds of thing, each an [aggregate](#aggregates) behind 
 
 | Store | Keeps one root for | The root holds |
 |---|---|---|
-| `ChangeMarksStore` | Each change I marked | Its read mark, its seen mark and its viewed marks. |
+| `ChangeMarksStore` | Each change I marked | Its read mark, its seen mark, the last review that set that, and its viewed marks. |
 | `DiffStore`, with reviews | Each diff that a review names | The patches, under the state that names them. |
 | `KnownPullRequestsStore` | Each forge | Its last delivery: the pull requests that concern me there. And what was merged from the branches that my checkouts have. |
 | `KnownContentStore` | Each pull request I opened | What its forge last said of it in full. |
@@ -660,7 +666,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 | 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
-| 19 | [Finished reviews](#review-log), in the document of a review log. No table changed: a build from before cannot read such a document. |
+| 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. No table changed: a build from before cannot read such a log, and would write the marks back without the number. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -707,7 +713,7 @@ The rule for all of them is in [changes](changes.md#aggregates): a store works o
 | **Root** | `ChangeMarks` |
 | **Identifier** | The `ChangeId` they are about. |
 | **Entities** | None. |
-| **Value objects** | The read mark (a `CommitId`), the seen mark (two `CommitId`s: the head, and the commit it was compared with), the viewed marks (a path and the hash of the file's patch, each), and the moment since which the change is gone, while it is. |
+| **Value objects** | The read mark (a `CommitId`), the seen mark (two `CommitId`s: the head, and the commit it was compared with), the number of the last finished review that set the seen mark, the viewed marks (a path and the hash of the file's patch, each), and the moment since which the change is gone, while it is. |
 | **Store** | `ChangeMarksStore`: load every root, save one root, remove one root. |
 
 A store is named after the root it keeps, as `KnownPullRequestsStore` is.
@@ -716,6 +722,7 @@ Invariants:
 
 - A change has one read mark and one seen mark at most, whatever heads it has.
 - It holds no head and no unread: both are worked out from the mark and the heads that the sources and the forges state.
+- The number of the last review that set the seen mark stays when I take the mark back, and never goes down.
 - A file has one viewed mark at most.
 - The commit that a seen mark was compared with is an ancestor of its head, so keeping the head keeps both.
 
@@ -742,6 +749,8 @@ Invariants:
   It removes nothing while the logs cannot be listed or one of them cannot be read, because that one may name any diff.
 - A diff of more than `review.largest_diff`, 16 MiB until someone sets it, is not kept.
   The review is finished all the same, and says that its diff was too large to keep.
+  A diff that review does not hold is measured while it is read, and reading stops at the limit, so the review names the limit and not the size.
+  [Review's own clone](changes.md#reviews-own-clone) keeps the head of such a review, as its diff can be read nowhere else.
 - Two diffs that differ only in bytes that are no text are two, because each patch names the contents of its file on both sides.
 - What is kept is read back only when its patches still have that hash.
   Anything else was damaged, and saving the same diff again mends it.
@@ -758,15 +767,16 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread`, `Comment` and `Reply`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the text of a review and when it was finished, what a review was made on (its head and its base, and a `DiffState`, or how large the diff was that was not kept), whether the seen mark of the last review is still to be set, `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
-| **Store** | `ReviewStore`: list which logs are kept, with how many threads of each wait for me, which diffs it names and whether a seen mark is still to be set, load one root, save one root, note since when its change is gone, remove one root. |
+| **Value objects** | `Verdict`, the text of a review and when it was finished, what a review was made on (its head and its base, and a `DiffState`, or the most bytes that were kept when the diff had more), the request that a review was finished with, `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
+| **Store** | `ReviewStore`: list which logs are kept, with how many threads of each wait for me, which diffs it names, which heads it needs because their diff was too large, and the number of its last review, load one root, save one root, note since when its change is gone, remove one root. |
 
 Invariants:
 
 - A log has one draft at most.
 - A finished review does not change: its text, its verdict and its comments stay as they were finished.
   That a comment is sent, and that its thread is resolved and by whom, are no part of that.
-  So what was not sent is neither changed nor taken off any more, and goes nowhere by itself either.
+  *Assumed*: so what was not sent is neither changed nor taken off any more.
+  It is sent all the same, also when its code is gone by then, and says so as [every outdated one](#sending-stamps).
 - Every comment belongs to one thread and to one review of this log.
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
@@ -802,9 +812,12 @@ A log is small, so loading and saving it whole costs nothing that matters.
   It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
 - **A review is finished in one order**: its diff is kept, then its log, then the seen mark, and then `ChangeReviewed` is said.
   When the diff cannot be read or kept, or the log cannot be kept, nothing is finished, and I hear why.
-  The log says that the seen mark is still to be set, until that is kept.
-  So the next start sets it when the daemon ended in between, and says no event again.
-  One that I took back since does not come back.
+  The [marks of the change](#marks-of-a-change) keep the number of the last review whose seen mark was set, in the same write as that mark.
+  So one is still to be set when that number is below the one of the last review in the log: the next start sets it, and says no event again.
+  One that I took back does not come back, because its number stays.
+  *Assumed*: when a log can be read only later in a run, what I did with the mark in that run counts, and only the number is noted.
+- **While a review waits for its diff, what I do on the change waits too**, because it is of the next review.
+  What a session says or resolves there does not wait.
 - **What I do is said to be there once it is kept**, and not before.
   When it cannot be kept, nothing is done or taken, and I hear so.
   Only what resolves by itself stays without that, as it does so again after a restart.

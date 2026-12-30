@@ -8,8 +8,9 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange, Input, LoadedChangeMarks,
-    Looked, Output, Request, Review, Ticket,
+    ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange, Input, KeptReviewLog,
+    ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked, Output, Request, Review,
+    ReviewLogSummary, Ticket,
 };
 
 const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
@@ -60,11 +61,24 @@ struct Stage {
 
 impl Stage {
     fn new() -> Self {
+        let mut stage = Self::with_logs_unlisted();
+        stage.logs(Vec::new(), 0);
+        stage
+    }
+
+    fn with_logs_unlisted() -> Self {
         Self {
             scene: Scene::new(),
             review: Review::new(Scene::config()),
             minute: 0,
         }
+    }
+
+    /// The store keeps `logs`, and `nameless` ones besides.
+    fn logs(&mut self, logs: Vec<ListedReviewLog>, nameless: usize) -> Vec<Output> {
+        let listed = ListedReviewLogs { logs, nameless };
+        let listed = Input::ReviewLogsListed(listed);
+        self.review.handle(listed, self.scene.at(self.minute))
     }
 
     fn handle(&mut self, input: Input) -> Vec<Output> {
@@ -181,6 +195,39 @@ fn a_clone_keeps_all_its_heads_while_a_mark_of_its_repository_could_not_be_read(
     stage.handle(Input::ChangeMarksNotLoaded);
     stage.found();
     assert_eq!(listed(&stage.delivered()), [] as [&str; 0]);
+}
+
+#[test]
+fn the_head_of_a_review_whose_diff_was_too_large_stays_and_all_do_while_a_log_is_not_known() {
+    let logs = |stage: &Stage, says| {
+        vec![ListedReviewLog {
+            log: KeptReviewLog {
+                change: stage.one(),
+                gone_since: None,
+            },
+            says,
+        }]
+    };
+    let mut stage = Stage::with_logs_unlisted();
+    stage.handle(loaded(Vec::new(), Vec::new()));
+    stage.found();
+    assert_eq!(listed(&stage.delivered()), <[String; 0]>::default());
+    let unread = logs(&stage, None);
+    for (logs, nameless) in [(Vec::new(), 1), (unread, 0)] {
+        assert_eq!(
+            listed(&stage.logs(logs, nameless)),
+            <[String; 0]>::default()
+        );
+    }
+
+    let says = ReviewLogSummary {
+        heads: [commit('a')].into(),
+        ..ReviewLogSummary::default()
+    };
+    let logs = logs(&stage, Some(says));
+    assert_eq!(listed(&stage.logs(logs, 0)).len(), 1);
+    let gone = let_go(&stage.heads(&[commit('a'), commit('b')]));
+    assert_eq!(gone, [commit('b')]);
 }
 
 #[test]

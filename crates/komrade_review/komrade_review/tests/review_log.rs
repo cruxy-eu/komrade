@@ -6,8 +6,8 @@ use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     Caller, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, DiffState, EndError,
-    FileHash, FinishError, Given, MarkOfTheLast, NamedThread, NewComment, OldLines, Places, Reply,
-    ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts, ReviewedDiff, Says,
+    FileHash, FinishError, Given, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy,
+    ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts, ReviewedDiff, Says,
     SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
     Timestamp, ToSend, Verdict, Words,
 };
@@ -552,6 +552,37 @@ fn what_is_too_long_for_one_message_is_not_taken() {
     let taken = draft.log.take_to_send(send, &draft.places);
     assert!(matches!(taken, Err(TakeError::TooLong { most: 100, .. })));
     assert_eq!(draft.stands(comment), Some(Stands::NotSent));
+}
+
+#[test]
+fn what_has_no_room_in_one_message_goes_with_the_next_one_also_when_nobody_can_take_it_off() {
+    let mut draft = Draft::new();
+    let kinds = [StampKind::Bad, StampKind::Why, StampKind::Test];
+    let places = [data(), Sided::New(line(3)), Sided::New(line(1))];
+    let all: Vec<CommentId> = places
+        .into_iter()
+        .zip(kinds)
+        .map(|(place, kind)| draft.stamp(place, kind))
+        .collect();
+    draft.finish(Verdict::RequestChanges);
+    let mut whole = draft.log.clone();
+    let whole = whole.take_to_send(draft.send(1), &draft.places).unwrap();
+
+    let send = ToSend {
+        most: whole.text.len() - 1,
+        ..draft.send(1)
+    };
+    let most = send.most;
+    let taken = draft.log.take_to_send(send, &draft.places).unwrap();
+    assert!(taken.text.len() <= most);
+    assert_eq!(taken.comments, all[..2].iter().copied().collect());
+    assert_eq!(draft.log.left_to_send(), 1);
+    ReviewLog::from_parts(draft.log.parts()).unwrap();
+
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.log.left_to_send(), 1);
+    assert!(draft.take(2).unwrap().contains("TEST"));
+    assert_eq!(draft.log.left_to_send(), 0);
 }
 
 #[test]
@@ -1392,7 +1423,8 @@ impl Draft {
             head: commit('2'),
         };
         let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
-        let review = self.log.finish(verdict, None, (on, diff), now());
+        let request = request(100 + self.log.parts().last_review);
+        let review = self.log.finish(request, verdict, None, (on, diff), now());
         // Whatever is done after that, somebody can read it after a restart.
         ReviewLog::from_parts(self.log.parts()).unwrap();
         review.unwrap().comments
@@ -1455,6 +1487,8 @@ fn a_comment_of_a_finished_review_stays_when_nothing_is_left_to_do_for_it() {
     draft.moves_to(&NEW.replace("    let data = feed.snapshot();\n", ""));
     assert_eq!(draft.stands(finished), Some(Stands::NotSent));
     ReviewLog::from_parts(draft.log.parts()).unwrap();
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("This is not there any more."), "{text}");
 }
 
 #[test]
@@ -1491,7 +1525,7 @@ fn the_numbers_of_reviews_stay_when_a_log_is_emptied() {
     draft.finish(Verdict::Approve);
     let emptied = draft.log.emptied();
     assert_eq!(emptied.reviews().count(), 0);
-    assert_eq!(emptied.owed_seen_mark(), None);
+    assert_eq!(emptied.last_review(), None);
     assert_eq!(emptied.parts().last_review, 1);
 }
 
@@ -1520,9 +1554,12 @@ fn a_log_whose_reviews_do_not_hold_together_is_none() {
     });
     let other = ReviewId(2);
     assert_eq!(in_two, Some(ReviewLogError::Review { review: other }));
-    assert_eq!(
-        wrong(&|it| it.reviews.clear()),
-        Some(ReviewLogError::OwedByNone)
-    );
-    assert_eq!(wrong(&|it| it.mark_of_the_last = MarkOfTheLast::Kept), None);
+    let with_one_request = wrong(&|it| {
+        let mut other = it.reviews[0].clone();
+        other.id = ReviewId(2);
+        other.comments.clear();
+        it.last_review = 2;
+        it.reviews.push(other);
+    });
+    assert_eq!(with_one_request, in_two);
 }

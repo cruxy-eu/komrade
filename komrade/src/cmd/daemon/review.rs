@@ -36,6 +36,7 @@ struct Sources {
     archive: Archive,
     keep_marks: chrono::TimeDelta,
     keep_content: usize,
+    largest_diff: usize,
 }
 
 impl ReviewContext for Sources {
@@ -68,6 +69,10 @@ impl ReviewContext for Sources {
     fn keep_content(&self) -> usize {
         self.keep_content
     }
+
+    fn largest_diff(&self) -> usize {
+        self.largest_diff
+    }
 }
 
 /// `[review]` in the user's `config.toml`. No repository's `.komrade.toml` is read for it.
@@ -81,6 +86,8 @@ struct ReviewSettings {
     keep_marks: Duration,
     /// Of how many pull requests what their forge says in full is kept, the ones that were read last.
     keep_content: usize,
+    /// How many bytes the diff of a finished review may have to be kept.
+    largest_diff: usize,
 }
 
 impl Default for ReviewSettings {
@@ -91,6 +98,7 @@ impl Default for ReviewSettings {
                 ReviewConfig::KEEP_MARKS_DAYS.unsigned_abs() * SECONDS_A_DAY,
             ),
             keep_content: ReviewConfig::KEPT_CONTENTS,
+            largest_diff: ReviewConfig::LARGEST_DIFF,
         }
     }
 }
@@ -161,6 +169,7 @@ pub async fn mounted_on(
         archive,
         keep_marks,
         keep_content: settings.keep_content,
+        largest_diff: settings.largest_diff,
     };
     control
         .with_review(sources, bus)
@@ -208,6 +217,18 @@ mod tests {
                 pull_request_limit: LIMIT,
                 ..ReviewSettings::default()
             }
+        );
+    }
+
+    #[test]
+    fn review_reads_how_large_a_diff_it_keeps_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nlargest_diff = 1024\n").unwrap();
+
+        assert_eq!(
+            ReviewSettings::load(&config_file).unwrap().largest_diff,
+            1024
         );
     }
 

@@ -47,7 +47,7 @@ pub use asked::{AskOutcome, AskedBecause, ForgeAsked, ForgeQuestion, Points};
 pub use change::ChangeId;
 pub use changes::StackPlace;
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
-pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
+pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch, PatchUpTo};
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
 };
@@ -89,8 +89,8 @@ pub use request::{
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Caller, Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    FinishError, FinishedReview, MarkOfTheLast, NamedThread, NewComment, OldLines, Places, Reply,
-    ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
+    FinishError, FinishedReview, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy,
+    ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
     ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
     Verdict,
 };

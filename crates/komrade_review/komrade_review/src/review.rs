@@ -15,7 +15,7 @@ use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::changes::{Known, KnownChanges};
 use crate::checkout::{BranchesStated, Looked, StatedBranches};
-use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::commits::{ChangeDiff, CommitRange, HeadToFetch, PatchUpTo};
 use crate::content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
 };
@@ -47,7 +47,7 @@ use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{CommitId, DiffState, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
 use self::comparing::Comparison;
-use self::marking::{AboutSeen, KeptMarks};
+use self::marking::{AboutSeen, KeptMarks, owes_seen_mark};
 use self::reading::Contents;
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
@@ -315,17 +315,11 @@ pub enum Input {
         change: ChangeId,
         saved: Result<(), ReviewLogNotSaved>,
     },
-    /// The marks of `change` are kept as they were [handed over](Output::SaveChangeMarks), with the seen mark at `seen`,
-    /// or [removed](Output::RemoveChangeMarks), and then it has none.
-    ChangeMarksKept {
-        change: ChangeId,
-        seen: Option<CommitRange>,
-    },
     /// The clones read what `change` holds at `range`, as they were [asked](Output::ReadDiff).
     DiffRead {
         change: ChangeId,
         range: CommitRange,
-        diff: Result<ChangeDiff, ReadError>,
+        diff: Result<PatchUpTo, ReadError>,
     },
     /// The store kept the diff `state` that it was [handed](Output::SaveDiff) for `change`, or could not.
     DiffSaved {
@@ -490,11 +484,12 @@ pub enum Output {
     /// Keep this review log in place of the one that is kept of its change, and say how that went as
     /// [`Input::ReviewLogSaved`]: until then nobody is told that it is there.
     SaveReviewLog(Box<ReviewLog>),
-    /// Read what `change` holds at `range` in review's clone, for a review that is made on it, and hand it back as
-    /// [`Input::DiffRead`].
+    /// Read what `change` holds at `range` in review's clone, for a review that is made on it, up to `most_bytes`, and hand
+    /// it back as [`Input::DiffRead`].
     ReadDiff {
         change: ChangeId,
         range: CommitRange,
+        most_bytes: usize,
     },
     /// Keep this diff for a review of `change`, and say how that went as [`Input::DiffSaved`]: the review is not finished
     /// before.
@@ -586,6 +581,8 @@ pub struct Review {
     /// What was asked about the seen mark of each change and has no answer yet, in that order. None goes before another,
     /// so the last one asked is the one that stays.
     about_seen: BTreeMap<ChangeId, VecDeque<(Ticket, AboutSeen)>>,
+    /// The changes whose seen mark I set or took back in this run by itself, and not by finishing a review.
+    seen_by_hand: BTreeSet<ChangeId>,
     /// The repositories whose clone was asked in this run which heads it keeps.
     heads_asked: BTreeSet<Repository>,
     /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
@@ -770,6 +767,7 @@ impl Review {
             told: BTreeMap::new(),
             marks: BTreeMap::new(),
             kept_marks: KeptMarks::default(),
+            seen_by_hand: BTreeSet::new(),
             heads_asked: BTreeSet::new(),
             about_seen: BTreeMap::new(),
             counted: BTreeMap::new(),
@@ -1012,27 +1010,27 @@ impl Review {
                 self.set_owed_seen_mark(&change, &mut outputs);
             }
             Input::ReviewLogsNotListed => self.drafts.not_listed(),
-            Input::ReviewLogsListed(logs) => self.drafts.listed(logs, &mut outputs),
+            Input::ReviewLogsListed(logs) => {
+                let (kept, marks) = (&self.kept_marks, &self.marks);
+                let owes = |change: &ChangeId, last| owes_seen_mark(kept, marks, change, last);
+                self.drafts.listed(logs, owes, &mut outputs);
+            }
             Input::ReviewLogSaved { change, saved } => {
                 // The seen mark and the event come after the log, and before I hear that it is finished.
                 if let (Ok(()), Some(review)) = (saved, self.drafts.finishing(&change)) {
                     let reviewed = ReviewEvent::ChangeReviewed {
                         change: change.clone(),
+                        review: review.id,
                         head: review.on.head.clone(),
                         verdict: review.verdict,
                         at: review.finished_at,
                     };
-                    let seen = review.on.clone();
-                    self.mark_reviewed(&change, seen, &mut outputs);
+                    let (id, on) = (review.id, review.on.clone());
+                    self.mark_reviewed(&change, id, on, &mut outputs);
                     outputs.push(Output::Emit(reviewed));
                 }
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.saved(&change, saved, &about, now, &mut outputs);
-            }
-            Input::ChangeMarksKept { change, seen } => {
-                self.marks_kept(&change, seen.as_ref());
-                let about = about(&self.config, &self.contents, &self.files, &change);
-                self.drafts.go_on(&change, &about, now, &mut outputs);
             }
             Input::DiffRead {
                 change,

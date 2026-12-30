@@ -7,7 +7,7 @@ use exn::OptionExt;
 use komrade_kernel::Repository;
 use komrade_review::{
     ChangeDiff, Clones, CommitId, CommitRange, CommitsSince, FetchError, FileAtHead, HeadToFetch,
-    ReadError,
+    PatchUpTo, ReadError,
 };
 
 /// One head that the clones in memory hold: the commits that make its change, and what they change.
@@ -111,6 +111,19 @@ impl Clones for MemoryClones {
             .filter(|held| held.range == *range)
             .ok_or_raise(|| ReadError::NotFetched)?;
         Ok(held.diff)
+    }
+
+    async fn read_patch(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        most_bytes: usize,
+    ) -> exn::Result<PatchUpTo, ReadError> {
+        let ChangeDiff { patch, .. } = self.read(repository, range).await?;
+        Ok(match patch.len() > most_bytes {
+            true => PatchUpTo::TooLarge,
+            false => PatchUpTo::Whole(patch),
+        })
     }
 
     async fn file(

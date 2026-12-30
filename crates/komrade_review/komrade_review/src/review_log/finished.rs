@@ -2,10 +2,12 @@
 
 use std::collections::BTreeSet;
 
+use komrade_kernel::RequestId;
+
 use super::{CommentId, ReplyBy, ReviewLog, ReviewLogError};
 use crate::commits::CommitRange;
 use crate::stamp::Words;
-use crate::vocabulary::{DiffState, Timestamp};
+use crate::vocabulary::{CommitId, DiffState, Timestamp};
 
 /// The number of a finished review in the log of its change, from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -27,8 +29,9 @@ pub enum Verdict {
 pub enum ReviewedDiff {
     /// It is a [kept diff](crate::KeptDiff).
     Kept(DiffState),
-    /// It had so many bytes, which is more than is kept. The commits of the review still name it.
-    TooLarge { bytes: usize },
+    /// It had more bytes than this, which were the most that were kept then. The commits of the review still name it, and
+    /// review's clone keeps those.
+    TooLarge { most_bytes: usize },
 }
 
 impl ReviewedDiff {
@@ -47,6 +50,8 @@ impl ReviewedDiff {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinishedReview {
     pub id: ReviewId,
+    /// What I finished it with. Asked again with the same, it is this review and no second one.
+    pub request: RequestId,
     pub verdict: Verdict,
     /// What I say about the change as a whole.
     pub words: Option<Words>,
@@ -56,15 +61,6 @@ pub struct FinishedReview {
     /// What I wrote since the review before: comments, and replies of mine.
     pub comments: BTreeSet<CommentId>,
     pub finished_at: Timestamp,
-}
-
-/// Whether the [seen mark](crate::ChangeMarks::seen) of the last review was kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum MarkOfTheLast {
-    #[default]
-    Kept,
-    /// It is not known to be, so the next start sets it.
-    Owed,
 }
 
 /// Why my draft was not finished.
@@ -85,6 +81,11 @@ impl ReviewLog {
         self.reviews.values().next_back()
     }
 
+    /// The review that was finished with `request`.
+    pub fn finished_with(&self, request: &RequestId) -> Option<&FinishedReview> {
+        self.reviews().find(|it| it.request == *request)
+    }
+
     /// The finished review that `comment` is of. One of the draft is of none.
     pub fn review_of(&self, comment: CommentId) -> Option<&FinishedReview> {
         self.reviews().find(|it| it.comments.contains(&comment))
@@ -95,17 +96,12 @@ impl ReviewLog {
         self.reviews().filter_map(|it| it.diff.state())
     }
 
-    /// Which commits I have seen by finishing, while it is not known that the seen mark was kept.
-    pub fn owed_seen_mark(&self) -> Option<&CommitRange> {
-        match self.mark_of_the_last {
-            MarkOfTheLast::Kept => None,
-            MarkOfTheLast::Owed => self.last_review().map(|it| &it.on),
-        }
-    }
-
-    /// The seen mark is kept, or I set it otherwise since.
-    pub(crate) fn seen_mark_is_kept(&mut self) {
-        self.mark_of_the_last = MarkOfTheLast::Kept;
+    /// The heads of its reviews whose diff was too large to keep: it can be read in review's clone alone.
+    pub fn heads_without_diff(&self) -> impl Iterator<Item = &CommitId> {
+        self.reviews().filter_map(|it| match it.diff {
+            ReviewedDiff::Kept(_) => None,
+            ReviewedDiff::TooLarge { .. } => Some(&it.on.head),
+        })
     }
 
     /// What of mine is in the draft.
@@ -135,18 +131,24 @@ impl ReviewLog {
         }
     }
 
-    /// Finishes the draft. What I write from here on is of the next one.
+    /// Finishes the draft. What I write from here on is of the next one. A `request` that finished one before is answered
+    /// with that one.
     pub fn finish(
         &mut self,
+        request: RequestId,
         verdict: Verdict,
         words: Option<Words>,
         (on, diff): (CommitRange, ReviewedDiff),
         now: Timestamp,
     ) -> Result<FinishedReview, FinishError> {
+        if let Some(finished) = self.finished_with(&request) {
+            return Ok(finished.clone());
+        }
         self.may_finish(verdict, words.as_ref())?;
         self.last_review += 1;
         let review = FinishedReview {
             id: ReviewId(self.last_review),
+            request,
             verdict,
             words,
             on,
@@ -155,7 +157,6 @@ impl ReviewLog {
             finished_at: now,
         };
         self.reviews.insert(review.id, review.clone());
-        self.mark_of_the_last = MarkOfTheLast::Owed;
         Ok(review)
     }
 
@@ -171,19 +172,17 @@ impl ReviewLog {
     pub(super) fn check_reviews(&self) -> Result<(), ReviewLogError> {
         let mine: BTreeSet<CommentId> = self.mine().collect();
         let mut of_one = BTreeSet::new();
+        let mut requests = BTreeSet::new();
         for review in self.reviews() {
             let was_handed_out = (1..=self.last_review).contains(&review.id.0);
             let has_its_own = review
                 .comments
                 .iter()
                 .all(|it| mine.contains(it) && of_one.insert(*it));
-            if !was_handed_out || !has_its_own {
+            if !was_handed_out || !has_its_own || !requests.insert(&review.request) {
                 return Err(ReviewLogError::Review { review: review.id });
             }
         }
-        match (self.mark_of_the_last, self.last_review()) {
-            (MarkOfTheLast::Owed, None) => Err(ReviewLogError::OwedByNone),
-            (MarkOfTheLast::Owed | MarkOfTheLast::Kept, _) => Ok(()),
-        }
+        Ok(())
     }
 }
