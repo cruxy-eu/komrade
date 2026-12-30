@@ -547,6 +547,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 11 | [The questions](questions.md#what-is-kept), open and over. |
 | 12 | Mail without questions and answers. The mail of version 11 is let go, as before, and the journal calls what was sent a note where it was a question, its answer or what closed it. |
 | 13 | [What I wrote about each change](#review-log), with since when the change is gone. |
+| 14 | Questions that are over can have [another answer](questions.md#another-answer). Nothing that is there changes. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.

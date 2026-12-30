@@ -11,13 +11,13 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
-    Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogError, DialogOpened, EndedWith, Facts, FindQuestion, FindQuestionError, Found, How,
-    InTerminal, Keeping, LeftDialog, LogPage, OpenQuestion, OpenQuestions, Opened, Over, Part,
-    PartGiven, Pick, Question, QuestionRef, QuestionText, Questions, QuestionsChange, ReadLog,
-    ReadLogError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer,
-    TookAnswerError, Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited,
-    Waiting, question_of_dialog,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
+    Choice, DialogEnded, DialogError, DialogOpened, EndedWith, Facts, FindQuestion,
+    FindQuestionError, Found, How, InTerminal, Keeping, LeftDialog, LogPage, OpenQuestion,
+    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
+    Questions, QuestionsChange, Reached, ReadLog, ReadLogError, Sent, Speaker, Standing,
+    StandsStillOn, Terminals, Timestamp, TookAnswer, TookAnswerError, Undoing, UnreadableQuestion,
+    WaitForAnswer, WaitForAnswerError, Waited, Waiting, question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.
@@ -53,15 +53,13 @@ impl QuestionsClient {
         list.map_err(|error| (*error).clone())
     }
 
-    /// Answers a question. Its agent has the answer once [the list](Self::follow) says that the question left.
+    /// Answers a question. Its agent has the answer once [the list](Self::follow) says that the question left, or that the
+    /// answer that takes the place of another one [reached its session](Reached::ItsSession).
     ///
     /// # Errors
     ///
     /// The inner error when the answer was not taken.
-    pub async fn answer(
-        &self,
-        answer: Answer,
-    ) -> Result<Result<OpenQuestion, AnswerError>, SendError> {
+    pub async fn answer(&self, answer: Answer) -> Result<Result<Answered, AnswerError>, SendError> {
         let answered = self.control.send(answer).await;
         answered.map_err(|error| (*error).clone())
     }

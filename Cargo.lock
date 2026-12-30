@@ -6525,6 +6525,7 @@ dependencies = [
  "futures",
  "gpui-component",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "komrade_control_api",
  "komrade_control_client",

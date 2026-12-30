@@ -58,6 +58,10 @@ pub(crate) struct Beside {
 /// The agent of each session, and what it asks of me. A session with neither is not here.
 pub(crate) type Agents = BTreeMap<SessionId, AgentView>;
 
+/// Next to what is about to leave the tabs give way before it does, until this much of them is left.
+const TABS_GIVE: f32 = 1e9;
+const TABS_KEEP: f32 = 60.;
+
 /// The tabs of one pane.
 #[derive(Clone, Copy)]
 pub(crate) struct RowOfTabs<'a> {
@@ -103,7 +107,8 @@ pub(crate) fn tabs(
         None => tabs.map(IntoElement::into_any_element).collect(),
         // Tabs for which there is no room are cut then, and what is about to leave stays in the window with its "Undo".
         Some(_) => {
-            let row = div().min_w_0().overflow_hidden().flex().items_center();
+            let row = div().min_w(px(TABS_KEEP)).flex_shrink(TABS_GIVE);
+            let row = row.overflow_hidden().flex().items_center();
             vec![row.gap(px(GAP)).children(tabs).into_any_element()]
         }
     };
@@ -130,7 +135,7 @@ pub(crate) fn tabs(
             let run = Rc::clone(run);
             let button = icon_button("new-tab", Icon::Plus, "New tab  ⌘T", theme)
                 .on_click(move |_, window, cx| run(ShellCommand::OpenNewTabIn(id), window, cx));
-            holding(button, beside.new_tab)
+            holding(button, beside.new_tab).debug_selector(|| "new tab".to_owned())
         }))
         .child(rest.h_full().when(!pane.is_mine, |rest| {
             let run = Rc::clone(run);
