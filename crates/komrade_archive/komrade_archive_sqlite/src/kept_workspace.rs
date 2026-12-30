@@ -306,6 +306,28 @@ mod tests {
     }
 
     #[test]
+    fn a_workspace_is_written_back_as_the_same_text() {
+        let whole = concat!(
+            r#"{"placed_at":"2026-12-20T10:00:00.123456789Z","deletion_requested_at":"2026-12-22T10:00:00Z","#,
+            r#""finalizers":["komrade.io/worktrees"],"archived_at":"2026-12-21T10:00:00Z","#,
+            r#""unfinished":{"adding":"github.com/acme/docs"},"title":"authz","prompt":"authz for the platform","#,
+            r#""placement":{"machine":"laptop"},"parent":"kp/0.19/users","first_session":"shell","machine":"studio","#,
+            r#""directory":"0.19/feat_authz","layout":"holds-worktrees","repositories":["#,
+            r#"{"repository":"github.com/acme/platform","branches":["feat/users","feat/authz"],"base":"0.19"},"#,
+            r#"{"repository":"github.com/acme/docs","branches":[]}]}"#,
+        );
+        let least = concat!(
+            r#"{"finalizers":[],"title":"main","placement":"anywhere","machine":"laptop","directory":"","#,
+            r#""layout":"is-worktree","repositories":[]}"#,
+        );
+        for document in [whole, least] {
+            let at = address("kp/0.19/authz").expect("an address");
+            let workspace = read(at, document).expect("it reads");
+            assert_eq!(write(&workspace).as_deref(), Ok(document));
+        }
+    }
+
+    #[test]
     fn what_was_cut_off_is_kept() {
         let at = address("kp/main").expect("an address");
         let ending = |if_work_is_lost| Some(Unfinished::Ending { if_work_is_lost });
