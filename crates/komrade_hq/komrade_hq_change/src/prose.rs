@@ -22,6 +22,9 @@ pub const MOST_COLUMNS: usize = 32;
 /// What stands for a picture that has no words of its own.
 const PICTURE: &str = "picture";
 
+/// What stands before the words of one that has some.
+const PICTURE_OF: &str = "picture: ";
+
 /// A page of the web, which a browser may open: `https://…` or `http://…`.
 ///
 /// Its address may be what somebody wrote, so its `Debug` does not say it. A clone shares the address, which can be long
@@ -267,9 +270,16 @@ impl<'n> Reader<'n> {
             Tag::Emphasis => self.emphasis += 1,
             Tag::Strong => self.strong += 1,
             Tag::Strikethrough => self.struck += 1,
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+            Tag::Link { dest_url, .. } => {
                 self.work += dest_url.len();
                 self.links.push((WebPage::new(&dest_url), self.spans.len()));
+            }
+            Tag::Image { dest_url, .. } => {
+                self.work += dest_url.len();
+                self.links.push((WebPage::new(&dest_url), self.spans.len()));
+                // Before its words, and not once they are read: those of many pictures in each other would be moved again
+                // and again.
+                self.push(PICTURE_OF, self.style(), self.link());
             }
             Tag::Paragraph | Tag::Heading { .. } | Tag::Table(_) => {
                 self.end_the_block(What::Text);
@@ -348,8 +358,9 @@ impl<'n> Reader<'n> {
                 if self
                     .links
                     .last()
-                    .is_some_and(|(_, spans)| *spans == self.spans.len())
+                    .is_some_and(|(_, spans)| spans + 1 == self.spans.len())
                 {
+                    self.spans.pop();
                     self.push(PICTURE, self.style(), self.link());
                 }
                 self.links.pop();
@@ -491,7 +502,14 @@ impl<'n> Reader<'n> {
         } else if name.eq_ignore_ascii_case("img") {
             let page = attribute(tag, "src").map(|it| it.replace("&amp;", "&"));
             let page = page.as_deref().and_then(WebPage::new);
-            self.push(PICTURE, self.style(), page.or_else(|| self.link()));
+            let page = page.or_else(|| self.link());
+            match attribute(tag, "alt").map(str::trim) {
+                Some(says) if !says.is_empty() => {
+                    self.push(PICTURE_OF, self.style(), page.clone());
+                    self.push(&says.replace("&amp;", "&"), self.style(), page);
+                }
+                Some(_) | None => self.push(PICTURE, self.style(), page),
+            }
         }
     }
 
@@ -747,7 +765,9 @@ mod tests {
         );
         assert_eq!(
             lines("![a picture](https://example.com/p.png) ![](https://example.com/q.png)"),
-            ["[a picture](https://example.com/p.png) [picture](https://example.com/q.png)"]
+            [
+                "[picture: ](https://example.com/p.png)[a picture](https://example.com/p.png) [picture](https://example.com/q.png)"
+            ]
         );
     }
 
@@ -755,7 +775,7 @@ mod tests {
     fn a_picture_in_html_is_a_word_with_its_link_and_a_lone_sign_loses_nothing() {
         let page = "https://example.com/p.png";
         for pasted in [
-            format!("<img width=\"100\" alt='x' src=\"{page}\" />"),
+            format!("<img width=\"100\" alt=' ' src=\"{page}\" />"),
             format!("Look: <IMG src={page}>"),
         ] {
             let shown = lines(&pasted).concat();
