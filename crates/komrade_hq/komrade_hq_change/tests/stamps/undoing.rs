@@ -406,6 +406,59 @@ fn the_words_of_a_field_leave_the_ones_that_came_there_since_i_opened_it() {
 }
 
 #[test]
+fn the_field_opens_with_what_is_there_once_an_undo_that_waits_is_done() {
+    let stamp = Some(StampKind::PutBack);
+    let field = |hq: &Desktop| hq.files().words.as_ref().unwrap().words.as_str().to_owned();
+    // Review answered my words before I took them back, or not yet.
+    for was_answered in [true, false] {
+        let mut hq = Desktop::in_one_column();
+        hq.clicks(unified(2, 0));
+        hq.key("d");
+        hq.key("c");
+        hq.types(MY_WORDS);
+        let waits = if was_answered {
+            hq.key("enter");
+            takes_back(&mut hq)
+        } else {
+            let writes = hq.run(ChangeCommand::KeepWords);
+            assert_eq!(takes_back(&mut hq), []);
+            writes
+        };
+
+        hq.key("c");
+        assert_eq!(field(&hq), "");
+        hq.types("Others");
+        assert!(asked(&hq.key("enter")).is_empty(), "it waits");
+        let events = hq.answered(waits);
+        assert_eq!(said(&events), None);
+        let [(_, kind, words)] = &stamps(&hq)[..] else {
+            panic!("one stamp is there");
+        };
+        assert_eq!((*kind, words.as_deref()), (stamp, Some("Others")));
+    }
+}
+
+#[test]
+fn the_field_opens_empty_when_what_is_there_is_about_to_go() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("c");
+    hq.types(MY_WORDS);
+    hq.key("enter");
+    let goes = takes_back(&mut hq);
+
+    hq.key("c");
+    hq.types("Others");
+    assert!(asked(&hq.key("enter")).is_empty(), "it waits");
+    let events = hq.answered(goes);
+    assert_eq!(said(&events), None);
+    let [(_, None, Some(words))] = &stamps(&hq)[..] else {
+        panic!("my words are there alone");
+    };
+    assert_eq!(words, "Others");
+}
+
+#[test]
 fn the_first_words_on_a_place_leave_the_ones_that_came_there_since_i_opened_the_field() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(2, 0));
