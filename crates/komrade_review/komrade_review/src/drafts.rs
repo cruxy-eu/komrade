@@ -9,13 +9,14 @@ use komrade_review_diff::{Anchor, AnchorError, FileSides, FileStatus, Patch, Sid
 
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
+use crate::content::{ChangeThreads, ThreadNow};
 use crate::contracts::ReadError;
 use crate::files::{ChangedFile, FilesAtHead};
 use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
-    Changed, CommentError, CommentId, FileHash, NewComment, NoSuchRequest, Places, ResolvedBy,
-    ReviewLog, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
+    Changed, CommentError, CommentId, EndError, FileHash, NewComment, Places, Resolver, ReviewLog,
+    Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
 };
 use crate::stamp::Says;
 use crate::vocabulary::{CommitId, Timestamp};
@@ -42,13 +43,13 @@ pub enum DraftRequest {
     RestoreComment {
         thread: Box<Thread>,
     },
-    ResolveComment {
-        comment: CommentId,
-        by: ResolvedBy,
+    ResolveThread {
+        thread: NamedThread,
+        by: Resolver,
     },
-    /// Ask again for what a resolved comment asked for.
+    /// Ask again for what the comment of a resolved thread asked for.
     AskAgain {
-        comment: CommentId,
+        thread: ThreadId,
     },
     /// Put what was not sent on its way to `to`, under `request`.
     TakeCommentsToSend {
@@ -59,6 +60,14 @@ pub enum DraftRequest {
         request: RequestId,
         how: SendingEnded,
     },
+}
+
+/// What names a thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedThread {
+    Thread(ThreadId),
+    /// The thread of a comment, whose number is the one that an agent reads.
+    OfComment(CommentId),
 }
 
 /// What became of a [`DraftRequest`].
@@ -99,7 +108,7 @@ pub enum DraftError {
     #[error("{error}")]
     NotTaken { error: TakeError },
     #[error("{error}")]
-    NoSuchRequest { error: NoSuchRequest },
+    NotEnded { error: EndError },
 }
 
 /// A file of a change on one of its sides.
@@ -125,8 +134,17 @@ pub(crate) enum WithoutFiles {
     Refused,
 }
 
+/// Whether review knows a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KnownChange {
+    Known,
+    /// It is gone, or never was: only a log that is kept is one of a change.
+    Unknown,
+}
+
 /// What review knows of a change where its draft is about it.
 pub(crate) struct About<'a> {
+    pub(crate) change: KnownChange,
     /// The files that review holds at the head of its pull request.
     pub(crate) files: Option<&'a Arc<FilesAtHead>>,
     /// Whether they come, while it holds none.
@@ -179,8 +197,9 @@ struct Draft {
 
 #[derive(Debug, Clone)]
 struct Saving {
-    /// What is kept.
+    /// What is kept, and where its threads sit.
     before: ReviewLog,
+    places: Places,
     then: ThenAnswer,
 }
 
@@ -259,14 +278,29 @@ impl Drafts {
     /// What is held of `change`: its log, and where its threads sit.
     pub(crate) fn get(&self, change: &ChangeId) -> Option<(&ReviewLog, &Places)> {
         match self.held.get(change)? {
-            Held::Loaded(draft) => {
-                // What is being saved is not said to be there.
-                let saving = draft.saving.as_ref();
-                let log = saving.map_or(&draft.log, |saving| &saving.before);
-                Some((log, &draft.placing.places))
-            }
+            // What is being saved is not said to be there.
+            Held::Loaded(draft) => Some(match &draft.saving {
+                Some(saving) => (&saving.before, &saving.places),
+                None => (&draft.log, &draft.placing.places),
+            }),
             Held::Loading { .. } | Held::NotLoaded => None,
         }
+    }
+
+    /// The threads of `change` for whoever looks at it.
+    pub(crate) fn threads(&self, change: &ChangeId) -> ChangeThreads {
+        if let Some(Held::NotLoaded) = self.held.get(change) {
+            return ChangeThreads::NotRead;
+        }
+        let Some((log, places)) = self.get(change) else {
+            return ChangeThreads::Loading;
+        };
+        let threads = log.threads().map(|thread| ThreadNow {
+            thread: thread.clone(),
+            stands: log.stands(thread),
+            sits: places.get(&thread.id).cloned(),
+        });
+        ChangeThreads::Ready(threads.collect())
     }
 
     /// The store said which logs it keeps.
@@ -326,12 +360,19 @@ impl Drafts {
             }
             Some(Held::NotLoaded) | None => Vec::new(),
         };
-        outputs.extend(ids.into_iter().map(|id| Output::AnswerDraft {
-            id,
-            answer: Err(DraftError::UnknownChange {
-                change: change.clone(),
-            }),
-        }));
+        refuse_unknown(change, ids, outputs);
+    }
+
+    /// Nothing is kept of `change`, which review does not know: holds no log of it, or any name would leave one.
+    fn forget_unknown(
+        &mut self,
+        change: &ChangeId,
+        waiting: Vec<(Ticket, DraftRequest)>,
+        outputs: &mut Vec<Output>,
+    ) {
+        self.held.remove(change);
+        self.kept.remove(change);
+        refuse_unknown(change, waiting.into_iter().map(|(id, _)| id), outputs);
     }
 
     /// The store kept what it was handed of `change`, or could not.
@@ -405,6 +446,10 @@ impl Drafts {
             }));
             return;
         };
+        if log.is_none() && about.change == KnownChange::Unknown {
+            self.forget_unknown(change, waiting, outputs);
+            return;
+        }
         let mut draft = Box::new(Draft {
             log: log.map_or_else(|| ReviewLog::new(change.clone()), |log| *log),
             placing: Placing::default(),
@@ -438,6 +483,9 @@ impl Drafts {
 
     /// What review holds of `change` may be other files now: asks for its log, and for the files of the threads that
     /// were not placed in them.
+    ///
+    /// Of a change that is gone, only a log that is kept is asked for: with nothing to hold after it, the answer would
+    /// lead to the same question again.
     pub(crate) fn follow(
         &mut self,
         change: &ChangeId,
@@ -446,7 +494,11 @@ impl Drafts {
         outputs: &mut Vec<Output>,
     ) {
         match self.held.get_mut(change) {
-            None => self.load(change, Vec::new(), outputs),
+            None => {
+                if about.change == KnownChange::Known || self.kept.contains_key(change) {
+                    self.load(change, Vec::new(), outputs);
+                }
+            }
             Some(Held::Loaded(draft)) => draft.go_on(about, now, outputs),
             Some(Held::Loading { .. } | Held::NotLoaded) => {}
         }
@@ -462,6 +514,19 @@ impl Drafts {
             Some(Held::Loading { .. }) | None => {}
         }
     }
+}
+
+fn refuse_unknown(
+    change: &ChangeId,
+    ids: impl IntoIterator<Item = Ticket>,
+    outputs: &mut Vec<Output>,
+) {
+    outputs.extend(ids.into_iter().map(|id| Output::AnswerDraft {
+        id,
+        answer: Err(DraftError::UnknownChange {
+            change: change.clone(),
+        }),
+    }));
 }
 
 /// The store could not say what it keeps of a change.
@@ -588,7 +653,7 @@ impl Draft {
         match self.placing.place(self.log.threads(), patch, read) {
             Newly::NonePlaced => {}
             Newly::Placed => {
-                let before = self.log.clone();
+                let before = (self.log.clone(), self.placing.places.clone());
                 self.log.settle(&mut self.placing.places, now);
                 self.save(before, ThenAnswer::Nobody, outputs);
             }
@@ -606,7 +671,7 @@ impl Draft {
         while self.saving.is_none()
             && let Some((id, request)) = self.queue.pop_front()
         {
-            let before = self.log.clone();
+            let before = (self.log.clone(), self.placing.places.clone());
             let answer = match self.wait_for_files(&request, read, about, outputs) {
                 Ok(Next::Later) => {
                     self.queue.push_front((id, request));
@@ -620,10 +685,19 @@ impl Draft {
     }
 
     /// Saves the log when it is another one than `before`, and answers once it is kept. Otherwise it answers at once.
-    fn save(&mut self, before: ReviewLog, then: ThenAnswer, outputs: &mut Vec<Output>) {
+    fn save(
+        &mut self,
+        (before, places): (ReviewLog, Places),
+        then: ThenAnswer,
+        outputs: &mut Vec<Output>,
+    ) {
         if self.log != before {
             outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
-            self.saving = Some(Saving { before, then });
+            self.saving = Some(Saving {
+                before,
+                places,
+                then,
+            });
         } else if let ThenAnswer::One(id, answer) = then {
             outputs.push(Output::AnswerDraft { id, answer });
         }
@@ -636,7 +710,12 @@ impl Draft {
         now: Timestamp,
         outputs: &mut Vec<Output>,
     ) {
-        let Some(Saving { before, then }) = self.saving.take() else {
+        let Some(Saving {
+            before,
+            places,
+            then,
+        }) = self.saving.take()
+        else {
             return;
         };
         match (then, saved) {
@@ -648,7 +727,11 @@ impl Draft {
             (ThenAnswer::One(id, _), Err(ReviewLogNotSaved)) => {
                 let change = before.change().clone();
                 self.log = before;
-                self.forget_places();
+                if self.placing.range.is_some() {
+                    // Otherwise the places were forgotten meanwhile, and are read again.
+                    self.placing.places = places;
+                }
+                self.reading = None;
                 let answer = Err(DraftError::NotSaved { change });
                 outputs.push(Output::AnswerDraft { id, answer });
             }
@@ -730,7 +813,7 @@ impl Draft {
             DraftRequest::TakeCommentsToSend { .. } => files.map(|_| BTreeSet::new()),
             DraftRequest::ChangeComment { .. }
             | DraftRequest::DeleteComment { .. }
-            | DraftRequest::ResolveComment { .. }
+            | DraftRequest::ResolveThread { .. }
             | DraftRequest::AskAgain { .. }
             | DraftRequest::EndSending { .. } => Ok(BTreeSet::new()),
         }
@@ -772,12 +855,20 @@ impl Draft {
                 let gone = log.delete(comment, places).map_err(not_done)?;
                 Ok(DraftAnswer::Deleted(Box::new(gone)))
             }
-            DraftRequest::ResolveComment { comment, by } => {
-                let resolved = log.resolve(comment, by, now).map_err(not_done)?;
+            DraftRequest::ResolveThread { thread, by } => {
+                let thread = match thread {
+                    NamedThread::Thread(thread) => Ok(thread),
+                    NamedThread::OfComment(comment) => {
+                        let thread = log.thread_of(comment).map(|it| it.id);
+                        thread.ok_or(CommentError::NoSuchComment { comment })
+                    }
+                };
+                let resolved = thread.and_then(|it| log.resolve(it, &by, now));
+                let resolved = resolved.map_err(not_done)?;
                 Ok(DraftAnswer::Resolved(Box::new(resolved)))
             }
-            DraftRequest::AskAgain { comment } => {
-                let again = log.ask_again(comment, places, now);
+            DraftRequest::AskAgain { thread } => {
+                let again = log.ask_again(thread, places, now);
                 again.map(changed).map_err(not_done)
             }
             DraftRequest::TakeCommentsToSend { request, to } => {
@@ -800,7 +891,7 @@ impl Draft {
                 let ended = log.end_sending(&request, how, places, now);
                 ended
                     .map(DraftAnswer::Ended)
-                    .map_err(|error| DraftError::NoSuchRequest { error })
+                    .map_err(|error| DraftError::NotEnded { error })
             }
         }
     }

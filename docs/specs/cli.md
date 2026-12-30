@@ -263,6 +263,17 @@ All are built.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
 
+## Stamps
+
+| Command | Does |
+|---|---|
+| `komrade stamp resolve --change <repository>:<branch> <number>` | Marks a [stamp](domains/reviewing.md#what-an-agent-does-with-stamps) as resolved, by its number in the message, as `komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14`. |
+
+It is for the agent that did what the stamp asks, and the message with the stamp has it whole.
+It is built.
+Asked twice, it says the same.
+A stamp that was sent to another workspace is refused, and so is one that was not sent.
+
 ## Orchestration
 
 | Command | Does |

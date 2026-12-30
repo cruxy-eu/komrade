@@ -26,7 +26,7 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_session::SessionsEvent;
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
-use komrade_walkie_talkie::WalkieTalkieEvent;
+use komrade_walkie_talkie::{Body, WalkieTalkieEvent};
 use komrade_walkie_talkie_server::{
     WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieFeature, WalkieTalkieServer,
 };
@@ -194,7 +194,7 @@ impl Control {
             .await
             .or_raise(|| ControlError::BusUnreachable)?;
         let plane = &mut self.plane;
-        let (review, events) = ReviewServer::start(context, self.run);
+        let (review, events) = ReviewServer::start(context, self.run, Body::LARGEST);
         let not_mounted = || ControlError::NotMounted { feature: "review" };
         plane.mount(review.clone()).or_raise(not_mounted)?;
         plane
@@ -836,8 +836,9 @@ pub(crate) mod tests {
 
     use chrono::TimeZone;
     use komrade_archive_sqlite::SqliteArchive;
-    use komrade_control_api::StreamMessage;
+    use komrade_control_api::{Actor, StreamMessage, Token};
     use komrade_control_client::{ControlClient, ControlClientConfiguration};
+    use komrade_control_server::{NotProven, Peer, Proofs};
     use komrade_events::MemoryBus;
     use komrade_journal::MemoryJournalStore;
     use komrade_journal_client::{self as journal_wire, JournalChange, JournalClient};
@@ -936,13 +937,13 @@ pub(crate) mod tests {
             clones: MemoryClones::default(),
             stores: MemoryStores::new(),
         };
-        ReviewServer::start(context, RunId::from_random_bits(1)).0
+        ReviewServer::start(context, RunId::from_random_bits(1), Body::LARGEST).0
     }
 
     /// Review over what is in memory, with this forge.
     pub(crate) fn review_with(feed: MemoryFeed) -> ReviewServer {
         let context = Memory::with_the_worktree([feed], MemoryStores::new());
-        ReviewServer::start(context, RunId::from_random_bits(1)).0
+        ReviewServer::start(context, RunId::from_random_bits(1), Body::LARGEST).0
     }
 
     pub(crate) fn nine() -> Timestamp {
@@ -985,6 +986,21 @@ pub(crate) mod tests {
         }
     }
 
+    /// No agent runs these tests.
+    struct NoAgentAsks;
+
+    impl Proofs for NoAgentAsks {
+        async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+            Err(NotProven::DoesNotHold {
+                reason: "this daemon gives out no tokens".to_owned(),
+            })
+        }
+
+        async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+            Ok(None)
+        }
+    }
+
     /// A control plane that is served on a socket, and a client of review on it.
     struct Served {
         client: ReviewClient,
@@ -1005,15 +1021,23 @@ pub(crate) mod tests {
     }
 
     fn serve(control: Control, socket: &Path) -> Served {
-        let (router, streams) = control.into_router();
-        let listener = UnixListener::bind(socket).unwrap();
-        tokio::spawn(async move { axum::serve(listener, router).await });
-        let control =
-            ControlClient::new(ControlClientConfiguration::new(socket.to_path_buf())).unwrap();
+        let (control, streams) = serve_to_me(control, socket);
         Served {
             client: ReviewClient::new(control),
             _streams: streams,
         }
+    }
+
+    /// The control plane on `socket`, as the daemon serves it, for whom no agent runs.
+    fn serve_to_me(mut control: Control, socket: &Path) -> (ControlClient, ControlStreams) {
+        control.plane.prove_with(NoAgentAsks);
+        let (router, streams) = control.into_router();
+        let listener = UnixListener::bind(socket).unwrap();
+        let router = router.into_make_service_with_connect_info::<Peer>();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        let client =
+            ControlClient::new(ControlClientConfiguration::new(socket.to_path_buf())).unwrap();
+        (client, streams)
     }
 
     /// The inbox as a follower of `client` holds it once it is `done`.
@@ -1716,11 +1740,7 @@ pub(crate) mod tests {
                 .with_fleet(KeptFleet(archive.clone(), Fleet::default()), bus)
                 .await
                 .unwrap();
-            let (router, streams) = control.into_router();
-            let listener = UnixListener::bind(&socket).unwrap();
-            tokio::spawn(async move { axum::serve(listener, router).await });
-            let client = ControlClient::new(ControlClientConfiguration::new(socket)).unwrap();
-            (client, streams)
+            serve_to_me(control, &socket)
         };
         let coded = |code: Option<&str>| vec![code.map(str::to_owned)];
         let (first, _first_streams) = serve("first.sock").await;

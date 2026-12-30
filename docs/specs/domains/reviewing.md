@@ -375,7 +375,7 @@ The comments of the draft that have no stamp go along.
 
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
-- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent to [reply once](#what-an-agent-does-with-stamps), when it is through.
+- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent for [no report](#what-an-agent-does-with-stamps).
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
@@ -388,10 +388,9 @@ The comments of the draft that have no stamp go along.
 ```
 2 stamps on komrade#104, at 4be1c07.
 Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
-Do what each stamp says, and change nothing else. Skip what is resolved already.
-Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change komrade#104 <number>`.
-When that is refused, go on and say so in your reply.
-Reply once when you are through: what the stamps ask you to say, and which ones you did not do and why. Leave those open.
+Do what each of them says, and change nothing else. Skip what is resolved already.
+Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
+Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
     | let data = self.feed.snapshot();
@@ -415,6 +414,7 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
   A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
+  When one window learned that it was refused and another one sent it after that, it was sent, and does not go again.
 - **When the app does not learn how it ended, nothing ended.**
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
@@ -437,10 +437,15 @@ I see that in the code, so a stamp has no answer of its own.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
 - *Assumed*: **all of that is one text**, the reply to that message.
-  When there is nothing to say, it says that it is through.
+  When there is nothing to say, it sends none: nobody asks an agent for a report.
 - *Assumed*: **it resolves with a command**, `komrade stamp resolve`, which the message gives whole.
+  It names the change by its repository and its branch, so it needs no pull request.
+  When the name of the branch has a character that does not show, the message says so in place of the command, and I resolve what it did: what stood there would name another branch.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
-- *Assumed*: **a session resolves only what was sent**, and what is [on its way](#stamps) too.
+- *Assumed*: **a session resolves only what was sent to it or to its workspace**, and what is [on its way](#stamps) there too.
+  Any session of the workspace may, so another one can go on with the work.
+  The log keeps the address that each comment was sent to.
+  A session that was renamed after stamps went to its own address is refused.
   It knows the number, so the message arrived. That ends the sending of this one alone.
 - *Assumed*: **the log keeps who resolved a stamp**, and when it was not done I can [open it again](hq.md#the-list-of-stamps).
   That makes a new stamp in my draft, with the same place, kind and words and a number of its own, and the old one stays resolved.

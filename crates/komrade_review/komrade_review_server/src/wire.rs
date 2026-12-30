@@ -178,6 +178,7 @@ pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
         heads: heads(&content.heads),
         state: content.state.map(read_state),
         files: files(&content.files),
+        threads: crate::drafts::threads(&content.threads),
     }
 }
 
@@ -209,6 +210,9 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
             heads: self::heads(heads),
             state: state.map(read_state),
         }),
+        ChangeUpdate::Threads(now) => api::ContentChange::ThreadsChanged {
+            threads: crate::drafts::threads(now),
+        },
         ChangeUpdate::Left => api::ContentChange::Left,
     }
 }

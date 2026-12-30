@@ -187,7 +187,7 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
 | Resolved stamps stay in the list under a folded line, with who did it. Opening one again makes a new stamp that names it. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
-| An agent resolves with `komrade stamp resolve`, by the number of the stamp in its review log, and only what was sent. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
+| An agent resolves with `komrade stamp resolve`, by the number of the stamp in its review log, and only what was sent to it or to its workspace. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
 
 #### A key for the ring
 

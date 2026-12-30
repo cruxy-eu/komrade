@@ -6,6 +6,7 @@ use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sid
 use komrade_text::several_lines;
 
 use super::{Sits, Thread, ToSend};
+use crate::change::ChangeId;
 use crate::stamp::{Given, StampKind, Words};
 
 /// How many lines of a range are shown.
@@ -14,8 +15,11 @@ const LINES_SHOWN: usize = 10;
 /// How many characters of a line are shown.
 const CHARACTERS_SHOWN: usize = 200;
 
-/// `threads` with where each is now.
-pub(super) fn text(send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
+/// In place of the command, for a branch that has another name than the one that would be read here.
+const NO_COMMAND: &str = "Mark nothing as resolved, I do that myself: the name of the branch has a character that does not show, so no command for it can stand here.";
+
+/// `threads` of `change` with where each is now.
+pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
     let mut text = Text(String::new());
     let is_stamp = |(it, _): &(&Thread, &Sits)| it.comment.says.stamp().is_some();
     let what = match (threads.iter().all(is_stamp), threads.len()) {
@@ -36,10 +40,36 @@ pub(super) fn text(send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
     }
     text.line(match is_one {
         true => "Do what it says, and change nothing else.",
-        false => "Do what each of them says, and change nothing else.",
+        false => {
+            "Do what each of them says, and change nothing else. Skip what is resolved already."
+        }
     });
-    text.line("Commit what you change.");
-    text.line("Reply once when you are through: what they ask you to say, and which ones you did not do and why.");
+    let resolve = named(change).map(|it| format!("komrade stamp resolve --change {it}"));
+    match (threads, resolve) {
+        ([_], None) => {
+            text.line(format_args!("Commit what you change. {NO_COMMAND}"));
+            text.line(
+                "Reply only with what it asks you to say, or when you did not do it, with why.",
+            );
+        }
+        (_, None) => {
+            text.line(format_args!("Commit what you change. {NO_COMMAND}"));
+            text.line("Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do, and why.");
+        }
+        ([(thread, _)], Some(resolve)) => {
+            let number = thread.comment.id.0;
+            text.line(format_args!(
+                "Commit what you change. Then mark it as resolved, and not before: `{resolve} {number}`."
+            ));
+            text.line("Reply only with what it asks you to say, or when you did not do it or the command was refused, with why. Leave it open when you did not do it.");
+        }
+        (_, Some(resolve)) => {
+            text.line(format_args!(
+                "Commit what you change. Then mark each one that you did as resolved, and not before: `{resolve} <number>`."
+            ));
+            text.line("Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.");
+        }
+    }
     let mut words = threads.iter().filter_map(|(it, _)| it.comment.says.words());
     if words.any(|words| words.given() == Given::Spoken) {
         text.line("What follows \"I said\" was spoken, so a name in it may be spelled wrong.");
@@ -55,6 +85,20 @@ pub(super) fn text(send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
 /// stay.
 fn in_one_line(code: &str) -> String {
     several_lines(code).replace('\n', " ")
+}
+
+/// `change` as the command takes it, as one word of a shell. Whoever made a branch chose its name. `None` when that
+/// has something in it that does not show: without it, it would name another branch.
+fn named(change: &ChangeId) -> Option<String> {
+    let name = format!("{}:{}", change.repository, change.branch);
+    if in_one_line(&name) != name {
+        return None;
+    }
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "/:._-".contains(c);
+    Some(match name.chars().all(is_plain) {
+        true => name,
+        false => format!("'{}'", name.replace('\'', r"'\''")),
+    })
 }
 
 struct Text(String);

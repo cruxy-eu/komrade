@@ -511,7 +511,7 @@ They teach any agent komrade's CLI, in the agent's own terms, and an agent loads
 
 | Skill | Teaches | Built |
 |---|---|---|
-| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. | Yes |
+| `mail` | Mail with other agents and with me: `komrade radio check`, `send` and `reply`, asking another agent, and waiting for the reply. And what to do with [stamps](../domains/reviewing.md#what-an-agent-does-with-stamps): `komrade stamp resolve`. | Yes |
 | `ask-user` | [A question to me](../domains/walkie-talkie.md#a-question-to-me), with `komrade ask` or in a dialog, that I can decide in seconds, when to ask none, and where to ask. | Yes |
 | `workspace` | Who the agent is, with `komrade whoami`: its address, its workspace and its project. `komrade workspace add-repo <workspace> <repo>`, with the address that `whoami` prints, because `.` is the workspace of the directory it is in, when the work turns out to touch another repository of the project. | Yes |
 | For a worker | `komrade done` with an outcome and a short report, once, and `komrade whoami`, which prints its task and its dispatch too then. | With [orchestration](../plan.md) |

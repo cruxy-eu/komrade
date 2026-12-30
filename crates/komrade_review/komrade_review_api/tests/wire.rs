@@ -9,12 +9,14 @@ use komrade_control_api::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
-    Adoption, Attachment, BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch,
-    CheckedPullRequest, CheckoutAt, Checks, Concern, CountedInbox, FileAtHead, FileText,
-    ForgeError, Group, Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread,
-    MergedDetails, PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError,
-    ReadState, Refresh, RefreshError, Review, ReviewOperation, Row, Source, SourceStatus,
-    Timestamp, UnmergedState, Unread,
+    AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
+    CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
+    CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
+    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkUnread, MergedDetails,
+    PullRequest, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh,
+    RefreshError, ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation,
+    Row, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend,
+    Thread, Timestamp, UnmergedState, Unread, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -328,7 +330,60 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
         ReviewOperation::ReadItemText(_) => ReadItemText::NAME,
         ReviewOperation::ReadFile(_) => ReadFile::NAME,
+        ReviewOperation::AddComment(_) => AddComment::NAME,
+        ReviewOperation::ChangeComment(_) => ChangeComment::NAME,
+        ReviewOperation::DeleteComment(_) => DeleteComment::NAME,
+        ReviewOperation::RestoreComment(_) => RestoreComment::NAME,
+        ReviewOperation::ResolveThread(_) => ResolveThread::NAME,
+        ReviewOperation::ReopenThread(_) => ReopenThread::NAME,
+        ReviewOperation::TakeCommentsToSend(_) => TakeCommentsToSend::NAME,
+        ReviewOperation::EndSending(_) => EndSending::NAME,
     }
+}
+
+mod common;
+
+use common::{thread, thread_json};
+
+/// The JSON of each operation on what I write, as a client sends it.
+fn draft_json(name: &str) -> Value {
+    let what = match name {
+        AddComment::NAME => json!({
+            "head": HEAD,
+            "path": "a.rs",
+            "place": { "old": { "start": 2, "count": 3 }, "new": { "start": 4, "count": 1, "columns": { "first": 2, "last": 6 } } },
+            "says": { "stamp": "prove-it", "words": { "text": "on a slow line", "given": "typed" } },
+        }),
+        ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
+        DeleteComment::NAME => json!({ "comment": 5 }),
+        RestoreComment::NAME => json!({ "thread": thread_json(&json!({ "state": "not-sent" })) }),
+        ResolveThread::NAME => json!({ "comment": 5 }),
+        ReopenThread::NAME => json!({ "thread": 4 }),
+        TakeCommentsToSend::NAME => {
+            json!({ "request": "r-00000001", "address": "claude@widgets/one" })
+        }
+        EndSending::NAME => {
+            json!({ "request": "r-00000001", "ended": { "how": "sent", "message": "msg-7f3a9c-813" } })
+        }
+        other => panic!("{other} is no operation on what I write"),
+    };
+    let mut operation =
+        json!({ "operation": name, "repository": WIDGETS, "branch": "feature/one" });
+    let what = what.as_object().unwrap().clone();
+    operation.as_object_mut().unwrap().extend(what);
+    operation
+}
+
+/// The operation `O` as it is written, which is its [`draft_json`].
+fn draft_operation<O>() -> String
+where
+    O: Operation + serde::Serialize + serde::de::DeserializeOwned,
+{
+    let json = draft_json(O::NAME);
+    let read: O = serde_json::from_value(json.clone()).unwrap();
+    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
+    assert_eq!(written, json);
+    written.to_string()
 }
 
 fn mark_read() -> MarkRead {
@@ -397,6 +452,17 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             ReadFile::NAME,
             serde_json::to_string(&OperationRequest::new(&read_file())).unwrap(),
         ),
+        (AddComment::NAME, draft_operation::<AddComment>()),
+        (ChangeComment::NAME, draft_operation::<ChangeComment>()),
+        (DeleteComment::NAME, draft_operation::<DeleteComment>()),
+        (RestoreComment::NAME, draft_operation::<RestoreComment>()),
+        (ResolveThread::NAME, draft_operation::<ResolveThread>()),
+        (ReopenThread::NAME, draft_operation::<ReopenThread>()),
+        (
+            TakeCommentsToSend::NAME,
+            draft_operation::<TakeCommentsToSend>(),
+        ),
+        (EndSending::NAME, draft_operation::<EndSending>()),
     ];
 
     for (sent, body) in &every_operation {
@@ -1014,5 +1080,115 @@ fn a_file_is_asked_for_by_its_head_and_its_path_and_answered_by_its_kind() {
             serde_json::from_value::<ReadFileError>(json).unwrap(),
             error
         );
+    }
+}
+
+#[test]
+fn what_is_done_with_my_comments_answers_with_whole_threads_or_with_what_to_send() {
+    let changed = Changed {
+        thread: thread(Stands::NotSent),
+        before: None,
+    };
+    let not_sent = thread_json(&json!({ "state": "not-sent" }));
+    assert_eq!(round_trip(&changed), json!({ "thread": not_sent }));
+
+    let session = ResolvedBy::Session("a1b2c3d4".into());
+    let at = chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap();
+    let message = Some("msg-7f3a9c-813".parse().unwrap());
+    for (stands, json) in [
+        (Stands::OnItsWay, json!({ "state": "on-its-way" })),
+        (
+            Stands::Sent {
+                message: message.clone(),
+            },
+            json!({ "state": "sent", "message": "msg-7f3a9c-813" }),
+        ),
+        (
+            Stands::Resolved {
+                by: session,
+                at,
+                message,
+            },
+            json!({
+                "state": "resolved",
+                "by": { "session": "a1b2c3d4" },
+                "at": NINE_O_CLOCK,
+                "message": "msg-7f3a9c-813",
+            }),
+        ),
+    ] {
+        assert_eq!(round_trip(&stands), json);
+    }
+    assert_eq!(
+        round_trip(&SendingEnded::Sent { message: None }),
+        json!({ "how": "sent" })
+    );
+    assert_eq!(
+        round_trip(&SendingEnded::Refused),
+        json!({ "how": "refused" })
+    );
+
+    let sending = Sending {
+        request: "r-00000001".into(),
+        address: "claude@widgets/one".parse().unwrap(),
+        text: WrittenText::new("5. PUT BACK"),
+        comments: vec![5],
+    };
+    assert_eq!(
+        round_trip(&sending),
+        json!({
+            "request": "r-00000001",
+            "address": "claude@widgets/one",
+            "text": "5. PUT BACK",
+            "comments": [5],
+        })
+    );
+}
+
+#[test]
+fn a_stamp_of_a_kind_that_a_client_does_not_know_leaves_the_thread_there() {
+    let mut json = thread_json(&json!({ "state": "not-sent" }));
+    json["comment"]["stamp"]["kind"] = json!("later");
+    let read: Thread = serde_json::from_value(json).unwrap();
+    let stamp = read.comment.stamp.unwrap();
+    assert_eq!(stamp.kind, StampKind::Unknown);
+}
+
+#[test]
+fn nothing_that_i_wrote_and_no_code_is_in_what_is_logged() {
+    let logged = format!("{:?}", thread(Stands::NotSent));
+    for secret in ["the notes are needed", "# Notes", "\"notes\""] {
+        assert!(!logged.contains(secret), "{logged}");
+    }
+}
+
+#[test]
+fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
+    for (error, json) in [
+        (DraftError::NotYours, json!({ "error": "not-yours" })),
+        (DraftError::NotSaved, json!({ "error": "not-saved" })),
+        (
+            DraftError::AnotherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "another-head", "head": "1", "now": "2" }),
+        ),
+        (
+            DraftError::NoSuchThread { thread: 4 },
+            json!({ "error": "no-such-thread", "thread": 4 }),
+        ),
+        (
+            DraftError::TooLong { most: 1, given: 2 },
+            json!({ "error": "too-long", "most": 1, "given": 2 }),
+        ),
+        (
+            DraftError::EndedOtherwise {
+                request: "r-00000001".into(),
+            },
+            json!({ "error": "ended-otherwise", "request": "r-00000001" }),
+        ),
+    ] {
+        assert_eq!(round_trip(&error), json);
     }
 }

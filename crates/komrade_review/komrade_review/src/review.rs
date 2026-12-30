@@ -10,11 +10,13 @@ use crate::change::ChangeId;
 use crate::changes::{Known, KnownChanges};
 use crate::checkout::{BranchesStated, Looked, StatedBranches};
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
-use crate::content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
+use crate::content::{
+    ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
+};
 use crate::contracts::{FeedError, FetchError};
 use crate::drafts::{
     About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
-    ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
+    KnownChange, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
 };
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -58,16 +60,13 @@ impl ReviewConfig {
     /// has a time of its own.
     pub const CHECKED_AT_ONCE: usize = 50;
 
-    /// How many bytes a message to an agent has at most, until someone sets it: as many as the mail takes.
-    pub const LONGEST_MESSAGE: usize = 64 * 1024;
-
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
             forges: forges.into_iter().collect(),
             kept_changes: Self::KEPT_CHANGES,
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
-            longest_message: Self::LONGEST_MESSAGE,
+            longest_message: usize::MAX,
         }
     }
 
@@ -794,7 +793,7 @@ impl Review {
                     request,
                     DraftRequest::TakeCommentsToSend { .. }
                         | DraftRequest::EndSending { .. }
-                        | DraftRequest::ResolveComment { .. }
+                        | DraftRequest::ResolveThread { .. }
                 );
                 if self.changes.get(&change).is_some() || is_about_what_was_sent {
                     let about = about(&self.config, &self.contents, &self.files, &change);
@@ -896,6 +895,7 @@ impl Review {
         let content = self.contents.get(change)?;
         Some(ChangeContent {
             state: self.read_state(change, &content.heads, unread),
+            threads: self.drafts.threads(change),
             ..content.clone()
         })
     }
@@ -1164,6 +1164,7 @@ impl Review {
             let about = about(&self.config, &self.contents, &self.files, &change);
             self.drafts.follow(&change, &about, now, outputs);
         }
+        self.follow_up_threads(outputs);
         self.follow_up_looks(outputs);
         self.follow_up_merges(now, outputs);
         self.follow_up_marks(now, outputs);
@@ -1306,9 +1307,13 @@ impl Review {
         let followers: Vec<(ChangeId, ChangeHead)> =
             self.change_followers.keys().cloned().collect();
         for (change, unread) in followers {
-            let now = self.content(&change, unread);
+            let mut now = self.content(&change, unread);
             let key = (change.clone(), unread);
             let was = self.told.get(&key);
+            if let Some(now) = &mut now {
+                // Its files are followed first: `follow_up_threads` says what became of them.
+                now.threads = was.map(|was| was.threads.clone()).unwrap_or_default();
+            }
             let mut updates = Vec::new();
             match &now {
                 Some(now) => {
@@ -1337,6 +1342,22 @@ impl Review {
                 Some(now) => self.told.insert(key, now),
                 None => self.told.remove(&key),
             };
+        }
+    }
+
+    /// Tells the followers of each change what I wrote on it, where that or a place of it is another one than they were
+    /// told.
+    fn follow_up_threads(&mut self, outputs: &mut Vec<Output>) {
+        for ((change, unread), told) in &mut self.told {
+            let threads = self.drafts.threads(change);
+            if told.threads != threads {
+                told.threads.clone_from(&threads);
+                outputs.push(Output::PublishChange {
+                    change: change.clone(),
+                    unread: *unread,
+                    update: ChangeUpdate::Threads(threads),
+                });
+            }
         }
     }
 
@@ -2053,6 +2074,8 @@ impl Review {
                     heads,
                     state: None,
                     files,
+                    // It is worked out for those that somebody follows alone.
+                    threads: ChangeThreads::Loading,
                 };
                 (change.clone(), content)
             })
@@ -2182,6 +2205,10 @@ fn about<'a>(
     let pull_request = content.and_then(|it| it.summary.pull_request.as_ref());
     let name = change.repository.name();
     About {
+        change: match content {
+            Some(_) => KnownChange::Known,
+            None => KnownChange::Unknown,
+        },
         files: files.get(change).and_then(ChangeFiles::ready),
         without_files: match files.get(change) {
             Some(ChangeFiles::Fetching { .. }) => WithoutFiles::Waits,
