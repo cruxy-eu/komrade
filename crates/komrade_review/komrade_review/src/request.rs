@@ -31,8 +31,12 @@ impl Ticket {
 pub enum Request {
     /// Ask the forge of `repository` now, or every forge.
     Refresh { repository: Option<Repository> },
-    /// Set the read mark of `change` to `head`: the head I had on the screen.
-    MarkRead { change: ChangeId, head: CommitId },
+    /// Set the read mark of `change` to `head`, the head I had on the screen, when it `moves` there.
+    MarkRead {
+        change: ChangeId,
+        head: CommitId,
+        moves: MarkMoves,
+    },
     /// Remove the read mark of `change`.
     MarkUnread { change: ChangeId },
     /// Set the seen mark of `change` to `seen`: the head I had on the screen, and the commit it was compared with there.
@@ -57,11 +61,20 @@ pub enum Request {
     },
 }
 
+/// Where a read mark that is there may go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MarkMoves {
+    /// To any head, also to one from before.
+    Anywhere,
+    /// To a head that holds commits past it. At any other one it stays where it is.
+    Forward,
+}
+
 /// What review answers a [`Request`] with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Refreshed(Result<(), RefreshError>),
-    /// The read mark that `mark-read` replaced, which there may not have been.
+    /// The read mark that there was before `mark-read`, which there may not have been.
     MarkedRead(Result<Option<CommitId>, MarkError>),
     /// The read mark that `mark-unread` removed, which there may not have been.
     MarkedUnread(Result<Option<CommitId>, MarkError>),

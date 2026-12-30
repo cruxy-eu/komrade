@@ -74,6 +74,8 @@ impl StepNews {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkWas {
     Seen(Option<SeenMark>),
+    /// The head that I had read it up to.
+    Read(Option<String>),
     Viewed(ViewState),
 }
 
@@ -143,10 +145,12 @@ pub(crate) fn step_of_mark(
         (ChangeMark::NotViewed(_), MarkWas::Viewed(ViewState::Viewed)) => {
             ChangeMark::Viewed(viewed?)
         }
-        (ChangeMark::Viewed(_), MarkWas::Viewed(ViewState::Viewed))
+        (ChangeMark::Read(_), _)
+        | (ChangeMark::Viewed(_), MarkWas::Viewed(ViewState::Viewed))
         | (ChangeMark::NotViewed(_), MarkWas::Viewed(ViewState::NotViewed))
         | (ChangeMark::Seen(_) | ChangeMark::NotSeen(_), MarkWas::Viewed(_))
-        | (ChangeMark::Viewed(_) | ChangeMark::NotViewed(_), MarkWas::Seen(_)) => return None,
+        | (ChangeMark::Viewed(_) | ChangeMark::NotViewed(_), MarkWas::Seen(_))
+        | (_, MarkWas::Read(_)) => return None,
     };
     Some(Step {
         sets: Operation::Mark(mark.clone()),
@@ -158,7 +162,10 @@ pub(crate) fn step_of_mark(
 fn seen_before(mark: &ChangeMark, was: Option<&SeenMark>) -> Option<ChangeMark> {
     let is = match mark {
         ChangeMark::Seen(it) => Some((&it.head, &it.base)),
-        ChangeMark::NotSeen(_) | ChangeMark::Viewed(_) | ChangeMark::NotViewed(_) => None,
+        ChangeMark::NotSeen(_)
+        | ChangeMark::Read(_)
+        | ChangeMark::Viewed(_)
+        | ChangeMark::NotViewed(_) => None,
     };
     if is == was.map(|it| (&it.head, &it.base)) {
         return None;
@@ -257,6 +264,7 @@ pub(crate) fn stands_in_the_way(why: &NotWritten) -> InTheWay {
         | DraftError::NoFiles
         | DraftError::FileNotRead { .. }
         | DraftError::NotPlaced { .. }
+        | DraftError::OtherHead { .. }
         | DraftError::OnItsWay { .. } => InTheWay::ForNow,
         DraftError::NotYours
         | DraftError::UnknownChange { .. }
@@ -292,9 +300,12 @@ pub(crate) fn came_of_marking(
             before: step_of_mark(mark, was, None).map(|step| step.puts_back),
         },
         Err(NotMarked::NotAnswered { .. }) => StepOutcome::NotNow,
-        Err(NotMarked::NotSeen(_) | NotMarked::NotUnseen(_) | NotMarked::NotViewed(_)) => {
-            StepOutcome::Refused
-        }
+        Err(
+            NotMarked::NotSeen(_)
+            | NotMarked::NotUnseen(_)
+            | NotMarked::NotRead(_)
+            | NotMarked::NotViewed(_),
+        ) => StepOutcome::Refused,
     }
 }
 

@@ -12,7 +12,7 @@ use komrade_hq_shell::{
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ContentChange, FetchFailure, FileAtHead, Heads,
-    HeadsNow, ReadFileError, ReadState, StampKind, Threads, WrittenText,
+    HeadsNow, ReadFileError, ReadState, StampKind, Threads, Timestamp, WrittenText,
 };
 use komrade_review_diff::{FilePatch, Layout};
 
@@ -462,12 +462,15 @@ enum HeldFiles {
     #[default]
     NotSaid,
     NoPullRequest,
+    NoBase,
     Fetching,
     Unavailable(FetchFailure),
     /// The files at one head, compared with one commit.
     At {
         head: String,
         base: String,
+        /// When that head was fetched from the checkout of the change, when it is the one of that.
+        fetched_at: Option<Timestamp>,
         files: Files,
     },
 }
@@ -520,9 +523,11 @@ impl Held {
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
-                    ContentChange::FilesMarked(marked) => {
-                        self.take_marks((&marked.head, &marked.base), Marks::of(marked.marks))
-                    }
+                    ContentChange::FilesMarked(marked) => self.take_marks(
+                        (&marked.head, &marked.base),
+                        marked.fetched_at,
+                        Marks::of(marked.marks),
+                    ),
                     ContentChange::PullRequestChanged(summary) => {
                         self.summary = *summary;
                         Took::NothingOfItsFiles
@@ -556,6 +561,7 @@ impl Held {
     fn take_files(&mut self, files: ChangeFiles) -> Took {
         let next = match files {
             ChangeFiles::NoPullRequest => HeldFiles::NoPullRequest,
+            ChangeFiles::NoBase { .. } => HeldFiles::NoBase,
             // Its head moved: the files at the one before it stay until the new ones are there.
             ChangeFiles::Fetching { .. } if matches!(self.files, HeldFiles::At { .. }) => {
                 return Took::NothingOfItsFiles;
@@ -567,12 +573,13 @@ impl Held {
                 if let HeldFiles::At { head, base, .. } = &self.files
                     && (head, base) == (&at.head, &at.base)
                 {
-                    return self.take_marks((&at.head, &at.base), marks);
+                    return self.take_marks((&at.head, &at.base), at.fetched_at, marks);
                 }
                 HeldFiles::At {
                     files: Files::read(&at.files, marks),
                     head: at.head,
                     base: at.base,
+                    fetched_at: at.fetched_at,
                 }
             }
         };
@@ -583,21 +590,34 @@ impl Held {
         Took::OtherFiles
     }
 
-    /// Takes in how I stand with the files of `of`, a head and what it is compared with. Those of another one are not of
-    /// the files that are held.
-    fn take_marks(&mut self, of: (&String, &String), marks: Marks) -> Took {
+    /// Takes in when the files of `of`, a head and what it is compared with, were fetched, and how I stand with them. Those
+    /// of another one are not of the files that are held.
+    fn take_marks(
+        &mut self,
+        of: (&String, &String),
+        fetched_at: Option<Timestamp>,
+        marks: Marks,
+    ) -> Took {
         let HeldFiles::At {
             head,
             base,
-            files: Files::Read(files),
+            fetched_at: at,
+            files,
         } = &mut self.files
         else {
             return Took::NothingOfItsFiles;
         };
-        if (&*head, &*base) != of || *files.marks() == marks {
+        if (&*head, &*base) != of {
             return Took::NothingOfItsFiles;
         }
-        *files = files.marked(marks);
+        *at = fetched_at;
+        let Files::Read(files) = files else {
+            return Took::NothingOfItsFiles;
+        };
+        if *files.marks() == marks {
+            return Took::NothingOfItsFiles;
+        }
+        **files = files.marked(marks);
         Took::Marks
     }
 
@@ -607,6 +627,19 @@ impl Held {
             HeldFiles::At { head, .. } => Some(head),
             HeldFiles::NotSaid
             | HeldFiles::NoPullRequest
+            | HeldFiles::NoBase
+            | HeldFiles::Fetching
+            | HeldFiles::Unavailable(_) => None,
+        }
+    }
+
+    /// When that head was fetched from the checkout of the change, when it is the one of that.
+    fn fetched_at(&self) -> Option<Timestamp> {
+        match &self.files {
+            HeldFiles::At { fetched_at, .. } => *fetched_at,
+            HeldFiles::NotSaid
+            | HeldFiles::NoPullRequest
+            | HeldFiles::NoBase
             | HeldFiles::Fetching
             | HeldFiles::Unavailable(_) => None,
         }
@@ -616,7 +649,10 @@ impl Held {
     fn is_to_be_said(&self) -> bool {
         match &self.files {
             HeldFiles::NotSaid | HeldFiles::Fetching => true,
-            HeldFiles::NoPullRequest | HeldFiles::Unavailable(_) | HeldFiles::At { .. } => false,
+            HeldFiles::NoPullRequest
+            | HeldFiles::NoBase
+            | HeldFiles::Unavailable(_)
+            | HeldFiles::At { .. } => false,
         }
     }
 
@@ -632,7 +668,7 @@ impl Held {
         let Some(another) = files.with_unsent(paths) else {
             return false;
         };
-        *files = another;
+        **files = another;
         true
     }
 
@@ -641,6 +677,7 @@ impl Held {
         match &self.files {
             HeldFiles::NotSaid => Err(Missing::NotSaid),
             HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
+            HeldFiles::NoBase => Err(Missing::NoBase),
             HeldFiles::Fetching => Err(Missing::Fetching),
             HeldFiles::Unavailable(why) => Err(Missing::Unavailable(*why)),
             HeldFiles::At { files, .. } => match files {
@@ -906,8 +943,8 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                let history = self.marking.answered(&answer);
-                events.push(Self::was_marked(answer, history));
+                let asked = self.marking.answered(&answer);
+                events.push(Self::was_marked(asked.as_ref(), answer));
             }
             ChangeInput::Sets(Sends {
                 step,
@@ -1290,6 +1327,7 @@ impl ChangeState {
             repository: (self.subject.changes().len() > 1).then_some(name),
             code: self.codes.get(&change.repository).cloned(),
             about: held.map_or(About::NotSaid, |held| About::from(&held.summary)),
+            fetched_at: held.and_then(Held::fetched_at),
         }
     }
 

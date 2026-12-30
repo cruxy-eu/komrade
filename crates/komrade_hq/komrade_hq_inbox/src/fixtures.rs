@@ -236,7 +236,7 @@ pub struct FixtureChange {
     pub change: ChangeRef,
     /// What its row says of it, as the stream of the change would.
     pub summary: ChangeSummary,
-    /// The head of its pull request, and how I stand with it as its row says.
+    /// The head of its pull request, or of its checkout when it has none, and how I stand with it as its row says.
     pub heads: HeadsNow,
 }
 
@@ -249,6 +249,10 @@ pub fn changes() -> Vec<FixtureChange> {
                 commit: it.head_commit.clone(),
                 at: it.updated_at,
             });
+            let local = pushed.is_none().then(|| HeadAt {
+                commit: "1".repeat(40),
+                at: as_of(),
+            });
             Some(FixtureChange {
                 row: RowId::new(&row.id),
                 change: row.change_ref()?,
@@ -258,10 +262,7 @@ pub fn changes() -> Vec<FixtureChange> {
                     ..ChangeSummary::default()
                 },
                 heads: HeadsNow {
-                    heads: Heads {
-                        local: None,
-                        pushed,
-                    },
+                    heads: Heads { local, pushed },
                     state: row.state,
                 },
             })
@@ -488,7 +489,7 @@ fn platform() -> Group {
         ..Change::of(WIDGETS)
     };
     let two = |position| Some((position, 2));
-    let mut spike = worktree(GIZMOS, "spike", "spike/partitions");
+    let mut spike = started_from("main", worktree(GIZMOS, "spike", "spike/partitions"));
     spike
         .attachments
         .insert(1, session("f7a8b9c0", String::new()));
@@ -821,6 +822,16 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         children: Vec::new(),
         changed_at: None,
     }
+}
+
+/// `row`, whose branch was started from the branch `base`.
+fn started_from(base: &str, mut row: Row) -> Row {
+    for attachment in &mut row.attachments {
+        if let Attachment::Branch { base: of_it, .. } = attachment {
+            *of_it = Some(base.to_owned());
+        }
+    }
+    row
 }
 
 fn worktree_path(repository: &str, name: &str) -> String {

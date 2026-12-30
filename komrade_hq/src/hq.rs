@@ -2051,7 +2051,7 @@ pub mod fixtures {
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::fixtures::Desk;
-    use komrade_hq_change::{NotRead, Write};
+    use komrade_hq_change::{ChangeMark, MarkWas, NotRead, Write};
     use komrade_hq_inbox::fixtures::InboxOfAStream;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
@@ -2344,6 +2344,16 @@ pub mod fixtures {
                     vec![Input::Change { change, message }, Input::Drafted(written)]
                 }
                 Effect::Draft(write) => vec![Input::Drafted(self.desk.write(write, now))],
+                Effect::MarkChange(ChangeMark::Read(read)) => {
+                    let change = ChangeRef {
+                        repository: read.repository,
+                        branch: read.branch,
+                    };
+                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
+                    let said = said.map(Input::Review).into_iter();
+                    said.chain([Input::Marked(Ok(MarkWas::Read(None)))])
+                        .collect()
+                }
                 Effect::MarkChange(mark) => {
                     let (change, message, was) = self.desk.mark(mark);
                     let message = Box::new(message);
@@ -2601,7 +2611,8 @@ pub mod fixtures {
 
     /// What the changes of the inbox hold, as the streams of those changes would bring it: both features name a
     /// change by the same value, so what the change holds of one is shown under the row that names it.
-    /// A row that names a change that the change holds nothing of has no pull request, and its stream says so.
+    /// A row that names a change that the change holds nothing of has a branch alone, and its stream says that nobody knows
+    /// what to compare it with.
     pub fn changes() -> Vec<Input> {
         let held = komrade_hq_change::fixtures::changes();
         let named = komrade_hq_inbox::fixtures::changes();
@@ -2611,11 +2622,11 @@ pub mod fixtures {
             row.map(|row| (row.summary.clone(), row.heads.clone()))
                 .unwrap_or_default()
         };
-        let without_pull_request = named
+        let without_base = named
             .iter()
             .filter(|row| held.iter().all(|fixture| fixture.change != row.change))
             .map(|row| {
-                let said = komrade_hq_change::fixtures::without_pull_request();
+                let said = komrade_hq_change::fixtures::without_base();
                 Input::Change {
                     change: row.change.clone(),
                     message: Box::new(komrade_hq_change::fixtures::about(
@@ -2642,7 +2653,7 @@ pub mod fixtures {
             });
             std::iter::once(content).chain(marked)
         });
-        said.chain(without_pull_request).collect()
+        said.chain(without_base).collect()
     }
 
     /// The same, with the first change that the change holds as large as a pull request gets:

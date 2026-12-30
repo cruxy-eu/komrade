@@ -18,7 +18,10 @@
 //! | Ref | Holds |
 //! |---|---|
 //! | `refs/komrade/heads/<commit>` | Each head that was fetched, under its own commit, until review lets go of it: so a head that was pushed over stays readable. |
-//! | `refs/komrade/bases/<branch>` | Each base branch, as it was when it was last fetched. A `/` of its name is written `%2F`. |
+//! | `refs/komrade/bases/<branch>` | Each base branch, as it was when it was last fetched from its forge. A `/` of its name is written `%2F`. |
+//! | `refs/komrade/pushed/<commit>/<branch>` | That head once more, when it was fetched from its forge together with that base branch: until then the base that the clone has may be too old for it. |
+//! | `refs/komrade/local-bases/origin/<branch>` | The base of local heads as my own clone last fetched it from `origin`. |
+//! | `refs/komrade/local-bases/heads/<branch>` | The branch of that name in my own clone. A local head is compared with the nearest of the two. |
 //!
 //! # IO
 //!

@@ -5,23 +5,38 @@ use std::collections::BTreeSet;
 
 use komrade_kernel::Repository;
 
+use super::shown::{Held, written_on};
 use super::{Output, Review};
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::contracts::ReadError;
 use crate::event::ReviewEvent;
-use crate::files::{ChangeFiles, FilesAtHead};
+use crate::files::FilesAtHead;
 use crate::gone::Keeping;
-use crate::marks::{ChangeMarks, ViewState};
-use crate::request::{Answer, MarkError, MarkSeenError, MarkViewedError, Ticket};
+use crate::marks::{ChangeMarks, CommitsSince, ViewState};
+use crate::request::{Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, Ticket};
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::CommitId;
 
-/// What someone wants of the seen mark of a change.
+/// What someone wants of the read mark or the seen mark of a change.
 #[derive(Debug, Clone)]
-pub(super) enum AboutSeen {
-    Mark(CommitRange),
-    Unmark,
+pub(super) enum AboutMark {
+    Read { head: CommitId, moves: MarkMoves },
+    NotRead,
+    Seen(CommitRange),
+    NotSeen,
+}
+
+impl AboutMark {
+    /// Whether what a clone said of `range` is about this one.
+    fn waits_for(&self, range: &CommitRange) -> bool {
+        match self {
+            Self::Seen(seen) => seen == range,
+            // Its mark may be another one since: then it is asked for from that one.
+            Self::Read { head, .. } => *head == range.head,
+            Self::NotRead | Self::NotSeen => false,
+        }
+    }
 }
 
 /// What review knows of the marks that are kept.
@@ -37,10 +52,17 @@ pub(super) enum KeptMarks {
     NotRead,
 }
 
-/// What the clone of `repository` said when it was asked for both ends of `range`.
+/// What the clone of a change said when it was asked for both ends of `range`.
 struct Looked<'a> {
     range: &'a CommitRange,
-    held: &'a Result<(), ReadError>,
+    held: &'a Result<CommitsSince, ReadError>,
+}
+
+/// What has to be known before a mark can be set.
+enum Known<T> {
+    Yes(T),
+    /// Its clone has to be asked for this first.
+    Ask(CommitRange),
 }
 
 impl Review {
@@ -54,7 +76,7 @@ impl Review {
     }
 
     /// Sets the read mark of `change` to `head`, and returns the one it replaced.
-    pub(super) fn mark_read(
+    fn mark_read(
         &mut self,
         change: ChangeId,
         head: CommitId,
@@ -72,7 +94,7 @@ impl Review {
     }
 
     /// Removes the read mark of `change`, and returns it.
-    pub(super) fn mark_unread(
+    fn mark_unread(
         &mut self,
         change: ChangeId,
         outputs: &mut Vec<Output>,
@@ -89,18 +111,18 @@ impl Review {
         Ok(removed)
     }
 
-    /// Does what `id` wants of the seen mark of `change`, once whatever was asked before of it is done.
-    pub(super) fn asked_about_seen(
+    /// Does what `id` wants of a mark of `change`, once whatever was asked before of its marks is done.
+    pub(super) fn asked_about_a_mark(
         &mut self,
         id: Ticket,
         change: ChangeId,
-        asked: AboutSeen,
+        asked: AboutMark,
         outputs: &mut Vec<Output>,
     ) {
-        let waiting = self.about_seen.entry(change.clone()).or_default();
+        let waiting = self.about_marks.entry(change.clone()).or_default();
         waiting.push_back((id, asked));
         if waiting.len() == 1 {
-            self.answer_about_seen(&change, None, outputs);
+            self.answer_about_marks(&change, None, outputs);
         }
     }
 
@@ -109,74 +131,138 @@ impl Review {
         &mut self,
         repository: &Repository,
         range: &CommitRange,
-        held: &Result<(), ReadError>,
+        held: &Result<CommitsSince, ReadError>,
         outputs: &mut Vec<Output>,
     ) {
-        let waiting = self.about_seen.iter().filter(|(change, asked)| {
+        let waiting = self.about_marks.iter().filter(|(change, asked)| {
             let next = asked.front().map(|(_, asked)| asked);
-            change.repository == *repository
-                && matches!(next, Some(AboutSeen::Mark(seen)) if seen == range)
+            change.repository == *repository && next.is_some_and(|next| next.waits_for(range))
         });
         let waiting: Vec<ChangeId> = waiting.map(|(change, _)| change.clone()).collect();
         for change in waiting {
-            self.answer_about_seen(&change, Some(Looked { range, held }), outputs);
+            self.answer_about_marks(&change, Some(Looked { range, held }), outputs);
         }
     }
 
-    /// Answers who asked about the seen mark of `change`, in the order they asked in, up to one that has to wait for its
+    /// Answers who asked about a mark of `change`, in the order they asked in, up to one that has to wait for its
     /// clone: the change may have moved on since it was on a screen, and undoing sets the mark back to a head from before.
-    fn answer_about_seen(
+    fn answer_about_marks(
         &mut self,
         change: &ChangeId,
         looked: Option<Looked<'_>>,
         outputs: &mut Vec<Output>,
     ) {
-        let Some(mut waiting) = self.about_seen.remove(change) else {
+        let Some(mut waiting) = self.about_marks.remove(change) else {
             return;
         };
         while let Some((id, asked)) = waiting.pop_front() {
-            let answer = match asked {
-                AboutSeen::Unmark => Answer::UnmarkedSeen(self.unmark_seen(change, outputs)),
-                AboutSeen::Mark(seen) => match self.may_be_seen(change, &seen, looked.as_ref()) {
-                    Some(Ok(())) => {
-                        Answer::MarkedSeen(Ok(self.mark_seen(change.clone(), seen, outputs)))
+            let known = match &asked {
+                AboutMark::NotRead => Known::Yes(Answer::MarkedUnread(
+                    self.mark_unread(change.clone(), outputs),
+                )),
+                AboutMark::NotSeen => {
+                    Known::Yes(Answer::UnmarkedSeen(self.unmark_seen(change, outputs)))
+                }
+                AboutMark::Read { head, moves } => {
+                    match self.goes_to(change, head, *moves, looked.as_ref()) {
+                        Known::Yes(goes_to) => Known::Yes(Answer::MarkedRead(self.mark_read(
+                            change.clone(),
+                            goes_to,
+                            outputs,
+                        ))),
+                        Known::Ask(range) => Known::Ask(range),
                     }
-                    Some(Err(error)) => Answer::MarkedSeen(Err(error)),
-                    None => {
-                        outputs.push(Output::LookForCommits {
-                            repository: change.repository.clone(),
-                            range: seen.clone(),
-                        });
-                        waiting.push_front((id, AboutSeen::Mark(seen)));
-                        self.about_seen.insert(change.clone(), waiting);
-                        return;
-                    }
+                }
+                AboutMark::Seen(seen) => match self.may_be_seen(change, seen, looked.as_ref()) {
+                    Known::Yes(Ok(())) => Known::Yes(Answer::MarkedSeen(Ok(self.mark_seen(
+                        change.clone(),
+                        seen.clone(),
+                        outputs,
+                    )))),
+                    Known::Yes(Err(error)) => Known::Yes(Answer::MarkedSeen(Err(error))),
+                    Known::Ask(range) => Known::Ask(range),
                 },
             };
-            outputs.push(Output::Answer { id, answer });
+            match known {
+                Known::Yes(answer) => outputs.push(Output::Answer { id, answer }),
+                Known::Ask(range) => {
+                    outputs.push(Output::LookForCommits {
+                        repository: change.repository.clone(),
+                        range,
+                    });
+                    waiting.push_front((id, asked));
+                    self.about_marks.insert(change.clone(), waiting);
+                    return;
+                }
+            }
         }
     }
 
-    /// Whether `seen` can be the seen mark of `change`. `None` when its clone has to be asked.
+    /// Where the read mark of `change` goes when it is asked to `head`: there, or nowhere when it only `moves` forward and
+    /// `head` holds nothing past it.
+    ///
+    /// When git cannot tell which of the two is later, as after a rebase, it goes to a head that the change has now, and not
+    /// to one from before.
+    fn goes_to(
+        &self,
+        change: &ChangeId,
+        head: &CommitId,
+        moves: MarkMoves,
+        looked: Option<&Looked<'_>>,
+    ) -> Known<CommitId> {
+        let known = self.changes.get(change);
+        let mark = self.marks.get(change).and_then(ChangeMarks::read);
+        let (Some(known), Some(mark), MarkMoves::Forward) = (known, mark, moves) else {
+            return Known::Yes(head.clone());
+        };
+        if mark == head {
+            return Known::Yes(head.clone());
+        }
+        let range = CommitRange {
+            base: mark.clone(),
+            head: head.clone(),
+        };
+        let Some(looked) = looked.filter(|looked| *looked.range == range) else {
+            return Known::Ask(range);
+        };
+        let is_later = match looked.held {
+            Ok(CommitsSince::Counted(past)) => *past > 0,
+            Ok(CommitsSince::NotAnAncestor) | Err(_) => {
+                let pushed = known.pull_request.as_ref().map(|it| &it.head_commit);
+                let local = known.local.as_ref().map(|local| &local.commit);
+                [pushed, local].contains(&Some(head))
+            }
+        };
+        Known::Yes(match is_later {
+            true => range.head,
+            false => range.base,
+        })
+    }
+
+    /// Whether `seen` can be the seen mark of `change`.
     fn may_be_seen(
         &self,
         change: &ChangeId,
         seen: &CommitRange,
         looked: Option<&Looked<'_>>,
-    ) -> Option<Result<(), MarkSeenError>> {
+    ) -> Known<Result<(), MarkSeenError>> {
         if self.changes.get(change).is_none() {
             let change = change.clone();
-            return Some(Err(MarkSeenError::UnknownChange { change }));
+            return Known::Yes(Err(MarkSeenError::UnknownChange { change }));
         }
-        let files = self.files.get(change).and_then(ChangeFiles::ready);
-        if files.is_some_and(|files| files.range == *seen) {
-            return Some(Ok(()));
+        if self.files_at(change, seen).is_some() {
+            return Known::Yes(Ok(()));
         }
-        let looked = looked.filter(|looked| looked.range == seen)?;
-        Some(looked.held.clone().map_err(|error| MarkSeenError::NotRead {
-            head: seen.head.clone(),
-            error,
-        }))
+        let Some(looked) = looked.filter(|looked| looked.range == seen) else {
+            return Known::Ask(seen.clone());
+        };
+        Known::Yes(match looked.held {
+            Ok(_) => Ok(()),
+            Err(error) => Err(MarkSeenError::NotRead {
+                head: seen.head.clone(),
+                error: error.clone(),
+            }),
+        })
     }
 
     /// Sets the seen mark of the known `change` to `seen`, and returns the one it replaced.
@@ -226,7 +312,10 @@ impl Review {
         path: String,
         outputs: &mut Vec<Output>,
     ) -> Result<ViewState, MarkViewedError> {
-        let files = self.files_to_view(&change)?;
+        let files = match self.files_at(&change, at) {
+            Some(files) if self.changes.get(&change).is_some() => files,
+            Some(_) | None => self.files_to_view(&change)?,
+        };
         let now = &files.range;
         if at.head != now.head {
             return Err(MarkViewedError::AnotherHead {
@@ -285,13 +374,15 @@ impl Review {
         Ok(before)
     }
 
-    /// The files of `change` that can be viewed: the ones that review holds.
+    /// The files of `change` that can be viewed: the ones that whoever began to follow it last is shown.
     fn files_to_view(&self, change: &ChangeId) -> Result<&FilesAtHead, MarkViewedError> {
         let change = change.clone();
-        if self.changes.get(&change).is_none() {
+        let Some(content) = self.contents.get(&change) else {
             return Err(MarkViewedError::UnknownChange { change });
-        }
-        let files = self.files.get(&change).and_then(ChangeFiles::ready);
+        };
+        let head = written_on(content, self.followed_last.get(&change));
+        let files = self.files.get(&(change.clone(), head));
+        let files = files.and_then(Held::ready);
         Ok(files.ok_or(MarkViewedError::NoFiles { change })?)
     }
 

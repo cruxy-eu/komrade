@@ -9,9 +9,10 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    AddComment, AtBase, Changed, CodeLines, Columns, Comment, DraftError, EndSending, Given,
-    NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp, StampKind,
-    Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines, WrittenText,
+    AddComment, AtBase, ChangeHead, Changed, CodeLines, Columns, Comment, DraftError, EndSending,
+    Given, NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp,
+    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
+    WrittenText,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FileAtHead, FileMarks,
@@ -31,7 +32,7 @@ const GIZMOS: &str = "example.com/acme/gizmos";
 const WIDGETS: &str = "example.com/acme/widgets";
 
 /// The diff of each change, by its repository and its branch.
-const PATCHES: [(&str, &str, &str); 13] = [
+const PATCHES: [(&str, &str, &str); 14] = [
     (
         GADGETS,
         "feature/api/operations",
@@ -97,7 +98,22 @@ const PATCHES: [(&str, &str, &str); 13] = [
         "fix/links",
         include_str!("../fixtures/links-widgets.patch"),
     ),
+    (
+        SPIKE.0,
+        SPIKE.1,
+        include_str!("../fixtures/partitions.patch"),
+    ),
 ];
+
+/// The change that has no pull request, by its repository and its branch: its files are the ones of its checkout.
+const SPIKE: (&str, &str) = (GIZMOS, "spike/partitions");
+
+/// When the files of `change` were fetched from its checkout, when they are the ones of that.
+fn fetched_at(change: &ChangeRef) -> Option<Timestamp> {
+    let of = change.repository.to_string();
+    ((of.as_str(), change.branch.as_str()) == SPIKE)
+        .then(|| "2026-11-30T13:58:00Z".parse().expect("a moment"))
+}
 
 /// The files that git tracks in each repository, by its name. The ones that a change makes are listed with it.
 const TRACKED: [(&str, &[&str]); 3] = [
@@ -231,6 +247,7 @@ pub fn changes() -> Vec<FixtureChange> {
             let mut marked = None;
             if let StreamMessage::Snapshot(snapshot) = &mut message {
                 if let ChangeFiles::Ready(at) = &mut snapshot.state.files {
+                    at.fetched_at = fetched_at(&change);
                     marked = marks_of((repository, branch), at);
                     if marked.is_some() {
                         at.marks.since = SinceSeen::Comparing;
@@ -279,6 +296,7 @@ fn marks_of(of: (&str, &str), at: &FilesAtHead) -> Option<FilesMarked> {
     Some(FilesMarked {
         head: at.head.clone(),
         base: at.base.clone(),
+        fetched_at: at.fetched_at,
         marks: FileMarks {
             since: SinceSeen::Compared {
                 files: files.collect(),
@@ -440,6 +458,7 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
         stands: Stands::NotSent,
         written: Written {
             head: HEAD.to_owned(),
+            of_head: ChangeHead::Pushed,
             base: BASE.to_owned(),
             path: path.to_owned(),
             at_base: AtBase::SamePath,
@@ -528,7 +547,9 @@ impl Desk {
         let since_before = since_before.map(|(_, since)| since.clone());
         let marks = self.marks_on(&change);
         let was = match &mark {
-            ChangeMark::Seen(_) | ChangeMark::NotSeen(_) => MarkWas::Seen(seen.clone()),
+            ChangeMark::Seen(_) | ChangeMark::NotSeen(_) | ChangeMark::Read(_) => {
+                MarkWas::Seen(seen.clone())
+            }
             ChangeMark::Viewed(MarkViewed { path, .. })
             | ChangeMark::NotViewed(UnmarkViewed { path, .. }) => {
                 MarkWas::Viewed(match marks.viewed.contains(path) {
@@ -558,6 +579,8 @@ impl Desk {
                 marks.viewed.retain(|path| *path != it.path);
                 marks.viewed.push(it.path);
             }
+            // The card of the change says that, and not its files.
+            ChangeMark::Read(_) => {}
             ChangeMark::NotViewed(it) => marks.viewed.retain(|path| *path != it.path),
         }
         let marks = marks.clone();
@@ -565,6 +588,7 @@ impl Desk {
         let message = self.next_message(ContentChange::FilesMarked(FilesMarked {
             head: HEAD.to_owned(),
             base: BASE.to_owned(),
+            fetched_at: fetched_at(&change),
             marks,
         }));
         (change, message, was)
@@ -849,10 +873,12 @@ fn added(
     (Changed { thread, before }, went)
 }
 
-/// What review says of a change that no forge knows a pull request of, as the first message of its stream:
-/// for a row of the inbox that names a branch and has no pull request.
-pub fn without_pull_request() -> ChangeMessage {
-    said(ChangeFiles::NoPullRequest)
+/// What review says of a change that has no pull request and that nobody says the base of, as the first message of its
+/// stream: for a row of the inbox that names a branch alone.
+pub fn without_base() -> ChangeMessage {
+    said(ChangeFiles::NoBase {
+        head: HEAD.to_owned(),
+    })
 }
 
 /// `message`, the first message of the stream of a change, with what the inbox says of that change in it.
@@ -891,6 +917,7 @@ pub(crate) fn snapshot(patch: &str) -> ChangeMessage {
         }
     });
     said(ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.to_owned(),
         base: BASE.to_owned(),
         commits: Vec::new(),

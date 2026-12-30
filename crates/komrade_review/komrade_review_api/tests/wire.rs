@@ -12,12 +12,12 @@ use komrade_review_api::{
     AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
     CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
     CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
-    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError,
-    MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
-    ResolvedBy, RestoreComment, Review, ReviewOperation, Row, SeenMark, Sending, SendingEnded,
-    Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen,
-    UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile,
+    ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
+    ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row, SeenMark, Sending,
+    SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread, Timestamp,
+    UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -398,6 +398,7 @@ fn mark_read() -> MarkRead {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
         head: HEAD.into(),
+        moves: MarkMoves::Forward,
     }
 }
 
@@ -568,7 +569,7 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
 fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_read())).unwrap(),
-        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD })
+        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD, "moves": "forward" })
     );
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
@@ -1340,6 +1341,13 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
                 now: "2".into(),
             },
             json!({ "error": "another-head", "head": "1", "now": "2" }),
+        ),
+        (
+            DraftError::OtherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "other-head", "head": "1", "now": "2" }),
         ),
         (
             DraftError::NoSuchThread { thread: 4 },

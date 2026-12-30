@@ -555,8 +555,13 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 ## Changes
 
 Changes is the diff of the open workspace, for each branch of its stack in each repository.
-Its head names the pull request, its number with the code of its repository as on the card (`w#1695`), its title and its checks, or the branch and what it is compared with, and has the switch between one column and two.
+Its head names the pull request, its number with the code of its repository as on the card (`w#1695`), its title and its checks, and has the switch between one column and two.
 Quietly behind the title it says who opened the pull request when I did not, and the branch it merges into unless that is `main` or `master`: review does not say which branch is the default one.
+
+A [branch with no pull request](changes.md#a-branch-with-no-pull-request) has "no pull request" where the number would be, then its name and the branch that it is compared with: "against main".
+When the files are the ones of its checkout, the head ends with the moment that review fetched them: "as of 14:02", and a [refresh](#connection) moves it.
+*Assumed*: a change that has a pull request says "what is here, as of 14:02" then, when I follow it with [what is here](#display-options).
+What was pushed has no moment there: the list says how old it is.
 
 - **A workspace of several repositories shows them one after the other**, each under a head of its own, and `E` goes to the next one.
   The head above the code is the one of the repository I am at, and a repository that has no files to show says why.
@@ -1268,7 +1273,11 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **`R` says that I have seen the change I am at**, at the head and against the base that are on the screen.
   In a workspace of several repositories it is about the one I am at, as `E` goes from one to the next.
   It does so also when nothing of it is new: what I saw last may be an earlier head.
-  Taking it back comes with [undo](#undo-and-redo).
+- **`R` marks the change as read as well**, up to the same head, so its card says nothing of new commits that I have seen.
+  A mark that is past that head already stays.
+  When review does not set the seen mark, it is not asked for the read mark either.
+- **`R` only ever sets.**
+  Pressed again it takes nothing back: [undo](#undo-and-redo) does, once it is there for the marks, with both in one step.
 - **A mark is shown once review says that it is there**, and a toast says why when it is not.
 
 ### Every file
@@ -1677,7 +1686,7 @@ The bindings are fixed in the first version.
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
 | `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
-| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark. Later, finish the review |
+| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark and the read mark. Later, finish the review |
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
@@ -1913,7 +1922,8 @@ Where the files of the selected row would be, the window says why there are none
 |---|---|
 | Names no branch | That it names no branch, so there is nothing to compare. |
 | Names a change that review said nothing of yet | That it waits for review, or how the stream of that change stands when it is not open. |
-| Names a change with no pull request | That no forge knows a pull request of its branch. |
+| Names a change that nobody says a commit of | That no forge knows a pull request of its branch, and no checkout says which commit it is at. |
+| Names a branch with no pull request and no base | That there is nothing to compare it with, because nothing says which branch it was started from. |
 | Names a change whose commits are on their way | That they are being fetched. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 

@@ -6574,6 +6574,7 @@ dependencies = [
 name = "komrade_hq_change"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
@@ -7009,6 +7010,7 @@ dependencies = [
 name = "komrade_review_server"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "chrono",
  "exn",
  "komrade_control_api",

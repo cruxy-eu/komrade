@@ -13,6 +13,7 @@ use komrade_review_diff::{Anchor, FilePatch, FileSides, Patch, Placed, Sided, Sp
 
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
+use crate::event::ChangeHead;
 use crate::stamp::{Says, Stamp, StampKind};
 use crate::vocabulary::{CommitId, Timestamp};
 
@@ -45,6 +46,8 @@ pub struct Thread {
     pub anchor: Anchor,
     /// The commits whose diff it was written on.
     pub written_on: CommitRange,
+    /// Which head of the change that was. What is gone at the other one was never there, or is not pushed yet.
+    pub of_head: ChangeHead,
     pub written_in: FileSides<FileHash>,
     pub comment: Comment,
     /// The comment that this one asks for again: it was resolved, and not done.
@@ -315,11 +318,35 @@ fn line_of(anchor: &Anchor, span: Span, text: Option<&str>) -> Option<String> {
 /// place: nothing takes it out, it resolves nothing, and it is not sent.
 pub type Places = BTreeMap<ThreadId, Sits>;
 
+/// Which head of the change the files are of that the threads are placed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlacedAt {
+    Head(ChangeHead),
+    /// Both heads are this one commit, as after a push.
+    BothHeads,
+}
+
+impl PlacedAt {
+    /// Whether what became of `thread` in these files says that there is nothing left to do for it.
+    fn decides(self, thread: &Thread) -> bool {
+        match self {
+            Self::Head(head) => thread.of_head == head,
+            Self::BothHeads => true,
+        }
+    }
+
+    /// Whether these are the files that were pushed, and `thread` is on commits that may not be.
+    fn is_behind(self, thread: &Thread) -> bool {
+        self == Self::Head(ChangeHead::Pushed) && thread.of_head == ChangeHead::Local
+    }
+}
+
 /// A comment for a place.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewComment {
     pub anchor: Anchor,
     pub written_on: CommitRange,
+    pub of_head: ChangeHead,
     pub written_in: FileSides<FileHash>,
     /// Where the anchor is now, which was made of the files as they are.
     pub sits: Sits,
@@ -394,6 +421,8 @@ pub struct ToSend {
     /// What the change is called: `komrade#104`, or its branch.
     pub title: String,
     pub head: CommitId,
+    /// Which head of the change `head` is.
+    pub placed_at: PlacedAt,
     /// How many bytes one message has at most.
     pub most: usize,
 }
@@ -504,6 +533,7 @@ impl ReviewLog {
         let NewComment {
             anchor,
             written_on,
+            of_head,
             written_in,
             sits,
             says,
@@ -521,6 +551,8 @@ impl ReviewLog {
                     says: on_these_lines(says, &sits),
                     ..before.comment.clone()
                 },
+                // Its text is at both, and it says now what I wrote at this one.
+                of_head,
                 ..before.clone()
             };
             self.says_now(before, &thread);
@@ -534,7 +566,7 @@ impl ReviewLog {
             self.take_out(before.id, places);
         }
         let says = on_these_lines(says, &sits);
-        let thread = self.write((anchor, written_on, written_in), says, None, now);
+        let thread = self.write((anchor, written_on, of_head, written_in), says, None, now);
         places.insert(thread.id, sits);
         Changed { thread, before }
     }
@@ -690,7 +722,7 @@ impl ReviewLog {
             self.take_out(before.id, places);
         }
         let thread = self.write(
-            (old.anchor, old.written_on, old.written_in),
+            (old.anchor, old.written_on, old.of_head, old.written_in),
             old.comment.says,
             Some(comment),
             now,
@@ -750,6 +782,7 @@ impl ReviewLog {
         request: &RequestId,
         how: SendingEnded,
         places: &mut Places,
+        placed_at: PlacedAt,
         now: Timestamp,
     ) -> Result<Vec<Thread>, EndError> {
         if let Some(sending) = self.sending.take_if(|it| it.request == *request) {
@@ -771,9 +804,9 @@ impl ReviewLog {
                 to: sending.to,
                 comments: sending.comments,
             });
-            self.settle(places, now);
+            self.settle(places, placed_at, now);
         } else {
-            self.ended_again(request, how, places, now)?;
+            self.ended_again(request, how, places, placed_at, now)?;
         }
         let ended = self.ended.as_ref().filter(|it| it.request == *request);
         let ended = ended.ok_or_else(|| EndError::NoSuchRequest {
@@ -792,6 +825,7 @@ impl ReviewLog {
         request: &RequestId,
         how: SendingEnded,
         places: &mut Places,
+        placed_at: PlacedAt,
         now: Timestamp,
     ) -> Result<(), EndError> {
         let ended = self.ended.as_ref().filter(|it| it.request == *request);
@@ -823,7 +857,7 @@ impl ReviewLog {
                     };
                     self.mark_sent(comment, sent);
                 }
-                self.settle(places, now);
+                self.settle(places, placed_at, now);
                 Ok(())
             }
         }
@@ -831,7 +865,10 @@ impl ReviewLog {
 
     /// The files moved on, and `places` says where the threads are now: resolves those with nothing left to do. One that
     /// was not sent goes, and is not sent.
-    pub fn settle(&mut self, places: &mut Places, now: Timestamp) {
+    ///
+    /// A thread is resolved in the files of the head that it was written at alone. A line that only a local commit has
+    /// is not in what was pushed, and nobody did anything about it.
+    pub fn settle(&mut self, places: &mut Places, placed_at: PlacedAt, now: Timestamp) {
         let is_done = |thread: &Thread| {
             let sits = places.get(&thread.id);
             sits.is_some_and(|sits| match thread.comment.says.kind() {
@@ -853,7 +890,8 @@ impl ReviewLog {
                 | None => false,
             })
         };
-        let done = self.threads.values().filter(|it| is_done(it));
+        let done = self.threads.values();
+        let done = done.filter(|it| placed_at.decides(it) && is_done(it));
         let done: Vec<(ThreadId, Stands)> = done.map(|it| (it.id, self.stands(it))).collect();
         for (thread, stands) in done {
             match stands {
@@ -910,7 +948,12 @@ impl ReviewLog {
 
     fn write(
         &mut self,
-        (anchor, written_on, written_in): (Anchor, CommitRange, FileSides<FileHash>),
+        (anchor, written_on, of_head, written_in): (
+            Anchor,
+            CommitRange,
+            ChangeHead,
+            FileSides<FileHash>,
+        ),
         says: Says,
         again: Option<CommentId>,
         now: Timestamp,
@@ -921,6 +964,7 @@ impl ReviewLog {
             id: ThreadId(self.last_thread),
             anchor,
             written_on,
+            of_head,
             written_in,
             comment: Comment {
                 id: CommentId(self.last_comment),

@@ -6,7 +6,8 @@ use std::collections::VecDeque;
 
 use komrade_hq_shell::{ChangeRef, FilePath, Goes, StepId};
 use komrade_review_api::{
-    MarkError, MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, UnmarkSeen, UnmarkViewed,
+    MarkError, MarkRead, MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, UnmarkSeen,
+    UnmarkViewed,
 };
 
 use crate::undoing::{ForHistory, MarkWas, Operation, StepNews, came_of_marking, step_of_mark};
@@ -18,6 +19,9 @@ pub enum ChangeMark {
     Seen(MarkSeen),
     /// I have seen nothing of it.
     NotSeen(UnmarkSeen),
+    /// So I have read it up to the head that I saw. It follows once review has the seen mark, with no other mark between
+    /// them: I set both with one press.
+    Read(MarkRead),
     /// I viewed the file as it is on the screen.
     Viewed(MarkViewed),
     NotViewed(UnmarkViewed),
@@ -30,6 +34,8 @@ pub enum NotMarked {
     NotSeen(MarkSeenError),
     /// Review says why the change still counts as seen.
     NotUnseen(MarkError),
+    /// Review says why the change does not count as read. It has the seen mark all the same.
+    NotRead(MarkError),
     /// Review says why nothing changed for the file.
     NotViewed(MarkViewedError),
     /// Review gave no answer.
@@ -58,6 +64,8 @@ enum Waits {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Asks {
     mark: ChangeMark,
+    /// Asked for right after it, once review has that one.
+    then: Option<ChangeMark>,
     by: By,
 }
 
@@ -70,12 +78,27 @@ enum By {
         viewed: Option<MarkViewed>,
     },
     History(ForHistory),
+    /// The mark before it, of the same press.
+    TheOneBefore,
+}
+
+/// What review answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Answered {
+    pub(crate) mark: ChangeMark,
+    /// The undo or the redo that asked for it, if one did.
+    pub(crate) history: Option<ForHistory>,
 }
 
 impl Marking {
     /// I set `mark`, or take it back. The same one again, while it is on its way, asks for nothing more. `viewed` marks the
-    /// file again whose viewed mark goes.
-    pub(crate) fn push(&mut self, mark: ChangeMark, viewed: Option<MarkViewed>) {
+    /// file again whose viewed mark goes, and `then` is a mark that the same press sets after it.
+    pub(crate) fn push(
+        &mut self,
+        mark: ChangeMark,
+        then: Option<ChangeMark>,
+        viewed: Option<MarkViewed>,
+    ) {
         let last = match self.waiting.back() {
             Some(Waits::Mark(asks)) => Some(&asks.mark),
             Some(Waits::Back(_)) => None,
@@ -88,15 +111,18 @@ impl Marking {
         let step = StepId::new("marks", self.gestures);
         self.news.push(StepNews::Began(step));
         let by = By::Me { step, viewed };
-        self.waiting
-            .push_back(Waits::Mark(Box::new(Asks { mark, by })));
+        let asks = Asks { mark, then, by };
+        self.waiting.push_back(Waits::Mark(Box::new(asks)));
     }
 
     /// An undo or a redo asks for `mark`.
     pub(crate) fn push_for(&mut self, history: ForHistory, mark: ChangeMark) {
         let by = By::History(history);
-        self.waiting
-            .push_back(Waits::Mark(Box::new(Asks { mark, by })));
+        self.waiting.push_back(Waits::Mark(Box::new(Asks {
+            mark,
+            then: None,
+            by,
+        })));
     }
 
     /// Takes back what `step` marks, once review answered that. What I mark after this comes after it. Nothing, when `step`
@@ -137,10 +163,10 @@ impl Marking {
         None
     }
 
-    /// Review answered what it was asked last. The answer is the undo or the redo that asked for it, if one did.
-    pub(crate) fn answered(&mut self, answer: &Result<MarkWas, NotMarked>) -> Option<ForHistory> {
-        let Asks { mark, by } = self.asked.take()?;
-        let for_history = match by {
+    /// Review answered what it was asked last, which this returns.
+    pub(crate) fn answered(&mut self, answer: &Result<MarkWas, NotMarked>) -> Option<Answered> {
+        let Asks { mark, then, by } = self.asked.take()?;
+        let history = match by {
             By::Me { step, viewed } => {
                 let what = answer.as_ref().ok();
                 let what = what.and_then(|was| step_of_mark(&mark, was, viewed));
@@ -156,11 +182,19 @@ impl Marking {
                 });
                 Some(history)
             }
+            By::TheOneBefore => None,
         };
         if answer.is_ok() {
-            self.done.push(mark);
+            self.done.push(mark.clone());
+            let then = then.map(|mark| Asks {
+                mark,
+                then: None,
+                by: By::TheOneBefore,
+            });
+            let then = then.map(|asks| Waits::Mark(Box::new(asks)));
+            then.into_iter().for_each(|it| self.waiting.push_front(it));
         }
-        for_history
+        Some(Answered { mark, history })
     }
 
     /// What takes `step` back is known now, or that nothing does.
@@ -174,6 +208,7 @@ impl Marking {
                 let goes = Goes::Back;
                 self.waiting[at] = Waits::Mark(Box::new(Asks {
                     mark: mark.clone(),
+                    then: None,
                     by: By::History(ForHistory { step, goes }),
                 }));
             }
@@ -215,6 +250,7 @@ impl ChangeMark {
         let (repository, branch) = match self {
             Self::Seen(it) => (&it.repository, &it.branch),
             Self::NotSeen(it) => (&it.repository, &it.branch),
+            Self::Read(it) => (&it.repository, &it.branch),
             Self::Viewed(it) => (&it.repository, &it.branch),
             Self::NotViewed(it) => (&it.repository, &it.branch),
         };
@@ -227,7 +263,7 @@ impl ChangeMark {
     /// Whether the file at `path` is viewed after it. None when it is about something else.
     fn views(&self, path: &FilePath) -> Option<bool> {
         match self {
-            Self::Seen(_) | Self::NotSeen(_) => None,
+            Self::Seen(_) | Self::NotSeen(_) | Self::Read(_) => None,
             Self::Viewed(it) => (it.path == path.as_str()).then_some(true),
             Self::NotViewed(it) => (it.path == path.as_str()).then_some(false),
         }
@@ -271,9 +307,9 @@ mod tests {
     #[test]
     fn a_mark_waits_until_the_one_before_it_is_answered() {
         let mut marking = Marking::default();
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         assert_eq!(marking.go_on(), Some(viewed("a.rs")));
-        marking.push(not_viewed("a.rs"), None);
+        marking.push(not_viewed("a.rs"), None, None);
         assert_eq!(marking.go_on(), None);
 
         let refused = NotMarked::NotAnswered {
@@ -290,12 +326,12 @@ mod tests {
     #[test]
     fn the_same_mark_again_waits_once() {
         let mut marking = Marking::default();
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         marking.go_on();
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         marking.answered(&Ok(MarkWas::Viewed(ViewState::NotViewed)));
         assert_eq!(marking.go_on(), None);
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         assert_eq!(marking.go_on(), Some(viewed("a.rs")));
     }
 
@@ -303,11 +339,11 @@ mod tests {
     fn what_i_marked_last_counts_until_the_stream_says_it() {
         let (path, other) = (FilePath::new("a.rs"), FilePath::new("b.rs"));
         let mut marking = Marking::default();
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         marking.go_on();
-        marking.push(viewed("b.rs"), None);
+        marking.push(viewed("b.rs"), None, None);
         assert_eq!(marking.will_be_viewed(&change(), &path), Some(true));
-        marking.push(not_viewed("a.rs"), None);
+        marking.push(not_viewed("a.rs"), None, None);
         assert_eq!(marking.will_be_viewed(&change(), &path), Some(false));
         assert_eq!(marking.will_be_viewed(&change(), &other), Some(true));
 
@@ -328,13 +364,13 @@ mod tests {
         let path = FilePath::new("a.rs");
         let step = StepId::new("marks", 1);
         let mut marking = Marking::default();
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         marking.go_on();
         assert_eq!(marking.news(), [StepNews::Began(step)]);
 
         marking.push_back_of(step);
         assert_eq!(marking.will_be_viewed(&change(), &path), Some(false));
-        marking.push(viewed("a.rs"), None);
+        marking.push(viewed("a.rs"), None, None);
         assert_eq!(marking.will_be_viewed(&change(), &path), Some(true));
 
         let mut asked = Vec::new();
@@ -371,7 +407,7 @@ mod tests {
         for answer in [Ok(WAS_VIEWED), refused] {
             let step = StepId::new("marks", 1);
             let mut marking = Marking::default();
-            marking.push(viewed("a.rs"), None);
+            marking.push(viewed("a.rs"), None, None);
             marking.go_on();
             marking.push_back_of(step);
             marking.answered(&answer);

@@ -7,8 +7,8 @@ use std::process::Command;
 use komrade_git::GitoxideBackend;
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Clones, CommitId, CommitRange, CommitsSince, FetchError, FetchSource, FileAtHead,
-    HeadToFetch, ReadError,
+    BranchName, ChangeHead, Clones, CommitId, CommitRange, CommitsSince, FetchError, FetchSource,
+    FileAtHead, HeadToFetch, ReadError,
 };
 use komrade_review_git::{Access, GitClones, GitClonesConfiguration, OwnAccess};
 use tempfile::TempDir;
@@ -73,6 +73,15 @@ impl Forge {
         self.git(&["switch", "--quiet", "--create", branch, from]);
     }
 
+    /// A clone of it on this machine, as the user has one, with `main` checked out.
+    fn cloned(&self) -> Self {
+        let mine = Self {
+            directory: tempfile::tempdir().expect("a directory"),
+        };
+        self.git(&["clone", "--quiet", ".", &mine.path().display().to_string()]);
+        mine
+    }
+
     /// The forge keeps the head of pull request `number` at what is checked out.
     fn pull_request(&self, number: u64) {
         self.git(&["update-ref", &head_ref(number), "HEAD"]);
@@ -91,8 +100,21 @@ impl Forge {
                 address: self.path().display().to_string(),
                 head_ref: head_ref(number),
             },
+            which: ChangeHead::Pushed,
             head: commit.clone(),
             base: BranchName::new(base).expect("a branch"),
+        }
+    }
+
+    /// The head `commit` of the branch `branch` that is not pushed, which is compared with `base`.
+    fn wanted_here(&self, branch: &str, commit: &CommitId, base: &str) -> HeadToFetch {
+        HeadToFetch {
+            source: FetchSource {
+                address: self.path().display().to_string(),
+                head_ref: format!("refs/heads/{branch}"),
+            },
+            which: ChangeHead::Local,
+            ..self.wanted(0, commit, base)
         }
     }
 }
@@ -390,6 +412,31 @@ async fn a_head_that_was_fetched_is_read_again_with_its_forge_gone() {
 }
 
 #[tokio::test]
+async fn a_pushed_head_that_is_held_gets_the_base_of_its_forge_again_only_when_it_is_refreshed() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let first = forge.commit("one.txt", "one\n", "add one");
+    let head = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(7);
+    let wanted = forge.wanted(7, &head, "main");
+    let kept = Kept::new();
+    let before = kept.clones.fetch(&wanted).await.expect("fetched");
+
+    // The first of its two commits is merged meanwhile.
+    forge.git(&["update-ref", "refs/heads/main", first.as_str()]);
+    let looked_at = kept.clones.fetch(&wanted).await.expect("held already");
+    let refreshed = kept.clones.fetch_again(&wanted).await.expect("fetched");
+
+    assert_eq!(looked_at, before);
+    assert_eq!((refreshed.base, &refreshed.head), (first.clone(), &head));
+    drop(forge);
+    let failed = kept.clones.fetch_again(&wanted).await;
+    assert!(failed.is_err());
+    let held = kept.clones.held(&wanted).await.expect("held");
+    assert_eq!(held.base, first);
+}
+
+#[tokio::test]
 async fn a_head_that_only_a_forge_that_is_switched_off_has_is_not_fetched() {
     let forge = Forge::new();
     forge.branch("feature/one", "main");
@@ -533,6 +580,7 @@ fn wanted_without_a_forge() -> HeadToFetch {
             address: "/nowhere/widgets.git".to_owned(),
             head_ref: head_ref(7),
         },
+        which: ChangeHead::Pushed,
         head: CommitId::new(&"0".repeat(40)).expect("a commit"),
         base: BranchName::new("main").expect("a branch"),
     }
@@ -557,6 +605,186 @@ async fn a_change_that_is_stacked_is_compared_with_the_branch_below_it() {
 
     assert_eq!(range.base, below);
     assert_eq!(read(&kept.clones, &range).await.0, ["add two"]);
+}
+
+#[tokio::test]
+async fn a_pull_request_is_compared_with_the_branch_of_its_forge_also_after_a_fetch_from_my_clone()
+{
+    let forge = Forge::new();
+    let start = forge.head();
+    let mine = forge.cloned();
+    // The `main` of my clone stays behind the one of the forge.
+    let main = forge.commit("README.md", "widgets, and more\n", "say more");
+    forge.branch("feature/one", "main");
+    let pushed = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    mine.branch("feature/two", "main");
+    let local = mine.commit("two.txt", "two\n", "add two");
+    let kept = Kept::new();
+    let pull_request = forge.wanted(7, &pushed, "main");
+    let here = mine.wanted_here("feature/two", &local, "main");
+
+    let of_forge = kept.clones.fetch(&pull_request).await.expect("fetched");
+    let of_mine = kept.clones.fetch(&here).await.expect("fetched");
+
+    assert_eq!((&of_forge.base, &of_mine.base), (&main, &start));
+    let again = kept.clones.fetch(&pull_request).await.expect("held");
+    assert_eq!(again, of_forge);
+    let held = kept.clones.held(&pull_request).await.expect("held");
+    assert_eq!(held, of_forge);
+}
+
+#[tokio::test]
+async fn a_head_that_was_here_before_it_was_pushed_is_compared_with_the_base_that_its_forge_has_now()
+ {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let one = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    // The clone has the `main` of that day.
+    let fetched = kept.clones.fetch(&forge.wanted(7, &one, "main")).await;
+    fetched.expect("fetched");
+    // Others merge something, and an agent on this machine starts from there.
+    forge.git(&["switch", "--quiet", "main"]);
+    let main = forge.commit("README.md", "widgets, and more\n", "say more");
+    let mine = forge.cloned();
+    mine.branch("feature/two", "origin/main");
+    let two = mine.commit("two.txt", "two\n", "add two");
+    let here = mine.wanted_here("feature/two", &two, "main");
+    let ahead = kept.clones.fetch(&here).await.expect("fetched ahead");
+    // It pushes that same commit.
+    let address = mine.path().display().to_string();
+    forge.git(&["fetch", "--quiet", &address, "feature/two:refs/pull/8/head"]);
+    let pushed = forge.wanted(8, &two, "main");
+
+    let not_from_there = kept.clones.held(&pushed).await.expect_err("not held");
+    let range = kept.clones.fetch(&pushed).await.expect("fetched");
+
+    assert_eq!(*not_from_there, FetchError::SwitchedOff);
+    assert_eq!((&range.base, &range.head), (&main, &two));
+    assert_eq!(read(&kept.clones, &range).await.0, ["add two"]);
+    assert_eq!(ahead, range);
+    // From then on it is held, and its forge is asked no more.
+    drop(forge);
+    assert_eq!(kept.clones.fetch(&pushed).await.expect("held"), range);
+    assert_eq!(kept.clones.held(&pushed).await.expect("held"), range);
+}
+
+#[tokio::test]
+async fn a_pull_request_that_gets_another_base_is_compared_with_what_its_forge_has_there_now() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let one = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    forge.branch("feature/two", "feature/one");
+    let two = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(8);
+    let kept = Kept::new();
+    for wanted in [
+        forge.wanted(7, &one, "main"),
+        forge.wanted(8, &two, "feature/one"),
+    ] {
+        kept.clones.fetch(&wanted).await.expect("fetched");
+    }
+
+    // The one below is merged, and the other one goes into `main` now.
+    forge.git(&["switch", "--quiet", "main"]);
+    forge.git(&["merge", "--quiet", "--ff-only", "feature/one"]);
+    let range = kept.clones.fetch(&forge.wanted(8, &two, "main")).await;
+
+    let range = range.expect("fetched");
+    assert_eq!(range.base, one);
+    assert_eq!(read(&kept.clones, &range).await.0, ["add two"]);
+}
+
+#[tokio::test]
+async fn a_local_head_is_compared_with_the_nearest_of_the_two_branches_that_my_clone_has() {
+    let forge = Forge::new();
+    let start = forge.head();
+    let mine = forge.cloned();
+    let main = forge.commit("README.md", "widgets, and more\n", "say more");
+    mine.git(&["fetch", "--quiet", "origin"]);
+    // A workspace starts from what `origin` had, while the `main` of the clone stays where it was.
+    mine.branch("feature/one", "origin/main");
+    let one = mine.commit("one.txt", "one\n", "add one");
+    // A stack that is not pushed: nobody but the clone has the branch below.
+    mine.branch("feature/two", "feature/one");
+    let two = mine.commit("two.txt", "two\n", "add two");
+    // One that was pushed, and has a commit more since then.
+    mine.git(&["push", "--quiet", "origin", "feature/two"]);
+    let more = mine.commit("two.txt", "two, and more\n", "say more of two");
+    mine.branch("feature/three", "feature/two");
+    let three = mine.commit("three.txt", "three\n", "add three");
+    assert_eq!(mine.git(&["rev-parse", "main"]), start.as_str());
+    let kept = Kept::new();
+
+    for (branch, head, base, nearest) in [
+        ("feature/one", &one, "main", &main),
+        ("feature/two", &two, "feature/one", &one),
+        ("feature/three", &three, "feature/two", &more),
+    ] {
+        let wanted = mine.wanted_here(branch, head, base);
+        let range = kept.clones.fetch(&wanted).await.expect("fetched");
+        assert_eq!(&range.base, nearest, "{branch}");
+    }
+
+    mine.git(&["branch", "--quiet", "--delete", "--force", "main"]);
+    let without_its_own = mine.wanted_here("feature/one", &one, "main");
+    let range = kept.clones.fetch(&without_its_own).await.expect("fetched");
+    assert_eq!(range.base, main);
+    let nowhere = mine.wanted_here("feature/one", &one, "release");
+    let missing = kept.clones.fetch(&nowhere).await.expect_err("no such base");
+    assert_eq!(*missing, FetchError::RefNotFound);
+}
+
+#[tokio::test]
+async fn the_base_of_a_local_head_is_read_again_each_time_that_the_head_is_asked_for() {
+    let forge = Forge::new();
+    let start = forge.head();
+    let mine = forge.cloned();
+    mine.branch("feature/one", "main");
+    let first = mine.commit("one.txt", "one\n", "add one");
+    let second = mine.commit("one.txt", "one, and more\n", "say more of one");
+    let wanted = mine.wanted_here("feature/one", &second, "main");
+    let kept = Kept::new();
+    let before = kept.clones.fetch(&wanted).await.expect("fetched");
+
+    mine.git(&["branch", "--quiet", "--force", "main", first.as_str()]);
+    let after = kept.clones.fetch(&wanted).await.expect("fetched again");
+    // A branch that is gone from my clone counts no more.
+    mine.git(&["branch", "--quiet", "--delete", "--force", "main"]);
+    let without = kept.clones.fetch(&wanted).await.expect("fetched again");
+
+    let bases = [before, after, without].map(|range| range.base);
+    assert_eq!(bases, [start.clone(), first, start]);
+}
+
+#[tokio::test]
+async fn a_head_that_is_let_go_leaves_no_ref_behind() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let kept = Kept::new();
+    let fetched = kept.clones.fetch(&forge.wanted(7, &head, "main")).await;
+    fetched.expect("fetched");
+    let refs = || {
+        let listed = Command::new("git")
+            .arg("-C")
+            .arg(kept.clone_path())
+            .args(["for-each-ref", "--format=%(refname)"])
+            .output()
+            .expect("git runs");
+        String::from_utf8(listed.stdout).expect("names of refs")
+    };
+    assert!(refs().contains(head.as_str()));
+
+    let heads = [head];
+    let let_go = kept.clones.let_go(&repository(), &heads).await;
+    let_go.expect("let go");
+
+    assert_eq!(refs(), "refs/komrade/bases/main\n");
 }
 
 #[tokio::test]

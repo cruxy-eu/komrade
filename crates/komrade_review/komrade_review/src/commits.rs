@@ -2,6 +2,7 @@
 
 use komrade_kernel::Repository;
 
+use crate::event::ChangeHead;
 use crate::pull_request::FetchSource;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -11,7 +12,9 @@ pub struct HeadToFetch {
     pub repository: Repository,
     /// Where git finds the head, as its forge lays it out.
     pub source: FetchSource,
-    /// The commit that the forge named as the head.
+    /// Whether it is on this machine or on its forge: the branch it is compared with is another one there.
+    pub which: ChangeHead,
+    /// The commit that its source named as the head.
     pub head: CommitId,
     /// The branch that the head merges into, which is fetched with it.
     pub base: BranchName,

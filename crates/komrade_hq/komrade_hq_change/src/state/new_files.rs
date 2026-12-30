@@ -3,16 +3,16 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, Toast, ToastSubject, ToastTone};
-use komrade_review_api::{MarkSeen, MarkViewed, UnmarkViewed};
+use komrade_review_api::{MarkMoves, MarkRead, MarkSeen, MarkViewed, ReadState, UnmarkViewed};
 
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
-use crate::marking::{ChangeMark, NotMarked};
+use crate::marking::{Answered, ChangeMark, NotMarked};
 use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
 use crate::tree::TreeRow;
-use crate::undoing::{ForHistory, MarkWas};
+use crate::undoing::MarkWas;
 use crate::view::ChangeView;
 use crate::words;
 
@@ -170,21 +170,33 @@ impl ChangeState {
     /// last may be an earlier head all the same.
     pub(super) fn mark_seen(&mut self) -> Option<()> {
         let on = self.on.as_ref()?;
-        let HeldFiles::At { head, base, files } = &self.held.get(on)?.files else {
+        let HeldFiles::At {
+            head, base, files, ..
+        } = &self.held.get(on)?.files
+        else {
             return None;
         };
         if matches!(files, Files::Unreadable) {
             return None;
         }
-        self.marking.push(
-            ChangeMark::Seen(MarkSeen {
-                repository: on.repository.clone(),
-                branch: on.branch.clone(),
-                head: head.clone(),
-                base: base.clone(),
-            }),
-            None,
-        );
+        let ChangeRef { repository, branch } = on.clone();
+        let seen = ChangeMark::Seen(MarkSeen {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            head: head.clone(),
+            base: base.clone(),
+        });
+        // I have read as much. A read mark that is past what I saw stays: a change that counts as read has one, and of any
+        // other one review looks.
+        let read = ChangeMark::Read(MarkRead {
+            repository,
+            branch,
+            head: head.clone(),
+            moves: MarkMoves::Forward,
+        });
+        let state = self.held.get(on).and_then(|held| held.heads.state);
+        let read = (state != Some(ReadState::Read)).then_some(read);
+        self.marking.push(seen, read, None);
         Some(())
     }
 
@@ -226,17 +238,17 @@ impl ChangeState {
                     branch,
                     path: path.to_string(),
                 });
-                self.marking.push(not_viewed, Some(viewed));
+                self.marking.push(not_viewed, None, Some(viewed));
             }
-            false => self.marking.push(ChangeMark::Viewed(viewed), None),
+            false => self.marking.push(ChangeMark::Viewed(viewed), None, None),
         }
         Some(())
     }
 
-    /// What the window says of a mark that review did or did not set, for `history` when an undo or a redo asked for it.
+    /// What the window says of the mark that review did or did not set.
     pub(super) fn was_marked(
+        asked: Option<&Answered>,
         answer: Result<MarkWas, NotMarked>,
-        history: Option<ForHistory>,
     ) -> ChangeEvent {
         let about = ToastSubject::new("marks");
         match answer {
@@ -244,11 +256,7 @@ impl ChangeState {
             Err(why) => ChangeEvent::Say(Toast {
                 about,
                 tone: ToastTone::Failed,
-                title: match history {
-                    Some(ForHistory { goes, .. }) => words::not_gone(goes),
-                    None => words::NOT_MARKED,
-                }
-                .to_owned(),
+                title: words::nothing_marked(asked).to_owned(),
                 reason: words::not_marked(&why),
                 button: None,
             }),

@@ -672,6 +672,7 @@ mod tests {
             let wanted = HeadToFetch {
                 repository: summary.repository.clone(),
                 source: summary.fetch.clone(),
+                which: ChangeHead::Pushed,
                 head: summary.head_commit.clone(),
                 base: summary.base.clone(),
             };
@@ -688,6 +689,8 @@ mod tests {
             review.handle(
                 Input::Fetched {
                     change: change.clone(),
+                    which: ChangeHead::Pushed,
+                    against: summary.base.clone(),
                     range,
                     diff,
                     counted: None,

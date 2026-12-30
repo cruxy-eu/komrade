@@ -103,15 +103,28 @@ pub enum RefreshError {
 
 /// `mark-read`: set the read mark of a change to `head`, the head commit that was on the screen.
 ///
-/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…" }`
+/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…", "moves": "anywhere" }`
 ///
-/// It answers with the read mark it replaced, or `null`. The read state of the change on the inbox and on the stream
+/// It answers with the read mark that there was before, or `null`. The read state of the change on the inbox and on the stream
 /// of the change follows from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkRead {
     pub repository: Repository,
     pub branch: String,
     pub head: String,
+    #[serde(default)]
+    pub moves: MarkMoves,
+}
+
+/// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkMoves {
+    /// To any head, also to one from before.
+    #[default]
+    Anywhere,
+    /// To a head that holds commits past it. At any other one it stays where it is.
+    Forward,
 }
 
 impl Operation for MarkRead {

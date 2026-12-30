@@ -9,9 +9,9 @@ use komrade_hq_change::{
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     AddComment, ChangeContent, ChangeFiles, ChangedFile, ContentChange, FileMarks, FileSince,
-    FileStatus, FilesAtHead, FilesMarked, LineRange, MarkSeen, MarkSeenError, MarkViewed, Place,
-    Says, SinceSeen, Sits, Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed,
-    ViewState,
+    FileStatus, FilesAtHead, FilesMarked, HeadsNow, LineRange, MarkError, MarkMoves, MarkRead,
+    MarkSeen, MarkSeenError, MarkViewed, Place, ReadState, Says, SinceSeen, Sits, Span, StampKind,
+    Stands, ThreadNow, Threads, Timestamp, UnmarkViewed, ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -47,6 +47,7 @@ fn files_at(head: &str, paths: &[&str], since: SinceSeen) -> ChangeFiles {
     ChangeFiles::Ready(FilesAtHead {
         head: head.to_owned(),
         base: BASE.to_owned(),
+        fetched_at: None,
         commits: Vec::new(),
         files: files.collect(),
         marks: FileMarks {
@@ -131,6 +132,14 @@ impl Window {
     /// Review worked out that `new` are new at `head`, and that I viewed `viewed`.
     fn is_marked(&mut self, head: &str, since: SinceSeen, viewed: &[&str]) {
         self.hears_of(ContentChange::FilesMarked(marked(head, since, viewed)));
+    }
+
+    /// The stream says that the change is `state` for the head that counts.
+    fn counts_as(&mut self, state: ReadState) {
+        self.hears_of(ContentChange::HeadsChanged(HeadsNow {
+            state: Some(state),
+            ..HeadsNow::default()
+        }));
     }
 
     /// Of the files of `change` the ones of `new` are new now.
@@ -219,6 +228,7 @@ fn marked(head: &str, since: SinceSeen, viewed: &[&str]) -> FilesMarked {
     FilesMarked {
         head: head.to_owned(),
         base: BASE.to_owned(),
+        fetched_at: None,
         marks: FileMarks {
             since,
             viewed: viewed.iter().map(|path| (*path).to_owned()).collect(),
@@ -805,16 +815,8 @@ fn files_that_left_the_change_are_named() {
 #[test]
 fn r_says_that_i_have_seen_what_is_on_the_screen_also_when_nothing_of_it_is_new() {
     let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
-    let ChangeRef { repository, branch } = change();
-    let seen = |head: &str| {
-        ChangeMark::Seen(MarkSeen {
-            repository: repository.clone(),
-            branch: branch.clone(),
-            head: head.to_owned(),
-            base: BASE.to_owned(),
-        })
-    };
     assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
+    window.is_done();
     window.is_done();
 
     window.is_marked(HEAD, compared(&FILES, &[]), &[]);
@@ -824,6 +826,53 @@ fn r_says_that_i_have_seen_what_is_on_the_screen_also_when_nothing_of_it_is_new(
     let pushed = files_at(NEXT_HEAD, &FILES, compared(&FILES, &[]));
     window.hears_of(ContentChange::FilesChanged(pushed));
     assert_eq!(asked(&window.presses("r")), [&seen(NEXT_HEAD)]);
+}
+
+#[test]
+fn r_marks_as_read_what_i_have_seen_right_after_review_has_the_seen_mark() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    window.counts_as(ReadState::Unread { new: Some(2) });
+    assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
+    assert_eq!(asked(&window.presses("v")), Vec::<&ChangeMark>::new());
+
+    assert_eq!(asked(&window.is_done()), [&read(HEAD)]);
+    assert_eq!(asked(&window.is_done()), [&viewed("b.rs")]);
+    window.is_done();
+
+    // Pressed again it sets, and takes nothing back.
+    window.counts_as(ReadState::Read);
+    assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
+    let nothing_more = window.is_done();
+    assert_eq!(asked(&nothing_more), Vec::<&ChangeMark>::new());
+}
+
+#[test]
+fn what_review_does_not_mark_as_seen_is_not_marked_as_read() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    window.counts_as(ReadState::Unread { new: None });
+    window.presses("r");
+
+    let head = HEAD.to_owned();
+    let refused = NotMarked::NotSeen(MarkSeenError::NotHeld { head });
+    let events = window.state.handle(ChangeInput::Marked(Err(refused)));
+
+    assert_eq!(asked(&events), Vec::<&ChangeMark>::new());
+}
+
+#[test]
+fn a_change_that_was_marked_as_seen_and_not_as_read_says_so() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    window.presses("r");
+    window.is_done();
+
+    let ChangeRef { repository, branch } = change();
+    let refused = NotMarked::NotRead(MarkError::UnknownChange { repository, branch });
+    let events = window.state.handle(ChangeInput::Marked(Err(refused)));
+
+    let [ChangeEvent::Say(toast)] = events.as_slice() else {
+        panic!("a toast says it, and not {events:?}");
+    };
+    assert_eq!(toast.title, "Marked as seen, but still unread");
 }
 
 #[test]
@@ -859,6 +908,26 @@ fn two_quick_presses_of_v_mark_and_take_back() {
         };
         assert_eq!(asked(&events), [&not_viewed("b.rs")]);
     }
+}
+
+fn seen(head: &str) -> ChangeMark {
+    let ChangeRef { repository, branch } = change();
+    ChangeMark::Seen(MarkSeen {
+        repository,
+        branch,
+        head: head.to_owned(),
+        base: BASE.to_owned(),
+    })
+}
+
+fn read(head: &str) -> ChangeMark {
+    let ChangeRef { repository, branch } = change();
+    ChangeMark::Read(MarkRead {
+        repository,
+        branch,
+        head: head.to_owned(),
+        moves: MarkMoves::Forward,
+    })
 }
 
 fn viewed(path: &str) -> ChangeMark {

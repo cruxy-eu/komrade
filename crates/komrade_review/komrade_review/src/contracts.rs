@@ -114,6 +114,13 @@ pub trait Clones: Send + Sync {
         head: &HeadToFetch,
     ) -> impl Future<Output = Result<CommitRange, Exn<FetchError>>> + Send;
 
+    /// The same, with the base branch fetched again also when the clone holds the head already: it can have moved. When
+    /// that fails, what the clone held stays.
+    fn fetch_again(
+        &self,
+        head: &HeadToFetch,
+    ) -> impl Future<Output = Result<CommitRange, Exn<FetchError>>> + Send;
+
     /// Which commits make the change of a head that the clone of its repository holds, compared with its base branch as
     /// it was last fetched. It reaches no network: with either missing it is [`FetchError::SwitchedOff`].
     fn held(
