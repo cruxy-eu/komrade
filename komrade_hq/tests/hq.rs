@@ -3165,6 +3165,28 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
     assert_eq!(hq.view().questions.leaves, None);
 }
 
+/// The daemon slept as well, so its stream is alive and has nothing to say.
+#[test]
+fn an_answer_that_a_sleeping_machine_held_leaves_with_a_new_word_of_the_daemon() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(says_open(&["a"]), morning());
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
+    keys(&mut hq, &["1"], noon(), made_up);
+
+    let awake = noon() + TimeDelta::hours(1);
+    assert_eq!(
+        hq.handle(Input::TimePassed, awake),
+        [Effect::FollowQuestions]
+    );
+    let again = hq.handle(Input::TimePassed, awake + TimeDelta::seconds(1));
+    assert_eq!(again, [], "it is asked for once");
+
+    let said = hq.handle(says_open(&["a"]), awake + TimeDelta::seconds(2));
+    assert!(said.iter().any(|it| matches!(it, Effect::Answer { .. })));
+}
+
 /// The same, of which `over` ended without an answer.
 fn says_over(ids: &[&str], over: &str) -> Input {
     let mut said = says_open(ids);
