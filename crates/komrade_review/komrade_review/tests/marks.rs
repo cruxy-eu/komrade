@@ -11,8 +11,8 @@ use chrono::TimeDelta;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId, CommitRange,
-    CommitsSince, Input, MarkError, Output, PullRequestSummary, ReadState, Request, Review,
-    ReviewEvent, SinceMark, Ticket,
+    CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, Output, PullRequestSummary,
+    ReadState, Request, Review, ReviewEvent, SinceMark, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -375,6 +375,65 @@ fn the_marks_of_a_change_that_went_are_kept_for_as_long_as_review_keeps_them() {
 }
 
 #[test]
+fn marks_whose_time_is_over_stay_at_the_start_until_every_source_looked_everywhere() {
+    let late = TimeDelta::days(komrade_review::ReviewConfig::KEEP_MARKS_DAYS).num_minutes() + 10;
+    let scene = Scene::new();
+    let one = scene.change(&scene.widgets(), "feature/one");
+    let marks = |gone_since: Option<i64>| {
+        let gone_since = gone_since.map(|minute| scene.at(minute));
+        ChangeMarks::new(one.clone(), Some(commit(HEAD)), gone_since)
+    };
+    let started = |gone_since: Option<i64>| {
+        let mut review = Review::new(Scene::config());
+        let loaded = LoadedChangeMarks {
+            marks: vec![marks(gone_since)],
+            not_read: Vec::new(),
+        };
+        let outputs = review.handle(Input::ChangeMarksLoaded(loaded), scene.at(late));
+        assert_eq!(about_marks(&outputs), []);
+        review
+    };
+    let looked_at_a_part = || {
+        let mut input = scene.stated(late, Vec::new());
+        if let Input::BranchesStated { stated, .. } = &mut input {
+            stated.looked = Looked::NotEverywhere;
+        }
+        input
+    };
+    let nothing_open = || Input::Delivered(scene.delivery(Vec::new()));
+
+    // The branch is found with the rest, though the forge answered long before.
+    let mut review = started(Some(1));
+    let answered = review.handle(nothing_open(), scene.at(late));
+    let a_part = review.handle(looked_at_a_part(), scene.at(late));
+    let branch = scene.checkout(&scene.widgets(), "feature/one");
+    let found = review.handle(scene.stated(late, vec![branch]), scene.at(late));
+    assert_eq!(about_marks(&answered), []);
+    assert_eq!(about_marks(&a_part), []);
+    assert_eq!(about_marks(&found), [Output::SaveChangeMarks(marks(None))]);
+
+    // No checkout has the branch, and the forge has not said whether its pull request is open.
+    let mut review = started(Some(1));
+    let searched = review.handle(scene.stated(late, Vec::new()), scene.at(late));
+    let answered = review.handle(nothing_open(), scene.at(late));
+    assert_eq!(about_marks(&searched), []);
+    assert_eq!(
+        about_marks(&answered),
+        [Output::RemoveChangeMarks(one.clone())]
+    );
+
+    // One that went while no daemon ran is gone from the moment that somebody can tell.
+    let mut review = started(None);
+    let searched = review.handle(scene.stated(late, Vec::new()), scene.at(late));
+    let answered = review.handle(nothing_open(), scene.at(late + 1));
+    assert_eq!(about_marks(&searched), []);
+    assert_eq!(
+        about_marks(&answered),
+        [Output::SaveChangeMarks(marks(Some(late + 1)))]
+    );
+}
+
+#[test]
 fn a_change_that_comes_back_keeps_its_marks_and_they_count_again() {
     let mut stage = Stage::new();
     stage.mark_read(1, HEAD);
@@ -404,9 +463,10 @@ fn marks_that_were_kept_are_taken_unless_a_mark_was_set_in_this_run() {
 
     stage.handle(
         2,
-        Input::ChangeMarksLoaded {
+        Input::ChangeMarksLoaded(LoadedChangeMarks {
             marks: vec![stage.marks(HEAD)],
-        },
+            not_read: Vec::new(),
+        }),
     );
 
     assert_eq!(stage.state(), Some(ReadState::Unread { new: None }));
@@ -420,9 +480,10 @@ fn marks_that_were_kept_of_a_change_that_is_known_read_it() {
     let mut review = Review::new(Scene::config());
 
     review.handle(
-        Input::ChangeMarksLoaded {
+        Input::ChangeMarksLoaded(LoadedChangeMarks {
             marks: vec![ChangeMarks::new(one.clone(), Some(commit(HEAD)), None)],
-        },
+            not_read: Vec::new(),
+        }),
         scene.at(0),
     );
     review.handle(

@@ -50,7 +50,6 @@ pub struct ChangeContent {
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
     /// What I wrote on its code.
-    #[serde(default)]
     pub threads: Threads,
 }
 
@@ -131,6 +130,75 @@ pub struct FilesAtHead {
     pub commits: Vec<Commit>,
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
+    /// How I stand with them.
+    pub marks: FileMarks,
+}
+
+/// How I stand with the files of a change at one head: what is new in them, and which I viewed.
+///
+/// With `serde`: `{ "since": { "state": "comparing" }, "viewed": ["src/lib.rs"] }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileMarks {
+    pub since: SinceSeen,
+    /// The path of each file that I viewed, and that the change does the same to since. A file that has two patches, as one
+    /// that became a link, is viewed with both.
+    pub viewed: Vec<String>,
+}
+
+/// What of the files of a change is new since my last look.
+///
+/// With `serde`, its `state` key names it: `{ "state": "never-seen" }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum SinceSeen {
+    /// Everything: I have not seen the change, so there is no seen mark to take back.
+    #[default]
+    NeverSeen,
+    /// Everything too: I have seen the change, and review's clone lost what I saw.
+    Lost,
+    /// It is being worked out, and comes with the next `files-marked`.
+    Comparing,
+    Compared {
+        /// How each file stands, one for each of the files and in their order.
+        files: Vec<FileSince>,
+        /// The path of each file that the change touched when I saw it, and does not touch now.
+        left: Vec<String>,
+    },
+}
+
+/// How a file stands next to what the change did to it when I saw it.
+///
+/// With `serde`, its `state` key names it: `{ "state": "same" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum FileSince {
+    /// The change does nothing to it that it did not do then, also when it stands on a newer base.
+    Same,
+    /// It is new, by these lines. It has none when another thing is new: its name, which file it was made out of, its mode,
+    /// that it is deleted, or its content when that is no text.
+    New {
+        /// Lines that the change adds, by their numbers in the file after it.
+        added: Vec<LineRange>,
+        /// Lines that the change removes, by their numbers in the file before it.
+        removed: Vec<LineRange>,
+    },
+}
+
+/// Lines of a file that follow each other: `count` of them, from the one at `start`, where the first is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineRange {
+    pub start: u32,
+    pub count: u32,
+}
+
+/// How I stand now with the files at a head: what `files-marked` says. The files are not in it, so a patch travels once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesMarked {
+    /// The head that they are the files of, and the commit it is compared with: the ones of the last `files-changed`.
+    pub head: String,
+    pub base: String,
+    #[serde(flatten)]
+    pub marks: FileMarks,
 }
 
 /// One commit of a change.
@@ -216,6 +284,9 @@ pub enum ContentChange {
     /// How the commits and the files of the change stand now: the files at its head, each with its patch,
     /// or that its commits are on their way, or not there, and why.
     FilesChanged(ChangeFiles),
+    /// How I stand now with the files that the stream said last: what is new in them was worked out, or I set a mark or took
+    /// one back.
+    FilesMarked(FilesMarked),
     /// What the heads of the change are now, and how I stand with it, beside them and not among them.
     HeadsChanged(HeadsNow),
     /// What I wrote on the code of the change, with where each thread is now.
@@ -231,6 +302,13 @@ impl ChangeContent {
         match change {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
             ContentChange::FilesChanged(files) => self.files = files,
+            ContentChange::FilesMarked(FilesMarked { head, base, marks }) => {
+                if let ChangeFiles::Ready(files) = &mut self.files
+                    && (&files.head, &files.base) == (&head, &base)
+                {
+                    files.marks = marks;
+                }
+            }
             ContentChange::HeadsChanged(HeadsNow { heads, state }) => {
                 self.heads = heads;
                 self.state = state;

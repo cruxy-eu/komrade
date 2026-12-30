@@ -156,6 +156,21 @@ pub trait Clones: Send + Sync {
         range: &CommitRange,
         path: &str,
     ) -> impl Future<Output = Result<Option<FileAtHead>, Exn<ReadError>>> + Send;
+
+    /// The heads that the clone of `repository` keeps: each that was [fetched](Self::fetch) and not
+    /// [let go](Self::let_go) since. None of a repository that nothing was fetched of.
+    fn heads(
+        &self,
+        repository: &Repository,
+    ) -> impl Future<Output = Result<Vec<CommitId>, Exn<ReadError>>> + Send;
+
+    /// Has the clone of `repository` keep `heads` no more: each is fetched again when somebody wants it. One that it does not
+    /// keep is no error.
+    fn let_go(
+        &self,
+        repository: &Repository,
+        heads: &[CommitId],
+    ) -> impl Future<Output = Result<(), Exn<ReadError>>> + Send;
 }
 
 /// Why a head is not in review's clone. What the clone held stays as it was.

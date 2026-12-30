@@ -8,8 +8,9 @@ use komrade_kernel::Repository;
 use komrade_review::{
     Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, ChangeMarks, Checks,
     CommitId, FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input, KnownPullRequests,
-    KnownSince, Looked, Output, Points, PullRequestNews, PullRequestNumber, PullRequestSummary,
-    RefreshError, Request, Review, ReviewConfig, ReviewEvent, SourceStatus, StatedBranch, Ticket,
+    KnownSince, LoadedChangeMarks, Looked, Output, Points, PullRequestNews, PullRequestNumber,
+    PullRequestSummary, RefreshError, Request, Review, ReviewConfig, ReviewEvent, SourceStatus,
+    StatedBranch, Ticket,
 };
 
 /// The events among what review returned, in their order.
@@ -834,8 +835,16 @@ fn a_question_to_a_forge_is_handed_on_as_it_was_said_and_nothing_follows_from_it
         Some(read_at),
         Some(long_ago),
     )];
-    review.handle(Input::ChangeMarksLoaded { marks }, scene.at(0));
+    review.handle(
+        Input::ChangeMarksLoaded(LoadedChangeMarks {
+            marks,
+            not_read: Vec::new(),
+        }),
+        scene.at(0),
+    );
     review.handle(scene.stated(0, Vec::new()), scene.at(0));
+    let delivery = scene.delivery(Vec::new());
+    review.handle(Input::Delivered(delivery), scene.at(0));
     let asked = ForgeAsked {
         host: Scene::host(),
         question: ForgeQuestion::PullRequests,

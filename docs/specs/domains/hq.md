@@ -1169,6 +1169,8 @@ Next to it a [heading](#headings) can be selected, for what I do in the list alo
   The card it comes to is shown, and only a key or a click of mine on the list opens it, also one that selects the card it is on already.
   So the card that is selected when the app starts stays unread until I select it.
 - **Changes opens on its files**, on the first file that is [new since my last look](reviewing.md#new-since-my-last-look).
+  The files are there before it is known which are new.
+  Until then the first file of the change is shown, and once it is known Changes goes to the first new one, but only when I did nothing in Changes since it opened: whoever reads or scrolls already stays where they are.
   A [setting](#settings) can open it on all files, or on the overview.
 
 ## Files

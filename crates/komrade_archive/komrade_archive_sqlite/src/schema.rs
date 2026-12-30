@@ -132,6 +132,12 @@ pub(crate) const STEPS: &[Step] = &[
         // build that cannot read such a question from the archive.
         statements: &[],
     },
+    Step {
+        version: 15,
+        // The marks of a change have the seen mark and the viewed marks from here on, in the document they had. A build
+        // from before reads that document too, and would write it back without them.
+        statements: &[],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

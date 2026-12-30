@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
-use chrono::TimeDelta;
 use komrade_kernel::{Address, RequestId};
 use komrade_review_diff::{Anchor, AnchorError, FileSides, FileStatus, Patch, Sided, Span};
 
@@ -12,6 +11,7 @@ use crate::commits::CommitRange;
 use crate::content::{ChangeThreads, ThreadNow};
 use crate::contracts::ReadError;
 use crate::files::{ChangedFile, FilesAtHead};
+use crate::gone::{Gone, Keeping};
 use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
@@ -310,31 +310,20 @@ impl Drafts {
         }
     }
 
-    /// Notes which logs are of a change that is gone, and removes those of one that is for longer than `keep`. `known`
-    /// says of a change whether it is there, or nothing while that cannot be told: then nothing is noted or removed, as
-    /// nobody can write it again.
-    pub(crate) fn follow_up_gone(
-        &mut self,
-        known: impl Fn(&ChangeId) -> Option<bool>,
-        keep: TimeDelta,
-        now: Timestamp,
-        outputs: &mut Vec<Output>,
-    ) {
+    /// Notes which logs are of a change that is gone, or back, and removes those of one that is for too long.
+    pub(crate) fn follow_up_gone(&mut self, gone: &Gone<'_>, outputs: &mut Vec<Output>) {
         let mut expired = Vec::new();
         for (change, gone_since) in &mut self.kept {
-            let since = match known(change) {
-                Some(true) => None,
-                Some(false) => Some(gone_since.unwrap_or(now)),
-                None => continue,
-            };
-            if since.is_some_and(|since| since + keep <= now) {
-                expired.push(change.clone());
-            } else if since != *gone_since {
-                *gone_since = since;
-                outputs.push(Output::NoteReviewLogGone(KeptReviewLog {
-                    change: change.clone(),
-                    gone_since: since,
-                }));
+            match gone.keeping(change, *gone_since) {
+                Keeping::AsItWas => {}
+                Keeping::Noted { gone_since: since } => {
+                    *gone_since = since;
+                    outputs.push(Output::NoteReviewLogGone(KeptReviewLog {
+                        change: change.clone(),
+                        gone_since: since,
+                    }));
+                }
+                Keeping::Over => expired.push(change.clone()),
             }
         }
         for change in expired {

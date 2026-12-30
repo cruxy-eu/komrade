@@ -9,8 +9,8 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::Repository;
 use komrade_review_api::{
-    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileAtHead, FileStatus as WireStatus,
-    FileText, FilesAtHead,
+    ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileAtHead, FileMarks,
+    FileStatus as WireStatus, FileText, FilesAtHead,
 };
 use komrade_review_diff::{FileStatus, LineKind, Patch};
 use komrade_workspaces_api::FileList;
@@ -275,6 +275,7 @@ pub(crate) fn snapshot(patch: &str) -> ChangeMessage {
         base: BASE.to_owned(),
         commits: Vec::new(),
         files: files.collect(),
+        marks: FileMarks::default(),
     }))
 }
 

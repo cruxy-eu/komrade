@@ -330,6 +330,8 @@ impl Held {
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
+                    // Nothing here shows what is new or viewed yet.
+                    ContentChange::FilesMarked(_) => false,
                     ContentChange::PullRequestChanged(summary) => {
                         self.summary = *summary;
                         false
