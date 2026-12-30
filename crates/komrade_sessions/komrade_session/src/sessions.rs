@@ -925,7 +925,23 @@ impl Sessions {
         if !self.takes_worktree_along(session) {
             return Vec::new();
         }
-        self.guests_in(self.directory_of(session))
+        let mut guests = self.guests_in(self.directory_of(session));
+        guests.extend(self.others_with_the_worktree_of(session));
+        guests
+    }
+
+    /// The other sessions that the same worktree was made for, as when I removed it by hand and made it again. It is the
+    /// one of the newest of them: an older one that does not run holds up nothing, so that one of them can be removed.
+    fn others_with_the_worktree_of(&self, session: &Session) -> Vec<&Session> {
+        let made = (session.created_at, &session.id);
+        self.records
+            .iter()
+            .filter(|other| other.id != session.id && self.takes_worktree_along(other))
+            .filter(|other| self.directory_of(other) == self.directory_of(session))
+            .filter(|other| {
+                (other.created_at, &other.id) > made || self.live.may_have(&other.terminal())
+            })
+            .collect()
     }
 
     /// The sessions in `directory`, or in one in it, that is there and does not go with them.
