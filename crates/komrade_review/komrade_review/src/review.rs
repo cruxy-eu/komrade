@@ -1139,9 +1139,12 @@ impl Review {
                 self.counted
                     .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
             }
-            if !self.change_followers.contains_key(&key) {
-                self.look_again(&change, unread);
+            let before = self.change_followers.get(&key).copied().unwrap_or(0);
+            if followers > before {
                 self.followed_last.insert(change.clone(), unread);
+            }
+            if before == 0 {
+                self.look_again(&change, unread);
                 if let Some(content) = self.content(&change, unread) {
                     // A follower that starts gets what the change is now as its snapshot.
                     self.told.insert(key.clone(), content);
@@ -2313,11 +2316,12 @@ fn about<'a>(
     change: &ChangeId,
 ) -> About<'a> {
     let content = contents.get(change);
-    let files = content.and_then(|content| {
-        let head = written_on(content, followed_last.get(change));
-        let held = files.get(&(change.clone(), head))?;
-        Some(&held.files)
+    let head = content.map_or(ChangeHead::Pushed, |content| {
+        written_on(content, followed_last.get(change))
     });
+    let files = files.get(&(change.clone(), head));
+    let files = files.filter(|_| content.is_some()).map(|held| &held.files);
+    let other_head = content.and_then(|content| content.heads.get(head.other()));
     let pull_request = content.and_then(|it| it.summary.pull_request.as_ref());
     let name = change.repository.name();
     About {
@@ -2325,6 +2329,8 @@ fn about<'a>(
             Some(_) => KnownChange::Known,
             None => KnownChange::Unknown,
         },
+        head,
+        other_head: other_head.map(|head| &head.commit),
         files: files.and_then(ChangeFiles::ready),
         without_files: match files {
             Some(ChangeFiles::Fetching { .. }) => WithoutFiles::Waits,

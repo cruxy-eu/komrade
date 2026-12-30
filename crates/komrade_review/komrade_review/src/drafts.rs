@@ -10,13 +10,14 @@ use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::content::{ChangeThreads, ThreadNow};
 use crate::contracts::ReadError;
+use crate::event::ChangeHead;
 use crate::files::{ChangedFile, FilesAtHead};
 use crate::gone::{Gone, Keeping};
 use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
-    Changed, CommentError, CommentId, EndError, FileHash, NewComment, Places, Resolver, ReviewLog,
-    Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
+    Changed, CommentError, CommentId, EndError, FileHash, NewComment, PlacedAt, Places, Resolver,
+    ReviewLog, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
 };
 use crate::stamp::Says;
 use crate::vocabulary::{CommitId, Timestamp};
@@ -97,6 +98,11 @@ pub enum DraftError {
     NoFiles { change: ChangeId },
     #[error("the change is at `{now}` now, and not at `{head}` any more")]
     AnotherHead { head: CommitId, now: CommitId },
+    /// Two clients look at one head each.
+    #[error(
+        "what is written now is about the head at `{now}`, and `{head}` is the other head of the change"
+    )]
+    OtherHead { head: CommitId, now: CommitId },
     #[error("the change has no file `{path}`")]
     NoSuchFile { path: String },
     #[error("`{path}` could not be read as text")]
@@ -145,13 +151,28 @@ pub(crate) enum KnownChange {
 /// What review knows of a change where its draft is about it.
 pub(crate) struct About<'a> {
     pub(crate) change: KnownChange,
-    /// The files that review holds at the head that what I write is about.
+    /// The head that what I write is about.
+    pub(crate) head: ChangeHead,
+    /// The commit of the other one, when the change has both.
+    pub(crate) other_head: Option<&'a CommitId>,
+    /// The files that review holds at that head.
     pub(crate) files: Option<&'a Arc<FilesAtHead>>,
     /// Whether they come, while it holds none.
     pub(crate) without_files: WithoutFiles,
     /// What the change is called where an agent reads it.
     pub(crate) title: String,
     pub(crate) longest_message: usize,
+}
+
+impl About<'_> {
+    /// Which head the threads are placed at.
+    fn placed_at(&self) -> PlacedAt {
+        let commit = self.files.map(|files| &files.range.head);
+        match commit.is_some() && commit == self.other_head {
+            true => PlacedAt::BothHeads,
+            false => PlacedAt::Head(self.head),
+        }
+    }
 }
 
 /// The review log of each change that review looked for.
@@ -219,6 +240,8 @@ struct Placing {
     /// Which files that are: the ones that review holds.
     range: Option<CommitRange>,
     places: Places,
+    /// Which head the files were of when the threads were last settled in them.
+    settled_at: Option<PlacedAt>,
     /// The threads whose files were asked for.
     asked: BTreeSet<ThreadId>,
     /// The threads whose files could not be read.
@@ -578,11 +601,15 @@ impl Draft {
         let of_the_first = self.reading.take_if(|(of, files)| {
             *of == *range && files.iter().all(|file| read.contains_key(file))
         });
-        self.follow_files(about.files, now, outputs);
+        self.follow_files(about, now, outputs);
+        if self.saving.is_some() {
+            self.forget_places();
+            return;
+        }
         let nothing = FilesRead::new();
         let read = match about.files {
             Some(files) if files.range == *range => {
-                self.place(&patch_of(files), read, now, outputs);
+                self.place(&patch_of(files), read, about.placed_at(), now, outputs);
                 match of_the_first {
                     Some(_) => read,
                     None => &nothing,
@@ -598,17 +625,14 @@ impl Draft {
         if self.saving.is_some() {
             return;
         }
-        self.follow_files(about.files, now, outputs);
+        self.follow_files(about, now, outputs);
         self.answer(&FilesRead::new(), about, now, outputs);
     }
 
-    /// Asks for the files of the threads that have no place in `files` yet, and places those at once that need none.
-    fn follow_files(
-        &mut self,
-        files: Option<&Arc<FilesAtHead>>,
-        now: Timestamp,
-        outputs: &mut Vec<Output>,
-    ) {
+    /// Asks for the files of the threads that have no place yet in those that `about` has, and places those at once that
+    /// need none.
+    fn follow_files(&mut self, about: &About<'_>, now: Timestamp, outputs: &mut Vec<Output>) {
+        let (files, placed_at) = (about.files, about.placed_at());
         let range = files.map(|files| &files.range);
         if self.placing.range.as_ref() != range {
             self.placing = Placing {
@@ -619,6 +643,14 @@ impl Draft {
         let Some(files) = files else {
             return;
         };
+        let settled_at = self.placing.settled_at.replace(placed_at);
+        if settled_at.is_some_and(|it| it != placed_at) {
+            // The other head came to this commit, or left it, and the files stay as they are.
+            self.settle(placed_at, now, outputs);
+            if self.saving.is_some() {
+                return;
+            }
+        }
         let placing = &self.placing;
         let threads = self.log.threads();
         let threads: Vec<&Thread> = threads
@@ -641,7 +673,7 @@ impl Draft {
             });
         }
         // Its file is not there any more on the side that it is on.
-        self.place(&patch, &FilesRead::new(), now, outputs);
+        self.place(&patch, &FilesRead::new(), placed_at, now, outputs);
     }
 
     /// Places the threads whose files are in `read`, and resolves what is done by that.
@@ -649,17 +681,20 @@ impl Draft {
         &mut self,
         patch: &Patch,
         read: &FilesRead,
+        placed_at: PlacedAt,
         now: Timestamp,
         outputs: &mut Vec<Output>,
     ) {
         match self.placing.place(self.log.threads(), patch, read) {
             Newly::NonePlaced => {}
-            Newly::Placed => {
-                let before = (self.log.clone(), self.placing.places.clone());
-                self.log.settle(&mut self.placing.places, now);
-                self.save(before, ThenAnswer::Nobody, outputs);
-            }
+            Newly::Placed => self.settle(placed_at, now, outputs),
         }
+    }
+
+    fn settle(&mut self, placed_at: PlacedAt, now: Timestamp, outputs: &mut Vec<Output>) {
+        let before = (self.log.clone(), self.placing.places.clone());
+        self.log.settle(&mut self.placing.places, placed_at, now);
+        self.save(before, ThenAnswer::Nobody, outputs);
     }
 
     /// Carries out what was asked, as far as the files for it are here: `read` are those that the first one waited for.
@@ -763,7 +798,7 @@ impl Draft {
             // Its text is written already. The files may never come back, and without it nobody can end the sending.
             return Ok(Next::Now);
         }
-        let wanted = match (self.files_for(request, about.files), about.without_files) {
+        let wanted = match (self.files_for(request, about), about.without_files) {
             (Err(DraftError::NoFiles { .. }), WithoutFiles::Waits) => return Ok(Next::Later),
             (wanted, WithoutFiles::Waits | WithoutFiles::Refused) => wanted?,
         };
@@ -792,9 +827,9 @@ impl Draft {
     fn files_for(
         &self,
         request: &DraftRequest,
-        files: Option<&Arc<FilesAtHead>>,
+        about: &About<'_>,
     ) -> Result<BTreeSet<FileOf>, DraftError> {
-        let files = files.ok_or_else(|| DraftError::NoFiles {
+        let files = about.files.ok_or_else(|| DraftError::NoFiles {
             change: self.log.change().clone(),
         });
         match request {
@@ -804,9 +839,10 @@ impl Draft {
                 let files = files?;
                 let now = &files.range.head;
                 if head != now {
-                    return Err(DraftError::AnotherHead {
-                        head: head.clone(),
-                        now: now.clone(),
+                    let (head, now) = (head.clone(), now.clone());
+                    return Err(match about.other_head == Some(&head) {
+                        true => DraftError::OtherHead { head, now },
+                        false => DraftError::AnotherHead { head, now },
                     });
                 }
                 Ok(files_at(sides_for(place, file_of(files, path)?)).collect())
@@ -840,7 +876,7 @@ impl Draft {
             DraftRequest::AddComment {
                 path, place, says, ..
             } => {
-                let new = new_comment(files?, &path, place, says, read)?;
+                let new = new_comment((files?, about.head), &path, place, says, read)?;
                 Ok(changed(log.add(new, places, now)))
             }
             DraftRequest::RestoreComment { thread } => {
@@ -892,7 +928,7 @@ impl Draft {
                     .map_err(|error| DraftError::NotTaken { error })
             }
             DraftRequest::EndSending { request, how } => {
-                let ended = log.end_sending(&request, how, places, now);
+                let ended = log.end_sending(&request, how, places, about.placed_at(), now);
                 ended
                     .map(DraftAnswer::Ended)
                     .map_err(|error| DraftError::NotEnded { error })
@@ -901,9 +937,9 @@ impl Draft {
     }
 }
 
-/// A comment on `place` of the file at `path` of `files`, whose text is in `read`.
+/// A comment on `place` of the file at `path` of `files`, the ones of `of_head`, whose text is in `read`.
 fn new_comment(
-    files: &FilesAtHead,
+    (files, of_head): (&FilesAtHead, ChangeHead),
     path: &str,
     place: Sided<Span>,
     says: Says,
@@ -923,6 +959,7 @@ fn new_comment(
     Ok(NewComment {
         anchor,
         written_on: files.range.clone(),
+        of_head,
         written_in,
         sits,
         says,

@@ -500,6 +500,7 @@ For reviews, in the second milestone.
 - **They share one error**, with a word for each case, because most of the cases can come of each of them.
   Beside what the table says: what I wrote could not be read, or could not be kept, and then nothing was done.
 - **A thread travels whole**, with the code that it was written on, so that `restore-comment` can hand it back after a restart of komrade.
+  Its `of_head` says at which head it was written: `pushed` or `local`.
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
@@ -527,6 +528,7 @@ Each question has five seconds.
 One that has no answer by then is an answer for its own branches, and no error: the client says so, and I choose.
 What a forge says is kept, so the inbox shows it too.
 
+`add-comment` is refused with `other-head` when its `head` is the other head of the change, which another client looks at, and with `another-head` when the change moved on.
 `add-comment` names a stamp as `delete`, `move`, `bad`, `overdone`, `rename`, `test`, `why`, `prove-it` or `keep`.
 Review adds the sentence, so a client sends none.
 What columns count is in [where a thread sits](../domains/reviewing.md#where-a-thread-sits).

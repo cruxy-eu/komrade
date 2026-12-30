@@ -3,10 +3,10 @@
 use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError, FileHash, Given,
-    NewComment, OldLines, Places, ResolvedBy, Resolver, ReviewLog, ReviewLogError, ReviewLogParts,
-    Says, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId, Timestamp,
-    ToSend, Words,
+    ChangeHead, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError,
+    FileHash, Given, NewComment, OldLines, PlacedAt, Places, ResolvedBy, Resolver, ReviewLog,
+    ReviewLogError, ReviewLogParts, Says, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError,
+    Thread, ThreadId, Timestamp, ToSend, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -84,6 +84,8 @@ fn agent() -> Resolver {
 struct Draft {
     log: ReviewLog,
     places: Places,
+    /// The head that the files are of.
+    at: ChangeHead,
     old: String,
     new: String,
     patch: Patch,
@@ -98,6 +100,7 @@ impl Draft {
         Self {
             log: ReviewLog::new(change),
             places: Places::new(),
+            at: ChangeHead::Pushed,
             old: OLD.to_owned(),
             new: NEW.to_owned(),
             patch: PATCH.parse().unwrap(),
@@ -131,6 +134,7 @@ impl Draft {
                 base: commit('1'),
                 head: commit('2'),
             },
+            of_head: self.at,
             says,
         };
         self.log.add(new, &mut self.places, now())
@@ -148,7 +152,8 @@ impl Draft {
             let sits = self.sits(&thread.anchor, thread.written_in);
             self.places.insert(thread.id, sits);
         }
-        self.log.settle(&mut self.places, now());
+        self.log
+            .settle(&mut self.places, PlacedAt::Head(self.at), now());
     }
 
     fn send(&self, number: u32) -> ToSend {
@@ -168,9 +173,13 @@ impl Draft {
     }
 
     fn end(&mut self, number: u32, how: SendingEnded) -> Vec<Thread> {
-        let ended = self
-            .log
-            .end_sending(&request(number), how, &mut self.places, now());
+        let ended = self.log.end_sending(
+            &request(number),
+            how,
+            &mut self.places,
+            PlacedAt::Head(self.at),
+            now(),
+        );
         ended.unwrap()
     }
 
@@ -341,10 +350,13 @@ fn what_is_on_its_way_is_taken_again_until_it_ended() {
     assert_eq!(ended.len(), 1);
     assert!(draft.take(2).unwrap().contains("WHY?"));
 
-    let unknown =
-        draft
-            .log
-            .end_sending(&request(9), SendingEnded::Refused, &mut draft.places, now());
+    let unknown = draft.log.end_sending(
+        &request(9),
+        SendingEnded::Refused,
+        &mut draft.places,
+        PlacedAt::BothHeads,
+        now(),
+    );
     assert!(unknown.is_err());
 }
 
@@ -356,7 +368,9 @@ fn what_was_sent_by_one_window_and_refused_for_the_other_was_sent() {
     });
     let end = |draft: &mut Draft, how| {
         let places = &mut draft.places;
-        draft.log.end_sending(&request(1), how, places, now())
+        draft
+            .log
+            .end_sending(&request(1), how, places, PlacedAt::BothHeads, now())
     };
 
     let mut draft = Draft::new();

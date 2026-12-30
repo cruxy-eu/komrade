@@ -90,6 +90,9 @@ The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
 Where its lines are, the function that git finds around them and the names git gives to its content are no part of the hash of a text, so a file stays viewed on a newer base for as long as the lines around each change are the same.
 So does a file in which a change moved to another place that has the same lines around it.
+A file has one mark, whichever head I viewed it at.
+So when its patch is another one at the other head, viewing it there takes it off here.
+*For later*: a mark for each head.
 Of a text that is no UTF-8 those names are a part, as of a picture, because the bytes that the diff lost are in neither.
 Review says `FileViewed` when I set it, and `FileMarkedUnviewed` when I take it back.
 Setting it names the head that was on the screen and the commit it was compared with: when review holds something else by then, nobody viewed what that has, and it is refused.
@@ -324,11 +327,11 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when its agent did not.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **Delete resolves itself** once it is [gone](#where-a-thread-sits): nothing stands in its place any more.
+- *Assumed*: **Delete resolves itself** once it is [gone](#where-a-thread-sits) at the head that it was written at: nothing stands in its place any more.
   On a part of a line that is when nothing is left between what stood before it and after it.
   When its text was only changed, or its place is not clear, it is outdated, and stays.
   So does one in a file that the change made and that is not there now, and I resolve it.
-- *Assumed*: **Put back resolves itself** once the change does not take its lines out any more.
+- *Assumed*: **Put back resolves itself** once the change does not take its lines out any more, at the head that it was written at.
 - **One that resolves before it was sent goes**, and is not sent.
   No other stamp does, as a new name can be a bad one too: it waits for its agent, or for me.
 - *Assumed*: **Keep asks for nothing**, and is resolved once all that it was sent with is.
@@ -384,7 +387,15 @@ A thread that is outdated costs me a look, and one that jumps, or a Delete that 
 - **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
   Every thread in it stays, and it is not known where it is now: nothing takes it out, it resolves nothing, and it is not sent.
   What I do that needs its place is refused, and says why.
-- **A pull request shows what was pushed**, so its threads move once the agent pushed, and not when it commits.
+- **A thread is placed in the files of the head that I look at.**
+  At what was pushed, threads move once the agent pushed, and at [what is here](changes.md#a-branch-with-no-pull-request) with each commit.
+- **A thread keeps which head it was written at**, and only the files of that one say that there is nothing left to do for it.
+  A line that only a local commit has is not in what was pushed, and nobody took it out.
+  At the other head its thread is placed, and nothing more: it stays in my draft, or open.
+- **When both heads are one commit, either decides.**
+  A push makes them one, so what I wrote at a local commit is settled in the pushed files as well once the agent pushed its work.
+- **When its head is gone, nothing settles it by itself.**
+  A worktree that was removed may have had commits that nobody pushed, so such a thread stays until I or an agent resolve it, or I take it off.
 
 An outdated thread is how I see that something was done about a comment.
 It stays open until I or an agent resolve it, or until its [stamp](#stamps) does so itself.

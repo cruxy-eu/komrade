@@ -2,8 +2,9 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    ChangeId, CommentError, CommitRange, FileHash, Given, NewComment, Places, Resolver, ReviewLog,
-    Says, SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend, Words,
+    ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, NewComment, PlacedAt, Places,
+    Resolver, ReviewLog, Says, SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend,
+    Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -98,6 +99,7 @@ impl Stamped<'_> {
             sits: Sits::of(&anchor, written_in, self.patch, texts),
             anchor,
             written_on: self.range.clone(),
+            of_head: ChangeHead::Pushed,
             written_in,
             says,
         }
@@ -116,7 +118,7 @@ impl Stamped<'_> {
         log.take_to_send(send, places).expect("stamps to send");
         let message = Some("msg-5eed00-1".parse().expect("the ID of a message"));
         let how = SendingEnded::Sent { message };
-        log.end_sending(&request, how, places, self.at)
+        log.end_sending(&request, how, places, PlacedAt::BothHeads, self.at)
             .expect("it was on its way");
     }
 
