@@ -983,6 +983,7 @@ Invariants:
 
 - It has one worktree for each repository it touches, and never two of one repository.
 - No two of its repositories have one name, also not in another case: the worktree of each is named after it.
+- A repository joins it only while its worktrees are all made, and it is neither archived nor being removed.
 - Each of its repositories is one of its project's.
 - Its name is unique in its folder of its project, and was never used there before.
 - It is bound once, and its binding never changes.
