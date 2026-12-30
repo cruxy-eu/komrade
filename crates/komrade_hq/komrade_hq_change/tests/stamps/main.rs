@@ -1,18 +1,21 @@
 //! Stamps and words of mine on the code, driven as the app drives the state, with a made-up review that answers.
 
 mod list;
+mod undoing;
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::fixtures::{self, Desk};
+use komrade_hq_change::ring::{Opens, RingInput, Way, WindowPoint};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    CodePoint, DiffScope, DiffStyle, FilesView, ListCommand, NotWritten, Press, Side, Subject,
-    Write,
+    CodePoint, DiffScope, DiffStyle, FilesView, ListCommand, NotWritten, Operation, Press, RingOn,
+    Side, Subject, Write,
 };
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
+    Attention, ChangeRef, FilePath, Focus, History, RowId, SelectedBy, Toast, ToastButton,
+    ToastTone,
 };
 use komrade_review_api::{
     AddComment, ChangeFiles, CodeLines, Columns, DraftError, Given, NamedThread, Place, Says, Sits,
@@ -85,6 +88,7 @@ fn message(patch: &str, threads: &[ThreadNow]) -> ChangeMessage {
 struct Desktop {
     change: ChangeState,
     desk: Desk,
+    history: History<Operation>,
 }
 
 impl Desktop {
@@ -100,6 +104,7 @@ impl Desktop {
         let mut this = Self {
             change,
             desk: Desk::default(),
+            history: History::default(),
         };
         this.arrives(message(patch, &[]));
         this.run(ChangeCommand::LayOut { style });
@@ -119,7 +124,19 @@ impl Desktop {
 
     /// Runs `command`, and answers nothing.
     fn run(&mut self, command: ChangeCommand) -> Vec<ChangeEvent> {
-        self.change.handle(ChangeInput::Command(command))
+        self.takes(ChangeInput::Command(command))
+    }
+
+    /// Takes in `input`, and returns what happened but for what the history hears, as it does in the app.
+    fn takes(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
+        let mut others = Vec::new();
+        for event in self.change.handle(input) {
+            match event {
+                ChangeEvent::Step(news) => news.tell(&mut self.history),
+                other => others.push(other),
+            }
+        }
+        others
     }
 
     /// Runs what `key` does, and answers whatever review is asked for.
@@ -143,7 +160,11 @@ impl Desktop {
             for event in events {
                 if let ChangeEvent::WriteAsked(write) = &event {
                     let answer = self.desk.write(write.clone(), Timestamp::UNIX_EPOCH);
-                    next.extend(self.change.handle(ChangeInput::Written(answer)));
+                    if let Write::Restore(_) = write {
+                        let message = self.desk.threads_on(&change_of());
+                        self.arrives(message);
+                    }
+                    next.extend(self.takes(ChangeInput::Written(answer)));
                 }
                 said.push(event);
             }
@@ -642,6 +663,29 @@ fn an_open_field_stays_as_it_is_when_the_palette_opens_one() {
 }
 
 #[test]
+fn the_overview_keeps_the_words_and_no_letter_sets_a_stamp_under_it() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    let selection = hq.files().selection;
+
+    let events = hq.run(ChangeCommand::ToggleOverview);
+    assert!(
+        events.contains(&ChangeEvent::FieldLeft) && events.contains(&ChangeEvent::OverviewOpened)
+    );
+    let asked = |it: &ChangeEvent| matches!(it, ChangeEvent::WriteAsked(_));
+    assert!(events.iter().any(asked), "my words are kept: {events:?}");
+    hq.answered(events);
+    assert!(!hq.change.has_the_letters());
+    assert_eq!(hq.change.first_command_for("b", Focus::Tab), None);
+
+    hq.run(ChangeCommand::ToggleOverview);
+    assert_eq!(hq.files().selection, selection);
+    assert!(hq.change.has_the_letters());
+}
+
+#[test]
 fn what_waits_to_go_from_a_place_does_not_take_another_stamp_there_after_a_push() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(3, 0));
@@ -1087,6 +1131,8 @@ fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
         "j",
         "x",
         "w",
+        "r",
+        "v",
         "space",
         "enter",
         "backspace",
@@ -1097,12 +1143,21 @@ fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
     let first = |hq: &Desktop, key| hq.change.first_command_for(key, Focus::Tab);
     assert_eq!(first(&hq, "cmd-k"), None);
     hq.run(ChangeCommand::SelectAll);
-    assert_eq!(hq.key("d"), [], "⌘A is pressed in a field too");
+    for typed in ["d", "v"] {
+        assert_eq!(hq.key(typed), [], "⌘A is pressed in a field too");
+    }
 
-    for seen in ["down", "escape"] {
+    for (seen, marks) in [("down", "r"), ("escape", "v")] {
         let (mut hq, about) = cut_off("");
         assert_eq!(hq.key(seen), [ChangeEvent::Unsay(about)], "{seen}");
         assert_eq!(first(&hq, "shift-t"), None, "{seen}");
+        assert_eq!(first(&hq, marks), None, "{seen}");
+        let command = hq.change.command_for(marks, Focus::Tab);
+        let marked = hq.run(command.expect("a command of Changes"));
+        assert!(
+            matches!(marked[..], [ChangeEvent::MarkAsked(_)]),
+            "{marks} is a command again, and not {marked:?}"
+        );
     }
     let (mut hq, about) = cut_off("");
     hq.change.handle(ChangeInput::Dismissed(about));
@@ -1256,4 +1311,189 @@ fn each_made_up_stamp_is_on_code_that_the_window_shows() {
             assert!(files.selection.is_some(), "{number} in {style:?}");
         }
     }
+}
+
+/// The right button goes down on `on`.
+fn opens(hq: &mut Desktop, on: RingOn) {
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    assert_eq!(hq.run(ChangeCommand::OpenRing { on, opens }), []);
+}
+
+/// So far to the right and down from where the ring was opened.
+fn spot(x: i32, y: i32) -> WindowPoint {
+    WindowPoint::new(700 + x, 400 + y)
+}
+
+fn lets_go(hq: &mut Desktop, x: i32, y: i32) -> Vec<ChangeEvent> {
+    let at = spot(x, y);
+    let events = hq.run(ChangeCommand::Ring(RingInput::Released { at }));
+    hq.answered(events)
+}
+
+#[test]
+fn every_way_of_the_ring_does_what_its_letter_does() {
+    for (way, letter) in Way::ALL.into_iter().zip("wtkrbodm".chars()) {
+        let mut by_letter = Desktop::in_one_column();
+        by_letter.clicks(unified(3, 7));
+        let expected = by_letter.key(&letter.to_string());
+        assert!(added_at(&expected).is_some(), "{letter}");
+
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(3, 7)));
+        let (across, down) = way.direction();
+        let (x, y) = ((across * 60.) as i32, (down * 60.) as i32);
+        assert_eq!(lets_go(&mut hq, x, y), expected, "{letter}");
+        assert_eq!(hq.change.stamps().ring, None);
+        assert!(hq.files().selection.is_some(), "the mark stays");
+    }
+}
+
+#[test]
+fn what_is_in_the_row_does_what_its_letter_does() {
+    for (letter, x) in [("p", -63), ("u", -21), ("c", 21), ("v", 63)] {
+        let mut by_letter = Desktop::in_one_column();
+        opens(&mut by_letter, RingOn::Code(unified(3, 7)));
+        let expected = by_letter.key(letter);
+        assert_eq!(by_letter.change.stamps().ring, None);
+
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(3, 7)));
+        assert_eq!(lets_go(&mut hq, 0, 0), []);
+        let at = spot(x, 133);
+        let clicked = hq.run(ChangeCommand::Ring(RingInput::Clicked { at }));
+        assert_eq!(hq.answered(clicked), expected, "{letter}");
+        assert_eq!(hq.change.stamps().ring, None);
+    }
+}
+
+#[test]
+fn v_says_that_voice_is_not_there_with_the_ring_or_code_selected_and_not_on_a_marked_line() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 7));
+    assert_eq!(hq.change.first_command_for("v", Focus::Tab), None);
+    let says_so = |events: &[ChangeEvent]| {
+        let toast = said(events).expect("a toast");
+        assert_eq!(
+            (events.len(), toast.title.as_str()),
+            (1, "Voice is not there yet")
+        );
+    };
+    opens(&mut hq, RingOn::Code(unified(3, 7)));
+    says_so(&hq.key("v"));
+
+    let mut hq = Desktop::in_one_column();
+    hq.selects(unified(3, 8), unified(3, 16));
+    let selected = hq.files().selection;
+    says_so(&hq.key("v"));
+    assert_eq!(hq.files().selection, selected, "it stays for a stamp");
+}
+
+#[test]
+fn the_ring_is_about_the_selection_when_i_press_on_that_and_else_about_the_line() {
+    let mut hq = Desktop::in_one_column();
+    hq.selects(unified(3, 8), unified(3, 16));
+    let selected = hq.files().selection;
+    opens(&mut hq, RingOn::Code(unified(3, 10)));
+    assert_eq!(hq.files().selection, selected);
+    lets_go(&mut hq, 0, 0);
+    hq.run(ChangeCommand::Ring(RingInput::Close));
+    assert_eq!(hq.files().selection, selected, "nothing was changed");
+
+    opens(&mut hq, RingOn::Code(unified(3, 20)));
+    let marked = hq.files().selection.expect("the line is marked");
+    assert!(marked.is_empty());
+    assert_eq!(marked.rows(), 3..4);
+}
+
+#[test]
+fn any_other_key_closes_the_ring_and_does_nothing_else() {
+    for key in ["escape", "j", "x", "cmd-shift-d", "enter"] {
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(3, 7)));
+        assert!(hq.change.stamps().ring.is_some());
+        assert_eq!(hq.key(key), [], "{key}");
+        assert_eq!(hq.change.stamps().ring, None);
+        assert!(hq.files().selection.is_some(), "the mark stays");
+    }
+}
+
+#[test]
+fn the_ring_closes_when_what_it_is_about_ends() {
+    let mut hq = Desktop::in_one_column();
+    opens(&mut hq, RingOn::Code(unified(3, 7)));
+    hq.run(ChangeCommand::ToggleLayout);
+    assert_eq!(hq.change.stamps().ring, None);
+    assert_eq!(lets_go(&mut hq, 60, 0), [], "and sets nothing any more");
+}
+
+#[test]
+fn a_push_closes_the_ring_only_when_it_changes_what_that_is_about() {
+    let pushed = GREETING.replace("goodbye()", "farewell()");
+    for (row, stays) in [(3, true), (8, false)] {
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(row, 7)));
+        hq.arrives(message(&pushed, &[]));
+        assert_eq!(hq.change.stamps().ring.is_some(), stays, "{row}");
+        assert_eq!(hq.files().selection.is_some(), stays, "{row}");
+    }
+}
+
+#[test]
+fn the_ring_keeps_the_words_that_i_was_writing() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 7));
+    hq.key("c");
+    let words = WrittenText::new("too long");
+    hq.run(ChangeCommand::WordsTyped { words });
+    let on = RingOn::Code(unified(3, 7));
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    let events = hq.run(ChangeCommand::OpenRing { on, opens });
+    hq.answered(events);
+    assert_eq!(hq.files().words, None);
+    assert!(hq.change.stamps().ring.is_some());
+    hq.key("b");
+    let stamps = hq.stamps();
+    let stamps: Vec<_> = stamps
+        .iter()
+        .map(|(_, kind, words)| (*kind, *words))
+        .collect();
+    assert_eq!(stamps, [(Some(StampKind::Bad), Some("too long"))]);
+}
+
+#[test]
+fn a_ring_on_a_stamp_that_runs_past_the_code_opens_nothing_and_says_why() {
+    let mut hq = Desktop::in_one_column();
+    // Its first line is in the first hunk, and its last one between the two.
+    let long = thread(1, StampKind::Bad, new(lines(5, 10)), Stands::NotSent);
+    hq.arrives(message(GREETING, &[long]));
+    hq.clicks(unified(8, 6));
+    let marked = hq.files().selection;
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    let on = RingOn::Stamp {
+        change: change_of(),
+        number: 1,
+    };
+    let events = hq.run(ChangeCommand::OpenRing { on, opens });
+    assert_eq!(
+        said(&events).expect("a toast").title,
+        "The ring did not open"
+    );
+    assert_eq!(hq.change.stamps().ring, None);
+    assert_eq!(lets_go(&mut hq, -60, 0), [], "the marked line gets nothing");
+    assert_eq!(hq.files().selection, marked);
 }

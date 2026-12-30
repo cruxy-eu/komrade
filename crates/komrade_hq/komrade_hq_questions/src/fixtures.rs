@@ -86,7 +86,13 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
                     "claude@gadgets/links",
                     "f7a8b9c0",
                     Asked::Permission {
-                        wants: Some(text("curl -sSfI https://docs.example.com/guide")),
+                        wants: Some(text(
+                            "[outside the sandbox] cd site\n\
+                             for page in guide install release-notes; do\n  \
+                               curl -sSfI \"https://docs.example.com/$page\" | head -n 1\n\
+                             done\n\
+                             rm -rf target/links",
+                        )),
                     },
                     minutes(8),
                 )
@@ -290,6 +296,7 @@ fn not_woken(since: Timestamp) -> api::InTerminal {
             helper: None,
         },
         on: api::StandsStillOn::Mail,
+        wants: None,
         since,
     }
 }

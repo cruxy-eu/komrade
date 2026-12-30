@@ -6,6 +6,7 @@ use gpui::{
     Anchor, AnyElement, App, Div, ElementId, IntoElement, Pixels, Point, Stateful, Window,
     anchored, deferred, div, point, prelude::*, px,
 };
+use komrade_hq_theme::bits::floating;
 use komrade_hq_theme::{Icon, Theme};
 
 /// What a click of a part does.
@@ -45,19 +46,8 @@ pub(crate) fn over(
             close(window, cx);
         })
         .child(
-            div()
-                .id("panel")
-                .occlude()
-                .rounded(px(11.))
-                .border_1()
-                .border_color(theme.line_2)
-                .bg(theme.overlay)
-                .shadow_lg()
+            floating("panel", div(), theme)
                 .overflow_hidden()
-                .on_any_mouse_down(|_, window, cx| {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
                 .child(panel),
         );
     deferred(dimmed).with_priority(1)
@@ -86,21 +76,9 @@ pub(crate) fn dropped(
     theme: &Theme,
     close: OnClick,
 ) -> AnyElement {
-    let menu = menu
-        .id("menu")
-        .occlude()
+    let menu = floating("menu", menu, theme)
         .p(px(6.))
-        .rounded(px(11.))
-        .border_1()
-        .border_color(theme.line_2)
-        .bg(theme.overlay)
-        .shadow_lg()
-        .text_color(theme.text_2)
-        .on_any_mouse_down(|_, window, cx| {
-            // The keys stay where they are until the state moves them.
-            window.prevent_default();
-            cx.stop_propagation();
-        });
+        .text_color(theme.text_2);
     let beside = div()
         .id("beside-the-menu")
         .occlude()

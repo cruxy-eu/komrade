@@ -106,21 +106,45 @@ pub enum RefreshError {
 
 /// `mark-read`: set the read mark of a change to `head`, the head commit that was on the screen.
 ///
-/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…" }`
+/// `{ "operation": "mark-read", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…", "moves": "anywhere" }`
 ///
-/// It answers with the read mark it replaced, or `null`. The read state of the change on the inbox and on the stream
-/// of the change follows from it.
+/// It answers with [`MarkedRead`]. The read state of the change on the inbox and on the stream of the change follows from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkRead {
     pub repository: Repository,
     pub branch: String,
     pub head: String,
+    #[serde(default)]
+    pub moves: MarkMoves,
+}
+
+/// What came of [`MarkRead`]: `{ "was": "9f86d081…", "is": "60303ae2…" }`. The mark stayed when both are the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MarkedRead {
+    /// The read mark before, or `null`.
+    pub was: Option<String>,
+    /// Where it is now, which is not the head that was asked for when it stayed. `null` when there is none, and it only
+    /// moves [from](MarkMoves::From) one.
+    pub is: Option<String>,
+}
+
+/// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`, `{ "from": "9f86d081…" }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MarkMoves {
+    /// To any head, also to one from before.
+    #[default]
+    Anywhere,
+    /// To a head that holds commits past it. At any other one it stays where it is.
+    Forward,
+    /// To any head, but only while it is at this one. An undo says so: whoever read more since keeps that.
+    From(String),
 }
 
 impl Operation for MarkRead {
     type Feature = Review;
     const NAME: &'static str = "mark-read";
-    type Answer = Option<String>;
+    type Answer = MarkedRead;
     type Error = MarkError;
 }
 
@@ -131,6 +155,9 @@ impl Operation for MarkRead {
 pub struct MarkUnread {
     pub repository: Repository,
     pub branch: String,
+    /// The only commit that the mark is taken away from. Missing when it goes wherever it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl Operation for MarkUnread {

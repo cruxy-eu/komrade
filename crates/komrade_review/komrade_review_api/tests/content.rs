@@ -3,8 +3,8 @@
 use chrono::{TimeDelta, TimeZone, Utc};
 use komrade_review_api::{
     ChangeContent, Check, CheckState, Checks, ContentChange, ContentNow, ContentState, ForgeError,
-    ForgeVerdict, Happened, HeadChecks, ItemText, LastSaid, LongText, PullRequestContent, Pushed,
-    ReadContent, Shown, Timeline, TimelineEntry, Timestamp, WhyNotRead,
+    ForgeVerdict, Happened, HeadChecks, ItemText, LastSaid, LongText, Opened, PullRequestContent,
+    Pushed, ReadContent, Shown, Timeline, TimelineEntry, Timestamp, WhyNotRead,
 };
 use serde_json::{Value, json};
 
@@ -34,6 +34,10 @@ fn read(checks: HeadChecks, what: Vec<Happened>) -> ReadContent {
     ReadContent {
         at: nine(),
         head_commit: "9f86".into(),
+        opened: Opened {
+            by: Some("ada".into()),
+            at: nine(),
+        },
         description: text("It stops."),
         checks,
         timeline: Timeline {
@@ -108,7 +112,7 @@ fn what_was_read_says_when_and_at_which_head_and_each_entry_what_happened() {
         written,
         json!({ "state": "read", "last": {
             "at": NINE,
-            "head_commit": "9f86",
+            "head_commit": "9f86", "opened": { "by": "ada", "at": NINE },
             "description": whole("It stops."),
             "checks": {
                 "state": "known",

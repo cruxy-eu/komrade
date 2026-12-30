@@ -260,6 +260,7 @@ impl Called {
                     process,
                     moment,
                     conversation: cli.read_conversation(&told),
+                    wants: cli.read_wants(&told),
                     event,
                 };
                 let sent = reports.send_and_tell_until(session, report, told_by);

@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use komrade_review::{
     CheckState, CommitId, ForgeCheck, ForgeChecks, ForgeContent, ForgeVerdict, Happened, ItemText,
-    LongText, Pushed, Shown, Timeline, TimelineEntry,
+    LongText, Opened, Pushed, Shown, Timeline, TimelineEntry,
 };
 use serde::{Deserialize, Serialize};
 
@@ -43,9 +43,16 @@ pub(crate) fn read(document: &str) -> Result<ForgeContent, KeptContentError> {
 #[derive(Serialize, Deserialize)]
 struct Document {
     head_commit: String,
+    opened: KeptOpened,
     description: KeptText,
     checks: KeptChecks,
     timeline: KeptTimeline,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeptOpened {
+    by: Option<String>,
+    at: DateTime<Utc>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -149,6 +156,10 @@ impl Document {
     fn of(content: &ForgeContent) -> Self {
         Self {
             head_commit: content.head_commit.to_string(),
+            opened: KeptOpened {
+                by: content.opened.by.clone(),
+                at: content.opened.at,
+            },
             description: KeptText::of(&content.description),
             checks: match &content.checks {
                 ForgeChecks::NotSaid => KeptChecks::NotSaid,
@@ -176,6 +187,10 @@ impl Document {
         let entries = self.timeline.entries.into_iter();
         Some(ForgeContent {
             head_commit: CommitId::new(&self.head_commit).ok()?,
+            opened: Opened {
+                by: self.opened.by,
+                at: self.opened.at,
+            },
             description: self.description.into_text(),
             checks: match self.checks {
                 KeptChecks::NotSaid => ForgeChecks::NotSaid,
@@ -339,6 +354,10 @@ pub(crate) mod tests {
         ];
         ForgeContent {
             head_commit: head,
+            opened: Opened {
+                by: Some("ada".into()),
+                at: "2026-12-29T09:00:00Z".parse().expect("a moment"),
+            },
             description: LongText::whole("It stops."),
             checks: ForgeChecks::Known {
                 checks: vec![

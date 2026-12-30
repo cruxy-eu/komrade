@@ -67,6 +67,25 @@ pub(crate) enum Asks {
 pub struct CopyButton {
     pub label: &'static str,
     pub copies: String,
+    pub what: Copied,
+}
+
+/// What a button copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copied {
+    Command,
+    /// What I wrote. Its beginning is shown over the button, so that I know what I copy.
+    MyWords,
+}
+
+impl CopyButton {
+    /// The line that is shown over it.
+    pub fn over_it(&self) -> Option<&str> {
+        match self.what {
+            Copied::Command => None,
+            Copied::MyWords => self.copies.lines().map(str::trim).find(|it| !it.is_empty()),
+        }
+    }
 }
 
 impl fmt::Debug for CopyButton {

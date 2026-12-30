@@ -2254,6 +2254,7 @@ pub(crate) mod tests {
             order,
             conversation: Some("7c41e0b2".to_owned()),
             event,
+            wants: None,
         };
         let became = |status| AgentEvent::Became {
             status,
@@ -2365,6 +2366,7 @@ pub(crate) mod tests {
                 order,
                 conversation: Some(conversation()),
                 event,
+                wants: None,
             };
             served.sessions.report_agent(report).await.unwrap().unwrap();
         };
@@ -2524,6 +2526,7 @@ pub(crate) mod tests {
             at: nine(),
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let works = AgentEvent::Became {
@@ -2646,6 +2649,7 @@ pub(crate) mod tests {
                 at: nine(),
                 order,
                 conversation: None,
+                wants: None,
                 event,
             };
             served.sessions.report_agent(report).await.unwrap().unwrap();
@@ -3042,6 +3046,7 @@ pub(crate) mod tests {
             at: nine(),
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let works = komrade_sessions_client::AgentEvent::Became {

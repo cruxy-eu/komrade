@@ -24,9 +24,9 @@ use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, CheckState, Checks, Commit, CommitId, CommitRange, Concern,
     FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent, ForgeHost, Happened, LocalHead,
-    LongText, Looked, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
-    ReviewStore, ReviewStoreError, SourceId, Timeline, TimelineEntry, Timestamp, Unmerged,
-    UnmergedState,
+    LongText, Looked, MergedDetails, MergedPullRequest, Opened, PullRequestNumber,
+    PullRequestSummary, ReviewStore, ReviewStoreError, SourceId, Timeline, TimelineEntry,
+    Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -627,6 +627,10 @@ fn in_full(seed: &Seed) -> ForgeContent {
     });
     ForgeContent {
         head_commit: commit(seed.head_commit),
+        opened: Opened {
+            by: Some(seed.author.to_owned()),
+            at: seeded_at() - chrono::TimeDelta::days(3),
+        },
         description: LongText::whole(format!(
             "{}.\n\n- It comes from `{}`\n- It goes into `{}`",
             seed.title, seed.head, seed.base
@@ -652,8 +656,8 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, MergedBranch, MergesFound,
-        Output, Review, ReviewConfig, ReviewStores, Stands,
+        ChangeFiles, ChangeHead, Clones, Delivery, FetchedHead, HeadToFetch, Input, MergedBranch,
+        MergesFound, Output, Review, ReviewConfig, ReviewStores, Stands,
     };
     use komrade_review_inbox::{CheckoutAt, InboxProjection, Row};
 
@@ -730,14 +734,12 @@ mod tests {
             let wanted = HeadToFetch {
                 repository: summary.repository.clone(),
                 source: summary.fetch.clone(),
+                which: ChangeHead::Pushed,
                 head: summary.head_commit.clone(),
                 base: summary.base.clone(),
             };
-            let range = seeded
-                .clones
-                .fetch(&wanted)
-                .await
-                .expect("the head is held");
+            let fetched = seeded.clones.fetch(&wanted).await;
+            let FetchedHead { range, base } = fetched.expect("the head is held");
             let diff = seeded
                 .clones
                 .read(&summary.repository, &range)
@@ -746,7 +748,10 @@ mod tests {
             review.handle(
                 Input::Fetched {
                     change: change.clone(),
+                    which: ChangeHead::Pushed,
+                    against: summary.base.clone(),
                     range,
+                    base,
                     diff,
                     counted: None,
                 },

@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use backon::{BackoffBuilder, ExponentialBackoff, ExponentialBuilder};
 use exn::OptionExt;
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
 use komrade_control_server::{
@@ -13,14 +14,14 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
-    ContentError, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead,
-    FilesRead, ForgeContent, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownContentStore, KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch,
-    NewSince, Output, PullRequestContent, PullRequestFeed, PullRequestId, PullRequestNumber,
-    ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved,
-    ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords,
-    TitlesKnown,
+    Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
+    CommitRange, CommitsSince, ContentError, DraftRequest, FeedError, FeedNews, FetchError,
+    FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent, ForgeHost, ForgeSwitch,
+    FoundTitles, HeadToFetch, Input, KnownContentStore, KnownPullRequestsStore, LookedUp,
+    MarkError, MarkedRead, MergedAt, MergedBranch, NewSince, Output, PullRequestContent,
+    PullRequestFeed, PullRequestId, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
+    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -33,6 +34,14 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::ReviewContext;
 use crate::drafts::{self, Answer as DraftReply, Operation as Draft};
 use crate::wire;
+
+/// How long after a head could not be fetched ahead it is asked for again: ever longer apart, and never given up, as the
+/// network may be back tomorrow.
+const FETCH_AHEAD_AGAIN: ExponentialBuilder = ExponentialBuilder::new()
+    .with_min_delay(Duration::from_secs(60))
+    .with_max_delay(LONGEST_WAIT_AHEAD)
+    .without_max_times();
+const LONGEST_WAIT_AHEAD: Duration = Duration::from_secs(60 * 60);
 
 /// Review inside a daemon: the handle of the task that owns it.
 ///
@@ -186,6 +195,7 @@ impl ReviewServer {
                 .map(|(host, forge)| (host.clone(), forge.title.clone())),
         )
         .keeping_marks_for(context.keep_marks())
+        .fetching_ahead(context.fetch_ahead())
         .keeping_contents(context.keep_content())
         .with_messages_up_to(longest_message);
         let review = Review::new(config);
@@ -247,6 +257,7 @@ impl ReviewServer {
             works: false,
             upkeep: Upkeep::default(),
             looks: watch::Sender::new(Looks::default()),
+            ahead_again: BTreeMap::new(),
             messages: messages.downgrade(),
             next: VecDeque::new(),
         };
@@ -480,7 +491,7 @@ impl FeatureServer for ReviewServer {
                 self.ask(Request::Refresh { repository }).await
             }
             ReviewOperation::MarkRead(mark) => match wire::marked_read(&mark) {
-                Some((change, head)) => self.ask(Request::MarkRead { change, head }).await,
+                Some(request) => self.ask(request).await,
                 None => Reply::of::<MarkRead>(Err(api::MarkError::UnknownChange {
                     repository: mark.repository,
                     branch: mark.branch,
@@ -522,7 +533,7 @@ impl FeatureServer for ReviewServer {
                 answered.await.unwrap_or_else(|_| Reply::unavailable())
             }
             ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
-                Some(change) => self.ask(Request::MarkUnread { change }).await,
+                Some(request) => self.ask(request).await,
                 None => Reply::of::<MarkUnread>(Err(api::MarkError::UnknownChange {
                     repository: mark.repository,
                     branch: mark.branch,
@@ -627,6 +638,8 @@ struct Task<C> {
     works: bool,
     upkeep: Upkeep,
     looks: watch::Sender<Looks>,
+    /// How long the next waits are for each head that could not be fetched ahead.
+    ahead_again: BTreeMap<(ChangeId, CommitId), ExponentialBackoff>,
     /// Where what the clones answer comes back to this task. The task holds no handle of its own,
     /// so it ends when the last handle of review is gone.
     messages: mpsc::WeakUnboundedSender<Message>,
@@ -789,6 +802,16 @@ impl<C: ReviewContext> Task<C> {
     async fn take(&mut self, input: Input) {
         let mut input = Some(input);
         while let Some(taken) = input {
+            if let Input::FetchedAhead { change, head, .. }
+            | Input::Fetched {
+                change,
+                range: CommitRange { head, .. },
+                ..
+            } = &taken
+            {
+                // Its waits begin anew, should it ever be asked for again.
+                self.ahead_again.remove(&(change.clone(), head.clone()));
+            }
             for output in self.review.handle(taken, chrono::Utc::now()) {
                 self.carry_out(output).await;
             }
@@ -1096,6 +1119,33 @@ impl<C: ReviewContext> Task<C> {
                     tokio::spawn(fetch(Arc::clone(&self.context), asked, messages));
                 }
             }
+            Output::FetchAhead {
+                change,
+                head,
+                count_from,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let input = fetch_ahead(&*context, change, &head, count_from).await;
+                    send(&messages, input);
+                });
+            }
+            Output::WaitToFetchAhead { change, head } => {
+                let changes = self.review.changes();
+                self.ahead_again
+                    .retain(|(change, _), _| changes.summary(change).is_some());
+                let waits = self
+                    .ahead_again
+                    .entry((change.clone(), head.clone()))
+                    .or_insert_with(|| FETCH_AHEAD_AGAIN.build());
+                let wait = waits.next().unwrap_or(LONGEST_WAIT_AHEAD);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(wait).await;
+                    send(&messages, Input::WaitedToFetchAhead { change, head });
+                });
+            }
             Output::LookForCommits { repository, range } => {
                 let context = Arc::clone(&self.context);
                 let messages = self.messages.clone();
@@ -1366,7 +1416,14 @@ fn reply(answer: Answer) -> Reply {
         Answer::Refreshed(refreshed) => {
             Reply::of::<Refresh>(refreshed.map_err(wire::refresh_error))
         }
-        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(mark(marked)),
+        Answer::MarkedRead(marked) => Reply::of::<MarkRead>(
+            marked
+                .map(|MarkedRead { was, is }| api::MarkedRead {
+                    was: was.map(|commit| commit.to_string()),
+                    is: is.map(|commit| commit.to_string()),
+                })
+                .map_err(wire::mark_error),
+        ),
         Answer::MarkedUnread(marked) => Reply::of::<MarkUnread>(mark(marked)),
         Answer::MarkedSeen(marked) => Reply::of::<MarkSeen>(
             marked
@@ -1421,29 +1478,30 @@ async fn fetch<C: ReviewContext>(
     let clones = context.clones();
     let failed = |error: FetchError| Input::FetchFailed {
         change: change.clone(),
+        which: head.which,
+        against: head.base.clone(),
         head: head.head.clone(),
         error,
     };
-    let range = match from {
-        FetchFrom::Anywhere => clones.fetch(&head).await,
-        FetchFrom::TheCloneAlone => clones.held(&head).await,
+    let with_its_base = |range| FetchedHead {
+        range,
+        base: BaseRead::Done,
     };
-    let input = match range {
-        Ok(range) => match clones.read(&head.repository, &range).await {
+    let fetched = match from {
+        FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::WhereItIs => clones.fetch_again(&head).await.map(with_its_base),
+        FetchFrom::TheCloneAlone => clones.held(&head).await.map(with_its_base),
+    };
+    let input = match fetched {
+        Ok(FetchedHead { range, base }) => match clones.read(&head.repository, &range).await {
             Ok(diff) => {
-                let counted = match count_from {
-                    Some(mark) => match clones.count(&head.repository, &mark, &range.head).await {
-                        Ok(commits) => Some(SinceMark { mark, commits }),
-                        Err(error) => {
-                            tracing::warn!(%change, head = %head.head, error = ?error, "the commits past a read mark could not be counted");
-                            None
-                        }
-                    },
-                    None => None,
-                };
+                let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {
                     change: change.clone(),
+                    which: head.which,
+                    against: head.base.clone(),
                     range,
+                    base,
                     diff,
                     counted,
                 }
@@ -1460,6 +1518,44 @@ async fn fetch<C: ReviewContext>(
     };
     // Review may be gone by now, and then nobody waits for the answer.
     let _ = messages.send(Message::Input(input));
+}
+
+/// Has the clones fetch a head of a change that nobody looks at yet, and count its commits past the read mark.
+async fn fetch_ahead<C: ReviewContext>(
+    context: &C,
+    change: ChangeId,
+    head: &HeadToFetch,
+    count_from: Option<CommitId>,
+) -> Input {
+    if let Err(error) = context.clones().fetch(head).await {
+        tracing::warn!(%change, head = %head.head, ?error, "a head could not be fetched ahead");
+        let head = head.head.clone();
+        return Input::FetchAheadFailed { change, head };
+    }
+    let counted = count(context, &change, &head.head, count_from).await;
+    Input::FetchedAhead {
+        change,
+        head: head.head.clone(),
+        counted,
+    }
+}
+
+/// How many commits `head` of `change` has past the read mark, when there is one to count from and its clone can count.
+async fn count<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    head: &CommitId,
+    count_from: Option<CommitId>,
+) -> Option<SinceMark> {
+    let mark = count_from?;
+    let clones = context.clones();
+    let counted = clones.count(&change.repository, &mark, head).await;
+    let commits = counted
+        .inspect_err(|error| {
+            tracing::warn!(%change, %head, ?error, "the commits past a read mark could not be counted");
+        })
+        .ok()?;
+    Some(SinceMark { mark, commits })
 }
 
 /// Hands `input` to review. It may be gone by now, and then nobody waits for it.
@@ -1512,17 +1608,17 @@ async fn what_is_new<C: ReviewContext>(
         .ok()?
 }
 
-/// Whether the clone of `repository` holds both ends of `range`. It is asked to count between them, which needs both, and
-/// reads no file.
+/// How many commits the clone of `repository` has from the one end of `range` to the other, for which it has to hold both.
+/// It reads no file.
 async fn look_for_commits<C: ReviewContext>(
     context: &C,
     repository: &Repository,
     range: &CommitRange,
-) -> Result<(), ReadError> {
+) -> Result<CommitsSince, ReadError> {
     let clones = context.clones();
     let counted = clones.count(repository, &range.base, &range.head).await;
-    counted.map(drop).map_err(|error| {
-        tracing::warn!(%repository, head = %range.head, ?error, "what I have seen of a change is not in the clone");
+    counted.map_err(|error| {
+        tracing::warn!(%repository, head = %range.head, ?error, "what I have seen or read of a change is not in the clone");
         (*error).clone()
     })
 }

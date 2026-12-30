@@ -15,6 +15,9 @@ const QUERY: &str = include_str!("content.graphql");
 pub struct WholePullRequest {
     /// The commit GitHub has for its head, which the checks are of.
     pub head_commit: String,
+    /// The login that opened it. None when the account is gone.
+    pub opened_by: Option<String>,
+    pub opened_at: DateTime<Utc>,
     pub description: ItemText,
     pub checks: HeadChecks,
     pub timeline: Timeline,
@@ -138,6 +141,8 @@ struct InRepository {
 #[serde(rename_all = "camelCase")]
 struct Node {
     head_ref_oid: String,
+    author: Option<Account>,
+    created_at: DateTime<Utc>,
     body: ItemText,
     /// `null` when its head has no check at all, and with an error next to the data when they are not said.
     status_check_rollup: Option<Rollup>,
@@ -311,6 +316,8 @@ pub(super) fn found(
     let items = node.timeline_items;
     Ok(Some(WholePullRequest {
         head_commit: node.head_ref_oid,
+        opened_by: node.author.map(|it| it.login),
+        opened_at: node.created_at,
         description: node.body,
         checks,
         timeline: Timeline {
@@ -523,6 +530,8 @@ mod tests {
     fn pull_request(rollup: Value, items: Value) -> Value {
         json!({ "repository": { "pullRequest": {
             "headRefOid": HEAD,
+            "author": { "login": "tom" },
+            "createdAt": "2026-12-29T09:05:00Z",
             "body": "It **stops**.",
             "statusCheckRollup": rollup,
             "timelineItems": items,
@@ -592,6 +601,8 @@ mod tests {
         };
         let content = content.expect("an answer").expect("a pull request");
         assert_eq!(content.head_commit, HEAD);
+        assert_eq!(content.opened_by.as_deref(), Some("tom"));
+        assert_eq!(content.opened_at, at(5));
         assert_eq!(content.description, text("It **stops**."));
         assert_eq!(
             content.checks,

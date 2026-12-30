@@ -12,7 +12,6 @@
 //! | [`Shown`], [`QuestionsCommand`], [`COMMANDS`] | Where the screen is, what I do there, and its names and keys. |
 //! | [`OpenQuestion`], [`DecidedQuestion`] | A question with how it stands, or with how it ended. |
 //! | [`Question`], [`Asked`], [`Part`], [`Facts`], [`Reference`] | What is asked, by whom, and what is known around it. |
-//! | [`LookedUp`] | Whether the decision log has a question. |
 //! | [`LogSaid`] | What came of reading the decision log. |
 //! | [`Motion`] | How the question in the Briefing moves. |
 //! | [`Turn`], [`Distance`] | A turn of the wheel, or of two fingers, of which one gesture brings one question at most. |

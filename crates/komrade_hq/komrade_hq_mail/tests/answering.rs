@@ -3,10 +3,10 @@
 mod common;
 
 use common::{Mail, mine, newest};
+use komrade_hq_mail::replies::{Outcome, RepliesInput, ReplyCommand, Standing};
 use komrade_hq_mail::{
     MailCommand, MailEvent, MailInput, ReplyAt, ReplyTo, ReplyView, Shown, fixtures,
 };
-use komrade_hq_replies::{Outcome, RepliesInput, ReplyCommand, Standing};
 use komrade_hq_shell::Focus;
 use komrade_kernel::{MessageId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{KeptMessage, ListedMessages, MailText, MyMail, Scope};
@@ -382,7 +382,7 @@ fn what_may_be_sent_can_be_copied_and_let_go_of() {
         .field
         .clone()
         .expect("the field is for it again");
-    assert_eq!(field.draft, komrade_hq_replies::Draft::default());
+    assert_eq!(field.draft, komrade_hq_mail::replies::Draft::default());
 }
 
 #[test]

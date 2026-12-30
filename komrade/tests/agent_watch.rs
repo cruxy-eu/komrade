@@ -28,6 +28,7 @@ async fn the_watcher_is_no_child_of_the_agent_and_is_gone_soon_after_it() {
         process: None,
         moment: now(),
         conversation: None,
+        wants: None,
         event: AgentEvent::Started,
     };
     files.take(&id, started).unwrap();

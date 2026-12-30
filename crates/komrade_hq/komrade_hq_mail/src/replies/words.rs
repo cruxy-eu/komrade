@@ -1,6 +1,6 @@
 //! What a view says of a draft, in words.
 
-use crate::draft::Standing;
+use super::draft::Standing;
 
 /// Why a draft is still there, or nothing while I write it.
 pub fn standing(standing: &Standing) -> Option<String> {

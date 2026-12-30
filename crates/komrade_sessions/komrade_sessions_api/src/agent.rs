@@ -1,5 +1,7 @@
 //! The agent of a session: what it does, and the operation with which its hooks say so.
 
+use std::fmt;
+
 use komrade_control_api::Operation;
 use komrade_kernel::SessionId;
 use serde::{Deserialize, Serialize};
@@ -78,7 +80,8 @@ pub enum BlockedOn {
 /// "at": "2026-12-28T09:15:00Z", "order": 81250000,
 /// "event": { "kind": "became", "status": { "state": "working" }, "who": "agent" } }`
 ///
-/// It holds nothing of what was said: no prompt, no message and nothing of a tool.
+/// It holds nothing of what was said: no prompt and no message. Of a tool it holds what an agent asks me to allow alone, and
+/// that is in no live state of the sessions, which every session may follow.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReportAgent {
     pub session: SessionId,
@@ -95,7 +98,34 @@ pub struct ReportAgent {
     /// What the agent CLI calls the conversation that it is in, once something was said in it. What was said is not here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// What the agent asks me to allow, when it waits for a permission and says that: `"cargo test"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wants: Option<WantsToRun>,
     pub event: AgentEvent,
+}
+
+/// The command that an agent wants to run, or the tool that it wants to use and on what: `"Edit(src/lib.rs)"`. With `serde`
+/// it is that text.
+///
+/// Its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WantsToRun(String);
+
+impl WantsToRun {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self(text.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for WantsToRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "WantsToRun({} bytes)", self.0.len())
+    }
 }
 
 /// A conversation that an agent CLI can go on with: `{ "cli": "claude", "id": "7c41e0b2" }`.

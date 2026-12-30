@@ -176,7 +176,8 @@ impl Over {
         }
     }
 
-    fn has_a_change_to_tell(&self) -> bool {
+    /// Whether its asker is still to be told what I answered after it was over.
+    pub fn has_a_change_to_tell(&self) -> bool {
         self.changes.iter().any(|it| it.reached == Reached::NotYet)
     }
 }
@@ -264,7 +265,7 @@ impl Telling {
             Mailed::Sent => Reached::ItsSession,
             Mailed::NobodyReads => Reached::ItsMailbox,
             Mailed::NoMailbox | Mailed::SessionEnded => Reached::Nobody,
-            Mailed::NotNow => {
+            Mailed::NotSent | Mailed::NotKnown => {
                 self.by_id.insert(id, Told::At(again_at));
                 return Becomes::TheSame;
             }

@@ -229,6 +229,9 @@ async fn the_log_of_each_change_is_kept_until_it_is_emptied<T: StoresUnderTest>(
         let emptied = store.empty(other.change()).await;
         emptied.expect("emptying it again changes nothing");
     }
+    let never_kept = change("three");
+    store.empty(&never_kept).await.expect("there is none");
+    assert_eq!(store.load(&never_kept).await, Ok(None));
     let emptied = Ok(Some(other.clone().emptied()));
     assert_eq!(store.load(other.change()).await, emptied);
     assert_eq!(store.load(last.change()).await, Ok(Some(last)));
