@@ -7,7 +7,7 @@
 //! |---|---|
 //! | [`Sessions`] | The feature, as the types that travel for it. |
 //! | [`SessionsOperation`] | Every operation of the sessions, as one value. |
-//! | [`StartSession`], [`RenameSession`], [`EndSession`], [`PruneSessions`] | The operations on sessions. |
+//! | [`StartSession`], [`RenameSession`], [`SetMainSession`], [`EndSession`], [`PruneSessions`] | The operations on sessions. |
 //! | [`StartTerminal`], [`OpenTerminal`], [`ReadTerminal`] | The operations on the terminal of a session, or on one that I started by hand. |
 //! | [`Agent`], [`ReportAgent`] | What the agent of a session does, and the operation with which its hooks say so. |
 //! | [`AgentToStart`], [`TakeAgentStart`] | The agent that a session starts with, and the operation with which the command that becomes it asks what to start it with. |
@@ -46,7 +46,7 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
 pub use agent::{
     Agent, AgentCli, AgentEvent, AgentState, BlockedOn, Conversation, ReportAgent,
-    ReportAgentError, Reported, Speaker,
+    ReportAgentError, Reported, Speaker, WantsToRun,
 };
 pub use agent_start::{
     AgentStartTaken, AgentToStart, FirstMessage, FirstMessageError, ModelName, ModelNameError,
@@ -58,8 +58,8 @@ pub use attached::{
 };
 pub use command_line::{CommandLine, CommandLineError};
 pub use list::{
-    Place, Session, SessionList, SessionListChange, StartedBy, Terminal, TerminalState, Timestamp,
-    Window,
+    Place, Session, SessionList, SessionListChange, SessionRole, StartedBy, Terminal,
+    TerminalState, Timestamp, Window,
 };
 pub use made_worktree::{
     EndSessionWithWorktree, NestedRepository, StartSessionInWorktree, WorkToLose,
@@ -68,9 +68,9 @@ pub use names::{ClientName, ClientNameError, TerminalName, TerminalNameError};
 pub use operation::{
     Caller, EndSession, EndSessionError, Lobby, OpenTerminal, OpenTerminalError, Opened,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
-    RenameSessionError, Screen, SessionsOperation, StartSession, StartSessionError, StartShell,
-    StartShellError, StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TerminalOf,
-    TerminalOutcome,
+    RenameSessionError, Screen, SessionsOperation, SetMainSession, SetMainSessionError,
+    StartSession, StartSessionError, StartShell, StartShellError, StartTerminal,
+    StartTerminalError, StartedShell, StartedTerminal, TerminalOf, TerminalOutcome,
 };
 pub use token::{SessionToken, TakeSessionToken, TakeSessionTokenError, WhoAmI, WhoAmIError};
 

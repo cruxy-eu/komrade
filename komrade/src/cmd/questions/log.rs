@@ -6,8 +6,8 @@ use chrono::TimeZone;
 use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Asked, Change, How, LogPage, Over, Part, QuestionId, QuestionRef, Reached, ReadLog,
-    ReadLogError,
+    Asked, Change, How, LogPage, OneQuestion, Over, Part, QuestionId, QuestionRef, Reached,
+    ReadLog, ReadLogError, ReadQuestionError,
 };
 
 use super::{ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who};
@@ -29,6 +29,19 @@ pub(super) async fn read(
         error => CmdError::failed(format!("Nothing was read: {error}.")),
     })?;
     Ok(page)
+}
+
+/// The question `id`, open or over.
+pub(super) async fn one(daemon: &ControlPlane, id: QuestionId) -> Result<OneQuestion, CmdError> {
+    let read = daemon.questions().read_question(id).await;
+    let read = read.map_err(|error| match &error {
+        SendError::NotProven { reason } => not_known_who_asks(Some(reason)),
+        error => daemon.unsent(error),
+    })?;
+    Ok(read.map_err(|error| match error {
+        ReadQuestionError::NotYours => for_the_user_alone(),
+        error => CmdError::failed(format!("Nothing was read: {error}.")),
+    })?)
 }
 
 /// The questions by the day on which each ended, in the time of `zone`.
@@ -82,10 +95,13 @@ fn refers_to(refs: &[QuestionRef]) -> Option<String> {
     (!named.is_empty()).then(|| format!("  About {}", named.join(", ")))
 }
 
+const NOBODY_READS: &str =
+    "No agent of komrade ran in its session then, so that waits there as mail.";
+
 fn question_lines(over: &Over, lines: &mut Vec<String>) {
     let sent = over.sent.as_ref().map(|it| it.given.as_slice());
     let (counts, too_late) = match &over.how {
-        How::Answered => (sent.map(|it| ("You answered:", it)), None),
+        How::Answered | How::InItsMailbox => (sent.map(|it| ("You answered:", it)), None),
         How::InItsTerminal { given } => {
             let given = given.as_deref();
             (
@@ -116,6 +132,9 @@ fn question_lines(over: &Over, lines: &mut Vec<String>) {
             lines.push("  This komrade does not know what it asked: update it.".to_owned());
         }
     }
+    if over.how == How::InItsMailbox && counts.is_some() {
+        lines.push(format!("  {NOBODY_READS}"));
+    }
     if counts.is_none() {
         // What I had answered is there already.
         let how = match (&over.how, sent) {
@@ -144,6 +163,7 @@ fn changes_lines(part: &Part, index: usize, changes: &[Change], lines: &mut Vec<
             given_lines(part, given, lines);
             match change.reached {
                 Reached::ItsSession | Reached::Unknown => {}
+                Reached::ItsMailbox => lines.push(format!("  {NOBODY_READS}")),
                 Reached::NotYet => lines.push("  Its agent was not told that yet.".to_owned()),
                 Reached::Nobody => lines.push(
                     "  Its agent was not told that: its session has ended, or takes no mail."

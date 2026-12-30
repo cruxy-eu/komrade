@@ -357,6 +357,7 @@ mod tests {
             started_at: Timestamp::default(),
             agent: None,
             conversation: None,
+            role: komrade_sessions_api::SessionRole::Other,
         }
     }
 

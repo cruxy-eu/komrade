@@ -20,16 +20,21 @@
 //! # }
 //! ```
 //!
+//! Whoever follows the journal over streams that break off holds a [`Following`](following::Following), which says what
+//! to show and what to [read](JournalClient::read) first.
+//!
 //! # IO
 //!
-//! It does none of its own: it calls `komrade_control_client`.
+//! It does none of its own: it calls `komrade_control_client`. [`following`] is sans-IO.
+
+pub mod following;
 
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
     Journal, JournalChange, Keeping, Kind, MessageKind, Points, PullRequestBecame, ReadAfter,
-    ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry, WaitsFor, words,
+    ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry, Verdict, WaitsFor, words,
 };
 pub use komrade_kernel::{EntryId, EntryIdError, JournalId};
 

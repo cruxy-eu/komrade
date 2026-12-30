@@ -93,6 +93,23 @@ pub fn icon_button(
         .child(icon.in_colour(theme.muted))
 }
 
+/// `inner` as a box that floats over the window: a menu, a list or a dialog. A click in it stays in it.
+pub fn floating(id: &'static str, inner: Div, theme: &Theme) -> Stateful<Div> {
+    inner
+        .id(id)
+        .occlude()
+        .rounded(px(11.))
+        .border_1()
+        .border_color(theme.line_2)
+        .bg(theme.overlay)
+        .shadow_lg()
+        .on_any_mouse_down(|_, window, cx| {
+            // The keys stay where they are until the state moves them.
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+}
+
 /// What a part says when it has nothing to show: a line, and a quieter one under it when there is one.
 pub fn nothing(line: &str, under: &str, theme: &Theme) -> Div {
     div()

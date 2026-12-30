@@ -102,10 +102,9 @@ A session started as `terminal` that later runs Claude Code is still `terminal@k
 | `claude@komrade/fix-inbox` | The mailbox of the session that has this name now, and through it whatever agent runs there. A name that nobody has now reaches nobody, also when a session had it before it was renamed. | No agent runs in the session, or the agent is blocked on a permission, or I am typing in it. |
 | `komrade/fix-inbox` | The workspace's main session. | No main session is known there yet. |
 
-- **The main session of a workspace** is the one its dispatch started, or else the first one that an agent ran in.
-  I can name another.
+- **The main session of a workspace** is the one that I named last, else the one its dispatch started, or else the first one that an agent ran in.
+  The one its dispatch started comes with [orchestration](../plan.md#phase-d-orchestration).
   A message to a workspace goes to that one session, and not to every agent in it, so that one question gets one answer.
-  Built: the one that was started first, of those that an agent ran in.
 - **Nothing is ever typed into my own shell.**
   A session with no agent keeps its mail until an agent starts in it.
 - **A message is kept before it is delivered**, so waiting loses nothing.

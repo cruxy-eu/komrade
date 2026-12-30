@@ -370,6 +370,7 @@ pub mod tests {
                 since: "2026-12-23T09:20:00Z".parse().unwrap(),
             }),
             conversation: None,
+            role: komrade_sessions_client::SessionRole::Other,
         };
         let shell = Session {
             id: "e5f6a7b8".into(),
@@ -416,6 +417,7 @@ pub mod tests {
                 since: "2026-12-23T09:20:00Z".parse().unwrap(),
             }),
             conversation: None,
+            role: komrade_sessions_client::SessionRole::Other,
         }
     }
 

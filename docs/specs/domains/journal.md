@@ -74,12 +74,13 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
 | `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
 | `pull-request-changed` | fact | The pull request, and what became of it: it came, it went, it was merged, or its checks ended | `komrade_review` |
-| `verdict-given` | fact | The change, the verdict | `komrade_review` |
+| `verdict-given` | fact | The change, the number of the review, the verdict | `komrade_review` |
 | `operation-received` | fact | The feature, the operation, the outcome, how long | `komrade_control_server` |
 | `follower-joined`, `follower-left` | traffic | The feature, or the subject | `komrade_control_server` |
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
 | `workspace-adopted`, `workspace-withdrawn`, `workspace-archived`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
 | `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
+| `main-session-named` | fact | The session that I named the main one of its workspace | `komrade_session`, on the machine |
 | `session-status-changed` | fact | The session, the status it left, the status it took, what it waits for when it is blocked, and when it became so, as the agent said it | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |

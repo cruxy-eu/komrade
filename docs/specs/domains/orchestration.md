@@ -189,10 +189,12 @@ The brief that komrade hands a worker starts with its rules.
   Everything the coordinator learns comes from the worker's mail.
 - **It does this task, itself.**
   It starts no subagents and no other workers, unless the brief asks for them.
-- **It asks its coordinator with `komrade radio send`, and then ends its turn.**
-  komrade wakes it with the reply.
+- **It asks its coordinator with `komrade radio send`, and works on meanwhile.**
+  A question is a note, which [wakes nobody](walkie-talkie.md#who-is-woken): a coordinator that is idle reads it in its next turn.
   It never asks in a dialog of its own terminal, which nobody who could answer sees.
-- **When it is blocked, it sends one `escalation`**, which says what the coordinator must do before it can go on.
+- **When it cannot go on without its coordinator, it sends one `escalation`, and then ends its turn.**
+  It says what the coordinator must do or answer first, and wakes it.
+  komrade wakes the worker with the reply.
 - **It sends exactly one `done`.**
   The body is three sentences: what it did, what it found, what is left.
   The outcome is `succeeded` when it finished, even when the results are bad, and `failed` only when it could not finish.
@@ -207,7 +209,8 @@ A coordinator is whoever coordinates a mission: me, a session, or a [Komrade](ko
 
 - **It makes the mission and its tasks**, and dispatches what is ready.
 - **It dispatches, and then ends its turn.**
-  It is woken by mail: a question, a `done`, an `escalation`.
+  It is [woken by mail](walkie-talkie.md#who-is-woken): by an `escalation`, and by a `done` that replies to its own message.
+  A question of a worker that goes on meanwhile wakes it not, and is there when it is woken.
 - **It never polls, and never steers through a worker's terminal.**
   It talks to a worker by mail, and reads what a worker did from its report and its change.
 
@@ -233,7 +236,7 @@ komrade watches every open dispatch, and tells the coordinator when a worker sto
 
 | Stop reason | What komrade saw |
 |---|---|
-| Finished without reporting | Its turn ended normally, and it sent no `done` and no question. |
+| Finished without reporting | Its turn ended normally, and it sent no `done` and no `escalation`. |
 | Needs input | Its turn ended on a question in its own terminal. |
 | Waiting on a permission | Its agent asks for a permission, and nobody granted it. |
 | Errored | Its turn ended on an error of its agent CLI. |
@@ -330,8 +333,8 @@ flowchart LR
 ```
 
 - **The verdicts are review's events.**
-  Review states `ChangeApproved` and `ChangesRequested` about one change: see [reviews](reviewing.md#reviews).
-  The [routing of the host](../architecture/events.md) hands each to orchestration as an input.
+  Review states `ChangeReviewed` about one change, with my verdict: see [reviews](reviewing.md#reviews).
+  The [routing of the host](../architecture/events.md) hands it to orchestration as an input.
   Review knows nothing of tasks.
 - **A change leads to its task through its workspace.**
   A change is joined to a workspace by its repository and its branch, and the workspace names the dispatch that made it.

@@ -2,7 +2,9 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
 use komrade_review_api::StampKind;
+use komrade_review_diff::FileStatus;
 
+use crate::finding::{Found, FoundFile};
 use crate::list::ListCommand;
 use crate::options::FileTree;
 use crate::overview::OverviewView;
@@ -346,12 +348,59 @@ fn can_zoom(change: &ChangeState, other: impl Fn(Zoom) -> Zoom) -> bool {
     code_in_front(change).is_some() && other(zoom) != zoom
 }
 
-/// What the palette offers of the change on `page`, next to its commands: its lines of Display options, each with the
-/// value it has. Choosing one goes to its next value.
+/// What the palette offers of the change on `page`, next to its commands.
 pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeCommand>> {
-    if *page != Page::DISPLAY_OPTIONS {
-        return Vec::new();
+    match page {
+        page if *page == Page::DISPLAY_OPTIONS => display_options(change),
+        page if *page == Page::FILES => found(change),
+        _ => Vec::new(),
     }
+}
+
+/// The files that I look for by name. Choosing one is a click on it at the side.
+fn found(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
+    let files = change.found().files.iter();
+    let line = |file: &FoundFile| Offer {
+        id: format!("file:{}", file.path),
+        under: words::caption_of_the_found(&file.is),
+        kind: None,
+        symbol: Some(symbol_of(&file.is)),
+        title: file.name().to_owned(),
+        beside: file.folder().to_owned(),
+        right: words::mark_of_the_found(&file.is).to_owned(),
+        mark: None,
+        words: file.path.to_string(),
+        command: match file.is {
+            Found::Changed { .. } => ChangeCommand::SelectFile {
+                path: file.path.clone(),
+            },
+            Found::Unchanged => ChangeCommand::SelectUnchanged {
+                path: file.path.clone(),
+            },
+        },
+        then: Then::Closes,
+    };
+    files.map(line).collect()
+}
+
+/// What a file that I found is drawn as, which is how it is drawn at the side.
+fn symbol_of(is: &Found) -> Symbol {
+    match is {
+        Found::Unchanged => Symbol::File,
+        Found::Changed { status, stands } => {
+            let is_gone = *status == FileStatus::Deleted;
+            match (is_gone, stands.is_viewed) {
+                (true, true) => Symbol::ViewedGoneFile,
+                (true, false) => Symbol::GoneFile,
+                (false, true) => Symbol::ViewedFile,
+                (false, false) => Symbol::File,
+            }
+        }
+    }
+}
+
+/// The lines of Display options, each with the value it has. Choosing one goes to its next value.
+fn display_options(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
     let options = change.options();
     let line = |id: &str, title: &str, value: String, command| Offer {
         id: format!("option:{id}"),
@@ -378,6 +427,14 @@ pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeComma
             "Files",
             words::scope(options.scope).to_owned(),
             ChangeCommand::ToggleScope,
+        ),
+        line(
+            "opens-on",
+            "Open a change on",
+            words::opens_on(options.opens_on).to_owned(),
+            ChangeCommand::OpenChangesOn {
+                opens_on: options.opens_on.next(),
+            },
         ),
         line(
             "overview",

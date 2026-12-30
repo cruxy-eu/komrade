@@ -1,12 +1,14 @@
 //! What to print of a journal that is followed, over streams that break off and daemons that start again.
+//!
+//! Printed is what a reader is shown, in a terminal or in a window. [`Following`] hears what
+//! [`JournalClient`](crate::JournalClient) brings, says what to ask it for next, and asks for nothing itself.
 
 use std::collections::VecDeque;
 use std::num::NonZeroU64;
 
 use komrade_control_api::{RunId, StreamMessage};
-use komrade_journal_client::{
-    EntriesAfter, Entry, EntryId, JournalChange, JournalId, Keeping, Tail,
-};
+use komrade_journal_api::{EntriesAfter, Entry, JournalChange, Keeping, Tail};
+use komrade_kernel::{EntryId, JournalId};
 
 /// What was printed so far, and what waits to be.
 ///
@@ -74,12 +76,6 @@ pub enum Line {
 pub enum Notice {
     /// The journal is empty.
     Nothing,
-    /// Nothing came after the entry that was asked for.
-    NothingSince,
-    /// The last entry that was printed, with which the command can be asked for those after it.
-    GoesOnFrom {
-        entry: EntryId,
-    },
     Lost {
         reason: String,
     },
@@ -350,7 +346,7 @@ impl Following {
 #[cfg(test)]
 mod tests {
     use komrade_control_api::{Change, Revision, Snapshot};
-    use komrade_journal_client::{Kind, UnreadableEntry};
+    use komrade_journal_api::{Kind, UnreadableEntry};
 
     use super::*;
 

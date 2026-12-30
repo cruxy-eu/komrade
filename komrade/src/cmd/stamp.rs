@@ -1,11 +1,12 @@
-//! `komrade stamp`: an agent says that it did what a comment on its code asks.
+//! `komrade stamp`: an agent answers a comment on its code, or says that it did what that asks.
 
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use clap::Args;
 use komrade_kernel::{BranchName, BranchNameError, Repository, RepositoryError};
 use komrade_machine::prelude::*;
-use komrade_review_client::{NamedThread, ResolveThread};
+use komrade_review_client::{Given, NamedThread, ReplyToThread, ResolveThread, Words, WrittenText};
 
 use crate::error::CmdError;
 use crate::local_daemon::asking::{Asks, as_who_asks};
@@ -20,6 +21,32 @@ pub struct StampResolveArgs {
     /// The change that it is on, as the message names it: `<repository>:<branch>`
     #[arg(long, value_name = "CHANGE")]
     pub change: NamedChange,
+
+    #[command(flatten)]
+    pub daemon: SocketArgs,
+}
+
+/// Arguments for `komrade stamp answer`.
+#[derive(Args)]
+pub struct StampAnswerArgs {
+    /// The number of the stamp in the message, as `14`
+    pub number: u32,
+
+    /// The change that it is on, as the message names it: `<repository>:<branch>`
+    #[arg(long, value_name = "CHANGE")]
+    pub change: NamedChange,
+
+    /// What you say to it
+    #[arg(
+        long,
+        conflicts_with = "body_file",
+        required_unless_present = "body_file"
+    )]
+    pub body: Option<String>,
+
+    /// The file that holds what you say, or `-` for the standard input
+    #[arg(long)]
+    pub body_file: Option<PathBuf>,
 
     #[command(flatten)]
     pub daemon: SocketArgs,
@@ -53,6 +80,38 @@ impl FromStr for NamedChange {
         let branch = BranchName::new(branch).map_err(|error| NamedChangeError::Branch { error })?;
         Ok(Self { repository, branch })
     }
+}
+
+/// Answer a stamp, where it stands on the code. It stays open. The same answer twice in a row is there once.
+pub async fn stamp_answer(args: StampAnswerArgs) -> Result<(), CmdError> {
+    let body = super::radio::body(args.body, args.body_file)?;
+    let daemon = as_who_asks(args.daemon, Asks::from_env()?).await?;
+    println!(
+        "{}",
+        answered(&daemon, args.change, args.number, body).await?
+    );
+    Ok(())
+}
+
+async fn answered(
+    daemon: &ControlPlane,
+    change: NamedChange,
+    number: u32,
+    body: String,
+) -> Result<String, CmdError> {
+    let reply = ReplyToThread {
+        repository: change.repository,
+        branch: change.branch.to_string(),
+        named: NamedThread::Comment(number),
+        words: Words {
+            text: WrittenText::new(body),
+            given: Given::Typed,
+        },
+    };
+    let sent = daemon.review().reply(reply).await;
+    let answer = sent.map_err(|error| daemon.unsent(&error))?;
+    answer.map_err(|refused| CmdError::failed(refused.to_string()))?;
+    Ok(format!("Your answer is at {number}, which stays open."))
 }
 
 /// Mark a stamp as resolved. Said twice, it stays so.
@@ -120,7 +179,15 @@ mod tests {
             refused.to_string().contains("not yours to resolve"),
             "{refused}"
         );
+        let change = "github.com/acme/gadgets:fix-inbox".parse().unwrap();
+        let says = "It runs once.".to_owned();
+        let refused = soon(answered(&daemon, change, 14, says)).await;
+        let refused = refused.unwrap_err().to_string();
+        assert!(refused.contains("to answer"), "{refused}");
+
         let asked = served.asked();
+        let reply = asked.iter().find(|it| it.contains("It runs once."));
+        assert!(reply.unwrap().contains(r#""comment":14"#), "{asked:?}");
         let asked = asked.iter().find(|it| it.contains("resolve-thread"));
         assert!(asked.unwrap().contains(r#""comment":14"#), "{asked:?}");
     }

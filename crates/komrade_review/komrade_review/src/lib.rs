@@ -31,6 +31,7 @@ mod forge;
 mod forge_content;
 mod gone;
 mod item;
+mod kept_diff;
 mod marks;
 mod merging;
 mod pull_request;
@@ -47,17 +48,18 @@ pub use asked::{AskOutcome, AskedBecause, ForgeAsked, ForgeQuestion, Points};
 pub use change::ChangeId;
 pub use changes::{StackPlace, StackedChange, StackedPullRequest};
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
-pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
+pub use commits::{BaseRead, ChangeDiff, Commit, CommitRange, FetchedHead, HeadToFetch, PatchUpTo};
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
+    VerdictNow,
 };
 pub use contracts::{
     Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed,
     PullRequestMerge, ReadError,
 };
 pub use drafts::{
-    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, NamedThread,
-    ReviewLogNotLoaded, ReviewLogNotSaved,
+    DiffNotSaved, DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog,
+    ListedReviewLog, ListedReviewLogs, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary,
 };
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
@@ -71,13 +73,16 @@ pub use item::{
     AskForge, Extent, ForgeItem, FoundTitles, IssueState, ItemKind, ItemText, ItemTextError,
     LookedUp, PullRequestState, TitleWords, TitlesKnown,
 };
+pub use kept_diff::{KeptDiff, KeptDiffError};
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
 /// What is new between two diffs, and by which lines: `komrade_review_diff`'s as well.
 pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 /// What a viewed mark keeps of the patch of a file, which is `komrade_review_diff`'s too.
 pub use komrade_review_diff::{PatchHash, PatchHashError};
-pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
+pub use marks::{
+    ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, SinceVerdict, ViewState,
+};
 pub use merging::{
     CanMergeError, ChecksAtMerge, FailedChecks, MergeEnded, MergeError, MergeMethod, MergeStands,
     MergeWhat, Mergeable, MergeableError, NotMerged, ReviewsAtMerge, StopsMerge,
@@ -88,20 +93,26 @@ pub use pull_request::{
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{
-    Answer, MarkError, MarkSeenError, MarkViewedError, RefreshError, Request, Ticket,
+    Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, MarkedRead, RefreshError,
+    Request, Ticket,
 };
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
-    Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    NewComment, OldLines, Places, Resolved, ResolvedBy, Resolver, ReviewLog, ReviewLogError,
-    ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
+    Caller, Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
+    FinishError, FinishedReview, LastVerdict, NamedThread, NewComment, OldLines, PlacedAt, Places,
+    Reply, ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError,
+    ReviewLogParts, ReviewText, ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError,
+    Thread, ThreadId, ToSend, Verdict,
 };
 pub use source::{Source, SourceStatus};
-pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
+pub use stamp::{
+    Given, Says, SaysError, Stamp, StampError, StampKind, Suggestion, SuggestionError, Words,
+    WordsError,
+};
 pub use stores::{
-    ChangeMarksStore, ChangeMarksStoreError, KnownContentStore, KnownContentStoreError,
-    KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks, ReviewStore,
-    ReviewStoreError, ReviewStores,
+    ChangeMarksStore, ChangeMarksStoreError, DiffStore, DiffStoreError, KnownContentStore,
+    KnownContentStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks,
+    ReviewStore, ReviewStoreError, ReviewStores,
 };
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,

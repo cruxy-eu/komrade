@@ -33,14 +33,14 @@ pub use komrade_sessions_api::{
     ModelName, ModelNameError, NestedRepository, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError, RenameSession,
     RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId,
-    SessionList, SessionListChange, SessionName, SessionTerminal, SessionTerminalName,
-    SessionToken, Sessions, Sizing, Speaker, StartSession, StartSessionError,
-    StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError, StartTerminal,
-    StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart,
-    TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd,
-    TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError,
-    TerminalState, TerminalView, Timestamp, WhoAmI, WhoAmIError, Window, WorkToLose,
-    WorkspaceAddress,
+    SessionList, SessionListChange, SessionName, SessionRole, SessionTerminal, SessionTerminalName,
+    SessionToken, Sessions, SetMainSession, SetMainSessionError, Sizing, Speaker, StartSession,
+    StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
+    TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
+    TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize,
+    TerminalSizeError, TerminalState, TerminalView, Timestamp, WantsToRun, WhoAmI, WhoAmIError,
+    Window, WorkToLose, WorkspaceAddress,
 };
 
 /// What the terminal of a session draws, and why it ended.
@@ -138,6 +138,18 @@ impl SessionsClient {
         rename: RenameSession,
     ) -> exn::Result<Result<Session, RenameSessionError>, SendError> {
         self.control.send(rename).await
+    }
+
+    /// Names a session the main one of its workspace.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn set_main_session(
+        &self,
+        set: SetMainSession,
+    ) -> exn::Result<Result<Session, SetMainSessionError>, SendError> {
+        self.control.send(set).await
     }
 
     /// Says what happened to the agent of a session.

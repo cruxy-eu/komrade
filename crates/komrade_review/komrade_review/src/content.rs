@@ -5,9 +5,9 @@ use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
 use crate::forge_content::{ContentNow, LastSaid};
-use crate::marks::{FileMarks, ReadState};
+use crate::marks::{FileMarks, ReadState, SinceVerdict};
 use crate::pull_request::PullRequestSummary;
-use crate::review_log::{Sits, Stands, Thread};
+use crate::review_log::{LastVerdict, ReplyWaits, Sits, Stands, Thread};
 use crate::source::Source;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -24,11 +24,23 @@ pub struct ChangeContent {
     /// How I stand with the change, for the head that its follower counts.
     /// `None` when the change has no head to read.
     pub state: Option<ReadState>,
+    /// My last verdict on it, for that head.
+    pub last_verdict: Option<VerdictNow>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+    /// When its local head was fetched, while the files are the ones of that head and its base was read with it. Nothing says
+    /// that a pushed head is as of a moment: its forge does, in the summary.
+    pub fetched_at: Option<Timestamp>,
     /// How I stand with those files. While they are not there, it says nothing of them.
     pub marks: FileMarks,
     pub threads: ChangeThreads,
+}
+
+/// My last verdict on a change, with what came after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerdictNow {
+    pub last: LastVerdict,
+    pub since: SinceVerdict,
 }
 
 /// What I wrote on the code of a change.
@@ -48,6 +60,8 @@ pub enum ChangeThreads {
 pub struct ThreadNow {
     pub thread: Thread,
     pub stands: Stands,
+    /// None without a reply of mine that was not sent.
+    pub reply_waits: Option<ReplyWaits>,
     /// None while its file is not read.
     pub sits: Option<Sits>,
 }
@@ -83,14 +97,20 @@ pub enum ChangeUpdate {
     Heads {
         heads: ChangeHeads,
         state: Option<ReadState>,
+        last_verdict: Option<VerdictNow>,
     },
     /// How its commits and its files stand now, and how I stand with them.
     Files {
         files: ChangeFiles,
+        fetched_at: Option<Timestamp>,
         marks: FileMarks,
     },
-    /// How I stand now with the files of `at`, which are the ones that its follower was told.
-    FilesMarked { at: CommitRange, marks: FileMarks },
+    /// How I stand now with the files of `at`, which are the ones that its follower was told, and when they were fetched.
+    FilesMarked {
+        at: CommitRange,
+        fetched_at: Option<Timestamp>,
+        marks: FileMarks,
+    },
     /// What I wrote on its code, with where each thread is now.
     Threads(ChangeThreads),
     /// The change is no longer known: no checkout has its branch, and no forge an open pull request of it.
@@ -123,8 +143,15 @@ impl ChangeHeads {
         }
     }
 
-    /// The head that counts as unread when `unread` does: that one, or the other one when the change has only that.
+    /// Which head is shown, and counts as unread, for who follows with `unread`: that one, or the other one when the
+    /// change has only that. `None` when it has neither.
+    pub fn shown(&self, unread: ChangeHead) -> Option<ChangeHead> {
+        let mut heads = [unread, unread.other()].into_iter();
+        heads.find(|head| self.get(*head).is_some())
+    }
+
+    /// The commit of the head that is [shown](Self::shown).
     pub fn counted(&self, unread: ChangeHead) -> Option<&HeadAt> {
-        self.get(unread).or_else(|| self.get(unread.other()))
+        self.get(self.shown(unread)?)
     }
 }

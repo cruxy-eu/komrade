@@ -192,6 +192,7 @@ fn free(
         started_at,
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     }
 }
 
@@ -237,7 +238,7 @@ pub struct FixtureChange {
     pub change: ChangeRef,
     /// What its row says of it, as the stream of the change would.
     pub summary: ChangeSummary,
-    /// The head of its pull request, and how I stand with it as its row says.
+    /// The head of its pull request, or of its checkout when it has none, and how I stand with it as its row says.
     pub heads: HeadsNow,
 }
 
@@ -249,6 +250,10 @@ pub fn changes() -> Vec<FixtureChange> {
             let pushed = row.pull_request().map(|it| HeadAt {
                 commit: it.head_commit.clone(),
                 at: it.updated_at,
+            });
+            let local = pushed.is_none().then(|| HeadAt {
+                commit: "1".repeat(40),
+                at: as_of(),
             });
             Some(FixtureChange {
                 row: RowId::new(&row.id),
@@ -264,11 +269,9 @@ pub fn changes() -> Vec<FixtureChange> {
                     ..ChangeSummary::default()
                 },
                 heads: HeadsNow {
-                    heads: Heads {
-                        local: None,
-                        pushed,
-                    },
+                    heads: Heads { local, pushed },
                     state: row.state,
+                    last_verdict: row.last_verdict.clone(),
                 },
             })
         })
@@ -323,6 +326,8 @@ fn stack_of(change: &FixtureChange, all: &[FixtureChange]) -> Vec<StackedChange>
 pub struct InboxOfAStream {
     inbox: Inbox,
     revision: u64,
+    /// Up to which head I read each change, and how it stood before.
+    read: Vec<(ChangeRef, String, ReadState)>,
 }
 
 impl InboxOfAStream {
@@ -332,35 +337,54 @@ impl InboxOfAStream {
             StreamMessage::Snapshot(first) | StreamMessage::Resync(first) => Some(Self {
                 inbox: first.state.clone(),
                 revision: first.revision.number(),
+                read: Vec::new(),
             }),
             StreamMessage::Change(_) => None,
         }
     }
 
-    /// What the stream says once I read `change`: its group. None when no row has it unread.
-    pub fn read(&mut self, change: &ChangeRef) -> Option<InboxMessage> {
+    /// What the stream says once I read `change` up to `head`: its group. None when no row has it unread.
+    pub fn read(&mut self, change: &ChangeRef, head: &str) -> Option<InboxMessage> {
+        let (before, says) = self.stands(change, ReadState::Read)?;
+        self.read.push((change.clone(), head.to_owned(), before));
+        Some(says)
+    }
+
+    /// The same once I take that back, with the head that I had read it up to.
+    pub fn unread(&mut self, change: &ChangeRef) -> Option<(String, InboxMessage)> {
+        let at = self.read.iter().position(|(it, ..)| it == change)?;
+        let (_, head, before) = self.read.remove(at);
+        let (_, says) = self.stands(change, before)?;
+        Some((head, says))
+    }
+
+    /// Has `change` stand as `now`. Says how it stood, unless it stood so.
+    fn stands(&mut self, change: &ChangeRef, now: ReadState) -> Option<(ReadState, InboxMessage)> {
         let mut groups = self.inbox.groups.iter_mut();
-        let group = groups.find_map(|group| mark_read(&mut group.rows, change).then_some(group))?;
+        let (before, group) = groups.find_map(|group| {
+            let before = set_state(&mut group.rows, change, now)?;
+            Some((before, group))
+        })?;
         self.revision += 1;
-        Some(StreamMessage::Change(StreamChange {
+        let says = StreamMessage::Change(StreamChange {
             revision: Revision::new(self.revision),
             change: InboxChange::GroupChanged(group.clone()),
-        }))
+        });
+        Some((before, says))
     }
 }
 
-/// Whether one of `rows`, or one under them, had `change` unread, which it is no longer.
-fn mark_read(rows: &mut [Row], change: &ChangeRef) -> bool {
-    let mut was_unread = false;
+/// Has each of `rows` that is `change`, and those under them, stand as `now`. Says how one of them stood.
+fn set_state(rows: &mut [Row], change: &ChangeRef, now: ReadState) -> Option<ReadState> {
+    let mut before = None;
     for row in rows {
         let is_it = row.change_ref().as_ref() == Some(change);
-        if is_it && matches!(row.state, Some(ReadState::Unread { .. })) {
-            row.state = Some(ReadState::Read);
-            was_unread = true;
+        if is_it && row.state != Some(now) {
+            before = row.state.replace(now).or(before);
         }
-        was_unread |= mark_read(&mut row.children, change);
+        before = set_state(&mut row.children, change, now).or(before);
     }
-    was_unread
+    before
 }
 
 /// The page of the pull request `number` of `repository`.
@@ -537,7 +561,7 @@ fn platform() -> Group {
         ..Change::of(WIDGETS)
     };
     let two = |position| Some((position, 2));
-    let mut spike = worktree(GIZMOS, "spike", "spike/partitions");
+    let mut spike = started_from("main", worktree(GIZMOS, "spike", "spike/partitions"));
     spike
         .attachments
         .insert(1, session("f7a8b9c0", String::new()));
@@ -785,6 +809,8 @@ impl Change {
             full_title: None,
             folders: Vec::new(),
             state: Some(self.state),
+            answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -829,6 +855,8 @@ impl Change {
             full_title: None,
             folders: Vec::new(),
             state: Some(self.state),
+            answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -856,6 +884,8 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         full_title: None,
         folders: Vec::new(),
         state: Some(ReadState::Read),
+        answered: 0,
+        last_verdict: None,
         adoption: None,
         can_join: Vec::new(),
         badges: Vec::new(),
@@ -870,6 +900,16 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         children: Vec::new(),
         changed_at: None,
     }
+}
+
+/// `row`, whose branch was started from the branch `base`.
+fn started_from(base: &str, mut row: Row) -> Row {
+    for attachment in &mut row.attachments {
+        if let Attachment::Branch { base: of_it, .. } = attachment {
+            *of_it = Some(base.to_owned());
+        }
+    }
+    row
 }
 
 fn worktree_path(repository: &str, name: &str) -> String {

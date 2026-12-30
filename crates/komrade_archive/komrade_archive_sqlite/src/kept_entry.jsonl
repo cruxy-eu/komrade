@@ -2,6 +2,7 @@
 {"kind":"change-appeared"}
 {"kind":{"change-moved":{"head":"local","from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","to":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}
 {"kind":"change-left"}
+{"kind":{"verdict-given":{"review":2,"verdict":"request-changes"}}}
 {"kind":{"pull-request-changed":{"number":13,"became":"came"}}}
 {"kind":"workspace-placed"}
 {"kind":"workspace-adopted"}
@@ -10,6 +11,7 @@
 {"kind":"workspace-withdrawn"}
 {"kind":"session-started"}
 {"kind":"session-ended"}
+{"kind":"main-session-named"}
 {"kind":{"session-status-changed":{"from":"working","to":"done","became_at":"2024-10-04T00:00:00.123456789Z"}}}
 {"kind":{"message-sent":{"to":"tom","of":"note"}}}
 {"kind":{"message-handed-over":{"to":"tom"}}}

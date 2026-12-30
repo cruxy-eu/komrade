@@ -108,7 +108,11 @@ impl InboxProjection {
             // How I stand with a change is on each row that names its branch, wherever that is.
             ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
-            | ReviewEvent::ChangeMarkedUnread { .. } => self.stale = true,
+            | ReviewEvent::ChangeMarkedUnread { .. }
+            | ReviewEvent::ThreadsAnswered { .. }
+            | ReviewEvent::LastVerdictChanged { .. } => self.stale = true,
+            // `LastVerdictChanged` says so too, also at a start.
+            ReviewEvent::ChangeReviewed { .. } => {}
             // A row names the pull request that merged its branch, or the one that was not merged.
             ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::MergeDescribed { .. }

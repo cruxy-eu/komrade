@@ -1,7 +1,7 @@
 //! What I send to a message of the open safehouse: which message it is, and where the keys are meanwhile. What I have for
 //! it is held by the app, for every feature.
 
-use komrade_hq_replies::{Draft, ReplyCommand};
+use crate::replies::{Draft, ReplyCommand};
 use komrade_kernel::{Address, MessageId, SafehouseId};
 use komrade_walkie_talkie_api::{Message, Writer};
 

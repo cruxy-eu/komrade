@@ -254,6 +254,8 @@ pub enum Reached {
     NotYet,
     /// The session has it as mail.
     ItsSession,
+    /// The session has it as mail, and no agent ran there then that would read it.
+    ItsMailbox,
     /// The session ended before it had the mail, or takes none.
     Nobody,
     #[serde(other)]
@@ -269,9 +271,20 @@ impl Over {
         }
         match self.how {
             How::InItsTerminal { .. } => None,
-            How::Answered | How::WentOn | How::NotKnown | How::AskerGone | How::Unknown => {
-                self.sent.as_ref()
-            }
+            How::Answered
+            | How::InItsMailbox
+            | How::WentOn
+            | How::NotKnown
+            | How::AskerGone
+            | How::Unknown => self.sent.as_ref(),
+        }
+    }
+
+    /// Whether my last answer went to a session in which no agent ran then that would read it.
+    pub fn nobody_reads(&self) -> bool {
+        match self.changes.last() {
+            Some(change) => change.reached == Reached::ItsMailbox,
+            None => self.how == How::InItsMailbox,
         }
     }
 
@@ -283,6 +296,7 @@ impl Over {
             How::InItsTerminal { .. }
             | How::WentOn
             | How::Answered
+            | How::InItsMailbox
             | How::NotKnown
             | How::AskerGone
             | How::Unknown => self.last_answer().map(|it| it.given.as_slice()),
@@ -296,6 +310,8 @@ impl Over {
 pub enum How {
     /// Its agent has the answer from here.
     Answered,
+    /// Its session has the answer from here as mail, and no agent ran there then that would read it.
+    InItsMailbox,
     /// Its agent says that its dialog ended with this. Without `given` it was answered, and with what is not known.
     InItsTerminal {
         #[serde(default, skip_serializing_if = "Option::is_none")]

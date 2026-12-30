@@ -161,7 +161,7 @@ impl Ended {
     pub fn is_told_the_last(&self) -> bool {
         match self.changes.last() {
             Some(change) => change.reached != Reached::Nobody,
-            None => self.how == How::Answered,
+            None => matches!(self.how, How::Answered | How::InItsMailbox),
         }
     }
 
@@ -180,9 +180,15 @@ impl Ended {
         match (&self.last_answer, &self.how) {
             (Some(sent), _) => &sent.given,
             (None, How::InItsTerminal { given }) => given.as_deref().unwrap_or_default(),
-            (None, How::Answered | How::WentOn | How::NotKnown | How::AskerGone | How::Unknown) => {
-                &[]
-            }
+            (
+                None,
+                How::Answered
+                | How::InItsMailbox
+                | How::WentOn
+                | How::NotKnown
+                | How::AskerGone
+                | How::Unknown,
+            ) => &[],
         }
     }
 }

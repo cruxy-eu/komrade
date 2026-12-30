@@ -86,13 +86,20 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
                     "claude@gadgets/links",
                     "f7a8b9c0",
                     Asked::Permission {
-                        wants: Some(text("curl -sSfI https://docs.example.com/guide")),
+                        wants: Some(text(
+                            "[outside the sandbox] cd site\n\
+                             for page in guide install release-notes; do\n  \
+                               curl -sSfI \"https://docs.example.com/$page\" | head -n 1\n\
+                             done\n\
+                             rm -rf target/links",
+                        )),
                     },
                     minutes(8),
                 )
             },
             minutes(8),
         ),
+        OpenQuestion::from(&not_woken(minutes(9))),
         open(
             question(
                 "plan",
@@ -278,6 +285,20 @@ pub fn open_at(now: Timestamp) -> Vec<OpenQuestion> {
         ),
         can_wait,
     ]
+}
+
+/// An agent that could not be woken for its mail, as the daemon says it.
+fn not_woken(since: Timestamp) -> api::InTerminal {
+    api::InTerminal {
+        asker: api::Asker {
+            session: SessionId::from("b7b8b9c0"),
+            address: "claude@gadgets/reports".parse().ok(),
+            helper: None,
+        },
+        on: api::StandsStillOn::Mail,
+        wants: None,
+        since,
+    }
 }
 
 /// What came of reading the decision log: what ended in each way, in two parts.

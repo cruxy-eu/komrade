@@ -1,18 +1,22 @@
-//! The operations on what I write about a change. All are mine alone: a session is refused.
+//! The operations on what I write about a change. They are mine alone, but for [`ReplyToThread`] and [`ResolveThread`], which a
+//! session sends too.
 
 use komrade_control_api::Operation;
 use komrade_kernel::{Address, MessageId, Repository};
 use serde::{Deserialize, Serialize};
 
-use crate::{Place, Review, StampKind, Thread, Words, WrittenText};
+use crate::{CodeLines, Place, Review, StampKind, Thread, Words, WrittenText};
 
-/// What a comment is to say. It has a stamp, words or both.
+/// What a comment is to say. It has a stamp, words or both, or a suggestion with or without words.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Says {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<StampKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Words>,
+    /// The lines to put in place of those that the comment is on: whole lines of the file as the change has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<CodeLines>,
 }
 
 /// `add-comment`: say something on a place of a file, as the change has it at `head`: what is on the screen.
@@ -93,6 +97,29 @@ impl Operation for RestoreComment {
     type Error = DraftError;
 }
 
+/// `reply`: say something under the comment of a thread that was sent.
+///
+/// `{ "operation": "reply", "repository": "github.com/acme/widgets", "branch": "feature/one", "comment": 5,
+/// "words": { "text": "Because the page would load again.", "given": "typed" } }`
+///
+/// My reply goes to an agent with the next comments that I send, and until then another one takes its place. A session replies
+/// to what was sent to it, or to its workspace, and what it says twice in a row is there once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyToThread {
+    pub repository: Repository,
+    pub branch: String,
+    #[serde(flatten)]
+    pub named: NamedThread,
+    pub words: Words,
+}
+
+impl Operation for ReplyToThread {
+    type Feature = Review;
+    const NAME: &'static str = "reply";
+    type Answer = Changed;
+    type Error = DraftError;
+}
+
 /// `resolve-thread`: close the thread of a comment that was sent. Asked twice, it answers the same.
 ///
 /// A session closes one that was sent to it, or to its workspace.
@@ -136,7 +163,8 @@ impl Operation for ReopenThread {
     type Error = DraftError;
 }
 
-/// `take-comments-to-send`: put every comment that was not sent on its way to `address`, under `request`.
+/// `take-comments-to-send`: put the comments that were not sent on their way to `address`, under `request`: as many as one
+/// message has room for.
 ///
 /// While some are on their way it takes nothing, and answers with those: their request, address and text.
 /// Without an address it only does that, for when there is nobody to send more to.
@@ -157,6 +185,9 @@ pub struct Sending {
     pub text: WrittenText,
     /// The number of each comment in it.
     pub comments: Vec<u32>,
+    /// How many had no room in it, and go with the next `take-comments-to-send`.
+    #[serde(default)]
+    pub left: u32,
 }
 
 impl Operation for TakeCommentsToSend {
@@ -202,7 +233,7 @@ impl Operation for EndSending {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum DraftError {
-    /// A session asked for something else than to resolve what was sent to it.
+    /// A session asked for something else than to resolve what was sent to it, or to reply to that.
     #[error("what is written about a change is of the user alone")]
     NotYours,
     #[error("review knows no change `{branch}` of `{repository}`")]
@@ -219,30 +250,67 @@ pub enum DraftError {
     NoFiles,
     #[error("the change is at `{now}` now, and not at `{head}` any more")]
     AnotherHead { head: String, now: String },
+    /// Two clients look at one head each.
+    #[error(
+        "what is written now is about the head at `{now}`, and `{head}` is the other head of the change"
+    )]
+    OtherHead { head: String, now: String },
     #[error("the change has no file `{path}`")]
     NoSuchFile { path: String },
     #[error("`{path}` could not be read as text")]
     FileNotRead { path: String },
     #[error("nothing can be written there: {reason}")]
     NoPlace { reason: String },
-    /// It has no stamp and no words, or words that cannot be kept.
+    /// It says nothing, has a stamp and a suggestion, or has words or lines that cannot be kept.
     #[error("the comment cannot say that: {reason}")]
     InvalidComment { reason: String },
     #[error("there is no comment {comment} on this change")]
     NoSuchComment { comment: u32 },
+    /// It was there once: it was taken off, or its change was gone for long. An old message still names it.
+    #[error("comment {comment} is not there any more, so nothing is left to do for it")]
+    CommentGone { comment: u32 },
+    #[error("there is no review {review} on this change")]
+    NoSuchReview { review: u32 },
+    /// So the draft has no text.
+    #[error("nothing was written since the last review")]
+    NothingWritten,
     #[error("there is no thread {thread} on this change")]
     NoSuchThread { thread: u32 },
     #[error("comment {comment} is on its way to an agent, so it does not change now")]
     OnItsWay { comment: u32 },
     #[error("comment {comment} was sent, so it does not change any more")]
     WasSent { comment: u32 },
-    #[error("comment {comment} was not sent, so there is nothing to resolve")]
+    #[error("comment {comment} is of a review that is finished, so it does not change any more")]
+    IsFinished { comment: u32 },
+    /// A review that asks for something has to say what.
+    #[error("only an approval says enough without a word. Write one, or put a stamp on the code")]
+    SaysNothing,
+    #[error("the code that the review is about, up to `{head}`, cannot be read any more")]
+    DiffNotRead { head: String },
+    #[error("comment {comment} was not sent, so nobody resolves it or replies to it")]
     NotSent { comment: u32 },
-    /// A session asked to resolve it.
-    #[error("comment {comment} was sent to somebody else, so it is not yours to resolve")]
+    /// A session asked to resolve it, or to reply.
+    #[error(
+        "comment {comment} was sent to somebody else, so it is not yours to resolve or to answer"
+    )]
     SentToAnother { comment: u32 },
     #[error("comment {comment} is not resolved")]
     NotResolved { comment: u32 },
+    #[error("comment {comment} is resolved, so it takes no reply. Ask for it again instead")]
+    IsResolved { comment: u32 },
+    #[error("comment {comment} is a reply, which changes by replying again")]
+    IsAReply { comment: u32 },
+    #[error("your reply {comment} there was not sent yet. Send it or take it off first")]
+    ReplyWaits { comment: u32 },
+    #[error("your reply {comment} there is on its way to an agent. Wait until it was sent")]
+    ReplyOnItsWay { comment: u32 },
+    #[error("a thread has at most {most} replies, and that of comment {comment} has them")]
+    TooManyReplies { comment: u32, most: u32 },
+    /// A session replied, and those on this change said all that a review log takes of them.
+    #[error(
+        "the answers on one change have at most {most} characters together. Say the rest in the mail"
+    )]
+    AnswersFull { most: u32 },
     #[error("comment {comment} did not go from this change, so it cannot come back")]
     NeverWent { comment: u32 },
     #[error("the file of comment {comment} could not be read, so it is not known where it is now")]

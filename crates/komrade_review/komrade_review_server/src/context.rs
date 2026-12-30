@@ -52,10 +52,22 @@ pub trait ReviewContext: Send + Sync + 'static {
         chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS)
     }
 
+    /// Of how many unread changes review has the pushed head fetched before anyone opens them: `review.fetch_ahead` of the
+    /// user's configuration, and [`ReviewConfig::FETCH_AHEAD`] when nobody set it.
+    fn fetch_ahead(&self) -> usize {
+        ReviewConfig::FETCH_AHEAD
+    }
+
     /// Of how many pull requests review keeps what their forge says in full: `review.keep_content` of the user's
     /// configuration, and [`ReviewConfig::KEPT_CONTENTS`] when nobody set it.
     fn keep_content(&self) -> usize {
         ReviewConfig::KEPT_CONTENTS
+    }
+
+    /// The most bytes of a diff that review keeps for a finished review: `review.largest_diff` of the user's
+    /// configuration, and [`ReviewConfig::LARGEST_DIFF`] when nobody set it.
+    fn largest_diff(&self) -> usize {
+        ReviewConfig::LARGEST_DIFF
     }
 }
 

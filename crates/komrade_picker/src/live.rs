@@ -464,6 +464,7 @@ pub(crate) mod tests {
             started_at: Default::default(),
             agent: None,
             conversation: None,
+            role: komrade_sessions_api::SessionRole::Other,
         }
     }
 
@@ -537,6 +538,8 @@ pub(crate) mod tests {
             children: Vec::new(),
             changed_at: None,
             state: None,
+            answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
         }

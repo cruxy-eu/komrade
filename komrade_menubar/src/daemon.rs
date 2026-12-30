@@ -391,6 +391,7 @@ mod tests {
                 address: None,
                 helper: None,
                 on: StandsStillOn::Permission,
+                wants: None,
                 since: std::time::SystemTime::UNIX_EPOCH.into(),
             };
             Ok(SeenInTerminals {

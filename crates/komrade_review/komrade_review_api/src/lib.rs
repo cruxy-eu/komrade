@@ -11,7 +11,7 @@
 //! | [`Review`] | The feature, as the types that travel for it. |
 //! | [`ReviewOperation`] | Every operation of review, as one value. |
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
-//! | [`MarkRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
+//! | [`MarkRead`], [`MarkedRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
 //! | [`MarkSeen`], [`UnmarkSeen`], [`SeenMark`], [`MarkSeenError`] | The operations `mark-seen` and `unmark-seen`, the mark that each replaced, and why none was set. |
 //! | [`MarkViewed`], [`UnmarkViewed`], [`ViewState`], [`MarkViewedError`] | The operations `mark-viewed` and `unmark-viewed`, how I stood with the file before, and why one failed. |
 //! | [`CheckPullRequests`], [`CheckedBranch`], [`CheckPullRequestsError`] | The operation `check-pull-requests`, what it answers of each branch, and why it failed. |
@@ -19,7 +19,9 @@
 //! | [`Merge`], [`CanMerge`], [`Mergeable`], [`CanMergeError`], [`MergeError`] | The operations `merge` and `can-merge`, what the forge says of the pull request, and why nothing was merged. |
 //! | [`ReadFile`], [`FileAtHead`], [`FileText`], [`ReadFileError`] | The operation `read-file`, one file whole as a head has it, and why it was not read. |
 //! | [`AddComment`], [`ChangeComment`], [`DeleteComment`], [`RestoreComment`], [`Changed`] | What I write on the code: a comment with a [stamp](StampKind), words or both, and what an operation on one answers. |
-//! | [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Closing a thread and asking again, and how the comments go to an agent. |
+//! | [`ReplyToThread`], [`ResolveThread`], [`ReopenThread`], [`TakeCommentsToSend`], [`Sending`], [`EndSending`] | Replying in a thread, closing it and asking again, and how the comments go to an agent. |
+//! | [`FinishReview`], [`FinishedReview`], [`ReviewAsText`] | Finishing my draft with a [`Verdict`], what it answers, and a review as text for an agent. |
+//! | [`LastVerdict`], [`SinceVerdict`] | My last verdict on a change, with what came after it. |
 //! | [`DraftError`] | Why nothing was done with what I wrote. |
 //! | [`Threads`], [`ThreadNow`], [`Thread`], [`Sits`], [`Stands`] | What I wrote, as live state of a change: each thread, where it is now and how it stands. |
 //! | [`Inbox`], [`InboxChange`] | The live state, and what its sources or one group of it are now. |
@@ -47,6 +49,7 @@ mod draft;
 mod inbox;
 mod merge;
 mod operation;
+mod review;
 mod thread;
 
 pub use change::{
@@ -62,7 +65,8 @@ pub use content::{
 };
 pub use draft::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,
-    ReopenThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded, TakeCommentsToSend,
+    ReopenThread, ReplyToThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded,
+    TakeCommentsToSend,
 };
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
@@ -75,11 +79,16 @@ pub use merge::{
 };
 pub use operation::{
     BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
-    FileAtHead, FileText, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread,
-    MarkViewed, MarkViewedError, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, Refresh,
-    RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen, UnmarkViewed, ViewState,
+    FileAtHead, FileText, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError,
+    MarkUnread, MarkViewed, MarkViewedError, MarkedRead, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, Refresh, RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen,
+    UnmarkViewed, ViewState,
+};
+pub use review::{
+    FinishReview, FinishedReview, LastVerdict, ReviewAsText, ReviewedDiff, SinceVerdict, Verdict,
 };
 pub use thread::{
-    AtBase, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span, Stamp,
-    StampKind, Stands, Thread, ThreadNow, Threads, Words, Written, WrittenLines, WrittenText,
+    AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, Reply, ReplyBy,
+    ReplyStands, ResolvedBy, Sits, Span, Stamp, StampKind, Stands, Thread, ThreadNow, Threads,
+    Words, Written, WrittenLines, WrittenText,
 };

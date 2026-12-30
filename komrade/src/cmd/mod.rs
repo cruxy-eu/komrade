@@ -21,6 +21,7 @@ pub mod workspace;
 
 pub use agent::{
     AgentClaudeArgs, AgentCliArg, AgentWatchArgs, agent_claude, agent_watch, hook, hook_that_waits,
+    hook_that_wakes,
 };
 pub use ask::{AskArgs, ask};
 pub use config::{ConfigViewArgs, view};
@@ -47,11 +48,11 @@ pub use radio::{
     RadioShowArgs, radio_check, radio_list, radio_listen, radio_reply, radio_send, radio_show,
 };
 pub use session::{
-    ListArgs, OpenArgs, PruneArgs, RmArgs, SessionEndArgs, SessionReadArgs, SessionRenameArgs,
-    SessionStartArgs, list, open, prune, rm, session_end, session_read, session_rename,
-    session_start,
+    ListArgs, OpenArgs, PruneArgs, RmArgs, SessionEndArgs, SessionMainArgs, SessionReadArgs,
+    SessionRenameArgs, SessionStartArgs, list, open, prune, rm, session_end, session_main,
+    session_read, session_rename, session_start,
 };
-pub use stamp::{StampResolveArgs, stamp_resolve};
+pub use stamp::{StampAnswerArgs, StampResolveArgs, stamp_answer, stamp_resolve};
 pub use stop::{StopArgs, StopAskArgs, stop, stop_ask};
 pub use whoami::{WhoamiArgs, whoami};
 pub use workspace::{

@@ -42,11 +42,21 @@ pub struct Session {
     pub owner: Option<Owner>,
     /// The last conversation of an agent that ran in it. The agent goes on with it when the terminal starts again.
     pub conversation: Option<Conversation>,
+    /// When the first agent ran in it, which no later one changes. A record from before this was kept has none.
+    pub first_agent_at: Option<DateTime<Utc>>,
+    /// When I named it the main session of its workspace, the last time.
+    pub main_since: Option<DateTime<Utc>>,
 }
 
 impl Session {
     pub fn builder() -> SessionBuilder {
         SessionBuilder::default()
+    }
+
+    /// When the first agent ran in it, if one did. For a record that does not say it, the start of the session stands in.
+    pub fn had_an_agent_since(&self) -> Option<DateTime<Utc>> {
+        let started = self.conversation.as_ref().map(|_| self.created_at);
+        self.first_agent_at.or(started)
     }
 
     /// The last part of its directory.
@@ -193,6 +203,8 @@ impl SessionBuilder {
             name: self.name,
             owner: self.owner,
             conversation: self.conversation,
+            first_agent_at: None,
+            main_since: None,
         }
     }
 }

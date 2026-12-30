@@ -9,7 +9,7 @@ use komrade_agents::{AgentState, BlockedOn};
 use komrade_fleet::FleetEvent;
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, ForgeQuestion, Happened, Head, Kind, MessageKind,
-    Points, PullRequestBecame, Subject, WaitsFor,
+    Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{Address, AskedBy, ItemNumber, SessionAddress, SessionId};
 use komrade_questions::QuestionsEvent;
@@ -104,7 +104,14 @@ impl Entries {
                 had_started.then(|| about_session(actor, session, address, Kind::SessionEnded))
             }
             // Which conversation it is in, and which address it has now, are states of a session that goes on.
-            SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => None,
+            SessionsEvent::ConversationKept { .. }
+            | SessionsEvent::SessionsPlaced { .. }
+            | SessionsEvent::RecordsReadable => None,
+            SessionsEvent::MainSessionNamed { session, address } => {
+                let address = Some(address.clone());
+                let kind = Kind::MainSessionNamed;
+                Some(about_session(Some(Actor::Me), session, &address, kind))
+            }
             SessionsEvent::SessionStatusChanged {
                 session,
                 address,
@@ -204,10 +211,35 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::HeadFetched { .. } => None,
         // Said each time I look at a change.
         ReviewEvent::ChangeRead { .. } | ReviewEvent::ChangeMarkedUnread { .. } => None,
+        ReviewEvent::ChangeReviewed {
+            change,
+            review,
+            verdict,
+            ..
+        } => {
+            let verdict = match verdict {
+                review::Verdict::Comment => Verdict::Comment,
+                review::Verdict::Approve => Verdict::Approve,
+                review::Verdict::RequestChanges => Verdict::RequestChanges,
+            };
+            Some(Happened {
+                actor: Some(Actor::Me),
+                ..about_change(
+                    change,
+                    Kind::VerdictGiven {
+                        review: ReviewNumber(review.0),
+                        verdict,
+                    },
+                )
+            })
+        }
+        // What `ChangeReviewed` said, also at a start.
+        ReviewEvent::LastVerdictChanged { .. } => None,
         // How far I am in it, file by file.
         ReviewEvent::ChangeSeen { .. }
         | ReviewEvent::ChangeMarkedUnseen { .. }
         | ReviewEvent::FileViewed { .. }
+        | ReviewEvent::ThreadsAnswered { .. }
         | ReviewEvent::FileMarkedUnviewed { .. } => None,
     }
 }
@@ -358,7 +390,7 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
             })
         }
         // Both sides are this daemon, which said that it was sent.
-        WalkieTalkieEvent::MessageArrived(_) => None,
+        WalkieTalkieEvent::MessageArrived(_) | WalkieTalkieEvent::AgentWentOn { .. } => None,
         WalkieTalkieEvent::MessageHandedOver {
             message,
             to,
@@ -625,6 +657,32 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_review_is_a_verdict_that_i_gave() {
+        for (given, verdict) in [
+            (review::Verdict::Comment, Verdict::Comment),
+            (review::Verdict::Approve, Verdict::Approve),
+            (review::Verdict::RequestChanges, Verdict::RequestChanges),
+        ] {
+            let reviewed = ReviewEvent::ChangeReviewed {
+                review: komrade_review::ReviewId(3),
+                change: change(),
+                head: commit("a"),
+                verdict: given,
+                at: at(),
+            };
+            let entry = entry(FeatureEvent::Review(reviewed)).unwrap();
+            assert_eq!(entry.actor, Some(Actor::Me));
+            assert_eq!(
+                entry.kind,
+                Kind::VerdictGiven {
+                    review: ReviewNumber(3),
+                    verdict
+                }
+            );
+        }
+    }
+
+    #[test]
     fn the_number_of_a_pull_request_is_that_of_the_news() {
         let checks = Checks {
             passed: 4,
@@ -704,6 +762,7 @@ mod tests {
             assert_eq!(kind(FeatureEvent::Review(event)), None);
         }
         let of_sessions = [
+            SessionsEvent::RecordsReadable,
             SessionsEvent::ConversationKept {
                 id: "a1b2c3d4".into(),
             },
@@ -850,6 +909,27 @@ mod tests {
                 assert_eq!(entry(event).unwrap().actor, actor);
             }
         }
+    }
+
+    #[test]
+    fn that_i_named_a_main_session_is_an_entry_of_mine() {
+        let address: SessionAddress = "claude@kp/api".parse().unwrap();
+        let named = SessionsEvent::MainSessionNamed {
+            session: session("a1b2c3d4"),
+            address: address.clone(),
+        };
+        let expected = Happened {
+            actor: Some(Actor::Me),
+            subject: Some(Subject::Session {
+                id: "a1b2c3d4".into(),
+                address: Some(address),
+            }),
+            kind: Kind::MainSessionNamed,
+        };
+        assert_eq!(
+            entry(FeatureEvent::Sessions(Box::new(named))),
+            Some(expected)
+        );
     }
 
     #[test]

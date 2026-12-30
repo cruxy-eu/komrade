@@ -8,7 +8,8 @@ use komrade_kernel::{Repository, RepositoryCode, SessionId};
 use serde::de::value::{Error as ValueError, StrDeserializer};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::Review;
+use crate::review::known_verdict;
+use crate::{LastVerdict, Review};
 
 /// The inbox as a subject of review, named by the head that counts as unread:
 /// `/api/review/subjects/inbox/stream?unread=pushed`.
@@ -120,6 +121,18 @@ pub struct Row {
     /// there on [the inbox that counts a head](crate::CountedInbox) for a row that has something to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// How many threads on its change an agent answered, which wait for me: I neither replied since nor resolved them.
+    /// There beside `state`, and missing when there is none, and from an older daemon.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub answered: u32,
+    /// My last verdict on its change, there beside `state` and for the same head. Missing when I gave none, and from an older daemon.
+    /// What this client does not know reads as missing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_verdict"
+    )]
+    pub last_verdict: Option<LastVerdict>,
     /// `"not-adopted"` on a worktree that a project has and that is no workspace of it. Missing on every other row, one
     /// of a worktree in no project among them, and from an older daemon. What this client does not know reads as missing.
     ///
@@ -144,6 +157,10 @@ pub struct Row {
     /// Missing on a row under another, and on an item of which nothing is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_at: Option<Timestamp>,
+}
+
+fn is_none(answered: &u32) -> bool {
+    *answered == 0
 }
 
 /// How the worktree of a row stands with the project that it is in. With `serde`: `"not-adopted"`.

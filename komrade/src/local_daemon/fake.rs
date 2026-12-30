@@ -11,21 +11,21 @@ use komrade_control_server::{
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_kernel::SessionAddress;
 use komrade_review_api::{
-    DraftError, Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, ResolveThread,
-    Review, ReviewOperation,
+    DraftError, Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, ReplyToThread,
+    ResolveThread, Review, ReviewOperation,
 };
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionToken, Sessions, SessionsOperation, StartSession, StartSessionError,
-    StartSessionInWorktree, StartSessionWithAgent, StartTerminal, StartedTerminal, TakeAgentStart,
-    TakeAgentStartError, TakeSessionToken, TerminalOf, TerminalOutcome, TerminalState, Timestamp,
-    WhoAmI, WorkToLose,
+    SessionListChange, SessionRole, SessionToken, Sessions, SessionsOperation, SetMainSession,
+    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartTerminal,
+    StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken, TerminalOf,
+    TerminalOutcome, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
 use komrade_walkie_talkie_api::{
     Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
     ListSafehouses, ListedSafehouses, MyMail, MyMailChange, Reply as ReplyToMessage, Send,
-    SendError, Sent, TakeDelivery, WalkieTalkie, WalkieTalkieOperation,
+    SendError, Sent, TakeDelivery, WaitToWake, Wake, WalkieTalkie, WalkieTalkieOperation,
 };
 use komrade_workspaces_api::{
     ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
@@ -59,6 +59,7 @@ pub fn session_in(place: Place) -> Session {
         started_at: Timestamp::UNIX_EPOCH,
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     }
 }
 
@@ -98,7 +99,7 @@ pub struct Answers {
     pub terminals: Terminals,
     /// What review answers to whoever reads the text of a number. None when the daemon serves no review.
     pub text: Option<Result<ItemText, ReadItemTextError>>,
-    /// Why review resolves no comment. None when nobody is to ask for that.
+    /// Why review resolves no comment and takes no reply. None when nobody is to ask for that.
     pub unresolved: Option<DraftError>,
     /// What the Walkie Talkie answers. None when the daemon serves none.
     pub mail: Option<Mail>,
@@ -110,6 +111,8 @@ pub struct Mail {
     pub checked: Result<Checked, CheckError>,
     pub listed: Result<ListedSafehouses, ListError>,
     pub delivered: Result<Delivery, DeliveryError>,
+    /// What whoever waits to wake the agent is answered, one after the other.
+    pub wakes: Vec<Result<Wake, DeliveryError>>,
 }
 
 impl Default for Mail {
@@ -119,6 +122,7 @@ impl Default for Mail {
             checked: Err(CheckError::NoAddress),
             listed: Err(ListError::NoAddress),
             delivered: Err(DeliveryError::NotASession),
+            wakes: Vec::new(),
         }
     }
 }
@@ -163,6 +167,7 @@ struct Exchange {
     of_workspace: Mutex<VecDeque<Result<Ended, EndWorkspaceError>>>,
     asked: Mutex<Vec<String>>,
     reported_as: Mutex<Vec<&'static str>>,
+    wakes: Mutex<VecDeque<Result<Wake, DeliveryError>>>,
 }
 
 impl Exchange {
@@ -277,6 +282,13 @@ impl FeatureServer for FakeSessions {
                 Reply::of::<RenameSession>(Ok(Session {
                     name: rename.name.to_string(),
                     ..of(&rename.id)
+                }))
+            }
+            SessionsOperation::SetMainSession(set) => {
+                self.0.ask(format!("name `{}` the main session", set.id));
+                Reply::of::<SetMainSession>(Ok(Session {
+                    role: SessionRole::Main,
+                    ..of(&set.id)
                 }))
             }
             SessionsOperation::ReadTerminal(read) => {
@@ -464,6 +476,12 @@ impl FeatureServer for FakeReview {
                 let answer = self.0.answers.text.clone();
                 Reply::of::<ReadItemText>(answer.expect("an answer that the test gave"))
             }
+            ReviewOperation::ReplyToThread(reply) => {
+                self.0
+                    .ask(serde_json::to_string(&OperationRequest::new(&reply)).unwrap());
+                let refused = self.0.answers.unresolved.clone();
+                Reply::of::<ReplyToThread>(Err(refused.expect("an answer that the test gave")))
+            }
             ReviewOperation::ResolveThread(resolve) => {
                 self.0
                     .ask(serde_json::to_string(&OperationRequest::new(&resolve)).unwrap());
@@ -531,6 +549,14 @@ impl FeatureServer for FakeMail {
                 ask(serde_json::to_string(&printed).unwrap());
                 Reply::of::<DeliveryPrinted>(Ok(()))
             }
+            WalkieTalkieOperation::WaitToWake(wait) => {
+                ask(serde_json::to_string(&wait).unwrap());
+                let mut wakes = self.0.wakes.lock().unwrap();
+                let wake = wakes
+                    .pop_front()
+                    .expect("another answer to who waits to wake");
+                Reply::of::<WaitToWake>(wake)
+            }
             other @ (WalkieTalkieOperation::Read(_)
             | WalkieTalkieOperation::WaitForMail(_)
             | WalkieTalkieOperation::Messages(_)
@@ -589,7 +615,9 @@ impl FakeDaemon {
         with_worktree: impl IntoIterator<Item = Result<(), EndSessionError>>,
         of_workspace: impl IntoIterator<Item = Result<Ended, EndWorkspaceError>>,
     ) -> Self {
+        let wakes = answers.mail.as_ref().map(|it| it.wakes.clone());
         let exchange = Arc::new(Exchange {
+            wakes: Mutex::new(wakes.unwrap_or_default().into()),
             answers,
             with_worktree: Mutex::new(with_worktree.into_iter().collect()),
             of_workspace: Mutex::new(of_workspace.into_iter().collect()),

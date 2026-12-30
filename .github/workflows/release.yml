@@ -5,7 +5,7 @@ name: Release
 #   gate     `just release-gate`: the tag is `v<version>` of the workspace, the commit is on `main`, and the latest
 #            `CI` check run on it concluded `success`
 #   deny     `just deny`, cargo-deny (an advisory can appear after CI ran)
-#   build    `komrade` for each target, with `komrade_hq` next to it for macOS, from the tagged commit with the toolchain that rust-toolchain.toml pins, on a
+#   build    `komrade` for each target, with `komrade_hq` and `komrade-menubar` next to it for macOS, from the tagged commit with the toolchain that rust-toolchain.toml pins, on a
 #            runner of its own system; `komrade-<target>.tar.gz`
 #   hq       `just hq-checks` on the tagged commit: `CI` may have passed without it, see the job `hq` of ci.yml
 #   package  SHA256SUMS over the archives, in a job with no permissions
@@ -88,7 +88,7 @@ jobs:
   # Every target builds on a runner of its own system: the x86_64 macOS build is a target added on the arm64 runner
   # (Apple's linker covers both), and the Linux builds run on Ubuntu 22.04, so the binaries need glibc 2.35 and
   # OpenSSL 3, not what the newest runner has.
-  # `komrade_hq` is for macOS alone, and is built without its feature `screenshot`. `komrade_menubar` is in no archive yet.
+  # `komrade_hq` and `komrade-menubar` are for macOS alone, and the first is built without its feature `screenshot`.
   build:
     name: Build (${{ matrix.target }})
     needs: gate
@@ -102,10 +102,10 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             runner: macos-latest
-            binaries: komrade komrade_hq
+            binaries: komrade komrade_hq komrade-menubar
           - target: x86_64-apple-darwin
             runner: macos-latest
-            binaries: komrade komrade_hq
+            binaries: komrade komrade_hq komrade-menubar
           - target: x86_64-unknown-linux-gnu
             runner: ubuntu-22.04
             binaries: komrade
@@ -113,7 +113,7 @@ jobs:
             runner: ubuntu-22.04-arm
             binaries: komrade
     env:
-      # Each is a package with one binary of the same name.
+      # Each is a package with one binary, of the same name but for `-` in place of `_`.
       BINARIES: ${{ matrix.binaries }}
       TARGET: ${{ matrix.target }}
       VERSION: ${{ needs.gate.outputs.version }}
@@ -141,10 +141,11 @@ jobs:
       - name: Build
         run: |
           for binary in $BINARIES; do
-            cargo build --release --locked --package "$binary" --bin "$binary" --target "$TARGET"
+            cargo build --release --locked --package "${binary//-/_}" --bin "$binary" --target "$TARGET"
           done
       - name: Each binary runs and reports the release version
-        # The x86_64 macOS binaries run on the arm64 runner through Rosetta. With `--version` the app opens no window.
+        # The x86_64 macOS binaries run on the arm64 runner through Rosetta. With `--version` neither the app nor the
+        # menu bar item shows anything.
         run: |
           for binary in $BINARIES; do
             reported="$("target/$TARGET/release/$binary" --version)"

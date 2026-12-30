@@ -2,8 +2,9 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    ChangeId, CommentError, CommitRange, FileHash, Given, NewComment, Places, Resolver, ReviewLog,
-    Says, SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend, Words,
+    Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, KeptDiff,
+    NamedThread, NewComment, PlacedAt, Places, ReviewLog, ReviewedDiff, Says, SendingEnded, Sits,
+    Stamp, StampKind, Thread, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -16,9 +17,11 @@ pub struct Stamped<'a> {
 }
 
 impl Stamped<'_> {
-    /// The log of the change: one comment that a session resolved, one that was sent, and two that were not.
+    /// The log of the change: one comment that a session answered and resolved, one that it asks about, with my
+    /// reply that was not sent, and two comments that were not. The first two are of a finished review, whose diff is
+    /// `diff`.
     /// `text_of` says what a file has at the head.
-    pub fn log(&self, text_of: impl Fn(&str) -> String) -> ReviewLog {
+    pub fn log(&self, diff: &KeptDiff, text_of: impl Fn(&str) -> String) -> ReviewLog {
         let mut log = ReviewLog::new(self.change.clone());
         let mut places = Places::new();
         let app = text_of("web/app.js");
@@ -38,7 +41,7 @@ impl Stamped<'_> {
             "event.preventDefault();",
             stamp(StampKind::Why),
         );
-        add(
+        let rename = add(
             &mut log,
             &mut places,
             "web/app.js",
@@ -46,6 +49,11 @@ impl Stamped<'_> {
             "const form = render(",
             stamp(StampKind::Rename),
         );
+        let said = words("Two things before this may merge.");
+        let on = (self.range.clone(), ReviewedDiff::Kept(diff.state().clone()));
+        let request = RequestId::new("f-made-up").expect("a request");
+        let review = log.finish(request, Verdict::RequestChanges, Some(said), on, self.at);
+        review.expect("it has two stamps");
         self.send(&mut log, &mut places);
         self.resolved(&mut log, &why).expect("it was sent");
 
@@ -70,6 +78,23 @@ impl Stamped<'_> {
             "<button",
             label,
         );
+        let agent = agent();
+        for (thread, by, says) in [
+            (
+                &why,
+                &agent,
+                "Without it the browser loads the page again, and the error is gone.",
+            ),
+            (
+                &rename,
+                &agent,
+                "What do you want it to be called? It is a page, and no form.",
+            ),
+            (&rename, &Caller::Me, "`page`, then."),
+        ] {
+            let replied = log.reply(NamedThread::Thread(thread.id), by, words(says), self.at);
+            replied.expect("it was sent");
+        }
         log
     }
 
@@ -98,6 +123,7 @@ impl Stamped<'_> {
             sits: Sits::of(&anchor, written_in, self.patch, texts),
             anchor,
             written_on: self.range.clone(),
+            of_head: ChangeHead::Pushed,
             written_in,
             says,
         }
@@ -111,20 +137,25 @@ impl Stamped<'_> {
             to: "claude@widgets/auth".parse().expect("an address"),
             title: "widgets#12".to_owned(),
             head: self.range.head.clone(),
+            placed_at: PlacedAt::BothHeads,
             most: usize::MAX,
         };
         log.take_to_send(send, places).expect("stamps to send");
         let message = Some("msg-5eed00-1".parse().expect("the ID of a message"));
         let how = SendingEnded::Sent { message };
-        log.end_sending(&request, how, places, self.at)
+        log.end_sending(&request, how, places, PlacedAt::BothHeads, self.at)
             .expect("it was on its way");
     }
 
     fn resolved(&self, log: &mut ReviewLog, thread: &Thread) -> Result<Thread, CommentError> {
-        let by = Resolver::Session {
-            id: SessionId::from("c3d4e5f6"),
-            address: "claude@widgets/auth".parse().ok(),
-        };
-        log.resolve(thread.id, &by, self.at)
+        log.resolve(NamedThread::Thread(thread.id), &agent(), self.at)
+    }
+}
+
+/// The session that made the change.
+fn agent() -> Caller {
+    Caller::Session {
+        id: SessionId::from("c3d4e5f6"),
+        address: "claude@widgets/auth".parse().ok(),
     }
 }

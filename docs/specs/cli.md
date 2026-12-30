@@ -49,7 +49,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 | `komrade whoami` | Prints the address of this session, its workspace, its project with its factory, what I am called, and the dispatch it works on when it has one. In my shell it prints my name. `-o json` prints it as JSON, and `-o name` the address alone, which fails in a free session. |
 | `komrade agent <cli> [<brief>] [--model <m>] [--brief-file <f>] [--resume] [-- <arguments>...]` | Starts an agent in this session, with komrade's hooks and its skills, so that it has a status and gets its mail. What follows `--` goes to the agent CLI as it is. The command becomes the agent, so keys, signals and the exit code are the agent's own. `--resume` continues [the last conversation](architecture/agents.md#resuming) of this session. |
 | `komrade agent list` | Lists the agent CLIs komrade knows, and which are installed here. |
-| `komrade hook <cli> [--waits]` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. With `--waits` it waits for my answer to [the question](domains/questions.md) that a dialog asks, and prints that. Nobody types it. |
+| `komrade hook <cli> [--waits \| --wakes]` | What a hook of an agent CLI runs. It reads the event of that CLI from its input, tells the daemon, and prints what the daemon answers for the hook. With `--waits` it waits for my answer to [the question](domains/questions.md) that a dialog asks, and prints that. With `--wakes` it waits from the end of a turn until its agent [has mail that is worth another one](architecture/agents.md#how-mail-reaches-an-agent), and prints the line that wakes it. Nobody types it. |
 
 - **`komrade agent` runs in a session of komrade's alone**, needs a daemon, and refuses while an agent that it started runs in that session.
 - **`komrade whoami` asks the daemon**, so it says what the daemon takes the caller for, and needs one that runs:
@@ -154,17 +154,18 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
 
 | Command | Does |
 |---|---|
-| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them, each with what its agent does. `-o json` says nothing of the agent. |
+| `komrade session list [<workspace>]` | Lists the sessions of a workspace, or of all, the free sessions of this machine among them, each with what its agent does, and which one is the main one of its workspace. `-o json` says nothing of the agent. |
 | `komrade session start [<workspace>] [--name <n>] [--agent <cli> [--model <m>] [--brief <text>]]` | Starts a session: a terminal, or a terminal with an agent in it. With no workspace named, it starts in the workspace of the directory I am in, and in a plain directory it starts a [free session](domains/sessions.md#the-free-session) there. |
 | `komrade session open <session>` | Switches my terminal to it, on this machine. |
 | `komrade attach <session>` | Opens it wherever it runs: on another machine, its terminal comes over the mesh. |
 | `komrade session rename <session> <name>` | Renames it, and says the name it had. |
+| `komrade session main <session>` | Names it the main session of its workspace, which gets the mail to that. An agent cannot. |
 | `komrade session end <session>` | Ends it. Its workspace, or its directory, stays. |
 | `komrade session read <session> [--lines <n>]` | Prints what is on its screen, or the last lines of that. |
 
-- **`session end` and `session rename` ask first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal they refuse.
+- **`session end`, `session rename` and `session main` ask first when I name the session by its directory, its branch, its prompt or fewer than 8 characters of its ID**, and in no terminal they refuse.
   By its address, its ID or the name of a free one, they ask nothing.
-- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and both ask first then too.
+- **`claude@main` is the one in the project I am in when several workspaces are called `main`**, and all three ask first then too.
   `session rm` does not look where I am, and refuses.
 - **`attach` does what `session open` does**, until the sessions of other machines can be reached, in [step F6](plan.md#f6-attach-from-anywhere).
 - **`pick` and `session pick` are one command**, and `--new` opens it on the dialog that starts a session for now.
@@ -213,6 +214,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **What I read is in the theme, and what an agent reads is plain.**
   I read "Radio silence. No unread mail for tom.", and an agent "No unread mail for claude@kp/0.19/main."
   Of a line that both read, the facts come first and the theme only closes it: "Sent to tom: msg-7f3a9c-820. Over."
+  When no agent of komrade runs in the session that it is for, the line says so, and that the message waits for one.
 - **A message is sent once.**
   When the daemon gives no answer, the command asks it three times under one ID, and then prints that ID for `--request`.
   When no daemon runs, it says that nothing was sent, and keeps nothing to send later.
@@ -228,7 +230,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **A line of komrade starts with `-- ` in `listen`, and a line of a sender with `> `.**
   A message has the form that it has in `show`.
 - **`listen -o json` prints one document on each line**: a message with its `position`, or a `notice`, which is `listening`, `lost`, `back`, `older` or `renamed`.
-- Ctrl-C ends `listen` as it ends any command. It ends with 0 when whatever reads its lines is gone, and with 1 when no daemon runs as it starts.
+- Ctrl-C ends `listen` as it ends any command. It ends with 0 as soon as whatever reads its lines is gone, also when no message comes, and with 1 when no daemon runs as it starts.
 
 ## What agents ask me
 
@@ -237,6 +239,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 | `komrade ask '<question>' [--body <text> \| --body-file <f>] [--option '<answer>: <what it leads to>']... [--recommend '<answer>: <why>' \| --no-recommendation '<why>'] [--holds-up '<what>'] [--without-an-answer '<what happens then>'] [--can-undo \| --final] [--ticket <key>]` | Asks me something, prints the ID of the question, waits, and prints my answer. |
 | `komrade ask --wait-for <question>` | Waits again for the answer to a question that the session asked, by its ID or the beginning of it. It asks nothing. |
 | `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. When it is not known of every agent, it says so, and never that nobody waits. |
+| `komrade questions <question> [-o text\|json]` | Prints one question alone, open or over, by its whole ID. |
 | `komrade questions --over [--before <question>] [-o text\|json]` | Prints [the decision log](domains/questions.md#the-decision-log) by day: the last 50 questions that are over, each with what was answered or that nothing was, or the 50 that ended before one of them, by its whole ID as the command prints it. |
 | `komrade answer <question> <answer>...` | Answers a question, with one answer for each part of it. |
 
@@ -268,10 +271,11 @@ All are built.
 | Command | Does |
 |---|---|
 | `komrade stamp resolve --change <repository>:<branch> <number>` | Marks a [stamp](domains/reviewing.md#what-an-agent-does-with-stamps) as resolved, by its number in the message, as `komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14`. |
+| `komrade stamp answer --change <repository>:<branch> <number> (--body <text> \| --body-file <file>)` | Says something to a stamp [in its thread](domains/reviewing.md#threads), where I see it at the code. The stamp stays open. |
 
-It is for the agent that did what the stamp asks, and the message with the stamp has it whole.
-It is built.
-Asked twice, it says the same.
+They are for the agent that the stamp was sent to, and the message with the stamp has the first one whole.
+Both are built, and no message or skill names `stamp answer` before HQ shows threads: until then an agent answers in the mail.
+Asked twice, each says the same.
 A stamp that was sent to another workspace is refused, and so is one that was not sent.
 
 ## Orchestration

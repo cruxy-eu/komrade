@@ -8,7 +8,7 @@ use komrade_journal_api::{
     Actor, AgentStatus, AskOutcome, AskedBecause, EntriesAfter, Entry, ForgeQuestion, Head,
     Journal, JournalChange, JournalOperation, Keeping, Kind, MessageKind, Points,
     PullRequestBecame, ReadAfter, ReadAfterError, Subject, Tail, Timestamp, UnreadableEntry,
-    WaitsFor,
+    Verdict, WaitsFor,
 };
 use komrade_kernel::{CommitId, EntryId, ItemNumber};
 use serde::Serialize;
@@ -261,6 +261,10 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
             to: commit("b"),
         },
         Kind::ChangeLeft => Kind::ChangeLeft,
+        Kind::VerdictGiven { .. } => Kind::VerdictGiven {
+            review: 1,
+            verdict: Verdict::Approve,
+        },
         Kind::PullRequestChanged { .. } => Kind::PullRequestChanged {
             pull_request: item(13),
             became: PullRequestBecame::Merged { head: commit("a"), at: at(LATER) },
@@ -272,6 +276,7 @@ fn an_entry_of_each_kind_is_read_as_it_was_written_and_no_kind_has_a_key_of_the_
         Kind::WorkspaceWithdrawn => Kind::WorkspaceWithdrawn,
         Kind::SessionStarted => Kind::SessionStarted,
         Kind::SessionEnded => Kind::SessionEnded,
+        Kind::MainSessionNamed => Kind::MainSessionNamed,
         Kind::SessionStatusChanged { .. } => Kind::SessionStatusChanged {
             from: AgentStatus::Working,
             to: AgentStatus::Done,
@@ -547,6 +552,20 @@ fn each_kind_about_a_change() {
 }
 
 #[test]
+fn a_verdict_is_one_word() {
+    for (verdict, json) in [
+        (Verdict::Comment, "comment"),
+        (Verdict::Approve, "approve"),
+        (Verdict::RequestChanges, "request-changes"),
+    ] {
+        kind_is_written_as(
+            Kind::VerdictGiven { review: 2, verdict },
+            json!({ "kind": "verdict-given", "review": 2, "verdict": json }),
+        );
+    }
+}
+
+#[test]
 fn each_kind_with_nothing_more_to_say() {
     for (kind, called) in [
         (Kind::ChangeAppeared, "change-appeared"),
@@ -558,6 +577,7 @@ fn each_kind_with_nothing_more_to_say() {
         (Kind::WorkspaceWithdrawn, "workspace-withdrawn"),
         (Kind::SessionStarted, "session-started"),
         (Kind::SessionEnded, "session-ended"),
+        (Kind::MainSessionNamed, "main-session-named"),
     ] {
         kind_is_written_as(kind, json!({ "kind": called }));
     }

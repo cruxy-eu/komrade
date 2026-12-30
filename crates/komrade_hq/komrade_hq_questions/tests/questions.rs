@@ -258,6 +258,7 @@ fn t_goes_to_the_session_that_asks_when_it_is_there() {
         started_at: at(0),
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     };
     let list = SessionList {
         sessions: vec![session],

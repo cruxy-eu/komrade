@@ -11,6 +11,7 @@
 //! | [`AgentState`], [`BlockedOn`] | What an agent does: the states and the kinds of the Program Status Protocol. |
 //! | [`ConversationId`] | What an agent CLI calls one of its conversations. [`AgentCli::read_conversation`] reads it, and [`AgentCli::resume`] goes on with it. |
 //! | [`AgentEvent`] | What happened to an agent. [`AgentCli::read_hook`] reads one from what a hook is told. |
+//! | [`WantsToRun`] | What an agent asks me to allow. [`AgentCli::read_wants`] reads it, next to the event. |
 //! | [`Dialog`] | What an agent asks me in a dialog of its CLI. [`AgentCli::read_dialog`] reads it, and [`AgentCli::dialog_answer`] is what the hook prints that answers it. |
 //! | [`environment`] | The variables that komrade gives an agent, and those by which a command knows that an agent runs it. |
 //!
@@ -19,8 +20,9 @@
 //! # What it reads
 //!
 //! A hook is told my prompt, what a tool is called with and what the agent said. Of all that, an [`AgentEvent`] holds
-//! nothing: it says which state follows, and which helper of the agent it is about. A [`DialogHook`] alone holds text of the
-//! agent, that of the dialog in which it asks me something, and no `Debug` says it.
+//! nothing: it says which state follows, and which helper of the agent it is about. Two alone
+//! hold text of the agent, and no `Debug` says it: a [`DialogHook`], of the dialog in which it asks me something, and
+//! [`WantsToRun`], the command that waits for me.
 //!
 //! ```
 //! use komrade_agents::{AgentCli, AgentEvent, AgentState, Speaker};
@@ -40,12 +42,14 @@ mod first_message;
 mod harmless;
 mod introduction;
 mod mail;
+mod wants;
 
 use std::path::Path;
 
 pub use conversation::{ConversationId, ConversationIdError};
 pub use delivery::{
     HandedOverText, MailHandedOver, MessageThatWaits, RestOfMail, UnreadMail, unread_text,
+    wake_text,
 };
 pub use dialog::{
     Dialog, DialogAnswer, DialogChoice, DialogDoes, DialogEnd, DialogHook, DialogPicks,
@@ -57,6 +61,7 @@ pub use mail::{
     LineWidth, MailToRead, MailWriter, RepliedToRead, mail_text, message_text, quoted_cell,
     what_mail_counts_for,
 };
+pub use wants::WantsToRun;
 
 /// An agent CLI that komrade starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -310,10 +315,26 @@ impl AgentCli {
         }
     }
 
+    /// What it asks me to allow, when a hook of it was told of that in `input`. `None` as well for what is no tool to it, as
+    /// a question and a plan.
+    pub fn read_wants(self, input: &str) -> Option<WantsToRun> {
+        match self {
+            Self::Claude => claude::read_wants(input),
+        }
+    }
+
     /// What a hook of it is for that was told `input`.
     pub fn read_hook_use(self, input: &str) -> HookUse {
         match self {
             Self::Claude => claude::read_hook_use(input),
+        }
+    }
+
+    /// The conversation whose turn a hook of it was told in `input` that it ended. `None` when it is something else, or a
+    /// helper of the agent speaks.
+    pub fn read_end_of_turn(self, input: &str) -> Option<ConversationId> {
+        match self {
+            Self::Claude => claude::read_end_of_turn(input),
         }
     }
 

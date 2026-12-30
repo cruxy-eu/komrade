@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::TimeDelta;
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{AnswerStands, AnswerStep, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{AnswerError, Answered, How, PartGiven};
 
@@ -44,9 +44,6 @@ pub enum AnswerCommand {
     SendAllTheSame { question: QuestionId },
     /// Take back what is held for `question`, or have it back that was for later.
     TakeBack { question: QuestionId },
-    /// The same for the last one that is held, and only without one for what I did last. That may have left, and then it takes
-    /// back nothing older.
-    TakeBackTheLast,
 }
 
 /// What reaches the answers. All but the commands are the app's to say.
@@ -84,12 +81,12 @@ pub struct Known {
     pub last_at: BTreeMap<QuestionId, Timestamp>,
 }
 
-/// Whether the decision log has a question.
+/// Whether a question is over, as the daemon says when it is asked for that one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LookedUp {
-    /// It does, so the question is over.
-    IsInIt,
-    IsNotInIt,
+pub enum LookedUp {
+    IsOver,
+    /// It is open, or the daemon has none like it.
+    IsNotOver,
     /// Nobody could say it.
     NotSaid,
 }
@@ -130,7 +127,8 @@ impl AnswerOutcome {
             // An earlier try was this one.
             AnswerError::Answered { given: other, .. } if is_the_same(given, other) => Self::Sent,
             AnswerError::Over {
-                how: How::Answered, ..
+                how: How::Answered | How::InItsMailbox,
+                ..
             } => Self::Over,
             AnswerError::Answered { given, .. } => Self::EndedOtherwise {
                 counts: Some(given.clone()),
@@ -159,6 +157,7 @@ impl AnswerOutcome {
             | AnswerError::Final { .. }
             | AnswerError::SessionEnded { .. }
             | AnswerError::NoMailbox { .. }
+            | AnswerError::NotRead { .. }
             | AnswerError::Unknown => Self::Refused {
                 reason: error.to_string(),
             },
@@ -193,7 +192,7 @@ pub enum AnswersEvent {
         given: Vec<PartGiven>,
         instead_of: Option<Timestamp>,
     },
-    /// Ask whether the decision log has this question. What comes of it is taken in as [`AnswersInput::LookedUp`].
+    /// Ask whether this question is over. What comes of it is taken in as [`AnswersInput::LookedUp`].
     LooksUp {
         question: QuestionId,
     },
@@ -275,7 +274,6 @@ pub struct MyAnswers {
     last: Option<QuestionId>,
     /// Those that did not leave yet, the last one at the end.
     held: Vec<QuestionId>,
-    just_left: bool,
 }
 
 impl MyAnswers {
@@ -283,7 +281,7 @@ impl MyAnswers {
         self.all.get(question)
     }
 
-    /// The question of the one that [`AnswerCommand::TakeBackTheLast`] takes back, if it would take back any.
+    /// The question of the one that is taken back first, if one can be.
     pub fn last(&self) -> Option<&QuestionId> {
         self.last.as_ref()
     }
@@ -291,11 +289,6 @@ impl MyAnswers {
     /// The questions of those that did not leave yet, the one that I answered last at the end.
     pub fn held(&self) -> &[QuestionId] {
         &self.held
-    }
-
-    /// Whether one left a moment ago, which a key that takes back has to say.
-    pub fn has_just_left(&self) -> bool {
-        self.just_left
     }
 }
 
@@ -331,7 +324,6 @@ impl Answers {
             all: Arc::clone(&self.all),
             last: last.filter(is_there).cloned(),
             held: self.held().cloned().collect(),
-            just_left: self.just_left_until.is_some(),
         }
     }
 
@@ -339,6 +331,31 @@ impl Answers {
     fn held(&self) -> impl DoubleEndedIterator<Item = &QuestionId> {
         let held = |it: &&QuestionId| self.leaves_at.contains_key(*it);
         self.order.iter().filter(held)
+    }
+
+    /// Those that a key takes back, or says of that it is too late, in the order in which I gave them.
+    pub fn to_take_back(&self) -> Vec<AnswerStep> {
+        let last = self.order.last();
+        let steps = self.order.iter().filter_map(|question| {
+            let stands = match self.all.get(question)?.is {
+                AnswerIs::Held(_) => AnswerStands::Held,
+                AnswerIs::Later { .. } => AnswerStands::ForLater,
+                AnswerIs::OnItsWay | AnswerIs::MayBeSent { .. } | AnswerIs::Sent
+                    if self.just_left_until.is_some() && last == Some(question) =>
+                {
+                    AnswerStands::JustLeft
+                }
+                AnswerIs::OnItsWay
+                | AnswerIs::MayBeSent { .. }
+                | AnswerIs::Sent
+                | AnswerIs::Dropped => return None,
+            };
+            Some(AnswerStep {
+                question: question.clone(),
+                stands,
+            })
+        });
+        steps.collect()
     }
 
     /// What is taken back when nobody says which: what is about to leave comes before what is for later.
@@ -445,13 +462,6 @@ impl Answers {
                 };
                 return self.takes_back(question).or(is_gone.then_some(too_late));
             }
-            AnswerCommand::TakeBackTheLast => {
-                let question = self.last()?.clone();
-                let too_late = AnswersEvent::TooLate {
-                    question: question.clone(),
-                };
-                return self.takes_back(question).or(Some(too_late));
-            }
         }
         None
     }
@@ -510,8 +520,10 @@ impl Answers {
         let is_held = |it: &MyAnswer| matches!(it.is, AnswerIs::Held(_));
         self.all.get(&question).filter(|it| is_held(it))?;
         match said {
-            LookedUp::IsInIt if !self.known.waits.contains(&question) => self.drops(question, None),
-            LookedUp::IsInIt | LookedUp::IsNotInIt => None,
+            // It was asked for the answer before, and this one is for a question that is over.
+            LookedUp::IsOver if self.is_another(&question) => None,
+            LookedUp::IsOver if !self.known.waits.contains(&question) => self.drops(question, None),
+            LookedUp::IsOver | LookedUp::IsNotOver => None,
             LookedUp::NotSaid => {
                 self.looked_up.insert(question, Some(said));
                 None
@@ -671,7 +683,7 @@ impl Answers {
             }
             AnswerOutcome::EndedOtherwise { counts } => self.drops(question, counts),
             AnswerOutcome::NotThere if self.is_another(&question) => {
-                let reason = "Too many questions ended since, and the daemon does not have this one any more.".to_owned();
+                let reason = "The daemon does not have this question any more.".to_owned();
                 self.is_not_sent(question, reason)
             }
             // It leaves again once the question is on the list, which it may still be as nobody said otherwise yet.
@@ -967,10 +979,10 @@ mod tests {
         assert_eq!(passes(&mut answers, 9), []);
         assert_eq!(comes(&mut answers, "a", AnswerOutcome::Sent, 9), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
-        assert!(answers.all().has_just_left());
+        assert_eq!(answers.to_take_back().len(), 1);
         assert_eq!(answers.wakes_at(), Some(at(8) + TOO_LATE_FOR));
         passes(&mut answers, 13);
-        assert!(!answers.all().has_just_left());
+        assert_eq!(answers.to_take_back(), []);
         assert_eq!(answers.wakes_at(), None);
     }
 
@@ -1003,6 +1015,12 @@ mod tests {
         assert_eq!(is(&answers, "a"), None);
     }
 
+    fn takes_back_the_last(answers: &mut Answers, now: i64) -> Vec<AnswersEvent> {
+        let last = answers.last().cloned();
+        let take_back = last.map(|question| AnswerCommand::TakeBack { question });
+        take_back.map_or_else(Vec::new, |it| does(answers, it, now))
+    }
+
     #[test]
     fn undo_takes_back_the_last_one_and_then_the_one_before() {
         let mut answers = answers();
@@ -1014,11 +1032,11 @@ mod tests {
                 question: id(name),
                 was: Was::TheAnswer,
             };
-            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+            let events = takes_back_the_last(&mut answers, 2);
             assert_eq!(events, [took_back]);
             assert_eq!(is(&answers, name), None);
         }
-        assert_eq!(does(&mut answers, AnswerCommand::TakeBackTheLast, 2), []);
+        assert_eq!(takes_back_the_last(&mut answers, 2), []);
         assert_eq!(passes(&mut answers, 20), []);
     }
 
@@ -1030,13 +1048,13 @@ mod tests {
         let all_the_same = AnswerCommand::SendAllTheSame { question };
         assert_eq!(does(&mut answers, all_the_same, 1), [sends("a")]);
         let too_late = [AnswersEvent::TooLate { question: id("a") }];
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+        let events = takes_back_the_last(&mut answers, 2);
         assert_eq!(events, too_late);
 
         gives(&mut answers, "b", 3);
         let question = id("b");
         does(&mut answers, AnswerCommand::TakeBack { question }, 4);
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 5);
+        let events = takes_back_the_last(&mut answers, 5);
         assert_eq!(events, too_late);
     }
 
@@ -1052,7 +1070,7 @@ mod tests {
                 question: id(name),
                 was: Was::TheAnswer,
             };
-            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+            let events = takes_back_the_last(&mut answers, 2);
             assert_eq!(events, [took_back]);
         }
     }
@@ -1069,10 +1087,10 @@ mod tests {
             question: id("a"),
             was: Was::TheAnswer,
         };
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 3);
+        let events = takes_back_the_last(&mut answers, 3);
         assert_eq!(events, [took_back]);
         let too_late = AnswersEvent::TooLate { question: id("b") };
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 3);
+        let events = takes_back_the_last(&mut answers, 3);
         assert_eq!(events, [too_late]);
     }
 
@@ -1095,7 +1113,7 @@ mod tests {
                 question: id("b"),
                 was: Was::TheAnswer,
             };
-            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 5);
+            let events = takes_back_the_last(&mut answers, 5);
             assert_eq!(events, [took_back]);
         }
     }
@@ -1148,7 +1166,7 @@ mod tests {
             question: id("a"),
             was: Was::AnotherAnswer,
         };
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 1);
+        let events = takes_back_the_last(&mut answers, 1);
         assert_eq!(events, [took_back]);
 
         for (outcome, is_dropped) in [
@@ -1215,7 +1233,7 @@ mod tests {
         assert_eq!(waits(&mut answers, &[], 3), [], "it has none yet");
         let looks_up = AnswersEvent::LooksUp { question: id("a") };
         assert_eq!(passes(&mut answers, 8), [looks_up]);
-        assert_eq!(looked_up(&mut answers, LookedUp::IsNotInIt, 9), []);
+        assert_eq!(looked_up(&mut answers, LookedUp::IsNotOver, 9), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotKnown)));
         assert_eq!(waits(&mut answers, &["a"], 12), [sends("a")]);
 
@@ -1240,13 +1258,31 @@ mod tests {
         assert_eq!(passes(&mut answers, 904), []);
         assert_eq!(waits(&mut answers, &["b"], 905), [looks_up()]);
 
-        let events = looked_up(&mut answers, LookedUp::IsInIt, 906);
+        let events = looked_up(&mut answers, LookedUp::IsOver, 906);
         assert!(matches!(
             events[..],
             [AnswersEvent::Dropped { counts: None, .. }]
         ));
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Dropped));
-        assert_eq!(looked_up(&mut answers, LookedUp::IsInIt, 907), []);
+        assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 907), []);
+    }
+
+    #[test]
+    fn what_the_decision_log_says_late_does_not_drop_the_answer_that_takes_the_place_of_another() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        waits(&mut answers, &[], 3);
+        let question = id("a");
+        let looks_up = AnswersEvent::LooksUp { question };
+        assert_eq!(passes(&mut answers, 8), [looks_up]);
+
+        let question = id("a");
+        does(&mut answers, AnswerCommand::TakeBack { question }, 9);
+        changes(&mut answers, 10);
+        let another = is(&answers, "a");
+        assert!(matches!(another, Some(AnswerIs::Held(_))));
+        assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 11), []);
+        assert_eq!(is(&answers, "a"), another);
     }
 
     #[test]
@@ -1428,7 +1464,7 @@ mod tests {
         assert_eq!(is(&answers, "a"), None);
 
         let mut answers = later();
-        does(&mut answers, AnswerCommand::TakeBackTheLast, 60);
+        takes_back_the_last(&mut answers, 60);
         assert_eq!(is(&answers, "a"), None);
     }
 

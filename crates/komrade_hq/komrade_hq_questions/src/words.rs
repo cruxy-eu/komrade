@@ -30,6 +30,9 @@ pub const NOT_KEPT: &str = "Nobody keeps what you decide yet.";
 pub const NOT_KEPT_WHY: &str = "The daemon does not write it down.";
 /// What an agent wants that is not logged in any more.
 pub const LOGIN: &str = "Its agent has to be logged in again";
+/// What an agent wants that began no turn for its mail.
+pub const NOT_WOKEN: &str = "Could not be woken for its mail";
+pub const NOT_WOKEN_HELP: &str = "Write anything to it, and it has its mail.";
 pub const NOTHING_IS_KNOWN_TO_WAIT: &str =
     "Nothing waits on the list, and nobody knows of every agent whether it waits.";
 pub const NOT_TAKEN: &str =
@@ -88,6 +91,16 @@ pub fn asks(question: &Question) -> String {
     }
 }
 
+/// What an agent wants to run, on one line, next to what [`asks`] says.
+pub fn wants(question: &Question) -> Option<String> {
+    match &question.asked {
+        Asked::Permission { wants } => wants.as_ref().map(|it| command_on_one_line(it.as_str())),
+        Asked::Choice { .. } | Asked::Plan { .. } | Asked::Alarm { .. } | Asked::SomethingElse => {
+            None
+        }
+    }
+}
+
 /// What the one is called that asks, on the row, among the `names` that are there.
 pub fn who(row: &RowView, names: &Names) -> String {
     address_of(row).map_or_else(|| "a session".to_owned(), |it| names.of(&it))
@@ -107,6 +120,15 @@ pub fn reference(reference: &Reference) -> String {
     }
 }
 
+/// What the name of who asks goes on with. Something that I have to do is no question.
+pub fn asks_or_asked(row: &RowView) -> Option<&'static str> {
+    match (&row.question.asked, &row.is) {
+        (Asked::Alarm { .. }, _) => None,
+        (_, RowIs::Decided(_)) => Some("asked"),
+        (_, RowIs::Open { .. } | RowIs::Left) => Some("asks"),
+    }
+}
+
 /// Why it is answered in its terminal.
 pub fn in_its_terminal(question: &Question) -> &'static str {
     match question.asked {
@@ -123,7 +145,11 @@ pub fn because(why: &str) -> String {
     format!("Because {}", on_one_line(why))
 }
 
-/// What is not known of a question that is over, or that nobody answered it.
+/// It says how it was then: an agent that started there since may have read it.
+const NOBODY_READ: &str =
+    "No agent of komrade ran in its session, so your answer went there as mail.";
+
+/// What is not known of a question that is over, or that nobody answered it, or that nobody read my answer.
 pub fn without_an_answer(ended: &Ended) -> Option<String> {
     if !ended.changes.is_empty() {
         return None;
@@ -132,6 +158,7 @@ pub fn without_an_answer(ended: &Ended) -> Option<String> {
         (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
             return None;
         }
+        (How::InItsMailbox, _) => NOBODY_READ,
         (How::InItsTerminal { given: None }, _) => NOT_KNOWN_WITH_WHAT,
         (How::WentOn, None) => "Not answered, it went on.",
         (How::WentOn, Some(_)) => "You answered, and its agent went on without it.",
@@ -182,6 +209,9 @@ pub fn before_that(
     );
     let reached = match ended.changes.last()?.reached {
         Reached::ItsSession | Reached::Unknown => "",
+        Reached::ItsMailbox => {
+            "\nNo agent of komrade ran in its session, so that went there as mail."
+        }
         Reached::NotYet => "\nIts agent was not told yet that you changed it.",
         Reached::Nobody => "\nIts agent was not told that you changed it: its session is gone.",
     };
@@ -280,8 +310,6 @@ pub fn columns(filter: Filter) -> Columns {
 pub enum InTheAnswer<'a> {
     Nothing,
     Recommended(String),
-    /// What its agent wants to run.
-    Command(String),
     /// What I answered here, and how that says it.
     Mine(&'a MyAnswer, String),
     CameOfIt(Outcome),
@@ -301,18 +329,7 @@ pub fn answer_and_when(
     }
     match &row.is {
         RowIs::Open { standing: is, .. } => {
-            let says = match &question.asked {
-                Asked::Permission { wants: Some(wants) } => {
-                    InTheAnswer::Command(on_one_line(wants.as_str()))
-                }
-                Asked::Choice { .. }
-                | Asked::Plan { .. }
-                | Asked::Permission { wants: None }
-                | Asked::Alarm { .. }
-                | Asked::SomethingElse => {
-                    recommended(question).map_or(InTheAnswer::Nothing, InTheAnswer::Recommended)
-                }
-            };
+            let says = recommended(question).map_or(InTheAnswer::Nothing, InTheAnswer::Recommended);
             let when = standing(*is, now).map(|(does, so_long)| match so_long.is_empty() {
                 true => does.to_owned(),
                 false => so_long,
@@ -344,7 +361,7 @@ pub fn outcome(question: &Question, ended: &Ended) -> Outcome {
         return Outcome::Answered(said_in_a_row(question, ended.given()));
     }
     match (&ended.how, &ended.sent) {
-        (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
+        (How::Answered | How::InItsMailbox | How::InItsTerminal { given: Some(_) }, _) => {
             let said = said_in_a_row(question, ended.given());
             Outcome::Answered(match said.is_empty() {
                 true => ended_by(ended).to_owned(),
@@ -389,7 +406,7 @@ fn ended_by(ended: &Ended) -> &'static str {
         return "You changed your answer";
     }
     match ended.how {
-        How::Answered => "Answered",
+        How::Answered | How::InItsMailbox => "Answered",
         How::InItsTerminal { .. } => "Answered in its terminal",
         How::WentOn | How::NotKnown => "It went on",
         How::AskerGone => "Its agent was gone",
@@ -523,6 +540,7 @@ pub fn not_changed(question: Option<&Question>, given: &[PartGiven], reason: &st
 pub fn left(over: Option<&Over>) -> &'static str {
     match over.map(|it| &it.how) {
         Some(api::How::Answered) => "It was answered, and its agent has that.",
+        Some(api::How::InItsMailbox) => "It was answered, and no agent ran there to read that.",
         Some(api::How::InItsTerminal { .. }) => "It was answered in its terminal.",
         Some(api::How::WentOn) => "Its agent went on without an answer.",
         Some(api::How::NotKnown) => "Its agent went on.",
@@ -611,6 +629,13 @@ fn seconds(at: Timestamp, now: Timestamp) -> i64 {
 
 pub(crate) fn on_one_line(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `command` on one line, with a mark where each of its lines ended: with a space there, two commands read as one.
+fn command_on_one_line(command: &str) -> String {
+    let lines = command.split(['\n', '\r']).map(on_one_line);
+    let lines: Vec<String> = lines.filter(|it| !it.is_empty()).collect();
+    lines.join(" ⏎ ")
 }
 
 /// What an answer is held for at `now`.

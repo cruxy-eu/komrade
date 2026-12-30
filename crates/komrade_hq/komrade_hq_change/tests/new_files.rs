@@ -1,16 +1,19 @@
 //! Which files Changes lists since my last look, where it opens, and what I mark on them.
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_change::overview::OverviewCommand;
 use komrade_hq_change::{
     AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMark, ChangeMessage, ChangeOptions,
-    ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarksNote, MarksView,
-    NoFiles, NotMarked, Shows, Subject, TreeRow, Write, Wrote, fixtures,
+    ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarkWas, Marks,
+    MarksNote, MarksView, NoFiles, NotMarked, OpensOn, Operation, Shows, Subject, TreeRow, Write,
+    Wrote, fixtures,
 };
-use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, Goes, RowId, SelectedBy, Sends, StepId};
 use komrade_review_api::{
     AddComment, ChangeContent, ChangeFiles, ChangedFile, ContentChange, FileMarks, FileSince,
-    FileStatus, FilesAtHead, FilesMarked, LineRange, MarkSeen, MarkSeenError, MarkViewed, Place,
-    Says, SinceSeen, Sits, Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed,
+    FileStatus, FilesAtHead, FilesMarked, HeadsNow, LineRange, MarkError, MarkMoves, MarkRead,
+    MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, Place, ReadState, Says, SinceSeen, Sits,
+    Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed, ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -46,6 +49,7 @@ fn files_at(head: &str, paths: &[&str], since: SinceSeen) -> ChangeFiles {
     ChangeFiles::Ready(FilesAtHead {
         head: head.to_owned(),
         base: BASE.to_owned(),
+        fetched_at: None,
         commits: Vec::new(),
         files: files.collect(),
         marks: FileMarks {
@@ -132,6 +136,14 @@ impl Window {
         self.hears_of(ContentChange::FilesMarked(marked(head, since, viewed)));
     }
 
+    /// The stream says that the change is `state` for the head that counts.
+    fn counts_as(&mut self, state: ReadState) {
+        self.hears_of(ContentChange::HeadsChanged(HeadsNow {
+            state: Some(state),
+            ..HeadsNow::default()
+        }));
+    }
+
     /// Of the files of `change` the ones of `new` are new now.
     fn has_new(&mut self, change: &ChangeRef, new: &[&str]) {
         let marked = marked(HEAD, compared(&FILES, new), &[]);
@@ -146,7 +158,9 @@ impl Window {
 
     /// Review did what it was asked for last.
     fn is_done(&mut self) -> Vec<ChangeEvent> {
-        self.state.handle(ChangeInput::Marked(Ok(())))
+        self.state.handle(ChangeInput::Marked(Ok(MarkWas::Viewed(
+            ViewState::NotViewed,
+        ))))
     }
 
     fn does(&mut self, command: ChangeCommand) -> Vec<ChangeEvent> {
@@ -216,6 +230,7 @@ fn marked(head: &str, since: SinceSeen, viewed: &[&str]) -> FilesMarked {
     FilesMarked {
         head: head.to_owned(),
         base: BASE.to_owned(),
+        fetched_at: None,
         marks: FileMarks {
             since,
             viewed: viewed.iter().map(|path| (*path).to_owned()).collect(),
@@ -251,6 +266,7 @@ fn stamp(number: u32, path: &str, stands: Stands) -> ThreadNow {
         says: Says {
             stamp: Some(StampKind::Why),
             words: None,
+            suggestion: None,
         },
     });
     let wrote = fixtures::Desk::default().write(add, Timestamp::UNIX_EPOCH);
@@ -325,6 +341,29 @@ fn whoever_did_something_before_it_was_known_stays_where_they_are() {
             window.marks().new,
             Some(1),
             "and the new ones are one click away"
+        );
+    }
+}
+
+#[test]
+fn what_i_do_in_the_overview_is_nothing_among_the_files() {
+    let did = [
+        vec![ChangeCommand::InTheOverview(OverviewCommand::Next)],
+        vec![ChangeCommand::LeaveTheOverview],
+        vec![ChangeCommand::ToggleOverview, ChangeCommand::ToggleOverview],
+        vec![ChangeCommand::GoToTheStack],
+    ];
+    for commands in did {
+        let mut window = Window::opened_at(SinceSeen::Comparing);
+        window.does(ChangeCommand::ToggleOverview);
+        for command in &commands {
+            window.does(command.clone());
+        }
+        window.is_marked(HEAD, compared(&FILES, &["b.rs"]), &[]);
+        assert_eq!(
+            (window.at(), window.listed()),
+            ("b.rs", vec!["b.rs"]),
+            "{commands:?}"
         );
     }
 }
@@ -802,16 +841,8 @@ fn files_that_left_the_change_are_named() {
 #[test]
 fn r_says_that_i_have_seen_what_is_on_the_screen_also_when_nothing_of_it_is_new() {
     let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
-    let ChangeRef { repository, branch } = change();
-    let seen = |head: &str| {
-        ChangeMark::Seen(MarkSeen {
-            repository: repository.clone(),
-            branch: branch.clone(),
-            head: head.to_owned(),
-            base: BASE.to_owned(),
-        })
-    };
     assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
+    window.is_done();
     window.is_done();
 
     window.is_marked(HEAD, compared(&FILES, &[]), &[]);
@@ -821,6 +852,55 @@ fn r_says_that_i_have_seen_what_is_on_the_screen_also_when_nothing_of_it_is_new(
     let pushed = files_at(NEXT_HEAD, &FILES, compared(&FILES, &[]));
     window.hears_of(ContentChange::FilesChanged(pushed));
     assert_eq!(asked(&window.presses("r")), [&seen(NEXT_HEAD)]);
+}
+
+#[test]
+fn r_marks_as_read_what_i_have_seen_right_after_review_has_the_seen_mark() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    window.counts_as(ReadState::Unread { new: Some(2) });
+    assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
+    assert_eq!(asked(&window.presses("v")), Vec::<&ChangeMark>::new());
+
+    assert_eq!(asked(&window.is_done()), [&read(HEAD)]);
+    assert_eq!(asked(&window.is_done()), [&viewed("b.rs")]);
+    window.is_done();
+
+    // Pressed again it sets, and takes nothing back.
+    window.counts_as(ReadState::Read);
+    assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
+    // The stream may have said that before I took the read mark back.
+    assert_eq!(asked(&window.is_done()), [&read(HEAD)]);
+}
+
+#[test]
+fn what_review_does_not_mark_as_seen_is_not_marked_as_read() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    window.counts_as(ReadState::Unread { new: None });
+    window.presses("r");
+
+    let head = HEAD.to_owned();
+    let refused = NotMarked::NotSeen(MarkSeenError::NotHeld { head });
+    let events = window.state.handle(ChangeInput::Marked(Err(refused)));
+
+    assert_eq!(asked(&events), Vec::<&ChangeMark>::new());
+}
+
+#[test]
+fn a_change_that_was_marked_as_seen_and_not_as_read_says_so() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    window.presses("r");
+    window.is_done();
+
+    let ChangeRef { repository, branch } = change();
+    let refused = NotMarked::NotRead(MarkError::UnknownChange { repository, branch });
+    let events = window.state.handle(ChangeInput::Marked(Err(refused)));
+
+    let toast = events.iter().find_map(|event| match event {
+        ChangeEvent::Say(toast) => Some(toast),
+        _ => None,
+    });
+    let toast = toast.expect("a toast says it");
+    assert_eq!(toast.title, "Marked as seen, but still unread");
 }
 
 #[test]
@@ -856,6 +936,26 @@ fn two_quick_presses_of_v_mark_and_take_back() {
         };
         assert_eq!(asked(&events), [&not_viewed("b.rs")]);
     }
+}
+
+fn seen(head: &str) -> ChangeMark {
+    let ChangeRef { repository, branch } = change();
+    ChangeMark::Seen(MarkSeen {
+        repository,
+        branch,
+        head: head.to_owned(),
+        base: BASE.to_owned(),
+    })
+}
+
+fn read(head: &str) -> ChangeMark {
+    let ChangeRef { repository, branch } = change();
+    ChangeMark::Read(MarkRead {
+        repository,
+        branch,
+        head: head.to_owned(),
+        moves: MarkMoves::Forward,
+    })
 }
 
 fn viewed(path: &str) -> ChangeMark {
@@ -942,4 +1042,98 @@ fn every_line_that_the_fixtures_call_new_is_one_that_its_change_adds_or_removes(
         }
         assert_eq!(drawn, told as usize, "{}", fixture.change);
     }
+}
+
+#[test]
+fn an_undo_of_a_mark_that_can_be_tried_again_says_so() {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
+    let [operation, other] = [not_viewed("b.rs"), viewed("b.rs")]
+        .map(|mark| Operation::Mark(Box::new(Marks { mark, then: None })));
+    let path = "b.rs".to_owned();
+    for (nth, why, tries_again) in [
+        (1, MarkViewedError::NoFiles, true),
+        (1, MarkViewedError::NoFiles, false),
+        (2, MarkViewedError::NoFiles, true),
+        (3, MarkViewedError::NoSuchFile { path }, false),
+    ] {
+        window.state.handle(ChangeInput::Sets(Sends {
+            step: StepId::new("marks", nth),
+            goes: Goes::Back,
+            operation: operation.clone(),
+            other: other.clone(),
+        }));
+        let refused = NotMarked::NotViewed(why);
+        let events = window.state.handle(ChangeInput::Marked(Err(refused)));
+        let toast = events.iter().find_map(|event| match event {
+            ChangeEvent::Say(toast) => Some(toast),
+            _ => None,
+        });
+        let toast = toast.expect("I am told");
+        assert_eq!(toast.title, "It was not taken back");
+        let says_so = toast.reason.ends_with(" ⌘Z tries it once more.");
+        assert_eq!(says_so, tries_again, "{toast:?}");
+    }
+}
+
+/// I chose that changes open on `opens_on`, and come to another row and back.
+fn coming_back_with(opens_on: OpensOn) -> Window {
+    let mut window = Window::opened_at(compared(&FILES, &["b.rs", "d.rs"]));
+    window.does(ChangeCommand::OpenChangesOn { opens_on });
+    assert!(window.state.overview().is_none(), "this one stays as it is");
+    assert_eq!(window.marks().shows, Shows::New);
+    window.show("worktree:/work/another");
+    window
+}
+
+#[test]
+fn a_change_opens_on_all_its_files_when_i_chose_that() {
+    let mut window = coming_back_with(OpensOn::AllFiles);
+    assert_eq!((window.at(), window.listed()), ("a.rs", FILES.to_vec()));
+    assert_eq!(window.marks().shows, Shows::All);
+    assert!(window.state.overview().is_none());
+
+    // What is new is said again, and changes nothing of it.
+    window.is_marked(HEAD, compared(&FILES, &["d.rs"]), &[]);
+    assert_eq!((window.at(), window.listed()), ("a.rs", FILES.to_vec()));
+    window.does(ChangeCommand::Show { shows: Shows::New });
+    assert_eq!(window.listed(), ["a.rs", "d.rs"][1..]);
+}
+
+#[test]
+fn a_change_opens_on_its_overview_when_i_chose_that_with_the_new_files_under_it() {
+    let mut window = coming_back_with(OpensOn::Overview);
+    assert!(window.state.overview().is_some());
+    window.does(ChangeCommand::LeaveTheOverview);
+    assert!(window.state.overview().is_none());
+    assert_eq!(window.listed(), ["b.rs", "d.rs"]);
+    assert_eq!(window.at(), "b.rs");
+
+    let events = window.state.handle(ChangeInput::Show {
+        subject: Subject::one(RowId::new("worktree:/work/widgets"), change()),
+        by: SelectedBy::Me,
+    });
+    assert!(window.state.overview().is_some());
+    let takes_the_keys = events.contains(&ChangeEvent::OverviewOpened);
+    assert!(!takes_the_keys, "I may be going through the list");
+    assert_eq!(window.does(ChangeCommand::ToggleOverview), []);
+    let opened = window.does(ChangeCommand::ToggleOverview);
+    assert!(opened.contains(&ChangeEvent::OverviewOpened));
+}
+
+#[test]
+fn a_change_without_a_pull_request_opens_on_its_files_when_that_is_known_as_it_opens() {
+    let mut window = coming_back_with(OpensOn::Overview);
+    let has_none = ChangeInput::WithoutPullRequest(vec![change()]);
+    window.state.handle(has_none.clone());
+    assert!(window.state.overview().is_some(), "it is open already");
+
+    window.show("worktree:/work/widgets");
+    assert!(window.state.overview().is_none());
+    assert_eq!(window.at(), "b.rs");
+
+    let not_known = ChangeInput::WithoutPullRequest(Vec::new());
+    window.state.handle(not_known);
+    window.show("worktree:/work/another");
+    window.state.handle(has_none);
+    assert!(window.state.overview().is_some(), "nothing jumps after");
 }

@@ -4,7 +4,7 @@
 //!
 //! | File | Is |
 //! |---|---|
-//! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said: which conversation it was in is an ID. It is replaced whole. |
+//! | `<id>.toml` | What is known of the agent, an [`AgentStanding`], without anything that was said: which conversation it was in is an ID. The command that it asks me to allow is there for as long as it waits for that. It is replaced whole. |
 //! | `<id>.running` | Empty. Whoever watches the agent holds a lock on it while the agent runs, which the system lets go of however that process ends. |
 //!
 //! It is no state that komrade keeps: it lies in the runtime directory, goes with its session, and says nothing once
@@ -22,7 +22,7 @@ use komrade_agent_status::{
     AgentReport, AgentRun, AgentStanding, AgentStatus, Asked, Conversation, HelperBlocked,
     HelperStanding, Interrupted, Moment,
 };
-use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId};
+use komrade_agents::{AgentCli, AgentState, BlockedOn, ConversationId, WantsToRun};
 use komrade_kernel::SessionId;
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
@@ -337,6 +337,8 @@ struct Written {
     rested: u64,
     #[serde(default)]
     went_on: u64,
+    #[serde(default)]
+    opened: u64,
     last: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ended: Option<u64>,
@@ -346,6 +348,8 @@ struct Written {
     own: Option<WrittenStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<WrittenAsked>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wants: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     interrupted: Option<WrittenInterrupted>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -428,6 +432,8 @@ struct WrittenBlocked {
     since: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     asked: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wants: Option<String>,
 }
 
 impl From<AgentStatus> for WrittenStatus {
@@ -467,10 +473,11 @@ fn helpers_to(helpers: &BTreeMap<String, HelperStanding>) -> BTreeMap<String, Wr
         heard: helper.heard,
         works: helper.works,
         went_on: helper.went_on,
-        blocked: helper.blocked.map(|blocked| WrittenBlocked {
+        blocked: helper.blocked.as_ref().map(|blocked| WrittenBlocked {
             on: blocked.on.map(on_to),
             since: blocked.since,
             asked: blocked.asked,
+            wants: wants_to(blocked.wants.as_ref()),
         }),
     };
     let all = helpers.iter();
@@ -486,6 +493,7 @@ fn helpers_from(written: BTreeMap<String, WrittenHelper>) -> BTreeMap<String, He
             on: blocked.on.map(on_from),
             since: blocked.since,
             asked: blocked.asked,
+            wants: blocked.wants.map(WantsToRun::new),
         }),
     };
     let all = written.into_iter();
@@ -502,6 +510,7 @@ impl From<&AgentStanding> for Written {
             alone: standing.alone,
             rested: standing.rested,
             went_on: standing.went_on,
+            opened: standing.opened,
             last: standing.last,
             ended: standing.ended,
             own: standing.own.map(Into::into),
@@ -509,6 +518,7 @@ impl From<&AgentStanding> for Written {
                 order: asked.order,
                 before: asked.before.map(Into::into),
             }),
+            wants: wants_to(standing.wants.as_ref()),
             interrupted: standing.interrupted.map(|it| WrittenInterrupted {
                 order: it.order,
                 after: it.after,
@@ -546,6 +556,7 @@ impl From<Written> for AgentStanding {
             alone: written.alone,
             rested: written.rested,
             went_on: written.went_on,
+            opened: written.opened,
             last: written.last,
             ended: written.ended,
             own: written.own.map(Into::into),
@@ -553,6 +564,7 @@ impl From<Written> for AgentStanding {
                 order: asked.order,
                 before: asked.before.map(Into::into),
             }),
+            wants: written.wants.map(WantsToRun::new),
             interrupted: written.interrupted.map(|it| Interrupted {
                 order: it.order,
                 after: it.after,
@@ -561,6 +573,10 @@ impl From<Written> for AgentStanding {
             in_doubt: helpers_from(written.in_doubt),
         }
     }
+}
+
+fn wants_to(wants: Option<&WantsToRun>) -> Option<String> {
+    wants.map(|it| it.as_str().to_owned())
 }
 
 fn cli_to(cli: AgentCli) -> WrittenCli {
@@ -613,6 +629,7 @@ mod tests {
                 order: second.into(),
             },
             conversation: ConversationId::new(&format!("c{second}")).ok(),
+            wants: Some(WantsToRun::new("cargo test\n  --all")),
             event,
         }
     }
@@ -672,6 +689,9 @@ mod tests {
             known = AgentStanding::after(known, report.clone());
             files.take(&id(), report).unwrap();
             assert_eq!(files.read(&id()).unwrap(), known);
+            let text = std::fs::read_to_string(dir.path().join("agents/a1b2c3d4.toml")).unwrap();
+            let is_blocked = matches!(second, 3..=5 | 7);
+            assert_eq!(text.contains("cargo test"), is_blocked, "{second}");
         }
         assert!(known.unwrap().status().is_some());
         files.look(&id(), now()).unwrap();

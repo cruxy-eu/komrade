@@ -212,6 +212,8 @@ mod tests {
             full_title: None,
             folders: vec![],
             state: None,
+            answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: vec![],
             badges: vec![],

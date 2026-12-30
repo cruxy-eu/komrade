@@ -136,10 +136,13 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | The control plane with subject streams, review as a state machine, pull requests from GitHub, review's clones, the files of a change from git, HQ with the inbox and the diff, the archive with what the forges last said. | Steps 1 to 3 and 6 to 16 of the first plan. |
 | Review knows changes and no rows, and `komrade_review_inbox` maps changes and checkouts to items, so a pull request with no worktree here is an item too. | Step 29 of the first plan. |
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
+| Fetching ahead: while someone follows the inbox, the pushed heads of the unread changes that changed last, as many as `review.fetch_ahead` says, and every unread local head. An unread change then opens at once, also without the internet. | Step 19 of the first plan. |
+| A branch with no pull request: the files of a change at its local head, read in review's own clone against the base that its checkout states, for whoever follows it with that head, and fetched again by a refresh. A stamp keeps which head it was written at. In HQ, the diff of such a branch, the moment that the files of a checkout are as of, and that a branch with no base has nothing to be compared with. | Step 22 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the command palette behind `⌘K` and every key behind `?`, made from the commands that the shell and each feature state, with Display options and the worktrees that nobody adopted in it, `⌘[`, `⌘]`, `\` and `G` `I`. | H2. |
 | In HQ: the files at the right side of the window, under folders that nest and collapse, which `⌥F` hides, and Changes in the whole main area, with a head for each repository of a workspace. | H3. |
 | In HQ: every file in one scroll, `⌥A`, sideways scroll and zoom. Code selected with the mouse and copied with `⌘C`. `⌘R`. | Step 3 of the first plan, and later pull requests. |
+| In HQ: every file of the worktrees of a workspace at the side, next to the ones that changed, and `⌘P`, which finds one by its name. | H7. |
 | `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client` with one operation, now `open-terminal`, which `komrade_daemon` carries out with `komrade_machine`. They grow into the feature `sessions` in phase A. In HQ, `T` opens the session of a workspace. | Ahead of steps 24 and 25 of the first plan, which phase A replaces. |
 | A lobby with the picker when I remove the session I am in, and `komrade stop`. | After the first plan, outside it. |
 | The checks `sans-io`, `dependencies`, `crate-names`, `workspace-rules` and `ci-parity`. | Step 2 of the first plan. |
@@ -153,12 +156,12 @@ Delivers:
 
 - A release workflow, after the one of `tomverelst/jot`: a tag `v<version>` on `main` starts it.
   A gate checks that the tag is the version of the Cargo workspace, that the commit is on `main`, and that CI passed on it.
-  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` for macOS, [the checks of komrade HQ](guidelines/checks.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
+  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` and `komrade-menubar` for macOS, [the checks of komrade HQ](guidelines/checks.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
   A manual run is a dry run: it checks the gate without stopping, runs `cargo-deny`, builds and checks komrade HQ, and publishes nothing.
 - `just version` and `just release-gate`, which the workflow runs, and the workflow declared in `xtask` as one that is no check.
 - `v0.1.0`: komrade as it is today, as the first release.
 
-`komrade_hq` joined the release in [step A6](#a6-the-clients), and the menu bar item is in no archive yet.
+`komrade_hq` joined the release in [step A6](#a6-the-clients), and the menu bar item, `komrade-menubar`, after it.
 
 Depends on: nothing.
 
@@ -628,7 +631,7 @@ It delivers:
   It is no refusal, and asks nothing.
 - The answer of the operation has it, and `komrade workspace` writes it.
 
-HQ says it in a toast once it can archive or remove a workspace, which no step has yet.
+HQ says it too when it archives or removes a workspace.
 
 Depends on: P3.
 
@@ -676,10 +679,7 @@ It delivers:
 - `Files` next to `Changed`: every file of the worktrees of the open workspace.
 - "List only the changed files" in the palette.
 - The files of each worktree, as git tracks them, as the subject [`worktree-files`](architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree) of the feature `workspaces`, which is worked out while a client looks.
-
-Not in this step:
-
-- `⌘P`, which finds a file by name.
+- `⌘P`, which finds a file [by its name](domains/hq.md#a-file-by-its-name).
 
 Depends on: H3.
 
@@ -772,16 +772,15 @@ Delivers:
 - **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
   Built. A wait is none of them: it looks, and looks again when something arrived.
 - **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
-  Until then every message wakes everybody who waits, and each of them has the addresses worked out again.
+  Built: a message has only those look again [whose mail it is](domains/walkie-talkie.md#waiting-for-mail).
 - **An archive that is damaged for good is told from one that cannot be read now.**
   Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
-  Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
-  So does another session while the record of the main one cannot be read.
+  Built, with `komrade session main <session>`: an older session that runs its first agent takes over nothing.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
-  Until then the mail only logs it.
-  When it misses that a session ended, it still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
-  The same happens when the record of a session becomes unreadable, or can be read again: no event says so, although another session may be the main one then.
+  Built for the mail: [it forgets for whom nothing is unread](architecture/events.md#after-missed-events), and whoever waits looks again.
+- **An event says that the record of a session became unreadable, or can be read again.**
+  Built: `RecordsReadable`, with the next reading of the records.
 
 Depends on: A5.
 
@@ -790,14 +789,22 @@ Depends on: A5.
 Delivers:
 
 - Mail [reaches an agent](architecture/agents.md#how-mail-reaches-an-agent) through its hooks: at a tool boundary, when its turn ends, or by waking it.
-  Built at a tool boundary, at the end of a turn and with my prompt.
+  Built.
 - An agent is [told at the start](architecture/agents.md#what-an-agent-is-told-at-the-start) what session it is in and what mail is.
   Built.
-- A session with no agent keeps its mail.
+- A session with no agent keeps its mail, and whoever sends it is told that no agent of komrade runs there.
+  Built.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
-  Built for an agent that works. Until an idle agent is woken, the skill `mail` says to check before the end of a turn.
+  Built.
 - A wait for mail looks at once when a message was kept although its save failed.
-  Until then it finds that message at its next look, 20 seconds later at most.
+  Built.
+- **[Whatever I write to an agent wakes it](domains/walkie-talkie.md#who-is-woken)**, by its writer and not by its type.
+  Built.
+- **An agent that could not be woken is said to me**, with who asks in a terminal: in HQ, in the menu bar and by `komrade questions`.
+  Built, also after the daemon started again.
+  - What was seen with Claude Code 2.1.358, in one or two tries each: after eight wakes that follow each other at once it seems to begin no other turn, and one 20 seconds later seems not to count.
+    A prompt of mine and the end of a command in the background seem to begin the count anew.
+  - komrade leaves that limit alone: it stops two agents that keep each other busy.
 - Proposed: the agent's [own send-message tool](open-questions.md#the-agents-own-send-message-tool) is caught by a hook.
 - To be seen with a real Claude Code: whether the turn goes on under the same `prompt_id` after a compaction in the middle of it.
   With another one, what was printed right before comes a second time.
@@ -824,7 +831,6 @@ Later:
 
 - Which session may attach to [the bytes](architecture/control-plane.md#byte-streams) of which terminal, a question to Tom.
   Until then every one may, also to the terminal in which I listen.
-- `komrade_hq_replies` goes into `komrade_hq_mail`, the one feature that is left of those that it was for.
 - `komrade radio listen | head -1` ends with the next message, and not once `head` is gone.
 
 Depends on: B2.
@@ -845,18 +851,17 @@ Delivers:
    An answer that left can be [changed](domains/hq.md#taking-an-answer-back), in `Decided`.
    What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
-   `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
+   `⌘Z` takes back an answer that did not leave yet, as a step of the [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
 4. To change an answer that left, with "Change": built.
-   Not built: after a restart the daemon has the last 1,000 questions that are over, so a change to an older one that still waits is not told.
-5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
+5. The command that a session wants to run, on its row and in the Briefing: built.
+   `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
+6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:
 
-- The command that a session wants to run, on the row and in the Briefing: `komrade_agents` and `komrade_sessions_api` carry it.
-  Until then both say only that a session is blocked on a permission.
-  [Allowing it there](open-questions.md#allowing-a-command-without-its-terminal) is a question of its own.
+- [Allowing a command](open-questions.md#allowing-a-command-without-its-terminal) without its terminal, when that is settled.
 - Gates, with [step D4](#d4-the-board-in-hq).
 - A time at which an agent [goes on by itself](open-questions.md#an-agent-that-goes-on-by-itself), when that is settled.
 - [One question over everything](open-questions.md#one-question-over-everything), when it is missed.
@@ -875,8 +880,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
    The Walkie Talkie only sends messages then.
 
 *Built today*: all four, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
-
-Later: an operation that reads one question, so that HQ does not read 50 of the decision log to learn whether one is over.
+That no agent runs where my answer went is said too, in HQ and in the log.
 
 ## Phase C: the journal
 
@@ -930,7 +934,8 @@ Depends on: C1.
 
 Delivers:
 
-- `Following`, which decides what is printed of a journal that is followed, moves from the CLI into `komrade_journal_client` first, as a sans-IO module, so that HQ does not have it a second time.
+- `Following`, which decides what is printed of a journal that is followed, in `komrade_journal_client`, as a sans-IO module, so that HQ does not have it a second time.
+  Built: it moved there from the CLI.
 - `komrade_hq_journal`: the tail, the filter, the budget of each forge.
 
 Depends on: C1.
@@ -1118,7 +1123,7 @@ Depends on: F2 and C3.
 These are the steps of the first plan that are not built.
 They keep their numbers, and they build on what is there.
 Steps 4 and 5 of the first plan are in A6 and A1.
-Steps 17, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
+Steps 17, 19, 22, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
 Steps 18 and 23 are due before [step D5](#d5-review-closes-the-loop), and the others at any moment that what they depend on allows.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
 What steps 24 and 25 built ahead of themselves, `open-terminal` and `T`, is [built](#what-is-built), and phase A takes it in.
@@ -1146,30 +1151,12 @@ Delivers:
   When these change alone, `files-marked` says them without the patches.
   This is built.
 - In the app: a change opens on its first new file, `New` and `All`, the yellow edge, `2 of 3 new`, `R` for "I have seen this", `V`, and `6 of 14 viewed`.
-  Taking a seen mark back comes with undo.
+  `R` sets the read mark at the same head as well, and only ever sets.
+  Taking its two marks back comes with undo, in one step.
   This is built.
 
 This is the first version that is used every day.
 It works without the internet for every head that was fetched: both diffs are read in review's clone.
-
-Depends on: 17.
-
-### 19. Fetching ahead
-
-Delivers:
-
-- The setting `fetch_ahead`, 10 until someone sets it.
-  [Where it is set](open-questions.md#where-fetch_ahead-is-set) is open: in `[review]` of the global configuration, or with review's clones.
-  This step waits for that answer, and for no other.
-- In `komrade_review`: on a delivery, while the inbox is followed, the heads of the unread changes that its clones do not have are fetched, the one that changed last first, as many as the setting says.
-  A local head is fetched ahead too.
-  It costs no network, so it does not count against the setting.
-- Its tests hand in deliveries, statements, marks and followers, and compare what is fetched.
-
-An unread change then opens at once, also without the internet.
-Nothing is fetched while nobody follows the inbox.
-
-Tom decided that review fetches ahead: see [what he settled](open-questions.md#by-tom).
 
 Depends on: 17.
 
@@ -1178,11 +1165,13 @@ Depends on: 17.
 Delivers:
 
 - [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_shell`: the history in memory, a step as an operation and its inverse, and `⌘Z` and `⇧⌘Z`.
+  Built.
 - `komrade_hq` sends the inverse that a step names, one at a time, and takes what the answer says was there before.
-- It works for the marks.
-  The settings join it as they come.
-- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on the overview once [step 21](#21-the-overview-of-a-pull-request) has built that.
-  Until then it opens on the files since my last look.
+- It works for the seen mark with the read mark that `R` sets, the viewed marks, the stamps and my answers.
+  Built.
+  Reading and unreading a change by a key of its own, and the settings, join it as they come.
+- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on [the overview](#21-the-overview-of-a-pull-request).
+  This is built.
 
 Depends on: 18.
 
@@ -1208,32 +1197,6 @@ A change with no pull request has an overview with its stack, and says that no f
 
 Depends on: 15 and 16, and on [H3](#h3-the-files-at-the-side) for its panel.
 
-### 22. A branch with no pull request
-
-Tom decided that [a branch with no pull request](domains/changes.md#a-branch-with-no-pull-request) shows its diff: see [what he settled](open-questions.md#by-tom).
-It revises "nothing reads the git state of a worktree": review reads the commits of a branch, in the git directory of its clone, and never a working tree.
-
-Step 17, which is [built](#what-is-built), took two parts of this step: a source says where git finds the branch of a checkout, and review's clones fetch a local head from there.
-It also took one sentence away: such a change is unread like any other, because its source says when its branch moved.
-What is left is its diff on the screen.
-
-Delivers:
-
-- In `komrade_review`: the files of a change at its local head, read in review's own clone against the base that its checkout states.
-  A checkout that states no base says that there is nothing to compare its branch with.
-- The stream of a change shows the head that it is followed with: on what is here, the commits of my clone, the ones not pushed among them, and on what is pushed, what the forge has.
-  A change that has only the other head shows that one.
-- The local head of a followed change is fetched when it gets its first follower, when a source states another commit for it, and when I refresh while it is followed.
-- In the app: the diff of such a row, and the moment it is as of.
-
-This revises "a pull request takes over once there is one": with both heads, the screen shows the one that the option "Unread counts" names, so what I read is what the dot counted.
-No working tree is read, nothing is written into a clone of mine, and nothing is read while I do not look.
-
-With it, the review screen works for the branches that have no pull request, and for a repository that no forge knows.
-
-Depends on: 17.
-It can be built at any moment after that, and nothing waits for it.
-
 ### 23. Reviews
 
 Delivers:
@@ -1249,7 +1212,7 @@ Delivers:
   Finishing a review is not undone.
 - In the app: [the stamps](domains/hq.md#stamps) with their letters, the ring, the list, `⇧T` and voice.
 - In the app: `C`, the pending comments, the thread under its line, suggestions, `R` with the three verdicts, outdated threads in the overview, and my last verdict on the row.
-  The inbox hears `ChangeReviewed` for that, and a review counts as [activity](domains/changes.md#the-last-activity-of-an-item) of its item.
+  The inbox hears `LastVerdictChanged` for that, and a review counts as [activity](domains/changes.md#the-last-activity-of-an-item) of its item.
 
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
@@ -1282,7 +1245,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.
    What changes for a selection: a click shows it as the mark, a press of a few points is a click, and a push that changes its lines ends it.
    This is built.
-   `⌘Z` needs step 20, and joins when that is there.
+   `⌘Z` came with step 20.
    Redo of a new stamp sends `restore-comment`, so it keeps its number.
    *Not built*: when my workspace is removed while I write a comment in it, the list selects another row by itself, and what I go on typing is a command there at once.
    The app cannot tell that yet from a row that I only pass with the keys.
@@ -1291,7 +1254,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    `⇧T` follows each change before it takes its stamps: review holds the files of a change that somebody follows, and takes nothing without them.
    What is on its way is sent again to the address it was taken for, also when that workspace ended: only the mail knows whether it went.
    After a restart the app learns that something is on its way from the answer of `take-comments-to-send`, and uses the address in that answer.
-   This is built, but for `⌘Z`, which needs step 20 as it does for the letters.
+   This is built.
    It comes after 8: a log with comments that were sent has to say to whom they went, and one without that cannot be read.
    They go to the workspace unless I pick a session: one that is renamed after that may not resolve what went to its old address.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
@@ -1299,13 +1262,29 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    *Not built*: what `V` does, which needs 13.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
    No command lists what is resolved, so an agent that is told to skip it learns that when it resolves one again.
-   *Not built*: the numbers start at 1 again once the log of a change that is gone was removed, so an old message about that branch could resolve a new comment.
    This is built.
-9. **Replies and suggestions** in threads.
+9. **Replies and suggestions** in threads, in five steps:
+   1. A thread takes [replies](domains/reviewing.md#threads) in the core and where it is kept, and the text for the agent shows what was said.
+      This is built.
+   2. Served: the operation that replies, the replies in the live state of a change, and `komrade stamp answer`.
+      This is built, and no text for an agent names the command yet.
+   3. Suggestions, in the core and served.
+      This is built, and nothing in HQ writes or shows one yet.
+      The row of a change says how many threads wait for me, and HQ does not draw that yet.
+   4. The thread under its line in HQ, with a field to reply.
+      From here on the text asks an agent to answer with the command, and in the mail before.
+      It comes after the screen of step 18.
+   5. Writing a suggestion in HQ.
 10. **`KeptDiff`** and its store.
+    This is built, in memory and in the archive.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
     It needs step 18, because finishing sets the seen mark.
     That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.
+    1. The core and the stores: a finished review with its verdict, its text and its diff, the order in which all that is kept, and the diffs that go because no review names them.
+       This is built.
+    2. Served: `finish-review` and `review-as-text`, my last verdict in the live state of a change and in the inbox, and `verdict-given` in the journal.
+       This is built, and nothing in HQ sends or shows one yet.
+    3. In HQ: `R` with the three verdicts and a text, and the verdict on the row.
 12. **Outdated threads in the overview.**
     It needs step 21, which builds the overview.
 13. **Voice**: what it hears as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.
@@ -1315,7 +1294,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 Before the last one, a trial finds out [what has to be known first](domains/hq.md#voice).
 It is a small program that is never merged, so it is no pull request, and it needs none of the others.
 
-Until [B3](#b3-delivery) is whole, an agent reads stamps when it checks its mail.
+An agent is handed stamps as any other mail, [by its hooks](#b3-delivery).
 
 Depends on: 18, 20 and 21, each for the pull request that names it alone.
 
@@ -1369,6 +1348,8 @@ Delivers:
   Open: who does it, git or `komrade_review_git`, and when.
 - The clone of a repository of which review knows no change and no mark goes, or its heads do.
   Review never asks such a clone today.
+- The heads that nothing needs go while the daemon runs too.
+  An agent leaves a ref for each commit that it makes, since every unread local head is [fetched ahead](domains/reviewing.md#content), and review lets go of them only once in each run of the daemon.
 - A mark that is set or put back keeps its head under a ref again.
   Today it is enough that the clone holds the commit, which it does also without a ref: once garbage is collected, undo would set a mark that names a commit that is gone.
 - A comment that needs a file of a head that was let go of waits until that head is fetched again.

@@ -36,6 +36,10 @@ struct KeptSession {
     owner: Option<String>,
     /// The last conversation of its agent. A document from before there was one does not name it.
     conversation: Option<KeptConversation>,
+    /// When the first agent ran in it. A document from before version 18 names neither of these two.
+    first_agent_at: Option<DateTime<Utc>>,
+    /// When I named it the main session of its workspace.
+    main_since: Option<DateTime<Utc>>,
 }
 
 /// Which conversation it was, and nothing that was said in it.
@@ -95,6 +99,8 @@ pub(crate) fn write(session: &Session) -> Result<String, KeptSessionError> {
         name: session.name.clone(),
         owner: session.owner.clone().map(String::from),
         conversation: session.conversation.as_ref().map(KeptConversation::from),
+        first_agent_at: session.first_agent_at,
+        main_since: session.main_since,
     };
     serde_json::to_string(&document).map_err(|error| KeptSessionError::NotWritten {
         id: session.id.clone(),
@@ -128,6 +134,8 @@ pub(crate) fn read(id: &str, document: &str) -> Result<Session, KeptSessionError
         name: document.name,
         owner: document.owner.map(Owner::from),
         conversation: document.conversation.and_then(KeptConversation::read),
+        first_agent_at: document.first_agent_at,
+        main_since: document.main_since,
     })
 }
 
@@ -203,6 +211,8 @@ mod tests {
                 "name": "claude",
                 "owner": "issue/42",
                 "conversation": { "cli": "claude", "id": "7c41e0b2" },
+                "first_agent_at": null,
+                "main_since": null,
             })
         );
         assert_eq!(written(&at_home)["place"], json!("yuri"));
@@ -224,6 +234,26 @@ mod tests {
         };
 
         assert_eq!(read("a1b2c3d4", &document.to_string()), Ok(session));
+    }
+
+    #[test]
+    fn when_a_session_had_its_first_agent_and_when_i_named_it_are_kept() {
+        let moment = |seconds| DateTime::from_timestamp(seconds, 5_000);
+        let session = Session {
+            first_agent_at: moment(60),
+            main_since: moment(90),
+            ..handed()
+        };
+
+        let mut document = written(&session);
+        assert_eq!(document["first_agent_at"], "1970-01-01T00:01:00.000005Z");
+        assert_eq!(document["main_since"], "1970-01-01T00:01:30.000005Z");
+        assert_eq!(read("a1b2c3d4", &document.to_string()), Ok(session));
+
+        let before = document.as_object_mut().expect("an object");
+        before.remove("first_agent_at");
+        before.remove("main_since");
+        assert_eq!(read("a1b2c3d4", &document.to_string()), Ok(handed()));
     }
 
     #[test]

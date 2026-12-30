@@ -9,7 +9,7 @@
 use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_journal::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, EntryNumber, ForgeQuestion, Happened,
-    Head, Kind, MessageKind, Points, PullRequestBecame, Subject, WaitsFor,
+    Head, Kind, MessageKind, Points, PullRequestBecame, ReviewNumber, Subject, Verdict, WaitsFor,
 };
 use komrade_kernel::{
     Address, BranchName, CommitId, ForgeHost, ItemNumber, MessageId, Repository, SafehouseId,
@@ -188,6 +188,12 @@ enum KeptKind {
         to: CommitId,
     },
     ChangeLeft,
+    VerdictGiven {
+        #[serde(with = "KeptReviewNumber")]
+        review: ReviewNumber,
+        #[serde(with = "KeptVerdict")]
+        verdict: Verdict,
+    },
     PullRequestChanged {
         number: ItemNumber,
         #[serde(with = "KeptPullRequestBecame")]
@@ -200,6 +206,7 @@ enum KeptKind {
     WorkspaceWithdrawn,
     SessionStarted,
     SessionEnded,
+    MainSessionNamed,
     SessionStatusChanged {
         #[serde(with = "KeptAgentStatus")]
         from: AgentStatus,
@@ -351,6 +358,18 @@ enum KeptPullRequestBecame {
         failed: u32,
         running: u32,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "ReviewNumber")]
+struct KeptReviewNumber(u32);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "Verdict", rename_all = "kebab-case", deny_unknown_fields)]
+enum KeptVerdict {
+    Comment,
+    Approve,
+    RequestChanges,
 }
 
 #[derive(Serialize, Deserialize)]

@@ -98,6 +98,12 @@ pub enum Kind {
         to: CommitId,
     },
     ChangeLeft,
+    /// I finished a review of the change.
+    VerdictGiven {
+        /// Its number among those of the change, from 1, which `review-as-text` takes.
+        review: u32,
+        verdict: Verdict,
+    },
     PullRequestChanged {
         pull_request: ItemNumber,
         became: PullRequestBecame,
@@ -110,6 +116,8 @@ pub enum Kind {
     WorkspaceWithdrawn,
     SessionStarted,
     SessionEnded,
+    /// I named it the main session of its workspace.
+    MainSessionNamed,
     /// Its agent is blocked, done, failed or gone. That it works or is idle is no entry.
     SessionStatusChanged {
         from: AgentStatus,
@@ -292,6 +300,18 @@ pub enum PullRequestBecame {
         failed: u32,
         running: u32,
     },
+    #[serde(other)]
+    Unknown,
+}
+
+/// What I decided about a change with a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    /// I said something, and decided nothing.
+    Comment,
+    Approve,
+    RequestChanges,
     #[serde(other)]
     Unknown,
 }

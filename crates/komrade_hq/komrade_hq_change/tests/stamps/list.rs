@@ -1,8 +1,8 @@
 //! The list of the stamps, and sending them.
 
 use komrade_hq_change::{
-    Agents, Fold, ListAt, ListCommand, ListRow, Mailed, Picked, RowPlace, RowStands, Since,
-    StampList, StampRow, TreeRow, Wrote,
+    Agents, Fold, ListAt, ListCommand, ListRow, Mailed, OpensOn, Picked, RowPlace, RowStands,
+    Since, StampList, StampRow, TreeRow, Wrote,
 };
 use komrade_hq_shell::SessionName;
 use komrade_kernel::SessionId;
@@ -12,7 +12,7 @@ use super::*;
 
 const ROW: &str = "worktree:/work/greeting";
 
-fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
+pub(super) fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
     let sessions = sessions.iter().map(|(id, name)| SessionName {
         id: SessionId::from(*id),
         name: (*name).to_owned(),
@@ -81,10 +81,11 @@ fn sending(comments: &[u32], request: &str) -> Sending {
             .expect("an address"),
         text: WrittenText::new("a stamp"),
         comments: comments.to_vec(),
+        left: 0,
     }
 }
 
-fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
+pub(super) fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
     Ok(Wrote::Taken {
         sending: Box::new(sending(comments, request)),
         since,
@@ -207,7 +208,13 @@ fn what_was_on_its_way_ends_first_and_the_rest_goes_after_it() {
         "where it was taken for, and not where I send now"
     );
     let message = "msg-7f3a9c-1".parse().expect("the ID of a message");
-    let events = answer(&mut desktop, Ok(Wrote::Mailed(Mailed::Sent(message))));
+    let events = answer(
+        &mut desktop,
+        Ok(Wrote::Mailed(Mailed::Sent {
+            message,
+            nobody_reads: None,
+        })),
+    );
     assert!(matches!(asked(&events)[..], [Write::End(_)]));
     let mut ended = on_its_way.thread;
     ended.stands = Stands::Sent { message: None };
@@ -216,6 +223,69 @@ fn what_was_on_its_way_ends_first_and_the_rest_goes_after_it() {
         panic!("the rest is taken");
     };
     assert_eq!(take.request, 2, "with a request of its own");
+}
+
+#[test]
+fn stamps_that_no_agent_reads_now_are_sent_and_i_am_told_once() {
+    let mut desktop = with(&[not_sent(1, StampKind::Bad, 5)]);
+    desktop.run(ChangeCommand::Send);
+    answer(&mut desktop, taken(&[1], "first", Since::Now));
+    let sent = Mailed::Sent {
+        message: "msg-7f3a9c-1".parse().expect("the ID of a message"),
+        nobody_reads: Some("Nobody runs there.".to_owned()),
+    };
+    let events = answer(&mut desktop, Ok(Wrote::Mailed(sent)));
+    let [Write::End(end)] = asked(&events)[..] else {
+        panic!("review is told that it was sent");
+    };
+    assert!(matches!(end.ended, SendingEnded::Sent { .. }));
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "No agent reads them now");
+    assert_eq!(toast.reason, "Nobody runs there.");
+
+    let mut ended = not_sent(1, StampKind::Bad, 5).thread;
+    ended.stands = Stands::Sent { message: None };
+    let events = answer(&mut desktop, Ok(Wrote::Ended(vec![ended])));
+    assert_eq!(said(&events), None);
+}
+
+#[test]
+fn i_am_told_how_many_had_no_room_until_the_rest_went() {
+    let mut desktop = with(&[
+        not_sent(1, StampKind::Bad, 5),
+        not_sent(2, StampKind::Why, 6),
+        not_sent(3, StampKind::Test, 7),
+    ]);
+    let mut sent = |comment: u32, left: u32| {
+        desktop.run(ChangeCommand::Send);
+        let mut sending = sending(&[comment], "one");
+        sending.left = left;
+        let taken = Wrote::Taken {
+            sending: Box::new(sending),
+            since: Since::Now,
+        };
+        answer(&mut desktop, Ok(taken));
+        let mailed = Mailed::Sent {
+            message: "msg-7f3a9c-1".parse().expect("the ID of a message"),
+            nobody_reads: None,
+        };
+        let events = answer(&mut desktop, Ok(Wrote::Mailed(mailed)));
+        let mut ended = not_sent(comment, StampKind::Bad, 5).thread;
+        ended.stands = Stands::Sent { message: None };
+        answer(&mut desktop, Ok(Wrote::Ended(vec![ended])));
+        events
+    };
+
+    let events = sent(1, 2);
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "Not all of them had room");
+    assert_eq!(toast.reason, "2 wait for the next ⇧T.");
+    let about = toast.about.clone();
+    let events = sent(2, 1);
+    let reason = said(&events).map(|it| it.reason.clone());
+    assert_eq!(reason.as_deref(), Some("1 waits for the next ⇧T."));
+    let events = sent(3, 0);
+    assert!(events.contains(&ChangeEvent::Unsay(about)), "{events:?}");
 }
 
 #[test]
@@ -942,4 +1012,31 @@ fn nor_once_nothing_is_left_that_could_be_on_its_way() {
     let sent = message(GREETING, &[stands(Stands::Sent { message: None })]);
     let events = desktop.change.handle(content(sent));
     assert!(events.contains(&gone));
+}
+
+#[test]
+fn what_a_toast_shows_me_is_on_the_code_when_changes_open_on_the_overview() {
+    let threads = [ThreadNow {
+        sits: Sits::NotKnown,
+        ..not_sent(2, StampKind::Why, 6)
+    }];
+    let mut desktop = with(&threads);
+    desktop.run(ChangeCommand::Send);
+    let events = answer(&mut desktop, refused(DraftError::NotPlaced { comment: 2 }));
+    let toast = said(&events).expect("I am told");
+    let opens_on = OpensOn::Overview;
+    desktop.run(ChangeCommand::OpenChangesOn { opens_on });
+    let on = desktop.change.on().cloned().expect("I am at a change");
+    let show = |row: &str| ChangeInput::Show {
+        subject: Subject::one(RowId::new(row), on.clone()),
+        by: SelectedBy::Me,
+    };
+    desktop.change.handle(show("row:another"));
+    assert!(desktop.change.overview().is_some());
+
+    let press = ChangeInput::ShowWhatIsSaid(toast.about.clone());
+    desktop.change.handle(press);
+    desktop.change.handle(show(ROW));
+    assert!(desktop.change.overview().is_none());
+    assert!(desktop.change.stamps().list.is_some());
 }

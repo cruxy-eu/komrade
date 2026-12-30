@@ -279,6 +279,12 @@ fn write_row(f: &mut fmt::Formatter<'_>, row: &Row, depth: usize) -> fmt::Result
         Some(ReadState::Unread { new: None }) => f.write_str(" (unread)")?,
         Some(ReadState::Unread { new: Some(new) }) => write!(f, " (unread, {new} new)")?,
     }
+    if row.answered > 0 {
+        write!(f, " ({} answered)", row.answered)?;
+    }
+    if let Some(now) = &row.last_verdict {
+        write!(f, " ({:?}, then {:?})", now.last.verdict, now.since)?;
+    }
     if let Some(Adoption::NotAdopted) = row.adoption {
         f.write_str(" (not adopted)")?;
     }

@@ -1,6 +1,6 @@
 //! The sessions of this machine, as the sessions feature of the control plane reaches them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
 use std::time::Duration;
@@ -14,20 +14,21 @@ use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndAllOpts, EndSessionError, KeptSession, Lobby, OpenSessionError,
     OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
-    RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    RunningSession, SetMainSessionError, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
-    ForgetSessionsError, FromTerminal, OpenSessionError as Refusal, OpenShellError as ShellRefusal,
-    OpenTerminalError as TerminalRefusal, OpenedShell, Place, ReadTerminalError,
-    RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _, SessionStoreError,
-    Sessions, Sizing, StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    ForgetSessionsError, FromTerminal, KnownMains, OpenSessionError as Refusal,
+    OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
+    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
+    SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing, StartedBy,
+    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
-    SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, Speaks, TerminalsSeen,
-    Waiting, WaitsSince, WhileWorking,
+    AgentRuns, AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError,
+    ListSessionsError, Rests, SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen,
+    Speaks, TerminalsSeen, Waiting, WaitsSince, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
@@ -78,6 +79,8 @@ pub struct MachineSessions<C: Context, K> {
     token_key: Option<TokenKey>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
+    /// Held while I name a main session, so that whoever hears of it reads that one.
+    mains: Arc<Mutex<KnownMains>>,
 }
 
 /// The worktree that goes with its session now, in which none starts meanwhile.
@@ -151,6 +154,7 @@ fn starts_here(what: &str) -> String {
 fn go_on<C: Context + Send + Sync + 'static>(
     client: &Arc<Client<C>>,
     agents: &AgentsSeen,
+    starting: &Arc<AgentsStarting>,
     komrade: Option<&str>,
     session: &Session,
 ) {
@@ -159,6 +163,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
     let (Some(last), Some(komrade)) = (last, komrade) else {
         return;
     };
+    let goes_on = starting.goes_on(session.id.clone());
     let not_there = "an agent does not go on with its conversation";
     let mut terminal =
         match client.hold_terminal(&session.terminal(), &starts_here(last.cli.name())) {
@@ -174,8 +179,14 @@ fn go_on<C: Context + Send + Sync + 'static>(
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
+            // Its command says when it runs, and to nobody when it does not.
+            runtime.spawn(async move {
+                tokio::time::sleep(TAKEN_WITHIN).await;
+                drop(goes_on);
+            });
             return;
         };
+        drop(goes_on);
         tracing::warn!(%error, "{not_there}");
         let said = [
             "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
@@ -249,6 +260,7 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             komrade: None,
             token_key: None,
             mounted: Arc::default(),
+            mains: Arc::default(),
         }
     }
 
@@ -394,7 +406,7 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
     ) -> Result<api::Session, api::StartSessionError> {
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let starting = Arc::clone(&self.starting);
-        let going = self.going.clone();
+        let (going, mains) = (self.going.clone(), Arc::clone(&self.mains));
         let changing = Arc::clone(&self.changing).lock_owned().await;
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         let (session, agent) = self
@@ -457,7 +469,8 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                         Some(tokio::spawn(expected.within(TAKEN_WITHIN)))
                     }
                 };
-                Ok((listed(&started.sessions, &started.session), taken))
+                let session = answered(&mains, &client, &started.sessions, &started.session).await;
+                Ok((session, taken))
             })
             .await
             .map_err(not_started)??;
@@ -542,13 +555,20 @@ where
     type Attached = MachineTerminal;
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
-        let agents = Arc::clone(&self.agents);
+        let (agents, mains) = (Arc::clone(&self.agents), Arc::clone(&self.mains));
         let (seen, unkept) = self
             .carry_out(move |client| async move {
-                let sessions = client.sessions_now().await;
-                let mut seen = seen(&sessions.map_err(|error| ListSessionsError {
+                let not_listed = |error: SessionStoreError| ListSessionsError {
                     reason: error.reason,
-                })?);
+                };
+                let sessions = client.sessions_now().await.map_err(not_listed)?;
+                let kept = client.context().sessions().ids().await;
+                let mut addresses = sessions.addresses(kept.map_err(not_listed)?);
+                read_with(&mains, &client, &mut addresses).await;
+                let mut seen = seen(&sessions);
+                for session in &mut seen.sessions {
+                    session.role = role_in(&addresses, &session.id);
+                }
                 let unkept = agents.of_all(&mut seen.sessions, now());
                 Ok((seen, unkept))
             })
@@ -561,7 +581,12 @@ where
     }
 
     async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
-        let kept = self.carry_out(|client| async move { client.addresses_kept().await });
+        let mains = Arc::clone(&self.mains);
+        let kept = self.carry_out(|client| async move {
+            let mut kept = client.addresses_kept().await?;
+            read_with(&mains, &client, &mut kept).await;
+            Ok::<_, SessionStoreError>(kept)
+        });
         let kept = kept.await.map_err(|reason| ListSessionsError { reason })?;
         let kept = kept.map_err(|error| ListSessionsError {
             reason: error.reason,
@@ -584,6 +609,33 @@ where
             Ok(false) => Speaks::ForAnother,
             Err(reason) => Speaks::NotKnown { reason },
         }
+    }
+
+    async fn rests(&self, id: SessionId, run: String, process: u32, conversation: String) -> Rests {
+        let agents = Arc::clone(&self.agents);
+        let run = AgentRun::new(run);
+        let rests = self.carry_out(move |_| async move {
+            agents.rests(&id, &run, process, &conversation, now())
+        });
+        rests
+            .await
+            .unwrap_or_else(|reason| Rests::NotKnown { reason })
+    }
+
+    async fn agent_runs(&self, id: SessionId) -> AgentRuns {
+        // Its command says that it runs before it takes what it starts with, so this is looked at first.
+        let is_pending = self.starting.is_pending(&id);
+        let agents = Arc::clone(&self.agents);
+        let runs = self.carry_out(move |_| async move {
+            match agents.runs(&id) {
+                AgentRuns::No if is_pending => AgentRuns::NotKnown {
+                    reason: "an agent starts in this session".to_owned(),
+                },
+                runs => runs,
+            }
+        });
+        runs.await
+            .unwrap_or_else(|reason| AgentRuns::NotKnown { reason })
     }
 
     async fn waits_since(&self, asked: AskedAt) -> WaitsSince {
@@ -613,11 +665,15 @@ where
             let kept = client.addresses_kept().await?;
             let mut waiting = Waiting {
                 all: Vec::new(),
+                resting: Vec::new(),
                 not_read: kept.not_read,
             };
             for (id, address) in kept.of {
                 match agents.waiting(&id, address.as_ref(), now()) {
-                    Ok(of_it) => waiting.all.extend(of_it),
+                    Ok(of_it) => {
+                        waiting.all.extend(of_it.waiting);
+                        waiting.resting.extend(of_it.resting);
+                    }
                     Err(NotRead) => {
                         waiting.not_read.insert(id);
                     }
@@ -760,20 +816,51 @@ where
         rename: api::RenameSession,
     ) -> Result<api::Session, api::RenameSessionError> {
         let not_renamed = |reason| api::RenameSessionError::NotRenamed { reason };
-        let renamed = self
-            .change(|client| async move { client.rename_session(rename.id, rename.name).await })
-            .await
-            .map_err(not_renamed)?
-            .map_err(|error| match error {
-                RenameSessionError::Refused {
-                    error: RenameRefusal::NotKnown { .. },
-                } => api::RenameSessionError::UnknownSession,
-                RenameSessionError::Refused {
-                    error: RenameRefusal::NameTaken { name, .. },
-                } => api::RenameSessionError::NameTaken { name },
-                other => not_renamed(other.to_string()),
-            })?;
-        Ok(listed(&renamed.sessions, &renamed.session))
+        let mains = Arc::clone(&self.mains);
+        self.change(|client| async move {
+            match client.rename_session(rename.id, rename.name).await {
+                Ok(done) => Ok(answered(&mains, &client, &done.sessions, &done.session).await),
+                Err(error) => Err(error),
+            }
+        })
+        .await
+        .map_err(not_renamed)?
+        .map_err(|error| match error {
+            RenameSessionError::Refused {
+                error: RenameRefusal::NotKnown { .. },
+            } => api::RenameSessionError::UnknownSession,
+            RenameSessionError::Refused {
+                error: RenameRefusal::NameTaken { name, .. },
+            } => api::RenameSessionError::NameTaken { name },
+            other => not_renamed(other.to_string()),
+        })
+    }
+
+    async fn set_main(&self, id: SessionId) -> Result<api::Session, api::SetMainSessionError> {
+        let not_saved = |reason| api::SetMainSessionError::NotSaved { reason };
+        let mains = Arc::clone(&self.mains);
+        self.change(|client| async move {
+            let mut mains = mains.lock().await;
+            let named = client.set_main_session(id).await?;
+            if let Some(address) = named.sessions.address_of(&named.session) {
+                mains.named(address.workspace, named.session.id.clone());
+            }
+            Ok(api::Session {
+                role: api::SessionRole::Main,
+                ..listed(&named.sessions, &named.session)
+            })
+        })
+        .await
+        .map_err(not_saved)?
+        .map_err(|error| match error {
+            SetMainSessionError::Refused {
+                error: MainRefusal::NotKnown { .. },
+            } => api::SetMainSessionError::UnknownSession,
+            SetMainSessionError::Refused {
+                error: MainRefusal::InNoWorkspace { .. },
+            } => api::SetMainSessionError::InNoWorkspace,
+            other => not_saved(other.to_string()),
+        })
     }
 
     async fn end(
@@ -783,13 +870,14 @@ where
     ) -> Result<api::Session, api::EndSessionError> {
         let api::EndSession { id, caller } = end;
         let caller = caller_from(caller);
+        let mains = Arc::clone(&self.mains);
         // A caller in the session goes with it, and stops waiting for the answer then.
         self.change(move |client| async move {
             let before = client
                 .sessions_now()
                 .await
                 .map_err(|error| not_ended(error.reason))?;
-            let was = listed(&before, known(&before, &id)?);
+            let was = answered(&mains, &client, &before, known(&before, &id)?).await;
             end_session(&client, id, caller, asked_by).await?;
             Ok(was)
         })
@@ -805,7 +893,7 @@ where
         let not_started = |reason| api::StartSessionError::NotStarted { reason };
         let making = Arc::clone(&self.making).lock_owned().await;
         let (made, changing) = (Arc::clone(&self.made), Arc::clone(&self.changing));
-        let going = self.going.clone();
+        let (going, mains) = (self.going.clone(), Arc::clone(&self.mains));
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
             let _tells = tells;
@@ -832,9 +920,9 @@ where
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
             let started = now.records().iter().find(|session| session.id == id);
-            started
-                .map(|session| listed(&now, session))
-                .ok_or_else(|| not_started("it ended as it started".to_owned()))
+            let started =
+                started.ok_or_else(|| not_started("it ended as it started".to_owned()))?;
+            Ok(answered(&mains, &client, &now, started).await)
         })
         .await
         .map_err(not_started)?
@@ -850,6 +938,7 @@ where
         let removing = Arc::clone(&self.removing).lock_owned().await;
         let (made, mounted) = (Arc::clone(&self.made), Arc::clone(&self.mounted));
         let (changing, going) = (Arc::clone(&self.changing), self.going.clone());
+        let mains = Arc::clone(&self.mains);
         let tells = TellsTheRows(Arc::clone(&self.mounted));
         self.carry_out(move |client| async move {
             let _tells = tells;
@@ -864,7 +953,7 @@ where
                 (before, going)
             };
             let session = known(&before, &id)?;
-            let was = listed(&before, session);
+            let was = answered(&mains, &client, &before, session).await;
             made.remove(&mounted, &before, session, lose.as_ref())
                 .await?;
             let _changing = changing.lock().await;
@@ -884,6 +973,7 @@ where
         ids: Vec<SessionId>,
     ) -> Result<api::Pruned, api::PruneSessionsError> {
         let not_pruned = |pruned, reason| api::PruneSessionsError::NotPruned { pruned, reason };
+        let mains = Arc::clone(&self.mains);
         self.change(move |client| async move {
             let before = client
                 .sessions_now()
@@ -912,12 +1002,11 @@ where
                     ),
                     other => not_pruned(Vec::new(), other.to_string()),
                 })?;
-            Ok(api::Pruned {
-                sessions: pruned
-                    .iter()
-                    .map(|session| listed(&before, session))
-                    .collect(),
-            })
+            let mut sessions = Vec::new();
+            for session in &pruned {
+                sessions.push(answered(&mains, &client, &before, session).await);
+            }
+            Ok(api::Pruned { sessions })
         })
         .await
         .map_err(|reason| not_pruned(Vec::new(), reason))?
@@ -929,14 +1018,22 @@ where
     ) -> Result<api::StartedTerminal, api::StartTerminalError> {
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
-        let running = self
+        let (starting, mains) = (Arc::clone(&self.starting), Arc::clone(&self.mains));
+        let (running, session) = self
             .change(move |client| async move {
                 check_not_going(&going, &client, &id).await?;
                 let started = client.start_terminal(id).await;
                 if let Some(session) = started_again(&started) {
-                    go_on(&client, &agents, komrade.as_deref(), session);
+                    go_on(&client, &agents, &starting, komrade.as_deref(), session);
                 }
-                started
+                match started {
+                    Ok(running) => {
+                        let session = running.opened.session();
+                        let session = answered(&mains, &client, &running.sessions, session).await;
+                        Ok((running, session))
+                    }
+                    Err(error) => Err(error),
+                }
             })
             .await
             .map_err(|reason| api::StartTerminalError::NotStarted { reason })?
@@ -946,7 +1043,7 @@ where
                 OpenSessionOutput::Shown { .. } => api::TerminalOutcome::Ran,
                 OpenSessionOutput::Restarted { .. } => api::TerminalOutcome::Started,
             },
-            session: listed(&running.sessions, running.opened.session()),
+            session,
         })
     }
 
@@ -987,13 +1084,14 @@ where
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
+        let starting = Arc::clone(&self.starting);
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
                     let started = client.start_terminal(id.clone()).await;
                     if let Some(session) = started_again(&started) {
-                        go_on(&client, &agents, komrade.as_deref(), session);
+                        go_on(&client, &agents, &starting, komrade.as_deref(), session);
                     }
                     let opened = opened_as(&started?.opened);
                     client.show_session(id.clone(), show_in).await?;
@@ -1195,6 +1293,46 @@ fn caller_from(caller: Option<api::Caller>) -> Caller {
     })
 }
 
+/// Puts what is `known` of the main sessions into `addresses`, which were just read, and tells when others cannot be read
+/// than before.
+async fn read_with<C: Context>(
+    known: &Mutex<KnownMains>,
+    client: &Client<C>,
+    addresses: &mut komrade_session::SessionAddresses,
+) {
+    if let Some(event) = known.lock().await.read(addresses) {
+        client.context().tell(event);
+    }
+}
+
+/// `session` as an operation answers with it, with whether it is the main one of its workspace in `sessions`.
+async fn answered<C: Context>(
+    known: &Mutex<KnownMains>,
+    client: &Client<C>,
+    sessions: &Sessions,
+    session: &Session,
+) -> api::Session {
+    let kept = client.context().sessions().ids().await;
+    let kept = kept.unwrap_or_else(|error| {
+        tracing::warn!(%error, "whether a main session cannot be read is not known");
+        BTreeSet::new()
+    });
+    let mut addresses = sessions.addresses(kept);
+    known.lock().await.put_back(&mut addresses);
+    api::Session {
+        role: role_in(&addresses, &session.id),
+        ..listed(sessions, session)
+    }
+}
+
+fn role_in(addresses: &komrade_session::SessionAddresses, id: &SessionId) -> api::SessionRole {
+    if addresses.mains.values().any(|main| main == id) {
+        api::SessionRole::Main
+    } else {
+        api::SessionRole::Other
+    }
+}
+
 /// What `sessions` say of the machine, in the words of the wire.
 fn seen(sessions: &Sessions) -> SessionsSeen {
     let mut listed: Vec<api::Session> = sessions
@@ -1330,6 +1468,7 @@ fn listed(sessions: &Sessions, session: &Session) -> api::Session {
         started_at: session.created_at,
         agent: None,
         conversation: session.conversation.as_ref().map(conversation_to),
+        role: api::SessionRole::Other,
     }
 }
 
@@ -1544,7 +1683,9 @@ pub(crate) mod tests {
     };
     use komrade_pty::PtyName;
     use komrade_pty::{MockPtyBackend, MockPtyCall};
-    use komrade_session::{Lobby, MemorySeat, SeatCall, Show, TerminalName};
+    use komrade_session::{
+        Lobby, MemorySeat, MemorySessionStore, SeatCall, SessionsEvent, Show, TerminalName,
+    };
     use komrade_session_files::SessionFiles;
     use komrade_workspaces::MemoryCheckouts;
 
@@ -1673,6 +1814,73 @@ pub(crate) mod tests {
         MachineSessions::new(client, in_no_repository(), MemoryCheckouts::default())
     }
 
+    #[tokio::test]
+    async fn the_main_session_is_the_one_i_named_and_stays_it_while_its_record_cannot_be_read() {
+        let in_workspace = |id: &str, first_agent_at| Session {
+            place: Place::Workspace {
+                workspace: "komrade/one".parse().unwrap(),
+            },
+            name: Some(name(id)),
+            first_agent_at,
+            ..Session::builder()
+                .id(id)
+                .path("/git/komrade/one")
+                .branch("")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
+                .terminal(format!("komrade/one/{id}").as_str())
+                .build()
+        };
+        let agent = Some(chrono::DateTime::UNIX_EPOCH);
+        let kept =
+            MemorySessionStore::with([in_workspace("one", agent), in_workspace("two", None)]);
+        let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let context = Sessions {
+            told: Some(told),
+            ..Sessions::kept_in(kept)
+        };
+        let nowhere: ClientIn<Sessions<MemorySessionStore>> =
+            Arc::new(|_| Err("no repository in this test".to_owned()));
+        let client = Arc::new(Client::new(context));
+        let sessions =
+            MachineSessions::new(Arc::clone(&client), nowhere, MemoryCheckouts::default());
+        let main = async || {
+            let mains = sessions.addresses().await.unwrap().mains;
+            let listed = sessions.list().await.unwrap().sessions;
+            let mut listed = listed.into_iter();
+            let listed = listed.find(|it| it.role == api::SessionRole::Main);
+            (mains.into_values().next(), listed.map(|it| it.id))
+        };
+        let both = |id: &str| (Some(SessionId::from(id)), Some(SessionId::from(id)));
+        assert_eq!(main().await, both("one"));
+
+        let named = sessions.set_main("two".into()).await.unwrap();
+        assert_eq!(named.role, api::SessionRole::Main);
+        assert_eq!(main().await, both("two"));
+        let event = events.try_recv().unwrap();
+        assert!(matches!(event, SessionsEvent::MainSessionNamed { .. }));
+
+        let rename = |id: &str, to: &str| api::RenameSession {
+            id: id.into(),
+            name: name(to),
+        };
+        let renamed = sessions.rename(rename("two", "chief")).await.unwrap();
+        assert_eq!(renamed.role, api::SessionRole::Main);
+
+        client.context().registry.make_unreadable("two".into());
+        assert_eq!(main().await, (Some("two".into()), None), "its mail waits");
+        assert_eq!(events.try_recv().unwrap(), SessionsEvent::RecordsReadable);
+        assert!(events.try_recv().is_err(), "it is told once");
+        let renamed = sessions.rename(rename("one", "first")).await.unwrap();
+        assert_eq!(renamed.role, api::SessionRole::Other);
+
+        sessions.set_main("one".into()).await.unwrap();
+        assert_eq!(main().await, both("one"));
+        assert_eq!(
+            sessions.set_main("gone".into()).await,
+            Err(api::SetMainSessionError::UnknownSession)
+        );
+    }
+
     /// Opening the session `id` in the client that I used last.
     fn by_id(id: &str) -> api::OpenTerminal {
         api::OpenTerminal {
@@ -1716,6 +1924,7 @@ pub(crate) mod tests {
             at: chrono::DateTime::from_timestamp(second, 0).unwrap(),
             order: u64::try_from(second).unwrap(),
             conversation: None,
+            wants: None,
             event,
         };
         assert_eq!(sessions.list().await.unwrap().sessions[0].agent, None);
@@ -1810,6 +2019,7 @@ pub(crate) mod tests {
             at: chrono::DateTime::UNIX_EPOCH,
             order,
             conversation: Some("7c41e0b2".to_owned()),
+            wants: None,
             event,
         }
     }
@@ -1994,6 +2204,7 @@ pub(crate) mod tests {
                 at: api::Timestamp::UNIX_EPOCH,
                 order,
                 conversation: conversation.map(str::to_owned),
+                wants: None,
                 event,
             };
             sessions.report_agent(report).await.unwrap();
@@ -2012,6 +2223,8 @@ pub(crate) mod tests {
         soon(async || !typed(&sessions).is_empty()).await;
         assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Shown));
         assert_eq!(typed(&sessions), ["'/bin/komrade' agent claude --resume"]);
+        let runs = sessions.agent_runs(id()).await;
+        assert!(matches!(runs, AgentRuns::NotKnown { .. }), "{runs:?}");
 
         ended();
         sessions.client.pty().unwrap().fail_to_type("busy");
@@ -2042,6 +2255,7 @@ pub(crate) mod tests {
             at: api::Timestamp::UNIX_EPOCH,
             order,
             conversation: conversation.map(str::to_owned),
+            wants: None,
             event,
         };
         for report in [
@@ -2164,6 +2378,7 @@ pub(crate) mod tests {
             at: api::Timestamp::UNIX_EPOCH,
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let done = |order| {
@@ -2596,6 +2811,7 @@ pub(crate) mod tests {
                 started_at: api::Timestamp::UNIX_EPOCH,
                 agent: None,
                 conversation: None,
+                role: komrade_sessions_api::SessionRole::Other,
             }]
         );
         assert_eq!(list.terminals, TerminalsSeen::Listed(Vec::new()));
@@ -2717,6 +2933,31 @@ pub(crate) mod tests {
         let calls = sessions.client.pty().unwrap().calls();
         assert!(!format!("{calls:?}").contains("rm x"));
         assert_eq!(started.prompt, None);
+    }
+
+    #[tokio::test]
+    async fn while_an_agent_is_about_to_start_it_is_not_known_whether_one_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let files = AgentFiles::new(dir.path().join("agents"));
+        let sessions = sessions
+            .with_agents(files.clone())
+            .starting_agents_with("komrade");
+        let id = SessionId::from("a1b2c3d4");
+        assert_eq!(sessions.agent_runs(id.clone()).await, AgentRuns::No);
+
+        let agent = api::AgentToStart {
+            cli: api::AgentCli::Claude,
+            model: None,
+            message: None,
+        };
+        let expected = sessions.starting.expect(id.clone(), agent);
+        let runs = sessions.agent_runs(id.clone()).await;
+        assert!(matches!(runs, AgentRuns::NotKnown { .. }), "{runs:?}");
+        let running = files.run(&id).unwrap();
+        assert_eq!(sessions.agent_runs(id.clone()).await, AgentRuns::Yes);
+        drop((expected, running));
+        assert_eq!(sessions.agent_runs(id).await, AgentRuns::No);
     }
 
     #[tokio::test]

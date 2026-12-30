@@ -138,10 +138,11 @@ fn given_of(row: &RowView) -> Option<&[PartGiven]> {
 
 fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
     let standing = match &row.is {
-        RowIs::Open { standing, .. } => words::standing(*standing, around.now),
+        RowIs::Open { standing, .. } => words::standing(*standing, around.clock.now),
         RowIs::Left | RowIs::Decided(_) => None,
     };
-    let ring = ring(theme.blue).child(dot(theme.blue));
+    let colour = stands_still_in(row.question.kind(), theme);
+    let ring = ring(colour).child(dot(colour));
     div()
         .flex()
         .items_center()
@@ -163,19 +164,26 @@ fn who_asks(row: &RowView, around: &Around, theme: &Theme) -> Div {
                 .iter()
                 .map(|it| reference(it, theme)),
         )
-        .child(match row.is {
-            RowIs::Decided(_) => "asked",
-            RowIs::Open { .. } | RowIs::Left => "asks",
-        })
+        .children(words::asks_or_asked(row))
         .child(div().flex_1())
         .children(standing.map(|(does, so_long)| {
             div()
                 .flex_none()
                 .flex()
                 .gap(px(4.))
-                .child(div().text_color(theme.blue).child(does))
+                .child(div().text_color(colour).child(does))
                 .child(so_long)
         }))
+}
+
+/// The colour of one that stands still.
+pub(super) fn stands_still_in(kind: Kind, theme: &Theme) -> Hsla {
+    match kind {
+        Kind::Alarm => theme.orange,
+        Kind::Question | Kind::Final | Kind::Plan | Kind::Permission | Kind::SomethingElse => {
+            theme.blue
+        }
+    }
 }
 
 /// What stands before who asks: with a dot in it, that one stands still.
@@ -558,7 +566,7 @@ fn how_it_stands(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Op
         && !row.is_open()
     {
         let id = &row.question.id;
-        let says = words::how_mine_stands(&mine.is, around.now, around.zone);
+        let says = words::how_mine_stands(&mine.is, around.clock.now, around.clock.zone);
         let undo = matches!(mine.is, AnswerIs::Held(_) | AnswerIs::Later { .. }).then(|| {
             button(
                 "take-back",
@@ -631,7 +639,8 @@ fn came_of_it(
         Another::NotOffered => None,
     };
     let is_not_known = words::without_an_answer(ended).map(|it| quiet(it).italic());
-    let before = words::before_that(&row.question, ended, around.now, around.zone).map(quiet);
+    let before =
+        words::before_that(&row.question, ended, around.clock.now, around.clock.zone).map(quiet);
     if change.is_none() && is_not_known.is_none() && before.is_none() {
         return None;
     }
@@ -673,9 +682,9 @@ fn facts(row: &RowView, around: &Around, theme: &Theme, run: &Run) -> Div {
         fact("Can be undone").child(div().text_color(colour).child(words::undoing(it)))
     });
     let answered = match &row.is {
-        RowIs::Decided(ended) => Some(fact(words::answered_as(row, ended)).child(
-            komrade_hq_shell::words::moment(ended.answered_at(), around.now, around.zone),
-        )),
+        RowIs::Decided(ended) => Some(
+            fact(words::answered_as(row, ended)).child(around.clock.moment(ended.answered_at())),
+        ),
         RowIs::Open { .. } | RowIs::Left => None,
     };
     let run = Rc::clone(run);

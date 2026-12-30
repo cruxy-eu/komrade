@@ -11,7 +11,7 @@ use komrade_text::hides_text;
 
 use crate::{
     Actor, AgentStatus, AskOutcome, AskedBecause, Entry, ForgeQuestion, Head, Kind, MessageKind,
-    Points, PullRequestBecame, Subject, Timestamp, WaitsFor,
+    Points, PullRequestBecame, Subject, Timestamp, Verdict, WaitsFor,
 };
 
 /// Who did it, as one word: `me`, `komrade` for the daemon, the address of a session, `unknown` for somebody of a later
@@ -63,6 +63,15 @@ where
         Kind::ChangeLeft => {
             format!("{it} left: no worktree has it, and no open pull request of concern")
         }
+        Kind::VerdictGiven { verdict, .. } => {
+            let verdict = match verdict {
+                Verdict::Comment => "commented on, with no decision",
+                Verdict::Approve => "approved",
+                Verdict::RequestChanges => "changes requested",
+                Verdict::Unknown => "with a verdict that this komrade does not know",
+            };
+            format!("{it} was reviewed: {verdict}")
+        }
         Kind::PullRequestChanged {
             pull_request,
             became,
@@ -101,6 +110,7 @@ where
         Kind::WorkspaceWithdrawn => format!("{it} was taken back: its worktrees were not made"),
         Kind::SessionStarted => format!("{it} started{}", no_address(subject)),
         Kind::SessionEnded => format!("{it} ended{}", no_address(subject)),
+        Kind::MainSessionNamed => format!("{it} is the main session of its workspace"),
         // What it was before is in the JSON alone. The words are those of a card in HQ.
         Kind::SessionStatusChanged { to, became_at, .. } => {
             let became = match to {
@@ -600,6 +610,20 @@ mod tests {
             (
                 Kind::ChangeLeft,
                 "left: no worktree has it, and no open pull request of concern",
+            ),
+            (
+                Kind::VerdictGiven {
+                    review: 1,
+                    verdict: Verdict::Approve,
+                },
+                "was reviewed: approved",
+            ),
+            (
+                Kind::VerdictGiven {
+                    review: 1,
+                    verdict: Verdict::RequestChanges,
+                },
+                "was reviewed: changes requested",
             ),
         ] {
             assert_eq!(said(change(), kind), format!("{branch} {expected}"));
