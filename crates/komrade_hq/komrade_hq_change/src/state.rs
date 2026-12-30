@@ -5,30 +5,44 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree,
-    Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
+    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends,
+    ShownWorktree, StepId, Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom,
+    command_for, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ContentChange, FetchFailure, FileAtHead, Heads,
-    HeadsNow, ReadFileError, ReadState,
+    HeadsNow, ReadFileError, ReadState, StampKind, Threads, Timestamp, WrittenText,
 };
 use komrade_review_diff::{FilePatch, Layout};
 
 use crate::all_files::{AllFiles, At, Place};
-use crate::commands::{self, COMMANDS};
-use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
-use crate::options::{ChangeOptions, DiffScope, FileTree};
+use crate::commands::{self, COMMANDS, STAMPS};
+use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
+use crate::files::{DiffStyle, Files, Listings, ReadFiles};
+use crate::finding::{FoundFiles, Words};
+use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
+use crate::marking::{ChangeMark, Marking, NotMarked};
+use crate::options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
+use crate::overview::{Overview, OverviewCommand, OverviewEvent, OverviewView};
+use crate::prose::WebPage;
+use crate::ring::{Opens, RingInput};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
+use crate::since::{Marks, Narrowing, Shows};
+use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
+use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
+use crate::undoing::{ForHistory, MarkWas, Operation, Refusals, StepNews};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
-    Fold, Missing,
+    Fold, Missing, NoFiles,
 };
 use crate::words;
+
+mod new_files;
 
 /// A message of the stream of one change.
 pub type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
@@ -109,6 +123,8 @@ pub enum ChangeInput {
     /// These repositories of the shown row have a code. Review says it with the rows of the inbox, and not on the stream
     /// of a change.
     Coded(BTreeMap<Repository, RepositoryCode>),
+    /// Which changes of the row that is shown next are known to have no pull request, so no overview to open on.
+    WithoutPullRequest(Vec<ChangeRef>),
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
     Content {
@@ -130,12 +146,8 @@ pub enum ChangeInput {
     },
     /// The stream of the files of the worktree at `worktree` did not open.
     FilesRefused { worktree: String, refusal: Refusal },
-    /// The lines of `change` that are new since my last look were said.
-    /// Review will say them with the files of a change. Until it does, the fixtures say them.
-    Unseen {
-        change: ChangeRef,
-        lines: Vec<UnseenLines>,
-    },
+    /// What came of [`ChangeEvent::MarkAsked`]. The mark itself comes on the stream of its change.
+    Marked(Result<MarkWas, NotMarked>),
     /// What came of [`ChangeEvent::WholeFileAsked`]: what `head` has at `path`, or why nobody says it.
     FileRead {
         change: ChangeRef,
@@ -143,10 +155,30 @@ pub enum ChangeInput {
         path: FilePath,
         read: Result<FileAtHead, NotRead>,
     },
+    /// These can be sent what I write on the code of a row.
+    Agents(Agents),
+    /// I pressed the button of a toast about this, which goes to what it says.
+    ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
+    /// What came of [`ChangeEvent::WriteAsked`].
+    Written(Result<Wrote, NotWritten>),
+    /// Take back this step, or set it again. What comes of it is told as [`StepNews::Came`].
+    Sets(Sends<Operation>),
+    /// Take back this step, which review did not answer yet. What comes of it is told the same way, unless the step
+    /// changed nothing.
+    TakeBack(StepId),
+    /// These changes left the inbox. Until that is said, one that review does not know may only be new to its daemon.
+    Gone(Vec<ChangeRef>),
+    /// The code is no longer in front: something is over it, or the keys went elsewhere. A ring over it closes.
+    CodeLeft,
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
     Counted(UnreadCounts),
+    /// I look for a file by these words, or no longer by any. All that comes of it is in [`ChangeState::found`]: what else
+    /// the window shows stays as it is until I choose a file.
+    LooksFor(Option<String>),
     /// Something I did, by a key or a click.
     Command(ChangeCommand),
 }
@@ -165,7 +197,8 @@ pub enum NotRead {
 pub enum ChangeCommand {
     /// Go to the file at `path`.
     SelectFile { path: FilePath },
-    /// Select the file at `path` at the side, which did not change. It opens nothing.
+    /// Select the file at `path` at the side, which did not change, in the tree of every file, and show that when it is
+    /// not. It opens nothing.
     SelectUnchanged { path: FilePath },
     /// List every file at the side, or only the ones that changed.
     List { listing: Listing },
@@ -191,6 +224,18 @@ pub enum ChangeCommand {
     ToggleFileTree,
     /// Show every file when the code shows one, and one when it shows every file.
     ToggleScope,
+    /// I scrolled the code while it would go to the first new file by itself.
+    Scrolled,
+    /// List the files that are new since my last look, or every one.
+    Show { shows: Shows },
+    /// List every file when only the new ones are listed, and only those when every one is.
+    ToggleNew,
+    /// I have seen the change I am at.
+    MarkSeen,
+    /// I viewed the file I am at, or take that back.
+    ToggleViewed,
+    /// The same for the file at `path`.
+    ToggleViewedOf { path: FilePath },
     /// The file at `path` is the one in view, as I scrolled through every file: I am at it.
     InView { path: FilePath },
     /// The change `change`, which has no files to show, is what is in view, as I scrolled through every file.
@@ -218,6 +263,191 @@ pub enum ChangeCommand {
     SelectAll,
     /// Copy what I selected of the code.
     Copy,
+    /// End what I selected of the code, and the mark on a line.
+    EndSelection,
+    /// I saw that the field for my words closed by itself, and type no more of them.
+    SeeTheFieldClosed,
+    /// Set this stamp on what I selected, or on the marked line.
+    Stamp { kind: StampKind },
+    /// Take off the stamp or the words that are there. One that was sent is resolved.
+    TakeOff,
+    /// Write words of my own there, next to its stamp or without one.
+    WriteWords,
+    /// The field for them has `words` now.
+    WordsTyped { words: WrittenText },
+    /// Keep what is in the field. Without any words, the ones that were there go.
+    KeepWords,
+    /// Leave the field, and the words as they were.
+    LeaveWords,
+    /// Select what the stamp `number` of `change` is on, which I clicked.
+    ChooseStamp { change: ChangeRef, number: u32 },
+    /// Something in the list of the stamps.
+    InTheList(ListCommand),
+    /// Send what was not sent of every change of the row.
+    Send,
+    /// Say words of my own there.
+    Speak,
+    /// I pressed the right button on `on`: the ring of the stamps opens.
+    OpenRing { on: RingOn, opens: Opens },
+    /// Something happens to the ring while it is there.
+    Ring(RingInput),
+    /// Open the overview of the change I am at, or go back to the code when it is open.
+    ToggleOverview,
+    /// Go back from the overview: to the one that I came from through its stack, and without one to the code.
+    LeaveTheOverview,
+    /// Open the overview at the stack of the change. Without a stack it does nothing.
+    GoToTheStack,
+    /// Something in the overview.
+    InTheOverview(OverviewCommand),
+    /// Open the overview over the code from now on, or in the place of it.
+    LayOutTheOverview { layout: OverviewLayout },
+    /// Open the changes that I come to on `opens_on`, from now on. The one I am at stays as it is.
+    OpenChangesOn { opens_on: OpensOn },
+}
+
+/// Why no ring opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NoRing {
+    /// The code shows the start of the stamp alone, or that is gone by now.
+    NotAllThere,
+    /// A stamp there would not change, or there is no code.
+    NothingToChange,
+}
+
+/// What the right button was pressed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RingOn {
+    Code(CodePoint),
+    /// The letter or the word of the stamp `number` of `change`.
+    Stamp {
+        change: ChangeRef,
+        number: u32,
+    },
+    /// The row of `thread` of `change` in the list.
+    Row {
+        change: ChangeRef,
+        thread: u32,
+    },
+}
+
+impl ChangeInput {
+    /// Whose doing it is.
+    fn by(&self) -> SelectedBy {
+        match self {
+            Self::Show { by, .. } | Self::Tab { by, .. } => *by,
+            Self::Command(_)
+            | Self::ShowWhatIsSaid(_)
+            | Self::Dismissed(_)
+            | Self::Sets(_)
+            | Self::TakeBack(_) => SelectedBy::Me,
+            Self::Window(_)
+            | Self::Coded(_)
+            | Self::WithoutPullRequest(_)
+            | Self::Content { .. }
+            | Self::Worktrees { .. }
+            | Self::Files { .. }
+            | Self::FilesRefused { .. }
+            | Self::Marked(_)
+            | Self::FileRead { .. }
+            | Self::Agents(_)
+            | Self::Written(_)
+            | Self::Gone(_)
+            | Self::CodeLeft
+            | Self::CodeResized { .. }
+            | Self::Counted(_)
+            | Self::LooksFor(_) => SelectedBy::Itself,
+        }
+    }
+
+    /// Whether I did something that nobody does who types on without looking.
+    fn says_that_i_look(&self) -> bool {
+        match self {
+            Self::Command(command) => command.says_that_i_look(),
+            Self::Dismissed(about) => *about == stamping::about_the_field(),
+            other => other.by() == SelectedBy::Me,
+        }
+    }
+}
+
+impl ChangeCommand {
+    /// Whether I did something among the files with it, so that they stay as they are from then on.
+    fn is_mine_among_the_files(&self) -> bool {
+        !matches!(
+            self,
+            // These the view says by itself.
+            Self::InView { .. }
+                | Self::ChangeInView { .. }
+                | Self::WholeInSight { .. }
+                // These are about the overview, which covers the files.
+                | Self::ToggleOverview
+                | Self::LeaveTheOverview
+                | Self::GoToTheStack
+                | Self::InTheOverview(_)
+                | Self::LayOutTheOverview { .. }
+                | Self::OpenChangesOn { .. }
+        )
+    }
+
+    fn says_that_i_look(&self) -> bool {
+        match self {
+            // The window says these as it scrolls.
+            Self::InView { .. }
+            | Self::ChangeInView { .. }
+            | Self::WholeInSight { .. }
+            | Self::Sideways { .. }
+            | Self::Scrolled
+            // These have a key with `⌘`, as I press in a field too.
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::SelectAll
+            | Self::Copy
+            | Self::WordsTyped { .. }
+            | Self::InTheList(ListCommand::Nothing) => false,
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::LeaveTheOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. }
+            | Self::Send => true,
+        }
+    }
 }
 
 /// What happened among the files of a change that the rest of the app may care about.
@@ -232,8 +462,8 @@ pub enum ChangeEvent {
     /// I opened `change`, which was unread, so I read it up to `head`: the commit of the head that counts, or of the
     /// one head it has.
     Read { change: ChangeRef, head: String },
-    /// Every file of `worktrees` is listed at the side now, and of no other worktree. With none, only what changed is, or
-    /// the side is hidden.
+    /// Every file of `worktrees` is listed at the side now or looked through for a name, and of no other worktree. With
+    /// none, only what changed is listed, or the side is hidden.
     LooksAtFilesOf { worktrees: Vec<String> },
     /// I chose to see the files of every change as `options` says, from now on.
     OptionsChanged(ChangeOptions),
@@ -250,6 +480,44 @@ pub enum ChangeEvent {
     Unsay(ToastSubject),
     /// I copied `text`, what I selected of the code.
     Copied { text: String },
+    /// What became of the steps that I can take back.
+    Step(StepNews),
+    /// Review is to set or take back this mark. The answer is [`ChangeInput::Marked`].
+    MarkAsked(ChangeMark),
+    /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
+    WriteAsked(Write),
+    /// I want to see the changes of this row, with Changes in front.
+    GoesToChangesOf { row: RowId },
+    /// I want to see `change`, another one of the stack of the one I am at, wherever its row is.
+    GoesToChange { change: ChangeRef },
+    /// The list of the stamps is open, and has the keys.
+    ListOpened,
+    /// The field for my own words is there, and has the keys.
+    FieldOpened,
+    /// It is gone.
+    FieldLeft,
+    /// The overview is open, and has the keys.
+    OverviewOpened,
+    /// I want this page in the browser.
+    PageOpened { page: WebPage },
+    /// Review is to ask its forges again.
+    ForgeAsked,
+}
+
+/// What is in front of Changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum InChanges {
+    #[default]
+    TheCode,
+    TheOverview,
+}
+
+/// On my way to the overview of another change of the stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Going {
+    to: ChangeRef,
+    /// The one to come back to. There is none on the way back.
+    from: Option<ChangeRef>,
 }
 
 /// What the state holds of one change: which state of it review said, and its files as they were read.
@@ -260,10 +528,9 @@ struct Held {
     /// Its pull request, or the branch it is compared with.
     summary: ChangeSummary,
     files: HeldFiles,
-    /// The lines that are new since my last look.
-    unseen: Vec<UnseenLines>,
     /// Its heads, and how I stand with it for the head that counts, as its stream last said them.
     heads: HeadsNow,
+    overview: Overview,
 }
 
 /// How the files of a change stand, with the ones that are there read once.
@@ -273,12 +540,15 @@ enum HeldFiles {
     #[default]
     NotSaid,
     NoPullRequest,
+    NoBase,
     Fetching,
     Unavailable(FetchFailure),
     /// The files at one head, compared with one commit.
     At {
         head: String,
         base: String,
+        /// When that head was fetched from the checkout of the change, when it is the one of that.
+        fetched_at: Option<Timestamp>,
         files: Files,
     },
 }
@@ -308,43 +578,62 @@ const WHOLE_FILES_KEPT: usize = 16;
 
 impl Held {
     /// Takes in a message of the stream of the change. A change that is not later than what is held is left out,
-    /// and so is one that comes before any snapshot. Returns whether the files are other files than they were.
-    fn take(&mut self, message: ChangeMessage) -> bool {
+    /// and so is one that comes before any snapshot. What it says of what I wrote goes to `heard`.
+    fn take(&mut self, message: ChangeMessage, heard: &mut Heard) -> Took {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
                 self.summary = snapshot.state.summary;
+                self.overview.begin(snapshot.state.content, &self.summary);
                 self.heads = HeadsNow {
                     heads: snapshot.state.heads,
                     state: snapshot.state.state,
                 };
+                heard.hear(snapshot.state.threads);
                 self.take_files(snapshot.state.files)
             }
             StreamMessage::Change(change) => {
                 let Some((_, revision)) = &mut self.said else {
-                    return false;
+                    return Took::NothingOfItsFiles;
                 };
                 if change.revision <= *revision {
-                    return false;
+                    return Took::NothingOfItsFiles;
                 }
                 *revision = change.revision;
                 match change.change {
                     ContentChange::FilesChanged(files) => self.take_files(files),
+                    ContentChange::FilesMarked(marked) => self.take_marks(
+                        (&marked.head, &marked.base),
+                        marked.fetched_at,
+                        Marks::of(marked.marks),
+                    ),
                     ContentChange::PullRequestChanged(summary) => {
                         self.summary = *summary;
-                        false
+                        Took::NothingOfItsFiles
+                    }
+                    ContentChange::ContentChanged(now) => {
+                        self.overview.take(*now, &self.summary);
+                        Took::NothingOfItsFiles
                     }
                     ContentChange::HeadsChanged(heads) => {
                         self.heads = heads;
-                        false
+                        Took::NothingOfItsFiles
+                    }
+                    ContentChange::ThreadsChanged { threads } => {
+                        heard.hear(threads);
+                        Took::NothingOfItsFiles
                     }
                     // No row names the change any more. Should one name it again, its stream says each part
                     // of it again, so nothing is held of it until then.
                     ContentChange::Left => {
-                        self.unseen.clear();
                         self.summary = ChangeSummary::default();
                         self.heads = HeadsNow::default();
-                        std::mem::take(&mut self.files) != HeldFiles::NotSaid
+                        self.overview = Overview::default();
+                        heard.hear(Threads::default());
+                        match std::mem::take(&mut self.files) {
+                            HeldFiles::NotSaid => Took::NothingOfItsFiles,
+                            _ => Took::OtherFiles,
+                        }
                     }
                 }
             }
@@ -353,38 +642,126 @@ impl Held {
 
     /// Takes in how the files stand. The files of a head that is held already are not read again:
     /// a head and the commit it is compared with have one diff.
-    fn take_files(&mut self, files: ChangeFiles) -> bool {
+    fn take_files(&mut self, files: ChangeFiles) -> Took {
         let next = match files {
             ChangeFiles::NoPullRequest => HeldFiles::NoPullRequest,
+            ChangeFiles::NoBase { .. } => HeldFiles::NoBase,
             // Its head moved: the files at the one before it stay until the new ones are there.
             ChangeFiles::Fetching { .. } if matches!(self.files, HeldFiles::At { .. }) => {
-                return false;
+                return Took::NothingOfItsFiles;
             }
             ChangeFiles::Fetching { .. } => HeldFiles::Fetching,
             ChangeFiles::Unavailable { reason, .. } => HeldFiles::Unavailable(reason),
             ChangeFiles::Ready(at) => {
+                let marks = Marks::of(at.marks);
                 if let HeldFiles::At { head, base, .. } = &self.files
                     && (head, base) == (&at.head, &at.base)
                 {
-                    return false;
+                    return self.take_marks((&at.head, &at.base), at.fetched_at, marks);
                 }
                 HeldFiles::At {
-                    files: Files::read(&at.files, self.unseen.clone()),
+                    files: Files::read(&at.files, marks),
                     head: at.head,
                     base: at.base,
+                    fetched_at: at.fetched_at,
                 }
             }
         };
-        let changed = next != self.files;
+        if next == self.files {
+            return Took::NothingOfItsFiles;
+        }
         self.files = next;
-        changed
+        Took::OtherFiles
+    }
+
+    /// Takes in when the files of `of`, a head and what it is compared with, were fetched, and how I stand with them. Those
+    /// of another one are not of the files that are held.
+    fn take_marks(
+        &mut self,
+        of: (&String, &String),
+        fetched_at: Option<Timestamp>,
+        marks: Marks,
+    ) -> Took {
+        let HeldFiles::At {
+            head,
+            base,
+            fetched_at: at,
+            files,
+        } = &mut self.files
+        else {
+            return Took::NothingOfItsFiles;
+        };
+        if (&*head, &*base) != of {
+            return Took::NothingOfItsFiles;
+        }
+        *at = fetched_at;
+        let Files::Read(files) = files else {
+            return Took::NothingOfItsFiles;
+        };
+        if *files.marks() == marks {
+            return Took::NothingOfItsFiles;
+        }
+        **files = files.marked(marks);
+        Took::Marks
+    }
+
+    /// The head that its files are of.
+    fn head(&self) -> Option<&str> {
+        match &self.files {
+            HeldFiles::At { head, .. } => Some(head),
+            HeldFiles::NotSaid
+            | HeldFiles::NoPullRequest
+            | HeldFiles::NoBase
+            | HeldFiles::Fetching
+            | HeldFiles::Unavailable(_) => None,
+        }
+    }
+
+    /// When that head was fetched from the checkout of the change, when it is the one of that.
+    fn fetched_at(&self) -> Option<Timestamp> {
+        match &self.files {
+            HeldFiles::At { fetched_at, .. } => *fetched_at,
+            HeldFiles::NotSaid
+            | HeldFiles::NoPullRequest
+            | HeldFiles::NoBase
+            | HeldFiles::Fetching
+            | HeldFiles::Unavailable(_) => None,
+        }
+    }
+
+    /// Whether its files are still to come.
+    fn is_to_be_said(&self) -> bool {
+        match &self.files {
+            HeldFiles::NotSaid | HeldFiles::Fetching => true,
+            HeldFiles::NoPullRequest
+            | HeldFiles::NoBase
+            | HeldFiles::Unavailable(_)
+            | HeldFiles::At { .. } => false,
+        }
+    }
+
+    /// Its files at `paths` have something of mine that was not sent. Whether that lists other ones among the new ones.
+    fn has_unsent(&mut self, paths: &BTreeSet<FilePath>) -> bool {
+        let HeldFiles::At {
+            files: Files::Read(files),
+            ..
+        } = &mut self.files
+        else {
+            return false;
+        };
+        let Some(another) = files.with_unsent(paths) else {
+            return false;
+        };
+        **files = another;
+        true
     }
 
     /// What was read of its files, or why there are none to show.
-    fn read(&self) -> Result<&Arc<ReadFiles>, Missing> {
+    fn listings(&self) -> Result<&Listings, Missing> {
         match &self.files {
             HeldFiles::NotSaid => Err(Missing::NotSaid),
             HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
+            HeldFiles::NoBase => Err(Missing::NoBase),
             HeldFiles::Fetching => Err(Missing::Fetching),
             HeldFiles::Unavailable(why) => Err(Missing::Unavailable(*why)),
             HeldFiles::At { files, .. } => match files {
@@ -393,15 +770,15 @@ impl Held {
             },
         }
     }
+}
 
-    /// Takes in the lines that are new since my last look.
-    fn take_unseen(&mut self, lines: Vec<UnseenLines>) {
-        self.unseen = lines;
-        if let HeldFiles::At { files, .. } = &mut self.files {
-            let read = std::mem::replace(files, Files::Unreadable);
-            *files = read.with_unseen(self.unseen.clone());
-        }
-    }
+/// What a message of the stream of a change says that is new about its files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Took {
+    NothingOfItsFiles,
+    /// They are the same, and I stand with them in another way.
+    Marks,
+    OtherFiles,
 }
 
 /// What one window holds of the changes of its rows.
@@ -419,6 +796,12 @@ pub struct ChangeState {
     on: Option<ChangeRef>,
     /// What was read of the changes of the shown row, as one. None while there is nothing to show.
     shown: Option<Arc<ReadFiles>>,
+    /// The same with every file of them, also while only the new ones are listed.
+    all: Option<Arc<ReadFiles>>,
+    /// Whether the new files alone are listed.
+    narrowing: Narrowing,
+    marking: Marking,
+    refusals: Refusals,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -438,6 +821,10 @@ pub struct ChangeState {
     beside: Beside,
     /// What the window shows of them, as of the last input.
     side: SideView,
+    /// The words that I look for a file by, while I do.
+    looks_for: Option<Words>,
+    /// The files that have them, as of the last input.
+    found: FoundFiles,
     /// The worktrees whose files the last event said are listed.
     looking_at: Vec<String>,
     /// I chose a file at the side while Changes was not in front: what is listed stays when it comes there.
@@ -464,17 +851,30 @@ pub struct ChangeState {
     tab: Option<(RowId, Attention)>,
     /// The changes whose whole is in sight in the code as it is laid out now.
     in_sight: Vec<ChangeRef>,
+    /// The changes of the shown row that had no pull request when it was selected, as far as that was known.
+    without_pull_request: Vec<ChangeRef>,
     /// The change that I came to among the files while the window was behind another one.
     came_to_behind: Option<ChangeRef>,
     /// How I want the files shown.
     options: ChangeOptions,
+    shows: InChanges,
+    /// Where I am on my way to, until its row is in front.
+    going: Option<Going>,
+    /// The changes from whose overviews I came to this one, the last one at the end.
+    came_from: Vec<ChangeRef>,
     /// How many columns the code is scrolled sideways.
     sideways: u32,
+    /// What I write on the code.
+    stamping: Stamping,
+    /// What the window says of it next to the code.
+    stamps: StampsView,
+    /// The stamp whose code I want to see, while its file is opened whole for that.
+    goes_to: Option<(ChangeRef, u32)>,
 }
 
 /// How many columns of the font of the code the sign of a line and the room around the numbers take, next to
 /// the digits of the numbers.
-const SIGN_AND_PADDING: u32 = 4;
+const SIGN_AND_PADDING: u32 = 5;
 
 /// Whether the code of every file scrolls to the file I am at when it is worked out again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -506,6 +906,10 @@ impl ChangeState {
             held: BTreeMap::new(),
             on: None,
             shown: None,
+            all: None,
+            narrowing: Narrowing::default(),
+            marking: Marking::default(),
+            refusals: Refusals::default(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -515,6 +919,8 @@ impl ChangeState {
             folders: Folds::new(),
             beside: Beside::default(),
             side: SideView::default(),
+            looks_for: None,
+            found: FoundFiles::default(),
             looking_at: Vec::new(),
             chose_a_file: false,
             code_columns: None,
@@ -528,9 +934,16 @@ impl ChangeState {
             attention: Attention::default(),
             tab: None,
             in_sight: Vec::new(),
+            without_pull_request: Vec::new(),
             came_to_behind: None,
             options,
+            shows: InChanges::default(),
+            going: None,
+            came_from: Vec::new(),
             sideways: 0,
+            stamping: Stamping::default(),
+            stamps: StampsView::default(),
+            goes_to: None,
         }
     }
 
@@ -539,33 +952,145 @@ impl ChangeState {
         self.options
     }
 
+    /// What the keys are meant for once `input` closed the field for my words. A push alone does that under my hands. Whatever
+    /// else takes the field away is my own doing, also where nobody says so, as when I go to another tab.
+    fn keys_when_closed_by(&self, input: &ChangeInput) -> KeysAre {
+        match input {
+            ChangeInput::Content { .. }
+            | ChangeInput::Marked(_)
+            | ChangeInput::Worktrees { .. }
+            | ChangeInput::Files { .. }
+            | ChangeInput::FilesRefused { .. }
+            | ChangeInput::FileRead { .. }
+            | ChangeInput::Coded(_)
+            | ChangeInput::WithoutPullRequest(_)
+            | ChangeInput::Agents(_)
+            | ChangeInput::Written(_)
+            | ChangeInput::Gone(_)
+            | ChangeInput::Counted(_) => KeysAre::MyWords,
+            // The row that I am at has other changes now, as when another branch of its stack was pushed.
+            ChangeInput::Show {
+                subject,
+                by: SelectedBy::Itself,
+            } if subject.row() == self.subject.row() => KeysAre::MyWords,
+            ChangeInput::Show { .. }
+            | ChangeInput::Tab { .. }
+            | ChangeInput::Window(_)
+            | ChangeInput::Command(_)
+            | ChangeInput::ShowWhatIsSaid(_)
+            | ChangeInput::Dismissed(_)
+            | ChangeInput::LooksFor(_)
+            | ChangeInput::Sets(_)
+            | ChangeInput::TakeBack(_)
+            | ChangeInput::CodeLeft
+            | ChangeInput::CodeResized { .. } => KeysAre::Commands,
+        }
+    }
+
     /// Takes in one input, and returns what happened that the rest of the app may care about.
     pub fn handle(&mut self, input: ChangeInput) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
+        let moved_by = match input {
+            ChangeInput::Command(_) => MovedBy::Me,
+            _ => MovedBy::TheFiles,
+        };
+        let when_closed = self.keys_when_closed_by(&input);
+        let were = self.stamping.keys();
+        if input.says_that_i_look() {
+            self.stamping.i_am_here();
+        }
+        let was_writing = self.stamping.field();
+        let was_listed = self.stamping.is_listed();
+        let mut showed = self.shows;
+        let was_covered = self.shows == InChanges::TheOverview;
         match input {
-            ChangeInput::Show { subject, by } => self.show(subject, by),
+            ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
+            ChangeInput::Written(answer) => {
+                let seen = self.subject.changes();
+                events.extend(self.stamping.was_written(answer, seen, &mut self.refusals));
+                let before = self.before();
+                if self.list_what_was_not_sent() && before.shows == Shows::New {
+                    self.renew_the_list(&before, Jumping::Stays);
+                }
+            }
+            ChangeInput::ShowWhatIsSaid(about) => {
+                let row = self.stamping.shows(&about);
+                self.shows = InChanges::TheCode;
+                events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
+            }
+            // It said that I look.
+            ChangeInput::Dismissed(_) => {}
+            ChangeInput::Show { subject, by } => {
+                for change in subject.changes() {
+                    self.refusals.is_there(change);
+                }
+                self.stamping.goes_to(subject.row());
+                let going = self.going.take();
+                let arrives = going.filter(|it| subject.at() == Some(&it.to));
+                match arrives {
+                    Some(Going { from, .. }) => self.came_from.extend(from),
+                    None if subject.row() != self.subject.row() => {
+                        self.came_from.clear();
+                        self.shows = self.opens_on(&subject);
+                        // That it opens on the overview takes the keys from nowhere: only my command does.
+                        showed = self.shows;
+                    }
+                    None => {}
+                }
+                self.show(subject, by);
+            }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
+                if attention == Attention::Behind {
+                    self.stamping.close_the_ring();
+                }
                 self.come_in_sight();
             }
             ChangeInput::Tab { row, tab, by } => self.tab_is(row, tab, by),
             ChangeInput::Coded(codes) => self.codes = codes,
+            ChangeInput::WithoutPullRequest(changes) => self.without_pull_request = changes,
             ChangeInput::Content { change, message } => {
-                let shown = self.subject.changes().contains(&change);
-                let other_files = self.held.entry(change.clone()).or_default().take(*message);
-                if other_files {
+                let is_shown = self.subject.changes().contains(&change);
+                let before = is_shown.then(|| self.before());
+                let heard = self.stamping.heard(&change);
+                let held = self.held.entry(change.clone()).or_default();
+                let took = held.take(*message, heard);
+                if took == Took::OtherFiles {
                     self.whole_files.retain(|(of, _), _| *of != change);
                 }
-                if shown && other_files {
-                    self.renew(Jumping::Stays);
+                if took != Took::NothingOfItsFiles {
+                    self.marking.heard(&change);
+                }
+                if let Some(before) = before {
+                    let is_another = self.list_what_was_not_sent() && before.shows == Shows::New;
+                    if is_another || took != Took::NothingOfItsFiles {
+                        self.renew_the_list(&before, Jumping::Stays);
+                    }
                 }
             }
-            ChangeInput::Unseen { change, lines } => {
-                let shown = self.subject.changes().contains(&change);
-                self.held.entry(change).or_default().take_unseen(lines);
-                if shown {
-                    self.renew(Jumping::Stays);
+            ChangeInput::Marked(answer) => {
+                let asked = self.marking.answered(&answer, &self.refusals);
+                events.push(self.was_marked(asked.as_ref(), answer));
+            }
+            ChangeInput::Sets(Sends {
+                step,
+                goes,
+                operation,
+                other,
+            }) => {
+                let history = ForHistory { step, goes };
+                match (operation, other) {
+                    (Operation::Mark(marks), Operation::Mark(other)) => {
+                        self.marking.push_for(history, *marks, *other);
+                    }
+                    (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
+            }
+            ChangeInput::Gone(changes) => self.refusals.left(changes),
+            // It is one of either.
+            ChangeInput::TakeBack(step) => {
+                self.marking.push_back_of(step);
+                self.stamping.takes_back(step);
             }
             ChangeInput::Worktrees {
                 row,
@@ -591,10 +1116,18 @@ impl ChangeState {
                 path,
                 read,
             } => events.extend(self.file_was_read(change, &head, path, read)),
+            ChangeInput::CodeLeft => self.stamping.close_the_ring(),
             ChangeInput::CodeResized { columns } => {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
+                self.select_what_i_write_on();
             }
             ChangeInput::Counted(counting) => self.counting = counting,
+            ChangeInput::LooksFor(query) => {
+                self.looks_for = query.as_deref().map(Words::of);
+                self.renew_the_side();
+                events.extend(self.looks_at_other_files());
+                return events;
+            }
             ChangeInput::Command(command) => {
                 let goes = matches!(
                     command,
@@ -602,19 +1135,68 @@ impl ChangeState {
                         | ChangeCommand::InView { .. }
                         | ChangeCommand::ChangeInView { .. }
                 );
+                self.goes_to = None;
+                self.going = None;
+                self.stamping.want_to_see_nothing();
+                if command.is_mine_among_the_files() {
+                    self.narrowing.did_something();
+                }
                 events.extend(self.run(command));
                 if goes {
                     events.extend(self.came_to_another());
                 }
             }
         }
+        if was_covered {
+            self.come_in_sight();
+        }
         events.extend(self.read_again());
         self.let_go_of_whole_files();
         events.extend(self.read_on_opening());
         self.keep_the_lines_in_sight();
         self.head_the_parts();
+        self.go_on_to_the_stamp();
+        if self.shows == InChanges::TheCode {
+            self.came_from.clear();
+        }
+        // What wants to come over the code waits until I am back at it.
+        let seen = self.subject.row().filter(|_| self.code_is_in_front());
+        self.stamping.stays_at(seen);
+        self.stamping.open_what_i_want_to_see(seen);
+        let there = self.there().ok().filter(|_| self.is_in_front());
+        self.stamping.follow_the_words(there, moved_by, when_closed);
+        // What I type goes somewhere else now.
+        if !self.is_in_front() {
+            self.stamping.i_am_here();
+        }
+        let selected = self.selected().filter(|_| self.code_is_in_front());
+        self.stamping.follow_the_ring(selected, moved_by);
+        let held = &self.held;
+        let head_of = |change: &ChangeRef| held.get(change)?.head();
+        events.extend(self.stamping.write_on(self.subject.changes(), head_of));
+        events.extend(self.stamping.what_ended_since());
+        events.extend(self.stamping.says_what_the_keys_are(were));
+        events.extend(self.marking.go_on().map(ChangeEvent::MarkAsked));
+        let news = self.marking.news().into_iter().chain(self.stamping.news());
+        events.extend(news.map(ChangeEvent::Step));
+        let is_writing = self.stamping.field();
+        if was_writing != is_writing {
+            events.push(match is_writing {
+                Some(_) => ChangeEvent::FieldOpened,
+                None => ChangeEvent::FieldLeft,
+            });
+        }
+        if !was_listed && self.stamping.is_listed() {
+            events.push(ChangeEvent::ListOpened);
+        }
+        if (showed, self.shows) == (InChanges::TheCode, InChanges::TheOverview) {
+            events.push(ChangeEvent::OverviewOpened);
+        }
+        self.stamps = self.view_of_the_stamps();
         if let ChangeView::Files(files) = &mut self.view {
+            self.stamping.show(self.subject.changes(), files);
             files.change.clone_from(&self.on);
+            files.i_did_nothing = self.narrowing.did_nothing();
         }
         let at = self.at();
         if at != self.said {
@@ -634,7 +1216,7 @@ impl ChangeState {
             _ => None,
         };
         let changes = self.subject.changes();
-        let is_said = |change| !matches!(self.read(change), Err(Missing::NotSaid));
+        let is_said = |change| !matches!(self.read(change, Shows::All), Err(Missing::NotSaid));
         let changed = files.filter(|files| files.count > 0);
         let at = files.filter(|_| self.is_in_front());
         let at = at.and_then(|files| files.at);
@@ -642,7 +1224,7 @@ impl ChangeState {
         let showing = Showing {
             row: self.subject.row(),
             changes: changes.iter().zip(names(changes)).collect(),
-            read: self.shown.as_deref(),
+            read: self.all.as_deref(),
             is_waiting: !changes.iter().all(is_said),
             changed: changed.map(|files| ChangedView {
                 files: files.count,
@@ -660,13 +1242,18 @@ impl ChangeState {
             },
         };
         self.side = self.beside.view(&showing, &self.folders);
+        self.found = self.beside.find(self.looks_for.as_ref(), &showing);
+        self.side.marks = self.marks_view();
     }
 
-    /// The worktrees whose every file is in sight at the side now, when they are others than before.
+    /// The worktrees whose every file is in sight at the side now, or looked through for a name, when they are others than
+    /// before.
     fn looks_at_other_files(&mut self) -> Option<ChangeEvent> {
-        let worktrees = match self.options.file_tree {
-            FileTree::Shown => self.beside.looked_at(&self.side, self.subject.row()),
-            FileTree::Hidden => Vec::new(),
+        let lists_every_file =
+            self.options.file_tree == FileTree::Shown && self.side.listing == Listing::Files;
+        let worktrees = match lists_every_file || self.looks_for.is_some() {
+            true => self.beside.paths_of(self.subject.row()),
+            false => Vec::new(),
         };
         if worktrees == self.looking_at {
             return None;
@@ -680,9 +1267,21 @@ impl ChangeState {
         &self.side
     }
 
+    /// The files that have the words I look for one by.
+    pub fn found(&self) -> &FoundFiles {
+        &self.found
+    }
+
+    /// What there is to say on `page` of the palette under what [`offers`](Self::offers) has for it.
+    pub fn note_on(&self, page: &Page) -> Option<String> {
+        let note = self.found.note.as_ref();
+        note.filter(|_| *page == Page::FILES).map(words::found_note)
+    }
+
     /// Shows what `subject` changes, which `by` selected.
     fn show(&mut self, subject: Subject, by: SelectedBy) {
         let same_row = subject.row() == self.subject.row();
+        let mut before = self.before();
         let changes = subject.changes();
         let on = subject
             .at()
@@ -727,11 +1326,20 @@ impl ChangeState {
         let is_a_part = same_row && changes == self.subject.changes() && changes.len() > 1;
         self.on = on;
         self.subject = subject;
+        self.list_what_was_not_sent();
+        if !same_row {
+            self.open_on_its_files();
+            self.renew(Jumping::ToTheFile);
+            return;
+        }
+        if goes_to_another {
+            before.file = None;
+        }
         match (is_a_part, goes_to_another) {
             (true, true) => self.go_to_the_change(),
             (true, false) => {}
-            (false, false) if same_row => self.renew(Jumping::Stays),
-            (false, _) => self.renew(Jumping::ToTheFile),
+            (false, false) => self.renew_the_list(&before, Jumping::Stays),
+            (false, true) => self.renew_the_list(&before, Jumping::ToTheFile),
         }
     }
 
@@ -741,6 +1349,16 @@ impl ChangeState {
             Some((row, tab)) => *tab == Attention::InFront && self.subject.row() == Some(row),
             None => true,
         }
+    }
+
+    /// Whether the code is what the main area shows, and not the overview.
+    pub fn code_is_in_front(&self) -> bool {
+        self.is_in_front() && self.shows == InChanges::TheCode
+    }
+
+    /// Whether I can see the code: nothing covers it, and the window is in front.
+    fn code_is_in_sight(&self) -> bool {
+        self.is_in_sight() && self.code_is_in_front()
     }
 
     /// Whether I can see it: its tab is in front, and so is the window.
@@ -775,10 +1393,10 @@ impl ChangeState {
         self.come_in_sight();
     }
 
-    /// What came in sight, or what I came to, while the window was behind another one or the tab behind another is
-    /// opened when both are in front again, as far as that is still so.
+    /// What came in sight, or what I came to, while the window was behind another one, the tab behind another or the
+    /// code under the overview is opened when I see it again, as far as that is still so.
     fn come_in_sight(&mut self) {
-        if !self.is_in_sight() {
+        if !self.code_is_in_sight() {
             return;
         }
         let came_to = self.came_to_behind.take();
@@ -844,7 +1462,7 @@ impl ChangeState {
             return None;
         }
         *at = Some(on.clone());
-        match self.is_in_sight() {
+        match self.code_is_in_sight() {
             true => self.see(on.clone()),
             false => self.came_to_behind = Some(on.clone()),
         }
@@ -854,6 +1472,80 @@ impl ChangeState {
     /// The change I am at.
     pub fn on(&self) -> Option<&ChangeRef> {
         self.on.as_ref()
+    }
+
+    /// Whether the change that is in front has an overview: I am at one.
+    pub fn has_an_overview(&self) -> bool {
+        self.is_in_front() && self.on.is_some()
+    }
+
+    /// Whether the change that is in front is in a stack.
+    pub fn has_a_stack(&self) -> bool {
+        let held = self.on.as_ref().and_then(|on| self.held.get(on));
+        self.is_in_front() && held.is_some_and(|it| it.summary.stack.is_some())
+    }
+
+    /// The overview of the change I am at, while it is open and in front.
+    pub fn overview(&self) -> Option<OverviewView> {
+        if self.shows == InChanges::TheCode || !self.is_in_front() {
+            return None;
+        }
+        let on = self.on.as_ref()?;
+        Some(self.held.get(on).map_or_else(
+            || Overview::default().view(&on.branch, &ChangeSummary::default()),
+            |held| held.overview.view(&on.branch, &held.summary),
+        ))
+    }
+
+    /// Does something in the overview of the change I am at.
+    fn run_in_the_overview(&mut self, command: OverviewCommand) -> Option<ChangeEvent> {
+        // Before the daemon said anything of the change, it can be asked all the same.
+        if command == OverviewCommand::AskAgain {
+            return Some(ChangeEvent::ForgeAsked);
+        }
+        let on = self.on.as_ref()?;
+        let held = self.held.get_mut(on)?;
+        let event = held.overview.run(command, &on.branch, &held.summary)?;
+        Some(match event {
+            OverviewEvent::PageOpened { page } => ChangeEvent::PageOpened { page },
+            OverviewEvent::AskedAgain => ChangeEvent::ForgeAsked,
+            OverviewEvent::WentTo { branch } => {
+                let from = on.clone();
+                let to = ChangeRef {
+                    repository: from.repository.clone(),
+                    branch,
+                };
+                self.going_to(to, Some(from))
+            }
+        })
+    }
+
+    /// I want to see the overview of `to`, and to come back to that of `from`.
+    fn going_to(&mut self, to: ChangeRef, from: Option<ChangeRef>) -> ChangeEvent {
+        let change = to.clone();
+        self.going = Some(Going { to, from });
+        ChangeEvent::GoesToChange { change }
+    }
+
+    /// What `subject`, another row, opens on. What a toast shows me is on the code. While it is not known whether there is
+    /// a pull request the overview opens, and stays when there is none.
+    fn opens_on(&self, subject: &Subject) -> InChanges {
+        let change = subject.at().or(subject.changes().first());
+        let has_none = change.is_some_and(|it| self.without_pull_request.contains(it));
+        match self.options.opens_on {
+            OpensOn::Overview if !has_none && !self.stamping.wants_to_show() => {
+                InChanges::TheOverview
+            }
+            OpensOn::Overview | OpensOn::SinceMyLastLook | OpensOn::AllFiles => InChanges::TheCode,
+        }
+    }
+
+    /// Opens the overview. What was open over the code closes, and words that I write there are kept.
+    fn open_the_overview(&mut self) {
+        self.stamping.keep_the_words();
+        self.stamping.close_the_list();
+        self.stamping.close_the_ring();
+        self.shows = InChanges::TheOverview;
     }
 
     /// What heads the change I am at, when I am at one.
@@ -872,6 +1564,7 @@ impl ChangeState {
             repository: (self.subject.changes().len() > 1).then_some(name),
             code: self.codes.get(&change.repository).cloned(),
             about: held.map_or(About::NotSaid, |held| About::from(&held.summary)),
+            fetched_at: held.and_then(Held::fetched_at),
         }
     }
 
@@ -881,9 +1574,18 @@ impl ChangeState {
         if changes.len() < 2 {
             return;
         }
-        let part = |(change, name): (&ChangeRef, String)| ChangePart {
-            head: self.head_of(change, name),
-            missing: self.read(change).err(),
+        let shows = self.shows();
+        let part = |(change, name): (&ChangeRef, String)| {
+            let count = |shows| self.read(change, shows).map(|read| read.count());
+            ChangePart {
+                head: self.head_of(change, name),
+                no_files: match (count(Shows::All), count(shows)) {
+                    (Err(why), _) | (_, Err(why)) => Some(NoFiles::Missing(why)),
+                    (Ok(0), _) => Some(NoFiles::HasNone),
+                    (Ok(_), Ok(0)) => Some(NoFiles::NothingNew),
+                    (Ok(_), Ok(_)) => None,
+                },
+            }
         };
         let parts: Vec<ChangePart> = changes.iter().zip(names(changes)).map(part).collect();
         if let ChangeView::Files(files) = &mut self.view
@@ -898,19 +1600,68 @@ impl ChangeState {
         &self.view
     }
 
+    /// What the window says of what I wrote on the code, next to the code: how much was not sent, and the list.
+    pub fn stamps(&self) -> &StampsView {
+        &self.stamps
+    }
+
     /// The commands of the change that can be done now, as the palette offers them.
     pub fn commands(&self) -> Vec<Offer<ChangeCommand>> {
-        offered(COMMANDS, self)
+        let mut commands = offered(COMMANDS, self);
+        commands.extend(offered(STAMPS, self));
+        commands
+    }
+
+    /// Whether the letters are those of the stamps: a line is marked or code is selected, in front of me.
+    pub fn has_the_letters(&self) -> bool {
+        self.letters_are_on().is_some()
+    }
+
+    /// What the letters of the stamps are on, while they have them: the marked line, or the code that I selected.
+    fn letters_are_on(&self) -> Option<Selection> {
+        let ChangeView::Files(files) = &self.view else {
+            return None;
+        };
+        let has_them = self.code_is_in_front() && !self.stamping.is_listed();
+        files.selection.filter(|_| has_them)
+    }
+
+    /// The command that `key` runs before any other feature is asked, while the keys are at `focus`: that of a stamp while
+    /// the letters are theirs, or one in the field for my words.
+    pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
+        match focus {
+            Focus::Tab if self.stamping.has_a_ring() => Some(commands::on_the_ring(key)),
+            Focus::Tab if self.shows == InChanges::TheOverview => {
+                commands::in_the_overview(key, &self.overview()?)
+            }
+            Focus::Tab if self.is_in_front() && self.stamping.is_listed() => {
+                match self.stamping.keys() {
+                    KeysAre::Commands => commands::in_the_list(key),
+                    KeysAre::MyWords => commands::in_the_list_while_i_type(key),
+                }
+            }
+            Focus::Tab if self.is_in_front() && self.stamping.keys() == KeysAre::MyWords => {
+                commands::on_the_code_while_i_type(key)
+            }
+            Focus::Tab => commands::of_the_stamps(key, self.letters_are_on()?),
+            Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
+            _ => None,
+        }
     }
 
     /// The command that `key` runs while the keys are at `focus`. What is about the code runs while that is in front.
     pub fn command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         let command = command_for(COMMANDS, key, focus)?;
-        let is_of_the_files = matches!(
-            command,
-            ChangeCommand::ToggleFileTree | ChangeCommand::ToggleFolderOfFile
-        );
-        (is_of_the_files || self.is_in_front()).then_some(command)
+        let runs = match command {
+            ChangeCommand::ToggleFileTree | ChangeCommand::ToggleFolderOfFile => true,
+            ChangeCommand::ToggleOverview | ChangeCommand::LeaveTheOverview => {
+                self.has_an_overview()
+            }
+            ChangeCommand::GoToTheStack => self.has_a_stack(),
+            // The rest is about the code.
+            _ => self.code_is_in_front(),
+        };
+        runs.then_some(command)
     }
 
     /// What the palette has of the change on `page` next to its commands.
@@ -919,9 +1670,9 @@ impl ChangeState {
     }
 
     /// What was read of the files of `change`, or why there are none to show.
-    fn read(&self, change: &ChangeRef) -> Result<&Arc<ReadFiles>, Missing> {
+    fn read(&self, change: &ChangeRef, shows: Shows) -> Result<&Arc<ReadFiles>, Missing> {
         let held = self.held.get(change).ok_or(Missing::NotSaid)?;
-        held.read()
+        held.listings().map(|files| files.as_shown(shows))
     }
 
     /// What was read of what the shown row changes.
@@ -931,17 +1682,19 @@ impl ChangeState {
 
     /// Reads what the shown row changes as one, or says why there is nothing to show. The repositories of a workspace of
     /// several are shown also while there is nothing of one of them.
-    fn read_the_shown(&self) -> Result<Arc<ReadFiles>, Missing> {
+    fn read_the_shown(&self, shows: Shows) -> Result<Arc<ReadFiles>, Missing> {
         let changes = self.subject.changes();
         if let [change] = changes {
-            let read = self.read(change)?;
+            let read = self.read(change, shows)?;
             if self.layout_of_the_row() == WorkspaceLayout::IsWorktree {
-                return Ok(self.with_whole_files(Arc::clone(read)));
+                return Ok(Arc::clone(read));
             }
         }
-        let read = changes.iter().map(|change| self.read(change).ok().cloned());
+        let read = changes
+            .iter()
+            .map(|change| self.read(change, shows).ok().cloned());
         let named: Vec<_> = names(changes).into_iter().zip(read).collect();
-        Ok(self.with_whole_files(Arc::new(ReadFiles::in_folders(&named))))
+        Ok(Arc::new(ReadFiles::in_folders(&named)))
     }
 
     /// The files of `read`, of which the ones I opened whole show every line.
@@ -1045,12 +1798,13 @@ impl ChangeState {
     }
 
     /// Works out the whole of what the window shows: the row is another one, or what it changes was said.
-    /// When I stay, the code and what I selected of it are at the lines they were at, or at the nearest ones when the file
-    /// they were in is another one now.
+    /// When I stay, the code is at the lines it was at, or at the nearest ones when the file they were in is another one
+    /// now. What I selected of it stays when its lines are the same ones, and ends otherwise.
     fn renew(&mut self, jumping: Jumping) {
         self.in_sight.clear();
         self.beside.changed();
         let was = self.shown.take();
+        self.all = None;
         let before = match std::mem::replace(&mut self.view, ChangeView::NoSelection) {
             ChangeView::Files(files) if jumping == Jumping::Stays => Some(files),
             _ => None,
@@ -1063,9 +1817,10 @@ impl ChangeState {
             }
             Subject::Changes { row, .. } => row.clone(),
         };
-        let read = match self.read_the_shown() {
-            Ok(read) => read,
-            Err(missing) => {
+        let shows = self.shows();
+        let (read, all) = match (self.read_the_shown(shows), self.read_the_shown(Shows::All)) {
+            (Ok(read), Ok(all)) => (self.with_whole_files(read), all),
+            (Err(missing), _) | (_, Err(missing)) => {
                 self.view = missing.into();
                 return;
             }
@@ -1074,24 +1829,24 @@ impl ChangeState {
             self.stay_at_the_file(was, before, &read);
         }
         self.shown = Some(Arc::clone(&read));
+        self.all = Some(Arc::clone(&all));
         let (at, mut code) = self.lay_out();
         let clicked = before.as_ref().and_then(|before| before.clicked);
         let selection = before.and_then(|before| {
             if let (Code::AllFiles(all), Code::AllFiles(before)) = (&mut code, &before.code) {
                 all.keep_the_jump_of(before);
             }
-            let moved = |point| code.row_from(&before.code, point);
             // The diff of a file that was whole may not have the lines that I selected of it.
             let selection = before.selection;
             let selection = selection.filter(|it| !code.opens_or_closes(&before.code, it.rows()));
-            selection?.moved(moved)
+            code.selection_from(&before.code, selection?)
         });
         self.view = ChangeView::Files(Box::new(FilesView {
             change: self.on.clone(),
             parts: Arc::default(),
-            count: read.count(),
-            added: read.added(),
-            removed: read.removed(),
+            count: all.count(),
+            added: all.added(),
+            removed: all.removed(),
             tree: self.tree_of(&read),
             options: self.options,
             at,
@@ -1099,7 +1854,11 @@ impl ChangeState {
             sideways: self.sideways,
             selection,
             clicked,
+            stamps: Arc::default(),
+            words: None,
+            acted: None,
             row,
+            i_did_nothing: self.narrowing.did_nothing(),
         }));
     }
 
@@ -1256,7 +2015,8 @@ impl ChangeState {
                 return Some(self.does_not_open(&file, ToastTone::Failed, why));
             }
         };
-        let patch = held.read().ok().and_then(|read| {
+        let patch = held.listings().ok().and_then(|files| {
+            let read = files.as_shown(Shows::All);
             let position = read.position_in(0, &file.1)?;
             Some(read.file(position)?.patch)
         });
@@ -1313,9 +2073,10 @@ impl ChangeState {
     /// Works out the code after the file at `position` was opened whole, or its diff is shown again: by a click on the
     /// header above the line `clicked`, or by the key. What I selected stays selected while it is the same text.
     fn renew_the_extent(&mut self, position: usize, clicked: Option<ClickedLine>, extent: Extent) {
-        let Ok(read) = self.read_the_shown() else {
+        let Ok(read) = self.read_the_shown(self.shows()) else {
             return;
         };
+        let read = self.with_whole_files(read);
         let Some(path) = read.file(position).map(|file| file.view.path.clone()) else {
             return;
         };
@@ -1358,10 +2119,9 @@ impl ChangeState {
                     return (None, Code::NoFile);
                 };
                 let fold = self.fold_of(&read, position);
-                let unseen = read.unseen_in(&file.view.path);
                 Code::File(Arc::new(view::diff_view(
                     file,
-                    unseen,
+                    read.news_of(position),
                     self.layout(),
                     fold,
                     key,
@@ -1485,6 +2245,16 @@ impl ChangeState {
         }
     }
 
+    /// Selects the file at `path`, which did not change, and brings its row in sight.
+    fn select_unchanged(&mut self, path: FilePath) -> Option<ChangeEvent> {
+        for folder in self.beside.collapsed_around(&path, &self.folders) {
+            self.folders.insert(folder, Fold::Expanded);
+        }
+        self.beside.choose(Listing::Files);
+        self.beside.mark(path);
+        self.show_the_tree(FileTree::Shown)
+    }
+
     /// Lists only the files that changed, or every file when only those are listed.
     fn toggle_the_listing(&mut self) -> Option<ChangeEvent> {
         let only_changed =
@@ -1509,7 +2279,9 @@ impl ChangeState {
         match command {
             ChangeCommand::SelectFile { path } => {
                 self.beside.unmark();
+                self.shows = InChanges::TheCode;
                 self.chose_a_file = !self.is_in_front();
+                self.list_the_file(&path);
                 self.go_to(path, Jumping::ToTheFile);
                 return Some(ChangeEvent::FileChosen);
             }
@@ -1521,7 +2293,7 @@ impl ChangeState {
             ChangeCommand::ChangeInView { change } => self.come_to_no_files(change),
             ChangeCommand::WholeInSight { changes } => {
                 self.in_sight = changes;
-                if self.is_in_sight() {
+                if self.code_is_in_sight() {
                     self.see_what_is_in_sight();
                 }
             }
@@ -1559,7 +2331,7 @@ impl ChangeState {
             }
             ChangeCommand::ToggleFolder { path } => self.toggle_folder(&path),
             ChangeCommand::ToggleFolderOfFile => self.toggle_folder_of_file(),
-            ChangeCommand::SelectUnchanged { path } => self.beside.mark(path),
+            ChangeCommand::SelectUnchanged { path } => return self.select_unchanged(path),
             ChangeCommand::List { listing } => self.beside.choose(listing),
             ChangeCommand::ToggleListing => return self.toggle_the_listing(),
             ChangeCommand::ToggleFileTree => {
@@ -1573,18 +2345,297 @@ impl ChangeState {
             ChangeCommand::ZoomRound => return self.zoom(self.options.zoom.next_round()),
             ChangeCommand::ZoomReset => return self.zoom(Zoom::ACTUAL),
             ChangeCommand::ToggleScope => return self.show_files(self.options.scope.toggled()),
+            // That I did something is all there is to it.
+            ChangeCommand::Scrolled => {}
+            ChangeCommand::Show { shows } => self.list(shows),
+            ChangeCommand::ToggleNew => self.list(self.shows().toggled()),
+            ChangeCommand::MarkSeen => self.mark_seen()?,
+            ChangeCommand::ToggleViewed => self.toggle_viewed()?,
+            ChangeCommand::ToggleViewedOf { path } => self.toggle_viewed_at(&path)?,
             ChangeCommand::Press { at, press } => self.press(at, press),
             ChangeCommand::Drag { to } => self.select(|selection| match selection.gesture() {
                 Gesture::Dragging => Some(selection.to(to)),
                 Gesture::Done => Some(selection),
             }),
-            ChangeCommand::Release => {
-                self.select(|selection| Some(selection.with(Gesture::Done)));
-            }
+            ChangeCommand::Release => self.release(),
             ChangeCommand::SelectAll => self.select_all(),
             ChangeCommand::Copy => return self.copy(),
+            ChangeCommand::EndSelection => self.select(|_| None),
+            // Doing anything says it.
+            ChangeCommand::SeeTheFieldClosed => {}
+            ChangeCommand::Stamp { kind } => {
+                return self.stamping.draft(self.there(), Does::Stamp(kind));
+            }
+            ChangeCommand::TakeOff => return self.stamping.draft(self.there(), Does::TakeOff),
+            ChangeCommand::WriteWords => return self.stamping.write_words(self.there()),
+            ChangeCommand::WordsTyped { words } => self.stamping.words_typed(words),
+            ChangeCommand::KeepWords => self.stamping.keep_the_words(),
+            ChangeCommand::LeaveWords => self.stamping.leave_the_words(),
+            ChangeCommand::ToggleOverview => match self.shows {
+                InChanges::TheOverview => self.shows = InChanges::TheCode,
+                InChanges::TheCode if self.has_an_overview() => self.open_the_overview(),
+                InChanges::TheCode => {}
+            },
+            ChangeCommand::LeaveTheOverview => match self.came_from.pop() {
+                Some(change) => return Some(self.going_to(change, None)),
+                None => self.shows = InChanges::TheCode,
+            },
+            ChangeCommand::GoToTheStack => {
+                if self.has_a_stack() {
+                    self.open_the_overview();
+                    return self.run_in_the_overview(OverviewCommand::GoToStack);
+                }
+            }
+            ChangeCommand::InTheOverview(command) => return self.run_in_the_overview(command),
+            ChangeCommand::LayOutTheOverview { layout } => {
+                if self.options.overview != layout {
+                    self.options.overview = layout;
+                    return Some(ChangeEvent::OptionsChanged(self.options));
+                }
+            }
+            ChangeCommand::OpenChangesOn { opens_on } => {
+                if self.options.opens_on != opens_on {
+                    self.options.opens_on = opens_on;
+                    return Some(ChangeEvent::OptionsChanged(self.options));
+                }
+            }
+            ChangeCommand::ChooseStamp { change, number } => {
+                self.choose(&change, number);
+            }
+            ChangeCommand::Send => {
+                let row = self.subject.row();
+                self.stamping.send(row, self.subject.changes());
+            }
+            ChangeCommand::InTheList(command) => return self.run_in_the_list(command),
+            ChangeCommand::Speak => return Some(self.stamping.speak()),
+            ChangeCommand::OpenRing { on, opens } => match self.ring_about(on) {
+                Ok(about) => self.stamping.open_ring(opens, about),
+                Err(NoRing::NotAllThere) => return Some(ChangeEvent::Say(words::no_ring())),
+                Err(NoRing::NothingToChange) => {}
+            },
+            ChangeCommand::Ring(input) => {
+                let command = self.stamping.in_the_ring(input)?;
+                return self.run(command);
+            }
         }
         None
+    }
+
+    /// I let go of the mouse. A click on the part of a line that a stamp is on chooses that stamp.
+    fn release(&mut self) {
+        let is_dragged = |it: &Selection| it.gesture() == Gesture::Dragging;
+        let Some(files) = self.showing_code() else {
+            return;
+        };
+        let Some(selection) = files.selection.filter(is_dragged) else {
+            return;
+        };
+        let selection = selection.with(Gesture::Done);
+        files.selection = Some(selection);
+        if !selection.is_empty() {
+            return;
+        }
+        let there = stamps::stamp_at(files, selection.head());
+        let there = there.map(|stamp| (stamp.change.clone(), stamp.number));
+        if let Some((change, number)) = there {
+            self.choose(&change, number);
+        }
+    }
+
+    /// Selects what the stamp `number` of `change` is on.
+    fn choose(&mut self, change: &ChangeRef, number: u32) -> Option<()> {
+        let place = stamps::choose(self.showing_code()?, change, number)?;
+        let there = self.there();
+        self.stamping.choose(there.ok(), place);
+        Some(())
+    }
+
+    fn run_in_the_list(&mut self, command: ListCommand) -> Option<ChangeEvent> {
+        match command {
+            ListCommand::Choose | ListCommand::TakeOff | ListCommand::WriteWords
+                if self.stamping.has_another_under_me() => {}
+            ListCommand::Toggle if self.stamping.is_listed() => self.stamping.close_the_list(),
+            ListCommand::Toggle => {
+                let row = self.subject.row().cloned();
+                if let Some(row) = row.filter(|_| self.is_in_front()) {
+                    self.stamping.open_the_list(row);
+                }
+            }
+            ListCommand::Close => self.stamping.close_the_list(),
+            ListCommand::Next => self.step_in_the_list(Toward::Next),
+            ListCommand::Previous => self.step_in_the_list(Toward::Previous),
+            ListCommand::Choose => return self.choose_in_the_list(),
+            ListCommand::ChooseAt(at) => {
+                self.stamping.be_at(at);
+                return self.choose_in_the_list();
+            }
+            ListCommand::TakeOff => self.stamping.take_off_in_the_list(),
+            ListCommand::AskAgain(at) => {
+                self.stamping.be_at(at);
+                self.stamping.take_off_in_the_list();
+            }
+            ListCommand::WriteWords => return self.stamping.write_in_the_list(),
+            ListCommand::SendTo(session) => {
+                if let Some(row) = self.subject.row() {
+                    self.stamping.send_to(row, session);
+                }
+            }
+            ListCommand::Nothing => {}
+        }
+        None
+    }
+
+    fn step_in_the_list(&mut self, toward: Toward) {
+        if let Some(list) = &self.stamps.list {
+            self.stamping.step(&list.rows, toward);
+        }
+    }
+
+    /// Goes to the code of the row that I am at in the list, and closes that. The file is opened whole when its diff does
+    /// not have that code.
+    fn choose_in_the_list(&mut self) -> Option<ChangeEvent> {
+        let (change, thread) = match self.stamping.at_in_the_list()?.clone() {
+            ListAt::Resolved => {
+                self.stamping.toggle_the_resolved();
+                return None;
+            }
+            ListAt::Thread { change, thread } => (change, thread),
+        };
+        let it = self.stamping.thread(&change, thread)?;
+        let number = it.thread.comment.number;
+        let is_on_the_code = StampView::of(&change, it).is_some();
+        let path = path_of(it);
+        let at = self.subject.changes().iter().position(|it| *it == change)?;
+        let all = self.all.clone()?;
+        let in_the_tree = all
+            .position_in(at, &path)
+            .and_then(|position| all.file(position));
+        if let Some(file) = in_the_tree {
+            self.list_the_file(&file.view.path);
+        }
+        let read = self.shown().cloned()?;
+        let Some(position) = read.position_in(at, &path) else {
+            return Some(ChangeEvent::Say(words::no_code_of_it(&path)));
+        };
+        self.stamping.close_the_list();
+        if self.fold_of(&read, position) == Fold::Collapsed {
+            self.folds.insert((change.clone(), path), Fold::Expanded);
+            self.renew_the_code(Jumping::Stays);
+        }
+        if let Some(listed) = read.file(position).map(|file| file.view.path.clone()) {
+            self.go_to(listed, Jumping::ToTheFile);
+        }
+        let came = self.came_to_another();
+        if !is_on_the_code {
+            return came;
+        }
+        self.goes_to = Some((change.clone(), number));
+        if self.go_on_to_the_stamp().is_some() {
+            return came;
+        }
+        let is_whole = read
+            .file(position)
+            .is_some_and(|it| it.extent == Extent::Whole);
+        match is_whole {
+            true => came,
+            false => self.toggle_whole(position, None).or(came),
+        }
+    }
+
+    /// Selects the stamp that I want to see, once the code has it.
+    fn go_on_to_the_stamp(&mut self) -> Option<()> {
+        let (change, number) = self.goes_to.clone()?;
+        if let ChangeView::Files(files) = &mut self.view {
+            self.stamping.show(self.subject.changes(), files);
+        }
+        self.choose(&change, number)?;
+        self.goes_to = None;
+        let row = self.there().ok()?.rows.start;
+        self.stamping.acts_on(row);
+        Some(())
+    }
+
+    fn view_of_the_stamps(&mut self) -> StampsView {
+        let changes = self.subject.changes();
+        let named = changes.iter().zip(names(changes)).enumerate();
+        let on_changes = named.map(|(at, (change, name))| {
+            // The order of the files is asked for by the rows of the list alone. It has the stamps of every file, and not of
+            // the listed ones alone.
+            let read = self.all.as_ref().filter(|_| self.stamping.is_listed());
+            let files = read.map_or_else(Vec::new, |read| {
+                let files = read.of_change(at).filter_map(|file| read.file(file));
+                files
+                    .map(|file| file.view.path_in_repository.clone())
+                    .collect()
+            });
+            (change.clone(), name, files)
+        });
+        let on_changes: Vec<_> = on_changes.collect();
+        self.stamping.view(self.subject.row(), &on_changes)
+    }
+
+    /// What I selected, or the marked line.
+    fn selected(&self) -> Option<Selection> {
+        match &self.view {
+            ChangeView::Files(files) => files.selection,
+            _ => None,
+        }
+    }
+
+    /// What the ring is about that I open on `on`: what I selected when I press on that, and else what a click there selects.
+    fn ring_about(&mut self, on: RingOn) -> Result<RingAbout, NoRing> {
+        match on {
+            RingOn::Row { change, thread } => {
+                let row = self.stamping.row_for_a_ring(change, thread);
+                return row.ok_or(NoRing::NothingToChange);
+            }
+            RingOn::Code(at) if self.is_selected(at) => self.stamping.keep_the_words(),
+            RingOn::Code(at) => {
+                self.stamping.keep_the_words();
+                self.press(at, Press::Place);
+                self.release();
+            }
+            RingOn::Stamp { change, number } => {
+                self.stamping.keep_the_words();
+                // What was selected before is not what I pressed on.
+                self.choose(&change, number).ok_or(NoRing::NotAllThere)?;
+            }
+        }
+        let selected = self.selected().map(RingAbout::Code);
+        selected.ok_or(NoRing::NothingToChange)
+    }
+
+    /// Whether `at` is in code that I selected.
+    fn is_selected(&self, at: CodePoint) -> bool {
+        let side = at.side.in_layout(self.layout());
+        // The end of a line is of no concern: past it is on it, when the next line is selected too.
+        let columns = self
+            .selected()
+            .and_then(|it| it.columns_on(at.row, side, usize::MAX));
+        columns.is_some_and(|it| it.contains(&at.column))
+    }
+
+    /// Where a stamp would be now.
+    fn there(&self) -> Result<There, NoPlace> {
+        let ChangeView::Files(files) = &self.view else {
+            return Err(NoPlace::NoCode);
+        };
+        let selection = files.selection.ok_or(NoPlace::NoCode)?;
+        let there = stamps::place_of(&files.code, selection)?;
+        let change = there.change.or_else(|| self.on.clone());
+        let change = change.ok_or(NoPlace::NoCode)?;
+        let head = self.held.get(&change).and_then(Held::head);
+        let spot = Spot {
+            head: head.ok_or(NoPlace::NoCode)?.to_owned(),
+            path: there.path,
+            place: there.place,
+            change,
+        };
+        Ok(There {
+            at: self.stamping.on_what_i_chose(spot, &files.code, selection),
+            rows: there.rows,
+            selection,
+        })
     }
 
     /// The files that the window shows, when it shows the code of a change.
@@ -1593,6 +2644,24 @@ impl ChangeState {
             ChangeView::Files(files) if !matches!(files.code, Code::NoFile) => Some(files),
             _ => None,
         }
+    }
+
+    /// Selects what the field for my words is on, when that is still the same place in the code as it is laid out now.
+    fn select_what_i_write_on(&mut self) {
+        let Some(at) = self.stamping.writes_on().cloned() else {
+            return;
+        };
+        let Some(files) = self.showing_code() else {
+            return;
+        };
+        if files.selection.is_some() {
+            return;
+        }
+        let selection = stamps::selects(&files.code, &at.change, &at.path, &at.place);
+        // In two columns a selection is on one side alone.
+        files.selection = selection.filter(|selection| {
+            stamps::place_of(&files.code, *selection).is_ok_and(|it| it.place == at.place)
+        });
     }
 
     /// Changes the selection as `change` says, when there is one.
@@ -1777,6 +2846,8 @@ impl ChangeState {
         if jumping == Jumping::ToTheFile {
             all.jump_to_at(jumps);
             self.jumps = jumps;
+            // The view says what is in sight there.
+            self.in_sight.clear();
         }
     }
 

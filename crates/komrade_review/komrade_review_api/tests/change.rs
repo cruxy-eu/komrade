@@ -3,9 +3,11 @@
 use chrono::TimeZone;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
-    Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Commit,
-    Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow,
-    PullRequest, ReadState, Review, Source, SourceStatus, StackPlace, Timestamp, Unread,
+    Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
+    Commit, Concern, ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead,
+    FilesMarked, HeadAt, Heads, HeadsNow, LineRange, Place, PullRequest, PullRequestContent,
+    ReadState, Review, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, StackedChange,
+    StackedPullRequest, Stands, ThreadNow, Threads, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -31,6 +33,10 @@ const RUN: &str = "9f86d081884c7d65";
 const NEW_COMMITS: u32 = 2;
 
 type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
+
+mod common;
+
+use common::{thread, thread_json};
 
 fn nine_o_clock() -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
@@ -62,6 +68,25 @@ fn summary() -> ChangeSummary {
             size: 2,
             id: None,
         }),
+        stack_changes: vec![
+            StackedChange {
+                branch: "feature/one".into(),
+                pull_request: Some(StackedPullRequest {
+                    number: 1,
+                    title: "the change of feature/one".into(),
+                    draft: true,
+                    checks: Checks {
+                        passed: 3,
+                        failed: 0,
+                        running: 1,
+                    },
+                }),
+            },
+            StackedChange {
+                branch: "feature/two".into(),
+                pull_request: None,
+            },
+        ],
         forge: Some(Source {
             id: "example.com".into(),
             title: "Example".into(),
@@ -85,6 +110,15 @@ fn summary_json() -> Value {
             "concern": "opened-by-me",
         },
         "stack": { "position": 1, "size": 2, "id": null },
+        "stack_changes": [
+            { "branch": "feature/one", "pull_request": {
+                "number": 1,
+                "title": "the change of feature/one",
+                "draft": true,
+                "checks": { "passed": 3, "failed": 0, "running": 1 },
+            } },
+            { "branch": "feature/two", "pull_request": null },
+        ],
         "forge": {
             "id": "example.com",
             "title": "Example",
@@ -111,6 +145,7 @@ fn heads_json() -> Value {
 /// The commits and the files of the change at [`HEAD`]: one commit, which moved one file.
 fn files() -> ChangeFiles {
     ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.into(),
         base: MERGE_BASE.into(),
         commits: vec![Commit {
@@ -128,6 +163,10 @@ fn files() -> ChangeFiles {
             removed: 1,
             patch: PATCH.into(),
         }],
+        marks: FileMarks {
+            since: SinceSeen::Comparing,
+            viewed: vec!["docs/new.md".into()],
+        },
     })
 }
 
@@ -151,6 +190,41 @@ fn files_json() -> Value {
             "removed": 1,
             "patch": PATCH,
         }],
+        "marks": { "since": { "state": "comparing" }, "viewed": ["docs/new.md"] },
+    })
+}
+
+/// One thread that was sent and is on a part of a line now.
+fn threads() -> Threads {
+    Threads::Ready {
+        threads: vec![ThreadNow {
+            thread: thread(Stands::Sent { message: None }),
+            sits: Sits::At {
+                path: "docs/new.md".into(),
+                place: Place {
+                    old: None,
+                    new: Some(Span {
+                        start: 4,
+                        count: 1,
+                        columns: Some(Columns { first: 1, last: 5 }),
+                    }),
+                },
+            },
+        }],
+    }
+}
+
+fn threads_json() -> Value {
+    json!({
+        "state": "ready",
+        "threads": [with(
+            thread_json(&json!({ "state": "sent" })),
+            json!({ "sits": {
+                "state": "at",
+                "path": "docs/new.md",
+                "place": { "new": { "start": 4, "count": 1, "columns": { "first": 1, "last": 5 } } },
+            } }),
+        )],
     })
 }
 
@@ -223,11 +297,13 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
         revision: Revision::new(3),
         state: ChangeContent {
             summary: summary(),
+            content: PullRequestContent::default(),
             heads: heads(),
             state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
             files: files(),
+            threads: threads(),
         },
     });
 
@@ -240,10 +316,12 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
             "state": with(
                 summary_json(),
                 json!({
+                    "content": { "state": "no-pull-request", "last": null },
                     "heads": heads_json(),
                     "state": "unread",
                     "new": NEW_COMMITS,
                     "files": files_json(),
+                    "threads": threads_json(),
                 })
             ),
         })
@@ -264,9 +342,12 @@ fn a_change_with_no_pull_request_and_no_forge_says_so_with_nulls() {
             "base": null,
             "pull_request": null,
             "stack": null,
+            "stack_changes": [],
             "forge": null,
+            "content": { "state": "no-pull-request", "last": null },
             "heads": { "local": null, "pushed": null },
             "files": { "state": "no-pull-request" },
+            "threads": { "state": "loading" },
         })
     );
 }
@@ -293,6 +374,10 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
         files_changed(ChangeFiles::NoPullRequest),
         json!({ "change": "files-changed", "state": "no-pull-request" })
     );
+    assert_eq!(
+        files_changed(ChangeFiles::NoBase { head: HEAD.into() }),
+        json!({ "change": "files-changed", "state": "no-base", "head": HEAD })
+    );
     let reasons = [
         (FetchFailure::Unreachable, "unreachable"),
         (FetchFailure::RefNotFound, "ref-not-found"),
@@ -311,6 +396,101 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
             json!({ "change": "files-changed", "state": "unavailable", "head": HEAD, "reason": word })
         );
     }
+}
+
+#[test]
+fn how_i_stand_with_the_files_of_a_head_comes_without_them_and_replaces_what_was_said_of_them() {
+    let run = |start, count| LineRange { start, count };
+    let marks = FileMarks {
+        since: SinceSeen::Compared {
+            files: vec![
+                FileSince::Same,
+                FileSince::New {
+                    added: vec![run(4, 1), run(9, 3)],
+                    removed: Vec::new(),
+                },
+            ],
+            left: vec!["docs/gone.md".into()],
+        },
+        viewed: Vec::new(),
+    };
+    let marked = |head: &str, base: &str| {
+        ContentChange::FilesMarked(FilesMarked {
+            fetched_at: None,
+            head: head.into(),
+            base: base.into(),
+            marks: marks.clone(),
+        })
+    };
+
+    let said = |change: ContentChange| {
+        let message: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
+            revision: Revision::new(4),
+            change,
+        });
+        round_trip(&message)["change"].clone()
+    };
+
+    assert_eq!(
+        said(marked(HEAD, MERGE_BASE)),
+        json!({
+            "change": "files-marked",
+            "head": HEAD,
+            "base": MERGE_BASE,
+            "since": {
+                "state": "compared",
+                "files": [
+                    { "state": "same" },
+                    {
+                        "state": "new",
+                        "added": [{ "start": 4, "count": 1 }, { "start": 9, "count": 3 }],
+                        "removed": [],
+                    },
+                ],
+                "left": ["docs/gone.md"],
+            },
+            "viewed": [],
+        })
+    );
+    let at_a_moment = said(ContentChange::FilesMarked(FilesMarked {
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+        fetched_at: Some("2026-11-28T09:14:02Z".parse().unwrap()),
+        marks: FileMarks::default(),
+    }));
+    assert_eq!(at_a_moment["fetched_at"], "2026-11-28T09:14:02Z");
+    let all_new = [
+        (SinceSeen::NeverSeen, "never-seen"),
+        (SinceSeen::Lost, "lost"),
+    ];
+    for (since, word) in all_new {
+        let marked = FilesMarked {
+            fetched_at: None,
+            head: HEAD.into(),
+            base: MERGE_BASE.into(),
+            marks: FileMarks {
+                since,
+                viewed: Vec::new(),
+            },
+        };
+        let since = &said(ContentChange::FilesMarked(marked))["since"];
+        assert_eq!(*since, json!({ "state": word }));
+    }
+
+    let mut content = ChangeContent {
+        files: files(),
+        ..ChangeContent::default()
+    };
+    for of_other_files in [marked(MERGE_BASE, MERGE_BASE), marked(HEAD, HEAD)] {
+        content.apply(of_other_files);
+        assert_eq!(content.files, files());
+    }
+    content.apply(marked(HEAD, MERGE_BASE));
+    let ChangeFiles::Ready(held) = content.files else {
+        panic!("they stay");
+    };
+    assert_eq!(held.marks, marks);
+    assert_eq!(held.files.len(), 1);
 }
 
 #[test]
@@ -398,11 +578,14 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
         heads: heads(),
         state: Some(ReadState::Read),
     }));
+    content.apply(ContentChange::ThreadsChanged { threads: threads() });
     let whole = ChangeContent {
         summary: summary(),
+        content: PullRequestContent::default(),
         heads: heads(),
         state: Some(ReadState::Read),
         files: files(),
+        threads: threads(),
     };
     assert_eq!(content, whole);
     content.apply(ContentChange::PullRequestChanged(Box::new(summary())));
@@ -411,4 +594,43 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
 
     content.apply(ContentChange::Left);
     assert_eq!(content, ChangeContent::default());
+}
+
+#[test]
+fn what_i_wrote_says_by_its_state_key_whether_it_is_there_and_where_each_thread_is() {
+    let threads_changed: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
+        revision: Revision::new(7),
+        change: ContentChange::ThreadsChanged { threads: threads() },
+    });
+    assert_eq!(
+        round_trip(&threads_changed),
+        json!({
+            "message": "change",
+            "revision": 7,
+            "change": { "change": "threads-changed", "threads": threads_json() },
+        })
+    );
+    for (threads, state) in [
+        (Threads::Loading, "loading"),
+        (Threads::NotRead, "not-read"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(threads).unwrap(),
+            json!({ "state": state })
+        );
+    }
+    let path = || "a.rs".to_owned();
+    for (sits, written) in [
+        (
+            Sits::Outdated { path: path() },
+            json!({ "state": "outdated", "path": "a.rs" }),
+        ),
+        (
+            Sits::Gone { path: path() },
+            json!({ "state": "gone", "path": "a.rs" }),
+        ),
+        (Sits::NotKnown, json!({ "state": "not-known" })),
+    ] {
+        assert_eq!(serde_json::to_value(sits).unwrap(), written);
+    }
 }

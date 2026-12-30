@@ -2,22 +2,30 @@
 
 use std::rc::Rc;
 
-use gpui::{Div, FontWeight, IntoElement, Stateful, div, prelude::*, px};
+use gpui::{Div, FontWeight, IntoElement, SharedString, Stateful, div, prelude::*, px};
+use gpui_component::tooltip::Tooltip;
+use komrade_hq_shell::Clock;
 use komrade_hq_theme::bits::icon_button;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::Layout;
 
-use super::Run;
+use super::{Run, list};
 use crate::files::DiffStyle;
+use crate::list::StampsView;
 use crate::options::FileTree;
 use crate::state::ChangeCommand;
 use crate::view::{About, ChangeHead, ChangeView, ChecksMark, Code};
 use crate::words;
 
+/// The height of the line that names a change.
+const LINE: f32 = 19.;
+
 /// The head of the change I am at, over the code, with the switch between one column and two while there is code.
 pub(super) fn head(
     head: Option<&ChangeHead>,
     view: &ChangeView,
+    stamps: &StampsView,
+    clock: Clock,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -41,15 +49,27 @@ pub(super) fn head(
         .child(
             div()
                 .min_w_0()
-                .children(head.map(|head| named(head, theme))),
+                .children(head.map(|head| named(head, clock, theme))),
         )
-        .children(layout.map(|layout| other_layout(layout, theme, run)))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(16.))
+                .children(list::button(stamps, theme, run))
+                .children(layout.map(|layout| other_layout(layout, theme, run))),
+        )
 }
 
 /// What names a change: the number, the title and the checks of its pull request, with who opened it when I did not and
-/// what it merges into when that is no default branch, or its branch and what that is
-/// compared with. In a workspace of several repositories its repository comes first.
-pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
+/// what it merges into when that is no default branch, or that it has none, its branch and what that is
+/// compared with. In a workspace of several repositories its repository comes first, and when its files are the ones of
+/// its checkout, the moment that they are as of comes last.
+///
+/// Where there is no room for all of it the moment goes first, then what a branch is compared with, and only then the
+/// name is cut. The tooltip has the whole line.
+pub(super) fn named(head: &ChangeHead, clock: Clock, theme: &Theme) -> Stateful<Div> {
     let quiet = |words: String| div().flex_none().text_color(theme.muted).child(words);
     let strong = |words: String| {
         div()
@@ -58,13 +78,26 @@ pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
             .font_weight(FontWeight::SEMIBOLD)
             .child(words)
     };
-    let row = div()
+    let moment = head.fetched_at.map(|at| clock.moment(at));
+    let whole = SharedString::from(words::whole_line(head, moment.as_deref()));
+    let as_of = moment.map(|moment| {
+        quiet(words::as_of(&head.about, &moment)).debug_selector(|| "as-of".to_owned())
+    });
+    let against = match &head.about {
+        About::NoPullRequest { base } => base
+            .as_deref()
+            .map(|base| quiet(words::compared_with(base)).debug_selector(|| "against".to_owned())),
+        About::PullRequest { .. } | About::NotSaid => None,
+    };
+    let name = div()
         .flex()
         .min_w_0()
+        .max_w_full()
+        .h(px(LINE))
         .items_center()
         .gap(px(10.))
         .children(head.repository.clone().map(quiet));
-    match &head.about {
+    let name = match &head.about {
         About::PullRequest {
             number,
             title,
@@ -72,11 +105,11 @@ pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
             author,
             base,
             checks,
-        } => row
+        } => name
             .child(quiet(words::reference(head.code.as_ref(), *number)))
             .child(strong(title.clone()))
             .children(words::by_whom_and_into(author.as_deref(), base.as_deref()).map(quiet))
-            .children(draft.then(|| quiet("draft".to_owned())))
+            .children(draft.then(|| quiet(words::DRAFT.to_owned())))
             .children(checks.map(|checks| {
                 let (icon, colour) = match checks {
                     ChecksMark::Passed => (Icon::Check, theme.green),
@@ -91,10 +124,33 @@ pub(super) fn named(head: &ChangeHead, theme: &Theme) -> Div {
                     .child(icon.in_colour(colour))
                     .child(quiet(words::checks(checks).to_owned()))
             })),
-        about @ (About::NotSaid | About::NoPullRequest { .. }) => row
-            .child(strong(head.change.branch.clone()))
-            .children(words::compared(about).map(quiet)),
-    }
+        About::NotSaid => name.child(strong(head.change.branch.clone())),
+        About::NoPullRequest { .. } => name
+            .child(
+                quiet(words::NO_PULL_REQUEST.to_owned())
+                    .debug_selector(|| "no-pull-request".to_owned()),
+            )
+            .child(strong(head.change.branch.clone()).debug_selector(|| "the-branch".to_owned())),
+    };
+    // What has no room beside the name goes to a line below it, and nobody sees that one.
+    let change = &head.change;
+    div()
+        .id(SharedString::from(format!(
+            "named:{}:{}",
+            change.repository, change.branch
+        )))
+        .flex()
+        .flex_wrap()
+        .content_start()
+        .min_w_0()
+        .h(px(LINE))
+        .line_height(px(LINE))
+        .overflow_hidden()
+        .gap_x(px(10.))
+        .debug_selector(|| "named".to_owned())
+        .child(name)
+        .children([against, as_of].into_iter().flatten())
+        .tooltip(move |window, cx| Tooltip::new(whole.clone()).build(window, cx))
 }
 
 /// The switch between one column and two: it says the one that a click goes to.

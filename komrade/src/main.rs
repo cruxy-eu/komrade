@@ -102,6 +102,11 @@ enum Commands {
         #[command(flatten)]
         args: cmd::AskArgs,
     },
+    /// Comments of the user on the code of a change
+    Stamp {
+        #[command(subcommand)]
+        command: StampCommands,
+    },
     /// Print what agents ask you, and which ones stand still in their terminals. For the user alone
     Questions {
         #[command(flatten)]
@@ -137,6 +142,9 @@ enum Commands {
         /// Wait for the user to answer the question of the agent, and print the answer for its hook
         #[arg(long)]
         waits: bool,
+        /// Wait next to an agent whose turn is over, and print what begins another one
+        #[arg(long, conflicts_with = "waits")]
+        wakes: bool,
     },
     /// Run the komrade daemon: the API server
     #[command(args_conflicts_with_subcommands = true)]
@@ -214,6 +222,20 @@ enum RadioCommands {
     Show {
         #[command(flatten)]
         args: cmd::RadioShowArgs,
+    },
+}
+
+#[derive(Subcommand)]
+enum StampCommands {
+    /// Say something to a stamp, where it stands on the code. It stays open. For the agent that it was sent to
+    Answer {
+        #[command(flatten)]
+        args: cmd::StampAnswerArgs,
+    },
+    /// Mark a stamp as resolved, once you did what it asks and committed it. For the agent that it was sent to
+    Resolve {
+        #[command(flatten)]
+        args: cmd::StampResolveArgs,
     },
 }
 
@@ -528,12 +550,21 @@ async fn carry_out(cli: Cli) -> ExitCode {
             RadioCommands::Show { args } => run(cmd::radio_show(args).await),
         },
         Commands::Ask { args } => run(cmd::ask(args).await),
+        Commands::Stamp { command } => match command {
+            StampCommands::Answer { args } => run(cmd::stamp_answer(args).await),
+            StampCommands::Resolve { args } => run(cmd::stamp_resolve(args).await),
+        },
         Commands::Questions { args } => run(cmd::questions(args).await),
         Commands::Answer { args } => run_waiting(cmd::answer(args).await),
         Commands::Journal { args } => run(cmd::journal(args).await),
         Commands::AgentWatch { args } => run(cmd::agent_watch(args).await),
-        Commands::Hook { cli, waits: false } => cmd::hook(cli).await,
-        Commands::Hook { cli, waits: true } => cmd::hook_that_waits(cli).await,
+        Commands::Hook {
+            cli, wakes: true, ..
+        } => cmd::hook_that_wakes(cli).await,
+        Commands::Hook {
+            cli, waits: true, ..
+        } => cmd::hook_that_waits(cli).await,
+        Commands::Hook { cli, .. } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {
             None => run(cmd::daemon(args).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
@@ -671,6 +702,7 @@ mod tests {
             "radio send",
             "radio list",
             "radio show",
+            "stamp resolve",
             "workspace add-repo",
         ] {
             let start = format!("komrade {taught}");

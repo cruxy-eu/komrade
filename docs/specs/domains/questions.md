@@ -54,7 +54,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Open, here** | I can answer it from the list. |
 | **Open, in its terminal** | It asks in its terminal alone: nobody would take an answer from here now. |
 | **Answered** | I answered from here, and its agent does not have it yet. |
-| **Over** | It ended, with how: answered from here, in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
+| **Over** | It ended, with how: answered from here, answered from here [with no agent there to read it](#who-works-on-while-it-asks), in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
 
 What I answered and where the question can be answered are two facts, and the list says both.
 So one that I answered and whose asker is silent says my answer, and that it asks in its terminal.
@@ -113,6 +113,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
   It ends when its agent has my answer, or when its agent is gone, also when the session stays.
   An answer that nobody has by then is first sent to the session as mail, at once, and the question ends as answered.
   When the session has ended too, nobody is left to have it: the question ends as one whose agent is gone, and [the log](#what-is-kept) has my answer.
+  When the session is there and no agent of komrade runs in it, the question ends as answered with nobody there to read it, and I am told: HQ says it in a [toast](hq.md#toasts), and the log says it for when I was away.
+  The mail stays, for an agent that starts there, and the log goes on saying how it was then.
   An agent that only ended its turn, or that I interrupted, is not gone, and one that was started again is another one, which asks again when it still wants to know.
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
@@ -137,7 +139,9 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
 - A command that waits for one that is over and that I answered is told the answer, also when its agent was gone before it had it.
 - The command ends when its agent does: it would print the answer to nobody.
 - After a restart the 45 seconds begin anew.
-- An agent whose turn is over is not [woken](../plan.md#b3-delivery) yet, so it has the answer in its next turn.
+- **An agent whose turn is over is woken by the answer.**
+  Its command runs in the background, and Claude Code begins a turn when that ends, which was seen after an hour too.
+  When no command waits any more, the mail with the answer [wakes it](walkie-talkie.md#who-is-woken).
 
 ### Another answer
 
@@ -157,6 +161,7 @@ The question stays over, and how it ended stays too.
 - **It is refused when it is too long for a message**, with how long it is.
 - **It is refused when it would reach nobody**: the session that asked has ended, or has no mail, as a free one.
   When the session ends before it has the mail, the log says that nobody was told.
+  When it goes to a session in which no agent of komrade runs, I am told as with a first answer.
 - **What cannot be undone takes none**, as its agent said when it asked.
 - *Assumed*: **an answer in the terminal cannot be changed from here.**
   It is what the agent says of its dialog, and has no answer from here that another one could name.
@@ -206,19 +211,23 @@ A CLI may number its dialogs anew in each start, and they are other questions al
 ## Who stands still in a terminal
 
 An agent that waits for me, and of which no question is on the list, is in the list all the same, as "asks in its terminal": with its question, a permission or a login that it needs.
+**An agent that has mail and could not be [woken](../architecture/agents.md#how-mail-reaches-an-agent) for it is there too**, until it goes on: I write anything to it, and it has its mail.
+It is there once: while a question of it is open that I did not answer, its mail has no row, because my answer begins a turn too.
+
 It is there after three seconds, because its question may be about to come, and each helper has a row of its own.
 It stays there while its session cannot be read, and a clock that is set back hides it for no longer than those three seconds.
 The dialog of a helper may be on no screen: it can be answered from the list, and its terminal shows nothing.
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
-It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more.
-For what no agent reports, as one that crashed, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
+It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more, or the mail that one goes on which could not be woken.
+For what no agent reports, as one that crashed or that began no turn for its mail, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
 It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**
 The list says whether it is known of every agent if it stands still.
 When a session cannot be read, or no look was through in time, there may be more than it names.
+The mail has a shorter time of its own, so that a slow one hides no permission and no login: its rows are missing then, until the next look.
 
 ## How I notice
 

@@ -13,13 +13,17 @@
 //! | [`WaitForMail`] | Waits until some is there, answered with [`Waited`]. |
 //! | [`TakeDelivery`] | Hands an agent its mail as it works, answered with [`Delivery`]. |
 //! | [`DeliveryPrinted`] | Says that a delivery was printed for its agent. |
+//! | [`WaitToWake`] | Waits until an agent that does nothing is to begin a turn for its mail, answered with [`Wake`]. |
 //! | [`ListSafehouses`] | Lists the safehouses of an address, answered with [`ListedSafehouses`]. |
 //! | [`Read`] | Reads one safehouse, answered with [`ReadSafehouse`]. |
 //! | [`ListMessages`] | Reads the messages of a [`Scope`] one after the other, for me alone, answered with [`ListedMessages`]. |
 //! | [`Mark`] | Marks what I was shown of a safehouse as read, for me alone. |
 //! | [`Messages`] | The kind of subject whose stream says that a scope has another message. |
 //! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
+//! | [`WAITS_WITHIN`] | How long the daemon holds a request that waits. |
 //! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
+
+use std::time::Duration;
 
 mod delivery;
 mod messages;
@@ -29,7 +33,7 @@ mod text;
 
 pub use delivery::{
     AgentProcess, Delivery, DeliveryError, DeliveryPrinted, HandedMail, Moment, Rest, TakeDelivery,
-    Takes, Turn, Unread, UnreadMessage,
+    Takes, Turn, Unread, UnreadMessage, WaitToWake, Wake,
 };
 use komrade_control_api::Feature;
 /// The names that mail speaks of, which its types carry.
@@ -51,6 +55,10 @@ pub use operation::{
 pub use text::{
     MailReference, MailReferenceError, MailText, MessageReference, MessageReferenceError,
 };
+
+/// How long the daemon holds a [`WaitForMail`] and a [`WaitToWake`] at most, before it answers that nothing came. A client
+/// gives such a request longer than that, or it takes a daemon that waits for one that gives no answer.
+pub const WAITS_WITHIN: Duration = Duration::from_secs(20);
 
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 

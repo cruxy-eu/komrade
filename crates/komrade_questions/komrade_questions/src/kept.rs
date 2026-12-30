@@ -38,7 +38,9 @@ impl KeptQuestion {
         ended: Option<(How, DateTime<Utc>)>,
     ) -> Result<Self, KeptQuestionError> {
         match (sent, ended) {
-            (None, Some((How::Answered, _))) => Err(KeptQuestionError::NoAnswer),
+            (None, Some((How::Answered | How::InItsMailbox, _))) => {
+                Err(KeptQuestionError::NoAnswer)
+            }
             (sent, None) => Ok(Self::Open { question, sent }),
             (sent, Some((how, at))) => Ok(Self::Over(Over {
                 question,

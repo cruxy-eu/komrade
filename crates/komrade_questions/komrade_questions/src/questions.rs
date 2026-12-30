@@ -69,6 +69,8 @@ pub struct Sent {
 pub enum How {
     /// Its agent has the answer from here.
     Answered,
+    /// Its session has the answer from here as mail, and no agent ran there then that would read it.
+    InItsMailbox,
     /// Its agent says that its dialog ended with this, or with an answer that is not known. That is what an agent says,
     /// and proves no decision of mine.
     InItsTerminal { given: Option<Given> },
@@ -1037,6 +1039,7 @@ impl Questions {
         };
         match mailed {
             Mailed::Sent => self.end(id, How::Answered, now.at, out),
+            Mailed::NobodyReads => self.end(id, How::InItsMailbox, now.at, out),
             Mailed::SessionEnded => self.end(id, How::AskerGone, now.at, out),
             Mailed::NoMailbox => {
                 // As below.
@@ -1370,7 +1373,8 @@ impl Questions {
     }
 
     /// Says who stands still when that is not what was said last. One of which a question is on the list is there with
-    /// that, unless it asked another one that is not, and a helper of an agent hides nothing of the agent itself.
+    /// that, unless it asked another one that is not, and a helper of an agent hides nothing of the agent itself. Mail that
+    /// waits for an agent is no second thing to do for it: my answer to its question begins a turn too.
     fn show_in_terminals(&mut self, now: Now, out: &mut Vec<Output>) {
         let is_of =
             |it: &InTerminal, of: &Asker| of.session == it.session && of.helper == it.helper;
@@ -1382,9 +1386,16 @@ impl Questions {
                 && open.any(|of| is_of(it, of))
                 && !not_taken.any(|of| is_of(it, of))
         };
+        let is_asked_something = |it: &InTerminal| {
+            let mut open = self.held.iter().filter(|it| it.open.sent.is_none());
+            it.on == StandsStillOn::Mail
+                && open.any(|of| of.open.question.asker.session == it.session)
+        };
         let seen = self.in_terminals.iter();
         let shown = seen.filter(|it| it.stands_for(now) >= self.config.stands_still_for);
-        let shown = shown.map(|it| &it.who).filter(|it| !has_its_question(it));
+        let shown = shown
+            .map(|it| &it.who)
+            .filter(|it| !has_its_question(it) && !is_asked_something(it));
         let shown = StandStill {
             all: shown.cloned().collect(),
             terminals: self.terminals,
@@ -1464,7 +1475,9 @@ impl How {
             Self::NotKnown | Self::AskerGone => Says::ThatItIsOver,
             Self::WentOn => Says::ThatNothingWasAnswered,
             Self::InItsTerminal { given: None } => Says::ThatItWasAnswered,
-            Self::Answered | Self::InItsTerminal { given: Some(_) } => Says::WithWhatItWasAnswered,
+            Self::Answered | Self::InItsMailbox | Self::InItsTerminal { given: Some(_) } => {
+                Says::WithWhatItWasAnswered
+            }
         }
     }
 }
@@ -2394,8 +2407,8 @@ mod tests {
         assert!(out.contains(&Output::WakeIn(Duration::ZERO)), "{out:?}");
         let out = questions.handle(Input::TimePassed, at(2));
         assert!(letter(&out).is_some());
-        let out = questions.handle(mailed(Mailed::Sent), at(3));
-        assert_eq!(how(&out), Some(&How::Answered));
+        let out = questions.handle(mailed(Mailed::NobodyReads), at(3));
+        assert_eq!(how(&out), Some(&How::InItsMailbox));
     }
 
     #[test]
@@ -3376,6 +3389,17 @@ mod tests {
         assert_eq!(questions.stand_still().all, all);
         questions.handle(sees(&[]), at(6));
         assert_eq!(questions.stand_still().all, []);
+    }
+
+    #[test]
+    fn an_agent_whose_question_is_open_has_no_second_row_for_its_mail() {
+        let mail = [stands(None, StandsStillOn::Mail, at(0).at)];
+
+        let (mut questions, _) = after(vec![(4, sees(&mail))]);
+        assert_eq!(questions.stand_still().all, []);
+
+        questions.handle(looked(StillAsks::WentOn), at(5));
+        assert_eq!(questions.stand_still().all, mail);
     }
 
     #[test]

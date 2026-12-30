@@ -61,7 +61,7 @@ A Komrade has several.
 | Journal | An entry of the [journal](journal.md) matches its filter. | A task became ready in `komrade`. A pull request opened in `platform`. |
 
 - **Mail always wakes it**, unless it is paused.
-  A note waits for its next wake, as a note does for every agent.
+  A note of an agent waits for its next wake, as it does for every agent.
 - *Assumed*: **a journal trigger matches what is of its own factory**, and what is of none, such as a machine that stopped answering.
 - **A trigger may name a project of its factory.**
   A journal trigger then matches only that project's entries.

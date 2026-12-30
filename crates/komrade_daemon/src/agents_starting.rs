@@ -12,13 +12,23 @@ use tokio::sync::oneshot;
 
 /// They are in memory alone, each for as long as its [`Expected`] is there: nothing of a first message is kept.
 #[derive(Default)]
-pub(crate) struct AgentsStarting(Mutex<BTreeMap<SessionId, Waiting>>);
+pub(crate) struct AgentsStarting {
+    asked: Mutex<BTreeMap<SessionId, Waiting>>,
+    /// Those that go on with a conversation, once for each [`GoesOn`]. They ask for nothing.
+    going_on: Mutex<Vec<SessionId>>,
+}
 
 struct Waiting {
     agent: AgentToStart,
     ticket: StartTicket,
     /// Hears that the agent was taken, or why it does not start.
     answer: oneshot::Sender<Result<(), String>>,
+}
+
+/// An agent goes on in a session, or may, until this is dropped.
+pub(crate) struct GoesOn {
+    starting: Arc<AgentsStarting>,
+    session: SessionId,
 }
 
 /// An agent that is to be taken. It is forgotten when this is dropped.
@@ -48,6 +58,20 @@ impl AgentsStarting {
         }
     }
 
+    /// Says that an agent goes on in `session`, for as long as what this returns is there.
+    pub(crate) fn goes_on(self: &Arc<Self>, session: SessionId) -> GoesOn {
+        self.going_on().push(session.clone());
+        GoesOn {
+            starting: Arc::clone(self),
+            session,
+        }
+    }
+
+    /// Whether an agent is about to start in `session`: its command was typed there, or is, and did not take it yet.
+    pub(crate) fn is_pending(&self, session: &SessionId) -> bool {
+        self.waiting().contains_key(session) || self.going_on().contains(session)
+    }
+
     /// Hands the agent out once. Whoever has no right to it takes it from nobody either.
     pub(crate) fn take(
         &self,
@@ -69,7 +93,11 @@ impl AgentsStarting {
     }
 
     fn waiting(&self) -> MutexGuard<'_, BTreeMap<SessionId, Waiting>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn going_on(&self) -> MutexGuard<'_, Vec<SessionId>> {
+        self.going_on.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -88,6 +116,15 @@ impl Expected {
                  there"
                     .to_owned(),
             ),
+        }
+    }
+}
+
+impl Drop for GoesOn {
+    fn drop(&mut self) {
+        let mut going_on = self.starting.going_on();
+        if let Some(at) = going_on.iter().position(|it| *it == self.session) {
+            going_on.swap_remove(at);
         }
     }
 }
@@ -140,6 +177,24 @@ mod tests {
             Err(TakeAgentStartError::NothingAsked)
         );
         assert_eq!(expected.within(SOON).await, Ok(()));
+    }
+
+    #[test]
+    fn an_agent_is_pending_until_it_is_taken_and_one_that_goes_on_until_that_is_let_go() {
+        let starting = Arc::new(AgentsStarting::default());
+        assert!(!starting.is_pending(&id()));
+
+        let expected = starting.expect(id(), agent());
+        assert!(starting.is_pending(&id()));
+        starting.take(take(expected.ticket(), None)).unwrap();
+        assert!(!starting.is_pending(&id()));
+
+        let goes_on = [starting.goes_on(id()), starting.goes_on(id())];
+        let [first, second] = goes_on;
+        drop(first);
+        assert!(starting.is_pending(&id()), "it was started again since");
+        drop(second);
+        assert!(!starting.is_pending(&id()));
     }
 
     #[tokio::test]

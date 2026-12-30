@@ -10,22 +10,25 @@ use std::time::Duration;
 use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage, Token};
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
-    Output, Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer,
+    NotProven, Output, Proofs, Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer,
     SubjectSnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
 use komrade_hq::follow::{self, Arrived, Effects, FollowConfiguration};
 use komrade_hq::hq::{Command, Effect, Hq, Input, View, fixtures};
-use komrade_hq_change::{ChangeCommand, ChangeView, Extent, FetchFailure};
+use komrade_hq_change::{
+    ChangeCommand, ChangeView, Extent, FetchFailure, MarksNote, Shows, TreeRow,
+};
 use komrade_hq_inbox::{InboxCommand, WorkspaceEnd};
 use komrade_hq_mail::replies::{RepliesInput, ReplyCommand};
 use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_shell::{
-    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
+    ToastButton, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -69,6 +72,26 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
 
+#[path = "follow/stamps.rs"]
+mod stamps;
+
+/// No agent runs the app.
+struct NoAgentAsks;
+
+impl Proofs for NoAgentAsks {
+    async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+        Err(NotProven::DoesNotHold {
+            reason: "this daemon gives out no tokens".to_owned(),
+        })
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
+    }
+}
+
+/// As many bytes as one message to an agent has here.
+const LONGEST_MESSAGE: usize = 64 * 1024;
 const WIDGETS: &str = "example.com/acme/widgets";
 const PROJECT: &str = "configured-project:acme/widgets";
 const BRANCH: &str = "feature/one";
@@ -199,8 +222,10 @@ fn serve_with_clones(
         clones: clones.clone(),
         stores: MemoryStores::new(),
     };
-    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
+    let (review, _events) =
+        ReviewServer::start(memory, RunId::from_random_bits(run), LONGEST_MESSAGE);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane.mount_subject(review).unwrap();
@@ -528,6 +553,78 @@ async fn a_file_that_i_open_whole_is_read_in_the_clone_of_review() {
         _ => false,
     };
     app.until(is_whole).await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn after_i_have_seen_a_change_only_what_a_push_made_new_is_listed_and_a_viewed_file_stays_so()
+{
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row_on_the_branch("one")]));
+    let feed = MemoryFeed::new(forge(), [pull_request()]);
+    let pushed = CommitId::new(&"2".repeat(40)).unwrap();
+    // As git writes it: the names of the contents say that both heads are compared with the same base.
+    let mode = "new file mode 100644\n";
+    let mut seen = held_head();
+    let named = format!("{mode}index 0000000..1234567\n");
+    seen.diff.patch = seen.diff.patch.replace(mode, &named);
+    let mut next = seen.clone();
+    next.range.head = pushed.clone();
+    next.diff.commits.push(Commit {
+        id: pushed.clone(),
+        ..next.diff.commits[0].clone()
+    });
+    let more = seen.diff.patch.replace("NOTES.md", "MORE.md");
+    next.diff.patch.push_str(&more);
+    let clones = MemoryClones::new([seen, next]);
+    let server = serve_with_clones(&socket, FIRST_RUN, &rows, &feed, &clones);
+    let mut app = App::open(&socket);
+    let marks = |view: &View| view.side.marks.clone();
+    app.until(|view| marks(view).is_some()).await;
+
+    let viewed = Command::Change(ChangeCommand::ToggleViewed);
+    app.take(Input::Command(viewed), nine());
+    app.until(|view| marks(view).is_some_and(|it| it.viewed == 1))
+        .await;
+    let seen = Command::Change(ChangeCommand::MarkSeen);
+    app.take(Input::Command(seen), nine());
+    let nothing_new = Some(MarksNote::NothingNew);
+    app.until(|view| marks(view).is_some_and(|it| it.note == nothing_new))
+        .await;
+
+    feed.set([PullRequestSummary {
+        head_commit: pushed,
+        ..pull_request()
+    }]);
+    let view = app
+        .until(|view| marks(view).is_some_and(|it| it.new == Some(1)))
+        .await;
+
+    let marks = marks(&view).expect("files that changed");
+    assert_eq!((marks.viewed, marks.files), (1, 2));
+    assert_eq!(marks.shows, Shows::All, "I am at a file that is not new");
+
+    let new = ChangeCommand::Show { shows: Shows::New };
+    app.take(Input::Command(Command::Change(new)), nine());
+    let ChangeView::Files(files) = app.hq.view().change else {
+        panic!("the files of the change");
+    };
+    let [TreeRow::File(only)] = &files.tree.rows[..] else {
+        panic!("one file is listed, and not {:?}", files.tree.rows);
+    };
+    assert_eq!(only.path.as_str(), "MORE.md");
+
+    // The push made a commit new as well, which the card of the change counts.
+    let is_unread = |view: &View| {
+        let groups = view.inbox.groups.iter();
+        let mut tiles = groups.flat_map(|group| group.tiles());
+        tiles.any(|tile| tile.dot.is_some())
+    };
+    app.until(is_unread).await;
+    let seen = Command::Change(ChangeCommand::MarkSeen);
+    app.take(Input::Command(seen), nine());
+    app.until(|view| !is_unread(view)).await;
     server.stop().await;
 }
 
@@ -943,7 +1040,7 @@ fn serve_sessions(
         stores: MemoryStores::new(),
     };
     let run = RunId::from_random_bits(run);
-    let (review, _events) = ReviewServer::start(memory, run);
+    let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
     let seen = komrade_sessions_server::SessionsSeen {
         sessions: ids
             .iter()
@@ -971,6 +1068,7 @@ fn serve_sessions(
     };
     let sessions = SessionsServer::new(context, run);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane.mount(sessions.clone()).unwrap();
@@ -1408,7 +1506,9 @@ async fn said_over(
         clones: MemoryClones::default(),
         stores: MemoryStores::new(),
     };
-    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN));
+    let (review, _events) =
+        ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN), LONGEST_MESSAGE);
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
@@ -1540,7 +1640,13 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
 
         let toast = said_of_an_adoption(plane).await;
         assert_eq!((toast.tone, toast.reason), (tone, says));
-        assert_eq!(toast.button.map(|button| button.copies), copies);
+        assert_eq!(
+            toast.button.map(|button| match button {
+                ToastButton::Copies(button) => button.copies,
+                ToastButton::Shows { label } => panic!("it copies, and is not {label}"),
+            }),
+            copies
+        );
         let path = DIRECTORY.into();
         assert_eq!(
             adoptions.recv().await,
@@ -2136,8 +2242,10 @@ async fn the_tabs_are_laid_out_as_the_daemon_keeps_them_and_one_that_i_close_is_
         clones: MemoryClones::default(),
         stores: MemoryStores::new(),
     };
-    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN));
+    let (review, _events) =
+        ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN), LONGEST_MESSAGE);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane.mount(keeping.clone()).unwrap();
@@ -2428,7 +2536,8 @@ async fn claude_is_told_the_text_of_an_issue_and_starts_without_it_on_a_daemon_t
                 clones: MemoryClones::default(),
                 stores: MemoryStores::new(),
             };
-            let (review, _events) = ReviewServer::start(memory, run);
+            let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
+            plane.prove_with(NoAgentAsks);
             plane.mount(review).unwrap();
         }
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
@@ -2649,7 +2758,7 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
     };
     app.take(Input::Replies(RepliesInput::Command(send)), nine());
 
-    let first = next_of(&mut app, &mut replies).await;
+    let first = next_of(&mut replies).await;
     assert_eq!(first.message, MessageReference::Id(message));
     assert_eq!(first.body.as_str(), "Yes");
     let id = first.request.as_str();
@@ -2664,28 +2773,15 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
         chrono::Utc::now() + chrono::TimeDelta::hours(1),
     );
 
-    let second = next_of(&mut app, &mut replies).await;
+    let second = next_of(&mut replies).await;
     assert_eq!(second, first);
 }
 
-/// The next reply that reaches the daemon.
-async fn next_of(
-    app: &mut App,
-    replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>,
-) -> ReplyToMail {
-    let next = async {
-        loop {
-            tokio::select! {
-                reply = replies.recv() => return reply.expect("the daemon runs"),
-                arrived = app.inputs.next() => {
-                    let arrived = arrived.expect("the tasks run");
-                    app.take(arrived.input, arrived.at);
-                }
-            }
-        }
-    };
-    let next = tokio::time::timeout(PATIENCE, next).await;
-    next.expect("a reply")
+/// The next reply that reaches the daemon. What the tasks bring meanwhile stays where it is: the answer may be there
+/// already, and [`comes_back`] waits for it.
+async fn next_of(replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>) -> ReplyToMail {
+    let next = tokio::time::timeout(PATIENCE, replies.recv()).await;
+    next.expect("a reply").expect("the daemon runs")
 }
 
 /// Takes what the tasks bring until something came of a reply.

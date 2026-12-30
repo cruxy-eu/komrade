@@ -28,6 +28,9 @@ pub struct Row {
     /// How I stand with the change of its branch, for the head that counts.
     /// `None` when the row names no branch, the change has no head to read, or no head counts.
     pub state: Option<ReadState>,
+    /// How many threads on the change of its branch a session answered, which wait for me. It makes nothing unread, and is
+    /// 0 when no head counts.
+    pub answered: usize,
     /// There for a worktree that a project has and that is no workspace of it, and for no other row.
     pub adoption: Option<Adoption>,
     /// There for a workspace: the other repositories of its project that I may add to it now.
@@ -335,12 +338,21 @@ impl Arranged<'_, '_> {
             full_title: stated.full_title.clone(),
             folders: Vec::new(),
             state: self.state_of(stated.branch().map(|(change, _)| change)),
+            answered: self.answered_in(stated.branch().map(|(change, _)| change)),
             adoption: stated.adoption,
             can_join: stated.can_join.clone(),
             badges: stated.badges.clone(),
             attachments: self.attachments(stated),
             children,
             changed_at: None,
+        }
+    }
+
+    /// How many threads of `change` wait for me, in an inbox that a head counts for.
+    fn answered_in(&self, change: Option<&ChangeId>) -> usize {
+        match (change, self.unread) {
+            (Some(change), Some(_)) => self.changes.answered(change),
+            (None, _) | (_, None) => 0,
         }
     }
 
@@ -400,6 +412,7 @@ impl Arranged<'_, '_> {
             full_title: None,
             folders: Vec::new(),
             state: self.state_of(Some(change)),
+            answered: self.answered_in(Some(change)),
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -563,6 +576,7 @@ impl Arranged<'_, '_> {
             full_title: None,
             folders: Vec::new(),
             state: self.state_of(Some(change)),
+            answered: self.answered_in(Some(change)),
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),

@@ -6,7 +6,7 @@ use std::sync::Arc;
 use chrono::TimeDelta;
 use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
-use komrade_walkie_talkie_api::MailText;
+use komrade_walkie_talkie_api::{MailText, Reaches};
 
 use super::draft::{Draft, Drafts, RequestNumber, Sending, Standing};
 
@@ -43,7 +43,9 @@ pub enum RepliesInput {
 /// What came of a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-    Sent,
+    Sent {
+        reaches: Reaches,
+    },
     /// The daemon says that it was not sent, and why. The same request will not be either.
     Refused {
         reason: String,
@@ -63,9 +65,10 @@ pub enum Outcome {
 }
 
 /// Whether what I sent is what it was sent as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Came {
-    AsSent,
+    /// With who reads it now, if anybody does.
+    AsSent { reaches: Reaches },
     /// It was on its way when I [let go](ReplyCommand::LetGo) of it.
     AfterILetGo,
 }
@@ -202,7 +205,7 @@ impl Replies {
     ) -> Option<RepliesEvent> {
         if let Some(message) = self.let_go.remove(&request) {
             let came = Came::AfterILetGo;
-            let is_sent = matches!(outcome, Outcome::Sent | Outcome::Damaged { .. });
+            let is_sent = matches!(outcome, Outcome::Sent { .. } | Outcome::Damaged { .. });
             return is_sent.then_some(RepliesEvent::Sent { message, came });
         }
         let drafts = Arc::make_mut(&mut self.drafts.0);
@@ -215,10 +218,10 @@ impl Replies {
         let (message, draft) = drafts.iter_mut().find(|(_, draft)| is_it(draft))?;
         let may_be_sent = matches!(draft.standing, Standing::MayBeSent { .. });
         match outcome {
-            Outcome::Sent => {
+            Outcome::Sent { reaches } => {
                 let message = message.clone();
                 drafts.remove(&message);
-                let came = Came::AsSent;
+                let came = Came::AsSent { reaches };
                 return Some(RepliesEvent::Sent { message, came });
             }
             // An earlier try may have sent it, and only the daemon knows.

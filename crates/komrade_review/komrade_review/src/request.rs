@@ -3,7 +3,10 @@
 use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
+use crate::commits::CommitRange;
+use crate::contracts::ReadError;
 use crate::item::{ItemText, ItemTextError};
+use crate::marks::ViewState;
 use crate::pull_request::CheckedBranch;
 use crate::vocabulary::CommitId;
 
@@ -28,10 +31,30 @@ impl Ticket {
 pub enum Request {
     /// Ask the forge of `repository` now, or every forge.
     Refresh { repository: Option<Repository> },
-    /// Set the read mark of `change` to `head`: the head I had on the screen.
-    MarkRead { change: ChangeId, head: CommitId },
-    /// Remove the read mark of `change`.
-    MarkUnread { change: ChangeId },
+    /// Set the read mark of `change` to `head`, the head I had on the screen, when it `moves` there.
+    MarkRead {
+        change: ChangeId,
+        head: CommitId,
+        moves: MarkMoves,
+    },
+    /// Remove the read mark of `change`, or only when it is at `from`.
+    MarkUnread {
+        change: ChangeId,
+        from: Option<CommitId>,
+    },
+    /// Set the seen mark of `change` to `seen`: the head I had on the screen, and the commit it was compared with there.
+    MarkSeen { change: ChangeId, seen: CommitRange },
+    /// Remove the seen mark of `change`.
+    UnmarkSeen { change: ChangeId },
+    /// Mark the file at `path` of `change` as viewed, as it is `at` the head I had on the screen, compared with the commit
+    /// it was compared with there.
+    MarkViewed {
+        change: ChangeId,
+        at: CommitRange,
+        path: String,
+    },
+    /// Remove the viewed mark of the file at `path` of `change`.
+    UnmarkViewed { change: ChangeId, path: String },
     /// Ask the forges now how the pull request of each of `branches` stands, also of one that review does not know.
     CheckPullRequests { branches: Vec<ChangeId> },
     /// Ask the forge of `repository` now for the text of the pull request or the issue that has `number` there.
@@ -41,14 +64,41 @@ pub enum Request {
     },
 }
 
+/// Where a read mark that is there may go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkMoves {
+    /// To any head, also to one from before.
+    Anywhere,
+    /// To a head that holds commits past it. At any other one it stays where it is.
+    Forward,
+    /// To any head, but only while it is at this one. Without any mark none is set.
+    From(CommitId),
+}
+
+/// What came of [`Request::MarkRead`]. The mark stayed when both are the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedRead {
+    /// The read mark before, which there may not have been.
+    pub was: Option<CommitId>,
+    /// Where it is now, which is not the head that was asked for when it stayed.
+    pub is: Option<CommitId>,
+}
+
 /// What review answers a [`Request`] with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Refreshed(Result<(), RefreshError>),
-    /// The read mark that `mark-read` replaced, which there may not have been.
-    MarkedRead(Result<Option<CommitId>, MarkError>),
+    MarkedRead(Result<MarkedRead, MarkError>),
     /// The read mark that `mark-unread` removed, which there may not have been.
     MarkedUnread(Result<Option<CommitId>, MarkError>),
+    /// The seen mark that `mark-seen` replaced, which there may not have been.
+    MarkedSeen(Result<Option<CommitRange>, MarkSeenError>),
+    /// The seen mark that `unmark-seen` removed, which there may not have been.
+    UnmarkedSeen(Result<Option<CommitRange>, MarkError>),
+    /// Whether the file was viewed before `mark-viewed`.
+    MarkedViewed(Result<ViewState, MarkViewedError>),
+    /// Whether the file was viewed before `unmark-viewed`.
+    UnmarkedViewed(Result<ViewState, MarkViewedError>),
     /// Each branch that was asked about, in the order it was asked in.
     PullRequestsChecked(Vec<CheckedBranch>),
     ItemTextRead(Result<ItemText, ItemTextError>),
@@ -60,6 +110,36 @@ pub enum MarkError {
     /// Review holds no such change: no checkout has its branch, and no forge an open pull request of it.
     #[error("review knows no change `{change}`")]
     UnknownChange { change: ChangeId },
+}
+
+/// Why review set no seen mark.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MarkSeenError {
+    /// As [`MarkError::UnknownChange`].
+    #[error("review knows no change `{change}`")]
+    UnknownChange { change: ChangeId },
+    /// What the change was at that head could not be read in review's clone, so nothing could be compared with it later.
+    #[error("what the change was at `{head}` was not read: {error}")]
+    NotRead { head: CommitId, error: ReadError },
+}
+
+/// Why review set or removed no viewed mark.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum MarkViewedError {
+    /// As [`MarkError::UnknownChange`].
+    #[error("review knows no change `{change}`")]
+    UnknownChange { change: ChangeId },
+    /// Nobody looks at the change, or its commits are not there.
+    #[error("review does not hold the files of `{change}` now")]
+    NoFiles { change: ChangeId },
+    /// It was pushed since it was on the screen.
+    #[error("the change is at `{now}` now, and not at `{head}` any more")]
+    AnotherHead { head: CommitId, now: CommitId },
+    /// The same head is another change by now: it is compared with something else.
+    #[error("the change is compared with `{now}` now, and not with `{base}` any more")]
+    AnotherBase { base: CommitId, now: CommitId },
+    #[error("the change has no file `{path}`")]
+    NoSuchFile { path: String },
 }
 
 /// Why review did not refresh.

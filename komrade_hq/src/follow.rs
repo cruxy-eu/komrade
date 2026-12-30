@@ -21,7 +21,10 @@ use komrade_control_client::{
     StreamError, SubjectStreamError,
 };
 use komrade_fleet_client::FleetClient;
-use komrade_hq_change::{ChangeMessage, FilesMessage, NotRead};
+use komrade_hq_change::{
+    ChangeMark, ChangeMessage, FilesMessage, Mailed, Mailing, MarkWas, NotMarked, NotRead,
+    NotWritten, Since, Take, Write, Wrote,
+};
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
@@ -35,15 +38,15 @@ use komrade_questions_client::{
     Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
 };
 use komrade_review_client::{
-    ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
-    Timestamp, Unread,
+    ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, MarkedRead, ReadFile,
+    Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
 };
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
 };
 use komrade_walkie_talkie_client::{
-    MarkError, MessageReference, MessagesError, Reply, Scope, SendError as ReplyError,
-    WalkieTalkieClient,
+    MailText, MarkError, MessageReference, MessagesError, Reply, Scope, Send,
+    SendError as ReplyError, SendKind, WalkieTalkieClient,
 };
 use komrade_workspaces_client::{
     AddRepository, AdoptWorktree, AdoptWorktreeError, ArchiveWorkspace, Consent, EndWorkspaceError,
@@ -56,6 +59,7 @@ use tokio::task::JoinHandle;
 use crate::attached::Attached;
 use crate::hq::{Effect, Input};
 use crate::starting::{Starting, failure, refused_with};
+use crate::unread::nobody_reads;
 
 /// How the app reaches review.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -420,7 +424,9 @@ async fn serve(
                 };
                 tokio::spawn(async move {
                     let outcome = match mail.reply(&reply).await {
-                        Ok(Ok(_)) => Outcome::Sent,
+                        Ok(Ok(sent)) => Outcome::Sent {
+                            reaches: sent.reaches,
+                        },
                         Ok(Err(error)) => not_replied(&error),
                         Err(unsent) => reply_unsent(&unsent),
                     };
@@ -553,6 +559,7 @@ async fn serve(
                         repository: change.repository.clone(),
                         branch: change.branch.clone(),
                         head,
+                        moves: MarkMoves::Anywhere,
                     };
                     match review.mark_read(mark).await {
                         Ok(Ok(_)) => {}
@@ -564,6 +571,33 @@ async fn serve(
                         }
                     }
                 });
+            }
+            Effect::Draft(write) => {
+                let (review, mail) = (review.clone(), mail.clone());
+                let (requests, socket) = (requests.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let written = drafted(&review, &mail, &requests, write, &socket).await;
+                        if let Err(why) = &written {
+                            tracing::warn!("review did not write on the code: {why:?}");
+                        }
+                        Input::Drafted(written)
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::MarkChange(mark) => {
+                let (review, socket) = (review.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let marked = marked(&review, mark, &socket).await;
+                        if let Err(why) = &marked {
+                            tracing::warn!("review marked nothing: {why:?}");
+                        }
+                        Input::Marked(marked)
+                    }
+                    .boxed(),
+                );
             }
             Effect::ReadFile { change, head, path } => {
                 let (review, socket) = (review.clone(), configuration.socket.clone());
@@ -578,10 +612,7 @@ async fn serve(
                             Ok(read) => read.map_err(NotRead::Refused),
                             Err(error) => Err(NotRead::NotAnswered {
                                 reason: match &*error {
-                                    SendError::Unavailable { .. } => {
-                                        "the daemon runs, but its review does not. Its log says why."
-                                            .to_owned()
-                                    }
+                                    SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
                                     error => not_answered(error, &socket, "read a whole file"),
                                 },
                             }),
@@ -616,6 +647,10 @@ async fn serve(
             Effect::Paste => {
                 // The window reads the clipboard itself.
                 tracing::error!("the tasks that reach review were asked for the clipboard");
+            }
+            Effect::OpenPage { .. } => {
+                // The window opens it itself.
+                tracing::error!("the tasks that reach review were asked to open a page");
             }
             Effect::Copy { .. } => {
                 // The window puts what I copy on the clipboard itself.
@@ -962,6 +997,182 @@ async fn end_workspace(
         }),
         Ok(Err(refused)) => EndOutcome::Failed(refused_with(&refused)),
         Err(error) => EndOutcome::Failed(failure(&error, socket, "archive or remove a workspace")),
+    }
+}
+
+/// Why review answers nothing while the daemon runs.
+const REVIEW_IS_NOT_THERE: &str = "the daemon runs, but its review does not. Its log says why.";
+
+/// Has review set or take back `mark`, and says what was there before.
+async fn marked(
+    review: &ReviewClient,
+    mark: ChangeMark,
+    socket: &Path,
+) -> Result<MarkWas, NotMarked> {
+    let answered = match mark {
+        ChangeMark::Seen(mark) => {
+            let seen = review.mark_seen(mark).await;
+            seen.map(|it| it.map(MarkWas::Seen).map_err(NotMarked::NotSeen))
+        }
+        ChangeMark::NotSeen(mark) => {
+            let unmarked = review.unmark_seen(mark).await;
+            unmarked.map(|it| it.map(MarkWas::Seen).map_err(NotMarked::NotUnseen))
+        }
+        ChangeMark::Read(mark) => {
+            let read = review.mark_read(mark).await;
+            let went = |MarkedRead { was, is }| MarkWas::Read { was, is };
+            read.map(|it| it.map(went).map_err(NotMarked::NotRead))
+        }
+        ChangeMark::NotRead(mark) => {
+            let unread = review.mark_unread(mark).await;
+            let went = |was| MarkWas::Read { was, is: None };
+            unread.map(|it| it.map(went).map_err(NotMarked::NotUnread))
+        }
+        ChangeMark::Viewed(mark) => {
+            let viewed = review.mark_viewed(mark).await;
+            viewed.map(|it| it.map(MarkWas::Viewed).map_err(NotMarked::NotViewed))
+        }
+        ChangeMark::NotViewed(mark) => {
+            let unmarked = review.unmark_viewed(mark).await;
+            unmarked.map(|it| it.map(MarkWas::Viewed).map_err(NotMarked::NotViewed))
+        }
+    };
+    answered.unwrap_or_else(|error| {
+        Err(NotMarked::NotAnswered {
+            reason: match &*error {
+                SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
+                error => not_answered(error, socket, "mark the change"),
+            },
+        })
+    })
+}
+
+/// Has review do `write` with what I write on the code, or the mail take it to an agent. `requests` starts every request
+/// of this window.
+async fn drafted(
+    review: &ReviewClient,
+    mail: &WalkieTalkieClient,
+    requests: &str,
+    write: Write,
+    socket: &Path,
+) -> Result<Wrote, NotWritten> {
+    let answered = match write {
+        Write::Add(add) => {
+            let changed = review.add_comment(add).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
+        }
+        Write::Change(change) => {
+            let changed = review.change_comment(change).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
+        }
+        Write::Delete(delete) => {
+            let deleted = review.delete_comment(delete).await;
+            deleted.map(|it| it.map(|it| Wrote::Deleted(Box::new(it))))
+        }
+        Write::Restore(restore) => {
+            let changed = review.restore_comment(restore).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
+        }
+        Write::Resolve(resolve) => {
+            let resolved = review.resolve_thread(resolve).await;
+            resolved.map(|it| it.map(|it| Wrote::Resolved(Box::new(it))))
+        }
+        Write::Reopen(reopen) => {
+            let changed = review.reopen_thread(reopen).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
+        }
+        Write::Take(Take {
+            change,
+            request,
+            to,
+        }) => {
+            // The mail has the replies of this window under numbers alone.
+            let request = format!("{requests}-s{request}");
+            let take = TakeCommentsToSend {
+                repository: change.repository,
+                branch: change.branch,
+                request: request.clone(),
+                address: to,
+            };
+            let taken = review.take_comments_to_send(take).await;
+            taken.map(|it| {
+                it.map(|sending| Wrote::Taken {
+                    since: match sending.request == request {
+                        true => Since::Now,
+                        false => Since::Before,
+                    },
+                    sending: Box::new(sending),
+                })
+            })
+        }
+        Write::Mail(mailing) => return Ok(Wrote::Mailed(mailed(mail, &mailing).await)),
+        Write::End(end) => {
+            let ended = review.end_sending(end).await;
+            ended.map(|it| it.map(Wrote::Ended))
+        }
+    };
+    match answered {
+        Ok(wrote) => wrote.map_err(NotWritten::Refused),
+        Err(error) => Err(NotWritten::NotAnswered {
+            reason: match &*error {
+                SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
+                error => not_answered(error, socket, "write on the code"),
+            },
+        }),
+    }
+}
+
+/// Mails what was taken, as a note. The same one again is sent once, so all of it comes from what was taken.
+async fn mailed(mail: &WalkieTalkieClient, mailing: &Mailing) -> Mailed {
+    let (subject, body) = as_mail(mailing.sending.text.as_str());
+    let send = Send {
+        request: mailing.sending.request.clone(),
+        to: mailing.sending.address.to_string(),
+        kind: SendKind::Note,
+        subject,
+        body,
+        near: None,
+        r#in: None,
+    };
+    match mail.send(&send).await {
+        Ok(Ok(sent)) => Mailed::Sent {
+            message: sent.id,
+            nobody_reads: nobody_reads(&sent.reaches),
+        },
+        Ok(Err(error)) => not_mailed(&error),
+        // Also when nobody was reached now: an earlier try may have been.
+        Err(unsent) => Mailed::NotKnown {
+            reason: unsent.to_string(),
+        },
+    }
+}
+
+/// What `error` of the mail says of a message that was taken.
+fn not_mailed(error: &ReplyError) -> Mailed {
+    // Nobody else has this request, so what it was used for is this message, cut in another way by another version.
+    if let ReplyError::RequestUsed { .. } = error {
+        return Mailed::Damaged;
+    }
+    match not_replied(error) {
+        Outcome::Damaged { .. } => Mailed::Damaged,
+        Outcome::Refused { reason } => Mailed::Refused { reason },
+        Outcome::Sent { .. } | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => {
+            Mailed::NotKnown {
+                reason: error.to_string(),
+            }
+        }
+    }
+}
+
+/// As many characters of the first line as the subject of a message has room for.
+const LONGEST_SUBJECT: usize = 200;
+
+/// `text` as a message: its first line is what that is about.
+fn as_mail(text: &str) -> (MailText, MailText) {
+    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
+    match first.char_indices().nth(LONGEST_SUBJECT) {
+        None => (MailText::new(first), MailText::new(rest)),
+        Some((end, _)) => (MailText::new(&first[..end]), MailText::new(text)),
     }
 }
 
@@ -1543,6 +1754,28 @@ fn refusal_of_what_waits(error: &StreamError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_message_whose_request_the_mail_has_already_counts_as_sent() {
+        let used = ReplyError::RequestUsed {
+            request: "hq-12345678".to_owned(),
+        };
+        assert_eq!(not_mailed(&used), Mailed::Damaged);
+        let gone = ReplyError::NoAddress;
+        assert!(matches!(not_mailed(&gone), Mailed::Refused { .. }));
+    }
+
+    #[test]
+    fn the_first_line_of_what_was_taken_is_the_subject_of_its_message() {
+        let (subject, body) = as_mail("2 stamps on komrade#104, at 4be1c07.\nRead all of them.");
+        assert_eq!(subject.as_str(), "2 stamps on komrade#104, at 4be1c07.");
+        assert_eq!(body.as_str(), "Read all of them.");
+
+        let long = format!("{}\nRead it.", "é".repeat(LONGEST_SUBJECT + 1));
+        let (subject, body) = as_mail(&long);
+        assert_eq!(subject.as_str().chars().count(), LONGEST_SUBJECT);
+        assert_eq!(body.as_str(), long, "nothing of it is lost");
+    }
 
     #[test]
     fn a_reply_that_the_daemon_could_not_read_was_not_sent() {
