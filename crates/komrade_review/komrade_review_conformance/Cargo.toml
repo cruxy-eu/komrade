@@ -9,7 +9,9 @@ description = "What every store of review does, as one check"
 
 [dependencies]
 chrono.workspace = true
+komrade_kernel.workspace = true
 komrade_review.workspace = true
+komrade_review_diff.workspace = true
 
 [package.metadata.komrade]
 test_support = true

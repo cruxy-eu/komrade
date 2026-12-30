@@ -186,7 +186,7 @@ mod tests {
                 number: PullRequestNumber::new(number).expect("a number"),
             },
             at: at.parse().expect("a moment"),
-            content: komrade_review_conformance::content(),
+            content: kept_content::tests::content(),
         }
     }
 

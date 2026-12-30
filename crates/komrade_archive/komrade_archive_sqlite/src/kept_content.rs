@@ -290,12 +290,80 @@ impl KeptEntry {
 }
 
 #[cfg(test)]
-mod tests {
-    use komrade_review_conformance::content;
-
+pub(crate) mod tests {
     use super::*;
 
     const HEAD: &str = "1111111111111111111111111111111111111111";
+
+    /// Each kind of entry, and each value that one can hold.
+    pub(crate) fn content() -> ForgeContent {
+        let head = CommitId::new(HEAD).expect("a commit");
+        let check = |state| ForgeCheck {
+            name: "CI / test".into(),
+            state,
+            url: Some("https://example.com/checks".into()),
+        };
+        let review = |verdict| Happened::Review {
+            verdict,
+            text: LongText::whole("Good."),
+            comments: 2,
+            url: "https://example.com/r".into(),
+        };
+        let what = [
+            Happened::Push {
+                head: None,
+                how: Pushed::Added,
+            },
+            Happened::Push {
+                head: Some(head.clone()),
+                how: Pushed::Replaced,
+            },
+            Happened::Commit {
+                commit: head.clone(),
+                title: LongText::whole("Stop it"),
+            },
+            Happened::Comment {
+                text: LongText {
+                    text: ItemText::new("Why"),
+                    shown: Shown::Cut,
+                },
+                url: "https://example.com/c".into(),
+            },
+            review(ForgeVerdict::Commented),
+            review(ForgeVerdict::Approved),
+            review(ForgeVerdict::RequestedChanges),
+            review(ForgeVerdict::Dismissed),
+            Happened::Merge {
+                commit: Some(head.clone()),
+            },
+        ];
+        ForgeContent {
+            head_commit: head,
+            description: LongText::whole("It stops."),
+            checks: ForgeChecks::Known {
+                checks: vec![
+                    check(CheckState::Passed),
+                    check(CheckState::Failed),
+                    ForgeCheck {
+                        url: None,
+                        ..check(CheckState::Running)
+                    },
+                ],
+                left_out: 3,
+            },
+            timeline: Timeline {
+                entries: what
+                    .into_iter()
+                    .map(|what| TimelineEntry {
+                        by: Some("ada".into()),
+                        at: "2026-12-30T09:00:00Z".parse().expect("a moment"),
+                        what,
+                    })
+                    .collect(),
+                left_out: 4,
+            },
+        }
+    }
 
     const KEPT: &str = include_str!("kept_content.json");
 

@@ -14,8 +14,9 @@ use komrade_review::{
     PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore, ReviewStores, SourceStatus,
 };
 
-pub use examples::content;
-use examples::{change, marks, moment, pull_request, whole_pull_request};
+use examples::{
+    change, content, marks, moment, pull_request, sending, threads, whole_pull_request,
+};
 
 const FORGE: &str = "example.com";
 const ANOTHER_FORGE: &str = "elsewhere.example";
@@ -196,14 +197,14 @@ async fn the_marks_of_each_change_are_kept_until_they_are_removed<T: StoresUnder
     assert_eq!(store.load().await.expect("loaded"), of(vec![last]));
 }
 
-/// The log of the change of `branch`, whose last comment, and thread, had the number `last`.
+/// The log of the change of `branch`, with threads, whose last thread and last comment had the number `last`.
 fn log(branch: &str, last: u32) -> ReviewLog {
     let parts = ReviewLogParts {
         change: change(branch),
         last_thread: last,
         last_comment: last,
-        threads: Vec::new(),
-        sending: None,
+        threads: threads(),
+        sending: Some(sending()),
         ended: None,
     };
     ReviewLog::from_parts(parts).expect("a log")
@@ -212,7 +213,7 @@ fn log(branch: &str, last: u32) -> ReviewLog {
 async fn the_log_of_each_change_is_kept_until_it_is_removed<T: StoresUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.stores().review_logs();
-    let (first, last, other) = (log("one", 1), log("one", 2), log("two", 1));
+    let (first, last, other) = (log("one", 2), log("one", 3), log("two", 2));
     assert_eq!(store.list().await, Ok(Vec::new()));
     assert_eq!(store.load(first.change()).await, Ok(None));
 
@@ -242,10 +243,10 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
     store.note_gone(&gone).await.expect("noted");
     assert_eq!(store.list().await, Ok(Vec::new()), "no log is kept of it");
 
-    store.save(&log("one", 1)).await.expect("saved");
+    store.save(&log("one", 2)).await.expect("saved");
     assert_eq!(store.list().await, Ok(vec![of(None)]));
     store.note_gone(&gone).await.expect("noted");
-    store.save(&log("one", 2)).await.expect("saved");
+    store.save(&log("one", 3)).await.expect("saved");
     assert_eq!(store.list().await, Ok(vec![gone]), "saving leaves it");
     store.note_gone(&of(None)).await.expect("noted");
     assert_eq!(store.list().await, Ok(vec![of(None)]));

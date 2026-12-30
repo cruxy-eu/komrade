@@ -6954,7 +6954,9 @@ name = "komrade_review_conformance"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_kernel",
  "komrade_review",
+ "komrade_review_diff",
 ]
 
 [[package]]

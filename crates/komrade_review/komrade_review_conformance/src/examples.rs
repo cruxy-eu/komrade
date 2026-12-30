@@ -1,10 +1,13 @@
 use chrono::TimeDelta;
+use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeId, ChangeMarks, CheckState, Checks, CommitId, CommitRange, Concern,
-    FetchSource, ForgeCheck, ForgeChecks, ForgeContent, ForgeStack, ForgeVerdict, Happened,
-    ItemText, LongText, PatchHash, PullRequestNumber, PullRequestSummary, Pushed, Shown, Timeline,
-    TimelineEntry, Timestamp,
+    BranchName, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId, CommitId,
+    CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent, ForgeStack,
+    ForgeVerdict, Given, Happened, ItemText, LongText, PatchHash, PullRequestNumber,
+    PullRequestSummary, Pushed, Resolved, ResolvedBy, Says, Sending, Sent, Shown, Thread, ThreadId,
+    Timeline, TimelineEntry, Timestamp, Words,
 };
+use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
 pub(crate) fn commit(digit: char) -> CommitId {
     CommitId::new(&digit.to_string().repeat(40)).expect("a commit")
@@ -26,7 +29,7 @@ pub(crate) fn moment(minutes: i64) -> Timestamp {
 }
 
 /// What a forge can say of a pull request in full: each kind of entry, and each value that one can hold.
-pub fn content() -> ForgeContent {
+pub(crate) fn content() -> ForgeContent {
     let head = commit('1');
     let check = |state| ForgeCheck {
         name: "CI / test".into(),
@@ -147,5 +150,71 @@ pub(crate) fn whole_pull_request(host: &str, number: u64) -> PullRequestSummary 
             size: 3,
         }),
         ..pull_request(host, number)
+    }
+}
+
+const PATCH: &str = "diff --git a/a.rs b/a.rs
+index 1111111..2222222 100644
+--- a/a.rs
++++ b/a.rs
+@@ -1 +1 @@
+-let one = 1;
++let two = 2;
+";
+
+fn request(number: u32) -> RequestId {
+    RequestId::new(&format!("r-{number:08}")).expect("a request")
+}
+
+/// Two threads: one that was sent and is resolved, and one that is on its way with [`sending`].
+pub(crate) fn threads() -> Vec<Thread> {
+    let patch: Patch = PATCH.parse().expect("a patch");
+    let texts = FileSides {
+        old: Some("let one = 1;\n"),
+        new: Some("let two = 2;\n"),
+    };
+    let first_line = Span {
+        lines: LineRange { start: 1, count: 1 },
+        columns: None,
+    };
+    let thread = |number, place, says: &str| {
+        let anchor = Anchor::new(&patch.files()[0], place, texts).expect("it is in the file");
+        Thread {
+            id: ThreadId(number),
+            written_on: CommitRange {
+                base: commit('0'),
+                head: commit('1'),
+            },
+            written_in: FileHash::of(&anchor, texts),
+            anchor,
+            comment: Comment {
+                id: CommentId(number),
+                says: Says::Words(Words::new(says, Given::Typed).expect("words")),
+                written_at: moment(1),
+                sent: None,
+            },
+            again: None,
+            resolved: None,
+        }
+    };
+    let mut done = thread(1, Sided::New(first_line), "Why two?");
+    done.comment.sent = Some(Sent {
+        request: request(1),
+        to: "komrade/one".parse().expect("an address"),
+        message: None,
+    });
+    done.resolved = Some(Resolved {
+        by: ResolvedBy::Me,
+        at: moment(2),
+    });
+    vec![done, thread(2, Sided::Old(first_line), "Keep this one.")]
+}
+
+pub(crate) fn sending() -> Sending {
+    Sending {
+        request: request(2),
+        to: "komrade/one".parse().expect("an address"),
+        text: "1 comment".to_owned(),
+        comments: [CommentId(2)].into(),
     }
 }
