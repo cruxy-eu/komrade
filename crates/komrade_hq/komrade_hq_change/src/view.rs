@@ -32,6 +32,8 @@ pub enum ChangeView {
     NoBase,
     /// The commits of the change are on their way.
     Fetching,
+    /// The diff of the change is too large to show.
+    TooLarge,
     /// The commits of the change cannot be fetched, and why.
     Unavailable(FetchFailure),
     /// What review said of the change is no patch.
@@ -51,6 +53,8 @@ pub enum Missing {
     NoBase,
     /// Its commits are on their way.
     Fetching,
+    /// Its diff is too large to show.
+    TooLarge,
     /// Its commits cannot be fetched, and why.
     Unavailable(FetchFailure),
     /// What review said of it is no patch.
@@ -64,6 +68,7 @@ impl From<Missing> for ChangeView {
             Missing::NoPullRequest => Self::NoPullRequest,
             Missing::NoBase => Self::NoBase,
             Missing::Fetching => Self::Fetching,
+            Missing::TooLarge => Self::TooLarge,
             Missing::Unavailable(why) => Self::Unavailable(why),
             Missing::Unreadable => Self::Unreadable,
         }

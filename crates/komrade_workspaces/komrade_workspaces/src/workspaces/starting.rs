@@ -26,9 +26,6 @@ use crate::workspace::{
     WorkspaceRepository, fit_together,
 };
 
-/// The most characters of a prompt in a title.
-pub(super) const LONGEST_TITLE: usize = 60;
-
 /// A workspace that a client asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartWorkspace {
@@ -1200,7 +1197,6 @@ impl Workspaces {
         let directory = WorkspaceDir::new(&folder.join(address.name.as_str()))
             .map_err(|_| StartWorkspaceError::NoName)?;
         let started = Workspace::started(ToStart {
-            title: title_of(&asked.prompt).unwrap_or_else(|| address.name.to_string()),
             address,
             machine: self.this_machine.clone(),
             directory,
@@ -1373,55 +1369,9 @@ fn does_not_fit(error: WorkspaceError) -> StartWorkspaceError {
     }
 }
 
-/// The first line of `prompt` that says something, without its control characters, cut after a word when it is long:
-/// a title that a rename takes.
-fn title_of(prompt: &str) -> Option<String> {
-    let line = prompt
-        .lines()
-        .map(|line| {
-            let line = line.replace(|it: char| it.is_control() && !it.is_whitespace(), "");
-            line.split_whitespace().collect::<Vec<_>>().join(" ")
-        })
-        .find(|line| !line.is_empty())?;
-    if line.chars().count() <= LONGEST_TITLE {
-        return Some(line);
-    }
-    // The `…` counts too.
-    let (end, _) = line.char_indices().nth(LONGEST_TITLE - 1)?;
-    let cut = &line[..end];
-    let cut = match cut.rfind(' ') {
-        Some(space) if !line[end..].starts_with(' ') => &cut[..space],
-        _ => cut,
-    };
-    Some(format!("{cut}…"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_title_is_the_first_line_of_a_prompt_cut_after_a_word() {
-        assert_eq!(
-            title_of("\n  fix   the inbox \nand more").as_deref(),
-            Some("fix the inbox")
-        );
-        assert_eq!(title_of(" \n "), None);
-        assert_eq!(
-            title_of("\u{7}\n\u{1b}[31mfix\tthe \u{1b} inbox\u{7}").as_deref(),
-            Some("[31mfix the inbox")
-        );
-        let long = title_of(&"word ".repeat(30)).expect("a title");
-        assert_eq!(long, format!("{}…", ["word"; 12].join(" ")));
-        assert_eq!(
-            title_of(&"é".repeat(LONGEST_TITLE)),
-            Some("é".repeat(LONGEST_TITLE))
-        );
-        assert_eq!(
-            title_of(&"é".repeat(80)).expect("a title").chars().count(),
-            LONGEST_TITLE
-        );
-    }
 
     #[test]
     fn a_name_with_a_number_is_no_longer_than_a_name_may_be() {

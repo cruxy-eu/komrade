@@ -501,6 +501,19 @@ fn a_step_that_is_refused_for_good_goes_and_hands_me_the_words_that_it_had() {
 }
 
 #[test]
+fn an_undo_on_a_change_that_left_and_is_back_while_i_look_at_it_can_be_tried_once_more() {
+    let mut hq = with_my_words();
+    hq.key("u");
+    hq.takes(ChangeInput::Gone(vec![change_of()]));
+    hq.arrives(message(GREETING, &[]));
+    takes_back(&mut hq);
+    let (toast, _) = told(&mut hq, is_not_known());
+    let passes = toast.reason.ends_with(". ⌘Z tries it once more.");
+    assert!(passes, "{toast:?}");
+    assert!(hq.history.can_undo());
+}
+
+#[test]
 fn a_step_without_words_that_is_refused_for_good_goes_with_a_word() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(2, 0));

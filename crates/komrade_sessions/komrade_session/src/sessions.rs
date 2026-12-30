@@ -41,6 +41,9 @@ pub struct SessionAddresses {
 pub struct Sessions {
     /// The newest first.
     records: Vec<Session>,
+    /// The terminal that the store has for a session, where [another one](Self::find_renamed) was found for it. Nobody else
+    /// gets that name: the session would take what has it for its own once it is loaded again.
+    kept_terminals: BTreeMap<SessionId, TerminalName>,
     live: LiveTerminals,
     gone: BTreeSet<PathBuf>,
     unreachable: BTreeMap<PathBuf, String>,
@@ -172,7 +175,7 @@ pub enum Request {
     Rename { id: SessionId, name: SessionName },
     /// Name a session the main one of its workspace, in place of the one that it is now.
     SetMain { id: SessionId },
-    /// End a session: forget it, and end its terminal last.
+    /// End a session: its terminal first, and then its record.
     End {
         id: SessionId,
         caller: Caller,
@@ -281,9 +284,10 @@ pub enum Output {
         name: TerminalName,
         how: Show,
     },
-    /// Give a terminal another name. [`Input::Renamed`] says how it went.
+    /// Give the terminal of the session `of` another name. [`Input::Renamed`] says how it went.
     Rename {
         ticket: Ticket,
+        of: SessionId,
         from: TerminalName,
         to: TerminalName,
     },
@@ -558,20 +562,12 @@ pub enum RenameSessionError {
 pub enum EndSessionError {
     #[error("no session has the ID `{id}`")]
     NotKnown { id: SessionId },
+    /// Its terminal ended, and the session is kept, so it can be ended again.
     #[error("the session `{id}` could not be forgotten: {reason}")]
     NotForgotten { id: SessionId, reason: String },
     /// The session is kept, so it can be ended again.
     #[error("the terminal `{name}` did not end, so its session stays: {reason}")]
     TerminalLeft { name: TerminalName, reason: String },
-    /// The session was forgotten before its terminal failed to end, and could not be kept again.
-    #[error(
-        "the terminal `{name}` did not end: {reason}; its session is forgotten, and could not be kept again: {not_kept}"
-    )]
-    TerminalLeftForgotten {
-        name: TerminalName,
-        reason: String,
-        not_kept: String,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -737,12 +733,6 @@ enum About {
         reason: String,
     },
     End(Addressed),
-    /// The terminal `name` did not end, and its session, which was forgotten, is kept again.
-    EndUndone {
-        ended: Addressed,
-        name: TerminalName,
-        reason: String,
-    },
     /// The sessions forgotten so far.
     Forget {
         forgotten: Vec<Addressed>,
@@ -788,6 +778,7 @@ enum Step {
     Start(StartTerminal),
     Show(TerminalName, Show),
     Rename {
+        of: SessionId,
         from: TerminalName,
         to: TerminalName,
     },
@@ -805,8 +796,10 @@ impl Sessions {
         match input {
             Input::Loaded { sessions } => {
                 self.records = sessions;
+                self.kept_terminals.clear();
                 self.records
                     .sort_by_key(|session| std::cmp::Reverse(session.created_at));
+                self.find_renamed();
                 Vec::new()
             }
             Input::Seen { sight } => {
@@ -814,6 +807,7 @@ impl Sessions {
                 self.gone = sight.gone;
                 self.unreachable = sight.unreachable;
                 self.resolved = sight.resolved;
+                self.find_renamed();
                 Vec::new()
             }
             Input::PlacesStated { places } => {
@@ -1107,7 +1101,11 @@ impl Sessions {
                 session.terminal() == terminal
                     || (self.name_of(session) == name.as_str() && self.place_of(session) == *place)
             });
-        is_anothers || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
+        let mut kept = self.kept_terminals.iter();
+        let is_kept = kept.any(|(id, kept)| Some(id) != but && *kept == terminal);
+        is_anothers
+            || is_kept
+            || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
     }
 
     /// The session that `owner` started, when it has a directory: one that is gone, or that cannot be reached while
@@ -1326,7 +1324,10 @@ impl Sessions {
     ) -> BTreeMap<TerminalName, ()> {
         let others = self.records.iter().filter(|it| Some(&it.id) != but);
         let of_sessions = others.map(Session::terminal);
-        let names = live.keys().cloned().chain(of_sessions);
+        let kept = self.kept_terminals.iter();
+        let kept = kept.filter(|(id, _)| Some(*id) != but);
+        let kept = kept.map(|(_, name)| name.clone());
+        let names = live.keys().cloned().chain(of_sessions).chain(kept);
         names.map(|name| (name, ())).collect()
     }
 
@@ -1381,6 +1382,28 @@ impl Sessions {
         }
     }
 
+    /// Gives each session whose terminal is not there the one that says that it was renamed for it. A komrade that was
+    /// killed right after a rename did not keep the new name. No session takes the terminal of another one.
+    fn find_renamed(&mut self) {
+        let LiveTerminals::Listed(live) = &self.live else {
+            return;
+        };
+        let taken: BTreeSet<_> = self.records.iter().map(Session::terminal).collect();
+        for session in &mut self.records {
+            let is_its_own = |(name, terminal): &(&TerminalName, &LiveTerminal)| {
+                terminal.renamed_for.as_ref() == Some(&session.id) && !taken.contains(*name)
+            };
+            if !live.contains_key(&session.terminal())
+                && let Some((name, _)) = live.iter().find(is_its_own)
+            {
+                let kept = session.found_in(name.clone());
+                self.kept_terminals
+                    .entry(session.id.clone())
+                    .or_insert(kept);
+            }
+        }
+    }
+
     fn rename(&self, id: &SessionId, name: SessionName) -> Plan {
         let refused = |error| Plan::answer(Answer::Renamed(Err(error)));
         let Some(session) = self.record(id) else {
@@ -1408,6 +1431,7 @@ impl Sessions {
         let mut steps = Vec::new();
         if is_live && from != to {
             steps.push(Step::Rename {
+                of: id.clone(),
                 from: from.clone(),
                 to,
             });
@@ -1510,13 +1534,13 @@ impl Sessions {
         };
         let name = session.terminal();
         let ending = self.addressed(session, asked_by);
-        let mut steps = vec![Step::Remove(ending.clone())];
-        // Last, because the caller may be running inside this terminal: a komrade that ends with it has already
-        // cleaned up. When it does not end, its record is kept again: nothing else says whose what runs on there is.
+        let mut steps = Vec::new();
+        // The record outlives the terminal: nothing else says whose what runs there is when this is cut off.
         if self.live.may_have(&name) {
             steps.extend(self.lobby_for(session, caller));
             steps.push(Step::End(name));
         }
+        steps.push(Step::Remove(ending.clone()));
         Plan::steps(Pending::of(About::End(ending), steps))
     }
 
@@ -1834,16 +1858,26 @@ impl Sessions {
         }
     }
 
+    fn replace(&mut self, session: &Session) {
+        self.records.retain(|kept| kept.id != session.id);
+        self.records.push(session.clone());
+        self.records
+            .sort_by_key(|session| std::cmp::Reverse(session.created_at));
+    }
+
     /// What a step that went well changes in what the sessions hold.
     fn apply(&mut self, step: &Step) {
         match step {
-            Step::Save(session) | Step::SavePlace { session, .. } => {
-                self.records.retain(|kept| kept.id != session.id);
-                self.records.push(session.clone());
-                self.records
-                    .sort_by_key(|session| std::cmp::Reverse(session.created_at));
+            Step::Save(session) => {
+                self.kept_terminals.remove(&session.id);
+                self.replace(session);
             }
-            Step::Remove(it) => self.records.retain(|kept| kept.id != it.session.id),
+            // The store has its terminal as before.
+            Step::SavePlace { session, .. } => self.replace(session),
+            Step::Remove(it) => {
+                self.kept_terminals.remove(&it.session.id);
+                self.records.retain(|kept| kept.id != it.session.id);
+            }
             Step::Start(start) => {
                 if let LiveTerminals::Listed(live) = &mut self.live {
                     live.insert(
@@ -1852,7 +1886,7 @@ impl Sessions {
                     );
                 }
             }
-            Step::Rename { from, to } => {
+            Step::Rename { from, to, of: _ } => {
                 if let LiveTerminals::Listed(live) = &mut self.live
                     && let Some(terminal) = live.remove(from)
                 {
@@ -1915,25 +1949,17 @@ impl Pending {
     }
 
     /// Takes back what was done before `step` failed with `reason`, when that leaves a terminal without its record:
-    /// a rename leaves one with a name that no record has, and an end one whose record is removed.
+    /// a rename leaves one with a name that no record has.
     fn undo(&mut self, step: &Step, reason: String) -> Undo {
         match (&self.about, step) {
             (About::Rename { session, from }, Step::Save(_)) if session.terminal() != *from => {
                 self.steps = VecDeque::from([Step::Rename {
+                    of: session.id.clone(),
                     from: session.terminal(),
                     to: from.clone(),
                 }]);
                 self.about = About::RenameUndone {
                     id: session.id.clone(),
-                    reason,
-                };
-                Undo::Steps
-            }
-            (About::End(ended), Step::End(name)) => {
-                self.steps = VecDeque::from([Step::Save(ended.session.clone())]);
-                self.about = About::EndUndone {
-                    ended: ended.clone(),
-                    name: name.clone(),
                     reason,
                 };
                 Undo::Steps
@@ -1969,8 +1995,9 @@ impl Step {
                 name: name.clone(),
                 how: how.clone(),
             },
-            Step::Rename { from, to } => Output::Rename {
+            Step::Rename { of, from, to } => Output::Rename {
                 ticket,
+                of: of.clone(),
                 from: from.clone(),
                 to: to.clone(),
             },
@@ -2023,12 +2050,6 @@ impl About {
                 })))]
             }
             About::End(ended) => vec![ended.ended(), answer(Answer::Ended(Ok(ended.session)))],
-            About::EndUndone { name, reason, .. } => {
-                vec![answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
-                    name,
-                    reason,
-                })))]
-            }
             About::Forget { forgotten } => {
                 let mut outputs = ended(&forgotten);
                 let forgotten = forgotten.into_iter().map(|it| it.session).collect();
@@ -2160,27 +2181,18 @@ impl About {
                     reason,
                 })))]
             }
+            (About::End(_), Step::End(name)) => {
+                vec![answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
+                    name: name.clone(),
+                    reason,
+                })))]
+            }
             (About::End(Addressed { session, .. }), _) => {
                 vec![answer(Answer::Ended(Err(EndSessionError::NotForgotten {
                     id: session.id,
                     reason,
                 })))]
             }
-            (
-                About::EndUndone {
-                    ended,
-                    name,
-                    reason: left,
-                },
-                _,
-            ) => vec![
-                ended.ended(),
-                answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
-                    name,
-                    reason: left,
-                    not_kept: reason,
-                }))),
-            ],
             (About::Forget { forgotten: gone }, step) => {
                 let forgotten = gone.iter().map(|it| it.session.id.clone()).collect();
                 let error = match step {

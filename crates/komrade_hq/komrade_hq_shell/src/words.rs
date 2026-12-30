@@ -1,11 +1,11 @@
 //! What the window says of a stream in words, and how it writes a moment.
 //!
-//! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
+//! A moment is written in the zone that is handed in: the window knows the zone, and this does not.
 
-use chrono::{DateTime, FixedOffset};
 use komrade_agents::AgentCli;
 use komrade_kernel::WorkspaceAddress;
 
+use crate::clock::Zone;
 use crate::shell::{Connection, Timestamp};
 use crate::tabs::{Failure, NewSession, SessionName, SessionStart};
 use crate::toasts::{Toast, ToastSubject, ToastTone};
@@ -44,9 +44,9 @@ fn on_one_line(text: &str) -> String {
 }
 
 /// A moment as the window writes it at `now`: the time alone on the day of `now`, and with its day otherwise.
-pub fn moment(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
-    let at: DateTime<FixedOffset> = at.with_timezone(&zone);
-    let today = now.with_timezone(&zone).date_naive();
+pub fn moment(at: Timestamp, now: Timestamp, zone: Zone) -> String {
+    let at = zone.at(at);
+    let today = zone.at(now).date_naive();
     if at.date_naive() == today {
         at.format("%H:%M").to_string()
     } else {
@@ -181,8 +181,8 @@ mod tests {
         moment.parse().unwrap()
     }
 
-    fn utc() -> FixedOffset {
-        FixedOffset::east_opt(0).unwrap()
+    fn utc() -> Zone {
+        Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap())
     }
 
     #[test]
@@ -198,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_moment_is_written_in_the_zone_that_is_handed_in() {
-        let two_hours_east = FixedOffset::east_opt(2 * 60 * 60).unwrap();
+        let two_hours_east = Zone::new(|_| chrono::FixedOffset::east_opt(2 * 60 * 60).unwrap());
         let late = at("2026-01-01T23:30:00Z");
 
         assert_eq!(moment(late, late, two_hours_east), "01:30");
@@ -207,6 +207,19 @@ mod tests {
             "2 Jan 01:30",
             "it is the next day there, and not yet at the moment of now"
         );
+    }
+
+    #[test]
+    fn a_moment_from_before_the_clocks_changed_is_written_as_they_showed_it_then() {
+        let brussels = Zone::new(|moment| {
+            let is_summer = moment < "2026-10-25T01:00:00Z".parse::<Timestamp>().unwrap();
+            chrono::FixedOffset::east_opt(if is_summer { 7200 } else { 3600 }).unwrap()
+        });
+        let now = at("2026-10-26T09:00:00Z");
+        let of = |moment| self::moment(at(moment), now, brussels);
+
+        assert_eq!(of("2026-10-24T12:00:00Z"), "24 Oct 14:00");
+        assert_eq!(of("2026-10-26T08:00:00Z"), "09:00");
     }
 
     #[test]

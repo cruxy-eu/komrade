@@ -2,9 +2,9 @@
 
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 
-use super::starting::LONGEST_TITLE;
 use super::{Answer, Kept, Output, RequestId, Step, Workspaces};
 use crate::contracts::WorkspaceStoreError;
+use crate::title::{WorkspaceTitle, WorkspaceTitleError};
 use crate::workspace::Workspace;
 
 /// Why a workspace has the title that it had.
@@ -24,12 +24,8 @@ pub enum RenameWorkspaceError {
         workspace: WorkspaceAddress,
         reason: String,
     },
-    #[error("a title says something")]
-    NoTitle,
-    #[error("a title has {longest} characters at most, and this one has {length}")]
-    TitleTooLong { length: usize, longest: usize },
-    #[error("a title has no control character: {title:?}")]
-    ControlCharacter { title: String },
+    #[error("{error}")]
+    InvalidTitle { error: WorkspaceTitleError },
     #[error("the title of the workspace `{workspace}` was not kept: {error}")]
     NotKept {
         workspace: WorkspaceAddress,
@@ -91,8 +87,10 @@ impl Workspaces {
             });
         }
         let workspace = workspaces.get(address).ok_or_else(unknown)?;
+        let title = WorkspaceTitle::new(title);
+        let title = title.map_err(|error| RenameWorkspaceError::InvalidTitle { error })?;
         let mut renamed = workspace.clone();
-        renamed.rename(checked(title)?);
+        renamed.rename(title);
         Ok(renamed)
     }
 
@@ -120,25 +118,6 @@ impl Workspaces {
             }),
         };
         answer(id, renamed)
-    }
-}
-
-/// `title` on one line. One that is too long is refused and not cut, because I typed it.
-fn checked(title: &str) -> Result<String, RenameWorkspaceError> {
-    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-    let length = title.chars().count();
-    if title.is_empty() {
-        Err(RenameWorkspaceError::NoTitle)
-    } else if title.contains(char::is_control) {
-        // A terminal that lists it would carry it out.
-        Err(RenameWorkspaceError::ControlCharacter { title })
-    } else if length > LONGEST_TITLE {
-        Err(RenameWorkspaceError::TitleTooLong {
-            length,
-            longest: LONGEST_TITLE,
-        })
-    } else {
-        Ok(title)
     }
 }
 

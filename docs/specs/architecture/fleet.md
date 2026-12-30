@@ -124,7 +124,7 @@ A session is a tmux session with my shell, in the directory of its [place](../do
   Two panes of HQ then never fight over one tmux session's current window.
   Tom decided it on 2026-12-11: see [settled](../open-questions.md#by-tom-on-2026-12-11).
 - **A tmux session that komrade starts says what it is**, in its options: its place, the project and the workspace or the Komrade, and the session's name.
-  Today it says its directory alone.
+  Today it says its directory alone, and once it was renamed also the ID of its session.
   Its name is only what it is listed as.
   This replaces `@komrade_worktree`, which named a directory.
 - **The session keeps running while I am elsewhere**, detached or disconnected, and with no daemon running.
@@ -175,9 +175,10 @@ A session on another machine is opened through the mesh, as [a terminal in HQ](#
 
 Built today, on today's sessions, where a session is a worktree with its tmux session.
 
-- **Removing refuses first, then cleans up, and ends the tmux session last.**
-  It refuses when work would be lost and I did not force it, then removes the worktree and the session's entry.
-  `komrade session rm` may run inside the very tmux session it ends, so a komrade that dies with it has already cleaned up.
+- **Removing refuses first, then removes the worktree, then ends the tmux session, and forgets the session last.**
+  It refuses when work would be lost and I did not force it.
+  `komrade session rm` may run inside the very tmux session it ends: the daemon does the work, and goes on without it.
+  A daemon that is killed on the way leaves the session in the list, and never a tmux session that no session has.
 - **Removing the session I am in drops me in the lobby.**
   Before the session ends, every terminal window of mine that shows it is switched to the lobby, `komrade-lobby`, a tmux session komrade owns, so the terminal stays open.
   A client that a [tab of HQ](#a-terminal-in-hq) draws ends with the session.

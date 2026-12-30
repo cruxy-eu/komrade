@@ -36,7 +36,7 @@
 //! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
 //! | [`by_path`], [`by_number`] | The order of paths and of names, in which `0.9` comes before `0.19`. |
 //! | [`Zoom`] | How large the text of a tab is drawn. |
-//! | [`Clock`] | What time it is, and the zone in which the window writes a moment: every view that says one is handed it. |
+//! | [`Clock`], [`Zone`] | What time it is, and the zone in which the window writes a moment: every view that says one is handed it. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
 //! ```
@@ -77,7 +77,7 @@ pub mod words;
 mod zoom;
 
 pub use called::Names;
-pub use clock::Clock;
+pub use clock::{Clock, Zone};
 pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
 };
@@ -101,8 +101,9 @@ pub use panes::{
 pub use shell::{
     Area, Attention, COMMANDS, Connection, LOADS_QUIETLY_FOR, NEXT_KEY_WITHIN, Over,
     PANES_BY_ARROW, Panel, REFRESH_SHOWN_FOR, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER,
-    Refreshing, Refusal, SESSIONS_HOLD_FOR, Screen, SelectedBy, Shell, ShellCommand, ShellEffect,
-    ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, Timestamp, UnreadCounts, Within,
+    Refreshing, Refusal, SESSIONS_HOLD_FOR, Screen, SelectedBy, SentBy, Shell, ShellCommand,
+    ShellEffect, ShellInput, Stream, TABS_BY_PLACE, TOLD_FOR, TYPES_ON_WITHIN, Timestamp, TypedIn,
+    UnreadCounts, Within,
 };
 pub use tabs::{
     DragCommand, DraggedTab, Failure, Loading, NewSession, OpenWorkspace, PaneView, SessionName,

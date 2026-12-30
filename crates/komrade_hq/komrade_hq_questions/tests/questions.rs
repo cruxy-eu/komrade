@@ -1,13 +1,13 @@
 //! What the screen lists, and where I am on it.
 
-use chrono::{FixedOffset, TimeDelta};
+use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
     ANSWERS_REST_FOR, AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown,
     OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section,
     Shown, Standing, Stands, fixtures, words,
 };
-use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_shell::{Connection, Focus, Timestamp, Zone};
 use komrade_kernel::SessionId;
 use komrade_questions_api::{QuestionText, ReadLog};
 use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
@@ -34,6 +34,7 @@ fn asked(name: &str, since: i64) -> OpenQuestion {
 /// The screen in front, with these.
 fn with(open: Vec<OpenQuestion>) -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Open(open), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     state
@@ -181,6 +182,7 @@ fn enter_goes_back_from_the_silence_and_not_while_nobody_says_what_is_open() {
     assert_eq!(does(&mut with(Vec::new()), go_on()), [QuestionsEvent::Done]);
 
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(state.view().not_known, Some(NotKnown::NotSaidYet));
     assert_eq!(does(&mut state, go_on()), []);
@@ -205,6 +207,7 @@ fn nobody_says_that_nothing_waits_while_the_daemon_is_away() {
     assert_eq!(enter, [], "it is no silence to go back from");
 
     state.handle(QuestionsInput::Open(Vec::new()), at(9));
+    stands(&mut state, Connection::Live, 9);
     assert_eq!(state.view().not_known, None);
     let enter = does(&mut state, QuestionsCommand::GoOn);
     assert_eq!(enter, [QuestionsEvent::Done]);
@@ -216,6 +219,7 @@ fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
     stands(&mut state, Connection::NoDaemon, 5);
     assert_eq!(rows(&state), ["a", "b"].map(id));
     assert_eq!(selected(&state), Some(id("a")));
+    state.handle(QuestionsInput::TimePassed, at(6));
     let as_of = Some(at(5));
     assert_eq!(
         state.view().may_be_old(),
@@ -224,6 +228,7 @@ fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
     assert_eq!(state.view().instead_of_the_silence(), None);
 
     state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(9));
+    stands(&mut state, Connection::Live, 9);
     assert_eq!(state.view().may_be_old(), None);
 }
 
@@ -236,13 +241,33 @@ fn a_click_that_the_line_over_the_question_moved_answers_nothing() {
     };
     does(&mut state, QuestionsCommand::GoOn);
     stands(&mut state, Connection::Connecting, 5);
-    assert!(!clicks(&mut state, at(5)));
+    let comes = state.wakes_at().expect("the line comes by itself");
+    state.handle(QuestionsInput::TimePassed, comes);
+    assert!(state.view().may_be_old().is_some());
+    assert!(!clicks(&mut state, comes));
 
     stands(&mut state, Connection::NoDaemon, 5);
+    state.handle(QuestionsInput::TimePassed, comes);
     assert!(
-        clicks(&mut state, at(5) + ANSWERS_REST_FOR),
+        clicks(&mut state, comes + ANSWERS_REST_FOR),
         "it is one line still"
     );
+}
+
+#[test]
+fn a_stream_that_ends_and_is_back_at_once_brings_no_line_and_keeps_no_click_from_answering() {
+    let mut state = with(vec![asked("a", 1)]);
+    does(&mut state, QuestionsCommand::GoOn);
+    for minute in 5..9 {
+        stands(&mut state, Connection::Connecting, minute);
+        assert_eq!(state.view().may_be_old(), None);
+        state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(minute));
+        stands(&mut state, Connection::Live, minute);
+        assert_eq!(state.view().may_be_old(), None);
+    }
+    let choose = QuestionsInput::Command(QuestionsCommand::Choose(1));
+    state.handle(choose, at(8));
+    assert!(state.view().rows[0].mine.is_some());
 }
 
 #[test]
@@ -366,7 +391,7 @@ fn what_a_question_is_about_is_said_when_somebody_knew_it() {
 
 #[test]
 fn a_day_is_said_as_i_would() {
-    let zone = FixedOffset::east_opt(3600).unwrap();
+    let zone = Zone::new(|_| chrono::FixedOffset::east_opt(3600).unwrap());
     let now = "2026-12-29T14:00:00Z".parse().unwrap();
     let day = |at: &str| words::day(at.parse().unwrap(), now, zone);
     assert_eq!(
@@ -382,8 +407,21 @@ fn a_day_is_said_as_i_would() {
 }
 
 #[test]
+fn a_decision_from_before_the_clocks_changed_has_the_time_and_the_day_of_then() {
+    let brussels = Zone::new(|moment| {
+        let is_summer = moment < "2026-10-25T01:00:00Z".parse::<Timestamp>().unwrap();
+        chrono::FixedOffset::east_opt(if is_summer { 7200 } else { 3600 }).unwrap()
+    });
+    let now = "2026-10-26T09:00:00Z".parse().unwrap();
+    let answered = "2026-10-24T12:05:00Z".parse().unwrap();
+    assert_eq!(words::time(answered, brussels), "14:05");
+    let after_midnight = "2026-10-24T22:30:00Z".parse().unwrap();
+    assert_eq!(words::day(after_midnight, now, brussels), "Yesterday");
+}
+
+#[test]
 fn a_daemon_that_is_away_since_yesterday_is_said_with_the_day() {
-    let zone = FixedOffset::east_opt(3600).unwrap();
+    let zone = Zone::new(|_| chrono::FixedOffset::east_opt(3600).unwrap());
     let now = "2026-12-29T14:00:00Z".parse().unwrap();
     let since = |at: &str| at.parse().ok();
     let no_daemon = |as_of| words::may_be_old(NotKnown::NoDaemon { as_of }, now, zone);

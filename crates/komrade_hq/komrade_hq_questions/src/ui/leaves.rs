@@ -2,12 +2,11 @@
 
 use std::rc::Rc;
 
-use chrono::FixedOffset;
 use gpui::{
     AnyElement, App, AvailableSpace, Bounds, Div, Pixels, Stateful, Window, canvas, div, point,
     prelude::*, px, size,
 };
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Timestamp, Zone};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::once;
 
@@ -51,7 +50,7 @@ struct Form(Question, Stands, Others);
 pub(super) fn between(
     leaves: Option<&Leaves>,
     now: Timestamp,
-    zone: FixedOffset,
+    zone: Zone,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -63,7 +62,7 @@ pub(super) fn between(
 
 /// It takes the free room of the bar that it stands in. It asks for [`THE_LEAST`], and the rest of it has only what nobody
 /// else needs: so nothing in the bar moves for that.
-pub fn leaves(leaves: &Leaves, now: Timestamp, zone: FixedOffset, theme: &Theme, run: &Run) -> Div {
+pub fn leaves(leaves: &Leaves, now: Timestamp, zone: Zone, theme: &Theme, run: &Run) -> Div {
     let line = Line {
         leaves: leaves.clone(),
         now,
@@ -116,7 +115,7 @@ enum Drawn {
 struct Line {
     leaves: Leaves,
     now: Timestamp,
-    zone: FixedOffset,
+    zone: Zone,
     theme: Theme,
     run: Run,
 }

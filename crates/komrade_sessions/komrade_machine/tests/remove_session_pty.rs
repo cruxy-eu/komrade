@@ -94,7 +94,7 @@ async fn a_session_whose_terminal_does_not_end_is_not_said_to_be_removed_and_is_
 }
 
 #[tokio::test]
-async fn the_session_is_killed_last_once_its_worktree_and_entry_are_gone() {
+async fn the_session_is_killed_once_its_worktree_is_gone() {
     let repo = TempRepo::new();
     let client = repo.client().build();
     let started = client

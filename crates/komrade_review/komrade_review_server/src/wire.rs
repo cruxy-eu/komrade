@@ -411,6 +411,9 @@ fn files(
         ChangeFiles::Fetching { head } => api::ChangeFiles::Fetching {
             head: head.to_string(),
         },
+        ChangeFiles::TooLarge { head } => api::ChangeFiles::TooLarge {
+            head: head.to_string(),
+        },
         ChangeFiles::Ready(at_head) => {
             api::ChangeFiles::Ready(files_at_head(at_head, fetched_at, marks))
         }

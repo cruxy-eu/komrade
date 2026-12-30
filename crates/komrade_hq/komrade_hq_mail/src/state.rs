@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::replies::{Drafts, ReplyCommand};
 use chrono::TimeDelta;
 use komrade_control_api::{Revision, StreamMessage};
-use komrade_hq_shell::{Attention, Names, RESTS_AFTER, Timestamp, Within};
+use komrade_hq_shell::{Attention, Names, RESTS_AFTER, SentBy, Timestamp, Within};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{
     ListMessages, ListSafehouses, ListedMessages, ListedSafehouses, MailText, Mark, MessagesOf,
@@ -150,7 +150,49 @@ pub enum MailCommand {
 impl MailCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::Search { .. } | Self::Write { .. })
+        match self {
+            Self::Search { .. } | Self::Write { .. } => true,
+            Self::Next
+            | Self::Previous
+            | Self::OpenSelected
+            | Self::Choose { .. }
+            | Self::Show { .. }
+            | Self::OpenSearch
+            | Self::KeepSearch
+            | Self::CloseSearch
+            | Self::InView { .. }
+            | Self::GoToWorkspace
+            | Self::Reply(_)
+            | Self::Send
+            | Self::SendTo { .. }
+            | Self::CopyReply { .. }
+            | Self::LetGoOfReply { .. }
+            | Self::LeaveReply => false,
+        }
+    }
+
+    /// Who sends it.
+    pub fn sent_by(&self) -> SentBy {
+        match self {
+            Self::InView { .. } => SentBy::TheView,
+            Self::Next
+            | Self::Previous
+            | Self::OpenSelected
+            | Self::Choose { .. }
+            | Self::Show { .. }
+            | Self::OpenSearch
+            | Self::Search { .. }
+            | Self::KeepSearch
+            | Self::CloseSearch
+            | Self::GoToWorkspace
+            | Self::Reply(_)
+            | Self::Write { .. }
+            | Self::Send
+            | Self::SendTo { .. }
+            | Self::CopyReply { .. }
+            | Self::LetGoOfReply { .. }
+            | Self::LeaveReply => SentBy::Me,
+        }
     }
 }
 

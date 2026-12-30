@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     Finalizer, FirstSession, IfWorkIsLost, Layout, ObjectMeta, Placement, Unfinished, Workspace,
-    WorkspaceDir, WorkspaceParts, WorkspaceRepository,
+    WorkspaceDir, WorkspaceParts, WorkspaceRepository, WorkspaceTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -58,7 +58,7 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
                     if_work_is_lost: IfWorkIsLost::LoseIt,
                 } => KeptUnfinished::EndingLosingWork,
             }),
-        title: workspace.parts().title.clone(),
+        title: workspace.parts().title.as_str().to_owned(),
         prompt: workspace.parts().prompt.clone(),
         placement: match &workspace.parts().placement {
             Placement::Anywhere => KeptPlacement::Anywhere,
@@ -170,7 +170,7 @@ pub(crate) fn read(
         archived_at: document.archived_at,
         unfinished,
         address,
-        title: document.title,
+        title: WorkspaceTitle::kept(document.title),
         prompt: document.prompt,
         placement: match document.placement {
             KeptPlacement::Anywhere => Placement::Anywhere,
@@ -332,6 +332,27 @@ mod tests {
             let at = address("kp/0.19/authz").expect("an address");
             let workspace = read(at, document).expect("it reads");
             assert_eq!(write(&workspace).as_deref(), Ok(document));
+        }
+    }
+
+    #[test]
+    fn a_title_that_no_rename_takes_is_read_and_written_back_as_it_is() {
+        let too_long = "é".repeat(300);
+        for title in [
+            "",
+            " two  spaces ",
+            "two\nlines",
+            "\u{1b}[31mred",
+            &too_long,
+        ] {
+            let mut kept = document();
+            kept["title"] = json!(title);
+            let at = address("kp/main").expect("an address");
+
+            let workspace = read(at, &kept.to_string()).expect("it reads");
+            let written = write(&workspace).expect("it is written");
+
+            assert_eq!(serde_json::from_str::<Value>(&written).expect("JSON"), kept);
         }
     }
 

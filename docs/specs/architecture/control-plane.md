@@ -276,6 +276,9 @@ The terminal of a session needs no count: it travels to each follower for as lon
   A client that sets a silence limit has its stream end when nothing came for that long, that of a feature as unanswered and that of a subject as unreachable; without one it waits.
   The menu bar item sets two ping intervals, and then shows the daemon as not running until it answers again.
   HQ sets as many for each of its streams, and then opens the stream again.
+- **A client takes no message above its limit**, 64 MiB until it sets another one.
+  The stream then ends as too large, and not as one of a daemon that is away: opened again, it would bring the same.
+  A feature keeps what it sends far below that itself.
 
 ## Over the network
 
@@ -789,11 +792,13 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   | `no-base` | The change has a local head alone, and no checkout says which branch to compare it with. | The head. |
   | `fetching` | The commits of the head are on their way. | The head. |
   | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. For a local head also `fetched_at`, when review fetched it from the checkout: a pushed one is as old as what its forge said. |
+  | `too-large` | They are there, and the diff has more than 16 MiB, so it is not sent. Everything else of the change is. | The head. |
   | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
   Review asks its clones when someone starts to follow the change, when the head that it shows moves while it is followed, when that head is compared with another branch, and when I refresh, since the branch that it is compared with can have moved.
   Such a refresh leaves the files on the screen until the answer is there, and when it fails too.
+  Review reads a diff that is `too-large` again when the head moves or is compared with another branch, and not on a refresh.
   While one is on its way, another refresh does not ask again.
 - **How I stand with the files is `since` and `viewed`**: what is new [since my last look](../domains/reviewing.md#new-since-my-last-look), and the path of each file that I [viewed](../domains/reviewing.md#viewed-mark) as it is now.
 
@@ -1243,9 +1248,9 @@ A change that I made in tmux without the daemon comes five seconds late at most:
 | `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
 | `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with, or cannot read the record of the session. |
 | `who-am-i` | Nothing. It answers the actor that the request came from: `{ "actor": "me" }`, or `{ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }`. | — |
-| `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs. | `unknown-session`, `name-taken`, `not-renamed` |
+| `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs, and says whose it is from then on: a daemon that is killed before the record has the new name leaves a session that still has its terminal, under the old name. | `unknown-session`, `name-taken`, `not-renamed` |
 | `set-main-session` | The `id` of the session that becomes the main one of its workspace. | `not-yours` for a session, `unknown-session`, `in-no-workspace`, `not-saved` |
-| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. `not-ended` when it could not be forgotten: it runs on. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. `terminal-left-forgotten` when it could not be kept then either. |
+| `end-session` | The `id`, and the `caller` when they are in a tmux session. The directory stays. | `unknown-session`. Its tmux session ends first, so a daemon that is killed in between leaves a session that is down. `not-ended` when it could not be forgotten: it stays, and can be ended again. `terminal-left` when its tmux session did not end: the session stays, and can be ended again. |
 | `prune-sessions` | The `ids` of the sessions that I saw as `gone` in the live state. It forgets those whose directory is gone still, and ends the tmux session of each that still runs. It leaves out the others, and prunes none that became gone since. | `not-pruned`, with the IDs of those that were `pruned` before one could not be forgotten or its tmux session did not end. That one stays |
 
 ```json

@@ -509,7 +509,7 @@ fn about_session(
 mod tests {
     use std::path::Path;
 
-    use komrade_workspaces::WorkspaceDir;
+    use komrade_workspaces::{WorkspaceDir, WorkspaceTitle};
     use komrade_workspaces_conformance::a_workspace;
 
     use super::*;
@@ -539,7 +539,7 @@ mod tests {
     fn workspace() -> Workspace {
         a_workspace("kp/api", |it| {
             it.directory = WorkspaceDir::new(Path::new(SECRET)).unwrap();
-            it.title = SECRET.to_owned();
+            it.title = WorkspaceTitle::new(SECRET).unwrap();
             it.prompt = Some(SECRET.to_owned());
         })
     }

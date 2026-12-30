@@ -1,15 +1,17 @@
 //! Questions to show without a daemon, of each kind, with names that are nobody's.
 
 use chrono::{NaiveTime, TimeDelta};
-use komrade_hq_shell::{PullRequestRef, Timestamp};
+use komrade_hq_shell::{Connection, PullRequestRef, Timestamp};
 use komrade_kernel::SessionId;
 
+use crate::answers::Stands;
 use crate::log::LogSaid;
 use crate::question::{
     Advice, AnsweredWhere, Asked, Asker, Choice, Facts, How, ItemId, OpenQuestion, Part, Pick,
     Question, Reference, Sent, Standing, Undoing,
 };
 use crate::said::QuestionsMessage;
+use crate::state::QuestionsInput;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_kernel::QuestionId;
 use komrade_questions_api as api;
@@ -21,6 +23,14 @@ use komrade_questions_api::{
 pub fn id_of(name: &str) -> QuestionId {
     let id = format!("q-{name:0<32}");
     QuestionId::new(&id).expect("the fixture is a name of small letters and digits")
+}
+
+/// The stream of the questions is open, and said something at `now`.
+pub fn live_at(now: Timestamp) -> QuestionsInput {
+    QuestionsInput::Stands(Stands {
+        connection: Connection::Live,
+        live_at: Some(now),
+    })
 }
 
 /// The questions that are open, the one that was asked first at the end.
