@@ -16,6 +16,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use komrade_hq_change::FileTree;
+use komrade_hq_change::fixtures::{Desk, SendingScene};
 use komrade_hq_change::ui::{ChangePane, Shown, Streams};
 use komrade_hq_inbox::ui::{Around, InboxPane};
 use komrade_hq_inbox::{InboxCommand, QuestionCommand};
@@ -74,6 +75,8 @@ pub(crate) enum Feed {
     FixturesOfThreeSessions,
     /// The inbox that the state holds itself, with this as what agents ask me.
     FixturesQuestions(fixtures::QuestionsScene),
+    /// The inbox that the state holds itself, where this comes of sending what I wrote on the code.
+    FixturesSending(SendingScene),
 }
 
 /// Where the window keeps its settings, the workspaces that I opened last and what I left in front in each.
@@ -265,6 +268,7 @@ impl HqWindow {
         let inbox = InboxPane::new(window, cx);
         let mail = MailPane::new(window, cx);
         let questions = QuestionsPane::new(window, cx);
+        let change = ChangePane::new(window, cx);
         let palette = PalettePane::new(window, cx);
         let start = StartPane::new(window, cx);
         let this = cx.weak_entity();
@@ -278,6 +282,7 @@ impl HqWindow {
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
             cx.subscribe_in(questions.field(), window, Self::own_words_changed),
+            cx.subscribe_in(change.field(), window, Self::words_on_the_code_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 let input = match window.is_window_active() {
@@ -337,6 +342,10 @@ impl HqWindow {
                     questions,
                     ..Default::default()
                 },
+                Feed::FixturesSending(sending) => fixtures::MadeUp {
+                    desk: Desk::that_sends(sending),
+                    ..Default::default()
+                },
                 Feed::FixturesWithoutProject => fixtures::MadeUp {
                     projects: fixtures::Projects::None,
                     ..Default::default()
@@ -346,7 +355,7 @@ impl HqWindow {
             inbox,
             mail,
             questions,
-            change: ChangePane::new(),
+            change,
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
             start,
@@ -379,6 +388,7 @@ impl HqWindow {
             | Feed::FixturesCreating(_)
             | Feed::FixturesTerminal(_)
             | Feed::FixturesQuestions(_)
+            | Feed::FixturesSending(_)
             | Feed::FixturesOfThreeSessions => {
                 let now = Utc::now();
                 // Nobody keeps how the tabs are laid out: the window does so itself.
@@ -647,6 +657,7 @@ impl HqWindow {
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
         self.questions.show(view.questions, window, cx);
+        self.change.show_words(view.change, view.stamps, window, cx);
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
@@ -675,6 +686,11 @@ impl HqWindow {
             Focus::TextInPlace if matches!(view.front, Screen::Questions | Screen::Briefing) => {
                 if !self.questions.has_the_keys(window) {
                     self.questions.take_the_keys(window, cx);
+                }
+            }
+            Focus::TextInPlace if view.front == Screen::Workspace => {
+                if !self.change.has_the_keys(window) {
+                    self.change.take_the_keys(window, cx);
                 }
             }
             Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
@@ -710,7 +726,7 @@ impl HqWindow {
             CardInput::MouseOn => ToastCommand::Hold,
             CardInput::MouseOff => ToastCommand::Release,
             CardInput::Dismiss => ToastCommand::Dismiss,
-            CardInput::Press => ToastCommand::Copy,
+            CardInput::Press => ToastCommand::Press,
         };
         let command = Command::Shell(ShellCommand::Toast { id, command });
         self.arrive(Input::Command(command), Utc::now(), window, cx);
@@ -894,6 +910,26 @@ impl HqWindow {
         }
     }
 
+    /// The field for my words on the code changed, or the keys left it.
+    fn words_on_the_code_changed(
+        &mut self,
+        _: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self
+            .change
+            .command_of(event, view.change, view.stamps, window, cx);
+        if let Some(command) = command {
+            self.command(Command::Change(command), window, cx);
+        }
+    }
+
     /// The search field of the palette changed.
     fn palette_changed(
         &mut self,
@@ -1002,7 +1038,7 @@ fn card(shown: &ShownToast) -> Card {
         },
         title: toast.title.clone().into(),
         reason: toast.reason.clone().into(),
-        button: toast.button.as_ref().map(|button| button.label.into()),
+        button: toast.button.as_ref().map(|button| button.label().into()),
     }
 }
 
@@ -1074,6 +1110,7 @@ impl Render for HqWindow {
             Some(Tab::Changes) => {
                 let shown = Shown {
                     view: view.change,
+                    stamps: view.stamps,
                     head: view.change_head.as_ref(),
                     streams: &Streams::new(view.streams.clone()),
                 };
@@ -1159,7 +1196,10 @@ impl Render for HqWindow {
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .capture_any_mouse_down(pressed_in(TabCommand::EnterPane(pane.id)))
+                        // A press in the field for my words leaves the keys there, and one next to it takes them out.
+                        .when(!(pane.is_mine && view.focus == Focus::TextInPlace), |it| {
+                            it.capture_any_mouse_down(pressed_in(TabCommand::EnterPane(pane.id)))
+                        })
                         .child(shown_in(pane)),
                 )
         };
@@ -1313,7 +1353,8 @@ impl Render for HqWindow {
                     )
                     .children((tabs.is_some() && view.files == FileTree::Shown).then(|| {
                         let run = &run_in_the_change;
-                        self.change.files(view.side, sides.files, &theme, run)
+                        self.change
+                            .files(view.side, view.stamps, sides.files, &theme, run)
                     })),
             )
             .children(
@@ -2198,7 +2239,21 @@ mod tests {
             });
             cx.run_until_parked();
         };
-        arrives(&mut cx, Input::Review(fixtures::snapshot()));
+        // Without an address the window lays its tabs out by itself, and waits for no daemon.
+        let has_the_first = |row: &&mut komrade_review_client::Row| {
+            row.attachments.iter().any(|it| {
+                matches!(it, komrade_review_client::Attachment::Session { id, .. }
+                    if *id == fixtures::first_session())
+            })
+        };
+        let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+            panic!("the fixtures are a snapshot");
+        };
+        let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
+        let row = rows.find(has_the_first).expect("a workspace has it");
+        row.full_title = None;
+        let first = InboxMessage::Snapshot(snapshot.clone());
+        arrives(&mut cx, Input::Review(first));
         cx.simulate_keystrokes("cmd-w");
         cx.run_until_parked();
         let button = cx.debug_bounds("start a shell").expect("it is offered");
@@ -2217,16 +2272,7 @@ mod tests {
         let start = starts.remove(0);
         let answer = komrade_hq_shell::StartAnswer::Started(session.clone());
         arrives(&mut cx, Input::StartAnswered { start, answer });
-        let InboxMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
-            panic!("the fixtures are a snapshot");
-        };
         let mut rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
-        let has_the_first = |row: &&mut komrade_review_client::Row| {
-            row.attachments.iter().any(|it| {
-                matches!(it, komrade_review_client::Attachment::Session { id, .. }
-                    if *id == fixtures::first_session())
-            })
-        };
         let row = rows.find(has_the_first).expect("a workspace has it");
         let attached = komrade_review_client::Attachment::Session {
             id: session.clone(),
@@ -2402,6 +2448,412 @@ mod tests {
         assert_eq!(fold(&mut cx), Fold::Expanded);
         click(&mut cx, head.center(), 1);
         assert_eq!(fold(&mut cx), Fold::Collapsed);
+    }
+
+    /// Changes with `Cargo.toml` alone, in one column.
+    fn with_the_code(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        use komrade_hq_change::{ChangeCommand, DiffStyle};
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        let path = komrade_hq_shell::FilePath::new("Cargo.toml");
+        let style = DiffStyle::Unified;
+        for command in [
+            ChangeCommand::SelectFile { path },
+            ChangeCommand::LayOut { style },
+        ] {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Change(command), window, cx)
+                });
+            });
+            cx.run_until_parked();
+        }
+        (hq, cx)
+    }
+
+    /// The files of the change that `hq` shows.
+    fn files_in(hq: &Entity<HqWindow>, cx: &mut VisualTestContext) -> komrade_hq_change::FilesView {
+        cx.run_until_parked();
+        cx.update(|_, cx| match hq.read(cx).hq.view().change {
+            komrade_hq_change::ChangeView::Files(files) => (**files).clone(),
+            other => panic!("the files of a change, and not {other:?}"),
+        })
+    }
+
+    #[gpui::test]
+    fn a_click_marks_its_line_until_one_below_the_code_and_only_a_longer_move_is_a_drag(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let (left, no_keys) = (MouseButton::Left, gpui::Modifiers::default());
+        let numbers = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let selected = |cx: &mut VisualTestContext| {
+            let selection = files_in(&hq, cx).selection;
+            selection.map(|it| (it.rows(), it.is_empty()))
+        };
+
+        click(&mut cx, numbers.center(), 1);
+        assert_eq!(selected(&mut cx), Some((5..6, true)));
+        assert!(cx.debug_bounds("marked").is_some());
+
+        let in_the_code = point(numbers.right() + px(60.), numbers.center().y);
+        for (by, is_a_click) in [(3., true), (40., false)] {
+            cx.simulate_mouse_down(in_the_code, left, no_keys);
+            cx.run_until_parked();
+            let to = in_the_code + point(px(by), px(0.));
+            cx.simulate_mouse_move(to, left, no_keys);
+            cx.simulate_mouse_up(to, left, no_keys);
+            assert_eq!(selected(&mut cx), Some((5..6, is_a_click)), "{by}");
+        }
+
+        let another = cx.debug_bounds("numbers:2").expect("it is drawn");
+        cx.simulate_event(MouseDownEvent {
+            button: left,
+            position: another.center(),
+            modifiers: no_keys,
+            click_count: 1,
+            first_mouse: true,
+        });
+        assert_eq!(
+            selected(&mut cx),
+            Some((5..6, false)),
+            "it brings the window to the front"
+        );
+
+        let last = cx.debug_bounds("numbers:18").expect("the last line");
+        click(&mut cx, point(in_the_code.x, last.bottom() + px(30.)), 1);
+        assert_eq!(selected(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn i_write_words_next_to_the_code_and_a_press_in_their_field_leaves_the_keys_there(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let focus = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.focus());
+        let words_of_the_line = |cx: &mut VisualTestContext| {
+            let files = files_in(&hq, cx);
+            let of_the_line = files.stamps.iter().find(|it| {
+                let is_there = it.place.new.is_some_and(|span| span.start == 5);
+                it.path.as_str() == "Cargo.toml" && is_there
+            });
+            let words = of_the_line.and_then(|it| it.words.clone());
+            words.map(|words| words.as_str().to_owned())
+        };
+        let line = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        click(&mut cx, line.center(), 1);
+        cx.simulate_keystrokes("b c");
+        cx.run_until_parked();
+        assert_eq!(focus(&mut cx), Focus::TextInPlace);
+        cx.simulate_input("too");
+        let field = cx.debug_bounds("my-words").expect("the field is drawn");
+        assert!(field.top() >= line.bottom(), "never over the line");
+        click(
+            &mut cx,
+            point(field.right() - px(20.), field.top() + px(18.)),
+            1,
+        );
+        assert_eq!(focus(&mut cx), Focus::TextInPlace);
+        cx.simulate_input(" long");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(words_of_the_line(&mut cx).as_deref(), Some("too long"));
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        assert!(cx.debug_bounds("my-words").is_none());
+
+        cx.simulate_keystrokes("c");
+        cx.simulate_input(" by far");
+        // A press elsewhere on the code keeps them.
+        let another = cx.debug_bounds("numbers:2").expect("it is drawn");
+        click(&mut cx, another.center(), 1);
+        assert_eq!(
+            words_of_the_line(&mut cx).as_deref(),
+            Some("too long by far")
+        );
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        let selection = files_in(&hq, &mut cx).selection;
+        assert_eq!(
+            selection.map(|it| it.rows()),
+            Some(2..3),
+            "that line is marked"
+        );
+    }
+
+    #[gpui::test]
+    fn the_word_of_a_stamp_is_in_sight_on_a_line_that_is_too_long_for_the_window(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::ChangeCommand;
+
+        let (hq, mut cx) = with_the_code(cx);
+        let width = px(1000.);
+        cx.simulate_resize(size(width, px(900.)));
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let word = cx.debug_bounds("word:7").expect("it is drawn");
+        assert!(word.size.width > px(20.));
+        assert!(word.right() <= width, "it ends at {:?}", word.right());
+    }
+
+    #[gpui::test]
+    fn my_words_have_all_the_room_that_a_short_line_leaves(cx: &mut TestAppContext) {
+        use komrade_hq_change::ChangeCommand;
+
+        let (hq, mut cx) = with_the_code(cx);
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        let word = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            cx.debug_bounds("word:4").expect("it is drawn")
+        };
+        let whole = word(&mut cx).size;
+        for width in [1100., 900.] {
+            cx.simulate_resize(size(px(width), px(900.)));
+            // The next frame knows how wide the code is.
+            cx.update(|window, _| window.refresh());
+            let now = word(&mut cx);
+            // The frame of the marked line is as wide as the line.
+            let numbers = (0..60).find_map(|row| {
+                let name: &'static str = format!("numbers:{row}").leak();
+                let bounds = cx.debug_bounds(name)?;
+                (bounds.top()..bounds.bottom())
+                    .contains(&now.center().y)
+                    .then_some(bounds)
+            });
+            let numbers = numbers.expect("its line has numbers");
+            click(&mut cx, numbers.center(), 1);
+            cx.run_until_parked();
+            let line = cx.debug_bounds("marked").expect("the line is marked");
+            assert_eq!(now.size.height, whole.height, "one line at {width}");
+            assert!(now.right() <= line.right(), "{now:?} in {line:?}");
+            let is_whole = now.size.width == whole.width;
+            let reaches_the_edge = now.right() > line.right() - px(2.);
+            assert!(is_whole || reaches_the_edge, "{now:?} in {line:?}");
+        }
+    }
+
+    #[gpui::test]
+    fn the_field_for_my_words_is_over_a_line_at_the_bottom_of_the_window(cx: &mut TestAppContext) {
+        let (_, mut cx) = with_the_code(cx);
+        cx.simulate_resize(size(px(1440.), px(420.)));
+        cx.run_until_parked();
+        // The last one may be cut by the edge.
+        let rows = (0..19).rev();
+        let mut drawn = rows.filter_map(|row| {
+            let name: &'static str = format!("numbers:{row}").leak();
+            cx.debug_bounds(name)
+        });
+        let line = drawn.nth(1).expect("some lines are drawn");
+        click(&mut cx, line.center(), 1);
+        cx.simulate_keystrokes("c");
+        cx.run_until_parked();
+        let field = cx.debug_bounds("my-words").expect("the field is drawn");
+        assert!(field.bottom() <= line.top(), "{field:?} over {line:?}");
+    }
+
+    /// The list of the stamps in the window, opened by its button.
+    fn with_the_list(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        let (hq, mut cx) = with_the_code(cx);
+        let button = cx.debug_bounds("stamps").expect("the button is drawn");
+        click(&mut cx, button.center(), 1);
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("the-stamps").is_some(), "the list is open");
+        (hq, cx)
+    }
+
+    fn stamps_in(
+        hq: &Entity<HqWindow>,
+        cx: &mut VisualTestContext,
+    ) -> komrade_hq_change::StampsView {
+        cx.run_until_parked();
+        cx.update(|_, cx| hq.read(cx).hq.view().stamps.clone())
+    }
+
+    #[gpui::test]
+    fn the_list_of_the_stamps_has_the_keys_until_i_go_to_the_code_of_a_row(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_list(cx);
+        let at = |cx: &mut VisualTestContext| {
+            let list = stamps_in(&hq, cx).list;
+            list.and_then(|list| list.at)
+        };
+        let row_before = cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone());
+        assert_eq!(at(&mut cx), Some(0));
+        // J goes through the inbox elsewhere.
+        cx.simulate_keystrokes("j down");
+        assert_eq!(at(&mut cx), Some(1));
+        let row = cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone());
+        assert_eq!(row, row_before);
+
+        cx.simulate_keystrokes("enter");
+        assert_eq!(stamps_in(&hq, &mut cx).list, None);
+        let selection = files_in(&hq, &mut cx).selection.expect("its code");
+        assert_eq!(selection.rows(), 17..18, "the second one of the file");
+        let focus = cx.update(|_, cx| hq.read(cx).hq.focus());
+        assert_eq!(focus, Focus::Tab);
+    }
+
+    #[gpui::test]
+    fn a_click_next_to_the_list_closes_it_and_one_in_it_goes_to_the_code_in_another_file(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_list(cx);
+        let list = cx.debug_bounds("the-stamps").expect("it is drawn");
+        click(&mut cx, point(list.left() - px(40.), list.center().y), 1);
+        assert_eq!(stamps_in(&hq, &mut cx).list, None);
+        assert_eq!(files_in(&hq, &mut cx).selection, None, "and does no more");
+
+        let button = cx.debug_bounds("stamps").expect("the button is drawn");
+        click(&mut cx, button.center(), 1);
+        cx.run_until_parked();
+        let row = cx.debug_bounds("stamp:4").expect("Rename is in the list");
+        click(&mut cx, row.center(), 1);
+        assert_eq!(stamps_in(&hq, &mut cx).list, None);
+        let files = files_in(&hq, &mut cx);
+        let shown = files.code.file().expect("one file");
+        assert_eq!(shown.head.path.as_str(), "gadgets_api/src/revision.rs");
+        assert!(files.selection.is_some());
+    }
+
+    #[gpui::test]
+    fn i_write_my_words_in_a_row_of_the_list_and_send_them_all(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_list(cx);
+        cx.simulate_keystrokes("c");
+        cx.run_until_parked();
+        let field = cx.debug_bounds("my-words-in-the-list");
+        let field = field.expect("the field is in the row");
+        assert!(field.size.height > px(16.));
+        cx.simulate_input("which one");
+        cx.simulate_keystrokes("enter");
+        assert!(cx.debug_bounds("my-words-in-the-list").is_none());
+        let list = stamps_in(&hq, &mut cx).list.expect("the list stays");
+        let komrade_hq_change::ListRow::Stamp(row) = &list.rows[0] else {
+            panic!("a stamp");
+        };
+        let words = row.words.as_ref().map(|words| words.as_str());
+        assert_eq!(words, Some("which one"));
+
+        assert!(cx.debug_bounds("not-sent:Cargo.toml").is_some());
+        cx.simulate_keystrokes("shift-t");
+        assert_eq!(stamps_in(&hq, &mut cx).not_sent, 0);
+        assert!(cx.debug_bounds("not-sent:Cargo.toml").is_none());
+        assert!(cx.debug_bounds("stamps-not-sent").is_none());
+    }
+
+    #[gpui::test]
+    fn the_button_of_a_toast_goes_to_the_stamp_that_could_not_be_read_from_another_workspace(
+        cx: &mut TestAppContext,
+    ) {
+        let feed = Feed::FixturesSending(SendingScene::NotRead);
+        let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        cx.run_until_parked();
+        let open = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| hq.read(cx).hq.view().inbox.open.clone())
+        };
+        let sent_from = open(&mut cx);
+        let run = |command: Command, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| hq.update(cx, |hq, cx| hq.command(command, window, cx)));
+            cx.run_until_parked();
+        };
+        run(
+            Command::Change(komrade_hq_change::ChangeCommand::Send),
+            &mut cx,
+        );
+        assert_eq!(stamps_in(&hq, &mut cx).list, None);
+        run(Command::Inbox(InboxCommand::NextWorkspace), &mut cx);
+        assert_ne!(open(&mut cx), sent_from);
+        run(
+            Command::Shell(ShellCommand::Show(Screen::WalkieTalkie)),
+            &mut cx,
+        );
+
+        let toast = cx.update(|_, cx| hq.read(cx).hq.view().toasts[0].id);
+        let press = ShellCommand::Toast {
+            id: toast,
+            command: ToastCommand::Press,
+        };
+        run(Command::Shell(press), &mut cx);
+        assert_eq!(open(&mut cx), sent_from);
+        assert!(cx.debug_bounds("the-stamps").is_some(), "the list is open");
+        let list = stamps_in(&hq, &mut cx).list.expect("it is open");
+        let at = list.at.expect("I am at it");
+        let komrade_hq_change::ListRow::Stamp(row) = &list.rows[at] else {
+            panic!("a stamp");
+        };
+        assert_eq!(row.stands, komrade_hq_change::RowStands::HoldsUp);
+        let (focus, toasts) = cx.update(|_, cx| {
+            let hq = &hq.read(cx).hq;
+            (hq.focus(), hq.view().toasts.len())
+        });
+        assert_eq!((focus, toasts), (Focus::Tab, 0));
+    }
+
+    #[gpui::test]
+    fn i_pick_a_session_of_the_workspace_for_the_stamps(cx: &mut TestAppContext) {
+        use komrade_hq_change::Picked;
+
+        let (hq, mut cx) = window_over(Feed::FixturesOfThreeSessions, KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        cx.run_until_parked();
+        let button = cx.debug_bounds("stamps").expect("the button is drawn");
+        click(&mut cx, button.center(), 1);
+        cx.run_until_parked();
+        let codex = cx.debug_bounds("to:codex").expect("it is under the list");
+        click(&mut cx, codex.center(), 1);
+        let list = stamps_in(&hq, &mut cx).list.expect("the list stays");
+        let mut picked = list.sessions.iter().filter(|(_, it)| *it == Picked::Yes);
+        assert_eq!(
+            picked.next().map(|(it, _)| &it.id),
+            Some(&fixtures::codex())
+        );
+    }
+
+    #[gpui::test]
+    fn a_click_asks_again_for_what_is_resolved(cx: &mut TestAppContext) {
+        let (hq, mut cx) = with_the_list(cx);
+        let before = stamps_in(&hq, &mut cx).not_sent;
+        let line = cx.debug_bounds("resolved").expect("the folded line");
+        click(&mut cx, line.center(), 1);
+        cx.run_until_parked();
+        let again = cx.debug_bounds("again:9").expect("it is under the line");
+        click(&mut cx, again.center(), 1);
+        let now = stamps_in(&hq, &mut cx);
+        assert_eq!(now.not_sent, before + 1);
+        assert!(now.list.is_some());
+    }
+
+    #[gpui::test]
+    fn a_click_on_the_word_of_a_stamp_or_on_its_letter_selects_what_it_is_on(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let selected = |cx: &mut VisualTestContext| files_in(&hq, cx).selection;
+        // Why? on the version, and words of mine on a line below it.
+        let word = cx.debug_bounds("word:1").expect("it is drawn");
+        click(&mut cx, word.center(), 1);
+        let part = selected(&mut cx).expect("the version");
+        assert_eq!((part.rows(), part.is_empty()), (11..12, false));
+
+        let letter = cx.debug_bounds("letter:2").expect("it is drawn");
+        click(&mut cx, letter.center(), 1);
+        let line = selected(&mut cx).expect("the line");
+        assert_eq!((line.rows(), line.is_empty()), (17..18, true));
     }
 
     #[gpui::test]

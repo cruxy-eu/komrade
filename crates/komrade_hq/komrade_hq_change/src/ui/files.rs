@@ -12,6 +12,7 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::FileStatus;
 
 use super::{Run, head};
+use crate::list::StampsView;
 use crate::options::FileTree;
 use crate::side::{ChangedView, Listing, SideView};
 use crate::state::ChangeCommand;
@@ -36,6 +37,7 @@ const PAST_THE_CHEVRON: f32 = 19.;
 pub(super) fn files(
     scroll: &UniformListScrollHandle,
     side: &SideView,
+    stamps: &Rc<StampsView>,
     width: f32,
     theme: &Theme,
     run: &Run,
@@ -68,7 +70,7 @@ pub(super) fn files(
         .border_color(theme.line)
         .bg(theme.panel)
         .child(head)
-        .child(tree(scroll, side, theme, run))
+        .child(tree(scroll, side, stamps, theme, run))
         .children(side.note.as_ref().map(|note| {
             div()
                 .flex_none()
@@ -132,6 +134,7 @@ fn sum(changed: Option<ChangedView>, theme: &Theme) -> Div {
 fn tree(
     scroll: &UniformListScrollHandle,
     side: &SideView,
+    stamps: &Rc<StampsView>,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -139,6 +142,7 @@ fn tree(
     let at = side.at.and_then(|at| tree.sight_of(at));
     let drawn_in = Rc::new(theme.clone());
     let run = Rc::clone(run);
+    let stamps = Rc::clone(stamps);
     uniform_list("files", tree.shown.len(), move |range, _, _| {
         range
             .filter_map(|sight| {
@@ -153,7 +157,8 @@ fn tree(
                         self::folder(folder, fold, selection, &drawn_in, &run).into_any_element()
                     }
                     TreeRow::File(file) => {
-                        self::file(file, selection, &drawn_in, &run).into_any_element()
+                        self::file(file, stamps.not_sent_in(file), selection, &drawn_in, &run)
+                            .into_any_element()
                     }
                     TreeRow::Unchanged(file) => {
                         unchanged(file, selection, &drawn_in, &run).into_any_element()
@@ -252,7 +257,14 @@ fn folder(
         .child(div().min_w_0().truncate().child(folder.name.clone()))
 }
 
-fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stateful<Div> {
+/// A file that changed, with how many of its stamps were not sent, `not_sent`, and how it changed.
+fn file(
+    file: &FileView,
+    not_sent: usize,
+    selection: Selection,
+    theme: &Theme,
+    run: &Run,
+) -> Stateful<Div> {
     let path = file.path.clone();
     let name = div().min_w_0().truncate().child(file.name.clone());
     let name = if file.status == FileStatus::Deleted {
@@ -279,9 +291,22 @@ fn file(file: &FileView, selection: Selection, theme: &Theme, run: &Run) -> Stat
         .child(
             div()
                 .ml_auto()
+                .flex()
                 .flex_none()
+                .items_center()
+                .gap(px(8.))
                 .text_size(px(11.5))
                 .text_color(theme.accent_text)
+                .children((not_sent > 0).then(|| {
+                    let named = format!("not-sent:{}", file.path_in_repository);
+                    div()
+                        .debug_selector(move || named)
+                        .px(px(5.))
+                        .rounded(px(7.))
+                        .bg(theme.accent)
+                        .text_color(theme.bg)
+                        .child(not_sent.to_string())
+                }))
                 .child(words::file_mark(&file.status)),
         )
 }

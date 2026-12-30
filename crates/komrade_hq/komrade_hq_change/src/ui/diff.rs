@@ -11,17 +11,20 @@ use gpui::{
     AnyElement, App, Bounds, CursorStyle, Div, HighlightStyle, Hsla, IntoElement, IsZero,
     MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, ScrollEvent, SharedString,
     Stateful, StyledText, TextLayout, UniformList, UniformListDecoration, UniformListScrollHandle,
-    Window, combine_highlights, div, pattern_slash, prelude::*, px, uniform_list,
+    Window, combine_highlights, div, pattern_slash, prelude::*, px, relative, uniform_list,
 };
+use komrade_hq_shell::ChangeRef;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
 use komrade_review_diff::{Layout, LineKind};
 
 use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines_of_both_sides;
+use super::stamps::{NextToTheCode, OnFile, bar, frame, letter, said, under_the_parts};
 use super::{Run, Streams, head};
 use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
-use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side};
+use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
+use crate::stamps::{OnLine, StampView};
 use crate::state::ChangeCommand;
 use crate::view::{ChangePart, Code, DiffView, FileHead, FilesView, Fold, Gutter, InSight};
 use crate::words;
@@ -30,11 +33,14 @@ use crate::words;
 const LINE_HEIGHT: f32 = 20.;
 
 /// The room on each side of the numbers of a column of them: the sign of a line stands right after them.
-const NUMBER_LEFT: f32 = 6.;
+const NUMBER_LEFT: f32 = 10.;
 const NUMBER_RIGHT: f32 = 2.;
 
 /// The width of the column that says whether a line is added or removed.
 const SIGN_WIDTH: f32 = 12.;
+
+/// How much of the room of a line what is said of its stamps takes at most, unless the code leaves more.
+const MOST_SAID: f32 = 0.5;
 
 /// The width of the edge of a line that is new since my last look.
 const UNSEEN_EDGE: f32 = 2.;
@@ -54,33 +60,66 @@ pub(super) struct Drawing {
     pub(super) theme: Theme,
     pub(super) line: Pixels,
     pub(super) column: Pixels,
+    /// How wide the code was in the last frame, with its numbers. Zero before the first one.
+    pub(super) width: Pixels,
     pub(super) sideways: Pixels,
     pub(super) selection: Option<Selection>,
     /// The changes of a workspace of several repositories, and how the stream of each stands.
     pub(super) parts: Arc<[ChangePart]>,
     pub(super) streams: Streams,
+    /// What the mouse does to the selection.
+    pub(super) mouse: Rc<Mouse>,
+    /// What I wrote on the code, and the change that I am at.
+    pub(super) stamps: Arc<[StampView]>,
+    pub(super) change: Option<ChangeRef>,
+}
+
+/// What the mouse does to the selection, between two frames.
+#[derive(Default)]
+pub(super) struct Mouse {
     /// Where the selection was last told the mouse is, so that a move within one column tells it nothing.
-    pub(super) dragged_to: Rc<Cell<Option<CodePoint>>>,
+    dragged_to: Cell<Option<CodePoint>>,
+    /// Where its button went down, until it moved so far from there that this is a drag.
+    pressed_at: Cell<Option<Point<Pixels>>>,
+}
+
+impl Mouse {
+    /// Whether it drags at `position`, with its button down.
+    fn drags(&self, position: Point<Pixels>) -> bool {
+        let Some(pressed_at) = self.pressed_at.get() else {
+            return true;
+        };
+        let moved = position - pressed_at;
+        let drags = is_a_drag(f32::from(moved.x), f32::from(moved.y));
+        if drags {
+            self.pressed_at.set(None);
+        }
+        drags
+    }
 }
 
 impl Drawing {
-    /// What the rows of `files` are drawn with, in `theme`, when a column of the font of the code is `column` wide.
+    /// What the rows of `files` are drawn with, in `theme`, when a column of the font of the code is `column` wide,
+    /// and the code was `width` wide in the last frame.
     pub(super) fn of(
         files: &FilesView,
         streams: &Streams,
-        column: Pixels,
+        (column, width): (Pixels, Pixels),
         theme: &Theme,
-        dragged_to: &Rc<Cell<Option<CodePoint>>>,
+        mouse: &Rc<Mouse>,
     ) -> Self {
         Self {
             theme: theme.clone(),
             line: line_height(files),
             column,
+            width,
             sideways: column * files.sideways as f32,
             selection: files.selection,
             parts: Arc::clone(&files.parts),
             streams: streams.clone(),
-            dragged_to: Rc::clone(dragged_to),
+            mouse: Rc::clone(mouse),
+            stamps: Arc::clone(&files.stamps),
+            change: files.change.clone(),
         }
     }
 
@@ -92,6 +131,15 @@ impl Drawing {
 
     fn code_size(&self) -> Pixels {
         self.theme.code_size * (self.line / px(LINE_HEIGHT))
+    }
+
+    /// Whether a line of `characters` on `on` leaves what is said of its stamps as much room as that ever has to share.
+    fn leaves_room(&self, characters: usize, on: Side) -> bool {
+        let width = match on {
+            Side::Unified => self.width,
+            Side::Old | Side::New => self.width / 2.,
+        };
+        self.column * characters as f32 <= width * (1. - MOST_SAID)
     }
 
     /// How wide a column of numbers of `digits` digits is.
@@ -137,6 +185,7 @@ pub(super) fn diff(
     painted: Option<&Painted>,
     drawing: &Rc<Drawing>,
     left_over: &Rc<Cell<f32>>,
+    words: Option<NextToTheCode>,
     run: &Run,
 ) -> impl IntoElement + use<> {
     let theme = &drawing.theme;
@@ -152,13 +201,17 @@ pub(super) fn diff(
         let (line, under) = words::no_lines(&diff.head);
         nothing(line, under, theme).into_any_element()
     } else {
-        let code = painted.map(|it| code(scroll, it, diff.layout, diff.head.gutter, drawing, run));
+        let code = painted.map(|it| code(scroll, it, diff, words, drawing, run));
         div()
             .flex_1()
             .min_h_0()
             .flex()
             .flex_col()
             .children(code)
+            .on_mouse_down(
+                MouseButton::Left,
+                below_the_code(scroll, diff.lines().count(), drawing, run),
+            )
             .into_any_element()
     };
     let head = file_head(&diff.head, Stand::IAmHere, drawing, run).flex_none();
@@ -198,6 +251,7 @@ pub(super) fn all_files(
     sight: &Rc<RefCell<Sight>>,
     drawing: &Rc<Drawing>,
     left_over: &Rc<Cell<f32>>,
+    words: Option<NextToTheCode>,
     run: &Run,
 ) -> impl IntoElement + use<> {
     let theme = &drawing.theme;
@@ -213,8 +267,12 @@ pub(super) fn all_files(
                 .collect::<Vec<AnyElement>>()
         }
     };
-    let list = to_its_axis(uniform_list("every-file", all.rows(), rows))
-        .track_scroll(scroll)
+    let list = to_its_axis(uniform_list("every-file", all.rows(), rows)).track_scroll(scroll);
+    let list = match words {
+        Some(words) => list.with_decoration(words),
+        None => list,
+    };
+    let list = list
         .with_decoration(Sticky {
             all: all.clone(),
             sight: Rc::clone(sight),
@@ -226,7 +284,34 @@ pub(super) fn all_files(
         .font_family(theme.mono.clone())
         .text_size(drawing.code_size())
         .line_height(drawing.line);
+    let below = below_the_code(scroll, all.rows(), drawing, run);
+    let list = div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(list)
+        .on_mouse_down(MouseButton::Left, below);
     under_the_head(list, drawing, left_over, run)
+}
+
+/// What a press below the last of the `rows` rows of the code does: it ends what I selected.
+fn below_the_code(
+    scroll: &UniformListScrollHandle,
+    rows: usize,
+    drawing: &Drawing,
+    run: &Run,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    let handle = scroll.0.borrow().base_handle.clone();
+    let end = drawing.line * rows as f32;
+    let has_a_selection = drawing.selection.is_some();
+    let run = Rc::clone(run);
+    move |event, window, cx| {
+        let down = event.position.y - handle.bounds().top() - handle.offset().y;
+        if has_a_selection && !event.first_mouse && down >= end {
+            run(ChangeCommand::EndSelection, window, cx);
+        }
+    }
 }
 
 /// One row of every file.
@@ -264,11 +349,22 @@ fn whole_row(
             no_code(line(drawing).relative().children(head)).into_any_element()
         }
         Part::Line(at) => match sight.painted(all, file, &drawing.theme).lines().get(at) {
-            Some(painted) => match all.layout() {
-                Layout::Unified => in_one_column(painted, row, head.gutter, drawing, run),
-                Layout::Split => in_two_columns(painted, row, head.gutter, drawing, run),
+            Some(painted) => {
+                let stamps = OnFile::of(
+                    &drawing.stamps,
+                    all.change_of(file),
+                    &head.path_in_repository,
+                );
+                match all.layout() {
+                    Layout::Unified => {
+                        in_one_column(painted, row, head.gutter, &stamps, drawing, run)
+                    }
+                    Layout::Split => {
+                        in_two_columns(painted, row, head.gutter, &stamps, drawing, run)
+                    }
+                }
+                .into_any_element()
             }
-            .into_any_element(),
             None => no_code(line(drawing)).into_any_element(),
         },
         Part::Note => note(&head, drawing, run)
@@ -661,29 +757,38 @@ impl UniformListDecoration for Sticky {
 fn code(
     scroll: &UniformListScrollHandle,
     painted: &Painted,
-    layout: Layout,
-    gutter: Gutter,
+    diff: &DiffView,
+    words: Option<NextToTheCode>,
     drawing: &Rc<Drawing>,
     run: &Run,
 ) -> AnyElement {
+    let (layout, gutter) = (diff.layout, diff.head.gutter);
+    let path = diff.head.path_in_repository.clone();
     let lines = painted.lines();
     let drawn_with = Rc::clone(drawing);
     let run = Rc::clone(run);
-    to_its_axis(uniform_list("code", lines.len(), move |range, _, _| {
+    let list = uniform_list("code", lines.len(), move |range, _, _| {
+        let stamps = OnFile::of(&drawn_with.stamps, drawn_with.change.as_ref(), &path);
         range
             .map(|at| match layout {
-                Layout::Unified => in_one_column(&lines[at], at, gutter, &drawn_with, &run),
-                Layout::Split => in_two_columns(&lines[at], at, gutter, &drawn_with, &run),
+                Layout::Unified => {
+                    in_one_column(&lines[at], at, gutter, &stamps, &drawn_with, &run)
+                }
+                Layout::Split => in_two_columns(&lines[at], at, gutter, &stamps, &drawn_with, &run),
             })
             .collect()
-    }))
-    .track_scroll(scroll)
-    .flex_1()
-    .min_h_0()
-    .font_family(drawing.theme.mono.clone())
-    .text_size(drawing.code_size())
-    .line_height(drawing.line)
-    .into_any_element()
+    });
+    let list = to_its_axis(list).track_scroll(scroll);
+    let list = match words {
+        Some(words) => list.with_decoration(words),
+        None => list,
+    };
+    list.flex_1()
+        .min_h_0()
+        .font_family(drawing.theme.mono.clone())
+        .text_size(drawing.code_size())
+        .line_height(drawing.line)
+        .into_any_element()
 }
 
 /// A list that scrolls up and down by what is up and down of a gesture alone: what is across of it scrolls the
@@ -703,6 +808,7 @@ fn in_one_column(
     line: &PaintedLine,
     row: usize,
     gutter: Gutter,
+    stamps: &OnFile<'_>,
     drawing: &Drawing,
     run: &Run,
 ) -> Div {
@@ -711,8 +817,8 @@ fn in_one_column(
         PaintedLine::Hunk { both, .. } => follows_the_mouse(
             self::line(drawing)
                 .bg(theme.accent_soft)
-                .children(gutter.old.map(|digits| number(None, digits, drawing)))
-                .children(gutter.new.map(|digits| number(None, digits, drawing)))
+                .children(gutter.old.map(|digits| number(None, None, digits, drawing)))
+                .children(gutter.new.map(|digits| number(None, None, digits, drawing)))
                 .child(sign(None, theme))
                 .child(header(both, drawing))
                 .map(|this| opens_whole(this, row, run)),
@@ -724,28 +830,42 @@ fn in_one_column(
         PaintedLine::Code { old, new } => {
             // In one column a row with both sides is a line that did not change, and its text is on either.
             let shown = new.as_ref().or(old.as_ref());
-            let text = shown.map(|cell| text(cell, row, Side::Unified, drawing, run));
+            let stamps = stamps.on_both(old.as_ref(), new.as_ref());
+            let text = shown.map(|cell| text(cell, row, Side::Unified, &stamps, drawing, run));
             let (code, texts) = match text {
                 Some((code, layout)) => (Some(code), vec![layout]),
                 None => (None, Vec::new()),
             };
+            // The letter of a stamp is where there is no number, when there is such a place.
+            let letter = letter(&stamps, drawing, run);
+            let is_on_the_new_side = match (gutter.old, gutter.new) {
+                (None, _) => true,
+                (_, None) => false,
+                (Some(_), Some(_)) => old.is_some() && new.is_none(),
+            };
+            let (old_letter, new_letter) = match is_on_the_new_side {
+                true => (None, letter),
+                false => (letter, None),
+            };
+            let of_the_old = gutter.old;
+            let of_the_old =
+                of_the_old.map(|digits| number(old.as_ref(), old_letter, digits, drawing));
+            let of_the_new = gutter.new;
+            let of_the_new =
+                of_the_new.map(|digits| number(new.as_ref(), new_letter, digits, drawing));
+            let numbers = numbers(row, Side::Unified, drawing, run)
+                .children(of_the_old)
+                .children(of_the_new)
+                .child(sign(shown, theme));
             let row_of_code = self::line(drawing)
                 .map(|this| match shown {
                     Some(cell) => tinted(this, cell, theme),
                     None => this,
                 })
-                .children(
-                    gutter
-                        .old
-                        .map(|digits| number(old.as_ref(), digits, drawing)),
-                )
-                .children(
-                    gutter
-                        .new
-                        .map(|digits| number(new.as_ref(), digits, drawing)),
-                )
-                .child(sign(shown, theme))
-                .children(code);
+                .children(bar(&stamps, theme))
+                .child(numbers)
+                .children(code)
+                .children(frame(row, Side::Unified, drawing));
             follows_the_mouse(row_of_code, row, texts, drawing, run)
         }
     }
@@ -757,6 +877,7 @@ fn in_two_columns(
     line: &PaintedLine,
     row: usize,
     gutter: Gutter,
+    stamps: &OnFile<'_>,
     drawing: &Drawing,
     run: &Run,
 ) -> Div {
@@ -768,7 +889,7 @@ fn in_two_columns(
             let of = |words: &SharedString, digits: u32| {
                 side()
                     .bg(theme.accent_soft)
-                    .child(number(None, digits, drawing))
+                    .child(number(None, None, digits, drawing))
                     .child(sign(None, theme))
                     .child(header(words, drawing))
             };
@@ -780,12 +901,18 @@ fn in_two_columns(
         PaintedLine::Code { old, new } => {
             let of = |cell: &Option<PaintedCell>, digits: u32, on: Side| match cell {
                 Some(cell) => {
-                    let (code, layout) = text(cell, row, on, drawing, run);
+                    let stamps = stamps.on(cell, on);
+                    let (code, layout) = text(cell, row, on, &stamps, drawing, run);
                     texts.borrow_mut().push(layout);
+                    let letter = letter(&stamps, drawing, run);
+                    let numbers = numbers(row, on, drawing, run)
+                        .child(number(Some(cell), letter, digits, drawing))
+                        .child(sign(Some(cell), theme));
                     tinted(side(), cell, theme)
-                        .child(number(Some(cell), digits, drawing))
-                        .child(sign(Some(cell), theme))
+                        .children(bar(&stamps, theme))
+                        .child(numbers)
                         .child(code)
+                        .children(frame(row, on, drawing))
                 }
                 None => side().bg(pattern_slash(
                     theme.empty_line,
@@ -830,17 +957,51 @@ fn tinted(this: Div, cell: &PaintedCell, theme: &Theme) -> Div {
     }))
 }
 
-/// A column of line numbers of one side, as wide as `digits` digits, with the number of `cell` when there is one.
-fn number(cell: Option<&PaintedCell>, digits: u32, drawing: &Drawing) -> Div {
+/// The numbers and the sign of the row `row` on `on`, up to its code. A press on them is one at the start of its line.
+fn numbers(row: usize, on: Side, drawing: &Drawing, run: &Run) -> Div {
+    let at = CodePoint {
+        row,
+        side: on,
+        column: 0,
+    };
+    let numbers = div()
+        .debug_selector(move || format!("numbers:{row}"))
+        .flex_none()
+        .flex();
+    let presses = pressed(drawing, run, move |_| at);
+    numbers.on_mouse_down(MouseButton::Left, move |event, window, cx| {
+        // There is no word to select.
+        let press = match event.click_count {
+            2.. => Press::Line,
+            _ => Press::Place,
+        };
+        presses(event, press, window, cx);
+    })
+}
+
+/// A column of line numbers of one side, as wide as `digits` digits, with the number of `cell` when there is one, or with
+/// `letter`, that of a stamp.
+fn number(
+    cell: Option<&PaintedCell>,
+    letter: Option<AnyElement>,
+    digits: u32,
+    drawing: &Drawing,
+) -> Div {
+    let number = match letter {
+        Some(_) => None,
+        None => cell.map(|cell| cell.number.to_string()),
+    };
     div()
         .w(drawing.number_width(digits))
         .flex_none()
         .flex()
+        .items_center()
         .justify_end()
         .pl(px(NUMBER_LEFT))
         .pr(px(NUMBER_RIGHT))
         .text_color(drawing.theme.faint)
-        .children(cell.map(|cell| cell.number.to_string()))
+        .children(number)
+        .children(letter)
 }
 
 /// The column that says what the change does to the line of `cell`.
@@ -871,11 +1032,12 @@ fn scrolled(drawing: &Drawing, inner: impl IntoElement) -> Div {
 }
 
 /// The code of `cell`, the line of `row` on `on`, with what I selected of it, and where its characters are drawn.
-/// Pressing the mouse on it selects.
+/// Pressing the mouse on it selects. What `stamps` say is under it and at its end.
 fn text(
     cell: &PaintedCell,
     row: usize,
     on: Side,
+    stamps: &[OnLine<'_>],
     drawing: &Drawing,
     run: &Run,
 ) -> (Div, LaidOutLine) {
@@ -890,44 +1052,85 @@ fn text(
             };
             (selection::bytes(&cell.text, columns), style)
         });
-    let styled = match selected {
-        Some(selected) => StyledText::new(cell.text.clone()).with_highlights(
-            combine_highlights(cell.colours.iter().cloned(), [selected]).collect::<Vec<_>>(),
-        ),
-        None => StyledText::new(cell.text.clone()).with_highlights(cell.colours.iter().cloned()),
-    };
+    let marks = under_the_parts(stamps, &cell.text, &drawing.theme);
+    let mut styles = cell.colours.clone();
+    for over in selected.into_iter().chain(marks) {
+        styles = combine_highlights(styles, [over]).collect();
+    }
+    let styled = StyledText::new(cell.text.clone()).with_highlights(styles);
     let laid_out = LaidOutLine {
         side: on,
         layout: styled.layout().clone(),
         text: cell.text.clone(),
     };
-    let pressed = laid_out.clone();
-    let run = Rc::clone(run);
-    let dragged_to = Rc::clone(&drawing.dragged_to);
-    let code = scrolled(
-        drawing,
-        div().text_color(drawing.theme.text_2).child(styled),
-    )
-    .cursor(CursorStyle::IBeam)
-    .on_mouse_down(
-        MouseButton::Left,
-        move |event: &MouseDownEvent, window, cx| {
-            let press = match (event.modifiers.shift, event.click_count) {
-                (true, _) => Press::Extend,
-                (false, 0 | 1) => Press::Place,
-                (false, 2) => Press::Word,
-                (false, _) => Press::Line,
+    let of_the_line = laid_out.clone();
+    let presses = pressed(drawing, run, move |position| CodePoint {
+        row,
+        side: on,
+        column: of_the_line.column_at(position),
+    });
+    let code = div().flex_none().child(styled);
+    let said = said(stamps, &cell.text, drawing, run);
+    let is_at_the_start = drawing.sideways.is_zero();
+    // What is said comes after the code. Where the code is too long for the window it stays in sight at the edge, until I
+    // scroll to the end of the code.
+    let row = div().flex_1().min_w_0().flex().items_center();
+    let row = match is_at_the_start && !said.is_empty() {
+        true => {
+            let said = said.into_iter().map(|it| it.flex_initial().min_w_0());
+            let said = div()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .flex()
+                .children(said);
+            match drawing.leaves_room(cell.text.chars().count(), on) {
+                true => row.child(code).child(said.flex_initial().min_w_0()),
+                false => row
+                    .child(scrolled(drawing, code).flex_initial())
+                    .child(said.flex_none().max_w(relative(MOST_SAID))),
+            }
+        }
+        false => {
+            let shown = div().flex().items_center().child(code).children(said);
+            row.child(scrolled(drawing, shown))
+        }
+    };
+    let code = row
+        .text_color(drawing.theme.text_2)
+        .cursor(CursorStyle::IBeam)
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            let press = match event.click_count {
+                0 | 1 => Press::Place,
+                2 => Press::Word,
+                _ => Press::Line,
             };
-            let at = CodePoint {
-                row,
-                side: on,
-                column: pressed.column_at(event.position),
-            };
-            dragged_to.set(Some(at));
-            run(ChangeCommand::Press { at, press }, window, cx);
-        },
-    );
+            presses(event, press, window, cx);
+        });
     (code, laid_out)
+}
+
+/// What a press on the code does, `at` saying where a position in the window is in it. One that brings the window to the
+/// front does nothing here, and with shift it runs the selection on to there.
+fn pressed(
+    drawing: &Drawing,
+    run: &Run,
+    at: impl Fn(Point<Pixels>) -> CodePoint + 'static,
+) -> impl Fn(&MouseDownEvent, Press, &mut Window, &mut App) + 'static {
+    let mouse = Rc::clone(&drawing.mouse);
+    let run = Rc::clone(run);
+    move |event, press, window, cx| {
+        if event.first_mouse {
+            return;
+        }
+        let press = match event.modifiers.shift {
+            true => Press::Extend,
+            false => press,
+        };
+        let at = at(event.position);
+        mouse.dragged_to.set(Some(at));
+        mouse.pressed_at.set(Some(event.position));
+        run(ChangeCommand::Press { at, press }, window, cx);
+    }
 }
 
 /// A line of code as it was drawn: which side it is on, its text, and where gpui laid its characters out.
@@ -974,7 +1177,7 @@ fn dragged(
 ) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
     let selection = drawing.selection;
     let dragging = drawing.dragging();
-    let dragged_to = Rc::clone(&drawing.dragged_to);
+    let mouse = Rc::clone(&drawing.mouse);
     let run = Rc::clone(run);
     move |event, window, cx| {
         let Some(selection) = selection.filter(|_| dragging) else {
@@ -984,14 +1187,17 @@ fn dragged(
             run(ChangeCommand::Release, window, cx);
             return;
         }
+        if !mouse.drags(event.position) {
+            return;
+        }
         let side = selection.side();
         let column = texts
             .iter()
             .find(|text| text.side == side)
             .map_or(0, |text| text.column_at(event.position));
         let to = CodePoint { row, side, column };
-        if dragged_to.get() != Some(to) {
-            dragged_to.set(Some(to));
+        if mouse.dragged_to.get() != Some(to) {
+            mouse.dragged_to.set(Some(to));
             run(ChangeCommand::Drag { to }, window, cx);
         }
     }
@@ -1034,7 +1240,7 @@ fn header(words: &SharedString, drawing: &Drawing) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use komrade_hq_shell::{ChangeRef, FilePath, RowId, SelectedBy};
+    use komrade_hq_shell::{FilePath, RowId, SelectedBy};
     use komrade_review_api::{FileAtHead, FileText};
 
     use super::*;
