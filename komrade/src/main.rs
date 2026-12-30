@@ -6,6 +6,10 @@
 //! No script, no test and no agent runs `komrade agent` or `komrade hook`: the first becomes a real agent, and the
 //! second reports for the session that its environment names.
 
+// Its `println!` is the one of every module below it.
+#[macro_use]
+mod out;
+
 mod caller;
 mod cmd;
 mod error;
