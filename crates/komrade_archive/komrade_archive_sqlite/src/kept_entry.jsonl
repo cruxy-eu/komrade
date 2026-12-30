@@ -2,6 +2,7 @@
 {"kind":"change-appeared"}
 {"kind":{"change-moved":{"head":"local","from":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","to":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}
 {"kind":"change-left"}
+{"kind":{"verdict-given":{"verdict":"request-changes"}}}
 {"kind":{"pull-request-changed":{"number":13,"became":"came"}}}
 {"kind":"workspace-placed"}
 {"kind":"workspace-adopted"}

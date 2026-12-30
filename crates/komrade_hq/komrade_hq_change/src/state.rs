@@ -444,6 +444,7 @@ impl Held {
                 self.heads = HeadsNow {
                     heads: snapshot.state.heads,
                     state: snapshot.state.state,
+                    last_verdict: snapshot.state.last_verdict,
                 };
                 heard.hear(snapshot.state.threads);
                 self.take_files(snapshot.state.files)

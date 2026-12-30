@@ -9,8 +9,8 @@ mod common;
 
 use common::{HEAD, Outline, Scene};
 use komrade_review::{
-    ChangeHead, CommitId, Input, KeptReviewLog, ListedReviewLog, ListedReviewLogs, Request,
-    ReviewLogSummary, Ticket,
+    ChangeHead, CommitId, Input, KeptReviewLog, LastVerdict, ListedReviewLog, ListedReviewLogs,
+    Request, ReviewLogSummary, Ticket, Verdict,
 };
 use komrade_review_inbox::{RowId, StatedRow};
 
@@ -113,7 +113,7 @@ fn marking_a_change_unread_again_makes_its_rows_unread() {
 }
 
 #[test]
-fn a_row_says_how_many_threads_wait_for_me_and_is_not_unread_for_that() {
+fn a_row_says_my_last_verdict_and_how_many_threads_wait_for_me_and_is_not_unread_for_that() {
     let scene = Scene::new();
     let mut desk = desk_with_a_stack(&scene);
     let one = scene.change(&scene.widgets(), "feature/one");
@@ -133,6 +133,11 @@ fn a_row_says_how_many_threads_wait_for_me_and_is_not_unread_for_that() {
     };
     let says = ReviewLogSummary {
         answered: 2,
+        last_verdict: Some(LastVerdict {
+            verdict: Verdict::Approve,
+            head: CommitId::new(HEAD).unwrap(),
+            at: scene.at(90),
+        }),
         ..ReviewLogSummary::default()
     };
     let logs = ListedReviewLogs {
@@ -146,10 +151,16 @@ fn a_row_says_how_many_threads_wait_for_me_and_is_not_unread_for_that() {
 
     let outline = Outline(desk.counted(ChangeHead::Pushed)).to_string();
     assert!(
-        outline.contains("  feature/one (read) (2 answered) |"),
+        outline.contains("  feature/one (read) (2 answered) (Approve, then Nothing) |"),
         "{outline}"
     );
     assert_eq!(outline.matches("answered").count(), 1, "{outline}");
     let uncounted = Outline(desk.inbox()).to_string();
-    assert!(!uncounted.contains("answered"), "{uncounted}");
+    assert!(!uncounted.contains("answered") && !uncounted.contains("Approve"));
+    // It is the last activity of its item, also where no head counts.
+    let rows = desk.inbox().groups.iter().flat_map(|it| &it.rows);
+    assert_eq!(
+        rows.filter_map(|it| it.changed_at).max(),
+        Some(scene.at(90))
+    );
 }

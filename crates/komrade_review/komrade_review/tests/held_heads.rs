@@ -136,7 +136,7 @@ fn heads_that_no_mark_names_and_no_change_is_at_go_and_all_others_stay() {
             commits: Vec::new(),
             patch: String::new(),
         },
-        counted: None,
+        counted: Vec::new(),
     });
     stage.handle(Input::Requested {
         id: Ticket::new(1),

@@ -8,8 +8,8 @@ use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    ContentNow, PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp,
-    Unread,
+    ContentNow, LastVerdict, PullRequest, PullRequestContent, ReadState, Review, Source, Threads,
+    Timestamp, Unread,
 };
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
@@ -53,6 +53,9 @@ pub struct ChangeContent {
     /// inbox says them. Neither is there when the change has no head to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// My last verdict on it, for the same head as `state`. Missing when I gave none, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_verdict: Option<LastVerdict>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
     /// What I wrote on its code.
@@ -83,6 +86,9 @@ pub struct HeadsNow {
     pub heads: Heads,
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// My last verdict on it, for the same head as `state`. Missing when I gave none, and from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_verdict: Option<LastVerdict>,
 }
 
 /// How the commits and the files of a change stand.
@@ -318,9 +324,14 @@ impl ChangeContent {
                     files.marks = marks;
                 }
             }
-            ContentChange::HeadsChanged(HeadsNow { heads, state }) => {
+            ContentChange::HeadsChanged(HeadsNow {
+                heads,
+                state,
+                last_verdict,
+            }) => {
                 self.heads = heads;
                 self.state = state;
+                self.last_verdict = last_verdict;
             }
             ContentChange::ThreadsChanged { threads } => self.threads = threads,
             ContentChange::Left => *self = Self::default(),

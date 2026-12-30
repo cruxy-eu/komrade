@@ -546,7 +546,7 @@ Each moment is when it happened in the world, and never when review heard of it,
 | A push, or anything on the pull request | The forge changed the pull request: a push, a comment, a check, a new title. | The forge: `updated_at`. | Review says `ChangeMoved`, pushed, or `PullRequestChanged`, with that moment. | Yes. |
 | Something happened in its session | The terminal of a session printed or took a key. | tmux. | The feature `sessions` states it with the row of the session. It is the inbox's own: review knows no session. | Yes. |
 | A session started | When a session of the workspace was made. | The store of `sessions`, on the machine of the session. | The feature `sessions` states it with the row of the session. | Yes. A new workspace with no commit yet is on top. |
-| I reviewed it | I finished a review. | Review. | `ChangeReviewed`, with the moment, [later](../plan.md#23-reviews). | Yes. |
+| I reviewed it | I finished a review. | Review. | `LastVerdictChanged`, and the inbox reads the moment. | Yes. |
 | I read it | I opened it, and the app marked it read. | Review: `ChangeRead`. | — | No. The list would move under me while I go through it, and a look at an old item would bring it back. |
 
 - **The inbox writes one moment on the item**, `changed_at`.

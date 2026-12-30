@@ -79,7 +79,7 @@ The sketch shows the shape of the interface, not its final names.
 | `AnswerMergedAt` | Answers the one who asked whether a commit was merged. |
 | `AskNow` | Asks the feed of one forge, by its host, at once. |
 | `ReadContent` | Asks the forge of a pull request for its part of the content, and hands the answer back. One question for each pull request at a time. |
-| `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there: from its forge, or from the git directory of my clone for a local head. |
+| `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there, and for how many commits it has past my read mark and past the commit of my last verdict: from its forge, or from the git directory of my clone for a local head. |
 | `LookForCommits` | Asks review's clones whether they hold the two commits of a seen mark, with no network. |
 | `ListHeads`, `LetGoOfHeads` | Asks which heads the clone of a repository keeps, once in a run, and has it let go of [the ones that nothing needs](../../domains/changes.md#reviews-own-clone). |
 | `Compare` | Has the diff at the seen mark of a followed change read in its clone, and what is new since then worked out with `FilesAtHead::new_since`. That is a plain function of review, and whoever carries this out calls it, on a thread of its own: two diffs of a file that a tool made can take seconds, and a call never waits. |

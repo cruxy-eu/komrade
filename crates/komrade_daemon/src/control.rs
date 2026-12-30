@@ -608,6 +608,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::FileViewed { .. }
             | ReviewEvent::ChangeReviewed { .. }
             | ReviewEvent::ThreadsAnswered { .. }
+            | ReviewEvent::LastVerdictChanged { .. }
             | ReviewEvent::FileMarkedUnviewed { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {

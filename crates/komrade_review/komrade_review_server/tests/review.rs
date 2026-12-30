@@ -460,6 +460,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                 folders: Vec::new(),
                 state: None,
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -521,6 +522,7 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
                 folders: Vec::new(),
                 state: None,
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -554,6 +556,7 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                 folders: Vec::new(),
                 state: None,
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -1394,6 +1397,7 @@ mod changes {
                 heads: wire::Heads::default(),
                 state: None,
                 files: wire::ChangeFiles::NoPullRequest,
+                last_verdict: None,
                 threads: wire::Threads::Loading,
             }
         );
@@ -1735,6 +1739,85 @@ mod changes {
                 stand.len() == 2 && is_mine(&stand[0]) && stand[1] == wire::Stands::NotSent
             })
             .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_finished_review_is_my_last_verdict_for_everybody_and_reads_as_text() {
+        let stores = MemoryStores::new();
+        let (served, mut follower) = served_with_files(&stores).await;
+        let mut inbox = served.client.follow_inbox(wire::Unread::Pushed).await;
+        let inbox = inbox.as_mut().unwrap();
+        let client = &served.client;
+        let add = add_comment(wire::StampKind::Bad);
+        client.add_comment(add).await.unwrap().unwrap();
+        let range = match &follower.content.files {
+            wire::ChangeFiles::Ready(files) => (files.head.clone(), files.base.clone()),
+            other => panic!("the files, and not {other:?}"),
+        };
+        let finish = wire::FinishReview {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            request: "f-00000001".into(),
+            verdict: wire::Verdict::RequestChanges,
+            words: Some(wire::Words {
+                text: wire::WrittenText::new("Not yet."),
+                given: wire::Given::Typed,
+            }),
+            head: range.0,
+            base: range.1,
+        };
+        let asked = komrade_review_api::ReviewOperation::FinishReview(finish.clone());
+        let finished = client.finish_review(finish.clone()).await.unwrap().unwrap();
+        let again = client.finish_review(finish).await.unwrap().unwrap();
+        assert_eq!(again, finished, "a double click makes no second one");
+        assert_eq!((finished.review, finished.head.as_str()), (1, HEAD));
+        assert_eq!(finished.diff, wire::ReviewedDiff::Kept);
+
+        let last = Some(wire::LastVerdict {
+            verdict: wire::Verdict::RequestChanges,
+            head: HEAD.into(),
+            at: finished.at,
+            since: wire::SinceVerdict::Nothing,
+        });
+        follower.until(|it| it.content.last_verdict == last).await;
+        let on_a_row = async {
+            loop {
+                let state = match inbox.next().await.unwrap() {
+                    StreamMessage::Snapshot(it) | StreamMessage::Resync(it) => it.state.groups,
+                    StreamMessage::Change(it) => match it.change {
+                        wire::InboxChange::GroupChanged(group) => vec![group],
+                        _ => continue,
+                    },
+                };
+                let mut rows = state.iter().flat_map(|it| &it.rows);
+                if rows.any(|it| it.last_verdict == last) {
+                    break;
+                }
+            }
+        };
+        let limit = std::time::Duration::from_secs(10);
+        let on_a_row = tokio::time::timeout(limit, on_a_row).await;
+        on_a_row.expect("a row says it");
+
+        let read = |review| wire::ReviewAsText {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            review,
+        };
+        let text = client.review_as_text(read(Some(1))).await.unwrap().unwrap();
+        assert!(text.as_str().contains("I request changes."));
+        assert!(text.as_str().contains("say it in words"));
+        let draft = client.review_as_text(read(None)).await.unwrap();
+        assert_eq!(draft, Err(wire::DraftError::NothingWritten));
+
+        let session = Actor::Session {
+            id: SessionId::from(SESSION),
+            address: None,
+        };
+        let reply = served.review.carry_out(session, asked).await;
+        let not_yours = Reply::of::<wire::FinishReview>(Err(wire::DraftError::NotYours));
+        assert_eq!(format!("{reply:?}"), format!("{not_yours:?}"));
         served.server.stop().await;
     }
 

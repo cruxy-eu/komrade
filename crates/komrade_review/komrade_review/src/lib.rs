@@ -50,6 +50,7 @@ pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch, PatchUpTo};
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
+    VerdictNow,
 };
 pub use contracts::{
     Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed, ReadError,
@@ -77,7 +78,9 @@ pub use komrade_review_diff::FileStatus;
 pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 /// What a viewed mark keeps of the patch of a file, which is `komrade_review_diff`'s too.
 pub use komrade_review_diff::{PatchHash, PatchHashError};
-pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
+pub use marks::{
+    ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, SinceVerdict, ViewState,
+};
 pub use pull_request::{
     CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
     ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
@@ -89,10 +92,10 @@ pub use request::{
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Caller, Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    FinishError, FinishedReview, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy,
-    ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
-    ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
-    Verdict,
+    FinishError, FinishedReview, LastVerdict, NamedThread, NewComment, OldLines, Places, Reply,
+    ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
+    ReviewText, ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread,
+    ThreadId, ToSend, Verdict,
 };
 pub use source::{Source, SourceStatus};
 pub use stamp::{

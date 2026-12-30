@@ -19,8 +19,8 @@ use komrade_review::{
     KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked,
     NamedThread, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig, ReviewEvent,
     ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary, ReviewedDiff,
-    Says, SendingEnded, Stamp, StampKind, Suggestion, TakeError, Thread, ThreadId, Ticket, Verdict,
-    Words,
+    Says, SendingEnded, SinceVerdict, Stamp, StampKind, Suggestion, TakeError, Thread, ThreadId,
+    Ticket, Verdict, Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -272,7 +272,7 @@ impl Desk {
             change: self.change.clone(),
             range: range(head),
             diff,
-            counted: None,
+            counted: Vec::new(),
         });
     }
 
@@ -1595,6 +1595,60 @@ fn a_log_that_is_read_late_does_not_change_the_seen_mark_that_i_set_or_took_back
         assert_eq!(next.applied(), Some(ReviewId(1)));
         assert_eq!(next.seen(), mine);
     }
+}
+
+#[test]
+fn my_last_verdict_is_known_from_the_start_and_goes_with_the_change() {
+    let at = |desk: &Desk| {
+        let changes = desk.review.changes();
+        let now = changes.verdict(&desk.change, ChangeHead::Pushed);
+        now.map(|it| (it.last.verdict, it.since))
+    };
+    let mut desk = Desk::new();
+    assert_eq!(at(&desk), None);
+    desk.finished(finish(Verdict::Comment, Some("Hm."), HEAD));
+    desk.finished(finish(Verdict::Approve, None, HEAD));
+    let approved = Some((Verdict::Approve, SinceVerdict::Nothing));
+    assert_eq!(at(&desk), approved);
+    let content = desk.review.content(&desk.change, ChangeHead::Pushed);
+    let told = content.and_then(|it| it.last_verdict);
+    assert_eq!(told.map(|it| it.last.verdict), Some(Verdict::Approve));
+
+    let mut next = desk.restarted();
+    next.delivered(HEAD);
+    assert_eq!(at(&next), approved, "and nobody looked at the change");
+
+    let scene = Scene::new();
+    let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
+    for minutes in [0, kept_for] {
+        next.minute += minutes;
+        next.take(scene.stated(next.minute, Vec::new()));
+        next.take(Input::Delivered(scene.delivery(Vec::new())));
+    }
+    next.delivered(HEAD);
+    assert_eq!(at(&next), None);
+    assert_eq!(next.review.changes().reviewed_at(&next.change), None);
+}
+
+#[test]
+fn a_review_is_read_as_text_also_when_its_files_are_not_there_and_nothing_is_kept_for_that() {
+    let mut desk = Desk::new();
+    let read = |review: Option<u32>| DraftRequest::ReadAsText {
+        review: review.map(ReviewId),
+    };
+    assert_eq!(desk.ask(read(None)), Err(DraftError::NothingWritten));
+    desk.add(line(2), StampKind::Bad);
+    desk.finished(finish(Verdict::Comment, None, HEAD));
+    let mut next = desk.restarted();
+    next.steps.clear();
+    let Ok(DraftAnswer::AsText(text)) = next.ask(read(Some(1))) else {
+        panic!("a text");
+    };
+    assert!(text.as_str().contains("1. BAD"), "{}", text.as_str());
+    let review = ReviewId(2);
+    let none = Err(DraftError::NoSuchReview { review });
+    assert_eq!(next.ask(read(Some(2))), none);
+    assert_eq!(next.steps, [Step::Answer, Step::Answer]);
 }
 
 #[test]

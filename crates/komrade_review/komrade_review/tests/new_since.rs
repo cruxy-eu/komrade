@@ -160,7 +160,7 @@ impl Stage {
             change: self.one.clone(),
             range: range(head),
             diff: diff(head),
-            counted: None,
+            counted: Vec::new(),
         })
     }
 

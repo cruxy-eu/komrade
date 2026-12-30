@@ -17,7 +17,7 @@ use crate::changes::{Known, KnownChanges};
 use crate::checkout::{BranchesStated, Looked, StatedBranches};
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch, PatchUpTo};
 use crate::content::{
-    ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
+    ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, VerdictNow,
 };
 use crate::contracts::{ContentError, FeedError, FetchError, ReadError};
 use crate::drafts::{
@@ -35,7 +35,7 @@ use crate::item::{
     TitleSearch, TitleWords, TitlesKnown,
 };
 use crate::kept_diff::KeptDiff;
-use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
+use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceVerdict};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
@@ -196,12 +196,12 @@ pub enum Input {
         followers: u32,
     },
     /// Review's clones have a head that review asked for, and read it: the commits of `range` and what they change,
-    /// and what they counted from the read mark they were handed, when they could.
+    /// and what they counted from each commit they were handed, where they could.
     Fetched {
         change: ChangeId,
         range: CommitRange,
         diff: ChangeDiff,
-        counted: Option<SinceMark>,
+        counted: Vec<SinceMark>,
     },
     /// Review's clones do not have the head `head` that review asked for, and why.
     FetchFailed {
@@ -442,7 +442,7 @@ pub enum Output {
         change: ChangeId,
         head: HeadToFetch,
         from: FetchFrom,
-        count_from: Option<CommitId>,
+        count_from: BTreeSet<CommitId>,
     },
     /// Ask review's clone of `repository` whether it holds both ends of `range`, with no network, and hand the answer back
     /// as [`Input::CommitsLookedFor`].
@@ -585,9 +585,8 @@ pub struct Review {
     seen_by_hand: BTreeSet<ChangeId>,
     /// The repositories whose clone was asked in this run which heads it keeps.
     heads_asked: BTreeSet<Repository>,
-    /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
-    /// from, and what they said, or `None` while they were asked or when they could not count.
-    counted: BTreeMap<(ChangeId, CommitId), (CommitId, Option<CommitsSince>)>,
+    /// What the clones counted to a head, by the change and the head.
+    counted: BTreeMap<(ChangeId, CommitId), CountedFrom>,
     /// The pull requests that the feed of each forge was last told someone looks at.
     looked_at: BTreeMap<ForgeHost, BTreeSet<PullRequestId>>,
     /// The branches that the feed of each forge was last told to look for merges of.
@@ -625,6 +624,13 @@ pub struct Review {
     on_forge: Contents,
     /// What I wrote about each change.
     drafts: Drafts,
+}
+
+/// What the clones counted to a head, by the commit it is counted from. None while they were only asked, or could not.
+type CountedFrom = BTreeMap<CommitId, Option<CommitsSince>>;
+
+fn all_counted(from: &CountedFrom) -> bool {
+    from.values().all(Option::is_some)
 }
 
 /// A request that asks the forges how the pull requests of some branches stand, until each of them answered.
@@ -689,6 +695,18 @@ impl<'a> Changes<'a> {
     /// How many threads of `change` [wait for me](ReviewLog::answered_threads).
     pub fn answered(self, change: &ChangeId) -> usize {
         self.review.drafts.answered(change)
+    }
+
+    /// My last verdict on `change`, with what came after it for the head `unread`, or the other one when the change has only
+    /// that.
+    pub fn verdict(self, change: &ChangeId, unread: ChangeHead) -> Option<VerdictNow> {
+        let content = self.review.contents.get(change)?;
+        self.review.verdict_now(change, &content.heads, unread)
+    }
+
+    /// When I finished my last review of `change`.
+    pub fn reviewed_at(self, change: &ChangeId) -> Option<Timestamp> {
+        self.review.drafts.last_verdict(change).map(|it| it.at)
     }
 
     /// The pull requests that were merged from the branch of `change`, and the one that was not, as far as its forge
@@ -943,12 +961,12 @@ impl Review {
                 counted,
             } => {
                 let head = range.head.clone();
-                if let Some(SinceMark { mark, commits }) = counted
-                    && let Some((asked_from, since)) =
-                        self.counted.get_mut(&(change.clone(), head.clone()))
-                    && *asked_from == mark
-                {
-                    *since = Some(commits);
+                if let Some(asked) = self.counted.get_mut(&(change.clone(), head.clone())) {
+                    for SinceMark { mark, commits } in counted {
+                        if let Some(since) = asked.get_mut(&mark) {
+                            *since = Some(commits);
+                        }
+                    }
                 }
                 if self.changes.get(&change).is_some() {
                     outputs.push(Output::Emit(ReviewEvent::HeadFetched {
@@ -989,6 +1007,7 @@ impl Review {
                     DraftRequest::TakeCommentsToSend { .. }
                         | DraftRequest::EndSending { .. }
                         | DraftRequest::DeleteComment { .. }
+                        | DraftRequest::ReadAsText { .. }
                         | DraftRequest::Reply {
                             by: Caller::Session { .. },
                             ..
@@ -1163,6 +1182,7 @@ impl Review {
         let content = self.contents.get(change)?;
         Some(ChangeContent {
             state: self.read_state(change, &content.heads, unread),
+            last_verdict: self.verdict_now(change, &content.heads, unread),
             marks: self.file_marks(change, &content.files),
             threads: self.drafts.threads(change),
             ..content.clone()
@@ -1178,12 +1198,40 @@ impl Review {
     ) -> Option<ReadState> {
         let head = &heads.counted(unread)?.commit;
         let mark = self.marks.get(change).and_then(ChangeMarks::read);
-        let counted = self
-            .counted
-            .get(&(change.clone(), head.clone()))
-            .filter(|(from, _)| Some(from) == mark)
-            .and_then(|(_, since)| *since);
+        let counted = mark.and_then(|mark| self.counted_from(change, head, mark));
         Some(ReadState::of(head, mark, counted))
+    }
+
+    /// What the clones counted from `mark` to `head`, once they did.
+    fn counted_from(
+        &self,
+        change: &ChangeId,
+        head: &CommitId,
+        mark: &CommitId,
+    ) -> Option<CommitsSince> {
+        let of_head = self.counted.get(&(change.clone(), head.clone()))?;
+        of_head.get(mark).copied().flatten()
+    }
+
+    /// My last verdict on `change`, with what came after it for the head `unread` of `heads`.
+    fn verdict_now(
+        &self,
+        change: &ChangeId,
+        heads: &ChangeHeads,
+        unread: ChangeHead,
+    ) -> Option<VerdictNow> {
+        let last = self.drafts.last_verdict(change)?.clone();
+        let since = heads.counted(unread).map(|head| {
+            let counted = self.counted_from(change, &head.commit, &last.head);
+            ReadState::of(&head.commit, Some(&last.head), counted)
+        });
+        let since = match since {
+            Some(ReadState::Read) => SinceVerdict::Nothing,
+            Some(ReadState::Unread { new }) => SinceVerdict::Commits { new },
+            // It is at no commit that is known.
+            None => SinceVerdict::Commits { new: None },
+        };
+        Some(VerdictNow { last, since })
     }
 
     /// The forge of `host` said something, which `take` takes into what review holds of it.
@@ -1224,7 +1272,7 @@ impl Review {
                 self.compare_again(|compared| *compared == change);
                 self.read_contents_again(|read| *read == change);
                 self.counted
-                    .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
+                    .retain(|(counted, _), from| *counted != change || all_counted(from));
             }
             if !self.change_followers.contains_key(&key)
                 && let Some(content) = self.content(&change, unread)
@@ -1349,7 +1397,7 @@ impl Review {
             !(asked(change) && matches!(files, ChangeFiles::Unavailable { .. }))
         });
         self.counted
-            .retain(|(change, _), (_, since)| !(asked(change) && since.is_none()));
+            .retain(|(change, _), from| !asked(change) || all_counted(from));
         self.compare_again(asked);
     }
 
@@ -1557,10 +1605,13 @@ impl Review {
                             ),
                         });
                     }
-                    if was.map(|was| (&was.heads, was.state)) != Some((&now.heads, now.state)) {
+                    if was.map(|was| (&was.heads, was.state, &was.last_verdict))
+                        != Some((&now.heads, now.state, &now.last_verdict))
+                    {
                         updates.push(ChangeUpdate::Heads {
                             heads: now.heads.clone(),
                             state: now.state,
+                            last_verdict: now.last_verdict.clone(),
                         });
                     }
                     if was.map(|was| &was.files) != Some(&now.files) {
@@ -1628,7 +1679,7 @@ impl Review {
                 head: wanted.head.clone(),
             };
             self.files.insert(change.clone(), content.files.clone());
-        } else if count_from.is_none() {
+        } else if count_from.is_empty() {
             return;
         }
         outputs.push(Output::Fetch {
@@ -1669,9 +1720,10 @@ impl Review {
             // The pushed head is the same commit, and its fetch counts for both.
             return;
         }
-        let Some(count_from) = self.count_from(change, &local.commit) else {
+        let count_from = self.count_from(change, &local.commit);
+        if count_from.is_empty() {
             return;
-        };
+        }
         outputs.push(Output::Fetch {
             change: change.clone(),
             head: HeadToFetch {
@@ -1682,28 +1734,27 @@ impl Review {
             },
             // From the checkout on this machine, whatever its forge is.
             from: FetchFrom::Anywhere,
-            count_from: Some(count_from),
+            count_from,
         });
     }
 
-    /// The read mark to count the commits of the head `head` of `change` from, when they are not counted from it yet
-    /// and nobody was asked to: a change with no read mark, or with the head as its mark, has nothing to count.
+    /// What to count the commits of the head `head` of `change` from: my read mark and the commit of my last verdict,
+    /// each when they are not counted from it yet and nobody was asked to. From the head itself there is nothing to count.
     /// It notes that the clones are asked.
-    fn count_from(&mut self, change: &ChangeId, head: &CommitId) -> Option<CommitId> {
-        let mark = self.marks.get(change)?.read()?.clone();
-        if mark == *head {
-            return None;
+    fn count_from(&mut self, change: &ChangeId, head: &CommitId) -> BTreeSet<CommitId> {
+        let read = self.marks.get(change).and_then(ChangeMarks::read);
+        let decided = self.drafts.last_verdict(change).map(|it| &it.head);
+        let wanted = read.into_iter().chain(decided);
+        let mut wanted: BTreeSet<CommitId> = wanted.filter(|it| *it != head).cloned().collect();
+        if wanted.is_empty() {
+            return wanted;
         }
-        let key = (change.clone(), head.clone());
-        if self
-            .counted
-            .get(&key)
-            .is_some_and(|(from, _)| *from == mark)
-        {
-            return None;
-        }
-        self.counted.insert(key, (mark.clone(), None));
-        Some(mark)
+        let from = self.counted.entry((change.clone(), head.clone()));
+        let from = from.or_default();
+        from.retain(|mark, _| wanted.contains(mark));
+        wanted.retain(|mark| !from.contains_key(mark));
+        from.extend(wanted.iter().map(|mark| (mark.clone(), None)));
+        wanted
     }
 
     /// Hands each forge the pull requests of the followed changes, when they are not the ones it was handed last.
@@ -2324,6 +2375,7 @@ impl Review {
                     files,
                     marks: FileMarks::default(),
                     // It is worked out for those that somebody follows alone.
+                    last_verdict: None,
                     threads: ChangeThreads::Loading,
                 };
                 (change.clone(), content)

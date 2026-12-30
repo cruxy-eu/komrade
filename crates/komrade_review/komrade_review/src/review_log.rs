@@ -17,7 +17,9 @@ use crate::commits::CommitRange;
 use crate::stamp::{Says, Stamp, StampKind, Words};
 use crate::vocabulary::{CommitId, Timestamp};
 
-pub use finished::{FinishError, FinishedReview, ReviewId, ReviewedDiff, Verdict};
+pub use finished::{
+    FinishError, FinishedReview, LastVerdict, ReviewId, ReviewText, ReviewedDiff, Verdict,
+};
 
 /// The number of a thread in the log of its change, from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

@@ -8,8 +8,9 @@ use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
     BranchName, Caller, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId,
     CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, FinishError,
-    Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp,
-    StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, ThreadNow, Words,
+    Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, ReviewId, ReviewedDiff, Says, Sending,
+    SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
+    ThreadNow, Verdict, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -28,6 +29,8 @@ pub(crate) enum Operation {
     Reopen(api::ReopenThread),
     Take(api::TakeCommentsToSend),
     End(api::EndSending),
+    Finish(api::FinishReview),
+    AsText(api::ReviewAsText),
 }
 
 /// What an operation on what I write answers. Its JSON is that of the answer of the operation itself.
@@ -37,8 +40,8 @@ pub(crate) enum Answer {
     Thread(Box<api::Thread>),
     Sending(api::Sending),
     Threads(Vec<api::Thread>),
-    /// No operation asks for it yet.
-    Finished,
+    Finished(api::FinishedReview),
+    AsText(api::WrittenText),
 }
 
 impl Answer {
@@ -49,7 +52,8 @@ impl Answer {
             Ok(Self::Thread(thread)) => Reply::of::<api::DeleteComment>(Ok(*thread)),
             Ok(Self::Sending(sending)) => Reply::of::<api::TakeCommentsToSend>(Ok(sending)),
             Ok(Self::Threads(threads)) => Reply::of::<api::EndSending>(Ok(threads)),
-            Ok(Self::Finished) => Reply::unavailable(),
+            Ok(Self::Finished(review)) => Reply::of::<api::FinishReview>(Ok(review)),
+            Ok(Self::AsText(text)) => Reply::of::<api::ReviewAsText>(Ok(text)),
             Err(error) => Reply::of::<api::AddComment>(Err(error)),
         }
     }
@@ -117,6 +121,32 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
             };
             (on(it.repository, it.branch)?, take)
         }
+        Op::Finish(it) => {
+            let commit = |commit: &str| {
+                CommitId::new(commit).map_err(|error| api::DraftError::NoPlace {
+                    reason: error.to_string(),
+                })
+            };
+            let finish = DraftRequest::Finish {
+                request: request(&it.request)?,
+                verdict: match it.verdict {
+                    api::Verdict::Comment => Verdict::Comment,
+                    api::Verdict::Approve => Verdict::Approve,
+                    api::Verdict::RequestChanges => Verdict::RequestChanges,
+                },
+                on: CommitRange {
+                    base: commit(&it.base)?,
+                    head: commit(&it.head)?,
+                },
+                words: it.words.map(read_words).transpose()?,
+            };
+            (on(it.repository, it.branch)?, finish)
+        }
+        Op::AsText(it) => {
+            let review = it.review.map(ReviewId);
+            let read = DraftRequest::ReadAsText { review };
+            (on(it.repository, it.branch)?, read)
+        }
         Op::End(it) => {
             let end = DraftRequest::EndSending {
                 request: request(&it.request)?,
@@ -172,7 +202,19 @@ pub(crate) fn answer(
         DraftAnswer::Resolved(resolved) => Answer::Thread(Box::new(thread(&resolved))),
         DraftAnswer::Taken { sending, left } => Answer::Sending(self::sending(sending, left)),
         DraftAnswer::Ended(threads) => Answer::Threads(threads.iter().map(thread).collect()),
-        DraftAnswer::Finished(_) => Answer::Finished,
+        DraftAnswer::Finished(review) => Answer::Finished(api::FinishedReview {
+            review: review.id.0,
+            verdict: crate::wire::verdict(review.verdict),
+            head: review.on.head.to_string(),
+            at: review.finished_at,
+            diff: match review.diff {
+                ReviewedDiff::Kept(_) => api::ReviewedDiff::Kept,
+                ReviewedDiff::TooLarge { most_bytes } => api::ReviewedDiff::TooLarge {
+                    most_bytes: bytes(most_bytes),
+                },
+            },
+        }),
+        DraftAnswer::AsText(text) => Answer::AsText(api::WrittenText::new(text.as_str())),
     })
 }
 
@@ -221,6 +263,8 @@ fn error(error: DraftError) -> api::DraftError {
                 request: request.to_string(),
             },
         },
+        DraftError::NoSuchReview { review } => api::DraftError::NoSuchReview { review: review.0 },
+        DraftError::NothingWritten => api::DraftError::NothingWritten,
         DraftError::NotEnded { error } => match error {
             EndError::NoSuchRequest { request } => api::DraftError::NoSuchRequest {
                 request: request.to_string(),

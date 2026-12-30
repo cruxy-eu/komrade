@@ -14,7 +14,6 @@ use komrade_dirs::KomradeDirs;
 use komrade_events::MemoryBus;
 use komrade_journal::JournalConfig;
 use komrade_questions::QuestionStores;
-use komrade_review::ReviewStores;
 use komrade_session::SessionStores;
 
 mod archive;
@@ -85,7 +84,7 @@ async fn control() -> Result<Control, Box<dyn std::error::Error>> {
     let token_key = komrade_daemon::token_key(archive.token_key()).await;
     let mail = DevMail::seeded(archive.clone()).await;
     questions::seed_log(QuestionStores::questions(&archive)).await?;
-    review::seed_stamps(ReviewStores::review_logs(&archive)).await?;
+    review::seed_stamps(&archive).await?;
     let questions_in = archive.clone();
     let control = Control::default()
         .with_journal(archive.clone(), JournalConfig::default())

@@ -476,6 +476,10 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::TakeCommentsToSend(take) => {
                 self.draft(&actor, Draft::Take(take)).await
             }
+            ReviewOperation::FinishReview(finish) => {
+                self.draft(&actor, Draft::Finish(finish)).await
+            }
+            ReviewOperation::ReviewAsText(read) => self.draft(&actor, Draft::AsText(read)).await,
             ReviewOperation::EndSending(end) => self.draft(&actor, Draft::End(end)).await,
             ReviewOperation::Refresh(Refresh { repository }) => {
                 self.ask(Request::Refresh { repository }).await
@@ -1453,7 +1457,7 @@ struct Fetch {
     change: ChangeId,
     head: HeadToFetch,
     from: FetchFrom,
-    count_from: Option<CommitId>,
+    count_from: BTreeSet<CommitId>,
 }
 
 /// Asks the clones for a head of a change, for what it changes and for its commits past the read mark,
@@ -1484,16 +1488,15 @@ async fn fetch<C: ReviewContext>(
     let input = match range {
         Ok(range) => match clones.read(&head.repository, &range).await {
             Ok(diff) => {
-                let counted = match count_from {
-                    Some(mark) => match clones.count(&head.repository, &mark, &range.head).await {
-                        Ok(commits) => Some(SinceMark { mark, commits }),
+                let mut counted = Vec::new();
+                for mark in count_from {
+                    match clones.count(&head.repository, &mark, &range.head).await {
+                        Ok(commits) => counted.push(SinceMark { mark, commits }),
                         Err(error) => {
-                            tracing::warn!(%change, head = %head.head, error = ?error, "the commits past a read mark could not be counted");
-                            None
+                            tracing::warn!(%change, head = %head.head, error = ?error, "the commits past a read mark or a verdict could not be counted");
                         }
-                    },
-                    None => None,
-                };
+                    }
+                }
                 Input::Fetched {
                     change: change.clone(),
                     range,

@@ -143,6 +143,9 @@ pub enum ReviewEvent {
     /// So many threads of the change wait for me now, `answered` by a session and not resolved. It says so once each time
     /// the number is another one, also for what was kept in a run before.
     ThreadsAnswered { change: ChangeId, answered: usize },
+    /// Another verdict of mine on the change is the last one now, or none: one that is kept is known since the start, or it
+    /// went with the change. It is no news to anybody but the inbox: [`ChangeReviewed`](Self::ChangeReviewed) is.
+    LastVerdictChanged { change: ChangeId },
     /// I viewed the file at `path` as the change has it now.
     FileViewed { change: ChangeId, path: String },
     /// I took the viewed mark of the file at `path` away.

@@ -5,9 +5,9 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
     Commit, Concern, ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead,
-    FilesMarked, HeadAt, Heads, HeadsNow, LineRange, Place, PullRequest, PullRequestContent,
-    ReadState, Review, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, Stands, ThreadNow,
-    Threads, Timestamp, Unread,
+    FilesMarked, HeadAt, Heads, HeadsNow, LastVerdict, LineRange, Place, PullRequest,
+    PullRequestContent, ReadState, Review, SinceSeen, SinceVerdict, Sits, Source, SourceStatus,
+    Span, StackPlace, Stands, ThreadNow, Threads, Timestamp, Unread, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -273,6 +273,7 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
             state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
+            last_verdict: None,
             files: files(),
             threads: threads(),
         },
@@ -485,6 +486,15 @@ fn what_became_of_a_file_is_named_in_words_and_only_a_moved_or_copied_one_has_an
     );
 }
 
+fn last_verdict() -> LastVerdict {
+    LastVerdict {
+        verdict: Verdict::Approve,
+        head: "1".repeat(40),
+        at: "2026-11-30T09:00:00Z".parse().unwrap(),
+        since: SinceVerdict::Nothing,
+    }
+}
+
 #[test]
 fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
     let pull_request_changed: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
@@ -500,6 +510,7 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         change: ContentChange::HeadsChanged(HeadsNow {
             heads: heads(),
             state: Some(ReadState::Read),
+            last_verdict: Some(last_verdict()),
         }),
     });
 
@@ -520,7 +531,17 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         json!({
             "message": "change",
             "revision": 6,
-            "change": { "change": "heads-changed", "heads": heads_json(), "state": "read" },
+            "change": {
+                "change": "heads-changed",
+                "heads": heads_json(),
+                "state": "read",
+                "last_verdict": {
+                    "verdict": "approve",
+                    "head": last_verdict().head,
+                    "at": last_verdict().at,
+                    "since": "nothing",
+                },
+            },
         })
     );
 }
@@ -534,6 +555,7 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
     content.apply(ContentChange::HeadsChanged(HeadsNow {
         heads: heads(),
         state: Some(ReadState::Read),
+        last_verdict: Some(last_verdict()),
     }));
     content.apply(ContentChange::ThreadsChanged { threads: threads() });
     let whole = ChangeContent {
@@ -541,6 +563,7 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
         content: PullRequestContent::default(),
         heads: heads(),
         state: Some(ReadState::Read),
+        last_verdict: Some(last_verdict()),
         files: files(),
         threads: threads(),
     };

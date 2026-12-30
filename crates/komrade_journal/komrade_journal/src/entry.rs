@@ -108,6 +108,10 @@ pub enum Kind {
         to: CommitId,
     },
     ChangeLeft,
+    /// I finished a review of the change.
+    VerdictGiven {
+        verdict: Verdict,
+    },
     PullRequestChanged {
         number: ItemNumber,
         became: PullRequestBecame,
@@ -268,6 +272,15 @@ pub enum PullRequestBecame {
         failed: u32,
         running: u32,
     },
+}
+
+/// What I decided about a change with a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// I said something, and decided nothing.
+    Comment,
+    Approve,
+    RequestChanges,
 }
 
 /// What a message is.

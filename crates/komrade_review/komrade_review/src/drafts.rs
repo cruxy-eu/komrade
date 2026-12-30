@@ -19,8 +19,8 @@ use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
     Caller, Changed, CommentError, CommentId, EndError, FileHash, FinishError, FinishedReview,
-    NamedThread, NewComment, Places, ReviewId, ReviewLog, Sending, SendingEnded, Sits, TakeError,
-    Thread, ThreadId, ToSend, Verdict,
+    LastVerdict, NamedThread, NewComment, Places, ReviewId, ReviewLog, ReviewText, Sending,
+    SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend, Verdict,
 };
 use crate::stamp::{Says, Words};
 use crate::vocabulary::{CommitId, DiffState, Timestamp};
@@ -72,6 +72,10 @@ pub enum DraftRequest {
         request: RequestId,
         how: SendingEnded,
     },
+    /// Read a finished review, or the draft without one, as text.
+    ReadAsText {
+        review: Option<ReviewId>,
+    },
     /// Finish the draft as a review made on `on`: the commits I had on the screen, which the change may have left since. The
     /// same `request` finishes one review, however often it is asked.
     Finish {
@@ -97,6 +101,7 @@ pub enum DraftAnswer {
     /// The threads that were on their way.
     Ended(Vec<Thread>),
     Finished(Box<FinishedReview>),
+    AsText(ReviewText),
 }
 
 /// Why nothing was done with my draft.
@@ -128,6 +133,10 @@ pub enum DraftError {
     NotEnded { error: EndError },
     #[error("{error}")]
     NotFinished { error: FinishError },
+    #[error("there is no review {} on this change", review.0)]
+    NoSuchReview { review: ReviewId },
+    #[error("nothing was written since the last review")]
+    NothingWritten,
     #[error("the diff that the review is made on, up to `{head}`, could not be read: {error}")]
     DiffNotRead { head: CommitId, error: ReadError },
     /// Nothing was finished: the draft is as it was.
@@ -189,6 +198,8 @@ pub(crate) struct Drafts {
     kept: BTreeMap<ChangeId, Option<Timestamp>>,
     /// How many threads of a change wait for me, as was last said. Changes with none are not in it.
     answered: BTreeMap<ChangeId, usize>,
+    /// My last verdict on each change that has one, as was last said.
+    verdicts: BTreeMap<ChangeId, LastVerdict>,
     listing: Listing,
     listed: Listed,
     /// The diffs that the logs name, while the store is asked which it keeps.
@@ -246,6 +257,7 @@ pub struct ReviewLogSummary {
     pub last_review: Option<ReviewId>,
     /// The heads of its reviews whose diff was [too large](ReviewLog::heads_without_diff) to keep.
     pub heads: BTreeSet<CommitId>,
+    pub last_verdict: Option<LastVerdict>,
 }
 
 impl ReviewLogSummary {
@@ -255,6 +267,7 @@ impl ReviewLogSummary {
             diffs: log.diffs().cloned().collect(),
             last_review: log.last_review().map(|it| it.id),
             heads: log.heads_without_diff().cloned().collect(),
+            last_verdict: log.last_verdict(),
         }
     }
 }
@@ -428,6 +441,7 @@ impl Drafts {
             }
             if !is_newer_here {
                 self.now_answered(&log.change, says.answered, outputs);
+                self.now_decided(&log.change, says.last_verdict, outputs);
             }
             if !says.heads.is_empty() {
                 heads.insert(log.change.clone(), says.heads);
@@ -507,9 +521,11 @@ impl Drafts {
             Held::Loading { .. } | Held::NotLoaded => None,
         });
         let held = held.flat_map(|draft| {
-            let asked = draft.queue.iter().filter_map(|(_, request)| match request {
-                DraftRequest::Finish { on, .. } => Some(&on.head),
-                _ => None,
+            let asked = draft.queue.iter().filter_map(|(_, request)| {
+                let DraftRequest::Finish { on, .. } = request else {
+                    return None;
+                };
+                Some(&on.head)
             });
             draft.log.heads_without_diff().chain(asked)
         });
@@ -565,12 +581,36 @@ impl Drafts {
         self.answered.get(change).copied().unwrap_or_default()
     }
 
-    /// Says how many wait when what is held of `change` has another number than was said.
-    fn tell_answered(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
+    /// My last verdict on `change`, also when nobody looked at it in this run.
+    pub(crate) fn last_verdict(&self, change: &ChangeId) -> Option<&LastVerdict> {
+        self.verdicts.get(change)
+    }
+
+    /// Says how many wait and what I decided last, when what is held of `change` says something else than was said.
+    fn tell_summary(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
         if let Some((log, _)) = self.get(change) {
-            let answered = log.answered_threads();
+            let (answered, last) = (log.answered_threads(), log.last_verdict());
             self.now_answered(change, answered, outputs);
+            self.now_decided(change, last, outputs);
         }
+    }
+
+    fn now_decided(
+        &mut self,
+        change: &ChangeId,
+        last: Option<LastVerdict>,
+        outputs: &mut Vec<Output>,
+    ) {
+        if self.verdicts.get(change) == last.as_ref() {
+            return;
+        }
+        match last {
+            Some(last) => self.verdicts.insert(change.clone(), last),
+            None => self.verdicts.remove(change),
+        };
+        outputs.push(Output::Emit(ReviewEvent::LastVerdictChanged {
+            change: change.clone(),
+        }));
     }
 
     fn now_answered(&mut self, change: &ChangeId, answered: usize, outputs: &mut Vec<Output>) {
@@ -610,6 +650,7 @@ impl Drafts {
             }
             self.forget(&change, outputs);
             self.now_answered(&change, 0, outputs);
+            self.now_decided(&change, None, outputs);
             outputs.push(Output::EmptyReviewLog(change));
         }
     }
@@ -662,7 +703,7 @@ impl Drafts {
                 self.kept.entry(change.clone()).or_insert(None);
             }
             draft.saved(saved, about, now, outputs);
-            self.tell_answered(change, outputs);
+            self.tell_summary(change, outputs);
         }
     }
 
@@ -739,7 +780,7 @@ impl Drafts {
         });
         draft.go_on(about, now, outputs);
         self.held.insert(change.clone(), Held::Loaded(draft));
-        self.tell_answered(change, outputs);
+        self.tell_summary(change, outputs);
     }
 
     /// The clones read files of `change` at `range`.
@@ -1115,6 +1156,10 @@ impl Draft {
             may.map_err(|error| DraftError::NotFinished { error })?;
             return Ok(self.wait_for_diff(on, about, outputs));
         }
+        if matches!(request, DraftRequest::ReadAsText { .. }) {
+            // Each comment has the code that it was written on.
+            return Ok(Next::Now);
+        }
         if matches!(request, DraftRequest::TakeCommentsToSend { .. })
             && self.log.sending().is_some()
         {
@@ -1183,6 +1228,7 @@ impl Draft {
             | DraftRequest::ResolveThread { .. }
             | DraftRequest::AskAgain { .. }
             | DraftRequest::EndSending { .. }
+            | DraftRequest::ReadAsText { .. }
             | DraftRequest::Finish { .. } => Ok(BTreeSet::new()),
         }
     }
@@ -1201,6 +1247,13 @@ impl Draft {
         let changed = |it| DraftAnswer::Changed(Box::new(it));
         let (log, places) = (&mut self.log, &mut self.placing.places);
         match request {
+            DraftRequest::ReadAsText { review } => {
+                let text = log.as_text(review, &about.title);
+                text.map(DraftAnswer::AsText).ok_or(match review {
+                    Some(review) => DraftError::NoSuchReview { review },
+                    None => DraftError::NothingWritten,
+                })
+            }
             DraftRequest::Finish {
                 request,
                 verdict,

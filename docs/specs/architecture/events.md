@@ -100,16 +100,17 @@ What I marked:
 |---|---|---|---|---|
 | `ChangeRead` | The change, and the head. | I read the change, up to this commit. | HQ sends `mark-read`, with the head I had on the screen. | The inbox writes the read state of its item again. In the same step review saves `ChangeMarks`, works out unread for both heads, and answers with the mark it replaced. |
 | `ChangeMarkedUnread` | The change. | I took the read mark away. | HQ sends `mark-unread`. | The inbox: every head of it is unread again. |
-| `ChangeSeen` | The change, the head, and the commit it was compared with. | I looked through it up to this head. | HQ sends `mark-seen`. Later also when I finish a review. | Nobody outside review yet. In the same step review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now. |
+| `ChangeSeen` | The change, the head, and the commit it was compared with. | I looked through it up to this head. | HQ sends `mark-seen`. Also when I finish a review. | Nobody outside review yet. In the same step review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now. |
 | `FileViewed` | The change, and the path. | I marked a file as viewed. | HQ sends `mark-viewed`. | Nobody outside review yet. In the same step the followers of the change get `6 of 14 viewed`. |
 | `ChangeMarkedUnseen`, `FileMarkedUnviewed` | As the two above. | I took that mark back. | HQ sends `unmark-seen` or `unmark-viewed`. Undo sends them too. | As the two above. |
 | `ThreadsAnswered` | The change, and how many of its threads wait for me. | A session had the last word in so many threads that are not resolved: another number than was said before. | A review log is saved, or the store lists its logs at the start. | The inbox writes the number on the rows of the change. The journal takes nothing of it. |
+| `LastVerdictChanged` | The change. | Another verdict of mine on it is the last one now, or none. | A review log is saved, the store lists its logs at the start, or the log went with its change. | The inbox writes my last verdict on the rows of the change. Nobody else: a listener that wants what I decide hears `ChangeReviewed`, which no start repeats. |
 
 What I decided:
 
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
-| `ChangeReviewed` | The change, the number of the review, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The inbox shows my last verdict on the item. Over the bus, once it exists: `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
+| `ChangeReviewed` | The change, the number of the review, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The [journal](../domains/journal.md#kinds), as `verdict-given`. Later `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
 
 - **A head that moves past my read mark has no event of its own.**
   It is `ChangeMoved`.
@@ -120,7 +121,6 @@ What I decided:
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
   All of them are built.
-  No operation finishes a review yet, so nobody hears `ChangeReviewed` before [the next part of step 23](../plan.md#23-reviews).
 
 ### What was there before the start
 
@@ -329,7 +329,7 @@ The host routes it to orchestration, which finds the task whose dispatch made th
   It says what went on, and the review log has every review.
 - **Finishing a review is not undone**, because the event tells others.
 
-Nothing listens today, and nothing states it before [step 23](../plan.md#23-reviews).
+Only the journal listens today.
 See [review closes the loop](../domains/orchestration.md#review-closes-the-loop).
 
 ## The journal keeps them

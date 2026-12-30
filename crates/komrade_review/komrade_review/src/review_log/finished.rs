@@ -1,10 +1,11 @@
 //! The reviews that I finished about a change: what each says for good, and which comments it is made of.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use komrade_kernel::RequestId;
 
-use super::{CommentId, ReplyBy, ReviewLog, ReviewLogError};
+use super::{CommentId, ReplyBy, ReviewLog, ReviewLogError, Thread, for_agent};
 use crate::commits::CommitRange;
 use crate::stamp::Words;
 use crate::vocabulary::{CommitId, DiffState, Timestamp};
@@ -63,12 +64,36 @@ pub struct FinishedReview {
     pub finished_at: Timestamp,
 }
 
+/// What I decided about a change last, and on which commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastVerdict {
+    pub verdict: Verdict,
+    pub head: CommitId,
+    pub at: Timestamp,
+}
+
 /// Why my draft was not finished.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FinishError {
     /// Whoever acts on it would have nothing to act on.
     #[error("only an approval says enough without a word. Write one, or put a stamp on the code")]
     SaysNothing,
+}
+
+/// A review as text. Its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReviewText(String);
+
+impl ReviewText {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for ReviewText {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ReviewText({} bytes)", self.0.len())
+    }
 }
 
 impl ReviewLog {
@@ -84,6 +109,31 @@ impl ReviewLog {
     /// The review that was finished with `request`.
     pub fn finished_with(&self, request: &RequestId) -> Option<&FinishedReview> {
         self.reviews().find(|it| it.request == *request)
+    }
+
+    pub fn last_verdict(&self) -> Option<LastVerdict> {
+        self.last_review().map(|it| LastVerdict {
+            verdict: it.verdict,
+            head: it.on.head.clone(),
+            at: it.finished_at,
+        })
+    }
+
+    /// The review `id`, or the draft without one, as an agent reads it. None when there is no such review, or nothing in
+    /// the draft. `title` is what the change is called.
+    pub fn as_text(&self, id: Option<ReviewId>, title: &str) -> Option<ReviewText> {
+        let review = match id {
+            Some(id) => Some(self.reviews.get(&id)?),
+            None => None,
+        };
+        let comments = review.map_or_else(|| self.drafted(), |it| it.comments.clone());
+        if review.is_none() && comments.is_empty() {
+            return None;
+        }
+        let threads: Vec<&Thread> = self.threads().collect();
+        Some(ReviewText(for_agent::review_text(
+            title, review, &comments, &threads,
+        )))
     }
 
     /// The finished review that `comment` is of. One of the draft is of none.

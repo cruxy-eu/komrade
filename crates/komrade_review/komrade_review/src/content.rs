@@ -5,9 +5,9 @@ use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
 use crate::forge_content::{ContentNow, LastSaid};
-use crate::marks::{FileMarks, ReadState};
+use crate::marks::{FileMarks, ReadState, SinceVerdict};
 use crate::pull_request::PullRequestSummary;
-use crate::review_log::{ReplyWaits, Sits, Stands, Thread};
+use crate::review_log::{LastVerdict, ReplyWaits, Sits, Stands, Thread};
 use crate::source::Source;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -24,11 +24,20 @@ pub struct ChangeContent {
     /// How I stand with the change, for the head that its follower counts.
     /// `None` when the change has no head to read.
     pub state: Option<ReadState>,
+    /// My last verdict on it, for that head.
+    pub last_verdict: Option<VerdictNow>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
     /// How I stand with those files. While they are not there, it says nothing of them.
     pub marks: FileMarks,
     pub threads: ChangeThreads,
+}
+
+/// My last verdict on a change, with what came after it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerdictNow {
+    pub last: LastVerdict,
+    pub since: SinceVerdict,
 }
 
 /// What I wrote on the code of a change.
@@ -83,6 +92,7 @@ pub enum ChangeUpdate {
     Heads {
         heads: ChangeHeads,
         state: Option<ReadState>,
+        last_verdict: Option<VerdictNow>,
     },
     /// How its commits and its files stand now, and how I stand with them.
     Files {

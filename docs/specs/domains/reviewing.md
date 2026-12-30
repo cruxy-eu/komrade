@@ -259,7 +259,10 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A change can have several**, one after the other, as I review it again.
   Its threads carry over from one to the next until they are resolved.
 - **My last verdict shows on the row**, with how many commits came after it.
-  The inbox hears `ChangeReviewed` for that, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
+  The inbox hears `LastVerdictChanged` for that, also at a start, and a finished review is [activity](changes.md#the-last-activity-of-an-item) of its item.
+- **A review can be read as text**, a finished one and a draft, for whoever is to act on it.
+  Each comment stands with the lines and the code that I wrote it on, wherever they are now.
+  It says nothing of what was sent or resolved, and names no command.
 - **Only a finished review is an event.**
   A draft and a single comment say nothing outside review.
 
@@ -666,7 +669,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 | 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
-| 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. No table changed: a build from before cannot read such a log, and would write the marks back without the number. |
+| 19 | [Finished reviews](#review-log), in the document of a review log, and the number of the last one that set the seen mark, in the document of the marks. And the word of the journal for a verdict. No table changed: a build from before cannot read such a log or entry, and would write the marks back without the number. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
