@@ -268,10 +268,11 @@ All are built.
 | Command | Does |
 |---|---|
 | `komrade stamp resolve --change <repository>:<branch> <number>` | Marks a [stamp](domains/reviewing.md#what-an-agent-does-with-stamps) as resolved, by its number in the message, as `komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14`. |
+| `komrade stamp answer --change <repository>:<branch> <number> (--body <text> \| --body-file <file>)` | Says something to a stamp [in its thread](domains/reviewing.md#threads), where I see it at the code. The stamp stays open. |
 
-It is for the agent that did what the stamp asks, and the message with the stamp has it whole.
-It is built.
-Asked twice, it says the same.
+They are for the agent that the stamp was sent to, and the message with the stamp has the first one whole.
+Both are built, and no message or skill names `stamp answer` before HQ shows threads: until then an agent answers in the mail.
+Asked twice, each says the same.
 A stamp that was sent to another workspace is refused, and so is one that was not sent.
 
 ## Orchestration

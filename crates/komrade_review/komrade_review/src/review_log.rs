@@ -237,6 +237,14 @@ pub enum Stands {
     Resolved,
 }
 
+/// How the reply of mine stands that was not sent yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplyWaits {
+    /// I can change it and take it off.
+    NotSent,
+    OnItsWay,
+}
+
 /// Where a thread sits now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sits {
@@ -598,6 +606,15 @@ impl ReviewLog {
         } else {
             Stands::NotSent
         }
+    }
+
+    /// How [the reply](Thread::waiting_reply) of mine in `thread` stands that was not sent yet, if there is one.
+    pub fn reply_waits(&self, thread: &Thread) -> Option<ReplyWaits> {
+        let reply = thread.waiting_reply()?;
+        Some(match self.is_on_its_way(reply.id) {
+            true => ReplyWaits::OnItsWay,
+            false => ReplyWaits::NotSent,
+        })
     }
 
     fn is_on_its_way(&self, comment: CommentId) -> bool {

@@ -296,6 +296,7 @@ impl Drafts {
         let threads = log.threads().map(|thread| ThreadNow {
             thread: thread.clone(),
             stands: log.stands(thread),
+            reply_waits: log.reply_waits(thread),
             sits: places.get(&thread.id).cloned(),
         });
         ChangeThreads::Ready(threads.collect())

@@ -1,4 +1,5 @@
-//! The operations on what I write about a change. All are mine alone: a session is refused.
+//! The operations on what I write about a change. They are mine alone, but for [`ReplyToThread`] and [`ResolveThread`], which a
+//! session sends too.
 
 use komrade_control_api::Operation;
 use komrade_kernel::{Address, MessageId, Repository};
@@ -89,6 +90,29 @@ pub struct RestoreComment {
 impl Operation for RestoreComment {
     type Feature = Review;
     const NAME: &'static str = "restore-comment";
+    type Answer = Changed;
+    type Error = DraftError;
+}
+
+/// `reply`: say something under the comment of a thread that was sent.
+///
+/// `{ "operation": "reply", "repository": "github.com/acme/widgets", "branch": "feature/one", "comment": 5,
+/// "words": { "text": "Because the page would load again.", "given": "typed" } }`
+///
+/// My reply goes to an agent with the next comments that I send, and until then another one takes its place. A session replies
+/// to what was sent to it, or to its workspace, and what it says twice in a row is there once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplyToThread {
+    pub repository: Repository,
+    pub branch: String,
+    #[serde(flatten)]
+    pub named: NamedThread,
+    pub words: Words,
+}
+
+impl Operation for ReplyToThread {
+    type Feature = Review;
+    const NAME: &'static str = "reply";
     type Answer = Changed;
     type Error = DraftError;
 }
@@ -200,7 +224,7 @@ impl Operation for EndSending {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum DraftError {
-    /// A session asked for something else than to resolve what was sent to it.
+    /// A session asked for something else than to resolve what was sent to it, or to reply to that.
     #[error("what is written about a change is of the user alone")]
     NotYours,
     #[error("review knows no change `{branch}` of `{repository}`")]

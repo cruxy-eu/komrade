@@ -14,10 +14,10 @@ use komrade_review_api::{
     CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
     Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError,
     MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
-    ResolvedBy, RestoreComment, Review, ReviewOperation, Row, SeenMark, Sending, SendingEnded,
-    Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen,
-    UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ReplyToThread,
+    ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row, SeenMark, Sending,
+    SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread, Timestamp,
+    UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -341,6 +341,7 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::ChangeComment(_) => ChangeComment::NAME,
         ReviewOperation::DeleteComment(_) => DeleteComment::NAME,
         ReviewOperation::RestoreComment(_) => RestoreComment::NAME,
+        ReviewOperation::ReplyToThread(_) => ReplyToThread::NAME,
         ReviewOperation::ResolveThread(_) => ResolveThread::NAME,
         ReviewOperation::ReopenThread(_) => ReopenThread::NAME,
         ReviewOperation::TakeCommentsToSend(_) => TakeCommentsToSend::NAME,
@@ -364,6 +365,9 @@ fn draft_json(name: &str) -> Value {
         ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
         DeleteComment::NAME => json!({ "comment": 5 }),
         RestoreComment::NAME => json!({ "thread": thread_json(&json!({ "state": "not-sent" })) }),
+        ReplyToThread::NAME => {
+            json!({ "comment": 5, "words": { "text": "It is not.", "given": "typed" } })
+        }
         ResolveThread::NAME => json!({ "comment": 5 }),
         ReopenThread::NAME => json!({ "thread": 4 }),
         TakeCommentsToSend::NAME => {
@@ -513,6 +517,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (ChangeComment::NAME, draft_operation::<ChangeComment>()),
         (DeleteComment::NAME, draft_operation::<DeleteComment>()),
         (RestoreComment::NAME, draft_operation::<RestoreComment>()),
+        (ReplyToThread::NAME, draft_operation::<ReplyToThread>()),
         (ResolveThread::NAME, draft_operation::<ResolveThread>()),
         (ReopenThread::NAME, draft_operation::<ReopenThread>()),
         (

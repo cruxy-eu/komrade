@@ -8,8 +8,8 @@ use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
     BranchName, Caller, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId,
     CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given,
-    NamedThread, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp, StampKind, Stands,
-    TakeError, Thread, ThreadId, ThreadNow, Words,
+    NamedThread, ReplyBy, ReplyWaits, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp,
+    StampKind, Stands, TakeError, Thread, ThreadId, ThreadNow, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -23,6 +23,7 @@ pub(crate) enum Operation {
     Change(api::ChangeComment),
     Delete(api::DeleteComment),
     Restore(api::RestoreComment),
+    Reply(api::ReplyToThread, Caller),
     Resolve(api::ResolveThread, Caller),
     Reopen(api::ReopenThread),
     Take(api::TakeCommentsToSend),
@@ -88,11 +89,16 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
             let restore = DraftRequest::RestoreComment { thread };
             (on(it.repository, it.branch)?, restore)
         }
-        Op::Resolve(it, by) => {
-            let thread = match it.named {
-                api::NamedThread::Thread(thread) => NamedThread::Thread(ThreadId(thread)),
-                api::NamedThread::Comment(comment) => NamedThread::OfComment(CommentId(comment)),
+        Op::Reply(it, by) => {
+            let reply = DraftRequest::Reply {
+                thread: named(it.named),
+                by,
+                words: read_words(it.words)?,
             };
+            (on(it.repository, it.branch)?, reply)
+        }
+        Op::Resolve(it, by) => {
+            let thread = named(it.named);
             let resolve = DraftRequest::ResolveThread { thread, by };
             (on(it.repository, it.branch)?, resolve)
         }
@@ -121,6 +127,16 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
     })
 }
 
+fn named(thread: api::NamedThread) -> NamedThread {
+    match thread {
+        api::NamedThread::Thread(thread) => NamedThread::Thread(ThreadId(thread)),
+        api::NamedThread::Comment(comment) => NamedThread::OfComment(CommentId(comment)),
+    }
+}
+
+/// How a comment of mine stands, and the reply of mine in its thread that was not sent.
+pub(crate) type Stand = (Stands, Option<ReplyWaits>);
+
 pub(crate) fn caller(actor: Actor) -> Caller {
     match actor {
         Actor::Me => Caller::Me,
@@ -135,7 +151,7 @@ fn request(id: &str) -> Result<RequestId, api::DraftError> {
 /// The answer to a client, whose comments stand as `stands` says.
 pub(crate) fn answer(
     answer: Result<DraftAnswer, DraftError>,
-    stands: impl Fn(&Thread) -> Stands,
+    stands: impl Fn(&Thread) -> Stand,
 ) -> Result<Answer, api::DraftError> {
     let thread = |it: &Thread| self::thread(it, stands(it));
     Ok(match answer.map_err(error)? {
@@ -268,12 +284,12 @@ fn thread_now(now: &ThreadNow) -> api::ThreadNow {
         }
     };
     api::ThreadNow {
-        thread: thread(&now.thread, now.stands),
+        thread: thread(&now.thread, (now.stands, now.reply_waits)),
         sits,
     }
 }
 
-fn thread(thread: &Thread, stands: Stands) -> api::Thread {
+fn thread(thread: &Thread, (stands, waits): Stand) -> api::Thread {
     let message = || {
         let sent = thread.comment.sent.as_ref();
         sent.and_then(|sent| sent.message.clone())
@@ -301,18 +317,43 @@ fn thread(thread: &Thread, stands: Stands) -> api::Thread {
                 kind: stamp_kind(stamp.kind),
                 sentence: stamp.sentence.clone(),
             }),
-            words: says.words().map(|words| api::Words {
-                text: api::WrittenText::new(words.as_str()),
-                given: match words.given() {
-                    Given::Typed => api::Given::Typed,
-                    Given::Spoken => api::Given::Spoken,
-                },
-            }),
+            words: says.words().map(words),
             at: thread.comment.written_at,
         },
+        replies: thread.replies.iter().map(|it| reply(it, waits)).collect(),
         again: thread.again.map(|again| again.0),
         stands,
         written: written(thread),
+    }
+}
+
+fn words(words: &Words) -> api::Words {
+    api::Words {
+        text: api::WrittenText::new(words.as_str()),
+        given: match words.given() {
+            Given::Typed => api::Given::Typed,
+            Given::Spoken => api::Given::Spoken,
+        },
+    }
+}
+
+/// `waits` is of the one of mine that was not sent.
+fn reply(reply: &komrade_review::Reply, waits: Option<ReplyWaits>) -> api::Reply {
+    let by = match &reply.by {
+        ReplyBy::Session(session) => api::ReplyBy::Session(session.clone()),
+        ReplyBy::Me { sent } => api::ReplyBy::Me(match (sent, waits) {
+            (Some(sent), _) => api::ReplyStands::Sent {
+                message: sent.message.clone(),
+            },
+            (None, Some(ReplyWaits::OnItsWay)) => api::ReplyStands::OnItsWay,
+            (None, Some(ReplyWaits::NotSent) | None) => api::ReplyStands::NotSent,
+        }),
+    };
+    api::Reply {
+        number: reply.id.0,
+        by,
+        words: words(&reply.words),
+        at: reply.written_at,
     }
 }
 
@@ -454,10 +495,10 @@ fn read_says(given: api::Says) -> Result<Says, api::DraftError> {
     )
 }
 
-/// The thread that a client hands back, as it was when it went. One that was sent never went.
+/// The thread that a client hands back, as it was when it went. One that was sent never went, nor one with replies.
 fn read_thread(thread: api::Thread) -> Result<Thread, api::DraftError> {
     let comment = thread.comment;
-    if thread.stands != api::Stands::NotSent {
+    if thread.stands != api::Stands::NotSent || !thread.replies.is_empty() {
         return Err(api::DraftError::NeverWent {
             comment: comment.number,
         });

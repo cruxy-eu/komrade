@@ -1688,6 +1688,87 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn a_session_and_i_reply_under_a_comment_that_was_sent_and_everybody_who_looks_sees_it() {
+        let (served, mut follower) = served_with_files(&MemoryStores::new()).await;
+        let client = &served.client;
+        let added = client.add_comment(add_comment(wire::StampKind::Why)).await;
+        let number = added.unwrap().unwrap().thread.comment.number;
+        let reply = |says: &str| wire::ReplyToThread {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            named: wire::NamedThread::Comment(number),
+            words: wire::Words {
+                text: wire::WrittenText::new(says),
+                given: wire::Given::Typed,
+            },
+        };
+        let says = async |address: &str, says: &str| {
+            let session = komrade_control_api::Actor::Session {
+                id: SessionId::from(SESSION),
+                address: Some(address.parse().unwrap()),
+            };
+            let reply = komrade_review_api::ReviewOperation::ReplyToThread(reply(says));
+            format!("{:?}", served.review.carry_out(session, reply).await)
+        };
+        let refused = |error| format!("{:?}", Reply::of::<wire::ReplyToThread>(Err(error)));
+        let not_sent = wire::DraftError::NotSent { comment: number };
+        assert_eq!(
+            client.reply(reply("Well?")).await.unwrap(),
+            Err(not_sent.clone())
+        );
+        assert_eq!(says("claude@widgets/one", "So.").await, refused(not_sent));
+
+        let take = |request: &str| wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            request: request.into(),
+            address: "widgets/one".parse().unwrap(),
+        };
+        let sent = async |request: &str| {
+            let taken = client.take_comments_to_send(take(request)).await;
+            let end = wire::EndSending {
+                repository: widgets(),
+                branch: BRANCH.to_owned(),
+                request: request.into(),
+                ended: wire::SendingEnded::Sent { message: None },
+            };
+            client.end_sending(end).await.unwrap().unwrap();
+            taken.unwrap().unwrap()
+        };
+        sent("r-00000001").await;
+        let another = wire::DraftError::SentToAnother { comment: number };
+        assert_eq!(says("claude@widgets/two", "So.").await, refused(another));
+        for _ in 0..2 {
+            says("claude@widgets/one", "It loads the page again.").await;
+        }
+        let empty = client.reply(reply(" ")).await.unwrap().unwrap_err();
+        assert!(matches!(empty, wire::DraftError::InvalidComment { .. }));
+        client.reply(reply("When?")).await.unwrap().unwrap();
+        let changed = client.reply(reply("When is that?")).await.unwrap().unwrap();
+        let mine = |thread: &wire::Thread| thread.replies.last().cloned().unwrap();
+        assert_eq!(mine(&changed.before.unwrap()).words.text.as_str(), "When?");
+        let waits = mine(&changed.thread);
+        assert_eq!(waits.by, wire::ReplyBy::Me(wire::ReplyStands::NotSent));
+
+        let taken = sent("r-00000002").await;
+        assert_eq!(taken.comments, [waits.number]);
+        assert!(taken.text.as_str().contains("When is that?"));
+        let by_the_session = wire::ReplyBy::Session(SessionId::from(SESSION));
+        let was_sent = wire::ReplyBy::Me(wire::ReplyStands::Sent { message: None });
+        follower
+            .until(|it| {
+                let wire::Threads::Ready { threads } = &it.content.threads else {
+                    return false;
+                };
+                let replies = threads.iter().flat_map(|it| &it.thread.replies);
+                let by: Vec<_> = replies.map(|it| &it.by).collect();
+                by == [&by_the_session, &was_sent]
+            })
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn a_place_a_branch_and_a_request_that_are_none_are_refused() {
         let (served, _follower) = served_with_files(&MemoryStores::new()).await;
         let nowhere = wire::AddComment {

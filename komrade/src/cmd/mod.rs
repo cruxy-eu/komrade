@@ -52,7 +52,7 @@ pub use session::{
     SessionStartArgs, list, open, prune, rm, session_end, session_read, session_rename,
     session_start,
 };
-pub use stamp::{StampResolveArgs, stamp_resolve};
+pub use stamp::{StampAnswerArgs, StampResolveArgs, stamp_answer, stamp_resolve};
 pub use stop::{StopArgs, StopAskArgs, stop, stop_ask};
 pub use whoami::{WhoamiArgs, whoami};
 pub use workspace::{

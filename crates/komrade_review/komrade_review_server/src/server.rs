@@ -455,6 +455,10 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::RestoreComment(restore) => {
                 self.draft(&actor, Draft::Restore(restore)).await
             }
+            ReviewOperation::ReplyToThread(reply) => {
+                self.on_draft(Draft::Reply(reply, drafts::caller(actor)))
+                    .await
+            }
             ReviewOperation::ResolveThread(resolve) => {
                 self.on_draft(Draft::Resolve(resolve, drafts::caller(actor)))
                     .await
@@ -1197,9 +1201,9 @@ impl<C: ReviewContext> Task<C> {
                     let changes = self.review.changes();
                     let log = changes.review_log(&change).map(|(log, _)| log);
                     let stands = |thread: &Thread| match log {
-                        Some(log) => log.stands(thread),
+                        Some(log) => (log.stands(thread), log.reply_waits(thread)),
                         // It went with its change just now.
-                        None => Stands::NotSent,
+                        None => (Stands::NotSent, None),
                     };
                     let answer = drafts::answer(answer, stands);
                     // A client that went away takes no answer.
