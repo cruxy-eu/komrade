@@ -187,7 +187,7 @@ fn belongs_to(name: &str, group: &str) -> bool {
 }
 
 /// Where a directory is, for the shapes a crate may live in.
-enum Place<'a> {
+pub enum Place<'a> {
     /// `<name>`, at the top level.
     TopLevel(&'a str),
     /// `crates/<name>`.
@@ -210,7 +210,7 @@ impl Place<'_> {
 }
 
 /// The place of a directory, or `None` for a shape no crate lives in.
-fn place(dir: &Path) -> Option<Place<'_>> {
+pub fn place(dir: &Path) -> Option<Place<'_>> {
     let parts: Option<Vec<&str>> = dir
         .components()
         .map(|component| match component {

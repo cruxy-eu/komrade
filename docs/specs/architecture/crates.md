@@ -62,7 +62,7 @@ No new crate gets such a name: the [`crate-names` check](../guidelines/checks.md
   A crate exists because something else reuses it, because it keeps a heavy dependency away from the rest, because it is one side of a contract that can be swapped, or because its types travel to a client.
   Code that always changes together stays in one crate.
 - **Dependencies follow the town plan.**
-  A feature never depends on another feature.
+  A feature never depends on another feature, and [the `boundaries` check](../guidelines/checks.md) holds that.
   Logic depends on vocabulary, the edge depends on logic, and nothing depends on the edge except the host and the binaries.
 - **Features react through events.**
   A feature's sans-IO crate holds its events as one closed enum, and returns them from its state machine.

@@ -8,6 +8,7 @@ CI runs each check as a job of its own, so a pull request names the check that f
 |---|---|
 | `sans-io` | [Sans-IO code](../architecture/crates.md#sans-io-code) is async, or it names a runtime, a socket, the file system, a process, a thread, the system clock, the environment or global randomness, or a feature that does IO is on by default. |
 | `dependencies` | A crate has no row in a file of [a group](../architecture/crates.md#the-groups), or two of them, in one file or in two, or one in [the crate layout](../architecture/crates.md) itself. It depends on a workspace crate that its row does not list, or its row lists one that it does not depend on. A listed crate that does not exist yet is a plan, and passes. |
+| `boundaries` | A crate of one feature depends on a crate of [another feature](../architecture/crates.md#principles). A feature is a directory in `crates/` that holds crates, but for three: the archive, where the features keep things, the control plane, which they are served on, and HQ, the app that shows them. A dependency of its tests alone passes. |
 | `workspace-rules` | A crate builds with another edition than 2024, names a dependency without `workspace = true`, or depends on `async-trait`, or a directory under `crates/` holds a crate that is no member of the workspace. |
 | `crate-names` | A crate's name does not start with `komrade_` or `kibernetika_` and is not `komrade`, is not in snake case, or is not the name of its directory. A crate lives in the directory of the group its name starts with, or of the group it declares; it may declare only `komrade_sessions` or `komrade_fleet`, the groups that hold crates of other names, and only when its name belongs to no other group. The only crates it lets pass are the 11 hyphenated ones that leave, which it holds as a fixed list. A name on the list that is no crate any more fails too, so the list only shrinks. |
 | `wrapped-errors` | An error type holds another error in a field that is not named `error`, its `source()` returns something other than `None`, or it makes another error its source. It also holds the lists of the crates that the error checks let off: see below. |
@@ -30,7 +31,10 @@ The error checks hold every crate but those written before [the error rules](err
 `cargo xtask` holds those as two lists that only shrink: the crates that use `exn`, and the older crates that break the rules without it.
 A crate that depends on `exn` and is not on the first list fails, and so does a name on either list that is no crate, a crate on the first list that no longer builds with `exn`, and a crate on the second that breaks none of the rules.
 
-No check has an exception for one crate.
+`boundaries` lets off one dependency, of `komrade_machine` on `komrade_workspaces`, until [step D6](../plan.md#d6-the-old-factory-leaves).
+Its list only shrinks too: a dependency on it that is gone fails.
+
+No other check has an exception for one crate.
 Code that needs an async body is not sans-IO, and lives in a crate whose row says so.
 
 The checks live in `xtask/`, which is tooling and not product code.

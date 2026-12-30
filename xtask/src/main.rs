@@ -10,6 +10,7 @@
 //! Nor is `cargo xtask hq-needed`, by which CI decides whether its macOS job runs.
 
 mod agents_md;
+mod boundaries;
 mod ci_parity;
 mod crate_layout;
 mod crate_names;
@@ -55,6 +56,8 @@ enum Check {
     SansIo,
     /// Every new crate has one row in the files of the groups, and depends on what it lists.
     Dependencies,
+    /// No feature depends on another one.
+    Boundaries,
     /// One of the rules of `errors.md`.
     Errors(ErrorRule),
     /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
@@ -84,11 +87,12 @@ enum ErrorRule {
 }
 
 impl Check {
-    const ALL: [Check; 13] = [
+    const ALL: [Check; 14] = [
         Check::WorkspaceRules,
         Check::CrateNames,
         Check::SansIo,
         Check::Dependencies,
+        Check::Boundaries,
         Check::Errors(ErrorRule::WrappedErrors),
         Check::Errors(ErrorRule::DynErrors),
         Check::Errors(ErrorRule::ExhaustiveErrors),
@@ -106,6 +110,7 @@ impl Check {
             Check::CrateNames => "crate-names",
             Check::SansIo => "sans-io",
             Check::Dependencies => "dependencies",
+            Check::Boundaries => "boundaries",
             Check::Errors(ErrorRule::WrappedErrors) => "wrapped-errors",
             Check::Errors(ErrorRule::DynErrors) => "dyn-errors",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "exhaustive-errors",
@@ -125,6 +130,7 @@ impl Check {
             Check::CrateNames => "new crate names start with komrade_",
             Check::SansIo => "sans-IO code does no IO",
             Check::Dependencies => "every new crate depends on what its row lists",
+            Check::Boundaries => "no feature depends on another one",
             Check::Errors(ErrorRule::WrappedErrors) => "a held error is in a field error",
             Check::Errors(ErrorRule::DynErrors) => "no dyn Error",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "no non_exhaustive error",
@@ -162,6 +168,7 @@ impl Check {
                     CrateLayout::load(&workspace.root).map_err(|error| error.to_string())?;
                 Ok(lines(&layout.violations(workspace)))
             }
+            Check::Boundaries => Ok(lines(&boundaries::violations(workspace))),
             Check::Errors(rule) => {
                 let mut lines = Vec::new();
                 if rule == ErrorRule::WrappedErrors {
