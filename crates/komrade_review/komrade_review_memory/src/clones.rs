@@ -52,7 +52,8 @@ impl MemoryClones {
             .insert(key, head);
     }
 
-    /// `head` has `file` at `path` from now on. It is read once the clones hold that head, which has no other file.
+    /// `head`, a head or the base of one, has `file` at `path` from now on. It is read once the clones hold that head,
+    /// and there is no other file.
     pub fn hold_file(
         &self,
         repository: &Repository,
@@ -111,6 +112,20 @@ impl Clones for MemoryClones {
         self.held(repository, head)
             .ok_or_raise(|| ReadError::NotFetched)?;
         let at = (repository.clone(), head.clone(), path.to_owned());
+        let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(files.get(&at).cloned())
+    }
+
+    async fn file_at_base(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        path: &str,
+    ) -> exn::Result<Option<FileAtHead>, ReadError> {
+        self.held(repository, &range.head)
+            .filter(|held| held.range == *range)
+            .ok_or_raise(|| ReadError::NotFetched)?;
+        let at = (repository.clone(), range.base.clone(), path.to_owned());
         let files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(files.get(&at).cloned())
     }

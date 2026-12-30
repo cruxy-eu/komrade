@@ -129,7 +129,13 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
                 .child("Hotline"),
         )
         .child(list::filters(view, theme, run))
-        .child(div().flex_1())
+        .child(super::leaves::between(
+            view.leaves.as_ref(),
+            around.now,
+            around.zone,
+            theme,
+            run,
+        ))
         .child(back)
         .children(super::to_the_briefing(view, theme, run))
 }

@@ -8,8 +8,10 @@
 use exn::Exn;
 
 use crate::change::ChangeId;
+use crate::drafts::KeptReviewLog;
 use crate::forge::KnownPullRequests;
 use crate::marks::ChangeMarks;
+use crate::review_log::ReviewLog;
 use crate::vocabulary::ForgeHost;
 
 /// The stores that review needs, as one type: one store for each kind of root that review keeps.
@@ -23,11 +25,17 @@ pub trait ReviewStores: Send + Sync {
     /// What keeps the marks of each change.
     type ChangeMarksStore: ChangeMarksStore;
 
+    /// What keeps what I wrote about each change.
+    type ReviewStore: ReviewStore;
+
     /// The store of what each forge last said.
     fn known_pull_requests(&self) -> &Self::KnownPullRequestsStore;
 
     /// The store of the marks of each change.
     fn change_marks(&self) -> &Self::ChangeMarksStore;
+
+    /// The store of what I wrote about each change.
+    fn review_logs(&self) -> &Self::ReviewStore;
 }
 
 /// What each forge last said, kept from one run to the next: a store of [`KnownPullRequests`], one root for
@@ -92,4 +100,45 @@ pub enum ChangeMarksStoreError {
     /// What keeps the roots could not be read or written.
     #[error("the marks of the changes could not be read or written where they are kept")]
     Failed,
+}
+
+/// What I wrote about each change, kept durably: a store of [`ReviewLog`], one root for each change I wrote about.
+///
+/// It cannot be read again from anywhere else, so a root is loaded when its change is looked at, and review writes none
+/// over one that it could not load.
+///
+/// Since when a change is gone stands next to its root and not in it, so review notes it without loading what I wrote.
+pub trait ReviewStore: Send + Sync {
+    /// Which logs are kept, in no order.
+    fn list(&self) -> impl Future<Output = Result<Vec<KeptReviewLog>, ReviewStoreError>> + Send;
+
+    /// Keeps since when the change of `log` is gone, or that it is not. It changes nothing when no root is kept of it.
+    fn note_gone(
+        &self,
+        log: &KeptReviewLog,
+    ) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
+
+    /// The root of `change`, or none when none is kept.
+    fn load(
+        &self,
+        change: &ChangeId,
+    ) -> impl Future<Output = Result<Option<ReviewLog>, ReviewStoreError>> + Send;
+
+    /// Keeps `log` as the root of its change, in place of the one that was kept of that change. Since when the change is
+    /// gone stays as it is.
+    fn save(&self, log: &ReviewLog) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
+
+    /// Removes the root of `change`. Removing one that is not kept changes nothing.
+    fn remove(
+        &self,
+        change: &ChangeId,
+    ) -> impl Future<Output = Result<(), ReviewStoreError>> + Send;
+}
+
+/// Why what I wrote about a change was not loaded, saved or removed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReviewStoreError {
+    /// What keeps the roots could not be read or written.
+    #[error("what I wrote about a change could not be read or written where it is kept: {reason}")]
+    Failed { reason: String },
 }

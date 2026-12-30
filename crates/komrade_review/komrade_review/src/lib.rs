@@ -23,6 +23,7 @@ mod checkout;
 mod commits;
 mod content;
 mod contracts;
+mod drafts;
 mod event;
 mod files;
 mod forge;
@@ -31,7 +32,9 @@ mod marks;
 mod pull_request;
 mod request;
 mod review;
+mod review_log;
 mod source;
+mod stamp;
 mod stores;
 mod vocabulary;
 mod whole_file;
@@ -41,8 +44,14 @@ pub use change::ChangeId;
 pub use changes::StackPlace;
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
-pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
+pub use content::{
+    ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
+};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
+pub use drafts::{
+    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, NamedThread,
+    ReviewLogNotLoaded, ReviewLogNotSaved,
+};
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
@@ -58,12 +67,18 @@ pub use pull_request::{
     ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
-pub use request::{Answer, MarkError, RefreshError, Request, RequestId};
+pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
+pub use review_log::{
+    Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
+    NewComment, OldLines, Places, Resolved, ResolvedBy, Resolver, ReviewLog, ReviewLogError,
+    ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
+};
 pub use source::{Source, SourceStatus};
+pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
-    ReviewStores,
+    ReviewStore, ReviewStoreError, ReviewStores,
 };
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,

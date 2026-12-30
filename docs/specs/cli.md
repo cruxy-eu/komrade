@@ -256,11 +256,23 @@ All are built.
   The colon needs a space after it, so `2:30` is words, and never the answer 2.
   The command prints what it sent with the text of the answers.
 - **An answer can be corrected** by answering again, until its agent was told the one before.
+  To [change it after that](domains/questions.md#another-answer) is for HQ alone, and `komrade questions --over` has every answer, with the one that counts.
 - **`komrade answer` waits five seconds for the agent to take it.**
   When it does not, the answer is there all the same, the command says that it was not taken yet, and its exit code is 3.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
+
+## Stamps
+
+| Command | Does |
+|---|---|
+| `komrade stamp resolve --change <repository>:<branch> <number>` | Marks a [stamp](domains/reviewing.md#what-an-agent-does-with-stamps) as resolved, by its number in the message, as `komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14`. |
+
+It is for the agent that did what the stamp asks, and the message with the stamp has it whole.
+It is built.
+Asked twice, it says the same.
+A stamp that was sent to another workspace is refused, and so is one that was not sent.
 
 ## Orchestration
 

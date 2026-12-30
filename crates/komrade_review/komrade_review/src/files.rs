@@ -35,6 +35,13 @@ impl ChangeFiles {
             Self::Ready(files) => Some(&files.range.head),
         }
     }
+
+    pub(crate) fn ready(&self) -> Option<&Arc<FilesAtHead>> {
+        match self {
+            Self::Ready(files) => Some(files),
+            Self::NoPullRequest | Self::Fetching { .. } | Self::Unavailable { .. } => None,
+        }
+    }
 }
 
 /// The commits and the files of a change at one head.

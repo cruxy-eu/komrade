@@ -147,6 +147,15 @@ pub trait Clones: Send + Sync {
         head: &CommitId,
         path: &str,
     ) -> impl Future<Output = Result<Option<FileAtHead>, Exn<ReadError>>> + Send;
+
+    /// What the base of `range` has at `path`, as [`file`](Self::file) says it of a head. The base is read while the
+    /// clone holds the head that is compared with it: `range` is one that [`fetch`](Self::fetch) answered.
+    fn file_at_base(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<FileAtHead>, Exn<ReadError>>> + Send;
 }
 
 /// Why a head is not in review's clone. What the clone held stays as it was.

@@ -11,9 +11,9 @@ use crate::vocabulary::CommitId;
 ///
 /// The edge hands out the numbers, and review keeps them only until it answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RequestId(u64);
+pub struct Ticket(u64);
 
-impl RequestId {
+impl Ticket {
     pub const fn new(number: u64) -> Self {
         Self(number)
     }

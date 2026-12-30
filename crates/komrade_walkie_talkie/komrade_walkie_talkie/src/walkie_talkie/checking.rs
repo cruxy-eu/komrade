@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use komrade_kernel::{Address, MessageId};
+use komrade_kernel::{Address, MessageId, RequestId};
 use komrade_text::printed_length;
 
 use super::{
@@ -17,7 +17,6 @@ use crate::requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, Reference, Sought,
     Then, WaitsForMain,
 };
-use crate::text::RequestId;
 
 /// What komrade writes around a message in a check but its names, in characters: as text, or as JSON, which is longer.
 const AROUND_A_MESSAGE: usize = 400;

@@ -25,9 +25,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Couriers, Input, Keeping, KeptQuestion, Letter, Mailed, Now, Output,
-    QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent, Replied, StillAsks,
-    Waited, Watched,
+    Asker, Askers, Couriers, Input, InsteadOf, Keeping, KeptQuestion, Letter, LetterId, Mailed,
+    Now, Output, QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent, Reaches,
+    Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -318,20 +318,49 @@ impl QuestionsServer {
     }
 
     /// Returns once the answer is kept, or its agent gets it all the same.
-    async fn answer(&self, answer: api::Answer) -> Result<api::OpenQuestion, api::AnswerError> {
-        let api::Answer { id, given } = answer;
+    async fn answer(&self, answer: api::Answer) -> Result<api::Answered, api::AnswerError> {
+        let api::Answer {
+            id,
+            given,
+            instead_of,
+        } = answer;
         let given = match wire::core_given(&given) {
             Ok(given) => given,
             Err(reason) => return Err(api::AnswerError::NotGiven { id, reason }),
         };
-        let question = match self.shared.tell(Input::Answer { id, given }) {
-            Some(Replied::Answered(Ok(question))) => question,
+        let instead_of = match instead_of {
+            Some(at) => Some(InsteadOf {
+                at,
+                reaches: self.reaches_the_asker_of(&id).await,
+            }),
+            None => None,
+        };
+        let answered = Input::Answer {
+            id: id.clone(),
+            given,
+            instead_of,
+        };
+        let answered = match self.shared.tell(answered) {
+            Some(Replied::Answered(Ok(answered))) => answered,
             Some(Replied::Answered(Err(error))) => return Err(wire::answer_error(error)),
             _ => return Err(api::AnswerError::Unknown),
         };
-        let id = &question.question.id;
-        self.shared.until(|it| !it.holds_back(id)).await;
-        Ok(wire::open_question(&question))
+        self.shared.until(|it| !it.holds_back(&id)).await;
+        Ok(wire::answered(&answered))
+    }
+
+    /// Whether another answer to `id`, which is over, reaches whoever asked. It is not known of one that is not.
+    async fn reaches_the_asker_of(&self, id: &QuestionId) -> Reaches {
+        let session = {
+            let held = self.shared.held();
+            held.questions.asker_of_one_that_is_over(id).cloned()
+        };
+        let Some(session) = session else {
+            return Reaches::NotKnown;
+        };
+        let reaches = (self.shared.post.reaches)(session);
+        let reaches = tokio::time::timeout(LOOKS_WITHIN, reaches).await;
+        reaches.unwrap_or(Reaches::NotKnown)
     }
 
     async fn read_log(&self, read: api::ReadLog) -> Result<api::LogPage, api::ReadLogError> {
@@ -372,22 +401,33 @@ impl Refs {
 pub struct NoMail;
 
 impl Couriers for NoMail {
-    async fn mail(&self, _: &SessionId, _: &QuestionId, _: &Letter) -> Mailed {
+    async fn mail(&self, _: &SessionId, _: &LetterId, _: &Letter) -> Mailed {
         Mailed::NoMailbox
+    }
+
+    async fn reaches(&self, _: &SessionId) -> Reaches {
+        Reaches::NoMailbox
     }
 }
 
 type Carried = Pin<Box<dyn Future<Output = Mailed> + Send>>;
+type Reached = Pin<Box<dyn Future<Output = Reaches> + Send>>;
 
 /// Who brings an answer to a session, of [`Couriers`].
 struct Post {
-    carry: Box<dyn Fn(SessionId, QuestionId, Letter) -> Carried + Send + Sync>,
+    carry: Box<dyn Fn(SessionId, LetterId, Letter) -> Carried + Send + Sync>,
+    reaches: Box<dyn Fn(SessionId) -> Reached + Send + Sync>,
 }
 
 impl Post {
     fn by(couriers: impl Couriers) -> Self {
         let couriers = Arc::new(couriers);
+        let looks = Arc::clone(&couriers);
         Self {
+            reaches: Box::new(move |session| {
+                let couriers = Arc::clone(&looks);
+                Box::pin(async move { couriers.reaches(&session).await })
+            }),
             carry: Box::new(move |session, id, letter| {
                 let couriers = Arc::clone(&couriers);
                 Box::pin(async move {

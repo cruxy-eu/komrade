@@ -10,10 +10,10 @@ use std::time::Duration;
 use chrono::TimeZone;
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
-use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Actor, Feature, Revision, RunId, Snapshot, StreamMessage, Token};
 use komrade_control_server::{
     AttachError, ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
-    Output, Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer,
+    NotProven, Output, Proofs, Publisher, Reply, SnapshotResult, SubjectPublisher, SubjectServer,
     SubjectSnapshotError,
 };
 use komrade_fleet_client::{Directory, DirectoryChange, Factory, Fleet, Mesh, Project};
@@ -67,6 +67,23 @@ use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
 
+/// No agent runs the app.
+struct NoAgentAsks;
+
+impl Proofs for NoAgentAsks {
+    async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+        Err(NotProven::DoesNotHold {
+            reason: "this daemon gives out no tokens".to_owned(),
+        })
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
+    }
+}
+
+/// As many bytes as one message to an agent has here.
+const LONGEST_MESSAGE: usize = 64 * 1024;
 const WIDGETS: &str = "example.com/acme/widgets";
 const PROJECT: &str = "configured-project:acme/widgets";
 const BRANCH: &str = "feature/one";
@@ -197,8 +214,10 @@ fn serve_with_clones(
         clones: clones.clone(),
         stores: MemoryStores::new(),
     };
-    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(run));
+    let (review, _events) =
+        ReviewServer::start(memory, RunId::from_random_bits(run), LONGEST_MESSAGE);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane.mount_subject(review).unwrap();
@@ -941,7 +960,7 @@ fn serve_sessions(
         stores: MemoryStores::new(),
     };
     let run = RunId::from_random_bits(run);
-    let (review, _events) = ReviewServer::start(memory, run);
+    let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
     let seen = komrade_sessions_server::SessionsSeen {
         sessions: ids
             .iter()
@@ -969,6 +988,7 @@ fn serve_sessions(
     };
     let sessions = SessionsServer::new(context, run);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane.mount(sessions.clone()).unwrap();
@@ -1406,7 +1426,9 @@ async fn said_over(
         clones: MemoryClones::default(),
         stores: MemoryStores::new(),
     };
-    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN));
+    let (review, _events) =
+        ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN), LONGEST_MESSAGE);
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
@@ -1783,7 +1805,10 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     let view = app.until(|view| view.questions.waits == 1).await;
     assert_eq!(view.inbox.hotline, 1);
 
-    let question = AgentsAsk::question().question.id;
+    let (question, before) = {
+        let question = AgentsAsk::question().question;
+        (question.id, question.asked_at)
+    };
     let given = vec![PartGiven {
         answers: [1].into(),
         words: None,
@@ -1791,6 +1816,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     app.effects.run(Effect::Answer {
         question: question.clone(),
         given: given.clone(),
+        instead_of: Some(before),
     });
     let came = async {
         loop {
@@ -1812,6 +1838,7 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     assert_eq!(
         answered.recv().await,
         Some(Answer {
+            instead_of: Some(before),
             id: question,
             given
         })
@@ -2126,8 +2153,10 @@ async fn the_tabs_are_laid_out_as_the_daemon_keeps_them_and_one_that_i_close_is_
         clones: MemoryClones::default(),
         stores: MemoryStores::new(),
     };
-    let (review, _events) = ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN));
+    let (review, _events) =
+        ReviewServer::start(memory, RunId::from_random_bits(FIRST_RUN), LONGEST_MESSAGE);
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    plane.prove_with(NoAgentAsks);
     plane.mount(review.clone()).unwrap();
     plane.mount_subject(review.inboxes()).unwrap();
     plane.mount(keeping.clone()).unwrap();
@@ -2418,7 +2447,8 @@ async fn claude_is_told_the_text_of_an_issue_and_starts_without_it_on_a_daemon_t
                 clones: MemoryClones::default(),
                 stores: MemoryStores::new(),
             };
-            let (review, _events) = ReviewServer::start(memory, run);
+            let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
+            plane.prove_with(NoAgentAsks);
             plane.mount(review).unwrap();
         }
         let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());

@@ -5,6 +5,7 @@ use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
 use crate::marks::ReadState;
 use crate::pull_request::PullRequestSummary;
+use crate::review_log::{Sits, Stands, Thread};
 use crate::source::Source;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -21,6 +22,28 @@ pub struct ChangeContent {
     pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+    pub threads: ChangeThreads,
+}
+
+/// What I wrote on the code of a change.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum ChangeThreads {
+    /// It is read where it is kept once review holds the files of the change.
+    #[default]
+    Loading,
+    /// By the number of each.
+    Ready(Vec<ThreadNow>),
+    /// It could not be read. It is kept all the same.
+    NotRead,
+}
+
+/// A thread, with how it stands and where it is in the files that the change has now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadNow {
+    pub thread: Thread,
+    pub stands: Stands,
+    /// None while its file is not read.
+    pub sits: Option<Sits>,
 }
 
 /// What review knows of a change beside its commits and its files: its base, the pull request of its branch,
@@ -49,6 +72,8 @@ pub enum ChangeUpdate {
     },
     /// How its commits and its files stand now.
     Files(ChangeFiles),
+    /// What I wrote on its code, with where each thread is now.
+    Threads(ChangeThreads),
     /// The change is no longer known: no checkout has its branch, and no forge an open pull request of it.
     Left,
 }

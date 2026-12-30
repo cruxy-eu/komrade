@@ -1,6 +1,7 @@
 //! The window: it holds the state and the view of every feature, hands the state what happens, and draws what it
 //! shows.
 
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -1093,11 +1094,23 @@ impl Render for HqWindow {
         let last = at_the_top.max_by_key(|pane| pane.place.left);
         let last = last.map(|pane| pane.id);
         let is_alone = view.tabs.panes.len() == 1;
+        // It is in the bar at the top of the window, in the pane that has the most room there.
+        let widest = view.tabs.panes.iter().filter(|pane| pane.place.top == 0);
+        let widest = widest.max_by_key(|pane| (pane.place.width, Reverse(pane.place.left)));
+        let widest = widest.map(|pane| pane.id);
+        let leaves = || {
+            let (leaves, run) = (view.questions.leaves.as_ref()?, &run_in_the_questions);
+            let (now, zone) = (around.now, around.zone);
+            Some(komrade_hq_questions::ui::leaves(
+                leaves, now, zone, &theme, run,
+            ))
+        };
         let mut pane = |pane: &PaneView<'_>| {
             let (is_first, is_last) = (first == Some(pane.id), last == Some(pane.id));
             let beside = Beside {
                 before: (is_first && is_without)
                     .then(|| parts::top::without_the_list(&theme, &run_in_the_shell)),
+                leaves: leaves().filter(|_| widest == Some(pane.id)),
                 after: (is_last && view.files == FileTree::Hidden).then(|| {
                     let run = &run_in_the_change;
                     komrade_hq_change::ui::files_button(view.files, &theme, run).into_any_element()
@@ -1163,7 +1176,9 @@ impl Render for HqWindow {
                     zone: around.zone,
                 };
                 let run = &run_in_the_mail;
-                let place = self.mail.place(before(), view.mail, around, &theme, run);
+                let place = self
+                    .mail
+                    .place(before(), leaves(), view.mail, around, &theme, run);
                 Some(place.into_any_element())
             }
             Screen::Questions | Screen::Briefing => {
@@ -1393,6 +1408,7 @@ mod tests {
     use komrade_hq_inbox::{AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView};
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
+    use komrade_hq_theme::bits::HEAD_HEIGHT;
     use komrade_hq_theme::theme;
     use tokio::sync::Semaphore;
 
@@ -1480,6 +1496,112 @@ mod tests {
         assert_eq!(written(&mut cx), mine);
         let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
         assert_eq!(in_the_field.as_ref(), "1 of them, j");
+    }
+
+    /// Where what is about to leave has little room, and where it has much.
+    const SMALL_AND_LARGE: [(f32, f32); 2] = [(1000., 700.), (1440., 860.)];
+
+    /// How wide `name` is in a window of that size.
+    fn wide_at(
+        cx: &mut VisualTestContext,
+        (width, height): (f32, f32),
+        name: &'static str,
+    ) -> Pixels {
+        cx.simulate_resize(size(px(width), px(height)));
+        cx.run_until_parked();
+        cx.debug_bounds(name).expect("it is drawn").size.width
+    }
+
+    /// Where the "+" after the tabs begins in a window of each of these sizes.
+    fn new_tab_in_each(cx: &mut VisualTestContext) -> [Pixels; 2] {
+        SMALL_AND_LARGE.map(|(width, height)| {
+            cx.simulate_resize(size(px(width), px(height)));
+            cx.run_until_parked();
+            cx.debug_bounds("new tab").expect("it is drawn").left()
+        })
+    }
+
+    /// Answers a question and goes back to the workspace while that is held.
+    fn answers_and_goes_back(cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("g h enter");
+        cx.run_until_parked();
+        // The questions came just now, and what answers rests that long.
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_keystrokes("1");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("undo what leaves").is_none(),
+            "its row says it"
+        );
+        cx.simulate_keystrokes("escape escape");
+        cx.run_until_parked();
+    }
+
+    /// Makes the window narrower and narrower while an answer is held.
+    fn undo_stays_and_the_question_is_cut_first(cx: &mut VisualTestContext) {
+        let mut widest_answer = px(0.);
+        for width in [1440., 1100., 1000., 900., 720.] {
+            cx.simulate_resize(size(px(width), px(860.)));
+            cx.run_until_parked();
+            let mut bounds = |name| cx.debug_bounds(name).expect("it is drawn");
+            let (undo, answer) = (bounds("undo what leaves"), bounds("what i said"));
+            assert!(
+                undo.right() <= px(width) && undo.bottom() <= px(HEAD_HEIGHT),
+                "{width}: {undo:?}"
+            );
+            widest_answer = widest_answer.max(answer.size.width);
+            if let Some(question) = cx.debug_bounds("what it answers") {
+                assert!(question.size.width >= px(60.), "{width}: it can be read");
+                assert_eq!(
+                    answer.size.width, widest_answer,
+                    "{width}: the question is cut first"
+                );
+            }
+        }
+    }
+
+    /// It measures text with the fonts of the app, as a picture does: this is what the window looks like.
+    #[gpui::test]
+    fn what_is_about_to_leave_is_said_over_the_workspace_and_a_click_takes_it_back(
+        cx: &mut TestAppContext,
+    ) {
+        let fonts = Arc::new(gpui_apple::AppleTextSystem::new());
+        let mut app = TestAppContext::build_with_text_system(cx.dispatcher.clone(), None, fonts);
+        let feed = Feed::FixturesQuestions(fixtures::QuestionsScene::EachKind);
+        let (hq, mut cx) = window_over(feed, KeptIn::Nowhere, &mut app);
+        let before = new_tab_in_each(&mut cx);
+        answers_and_goes_back(&mut cx);
+        assert_eq!(new_tab_in_each(&mut cx), before, "no tab moves");
+        let [small, large] = SMALL_AND_LARGE.map(|it| wide_at(&mut cx, it, "what i said"));
+        assert_eq!(small, large, "it is whole in the small window too");
+        undo_stays_and_the_question_is_cut_first(&mut cx);
+
+        let undo = cx.debug_bounds("undo what leaves").expect("it is drawn");
+        cx.simulate_click(undo.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        let leaves = cx.update(|_, cx| hq.read(cx).hq.view().questions.leaves.clone());
+        assert_eq!(leaves, None);
+        assert!(cx.debug_bounds("undo what leaves").is_none());
+    }
+
+    /// It measures text with the font that gpui has for tests, in which every character is as wide as an `m`. So the tab is
+    /// wider than in the app, as one with a longer name is there, and the bar of the small window has too little room.
+    #[gpui::test]
+    fn a_long_tab_gives_way_after_the_words_of_the_time_and_before_what_i_said(
+        cx: &mut TestAppContext,
+    ) {
+        let feed = Feed::FixturesQuestions(fixtures::QuestionsScene::EachKind);
+        let (_hq, mut cx) = window_over(feed, KeptIn::Nowhere, cx);
+        let [before, _] = new_tab_in_each(&mut cx);
+        answers_and_goes_back(&mut cx);
+        let [after, _] = new_tab_in_each(&mut cx);
+        assert!(after < before, "the tab is as wide as before: {after:?}");
+        let mut widths = |name| SMALL_AND_LARGE.map(|it| wide_at(&mut cx, it, name));
+        let [short, whole] = widths("when it leaves");
+        assert!(short < whole, "the time has its words still: {short:?}");
+        let [small, large] = widths("what i said");
+        assert_eq!(small, large, "what I said is whole");
+        undo_stays_and_the_question_is_cut_first(&mut cx);
     }
 
     #[gpui::test]

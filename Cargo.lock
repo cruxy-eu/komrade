@@ -6223,6 +6223,7 @@ dependencies = [
  "komrade_questions",
  "komrade_questions_conformance",
  "komrade_review",
+ "komrade_review_diff",
  "komrade_session",
  "komrade_session_conformance",
  "komrade_session_files",
@@ -6395,6 +6396,7 @@ dependencies = [
  "komrade_logging",
  "komrade_questions",
  "komrade_review",
+ "komrade_review_diff",
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
@@ -6523,6 +6525,7 @@ dependencies = [
  "futures",
  "gpui-component",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "komrade_control_api",
  "komrade_control_client",
@@ -6908,10 +6911,12 @@ dependencies = [
 name = "komrade_review"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "exn",
  "komrade_kernel",
  "komrade_review_diff",
+ "komrade_text",
  "thiserror 2.0.17",
 ]
 
@@ -7011,6 +7016,7 @@ dependencies = [
  "komrade_review",
  "komrade_review_api",
  "komrade_review_client",
+ "komrade_review_diff",
  "komrade_review_inbox",
  "komrade_review_memory",
  "tempfile",

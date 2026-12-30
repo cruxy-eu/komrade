@@ -78,7 +78,7 @@ pub(super) fn row(
             .min_h(px(DECIDED_HEIGHT))
             .py(px(6.))
             .child(title)
-            .child(quiet(words::time(ended.at, around.zone))),
+            .child(quiet(words::answered_at(ended, around.zone))),
         // One that I answered is over for me, also when it left the list since.
         RowIs::Open { .. } | RowIs::Left if row.mine.is_some() || row.is != RowIs::Left => line
             .h(px(HEIGHT))

@@ -11,7 +11,8 @@ use komrade_control_server::{
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_kernel::SessionAddress;
 use komrade_review_api::{
-    Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, Review, ReviewOperation,
+    DraftError, Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, ResolveThread,
+    Review, ReviewOperation,
 };
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
@@ -97,6 +98,8 @@ pub struct Answers {
     pub terminals: Terminals,
     /// What review answers to whoever reads the text of a number. None when the daemon serves no review.
     pub text: Option<Result<ItemText, ReadItemTextError>>,
+    /// Why review resolves no comment. None when nobody is to ask for that.
+    pub unresolved: Option<DraftError>,
     /// What the Walkie Talkie answers. None when the daemon serves none.
     pub mail: Option<Mail>,
 }
@@ -141,6 +144,7 @@ impl Default for Answers {
             started: None,
             terminals: Terminals::Start,
             text: None,
+            unresolved: None,
             mail: None,
         }
     }
@@ -203,6 +207,10 @@ impl Proofs for FakeProofs {
             id: session.id.clone(),
             address: address_of(session),
         })
+    }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
     }
 }
 
@@ -456,6 +464,12 @@ impl FeatureServer for FakeReview {
                 let answer = self.0.answers.text.clone();
                 Reply::of::<ReadItemText>(answer.expect("an answer that the test gave"))
             }
+            ReviewOperation::ResolveThread(resolve) => {
+                self.0
+                    .ask(serde_json::to_string(&OperationRequest::new(&resolve)).unwrap());
+                let refused = self.0.answers.unresolved.clone();
+                Reply::of::<ResolveThread>(Err(refused.expect("an answer that the test gave")))
+            }
             other => panic!("the fake daemon has no answer to {other:?}"),
         }
     }
@@ -593,7 +607,7 @@ impl FakeDaemon {
         served
             .mount(FakeFleet(Arc::clone(&exchange), Publisher::new()))
             .unwrap();
-        if exchange.answers.text.is_some() {
+        if exchange.answers.text.is_some() || exchange.answers.unresolved.is_some() {
             let review = FakeReview(Arc::clone(&exchange), Publisher::new());
             served.mount(review).unwrap();
         }

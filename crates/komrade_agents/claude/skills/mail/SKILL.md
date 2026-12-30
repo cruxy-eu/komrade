@@ -73,6 +73,20 @@ komrade radio reply 815 --body 'release/0.19, because the migration is only ther
 The number is the one in the ID of the message, `msg-7f3a9c-815`.
 Answer what is asked, and only that.
 
+## Stamps
+
+A message of the user may hold stamps: numbered comments on places in your code.
+Do what each one says, change nothing else, and commit it.
+Then mark it as resolved, with the command that the message gives and the number of the stamp:
+
+```bash
+komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14
+```
+
+The user sees the change in the code, so do not report it.
+Reply, once and at the end, only with what a stamp asks you to say, which ones you did not do and why, and which ones the command refused.
+Leave a stamp open that you did not do.
+
 ## Ask another agent
 
 A question to another agent is a message that asks something:

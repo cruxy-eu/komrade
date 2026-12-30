@@ -3,9 +3,10 @@
 use chrono::TimeZone;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
-    Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Commit,
-    Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow,
-    PullRequest, ReadState, Review, Source, SourceStatus, StackPlace, Timestamp, Unread,
+    Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
+    Commit, Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow,
+    Place, PullRequest, ReadState, Review, Sits, Source, SourceStatus, Span, StackPlace, Stands,
+    ThreadNow, Threads, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -31,6 +32,10 @@ const RUN: &str = "9f86d081884c7d65";
 const NEW_COMMITS: u32 = 2;
 
 type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
+
+mod common;
+
+use common::{thread, thread_json};
 
 fn nine_o_clock() -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap()
@@ -154,6 +159,40 @@ fn files_json() -> Value {
     })
 }
 
+/// One thread that was sent and is on a part of a line now.
+fn threads() -> Threads {
+    Threads::Ready {
+        threads: vec![ThreadNow {
+            thread: thread(Stands::Sent { message: None }),
+            sits: Sits::At {
+                path: "docs/new.md".into(),
+                place: Place {
+                    old: None,
+                    new: Some(Span {
+                        start: 4,
+                        count: 1,
+                        columns: Some(Columns { first: 1, last: 5 }),
+                    }),
+                },
+            },
+        }],
+    }
+}
+
+fn threads_json() -> Value {
+    json!({
+        "state": "ready",
+        "threads": [with(
+            thread_json(&json!({ "state": "sent" })),
+            json!({ "sits": {
+                "state": "at",
+                "path": "docs/new.md",
+                "place": { "new": { "start": 4, "count": 1, "columns": { "first": 1, "last": 5 } } },
+            } }),
+        )],
+    })
+}
+
 /// The JSON of `message`, which must read back as itself.
 fn round_trip(message: &ChangeMessage) -> Value {
     let written = serde_json::to_value(message).unwrap();
@@ -228,6 +267,7 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
                 new: Some(NEW_COMMITS),
             }),
             files: files(),
+            threads: threads(),
         },
     });
 
@@ -244,6 +284,7 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
                     "state": "unread",
                     "new": NEW_COMMITS,
                     "files": files_json(),
+                    "threads": threads_json(),
                 })
             ),
         })
@@ -267,6 +308,7 @@ fn a_change_with_no_pull_request_and_no_forge_says_so_with_nulls() {
             "forge": null,
             "heads": { "local": null, "pushed": null },
             "files": { "state": "no-pull-request" },
+            "threads": { "state": "loading" },
         })
     );
 }
@@ -398,11 +440,13 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
         heads: heads(),
         state: Some(ReadState::Read),
     }));
+    content.apply(ContentChange::ThreadsChanged { threads: threads() });
     let whole = ChangeContent {
         summary: summary(),
         heads: heads(),
         state: Some(ReadState::Read),
         files: files(),
+        threads: threads(),
     };
     assert_eq!(content, whole);
     content.apply(ContentChange::PullRequestChanged(Box::new(summary())));
@@ -411,4 +455,43 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
 
     content.apply(ContentChange::Left);
     assert_eq!(content, ChangeContent::default());
+}
+
+#[test]
+fn what_i_wrote_says_by_its_state_key_whether_it_is_there_and_where_each_thread_is() {
+    let threads_changed: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
+        revision: Revision::new(7),
+        change: ContentChange::ThreadsChanged { threads: threads() },
+    });
+    assert_eq!(
+        round_trip(&threads_changed),
+        json!({
+            "message": "change",
+            "revision": 7,
+            "change": { "change": "threads-changed", "threads": threads_json() },
+        })
+    );
+    for (threads, state) in [
+        (Threads::Loading, "loading"),
+        (Threads::NotRead, "not-read"),
+    ] {
+        assert_eq!(
+            serde_json::to_value(threads).unwrap(),
+            json!({ "state": state })
+        );
+    }
+    let path = || "a.rs".to_owned();
+    for (sits, written) in [
+        (
+            Sits::Outdated { path: path() },
+            json!({ "state": "outdated", "path": "a.rs" }),
+        ),
+        (
+            Sits::Gone { path: path() },
+            json!({ "state": "gone", "path": "a.rs" }),
+        ),
+        (Sits::NotKnown, json!({ "state": "not-known" })),
+    ] {
+        assert_eq!(serde_json::to_value(sits).unwrap(), written);
+    }
 }

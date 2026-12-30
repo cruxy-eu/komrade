@@ -1,0 +1,264 @@
+//! The operations on what I write about a change. All are mine alone: a session is refused.
+
+use komrade_control_api::Operation;
+use komrade_kernel::{Address, MessageId, Repository};
+use serde::{Deserialize, Serialize};
+
+use crate::{Place, Review, StampKind, Thread, Words, WrittenText};
+
+/// What a comment is to say. It has a stamp, words or both.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Says {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<StampKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words: Option<Words>,
+}
+
+/// `add-comment`: say something on a place of a file, as the change has it at `head`: what is on the screen.
+///
+/// `{ "operation": "add-comment", "repository": "github.com/acme/widgets", "branch": "feature/one", "head": "9f86d081…",
+/// "path": "src/lib.rs", "place": { "new": { "start": 47, "count": 1 } }, "says": { "stamp": "bad" } }`
+///
+/// Where a comment of mine is that was not sent, it changes that one or takes its place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddComment {
+    pub repository: Repository,
+    pub branch: String,
+    pub head: String,
+    pub path: String,
+    pub place: Place,
+    pub says: Says,
+}
+
+/// A thread that an operation was about, and the one of its place as it was before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Changed {
+    pub thread: Thread,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<Thread>,
+}
+
+impl Operation for AddComment {
+    type Feature = Review;
+    const NAME: &'static str = "add-comment";
+    type Answer = Changed;
+    type Error = DraftError;
+}
+
+/// `change-comment`: have a comment that was not sent say something else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangeComment {
+    pub repository: Repository,
+    pub branch: String,
+    pub comment: u32,
+    pub says: Says,
+}
+
+impl Operation for ChangeComment {
+    type Feature = Review;
+    const NAME: &'static str = "change-comment";
+    type Answer = Changed;
+    type Error = DraftError;
+}
+
+/// `delete-comment`: take off a comment that was not sent. It answers with its thread, which
+/// [`restore-comment`](RestoreComment) puts back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteComment {
+    pub repository: Repository,
+    pub branch: String,
+    pub comment: u32,
+}
+
+impl Operation for DeleteComment {
+    type Feature = Review;
+    const NAME: &'static str = "delete-comment";
+    type Answer = Thread;
+    type Error = DraftError;
+}
+
+/// `restore-comment`: put back a thread that went, as it was, with its numbers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreComment {
+    pub repository: Repository,
+    pub branch: String,
+    pub thread: Box<Thread>,
+}
+
+impl Operation for RestoreComment {
+    type Feature = Review;
+    const NAME: &'static str = "restore-comment";
+    type Answer = Changed;
+    type Error = DraftError;
+}
+
+/// `resolve-thread`: close the thread of a comment that was sent. Asked twice, it answers the same.
+///
+/// A session closes one that was sent to it, or to its workspace.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolveThread {
+    pub repository: Repository,
+    pub branch: String,
+    #[serde(flatten)]
+    pub named: NamedThread,
+}
+
+/// What names a thread: `"thread": 4`, or `"comment": 5` by the number that an agent reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NamedThread {
+    Thread(u32),
+    /// The thread of this comment.
+    Comment(u32),
+}
+
+impl Operation for ResolveThread {
+    type Feature = Review;
+    const NAME: &'static str = "resolve-thread";
+    type Answer = Thread;
+    type Error = DraftError;
+}
+
+/// `reopen-thread`: ask again for what the comment of a resolved thread asked for. That makes a new thread on the same
+/// place, and the old one stays resolved. Asked again while the new one is open, it answers with that.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReopenThread {
+    pub repository: Repository,
+    pub branch: String,
+    pub thread: u32,
+}
+
+impl Operation for ReopenThread {
+    type Feature = Review;
+    const NAME: &'static str = "reopen-thread";
+    type Answer = Changed;
+    type Error = DraftError;
+}
+
+/// `take-comments-to-send`: put every comment that was not sent on its way to `address`, under `request`.
+///
+/// While some are on their way it takes nothing, and answers with those: their request, address and text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakeCommentsToSend {
+    pub repository: Repository,
+    pub branch: String,
+    pub request: String,
+    pub address: Address,
+}
+
+/// What is on its way: what to send, to whom, and under which request.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sending {
+    pub request: String,
+    pub address: Address,
+    pub text: WrittenText,
+    /// The number of each comment in it.
+    pub comments: Vec<u32>,
+}
+
+impl Operation for TakeCommentsToSend {
+    type Feature = Review;
+    const NAME: &'static str = "take-comments-to-send";
+    type Answer = Sending;
+    type Error = DraftError;
+}
+
+/// `end-sending`: say how the sending of `request` ended. It answers with its threads as they stand now, and asked twice
+/// with the same. Of two clients that say different things, the one that says that it was sent is right.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EndSending {
+    pub repository: Repository,
+    pub branch: String,
+    pub request: String,
+    pub ended: SendingEnded,
+}
+
+/// With `serde`, its `how` key names it: `{ "how": "sent", "message": "msg-7f3a9c-813" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "how", rename_all = "kebab-case")]
+pub enum SendingEnded {
+    /// Without a message when the mail says that it was sent and is damaged: nobody can name it, and it does not go again.
+    Sent {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<MessageId>,
+    },
+    /// The mail did not take it, so its comments were not sent.
+    Refused,
+}
+
+impl Operation for EndSending {
+    type Feature = Review;
+    const NAME: &'static str = "end-sending";
+    type Answer = Vec<Thread>;
+    type Error = DraftError;
+}
+
+/// Why nothing was done with what I wrote. In each case all of it is as it was.
+///
+/// With `serde`: `{ "error": "another-head", "head": "9f86d081…", "now": "4be1c07f…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum DraftError {
+    /// A session asked for something else than to resolve what was sent to it.
+    #[error("what is written about a change is of the user alone")]
+    NotYours,
+    #[error("review knows no change `{branch}` of `{repository}`")]
+    UnknownChange {
+        repository: Repository,
+        branch: String,
+    },
+    #[error("what I wrote about this change could not be read where it is kept")]
+    NotRead,
+    #[error("it could not be kept, so it was not done")]
+    NotSaved,
+    /// Nobody looks at the change, or its commits cannot be fetched.
+    #[error("review does not hold the files of the change now")]
+    NoFiles,
+    #[error("the change is at `{now}` now, and not at `{head}` any more")]
+    AnotherHead { head: String, now: String },
+    #[error("the change has no file `{path}`")]
+    NoSuchFile { path: String },
+    #[error("`{path}` could not be read as text")]
+    FileNotRead { path: String },
+    #[error("nothing can be written there: {reason}")]
+    NoPlace { reason: String },
+    /// It has no stamp and no words, or words that cannot be kept.
+    #[error("the comment cannot say that: {reason}")]
+    InvalidComment { reason: String },
+    #[error("there is no comment {comment} on this change")]
+    NoSuchComment { comment: u32 },
+    #[error("there is no thread {thread} on this change")]
+    NoSuchThread { thread: u32 },
+    #[error("comment {comment} is on its way to an agent, so it does not change now")]
+    OnItsWay { comment: u32 },
+    #[error("comment {comment} was sent, so it does not change any more")]
+    WasSent { comment: u32 },
+    #[error("comment {comment} was not sent, so there is nothing to resolve")]
+    NotSent { comment: u32 },
+    /// A session asked to resolve it.
+    #[error("comment {comment} was sent to somebody else, so it is not yours to resolve")]
+    SentToAnother { comment: u32 },
+    #[error("comment {comment} is not resolved")]
+    NotResolved { comment: u32 },
+    #[error("comment {comment} did not go from this change, so it cannot come back")]
+    NeverWent { comment: u32 },
+    #[error("the file of comment {comment} could not be read, so it is not known where it is now")]
+    NotPlaced { comment: u32 },
+    #[error("there is nothing to send")]
+    NothingToSend,
+    #[error("only Keep was set, which asks for nothing by itself")]
+    OnlyKeep,
+    #[error("one message has at most {most} bytes, and this one would have {given}")]
+    TooLong { most: u64, given: u64 },
+    #[error("the ID of a request is 8 to 64 characters of `a-z`, `0-9` and `-`")]
+    InvalidRequest,
+    /// The mail takes each request once.
+    #[error("the request `{request}` was used already")]
+    RequestUsed { request: String },
+    #[error("nothing of this change is on its way with the request `{request}`")]
+    NoSuchRequest { request: String },
+    /// Another client said how it ended, and it cannot count as this one says.
+    #[error("somebody said already that the request `{request}` ended in another way")]
+    EndedOtherwise { request: String },
+}

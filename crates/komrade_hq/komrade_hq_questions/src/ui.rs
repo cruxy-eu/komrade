@@ -4,10 +4,13 @@
 //! that the app hands in.
 
 mod briefing;
+mod leaves;
 mod list;
 mod question;
 mod row;
 mod table;
+
+pub use leaves::leaves;
 
 use std::rc::Rc;
 
@@ -265,10 +268,17 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
         .flex_none()
         .flex()
         .items_center()
-        .justify_between()
+        .gap(px(16.))
         .px(px(16.))
         .text_color(theme.muted)
         .child(back)
+        .child(leaves::between(
+            view.leaves.as_ref(),
+            around.now,
+            around.zone,
+            theme,
+            run,
+        ))
         .children(to_the_briefing(view, theme, run))
 }
 

@@ -4,10 +4,11 @@
 use std::collections::BTreeMap;
 
 use chrono::{TimeDelta, TimeZone};
-use komrade_control_api::{Revision, RunId, StreamMessage};
+use komrade_control_api::{Actor, Revision, RunId, StreamMessage, Token};
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError};
 use komrade_control_server::{
-    ControlPlane, ControlServer, ControlServerConfiguration, SubjectServer,
+    ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, NotProven, Proofs,
+    Reply, SubjectServer,
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
@@ -24,6 +25,8 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled, U
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
+/// As many bytes as one message to an agent has here.
+const LONGEST_MESSAGE: usize = 64 * 1024;
 const WIDGETS: &str = "example.com/acme/widgets";
 const GADGETS: &str = "example.com/acme/gadgets";
 const SESSIONS: &str = "sessions";
@@ -97,6 +100,22 @@ impl Memory {
     }
 }
 
+/// Who runs whoever asks: the agent of a session, or none.
+struct RunBy(Option<Actor>);
+
+impl Proofs for RunBy {
+    async fn prove(&self, _: Token) -> Result<Actor, NotProven> {
+        Err(NotProven::DoesNotHold {
+            reason: "this daemon gives out no tokens".to_owned(),
+        })
+    }
+
+    async fn who_runs(&self, process: u32) -> Result<Option<Actor>, NotProven> {
+        assert_eq!(process, std::process::id());
+        Ok(self.0.clone())
+    }
+}
+
 /// Review on a control server of its own, on a Unix socket in a directory of the test's own.
 struct Served {
     review: ReviewServer,
@@ -108,10 +127,16 @@ struct Served {
 
 impl Served {
     async fn start(memory: impl ReviewContext) -> Self {
+        Self::proven_by(RunBy(None), memory).await
+    }
+
+    async fn proven_by(proofs: RunBy, memory: impl ReviewContext) -> Self {
         let dir = TempDir::new().unwrap();
         let socket = dir.path().join("daemon.sock");
-        let (review, events) = ReviewServer::start(memory, RUN.parse::<RunId>().unwrap());
+        let (review, events) =
+            ReviewServer::start(memory, RUN.parse::<RunId>().unwrap(), LONGEST_MESSAGE);
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.prove_with(proofs);
         plane.mount(review.clone()).unwrap();
         plane.mount_subject(review.inboxes()).unwrap();
         plane.mount_subject(review.clone()).unwrap();
@@ -800,7 +825,7 @@ fn the_merge() -> MergedPullRequest {
 /// Review alone, which nobody follows, over a forge and stores that the test holds.
 fn unfollowed(feed: &MemoryFeed, stores: &MemoryStores) -> ReviewServer {
     let memory = Memory::of(&MemoryRows::silent(), feed).with_stores(stores);
-    ReviewServer::start(memory, RUN.parse().unwrap()).0
+    ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0
 }
 
 #[tokio::test]
@@ -1245,6 +1270,7 @@ mod changes {
                 heads: wire::Heads::default(),
                 state: None,
                 files: wire::ChangeFiles::NoPullRequest,
+                threads: wire::Threads::Loading,
             }
         );
         assert_eq!(follower.revision, Revision::INITIAL);
@@ -1396,6 +1422,307 @@ mod changes {
             wire::ChangeFiles::Ready(files) if files.head == head => Some(files),
             _ => None,
         }
+    }
+
+    /// Review over a change at [`HEAD`], whose file the clones hold, with `stores` and a follower that has its files.
+    async fn served_with_files(stores: &MemoryStores) -> (Served, ChangeFollower) {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD)]);
+        let text = FileAtHead::Text(format!("{HEAD}\n"));
+        clones.hold_file(&widgets(), &CommitId::new(HEAD).unwrap(), "HEAD.txt", text);
+        let memory = Memory::of(&rows, &feed).with_clones(&clones);
+        let served = Served::start(memory.with_stores(stores)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let is_ready = |it: &ChangeFollower| ready_at(it, HEAD).is_some();
+        follower.until(is_ready).await;
+        (served, follower)
+    }
+
+    fn add_comment(stamp: wire::StampKind) -> wire::AddComment {
+        wire::AddComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            head: HEAD.into(),
+            path: "HEAD.txt".into(),
+            place: wire::Place {
+                old: None,
+                new: Some(wire::Span {
+                    start: 1,
+                    count: 1,
+                    columns: None,
+                }),
+            },
+            says: wire::Says {
+                stamp: Some(stamp),
+                words: Some(wire::Words {
+                    text: wire::WrittenText::new("say it in words"),
+                    given: wire::Given::Spoken,
+                }),
+            },
+        }
+    }
+
+    /// How each thread stands, as `follower` was told.
+    fn stand(follower: &ChangeFollower) -> Option<Vec<wire::Stands>> {
+        match &follower.content.threads {
+            wire::Threads::Ready { threads } => {
+                Some(threads.iter().map(|it| it.thread.stands.clone()).collect())
+            }
+            wire::Threads::Loading | wire::Threads::NotRead => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_comment_goes_and_comes_back_is_sent_and_resolved_and_every_follower_hears_it() {
+        let stores = MemoryStores::new();
+        let (served, mut follower) = served_with_files(&stores).await;
+        let client = &served.client;
+        let (repository, branch) = (widgets(), BRANCH.to_owned());
+
+        let added = client.add_comment(add_comment(wire::StampKind::Bad));
+        let added = added.await.unwrap().unwrap();
+        assert_eq!(added.before, None);
+        let thread = added.thread;
+        let not_sent = [wire::Stands::NotSent];
+        follower
+            .until(|it| stand(it).as_deref() == Some(&not_sent))
+            .await;
+        let wire::Threads::Ready { threads } = &follower.content.threads else {
+            panic!("they are there");
+        };
+        assert_eq!(threads[0].thread, thread);
+        let at = wire::Sits::At {
+            path: "HEAD.txt".into(),
+            place: add_comment(wire::StampKind::Bad).place,
+        };
+        assert_eq!(threads[0].sits, at);
+
+        let delete = wire::DeleteComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            comment: thread.comment.number,
+        };
+        assert_eq!(
+            client.delete_comment(delete).await.unwrap(),
+            Ok(thread.clone())
+        );
+        follower.until(|it| stand(it) == Some(Vec::new())).await;
+        let restore = wire::RestoreComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            thread: Box::new(thread.clone()),
+        };
+        let restored = client.restore_comment(restore.clone()).await.unwrap();
+        assert_eq!(restored.unwrap().thread, thread);
+        let number = thread.comment.number;
+        assert_eq!(
+            client.restore_comment(restore).await.unwrap(),
+            Err(wire::DraftError::NeverWent { comment: number })
+        );
+
+        let take = wire::TakeCommentsToSend {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            request: "r-00000001".into(),
+            address: "claude@widgets/one".parse().unwrap(),
+        };
+        let taken = client.take_comments_to_send(take).await.unwrap().unwrap();
+        assert_eq!(taken.comments, [number]);
+        assert!(taken.text.as_str().contains("say it in words"));
+        let on_its_way = [wire::Stands::OnItsWay];
+        follower
+            .until(|it| stand(it).as_deref() == Some(&on_its_way))
+            .await;
+
+        // The mail says that it was sent, and cannot say in which message.
+        let end = wire::EndSending {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            request: taken.request,
+            ended: wire::SendingEnded::Sent { message: None },
+        };
+        let ended = client.end_sending(end.clone()).await.unwrap().unwrap();
+        let sent = wire::Stands::Sent { message: None };
+        assert_eq!(ended[0].stands, sent);
+        assert_eq!(client.end_sending(end).await.unwrap(), Ok(ended));
+
+        let resolve = wire::ResolveThread {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            named: wire::NamedThread::Thread(thread.id),
+        };
+        let resolved = client.resolve_thread(resolve).await.unwrap().unwrap();
+        let is_mine = |stands: &wire::Stands| {
+            matches!(
+                stands,
+                wire::Stands::Resolved {
+                    by: wire::ResolvedBy::Me,
+                    ..
+                }
+            )
+        };
+        assert!(is_mine(&resolved.stands));
+        let reopen = wire::ReopenThread {
+            repository,
+            branch,
+            thread: thread.id,
+        };
+        let again = client.reopen_thread(reopen).await.unwrap().unwrap().thread;
+        assert_eq!(again.again, Some(number));
+        follower
+            .until(|it| {
+                let stand = stand(it).unwrap_or_default();
+                stand.len() == 2 && is_mine(&stand[0]) && stand[1] == wire::Stands::NotSent
+            })
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_comment_that_cannot_be_kept_or_that_a_session_asks_for_is_refused() {
+        let (served, follower) = served_with_files(&MemoryStores::unavailable()).await;
+        let add = add_comment(wire::StampKind::Why);
+        let refused = served.client.add_comment(add.clone()).await.unwrap();
+        assert_eq!(refused, Err(wire::DraftError::NotRead));
+        assert_eq!(stand(&follower), None);
+
+        let session = Actor::Session {
+            id: SessionId::from(SESSION),
+            address: None,
+        };
+        let asked = komrade_review_api::ReviewOperation::AddComment(add);
+        let reply = served.review.carry_out(session, asked).await;
+        let not_yours = Reply::of::<wire::AddComment>(Err(wire::DraftError::NotYours));
+        assert_eq!(format!("{reply:?}"), format!("{not_yours:?}"));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_leaves_its_token_out_does_not_write_in_my_name() {
+        let session = Actor::Session {
+            id: SessionId::from(SESSION),
+            address: None,
+        };
+        let memory = Memory::of(&MemoryRows::silent(), &MemoryFeed::new(forge(), []));
+        let served = Served::proven_by(RunBy(Some(session)), memory).await;
+        let add = add_comment(wire::StampKind::Why);
+        let refused = served.client.add_comment(add).await.unwrap();
+        assert_eq!(refused, Err(wire::DraftError::NotYours));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_stamp_that_review_does_not_know_or_whose_sentence_has_no_end_is_refused() {
+        let (served, _follower) = served_with_files(&MemoryStores::new()).await;
+        let unknown = add_comment(wire::StampKind::Unknown);
+        let refused = served.client.add_comment(unknown).await.unwrap();
+        let is_invalid =
+            |refused: &wire::DraftError| matches!(refused, wire::DraftError::InvalidComment { .. });
+        assert!(is_invalid(&refused.unwrap_err()));
+
+        let added = served.client.add_comment(add_comment(wire::StampKind::Bad));
+        let thread = added.await.unwrap().unwrap().thread;
+        let delete = wire::DeleteComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            comment: thread.comment.number,
+        };
+        let mut gone = served.client.delete_comment(delete).await.unwrap().unwrap();
+        gone.comment.stamp.as_mut().unwrap().sentence = "x".repeat(10_000);
+        let restore = wire::RestoreComment {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            thread: Box::new(gone),
+        };
+        let refused = served.client.restore_comment(restore).await.unwrap();
+        assert!(is_invalid(&refused.unwrap_err()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_session_resolves_a_comment_by_its_number_when_it_was_sent_to_its_workspace() {
+        let (served, mut follower) = served_with_files(&MemoryStores::new()).await;
+        let client = &served.client;
+        let added = client.add_comment(add_comment(wire::StampKind::Bad)).await;
+        let number = added.unwrap().unwrap().thread.comment.number;
+        let resolve = async |address: &str| {
+            let session = komrade_control_api::Actor::Session {
+                id: SessionId::from(SESSION),
+                address: Some(address.parse().unwrap()),
+            };
+            let resolve = komrade_review_api::ReviewOperation::ResolveThread(wire::ResolveThread {
+                repository: widgets(),
+                branch: BRANCH.to_owned(),
+                named: wire::NamedThread::Comment(number),
+            });
+            format!("{:?}", served.review.carry_out(session, resolve).await)
+        };
+        let refused = |error| format!("{:?}", Reply::of::<wire::ResolveThread>(Err(error)));
+        let not_sent = wire::DraftError::NotSent { comment: number };
+        assert_eq!(resolve("claude@widgets/one").await, refused(not_sent));
+
+        let take = wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            request: "r-00000001".into(),
+            address: "widgets/one".parse().unwrap(),
+        };
+        client.take_comments_to_send(take).await.unwrap().unwrap();
+        let another = wire::DraftError::SentToAnother { comment: number };
+        assert_eq!(resolve("claude@widgets/two").await, refused(another));
+
+        resolve("claude@widgets/one").await;
+        let by_the_session = |stands: &wire::Stands| {
+            let by = wire::ResolvedBy::Session(SessionId::from(SESSION));
+            matches!(stands, wire::Stands::Resolved { by: it, .. } if *it == by)
+        };
+        follower
+            .until(|it| stand(it).is_some_and(|it| it.iter().all(by_the_session)))
+            .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_place_a_branch_and_a_request_that_are_none_are_refused() {
+        let (served, _follower) = served_with_files(&MemoryStores::new()).await;
+        let nowhere = wire::AddComment {
+            place: wire::Place::default(),
+            ..add_comment(wire::StampKind::Why)
+        };
+        let refused = served.client.add_comment(nowhere).await.unwrap();
+        assert!(matches!(refused, Err(wire::DraftError::NoPlace { .. })));
+        let says_nothing = wire::AddComment {
+            says: wire::Says::default(),
+            ..add_comment(wire::StampKind::Why)
+        };
+        let refused = served.client.add_comment(says_nothing).await.unwrap();
+        assert!(matches!(
+            refused,
+            Err(wire::DraftError::InvalidComment { .. })
+        ));
+        let take = wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: "never-was".into(),
+            request: "r-00000001".into(),
+            address: "claude@widgets/one".parse().unwrap(),
+        };
+        let refused = served.client.take_comments_to_send(take.clone()).await;
+        let unknown = wire::DraftError::UnknownChange {
+            repository: widgets(),
+            branch: "never-was".into(),
+        };
+        assert_eq!(refused.unwrap(), Err(unknown));
+        let short = wire::TakeCommentsToSend {
+            request: "r".into(),
+            ..take
+        };
+        let refused = served.client.take_comments_to_send(short).await.unwrap();
+        assert_eq!(refused, Err(wire::DraftError::InvalidRequest));
+        served.server.stop().await;
     }
 
     #[tokio::test]

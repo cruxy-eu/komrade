@@ -9,7 +9,7 @@ mod common;
 use common::{DEFAULT_BRANCH, HEAD, Scene};
 use komrade_review::{
     Answer, ChangeHead, ChangeId, CheckedPullRequest, CommitId, FeedError, FetchFrom, ForgeSwitch,
-    Input, MergedAt, Output, Request, RequestId, Review, SourceStatus,
+    Input, MergedAt, Output, Request, Review, SourceStatus, Ticket,
 };
 
 fn switched(switch: ForgeSwitch) -> Input {
@@ -21,7 +21,7 @@ fn switched(switch: ForgeSwitch) -> Input {
 
 fn requested(id: u64, request: Request) -> Input {
     Input::Requested {
-        id: RequestId::new(id),
+        id: Ticket::new(id),
         request,
     }
 }
@@ -104,7 +104,7 @@ fn whoever_needs_to_know_hears_at_once_that_the_forge_is_off() {
         scene.at(3),
     );
     let asked = Input::MergedAtAsked {
-        id: RequestId::new(2),
+        id: Ticket::new(2),
         change,
         commit: CommitId::new(HEAD).unwrap(),
     };
@@ -125,7 +125,7 @@ fn whoever_needs_to_know_hears_at_once_that_the_forge_is_off() {
     assert_eq!(
         whether_merged,
         [Output::AnswerMergedAt {
-            id: RequestId::new(2),
+            id: Ticket::new(2),
             answer: MergedAt::NotAnswered { error },
         }]
     );
