@@ -9,11 +9,12 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     Answer, AskForge, BranchIn, BranchNaming, Extent, FetchBranchError, ForgeItem, FoundCheckouts,
-    FoundTitles, FoundWorktree, HubProject, Input, IssueState, ItemKind, KeptWorkspaces, Layout,
-    LookedUp, Output, Placement, Proposal, ProposeWorkspace, PullRequestState, Request, RequestId,
-    Standing, StartOn, StartWorkspace, StartWorkspaceError, Taken, Workspace, WorkspaceDir,
-    WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind,
+    FoundTitles, FoundWorktree, HubProject, Input, IssueState, ItemKind, KeptWorkspaces, LookedUp,
+    Output, Placement, Proposal, ProposeWorkspace, PullRequestState, Request, RequestId, Standing,
+    StartOn, StartWorkspace, StartWorkspaceError, Taken, Workspace, WorkspaceRepository,
+    Workspaces, WorkspacesEvent, WorktreeKind,
 };
+use komrade_workspaces_conformance::a_workspace;
 
 const WIDGETS: &str = "github.com/acme/widgets";
 const GIZMOS: &str = "github.com/acme/gizmos";
@@ -317,27 +318,15 @@ fn an_issue_gets_a_branch_with_its_number_in_its_repository_and_in_those_i_add()
 
 /// The hub with a workspace called `name`, of that `title`, which has the branch `on` of the widgets checked out.
 fn hub_with_one_on(name: &str, title: &str, on: &str) -> Workspaces {
-    let laptop = MachineName::new("laptop").expect("a machine name");
-    let there = Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: at(&format!("kp/{name}")),
-        machine: laptop,
-        directory: WorkspaceDir::new(name.as_ref()).expect("a directory"),
-        layout: Layout::IsWorktree,
-        title: title.into(),
-        prompt: None,
-        placement: Placement::Anywhere,
-        parent: None,
-        first_session: None,
-        repositories: vec![WorkspaceRepository {
+    let there = a_workspace(&format!("kp/{name}"), |it| {
+        it.title = title.into();
+        it.repositories = vec![WorkspaceRepository {
             repository: repository(WIDGETS),
             branches: vec![branch(on)],
             base: None,
-        }],
-        placed_at: Some(moment()),
-        archived_at: None,
-        unfinished: None,
-    };
+        }];
+        it.placed_at = Some(moment());
+    });
     let mut hub = hub_with(vec![there]);
     let worktrees = vec![
         clone("/git/kp/widgets", WIDGETS),

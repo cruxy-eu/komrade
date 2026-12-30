@@ -556,6 +556,7 @@ pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option
 mod tests {
     use komrade_fleet::{Factory, Machine, NamedRepositories, Project, ProjectDir};
     use komrade_kernel::{FactoryName, MachineName, NamedRepository};
+    use komrade_workspaces_conformance::{a_workspace, changed};
 
     use super::*;
 
@@ -616,25 +617,11 @@ mod tests {
     #[test]
     fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
         use komrade_workspaces::{
-            Discovered, Folder, FoundWorktree, Layout, ListedUnreadable, ListedWorkspace,
-            Placement, ProjectStatus, ProjectTree, WorkspaceDir, WorktreeKind,
+            Discovered, Folder, FoundWorktree, ListedUnreadable, ListedWorkspace, ProjectStatus,
+            ProjectTree, WorktreeKind,
         };
-        let kept = |address: &str| Workspace {
-            metadata: Workspace::with_worktrees(),
-            address: address.parse().unwrap(),
-            machine: MachineName::new("laptop").unwrap(),
-            directory: WorkspaceDir::new(Path::new("any")).unwrap(),
-            layout: Layout::IsWorktree,
-            title: String::new(),
-            prompt: None,
-            placement: Placement::Anywhere,
-            parent: None,
-            first_session: Some(FirstSession::Shell),
-            repositories: vec![],
-            placed_at: None,
-            archived_at: None,
-            unfinished: None,
-        };
+        let kept =
+            |address: &str| a_workspace(address, |it| it.first_session = Some(FirstSession::Shell));
         let listed = |workspace: Workspace, directory: Option<&str>| ListedWorkspace {
             workspace,
             directory: directory.map(Into::into),
@@ -643,10 +630,9 @@ mod tests {
             can_join: vec![],
             not_finished: None,
         };
-        let archived = Workspace {
-            archived_at: Some(chrono::DateTime::UNIX_EPOCH),
-            ..kept("kp/old")
-        };
+        let archived = changed(kept("kp/old"), |it| {
+            it.archived_at = Some(chrono::DateTime::UNIX_EPOCH)
+        });
         let nested = Discovered {
             worktree: FoundWorktree {
                 path: "/git/kp/0.19/main/nested".into(),
@@ -710,23 +696,8 @@ mod tests {
 
     #[test]
     fn a_workspace_that_was_asked_for_with_no_session_starts_none() {
-        use komrade_workspaces::{Layout, Placement, WorkspaceDir};
-        let workspace = |first_session| Workspace {
-            metadata: Workspace::with_worktrees(),
-            address: "kp/login".parse().unwrap(),
-            machine: MachineName::new("laptop").unwrap(),
-            directory: WorkspaceDir::new(Path::new("login")).unwrap(),
-            layout: Layout::IsWorktree,
-            title: String::new(),
-            prompt: None,
-            placement: Placement::Anywhere,
-            parent: None,
-            first_session,
-            repositories: vec![],
-            placed_at: None,
-            archived_at: None,
-            unfinished: None,
-        };
+        let workspace =
+            |first_session| a_workspace("kp/login", |it| it.first_session = first_session);
 
         assert_eq!(
             first_session(&workspace(None), "/git/kp/login".into()),

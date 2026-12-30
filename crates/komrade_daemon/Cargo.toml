@@ -77,6 +77,7 @@ komrade_fleet_client.workspace = true
 # The workspaces' stores and worktrees in memory, and their client, for the workspaces of the fleet's projects.
 komrade_workspaces = { workspace = true, features = ["memory"] }
 komrade_workspaces_client.workspace = true
+komrade_workspaces_conformance.workspace = true
 komrade_walkie_talkie = { workspace = true, features = ["memory"] }
 komrade_walkie_talkie_client.workspace = true
 # A relay inside the process, for pairing two machines.
