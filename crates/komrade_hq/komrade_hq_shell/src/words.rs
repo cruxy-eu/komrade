@@ -54,6 +54,15 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: Zone) -> String {
     }
 }
 
+/// The day of `at` as a heading says it at `now`, with `earlier` for one before yesterday, which was so many days ago.
+pub fn day(at: Timestamp, now: Timestamp, zone: Zone, earlier: impl Fn(i64) -> String) -> String {
+    match zone.days_ago(at, now) {
+        ..=0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        days => earlier(days),
+    }
+}
+
 pub(crate) const NO_ROOM_FOR_A_PANE: &str = "No room for another pane";
 
 pub(crate) fn no_session(start: &SessionStart, failure: Failure) -> Toast {

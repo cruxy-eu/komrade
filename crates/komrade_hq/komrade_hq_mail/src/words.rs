@@ -1,6 +1,6 @@
 //! What the window says of the mail, in words.
 
-use komrade_hq_shell::{Connection, Timestamp, Zone};
+use komrade_hq_shell::{Connection, Timestamp, Zone, words};
 use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
@@ -114,7 +114,7 @@ pub fn notice(connection: Connection, as_of: Option<&str>) -> Option<String> {
 
 /// A moment in a list at `now`: its time today, its day of the week in the last six days, and its date before that.
 pub fn when(at: Timestamp, now: Timestamp, zone: Zone) -> String {
-    let format = match days_ago(at, now, zone) {
+    let format = match zone.days_ago(at, now) {
         ..=0 => "%H:%M",
         1..=6 => "%a",
         _ => "%-d %b",
@@ -124,20 +124,13 @@ pub fn when(at: Timestamp, now: Timestamp, zone: Zone) -> String {
 
 /// The day of a message, which stands over the first one of it.
 pub fn day(at: Timestamp, now: Timestamp, zone: Zone) -> String {
-    match days_ago(at, now, zone) {
-        ..=0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        _ => zone.at(at).format("%a %-d %b").to_string(),
-    }
+    words::day(at, now, zone, |_| {
+        zone.at(at).format("%a %-d %b").to_string()
+    })
 }
 
 pub fn time(at: Timestamp, zone: Zone) -> String {
     zone.at(at).format("%H:%M").to_string()
-}
-
-fn days_ago(at: Timestamp, now: Timestamp, zone: Zone) -> i64 {
-    let day = |moment: Timestamp| zone.at(moment).date_naive();
-    (day(now) - day(at)).num_days()
 }
 
 #[cfg(test)]
