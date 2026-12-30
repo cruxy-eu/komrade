@@ -6,6 +6,10 @@
 //! No script, no test and no agent runs `komrade agent` or `komrade hook`: the first becomes a real agent, and the
 //! second reports for the session that its environment names.
 
+// Its `println!` is the one of every module below it.
+#[macro_use]
+mod out;
+
 mod caller;
 mod cmd;
 mod error;
@@ -122,7 +126,8 @@ enum Commands {
     /// Print what happened on this machine, with who did it, the newest last. For the user alone
     ///
     /// The daemon holds the last 2000 entries, or as many as `journal.tail` in the config says, and all of them are
-    /// printed: `| tail -50` has the last fifty. It forgets them when it stops.
+    /// printed: `| tail -50` has the last fifty. They are kept on disk for up to 90 days, or as
+    /// many as `journal.keep_days` says, so they are still there after the daemon stopped.
     Journal {
         #[command(flatten)]
         args: cmd::JournalArgs,
@@ -850,6 +855,16 @@ mod tests {
             assert_eq!(args.model.as_deref(), Some("opus"));
             assert!(args.brief.unwrap().starts_with('-'));
         }
+    }
+
+    #[test]
+    fn the_help_of_the_journal_says_that_its_entries_are_kept() {
+        let cli = Cli::command();
+        let journal = cli.find_subcommand("journal").unwrap();
+        let help = journal.get_long_about().unwrap().to_string();
+
+        assert!(!help.contains("forgets"), "{help}");
+        assert!(help.contains("`journal.keep_days`"), "{help}");
     }
 
     #[test]

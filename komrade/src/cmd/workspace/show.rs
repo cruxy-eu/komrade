@@ -21,7 +21,8 @@ pub struct WorkspaceShowArgs {
 /// Print one workspace.
 pub async fn workspace_show(args: WorkspaceShowArgs) -> Result<(), CmdError> {
     let daemon = as_proven(args.workspace.daemon.clone()).await?;
-    let workspace = named_in(&daemon.tree().await?, &args.workspace)?;
+    let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
+    let workspace = named_in(&tree, &fleet, &args.workspace)?;
     let sessions = daemon.session_list().await?.sessions;
     // The rest is there without review.
     let inbox = daemon.inbox().await.map_err(|error| error.to_string());

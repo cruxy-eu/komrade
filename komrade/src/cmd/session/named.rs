@@ -83,8 +83,7 @@ async fn in_workspace_around(
     name: &str,
     here: &Path,
 ) -> Result<String, CmdError> {
-    let (workspace::named::Named::Exactly(workspace) | workspace::named::Named::Loosely(workspace)) =
-        workspace::named::named(&daemon.tree().await?, ".", here)?;
+    let workspace = workspace::named::workspace_around(&daemon.tree().await?, here)?;
     Ok(format!("{name}@{workspace}"))
 }
 
