@@ -145,6 +145,12 @@ pub trait QuestionStore: Send + Sync {
         before: Option<&QuestionId>,
         most: usize,
     ) -> impl Future<Output = Result<Option<LogPage>, QuestionStoreError>> + Send;
+
+    /// The question `id` as the log has it. `None` when it is not in the log, as one that is open.
+    fn over(
+        &self,
+        id: &QuestionId,
+    ) -> impl Future<Output = Result<Option<LogRow>, QuestionStoreError>> + Send;
 }
 
 /// Why the questions were not read or written. All three fail in one way for whoever asks, which tries again or says so.

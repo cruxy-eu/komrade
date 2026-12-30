@@ -15,9 +15,10 @@ pub use komrade_questions_api::{
     Choice, DialogEnded, DialogError, DialogOpened, EndedWith, Facts, FindQuestion,
     FindQuestionError, Found, How, InTerminal, Keeping, LeftDialog, LogPage, OpenQuestion,
     OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
-    Questions, QuestionsChange, Reached, ReadLog, ReadLogError, Sent, Speaker, Standing,
-    StandsStillOn, Terminals, Timestamp, TookAnswer, TookAnswerError, Undoing, UnreadableQuestion,
-    WaitForAnswer, WaitForAnswerError, Waited, Waiting, question_of_dialog,
+    Questions, QuestionsChange, Reached, ReadLog, ReadLogError, ReadQuestion, ReadQuestionError,
+    Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer, TookAnswerError,
+    Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited, Waiting,
+    question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.
@@ -76,6 +77,19 @@ impl QuestionsClient {
     ) -> Result<Result<LogPage, ReadLogError>, SendError> {
         let page = self.control.send(read).await;
         page.map_err(|error| (*error).clone())
+    }
+
+    /// One question of the decision log, which only one that is over is in.
+    ///
+    /// # Errors
+    ///
+    /// The inner error when it was not read, also because the log does not have it.
+    pub async fn read_question(
+        &self,
+        read: ReadQuestion,
+    ) -> Result<Result<Over, ReadQuestionError>, SendError> {
+        let question = self.control.send(read).await;
+        question.map_err(|error| (*error).clone())
     }
 
     /// Asks as the session whose token the client has.

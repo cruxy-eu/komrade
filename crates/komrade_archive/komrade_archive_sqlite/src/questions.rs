@@ -64,6 +64,19 @@ async fn questions(
     Ok(questions)
 }
 
+/// What was read of a question that has a moment at which it ended.
+fn log_row((id, read): (QuestionId, Result<KeptQuestion, String>)) -> LogRow {
+    match read {
+        Ok(KeptQuestion::Over(over)) => LogRow::Over(Box::new(over)),
+        // With that moment it reads as one that is over or not at all.
+        Ok(KeptQuestion::Open { .. }) => LogRow::Unreadable {
+            id,
+            reason: "it is not over".to_owned(),
+        },
+        Err(reason) => LogRow::Unreadable { id, reason },
+    }
+}
+
 fn limit(most: usize) -> i64 {
     i64::try_from(most).unwrap_or(i64::MAX)
 }
@@ -148,17 +161,15 @@ impl QuestionStore for SqliteQuestionStore {
             }
         };
         transaction.commit().await.map_err(failed)?;
-        let row = |(id, read)| match read {
-            Ok(KeptQuestion::Over(over)) => LogRow::Over(Box::new(over)),
-            // It has a moment at which it ended, so it reads as one that is over or not at all.
-            Ok(KeptQuestion::Open { .. }) => LogRow::Unreadable {
-                id,
-                reason: "it is not over".to_owned(),
-            },
-            Err(reason) => LogRow::Unreadable { id, reason },
-        };
-        let rows = found.into_iter().map(row).collect();
+        let rows = found.into_iter().map(log_row).collect();
         Ok(Some(LogPage::first(most, rows)))
+    }
+
+    async fn over(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let this = "WHERE id = ?1 AND over_at IS NOT NULL";
+        let found = questions(&connection, this, [id.as_str()]).await?;
+        Ok(found.into_iter().next().map(log_row))
     }
 }
 

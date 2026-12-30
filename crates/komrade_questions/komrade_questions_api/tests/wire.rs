@@ -7,8 +7,8 @@ use komrade_questions_api::{
     Choice, DialogEnded, DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping,
     LogPage, OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question,
     QuestionRef, QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog, ReadLogError,
-    Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing,
-    UnreadableQuestion, WaitForAnswer, Waited,
+    ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp,
+    TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -405,6 +405,7 @@ fn every_operation_is_one_that_a_server_reads() {
         "dialog-ended",
         "answer",
         "read-log",
+        "read-question",
     ];
     assert_eq!(QuestionsOperation::NAMES, names);
 }
@@ -594,6 +595,26 @@ fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
     let not_in_it = ReadLogError::NotInIt { id: id() };
     is_written_as(&not_in_it, &json!({ "error": "not-in-it", "id": ID }));
     is_written_as(&ReadLogError::NotYours, &json!({ "error": "not-yours" }));
+}
+
+#[test]
+fn one_question_of_the_log_is_read_by_its_id() {
+    let read = ReadQuestion { id: id() };
+    let json = json!({ "operation": "read-question", "id": ID });
+    is_asked_as(
+        &read,
+        &QuestionsOperation::ReadQuestion(read.clone()),
+        &json,
+    );
+
+    let error = ReadQuestionError::NotInIt { id: id() };
+    is_written_as(&error, &json!({ "error": "not-in-it", "id": ID }));
+    let error = ReadQuestionError::Unreadable {
+        id: id(),
+        reason: "it is kept as no text".to_owned(),
+    };
+    let json = json!({ "error": "unreadable", "id": ID, "reason": "it is kept as no text" });
+    is_written_as(&error, &json);
 }
 
 #[test]

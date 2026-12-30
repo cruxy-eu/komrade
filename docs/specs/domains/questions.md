@@ -248,6 +248,7 @@ The mail has a shorter time of its own, so that a slow one hides no permission a
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, or puts [another answer](#another-answer) in the place of the one that it names, and returns once that is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
 | `read-log` | Me | Reads 50 questions of the [decision log](#the-decision-log): the last ones, or those that ended before a question that it names. It is refused as `answer` is. |
+| `read-question` | Me | Reads one question of the decision log by its ID, or says that it is not in it: that is how HQ learns whether one is over that is not on the list any more. It is refused as `answer` is. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, how the last ones ended, and whether what is asked and decided now is kept.
 It is for me alone, and a session that follows it is refused.

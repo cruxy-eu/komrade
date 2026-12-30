@@ -314,6 +314,10 @@ pub enum Effect {
     FollowQuestions,
     /// Read this of the decision log. What comes of it comes back as [`QuestionsInput::LogRead`], always.
     ReadLog(ReadLog),
+    /// Ask whether the decision log has this question. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
+    LookUp {
+        question: komrade_kernel::QuestionId,
+    },
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
     /// answer may come again, and has to count once.
     Answer {
@@ -735,6 +739,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Questions(QuestionsEvent::LogAsked(read)) => {
             vec![Routed::Task(Effect::ReadLog(read))]
+        }
+        Event::Questions(QuestionsEvent::LooksUp { question }) => {
+            vec![Routed::Task(Effect::LookUp { question })]
         }
         Event::Questions(QuestionsEvent::FieldEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
@@ -2042,7 +2049,7 @@ pub mod fixtures {
         StreamSaid, TerminalInput, WhenDown,
     };
 
-    use komrade_hq_questions::{LogSaid, QuestionsInput};
+    use komrade_hq_questions::{LogSaid, LookedUp, QuestionsInput};
     use komrade_kernel::SessionId;
     use komrade_review_client::{Attachment, ReadFileError};
     use komrade_walkie_talkie_client::{Newest, Scope};
@@ -2376,6 +2383,11 @@ pub mod fixtures {
                     let said = self.questions.reads(&read, now);
                     let read = QuestionsInput::LogRead { read, said };
                     Some(Input::Questions(read))
+                }
+                Effect::LookUp { question } => {
+                    let said = LookedUp::IsNotInIt;
+                    let came = QuestionsInput::LookedUp { question, said };
+                    Some(Input::Questions(came))
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,

@@ -19,8 +19,8 @@ use komrade_questions::{
 use komrade_questions_client::{
     Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened,
     EndedWith, Facts, How, Keeping, LeftDialog, OpenQuestions, Part, PartGiven, Pick, QuestionText,
-    QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError, Speaker, Standing, Terminals,
-    TookAnswerError, Waited,
+    QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError, ReadQuestion,
+    ReadQuestionError, Speaker, Standing, Terminals, TookAnswerError, Waited,
 };
 use komrade_questions_server::{LeftIs, NoMail, QuestionsEvents, QuestionsServer};
 use tempfile::TempDir;
@@ -705,6 +705,11 @@ async fn a_store_that_fails_keeps_no_answer_from_its_agent_and_that_is_seen_unti
     assert_eq!(list.keeping, Keeping::NotKept { reason });
     let unread = served.me().read_log(ReadLog::default()).await.unwrap();
     assert!(matches!(unread, Err(ReadLogError::NotRead { .. })));
+    let unread = served.me().read_question(ReadQuestion { id: id() }).await;
+    assert!(matches!(
+        unread.unwrap(),
+        Err(ReadQuestionError::NotRead { .. })
+    ));
 
     store.works_again();
     served.list_once(|it| it.keeping == Keeping::Kept).await;
@@ -812,6 +817,14 @@ async fn the_log_is_read_in_parts_the_last_first_and_by_me_alone() {
     assert_eq!(refused, Err(ReadLogError::NotInIt { id: id() }));
     let refused = served.session(API).read_log(ReadLog::default()).await;
     assert_eq!(refused.unwrap(), Err(ReadLogError::NotYours));
+
+    let read = |id| ReadQuestion { id };
+    let one = me.read_question(read(id_of(3))).await.unwrap().unwrap();
+    assert_eq!(one, last.questions[6]);
+    let refused = me.read_question(read(id())).await.unwrap();
+    assert_eq!(refused, Err(ReadQuestionError::NotInIt { id: id() }));
+    let refused = served.session(API).read_question(read(id_of(3))).await;
+    assert_eq!(refused.unwrap(), Err(ReadQuestionError::NotYours));
 }
 
 #[tokio::test]

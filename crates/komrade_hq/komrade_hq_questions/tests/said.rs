@@ -317,12 +317,12 @@ fn an_answer_that_never_left_is_told_when_its_question_ended_while_hq_was_cut_of
 
     // The daemon does not tell any more what ended then.
     let events = questions.handle(QuestionsInput::Said(snapshot(all(Vec::new()))), at(900));
-    let read = api::ReadLog {
-        before: Some(fixtures::id_of("a")),
-    };
-    assert!(events.contains(&QuestionsEvent::LogAsked(read.clone())));
-    let said = komrade_hq_questions::LogSaid::Page(api::LogPage::default());
-    let events = questions.handle(QuestionsInput::LogRead { read, said }, at(901));
+    let question = fixtures::id_of("a");
+    assert!(events.contains(&QuestionsEvent::LooksUp {
+        question: question.clone()
+    }));
+    let said = komrade_hq_questions::LookedUp::IsInIt;
+    let events = questions.handle(QuestionsInput::LookedUp { question, said }, at(901));
     let told = events.iter().find_map(|it| match it {
         QuestionsEvent::NotAnswered { reason, .. } => Some(reason),
         _ => None,

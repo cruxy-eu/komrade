@@ -86,7 +86,7 @@ pub struct Known {
 
 /// Whether the decision log has a question.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LookedUp {
+pub enum LookedUp {
     /// It does, so the question is over.
     IsInIt,
     IsNotInIt,
