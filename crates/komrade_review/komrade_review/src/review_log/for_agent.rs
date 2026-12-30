@@ -189,7 +189,7 @@ impl Text {
     fn suggestion(&mut self, suggestion: &Suggestion) {
         self.indented("Put this in place of it, each line as it stands after \"+ \":");
         for line in suggestion.lines() {
-            self.indented(format_args!("+ {}", in_one_line(line)));
+            self.indented(format_args!("+ {}", line));
         }
     }
 
