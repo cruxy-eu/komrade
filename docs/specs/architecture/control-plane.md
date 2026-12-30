@@ -278,6 +278,7 @@ The terminal of a session needs no count: it travels to each follower for as lon
   HQ sets as many for each of its streams, and then opens the stream again.
 - **A client takes no message above its limit**, 64 MiB until it sets another one.
   The stream then ends as too large, and not as one of a daemon that is away: opened again, it would bring the same.
+  HQ says so, and does not open it again by itself.
   A feature keeps what it sends far below that itself.
 
 ## Over the network

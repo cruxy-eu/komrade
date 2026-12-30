@@ -28,7 +28,7 @@ use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_shell::{
     Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
-    ToastButton, ToastTone,
+    ToastButton, ToastTone, UnreadCounts,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -62,9 +62,9 @@ use komrade_walkie_talkie_client::{
 };
 use komrade_workspaces_api::{
     AddRepository, AddRepositoryError, AdoptWorktree, AdoptWorktreeError, BranchesToStartFrom,
-    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FilesIn, ForgeItem, IssueState,
-    ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab, PaneTree,
-    Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
+    CloseTab, EndWorkspaceError, EveryWorkspace, FileList, FileListChange, FilesIn, ForgeItem,
+    IssueState, ItemKind, LaidOut, LayoutChange, LayoutList, ListBranches, Pane, PaneId, PaneTab,
+    PaneTree, Placement, Proposal, Proposals, ProposeWorkspace, RemoveWorkspace, StartWorkspace,
     StartWorkspaceError, Tree, TreeChange, Workspace, WorkspaceLayout, WorkspaceLayouts,
     Workspaces, WorkspacesOperation, WorktreeFiles,
 };
@@ -2956,4 +2956,199 @@ async fn what_the_mail_asks_is_answered_when_no_daemon_does_and_i_went_elsewhere
         _ => None,
     });
     assert!(is_not_now(answer.await.as_ref().err()));
+}
+
+/// Why a stream did not open or did not go on, when `input` says that.
+fn refused(input: &Input) -> Option<Refusal> {
+    match input {
+        Input::StreamRefused(refusal)
+        | Input::FleetRefused(refusal)
+        | Input::LayoutsRefused(refusal)
+        | Input::FilesRefused { refusal, .. } => Some(*refusal),
+        _ => None,
+    }
+}
+
+/// A daemon whose streams say as much as a test has them say.
+struct Talking {
+    server: ControlServer,
+    rows: MemoryRows,
+    fleet: Publisher<DirectoryChange>,
+    keeping: Keeping,
+    files: SubjectPublisher<WorktreeFiles>,
+    socket: std::path::PathBuf,
+    _dir: TempDir,
+}
+
+const LISTED: &str = "/work/one";
+
+impl Talking {
+    fn start() -> Self {
+        let dir = TempDir::new().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let rows = MemoryRows::new(stated(vec![row("one")]));
+        let memory = Memory {
+            row_sources: BTreeMap::from([(
+                SourceId::new("rows"),
+                Titled::new("Rows", rows.clone()),
+            )]),
+            forges: BTreeMap::new(),
+            clones: MemoryClones::default(),
+            stores: MemoryStores::new(),
+        };
+        let run = RunId::from_random_bits(FIRST_RUN);
+        let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
+        let (closed, _) = tokio::sync::mpsc::unbounded_channel();
+        let layout = WorkspaceLayout {
+            root: PaneTree::Pane(Pane {
+                id: PaneId(1),
+                tabs: vec![tab_of(&one())],
+            }),
+            ..WorkspaceLayout::new("widgets/one".parse().unwrap())
+        };
+        let keeping = Keeping {
+            layout: Arc::new(Mutex::new(layout)),
+            closed,
+            changes: Publisher::new(),
+            layouts: SubjectPublisher::new(),
+        };
+        let fleet = Publisher::new();
+        let files = SubjectPublisher::new();
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane.prove_with(NoAgentAsks);
+        plane.mount(review.clone()).unwrap();
+        plane.mount_subject(review.inboxes()).unwrap();
+        plane.mount(OneProject(fleet.clone())).unwrap();
+        plane.mount(keeping.clone()).unwrap();
+        plane.mount_subject(keeping.clone()).unwrap();
+        let listing = Listing {
+            was_asked: true.into(),
+            changes: files.clone(),
+        };
+        plane.mount_subject(listing).unwrap();
+        Self {
+            server: ControlServer::start(plane, UnixListener::bind(&socket).unwrap()),
+            rows,
+            fleet,
+            keeping,
+            files,
+            socket,
+            _dir: dir,
+        }
+    }
+
+    /// Follows the stream of `effect`, for an app that takes messages of this many bytes.
+    fn follow(
+        &self,
+        effect: Effect,
+        largest_message: usize,
+    ) -> (Effects, UnboundedReceiver<Arrived>) {
+        let configuration = FollowConfiguration {
+            largest_message,
+            ..at_once(&self.socket)
+        };
+        let (effects, inputs) = follow::start(configuration).unwrap();
+        effects.run(effect);
+        (effects, inputs)
+    }
+
+    /// Says more than 4 KiB at once on the stream of `effect`.
+    fn says_too_much(&self, effect: &Effect) {
+        let long = "x".repeat(5000);
+        let revision = Revision::new(2);
+        match effect {
+            Effect::Follow { .. } => self.rows.state(stated(vec![row("one"), row(&long)])),
+            Effect::FollowFleet => {
+                let project = Project {
+                    name: "gadgets".parse().unwrap(),
+                    factory: "acme".parse().unwrap(),
+                    aliases: Vec::new(),
+                    repositories: vec![widgets()],
+                    default_repositories: Vec::new(),
+                    codes: BTreeMap::new(),
+                    directory: Some(format!("/work/{long}").into()),
+                };
+                let changed = DirectoryChange::ProjectChanged { project };
+                self.fleet.publish(revision, changed);
+            }
+            Effect::FollowLayouts => {
+                let closed = (0..1000).map(|at| SessionId::from(format!("{at:08x}").as_str()));
+                let closed: Vec<SessionId> = closed.collect();
+                let closed: Vec<&SessionId> = closed.iter().collect();
+                self.keeping.change(2, &[&one()], &closed);
+            }
+            Effect::FollowFiles { .. } => {
+                let changed = FileListChange::Moved {
+                    added: vec![long],
+                    gone: Vec::new(),
+                    left_out: 0,
+                };
+                let path = LISTED.into();
+                self.files.publish(&FilesIn { path }, revision, changed);
+            }
+            other => panic!("no stream of a test: {other:?}"),
+        }
+    }
+}
+
+fn streams() -> [Effect; 4] {
+    [
+        Effect::Follow {
+            unread: UnreadCounts::default(),
+        },
+        Effect::FollowFleet,
+        Effect::FollowLayouts,
+        Effect::FollowFiles {
+            worktrees: vec![LISTED.to_owned()],
+        },
+    ]
+}
+
+async fn next_input(inputs: &mut UnboundedReceiver<Arrived>) -> Input {
+    let arrived = tokio::time::timeout(PATIENCE, inputs.next()).await;
+    arrived.expect("in time").expect("the tasks run").input
+}
+
+/// The app would try again after a millisecond.
+async fn is_not_opened_again(inputs: &mut UnboundedReceiver<Arrived>) {
+    let again = tokio::time::timeout(Duration::from_millis(200), inputs.next()).await;
+    assert!(again.is_err(), "it would say as much again: {again:?}");
+}
+
+#[tokio::test]
+async fn a_stream_that_opens_with_too_much_is_said_and_not_opened_again() {
+    let daemon = Talking::start();
+    for effect in streams() {
+        let (_effects, mut inputs) = daemon.follow(effect.clone(), 16);
+        let first = next_input(&mut inputs).await;
+        assert_eq!(refused(&first), Some(Refusal::NotServed), "{effect:?}");
+        is_not_opened_again(&mut inputs).await;
+    }
+    daemon.server.stop().await;
+}
+
+#[tokio::test]
+async fn an_open_stream_that_says_too_much_is_said_and_not_opened_again() {
+    let daemon = Talking::start();
+    for effect in streams() {
+        let (_effects, mut inputs) = daemon.follow(effect.clone(), 4096);
+        let first = next_input(&mut inputs).await;
+        assert_eq!(refused(&first), None, "it opened: {effect:?}");
+        daemon.says_too_much(&effect);
+        let refusal = loop {
+            match next_input(&mut inputs).await {
+                Input::StreamEnded | Input::FleetEnded | Input::LayoutsEnded => {
+                    panic!("the window would follow it again: {effect:?}")
+                }
+                said => {
+                    if let Some(refusal) = refused(&said) {
+                        break refusal;
+                    }
+                }
+            }
+        };
+        assert_eq!(refusal, Refusal::NotServed, "{effect:?}");
+        is_not_opened_again(&mut inputs).await;
+    }
+    daemon.server.stop().await;
 }
