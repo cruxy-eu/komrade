@@ -189,6 +189,8 @@ pub struct Mail {
     pub look_again: Vec<Vec<Writer>>,
     /// How often my mail was said to be another one.
     pub mine_changed: usize,
+    /// How many safehouses the store read for the lists.
+    pub safehouses_read: usize,
     /// Fails to read what this says.
     pub unreadable: fn(&Wanted) -> bool,
     /// What the store says of a save that went so.
@@ -213,6 +215,7 @@ impl Mail {
             filed: Vec::new(),
             look_again: Vec::new(),
             mine_changed: 0,
+            safehouses_read: 0,
             unreadable: |_| false,
             says_of_a_save: |saved| saved,
             speaks: Speaks::ForTheAgent,
@@ -256,10 +259,13 @@ impl Mail {
                     self.mine_changed += 1;
                     continue;
                 }
-                Output::Load { ticket, wanted } => Input::Loaded {
-                    ticket,
-                    loaded: load(&self.store, wanted).await,
-                },
+                Output::Load { ticket, wanted } => {
+                    let loaded = load(&self.store, wanted).await;
+                    if let Ok(Loaded::Safehouses(safehouses)) = &loaded {
+                        self.safehouses_read += safehouses.len();
+                    }
+                    Input::Loaded { ticket, loaded }
+                }
                 Output::Save { ticket, changes } => Input::Saved {
                     ticket,
                     saved: (self.says_of_a_save)(self.store.save(&changes).await),

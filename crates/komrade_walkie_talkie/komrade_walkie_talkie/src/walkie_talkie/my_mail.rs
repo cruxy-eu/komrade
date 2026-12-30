@@ -37,9 +37,8 @@ impl WalkieTalkie {
         let filter = ListFilter {
             of: ListOf::Mail(MailOf::Holders(vec![Holder::Me])),
             last: self.last_for(&Writer::Me),
-            among: Among::All,
-            // Those with something unread may be among the newest.
-            most: self.config.newest_of_mine.saturating_add(unread.len()),
+            among: Among::Without(unread.iter().map(|it| id_of(it).clone()).collect()),
+            most: self.config.newest_of_mine,
         };
         Step::Load(
             Box::new(Stage::MineNewest { mine, unread }),
@@ -60,14 +59,7 @@ pub(super) fn begin_mine(addresses: Result<AddressBook, AddressesError>) -> Step
     }
 }
 
-pub(super) fn my_mail(
-    mine: MyMailbox,
-    unread: Vec<InList>,
-    newest: Vec<InList>,
-    most: usize,
-) -> MyMail {
-    let ids: BTreeSet<_> = unread.iter().map(|it| id_of(it).clone()).collect();
-    let others = newest.into_iter().filter(|it| !ids.contains(id_of(it)));
+pub(super) fn my_mail(mine: MyMailbox, unread: Vec<InList>, others: Vec<InList>) -> MyMail {
     let counts = unread_in([&mine.mailbox], &Writer::Me);
     let mut mine = MyMail {
         unread: mine.mailbox.unread().len(),
@@ -75,7 +67,7 @@ pub(super) fn my_mail(
         safehouses: Vec::new(),
         unreadable: BTreeSet::new(),
     };
-    for place in unread.into_iter().chain(others.take(most)) {
+    for place in unread.into_iter().chain(others) {
         match place {
             InList::Safehouse(safehouse) => mine.safehouses.push(with_unread(&counts, *safehouse)),
             InList::Unreadable { id } => drop(mine.unreadable.insert(id)),

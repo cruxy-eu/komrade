@@ -90,6 +90,18 @@ pub enum LastOf {
 pub enum Among {
     All,
     Only(BTreeSet<SafehouseId>),
+    /// Those that whoever asks has already, which are not read again.
+    Without(BTreeSet<SafehouseId>),
+}
+
+impl Among {
+    pub fn holds(&self, id: &SafehouseId) -> bool {
+        match self {
+            Self::All => true,
+            Self::Only(ids) => ids.contains(id),
+            Self::Without(ids) => !ids.contains(id),
+        }
+    }
 }
 
 /// A safehouse in a list.
