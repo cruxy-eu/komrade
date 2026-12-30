@@ -63,6 +63,7 @@ pub(crate) struct ToStart {
     pub(crate) address: WorkspaceAddress,
     pub(crate) machine: MachineName,
     pub(crate) directory: WorkspaceDir,
+    /// What its directory is when it touches one repository. That of several always holds their worktrees.
     pub(crate) layout: Layout,
     pub(crate) title: String,
     pub(crate) prompt: String,
@@ -164,13 +165,17 @@ impl Workspace {
     ///
     /// [`WorkspaceError`] when it cannot touch those repositories together.
     pub(crate) fn started(with: ToStart) -> Result<Self, WorkspaceError> {
+        let layout = match with.repositories.as_slice() {
+            [] | [_] => with.layout,
+            [_, _, ..] => Layout::HoldsWorktrees,
+        };
         Self::from_parts(WorkspaceParts {
             metadata: Self::with_worktrees(),
             address: with.address,
             placed_at: None,
             machine: with.machine,
             directory: with.directory,
-            layout: with.layout,
+            layout,
             title: with.title,
             prompt: Some(with.prompt),
             placement: with.placement,
@@ -546,6 +551,17 @@ mod tests {
         assert_eq!(parts.placed_at, None, "it has no place yet");
         let name = "platform".to_owned();
         assert_eq!(refused, Err(WorkspaceError::SameDirectory { name }));
+    }
+
+    #[test]
+    fn a_workspace_that_starts_on_several_repositories_is_no_worktree_itself() {
+        let layout_on = |repositories: &[&str]| {
+            let workspace = started(Layout::IsWorktree, repositories);
+            workspace.expect("a workspace").into_parts().layout
+        };
+
+        assert_eq!(layout_on(&[PLATFORM]), Layout::IsWorktree);
+        assert_eq!(layout_on(&[PLATFORM, DOCS]), Layout::HoldsWorktrees);
     }
 
     #[test]
