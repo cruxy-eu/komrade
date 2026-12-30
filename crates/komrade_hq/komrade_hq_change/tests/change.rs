@@ -1858,6 +1858,42 @@ fn the_head_has_the_code_of_the_repository_and_says_whose_it_is_and_where_it_goe
     assert_eq!(code.map(|it| it.to_string()).as_deref(), Some("w"));
 }
 
+/// The workspace opens on the overview of `gizmos`, and the code under it has both repositories whole in sight.
+fn with_two_under_the_overview() -> ChangeState {
+    let mut change = with_two_unread();
+    assert_eq!(command(&mut change, ChangeCommand::ToggleOverview).len(), 1);
+    let covered = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    assert_eq!(read_in(&covered), [], "I do not see it");
+    change
+}
+
+#[test]
+fn a_repository_under_the_overview_is_read_once_the_overview_closes() {
+    for closes in [
+        ChangeCommand::ToggleOverview,
+        ChangeCommand::LeaveTheOverview,
+    ] {
+        let mut change = with_two_under_the_overview();
+        window_is(&mut change, Attention::Behind);
+        let back = window_is(&mut change, Attention::InFront);
+        assert_eq!(read_in(&back), [], "it is still covered");
+
+        let events = command(&mut change, closes);
+        assert_eq!(read_in(&events), [change_in("widgets")]);
+    }
+}
+
+#[test]
+fn a_repository_that_the_covered_code_comes_to_is_read_once_the_overview_closes() {
+    let mut change = with_two_unread();
+    command(&mut change, ChangeCommand::ToggleOverview);
+    let path = FilePath::new(GOODBYE);
+    let events = command(&mut change, ChangeCommand::InView { path });
+    assert_eq!(read_in(&events), []);
+    let events = command(&mut change, ChangeCommand::ToggleOverview);
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+}
+
 fn window_is(change: &mut ChangeState, attention: Attention) -> Vec<ChangeEvent> {
     change.handle(ChangeInput::Window(attention))
 }

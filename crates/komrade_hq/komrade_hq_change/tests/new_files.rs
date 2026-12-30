@@ -1,6 +1,7 @@
 //! Which files Changes lists since my last look, where it opens, and what I mark on them.
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
+use komrade_hq_change::overview::OverviewCommand;
 use komrade_hq_change::{
     AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMark, ChangeMessage, ChangeOptions,
     ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarksNote, MarksView,
@@ -325,6 +326,29 @@ fn whoever_did_something_before_it_was_known_stays_where_they_are() {
             window.marks().new,
             Some(1),
             "and the new ones are one click away"
+        );
+    }
+}
+
+#[test]
+fn what_i_do_in_the_overview_is_nothing_among_the_files() {
+    let did = [
+        vec![ChangeCommand::InTheOverview(OverviewCommand::Next)],
+        vec![ChangeCommand::LeaveTheOverview],
+        vec![ChangeCommand::ToggleOverview, ChangeCommand::ToggleOverview],
+        vec![ChangeCommand::GoToTheStack],
+    ];
+    for commands in did {
+        let mut window = Window::opened_at(SinceSeen::Comparing);
+        window.does(ChangeCommand::ToggleOverview);
+        for command in &commands {
+            window.does(command.clone());
+        }
+        window.is_marked(HEAD, compared(&FILES, &["b.rs"]), &[]);
+        assert_eq!(
+            (window.at(), window.listed()),
+            ("b.rs", vec!["b.rs"]),
+            "{commands:?}"
         );
     }
 }
@@ -987,4 +1011,22 @@ fn a_change_opens_on_its_overview_when_i_chose_that_with_the_new_files_under_it(
     assert_eq!(window.does(ChangeCommand::ToggleOverview), []);
     let opened = window.does(ChangeCommand::ToggleOverview);
     assert!(opened.contains(&ChangeEvent::OverviewOpened));
+}
+
+#[test]
+fn a_change_without_a_pull_request_opens_on_its_files_when_that_is_known_as_it_opens() {
+    let mut window = coming_back_with(OpensOn::Overview);
+    let has_none = ChangeInput::WithoutPullRequest(vec![change()]);
+    window.state.handle(has_none.clone());
+    assert!(window.state.overview().is_some(), "it is open already");
+
+    window.show("worktree:/work/widgets");
+    assert!(window.state.overview().is_none());
+    assert_eq!(window.at(), "b.rs");
+
+    let not_known = ChangeInput::WithoutPullRequest(Vec::new());
+    window.state.handle(not_known);
+    window.show("worktree:/work/another");
+    window.state.handle(has_none);
+    assert!(window.state.overview().is_some(), "nothing jumps after");
 }

@@ -158,6 +158,7 @@ fn selected_row(row: &str, by: SelectedBy) -> InboxEvent {
         layout: WorkspaceLayout::IsWorktree,
         worktrees: Vec::new(),
         codes: BTreeMap::new(),
+        without_pull_request: Vec::new(),
         by,
     }))
 }
@@ -1388,6 +1389,7 @@ fn the_selection_that_moves_is_said_once_with_the_change_that_its_row_names() {
             layout: WorkspaceLayout::IsWorktree,
             worktrees: Vec::new(),
             codes: BTreeMap::new(),
+            without_pull_request: Vec::new(),
             by: SelectedBy::Me,
         }))
     };
@@ -1443,6 +1445,7 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
             layout: WorkspaceLayout::IsWorktree,
             worktrees: Vec::new(),
             codes: BTreeMap::new(),
+            without_pull_request: vec![change_ref("feat/scratch")],
             by: SelectedBy::Itself,
         }))]
     );
@@ -1467,6 +1470,41 @@ fn a_selected_row_that_comes_to_name_a_change_is_said_again_and_so_is_a_selectio
         morning(),
     );
     assert_eq!(events, [InboxEvent::Selected(None)]);
+}
+
+/// The changes of the selected row that are said to have no pull request, when `forge` says how its forge stands.
+fn without_pull_request(forge: Option<SourceStatus>, attachments: Vec<Attachment>) -> usize {
+    let mut on_a_branch = row(SCRATCH);
+    on_a_branch.attachments = vec![Attachment::Branch {
+        repository: change_ref("feat/scratch").repository,
+        branch: "feat/scratch".to_owned(),
+        base: None,
+    }];
+    on_a_branch.attachments.extend(attachments);
+    let groups = vec![group(WIDGETS_GROUP, "acme/widgets", vec![on_a_branch])];
+    let mut said = snapshot_of(run(), FIRST_REVISION, groups);
+    let host = change_ref("feat/scratch").repository.host().to_owned();
+    said.state
+        .sources
+        .extend(forge.map(|status| source(&host, status)));
+    let message = InboxInput::Review(StreamMessage::Snapshot(said));
+    let events = listing_all().handle(message, morning());
+    let selected = events.into_iter().find_map(|event| match event {
+        InboxEvent::Selected(selected) => selected,
+        _ => None,
+    });
+    selected.expect("the first row").without_pull_request.len()
+}
+
+#[test]
+fn a_selected_row_says_that_it_has_no_pull_request_once_its_forge_spoke() {
+    let current = || Some(SourceStatus::Current { at: morning() });
+    assert_eq!(without_pull_request(current(), Vec::new()), 1);
+    assert_eq!(without_pull_request(None, Vec::new()), 1, "it has no forge");
+    let waiting = Some(SourceStatus::Waiting);
+    assert_eq!(without_pull_request(waiting, Vec::new()), 0, "not known");
+    let one = Attachment::PullRequest(pull_request(7, "Scratch", "robin"));
+    assert_eq!(without_pull_request(current(), vec![one]), 0);
 }
 
 #[test]
@@ -1706,6 +1744,7 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
                 layout: WorkspaceLayout::IsWorktree,
                 worktrees: Vec::new(),
                 codes: BTreeMap::new(),
+                without_pull_request: Vec::new(),
                 by: SelectedBy::Itself,
             })),
         ]
@@ -2908,6 +2947,7 @@ fn a_selected_repository_is_said_with_its_tile_and_every_change_of_it() {
         layout: WorkspaceLayout::HoldsWorktrees,
         worktrees: Vec::new(),
         codes: BTreeMap::new(),
+        without_pull_request: Vec::new(),
         by: SelectedBy::Me,
     };
     assert!(
@@ -3309,6 +3349,7 @@ fn selected_as_adopted() -> [InboxEvent; 2] {
             change: Some(change_ref("fix/retry")),
         }],
         codes: BTreeMap::new(),
+        without_pull_request: vec![change_ref("fix/retry")],
         by: SelectedBy::Itself,
     };
     [

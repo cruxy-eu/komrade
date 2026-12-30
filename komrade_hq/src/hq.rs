@@ -512,6 +512,8 @@ pub fn route(event: Event) -> Vec<Routed> {
                     worktrees: it.worktrees.clone(),
                 })
             });
+            let without = selected.as_ref();
+            let without = without.map(|it| it.without_pull_request.clone());
             let (subject, codes) = match selected {
                 None => (Subject::Nothing, BTreeMap::new()),
                 Some(selected) if selected.changes.is_empty() => {
@@ -530,6 +532,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             // The change shows what it holds of the row, and the window looks at each change of its tile.
             let shown = [
                 Routed::Change(ChangeInput::Coded(codes)),
+                Routed::Change(ChangeInput::WithoutPullRequest(without.unwrap_or_default())),
                 Routed::Change(ChangeInput::Show { subject, by }),
                 Routed::Shell(ShellInput::Looked(looked)),
             ];

@@ -1581,6 +1581,11 @@ Where it opens, over the code or in place of it, is a [setting](#settings), and 
   A change that has no row in the list is not gone to, and a toast says so.
 - **A row opens on its files**, so the overview closes when I go to another one in any other way.
   With the setting that opens a change on the overview it is open there as well, and the keys stay where they are.
+  A row that is known to have no pull request as it opens still opens on its files.
+  When that is not known yet the overview opens, and stays: nothing jumps after.
+- **Nothing under it counts as seen.**
+  Another repository of the row whose code it covers is read once I am back at the code.
+  What I do in the overview, opening and closing it too, is nothing that I did among the files: they still go to the first new one once that is known.
   It stays open while the row I am at has other changes by itself.
 - **A press on it gives Changes the keys**, as a press on anything that is drawn in a pane does for that pane.
 - **It has the keys while it is open.**

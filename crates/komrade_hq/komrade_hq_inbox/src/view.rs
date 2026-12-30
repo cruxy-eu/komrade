@@ -451,6 +451,13 @@ pub(crate) fn of(inbox: &InboxState) -> (InboxView, Option<SelectedRow>) {
                 Some((row.change_ref()?.repository, code))
             })
             .collect(),
+        without_pull_request: tile
+            .opens()
+            .iter()
+            .filter(|row| row.pull_request().is_none())
+            .filter_map(|row| row.change_ref())
+            .filter(|change| forge_spoke(inbox.inbox(), change))
+            .collect(),
         by: inbox.selected_by(),
     });
     (view, selected)
@@ -611,6 +618,13 @@ pub(crate) fn group_of_the_key(groups: &[GroupView]) -> Option<&GroupView> {
 }
 
 /// The sources of `inbox` that the list names.
+/// Whether what the rows say of the pull request of `change` is what its forge said. A host without a forge has none.
+fn forge_spoke(inbox: &Inbox, change: &ChangeRef) -> bool {
+    let host = change.repository.host();
+    let mut forges = inbox.sources.iter().filter(|source| source.id == host);
+    forges.all(|forge| forge.status != SourceStatus::Waiting)
+}
+
 fn sources_to_name(inbox: &Inbox, empty: Option<Empty>) -> Vec<Source> {
     let is_named = |source: &&Source| {
         empty == Some(Empty::NoRows) || !matches!(source.status, SourceStatus::Current { .. })
