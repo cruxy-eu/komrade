@@ -4,10 +4,13 @@
 //! that the app hands in.
 
 mod briefing;
+mod leaves;
 mod list;
 mod question;
 mod row;
 mod table;
+
+pub use leaves::leaves;
 
 use std::rc::Rc;
 
@@ -17,7 +20,7 @@ use gpui::{
     point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Clock, Timestamp};
 use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{QuestionText, Terminals};
@@ -47,9 +50,7 @@ const LIGHTS: f32 = 78.;
 
 /// What the view is told that the questions do not hold.
 pub struct Around {
-    pub now: Timestamp,
-    /// The zone in which the window writes a moment.
-    pub zone: FixedOffset,
+    pub clock: Clock,
     /// How large the window is.
     pub width: f32,
     pub height: f32,
@@ -265,10 +266,17 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
         .flex_none()
         .flex()
         .items_center()
-        .justify_between()
+        .gap(px(16.))
         .px(px(16.))
         .text_color(theme.muted)
         .child(back)
+        .child(leaves::between(
+            view.leaves.as_ref(),
+            around.clock.now,
+            around.clock.zone,
+            theme,
+            run,
+        ))
         .children(to_the_briefing(view, theme, run))
 }
 

@@ -20,6 +20,7 @@ komrade_journal.workspace = true
 komrade_kernel.workspace = true
 komrade_questions.workspace = true
 komrade_review.workspace = true
+komrade_review_diff.workspace = true
 komrade_session.workspace = true
 komrade_archive.workspace = true
 komrade_walkie_talkie.workspace = true
@@ -36,6 +37,7 @@ turso.workspace = true
 komrade_fleet_conformance.workspace = true
 komrade_journal_conformance.workspace = true
 komrade_questions_conformance.workspace = true
+komrade_review_conformance.workspace = true
 komrade_session_conformance.workspace = true
 # The files that the sessions were kept in before, to be taken over.
 komrade_session_files.workspace = true

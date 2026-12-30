@@ -71,6 +71,16 @@ impl Held {
         over
     }
 
+    fn row(&self, over: &Over) -> LogRow {
+        match &over.question.id {
+            id if self.is_readable(id) => LogRow::Over(Box::new(over.clone())),
+            id => LogRow::Unreadable {
+                id: id.clone(),
+                reason: "a test made it so".to_owned(),
+            },
+        }
+    }
+
     fn is_readable(&self, id: &QuestionId) -> bool {
         !self.unreadable.contains(id)
     }
@@ -92,8 +102,11 @@ impl QuestionStore for MemoryQuestionStore {
         let open = open.filter(|it| matches!(it, KeptQuestion::Open { .. }));
         let (open, unreadable): (Vec<_>, Vec<_>) =
             open.partition(|it| held.is_readable(&it.question().id));
-        let log = held.log().into_iter().take(over);
-        let log = log.filter(|it| held.is_readable(&it.question.id));
+        let log = held.log().into_iter().enumerate();
+        let log = log.filter(|(at, it)| *at < over || it.has_a_change_to_tell());
+        let log = log
+            .map(|(_, it)| it)
+            .filter(|it| held.is_readable(&it.question.id));
         let log = log.map(|it| KeptQuestion::Over(it.clone()));
         Ok(LoadedQuestions {
             questions: open.into_iter().cloned().chain(log).collect(),
@@ -110,6 +123,14 @@ impl QuestionStore for MemoryQuestionStore {
         Ok(())
     }
 
+    async fn one(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        let held = self.working()?;
+        Ok(match held.kept.get(id) {
+            Some(KeptQuestion::Over(over)) => Some(held.row(over)),
+            Some(KeptQuestion::Open { .. }) | None => None,
+        })
+    }
+
     async fn page(
         &self,
         before: Option<&QuestionId>,
@@ -124,14 +145,8 @@ impl QuestionStore for MemoryQuestionStore {
                 Some(position) => position + 1,
             },
         };
-        let row = |over: &&Over| match &over.question.id {
-            id if held.is_readable(id) => LogRow::Over(Box::new((*over).clone())),
-            id => LogRow::Unreadable {
-                id: id.clone(),
-                reason: "a test made it so".to_owned(),
-            },
-        };
-        let rows = log[from..].iter().take(most.saturating_add(1)).map(row);
+        let rows = log[from..].iter().take(most.saturating_add(1));
+        let rows = rows.map(|it| held.row(it));
         Ok(Some(LogPage::first(most, rows.collect())))
     }
 }

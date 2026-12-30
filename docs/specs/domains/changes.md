@@ -56,7 +56,7 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | A pull request in the stack under my item, with no workspace of its own. | A change like any other. It is listed in that stack, and not a second time. |
 | I remove the workspace of `feature/one`, and its pull request stays open. | The change stays, and loses its local head. No event says that it left. |
 | The pull request merges, and the workspace stays. | `PullRequestChanged`, which says that it went, and then `PullRequestMerged`, with the commit it was merged at. The change keeps its local head. |
-| The workspace and the pull request are both gone. | `ChangeLeft`, once every source of checkouts [looked everywhere](../architecture/events.md#what-was-there-before-the-start). The days of `review.keep_marks` count from the moment that both are gone, also when the event comes later. |
+| The workspace and the pull request are both gone. | `ChangeLeft`, once every source of checkouts [looked everywhere](../architecture/events.md#what-was-there-before-the-start). The days of `review.keep_marks` count from the moment that review [can tell](reviewing.md#where-marks-are-kept), which waits for the forge as well. |
 | A pull request from a fork. | No change: its head branch is in another repository. [Forks](../open-questions.md#pull-requests-from-forks) are open. |
 
 ### Heads
@@ -149,10 +149,16 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 - **A head is fetched once.**
   The summary of a pull request says where git finds it: `refs/pull/104/head` on GitHub, and the same on a Forgejo.
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so an older head stays readable.
+  A refresh fetches the base branch again for the head on the screen, since it can have moved, and a second refresh waits for no second fetch.
+  Nor does a refresh ask again for a head that is still on its way, from its forge or from my clone.
 - **A fetch happens when someone looks.**
-  It happens when I select a row whose change has a head the clone does not have, when that head moves while the row is selected, and ahead of time for a bounded number of unread changes.
+  It happens when I select a row whose change has a head the clone does not have, when that head moves or gets another base while the row is selected, when I refresh then, and ahead of time for a bounded number of unread changes.
 - **A local head is fetched from my clone on this machine**: from the git directory and the ref that its source names, with no network.
   It is what the count of new commits of a local head needs.
+- **It is compared with the nearest of two**: the base as my clone last fetched it from `origin`, and the branch of that name in my clone.
+  A workspace [starts from the first](workspaces.md#what-it-starts-from), as the second is often old.
+  In a stack that is not pushed yet the second is ahead, or the only one.
+  Of the two commits where the head left them, it is the one that has the other in its history.
 - **A pull request from a fork is fetched the same way**: its forge keeps its head in the repository it merges into.
 - **Every head that was fetched has its diff without the internet**, and what is new since my last look.
 
@@ -164,32 +170,58 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
 | Fetch this head: its repository, the address and the ref its forge names, its commit, and the branch it merges into. | The commit that the head is compared with: the merge base of the head and that branch. Or why the head is not there. |
 | Read this range, from that commit to the head. | Its commits, the oldest first, and its diff as one patch. |
 | Read the file at this path as that head has it. | [The whole of it](#the-whole-of-one-file), or that no file is there. |
+| Say which heads you keep, and let go of these. | The heads that it keeps. One that was let go is fetched again when somebody wants it. |
 | Count the commits from this commit to that head. | How many commits the head holds that the first one does not. Or that the first is no ancestor of the head: the branch was pushed again. |
 
-- **A head that the clone holds is not fetched again.**
+- **A pushed head that was fetched from its forge is not fetched again.**
   Asking for it reaches no network, and answers with the same commits.
+  That the clone has the commit is not enough: an agent on this machine makes it before it is pushed, and by then the base in the clone may be an old one.
+  So a head counts as fetched from its forge once it came together with the base that it is compared with, and a pull request that gets another base has that one fetched.
+- **A pushed head that is there waits for no fetch**: it opens while another head of its repository is on its way, or a base that a refresh asked for.
+- **The base of a local head is read again each time that the head is asked for**, from my clone and with no network.
+- **A local head that is there waits for no fetch either.**
+  While another fetch into the clone is on its way, it opens compared with the base as that was last read, and says no moment that it is as of.
+  Its base is read once that fetch is over, and the files change when the base moved.
+  A new commit that the clone does not have yet waits for its turn.
 - **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
 - **A clone keeps what review looked at under refs of its own.**
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
+  The commit that the base was at when a pushed head was fetched with it is kept for that head, under `refs/komrade/forge-bases/<commit>/<branch>`.
+  The head is compared with that one until a refresh fetches the base again, so what is fetched for another head changes nothing that a pull request shows.
+  The base of a local head comes from my clone, which is often behind the forge, so it has refs of its own below `refs/komrade/local-bases`.
+  A pull request is never compared with those, or it would show commits of others as its own.
   A clone has no remote and no branch, and it never collects garbage by itself.
+- **A head goes when nothing needs it any more**: no [mark](reviewing.md#marks-of-a-change) names it, no change is at it, neither pushed nor local, and review holds no files of it.
+  A head that waits to be marked as seen stays too, until its mark is set or refused.
+  Review asks a clone once in each run of the daemon which heads it keeps, as soon as it can tell [which changes are gone](reviewing.md#where-marks-are-kept).
+  The clone of a repository of which review knows no change and no mark is never asked, so it keeps what it has.
+  It does not do that when I set a mark: undo sets the one from before again.
+  While a mark of the repository is there and cannot be read, all its heads stay.
+  What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
-  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
+  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh.
+  komrade adds only that none of them asks for anything, and that ssh ends.
   That is what a forge gets when nothing else is said.
   Or as komrade: with a token, or with an ssh key and the hosts it knows, that komrade holds for itself, and with none of my configuration, my ssh setup or my agent.
   A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
-- **A fetch never asks for a password.**
-  An address that wants one that the clone was not given is unreachable.
+- **A fetch asks for nothing**: no password, no passphrase and no host, neither in a terminal nor in a window.
+  Review also fetches while nobody looks, and a question would hold the clone until somebody finds it.
+  An address that wants a password that the clone was not given is unreachable, and says so in the place of the files.
+  What a program of mine asks by itself, such as the agent that holds my ssh key, is not in komrade's hands.
+- **A fetch ends.**
+  ssh gives up on a connection on which the other side is silent for a minute, as after my Mac slept.
+  Whatever else holds it up, a fetch that is not through after 15 minutes failed, and the clone is free for the next one.
 - **A fetch brings whole commits.**
   A clone that left the content of files on its forge would ask for it when a diff is read, and a diff must read without the internet.
 - **gitoxide does it all, in the daemon's own process**: the fetch, the refs, the merge base, the commits, and the diff, which it writes as the patch that `git diff` writes.
-  No `git` command is started for a clone.
+  The one `git` command that is started for a clone is `git credential`, which knows my credential helpers.
 
 A fetch fails in the ways that review says something about:
 
 | Why | Means |
 |---|---|
-| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. |
+| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. Or it did not send everything in time. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
 | Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
@@ -205,7 +237,7 @@ From a diff I open a whole file, and it is read in review's own clone when I do,
   When the branch is pushed again in between, the old head is still read, and still fits the old diff.
 - **Only a head that was fetched is read**, and no other commit of the clone.
 - **A head that the clone does not have is not held**: review never fetched it as the head of a change, or its clone was deleted since, also while its diff is still on a screen.
-  Review itself lets go of no head today, and [later](../plan.md#18-new-since-my-last-look) only of one that no mark names and no pull request has.
+  Review itself lets go only of [one that nothing needs](#reviews-own-clone).
   The answer says that the head is not held, and HQ then keeps the diff as it is and says why the file does not open.
   Nothing is fetched for it: the newest head comes with the stream of the change.
 - **It is the new side, whole**: what was removed is in the patch.
@@ -230,10 +262,11 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
 - **The workspaces say where git finds the branch**: the git directory of its clone, which the machine of its workspace knows already, and the ref of the branch.
   It says so in the words a pull request says where its forge keeps its head.
   It also states the head commit of the branch and the date of that commit, read in that git directory.
-- **Review fetches that head into its own clone** when the change is followed and its local head is another commit than the clone has, and when I refresh while it is followed.
+- **Review fetches that head into its own clone** when the change is followed and its local head is another commit than the clone has, when another base is stated for it, when I refresh while it is followed, and [ahead](reviewing.md#content) while it is unread.
   That fetch is from one directory of the machine into another, and needs no network.
 - **Its diff is against the base that its workspace states.**
   A branch that has no base stated says that there is nothing to compare its branch with.
+- **Its files are as of the moment that review fetched them**, and [HQ says when](hq.md#changes).
 - **Review reads commits, and no working tree.**
   An edit that is not committed is in no diff, and nothing is written into a clone of mine.
 - **Such a change is unread like any other.**
@@ -244,8 +277,12 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
   This revises "a pull request takes over", and "a change has one head".
 - **A branch on another machine has no diff here** until the fleet can carry git between machines.
 
-[Step 17](../plan.md#what-is-built) builds the local head and its fetch, and [step 22](../plan.md#22-a-branch-with-no-pull-request) its diff on the screen.
-Until then such a change says that no forge knows a pull request of it.
+- **What I write is about the head that I look at.**
+  When two clients look at the two heads of one change, my [stamps](reviewing.md#stamps) are about the one that a client began to follow last.
+  They have no place in the files of the other head, and a stamp that I put there is refused, with a reason of its own, until a client begins to follow that head or only that one is looked at.
+  Each stamp keeps which head it was written at, and [only that one settles it](reviewing.md#where-a-thread-sits).
+- **A local commit that was amended while it was fetched is no failure.**
+  The code stays as it was until the checkout states the commit that took its place.
 
 ## Stack
 
@@ -597,7 +634,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 | Contract | Review asks a forge |
 |---|---|
 | `PullRequestFeed` | For the open pull requests that concern me there. See [the feed](#the-feed). |
-| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. |
+| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. Asked when a change gets its first follower, when its forge says that it is another one while it is followed, by its head, its checks or the moment that it changed, on the first delivery after a question that brought nothing, and on a refresh. |
 
 - **One adapter serves one kind of forge**, and fills both contracts for it.
   GitHub has one now, and Forgejo gets one later.
@@ -753,9 +790,11 @@ sequenceDiagram
 | Setting | Meaning | Default |
 |---|---|---|
 | `review.pull_request_limit` | The most open pull requests read of one forge: the ones I opened first, the one that changed last first. | 200 |
+| `review.fetch_ahead` | Of how many unread changes, of every forge together, the pushed head is [fetched ahead](reviewing.md#content). With 0 none is. | 10 |
 
-It is set in `[review]` of the global configuration, which the daemon reads when it starts.
-The app does not know it.
+They are set in `[review]` of the global configuration, which the daemon reads when it starts.
+The app does not know them.
+*Assumed*: `review.fetch_ahead` is set there too, and [not with review's clones](../open-questions.md#where-fetch_ahead-is-set).
 
 Two things can replace this adapter later, behind the same contract, and nothing in review would change: one that asks at an interval while someone looks, and a bot that listens to GitHub's webhooks.
 
@@ -864,12 +903,25 @@ What a forge last said about one pull request, in full.
 | **Identifier** | The `Repository` and the `PullRequestNumber`. |
 | **Entities** | None. |
 | **Value objects** | The description, each check, the timeline, the head commit it was read at, and the instant it was read. |
-| **Store** | `KnownContentStore`: load one root, save one root, remove one root. |
+| **Store** | `KnownContentStore`: list which roots are kept and when each was read, load one root, save one root, note that the forge said the same again, remove one root. |
 
 Invariants:
 
 - It belongs to one head commit: content of a newer head replaces it whole.
+- Review keeps those of the last `review.keep_content` pull requests, 50 until someone sets it, by when each was read, and those that somebody looks at besides.
+  That holds for a pull request that was merged or closed too: it goes once newer ones take its place.
+  When the forge says the same again, only the moment changes.
+  A root that is not kept, or cannot be read, is no loss: the forge says it again.
 - It holds no commit and no patch: both are git's.
+  The ID and the title of a commit may be in it, as an entry of the timeline, which is what the forge says of the pull request.
+- The checks are those of the head commit it was read at.
+  When the change is at another one by now, they are of another commit, and whoever shows them says so.
+- A text that is very long is cut, and says so: the page of the forge has all of it.
+- The timeline is in the order that the forge gives, the oldest first, and never sorted by time: a commit may carry the time that it was made, and be pushed later.
+- What the forge did not name, or I may not read, is counted, and checks that it did not say are never no checks.
+- **A check that failed is never hidden by another one of its name**: an older run is left out only when the same check ran again, in a later check suite of the same workflow file.
+  Where two of them would read the same, their names say what tells them apart: `CI / test (push)`, `CI / test (pull_request)`.
+  The numbers that a [delivery](#the-feed) counts hold the older runs too, so whoever shows the checks counts these, and not the numbers of the row.
 
 ## Decided and open
 
@@ -916,4 +968,3 @@ Open, and written here as its recommendation says:
 Open:
 
 - [Pull requests from forks.](../open-questions.md#pull-requests-from-forks)
-- [Where `fetch_ahead` is set.](../open-questions.md#where-fetch_ahead-is-set)

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use gpui::{App, FontWeight, IntoElement, Window, deferred, div, prelude::*, px, rgba};
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::ShellCommand;
-use komrade_hq_theme::bits::{HEAD_HEIGHT, letter_mark};
+use komrade_hq_theme::bits::{HEAD_HEIGHT, floating, letter_mark};
 use komrade_hq_theme::{Icon, Theme};
 
 use super::over::OnClick;
@@ -69,24 +69,13 @@ pub(crate) fn factories(
     close: OnClick,
 ) -> impl IntoElement + use<> {
     let lines = view.lines.iter().enumerate();
-    let list = div()
-        .id("factories")
-        .occlude()
+    let list = floating("factories", div(), theme)
         .absolute()
         .left(px(LIST_LEFT))
         .top(px(HEAD_HEIGHT - 2.))
         .w(px(LIST_WIDTH))
         .p(px(6.))
-        .rounded(px(11.))
-        .border_1()
-        .border_color(theme.line_2)
-        .bg(theme.overlay)
-        .shadow_lg()
         .text_color(theme.text_2)
-        .on_any_mouse_down(|_, window, cx| {
-            window.prevent_default();
-            cx.stop_propagation();
-        })
         .child(
             div()
                 .id("factory-lines")

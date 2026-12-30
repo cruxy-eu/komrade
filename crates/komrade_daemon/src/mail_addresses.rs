@@ -8,8 +8,8 @@ use komrade_control_server::FeatureServer;
 use komrade_fleet_server::FleetServer;
 use komrade_kernel::{ProjectName, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Ended, KnownProject,
-    KnownWorkspace, KnownWorkspaces, Placed, Speaks, Stands,
+    AddressBook, Addresses, AddressesError, AgentProcess, AgentRuns, Agents, Ended, KnownProject,
+    KnownWorkspace, KnownWorkspaces, Placed, Rests, Speaks, Stands,
 };
 use komrade_workspaces_api::{
     Contents, ProjectStatus, ProjectTree, Tree, UnfinishedWork, Workspace,
@@ -76,6 +76,41 @@ impl Agents for AddressesHere {
             komrade_sessions_server::Speaks::ForTheAgent => Speaks::ForTheAgent,
             komrade_sessions_server::Speaks::ForAnother => Speaks::ForAnother,
             komrade_sessions_server::Speaks::NotKnown { reason } => Speaks::NotKnown { reason },
+        }
+    }
+
+    async fn rests(&self, session: &SessionId, agent: &AgentProcess, conversation: &str) -> Rests {
+        let Some(sessions) = self.mounted.served_sessions.get() else {
+            return Rests::NotKnown {
+                reason: "the feature `sessions` of this daemon does not run".to_owned(),
+            };
+        };
+        let rests = sessions.rests(
+            session.clone(),
+            agent.run.clone(),
+            agent.process,
+            conversation.to_owned(),
+        );
+        match rests.await {
+            komrade_sessions_server::Rests::Yes => Rests::Yes,
+            komrade_sessions_server::Rests::No => Rests::No,
+            komrade_sessions_server::Rests::ForAnother => Rests::ForAnother,
+            komrade_sessions_server::Rests::NotKnown { reason } => Rests::NotKnown { reason },
+        }
+    }
+
+    async fn runs(&self, session: &SessionId) -> AgentRuns {
+        let Some(sessions) = self.mounted.served_sessions.get() else {
+            return AgentRuns::NotKnown {
+                reason: "the feature `sessions` of this daemon does not run".to_owned(),
+            };
+        };
+        match sessions.agent_runs(session.clone()).await {
+            komrade_sessions_server::AgentRuns::Yes => AgentRuns::Yes,
+            komrade_sessions_server::AgentRuns::No => AgentRuns::No,
+            komrade_sessions_server::AgentRuns::NotKnown { reason } => {
+                AgentRuns::NotKnown { reason }
+            }
         }
     }
 }

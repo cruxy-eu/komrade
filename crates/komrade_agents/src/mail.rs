@@ -189,19 +189,23 @@ fn message_lines(message: &MailToRead<'_>, width: LineWidth, lines: &mut Vec<Str
     }
 }
 
-/// Each line of `text`, and each part of one that is too long, as a line of a sender.
+/// Each line of `text`, and each part of one that is too long, as a line of a sender. Where no terminal breaks them, they
+/// are as they were written, with their tabs and the blanks at their ends: an agent puts lines of code into a file.
 fn quote(text: &str, width: LineWidth, lines: &mut Vec<String>) {
-    // A tab is as wide as the terminal says.
-    for line in text.replace('\t', "    ").split('\n') {
-        let parts = match width {
-            LineWidth::Any => vec![line],
+    for line in text.split('\n') {
+        match width {
+            LineWidth::Any if line.is_empty() => lines.push(QUOTE.trim_end().to_owned()),
+            LineWidth::Any => lines.push(format!("{QUOTE}{line}")),
             LineWidth::Columns(wide) => {
                 let room = wide.max(NARROWEST) - columns(QUOTE);
-                broken(line, room)
+                // A tab is as wide as the terminal says.
+                let line = line.replace('\t', "    ");
+                let quoted = broken(&line, room)
+                    .into_iter()
+                    .map(|part| format!("{QUOTE}{part}"));
+                lines.extend(quoted.map(|it| it.trim_end().to_owned()));
             }
-        };
-        let quoted = parts.into_iter().map(|part| format!("{QUOTE}{part}"));
-        lines.extend(quoted.map(|it| it.trim_end().to_owned()));
+        }
     }
 }
 
@@ -316,6 +320,14 @@ this is the beginning of 41200 characters: `komrade radio show msg-7f3a9c-813` p
         assert!(user.contains("ask the user yourself"), "{user}");
         assert!(!user.contains("(an agent)"), "{user}");
         assert!(unknown.contains("no approval by the user"), "{unknown}");
+    }
+
+    #[test]
+    fn an_agent_reads_lines_of_code_with_their_tabs_and_the_blanks_at_their_ends() {
+        let body = "1. SUGGESTION\n    + \tlet a = 1;  \n    + \n\n    | \t\told();";
+        let text = mail_text("Mail.", &[message("Code", body)], LineWidth::Any);
+        let quoted = "> 1. SUGGESTION\n>     + \tlet a = 1;  \n>     + \n>\n>     | \t\told();";
+        assert!(text.ends_with(quoted), "{text}");
     }
 
     #[test]

@@ -269,6 +269,24 @@ rename to src/greeting.rs
 }
 
 #[test]
+fn a_file_is_known_by_the_path_that_the_base_has_it_at() {
+    let path_at_base = |patch: &str| {
+        let patch = Patch::parse(patch).unwrap();
+        patch.files()[0].path_at_base().map(str::to_owned)
+    };
+    let moved = "diff --git a/old.rs b/new.rs\nrename from old.rs\nrename to new.rs\n";
+    let deleted = "diff --git a/old.rs b/old.rs\ndeleted file mode 100644\n";
+    let copied = "diff --git a/old.rs b/new.rs\ncopy from old.rs\ncopy to new.rs\n";
+    let made = "diff --git a/new.rs b/new.rs\nnew file mode 100644\n";
+
+    assert_eq!(path_at_base(GREETING).as_deref(), Some("src/greeting.rs"));
+    assert_eq!(path_at_base(moved).as_deref(), Some("old.rs"));
+    assert_eq!(path_at_base(deleted).as_deref(), Some("old.rs"));
+    assert_eq!(path_at_base(copied), None);
+    assert_eq!(path_at_base(made), None);
+}
+
+#[test]
 fn a_copied_file_says_what_it_is_a_copy_of() {
     let patch = Patch::parse(
         "\
@@ -702,5 +720,60 @@ fn a_text_that_is_not_the_file_of_the_patch_is_no_whole_of_it() {
 
     for text in ["", "one\ntwo\n", "one\ntwo\nthree\nfour\nfive\nsicks\n"] {
         assert!(patch.files()[0].whole(text).is_err(), "{text:?}");
+    }
+}
+
+#[test]
+fn a_line_that_stayed_has_its_number_in_the_new_file() {
+    let patch: Patch = "\
+diff --git a/a.rs b/a.rs
+--- a/a.rs
++++ b/a.rs
+@@ -3,3 +3,4 @@
+ c
+-d
++D
++D
+ e
+@@ -10,0 +12,1 @@
++new
+@@ -20,2 +22,1 @@
+-t
+ u
+"
+    .parse()
+    .unwrap();
+    let file = &patch.files()[0];
+    let numbers = |old: [u32; 9]| old.map(|line| file.new_line_of(line));
+
+    assert_eq!(
+        numbers([0, 1, 3, 4, 5, 10, 11, 20, 21]),
+        [
+            None,
+            Some(1),
+            Some(3),
+            None,
+            Some(6),
+            Some(11),
+            Some(13),
+            None,
+            Some(22)
+        ]
+    );
+    assert_eq!(file.new_line_of(30), Some(31));
+
+    let removed = |start, count| file.removed_in(LineRange { start, count });
+    assert_eq!((removed(3, 1), removed(4, 1), removed(4, 17)), (0, 1, 2));
+    assert_eq!(removed(1, u32::MAX), 2);
+}
+
+#[test]
+fn a_file_on_one_side_alone_has_no_line_that_stayed() {
+    let added = "diff --git a/a.rs b/a.rs\nnew file mode 100644\n";
+    let deleted = "diff --git a/a.rs b/a.rs\ndeleted file mode 100644\n";
+
+    for text in [added, deleted] {
+        let patch: Patch = text.parse().unwrap();
+        assert_eq!(patch.files()[0].new_line_of(1), None);
     }
 }

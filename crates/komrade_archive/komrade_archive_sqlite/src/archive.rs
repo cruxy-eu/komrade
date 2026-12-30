@@ -14,16 +14,19 @@ use turso::Database;
 
 use crate::change_marks::SqliteChangeMarksStore;
 use crate::connection::SharedDatabase;
+use crate::diffs::SqliteDiffStore;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::former_files::{FormerFiles, NoFormerFiles};
 use crate::journal::SqliteJournalStore;
+use crate::known_content::SqliteKnownContentStore;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::layouts::SqliteLayoutStore;
 use crate::mail::SqliteMailStore;
 use crate::migration::Before;
 use crate::polling::SqlitePollingStore;
 use crate::questions::SqliteQuestionStore;
+use crate::review_logs::SqliteReviewStore;
 use crate::schema;
 use crate::sessions::SqliteSessionStore;
 use crate::token_key::SqliteTokenKeyStore;
@@ -41,7 +44,10 @@ use crate::workspaces::SqliteWorkspaceStore;
 #[derive(Clone)]
 pub struct SqliteArchive {
     known_pull_requests: SqliteKnownPullRequestsStore,
+    known_content: SqliteKnownContentStore,
     change_marks: SqliteChangeMarksStore,
+    review_logs: SqliteReviewStore,
+    kept_diffs: SqliteDiffStore,
     directory: SqliteDirectoryStore,
     polling: SqlitePollingStore,
     workspaces: SqliteWorkspaceStore,
@@ -186,7 +192,10 @@ impl SqliteArchive {
         let opened = SharedDatabase::new(opened);
         Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
+            known_content: SqliteKnownContentStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
+            review_logs: SqliteReviewStore::new(opened.clone()),
+            kept_diffs: SqliteDiffStore::new(opened.clone()),
             directory: SqliteDirectoryStore::new(opened.clone()),
             polling: SqlitePollingStore::new(opened.clone()),
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
@@ -212,14 +221,29 @@ fn make_directory(database: &Path) -> Result<(), OpenArchiveError> {
 
 impl ReviewStores for SqliteArchive {
     type KnownPullRequestsStore = SqliteKnownPullRequestsStore;
+    type KnownContentStore = SqliteKnownContentStore;
     type ChangeMarksStore = SqliteChangeMarksStore;
+    type ReviewStore = SqliteReviewStore;
+    type DiffStore = SqliteDiffStore;
 
     fn known_pull_requests(&self) -> &SqliteKnownPullRequestsStore {
         &self.known_pull_requests
     }
 
+    fn known_content(&self) -> &SqliteKnownContentStore {
+        &self.known_content
+    }
+
     fn change_marks(&self) -> &SqliteChangeMarksStore {
         &self.change_marks
+    }
+
+    fn review_logs(&self) -> &SqliteReviewStore {
+        &self.review_logs
+    }
+
+    fn kept_diffs(&self) -> &SqliteDiffStore {
+        &self.kept_diffs
     }
 }
 

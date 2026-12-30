@@ -2,7 +2,7 @@ use komrade_control_api::Operation;
 use komrade_kernel::QuestionId;
 use serde::{Deserialize, Serialize};
 
-use crate::{Over, Questions};
+use crate::{OpenQuestion, Over, Questions};
 
 /// `read-log`: the questions of the decision log, the one that ended last first, 50 at most: the last ones, or those that
 /// ended before one of them. It is refused to a session.
@@ -63,6 +63,53 @@ pub enum ReadLogError {
     NotYours,
     #[error("`{id}` is not in the decision log")]
     NotInIt { id: QuestionId },
+    #[error("the decision log could not be read: {reason}")]
+    NotRead { reason: String },
+    #[error("the daemon refused to read it, for a reason that this komrade does not know")]
+    #[serde(other)]
+    Unknown,
+}
+
+/// `read-question`: reads one question by its ID, open or over, however long ago. It is refused to a session.
+///
+/// `{ "operation": "read-question", "id": "q-4k2m9x7a…" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadQuestion {
+    pub id: QuestionId,
+}
+
+impl Operation for ReadQuestion {
+    type Feature = Questions;
+    const NAME: &'static str = "read-question";
+    type Answer = OneQuestion;
+    type Error = ReadQuestionError;
+}
+
+/// `{ "is": "open", "question": { … } }`, or `{ "is": "over", "over": { … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum OneQuestion {
+    Open {
+        question: Box<OpenQuestion>,
+    },
+    Over {
+        over: Box<Over>,
+    },
+    /// It is over, and is nothing that this daemon reads: `{ "is": "unreadable", "reason": "it is damaged" }`.
+    Unreadable {
+        reason: String,
+    },
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ReadQuestionError {
+    #[error("what agents asked is for the user alone")]
+    NotYours,
+    #[error("there is no question `{id}`")]
+    NoSuchQuestion { id: QuestionId },
     #[error("the decision log could not be read: {reason}")]
     NotRead { reason: String },
     #[error("the daemon refused to read it, for a reason that this komrade does not know")]

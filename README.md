@@ -196,6 +196,10 @@ recent = 5
 # the ones you opened and the ones that ask for your review.
 # User config only. Default: 200
 pull_request_limit = 200
+# Of how many unread changes the daemon fetches the pushed commits before you
+# open them, the ones that changed last. 0 fetches none ahead.
+# User config only. Default: 10
+fetch_ahead = 10
 
 [journal]
 # How many entries of what happened the daemon holds for `komrade journal`,

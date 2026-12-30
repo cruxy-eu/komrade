@@ -4,16 +4,16 @@ use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
-use komrade_hq_shell::{Names, SessionName, Timestamp};
+use komrade_hq_shell::{AnswerStands, AnswerStep, Names, SessionName, Sight, Timestamp};
 use komrade_kernel::QuestionId;
-use komrade_kernel::{Address, SessionId, WorkspaceAddress};
+use komrade_kernel::{Address, SessionAddress, SessionId, WorkspaceAddress};
 use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
 use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
 
 use crate::answers::{
     AnswerCommand, AnswerIs, AnswerOutcome, Answers, AnswersEvent, AnswersInput, Holds, Known,
-    LookedUp, MyAnswer, MyAnswers,
+    LookedUp, MyAnswer, MyAnswers, Was, is_the_same, is_under_way,
 };
 use crate::log::{Log, LogSaid};
 use crate::motion::{COMES_IN, Motion, Moving, Side};
@@ -49,6 +49,11 @@ pub enum QuestionsInput {
     LogRead {
         read: ReadLog,
         said: LogSaid,
+    },
+    /// What came of a [`QuestionsEvent::LooksUp`].
+    LookedUp {
+        question: QuestionId,
+        said: LookedUp,
     },
     /// The stream of the sessions brought a message. They say where the one is that asks.
     Sessions(SessionsMessage),
@@ -127,6 +132,10 @@ pub enum QuestionsCommand {
     Say(Saying),
     /// Ask me again in an hour.
     Later,
+    /// Give another answer in the place of the one that its agent has.
+    Change,
+    /// Leave that one as it is.
+    LeaveChange,
     /// Have those back that I left for later.
     BringBackTheLater,
     /// Go to this part of the question, from 0.
@@ -138,9 +147,9 @@ pub enum QuestionsCommand {
     Write(QuestionText),
     /// Answer with what is in the field.
     Submit,
-    /// Go one part back in a question that I am in, and otherwise take back what I answered last.
-    TakeBackTheLast,
     TakeBack(ItemId),
+    /// Go back to the part of this question that I answered last.
+    TakeBackAPart(QuestionId),
     /// Send what is held, though nobody knows whether its question waits.
     SendAllTheSame(ItemId),
     /// Go to the session that asks.
@@ -170,6 +179,8 @@ pub enum QuestionsEvent {
     Answer {
         question: QuestionId,
         given: Vec<PartGiven>,
+        /// The moment of the answer that its agent was told, and that this one takes the place of.
+        instead_of: Option<Timestamp>,
     },
     /// I wanted to take back an answer that left already.
     TooLate {
@@ -177,12 +188,21 @@ pub enum QuestionsEvent {
     },
     /// Read this of the decision log.
     LogAsked(ReadLog),
+    /// Ask the daemon whether this question is over. What comes of it is taken in as [`QuestionsInput::LookedUp`], always.
+    LooksUp {
+        question: QuestionId,
+    },
     FieldEntered,
     FieldLeft,
     /// An answer of mine was not sent: say this.
     NotAnswered {
         question: QuestionId,
         reason: String,
+    },
+    /// My answer to it went to the session at `address`, in which no agent runs that would read it: say this.
+    NobodyReads {
+        question: QuestionId,
+        address: Option<SessionAddress>,
     },
     /// I am done here, and want to go back to where I came from.
     Done,
@@ -226,6 +246,17 @@ pub struct QuestionsView {
     pub field: Field,
     /// The question whose answer `⌘Z` takes back.
     pub answered_last: Option<ItemId>,
+    /// What did not leave yet, and has no row that says so where I am.
+    pub leaves: Option<Leaves>,
+}
+
+/// An answer of mine that did not leave yet, for whoever does not see its question.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaves {
+    pub question: Question,
+    pub mine: MyAnswer,
+    /// How many more of them there are, all given before it.
+    pub others: usize,
 }
 
 impl Default for QuestionsView {
@@ -252,6 +283,7 @@ impl Default for QuestionsView {
             writing: None,
             field: Field::HasNot,
             answered_last: None,
+            leaves: None,
         }
     }
 }
@@ -292,6 +324,17 @@ pub struct RowView {
     pub ended: Option<&'static str>,
     /// The group that it is listed in. What is decided has none.
     pub section: Option<Section>,
+    pub another: Another,
+}
+
+/// Whether I can give another answer to a question that is over.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Another {
+    #[default]
+    NotOffered,
+    Offered,
+    /// I am giving it.
+    IsWritten,
 }
 
 /// The groups of what is open, in their order.
@@ -341,6 +384,7 @@ impl From<&OpenQuestion> for RowView {
             mine: None,
             ended: None,
             section: Some(Section::of(open)),
+            another: Another::NotOffered,
         }
     }
 }
@@ -364,7 +408,8 @@ impl RowView {
     pub fn takes_an_answer(&self) -> bool {
         match self.is {
             RowIs::Open { answered, .. } => self.is_open() && answered == AnsweredWhere::Here,
-            RowIs::Left | RowIs::Decided(_) => false,
+            RowIs::Decided(_) => self.another == Another::IsWritten,
+            RowIs::Left => false,
         }
     }
 }
@@ -402,6 +447,15 @@ enum Begins {
     WhereIAm,
 }
 
+/// The question that I give another answer to, and the one that its agent has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Changing {
+    question: QuestionId,
+    instead_of: Sent,
+    /// What its agent has already, so that the same again is nothing new.
+    told: Option<Vec<PartGiven>>,
+}
+
 /// The state of the questions in one window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuestionsState {
@@ -418,13 +472,14 @@ pub struct QuestionsState {
     filter: Filter,
     look: Look,
     /// What I did that `⌘Z` takes back, the last one at the end.
-    did: Vec<Did>,
+    parts: Vec<AnsweredPart>,
     answers: Answers,
     mine: MyAnswers,
     /// The questions that I answered and that did not get it yet, which nobody may tell of any more.
     answered: BTreeMap<QuestionId, Question>,
     /// What I have for each question that I did not answer. It is there for as long as the window.
     writing: BTreeMap<QuestionId, Writing>,
+    changing: Option<Changing>,
     field: Field,
     /// Until when no key answers, because the question came or changed under me.
     rests_until: Option<Timestamp>,
@@ -492,6 +547,7 @@ impl QuestionsState {
         };
         match input {
             QuestionsInput::Said(message) => {
+                events.extend(self.nobody_reads(&message));
                 self.follow(message);
                 events.extend(self.hears_what_waits(now));
             }
@@ -505,17 +561,11 @@ impl QuestionsState {
                 events.extend(self.tells(AnswersInput::Away, now));
             }
             QuestionsInput::LogRead { read, said } => {
-                // Those before a question are refused when it is not in the log itself.
-                if let Some(question) = read.before.clone() {
-                    let said = match &said {
-                        LogSaid::Page(_) => LookedUp::IsInIt,
-                        LogSaid::NotInIt => LookedUp::IsNotInIt,
-                        LogSaid::NotServed | LogSaid::NotRead { .. } => LookedUp::NotSaid,
-                    };
-                    events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
-                }
                 let next = self.log.said(&read, said);
                 events.extend(next.map(QuestionsEvent::LogAsked));
+            }
+            QuestionsInput::LookedUp { question, said } => {
+                events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
             }
             QuestionsInput::Sessions(message) => self.take_sessions(message),
             QuestionsInput::SessionsNotServed => self.sessions = None,
@@ -655,6 +705,7 @@ impl QuestionsState {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.followed = Some(snapshot.state);
+                self.log.was_not_told();
             }
             StreamMessage::Change(change) => {
                 if let Some(followed) = &mut self.followed {
@@ -666,6 +717,25 @@ impl QuestionsState {
             self.said = Said::Open(said::open(followed));
             self.log.hears(&followed.over);
         }
+    }
+
+    /// That nobody reads my last answer, when `message` is the first that says so. What ended while nobody was heard is in
+    /// the log alone.
+    fn nobody_reads(&self, message: &QuestionsMessage) -> Option<QuestionsEvent> {
+        let StreamMessage::Change(change) = message else {
+            return None;
+        };
+        let QuestionsChange::QuestionLeft { over } = &change.change else {
+            return None;
+        };
+        let id = &over.question.id;
+        let known = self.followed.as_ref().and_then(|it| it.over(id));
+        let is_said =
+            known.is_some_and(|it| it.nobody_reads() && it.last_answer() == over.last_answer());
+        (over.nobody_reads() && !is_said).then(|| QuestionsEvent::NobodyReads {
+            question: id.clone(),
+            address: over.question.asker.address.clone(),
+        })
     }
 
     fn hears_what_waits(&mut self, now: Timestamp) -> Vec<QuestionsEvent> {
@@ -688,8 +758,17 @@ impl QuestionsState {
         let over = self.followed.iter().flat_map(|it| &it.over);
         // One that is asked again under its ID is open, whatever became of it before.
         let over = over.filter(|it| !known.waits.contains(&it.question.id));
+        known.last_at = over
+            .clone()
+            .filter_map(|it| Some((it.question.id.clone(), it.last_answer()?.at)))
+            .collect();
         known.over = over
-            .map(|it| (it.question.id.clone(), said::counts(it)))
+            .map(|it| {
+                (
+                    it.question.id.clone(),
+                    it.counts().map(<[PartGiven]>::to_vec),
+                )
+            })
             .collect();
         self.tells(AnswersInput::Heard(known), now)
     }
@@ -707,20 +786,40 @@ impl QuestionsState {
                     let answer = mine.to(id);
                     answer.is_some_and(|it| it.is == AnswerIs::Sent)
                 };
-                self.writing.retain(|id, _| !is_sent(id));
+                // One that was sent before stays so, and what I wrote since is another answer.
+                let was_sent = |id: &QuestionId| {
+                    let answer = self.mine.to(id);
+                    answer.is_some_and(|it| it.is == AnswerIs::Sent)
+                };
+                self.writing.retain(|id, _| was_sent(id) || !is_sent(id));
                 self.answered
                     .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
                 None
             }
-            AnswersEvent::Answer { question, given } => {
-                Some(QuestionsEvent::Answer { question, given })
-            }
-            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LogAsked(ReadLog {
-                before: Some(question),
-            })),
-            AnswersEvent::NotSent { question, reason } => {
+            AnswersEvent::Answer {
+                question,
+                given,
+                instead_of,
+            } => Some(QuestionsEvent::Answer {
+                question,
+                given,
+                instead_of,
+            }),
+            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LooksUp { question }),
+            AnswersEvent::NotSent {
+                question,
+                reason,
+                another,
+            } => {
                 self.can_be_written_again(&question);
+                // Its session may be gone, and "Change" with it, so what I said is nowhere else.
+                let reason = match another {
+                    Some(given) => {
+                        words::not_changed(self.question(&question).as_ref(), &given, &reason)
+                    }
+                    None => reason,
+                };
                 Some(QuestionsEvent::NotAnswered { question, reason })
             }
             AnswersEvent::Dropped {
@@ -733,7 +832,22 @@ impl QuestionsState {
                 let reason = words::dropped(known.as_ref(), &given, counts.as_deref());
                 Some(QuestionsEvent::NotAnswered { question, reason })
             }
-            AnswersEvent::TookBack { question } => {
+            AnswersEvent::TookBack {
+                question,
+                was: Was::AnotherAnswer,
+            } => {
+                self.can_be_written_again(&question);
+                if self.shown == Shown::List {
+                    self.filter = Filter::Decided;
+                    self.log.select(ItemId::Question(question.clone()));
+                    self.begins_to_change(&question);
+                }
+                None
+            }
+            AnswersEvent::TookBack {
+                question,
+                was: Was::TheAnswer,
+            } => {
                 self.can_be_written_again(&question);
                 self.filter = Filter::Open;
                 // One that was for later has no row until now.
@@ -749,6 +863,68 @@ impl QuestionsState {
         if let Some(writing) = self.writing.get_mut(question) {
             writing.is_back();
         }
+    }
+
+    fn begins_to_change(&mut self, question: &QuestionId) {
+        let mut rows = self.log.rows().iter();
+        let row = rows.find(|it| it.question.id == ItemId::Question(question.clone()));
+        let ended = row.and_then(|it| match &it.is {
+            RowIs::Decided(ended) => Some(ended),
+            RowIs::Open { .. } | RowIs::Left => None,
+        });
+        self.changing = ended.and_then(|ended| {
+            let last = ended.last_answer.as_ref()?;
+            Some(Changing {
+                question: question.clone(),
+                instead_of: last.clone(),
+                told: ended.is_told_the_last().then(|| last.given.clone()),
+            })
+        });
+    }
+
+    /// Whether I can give another answer to the question of `row`: its agent has one of mine, which can be undone, and its
+    /// session is there to be told.
+    fn another(&self, row: &RowView) -> Another {
+        let (ItemId::Question(id), RowIs::Decided(ended)) = (&row.question.id, &row.is) else {
+            return Another::NotOffered;
+        };
+        if self.changing.as_ref().is_some_and(|it| it.question == *id) {
+            return Another::IsWritten;
+        }
+        let mut sessions = self.sessions.iter().flat_map(|it| &it.sessions);
+        let session = sessions.find(|it| it.id == row.question.asker.session);
+        // One in no workspace has no address, so no mail reaches it.
+        let has_mail = session.is_some_and(|it| matches!(it.place, Place::Workspace { .. }));
+        let is_offered = has_mail
+            && ended.last_answer.is_some()
+            && row.question.kind() == Kind::Question
+            && !self.mine.to(id).is_some_and(is_under_way);
+        match is_offered {
+            true => Another::Offered,
+            false => Another::NotOffered,
+        }
+    }
+
+    /// The rows of what is decided, with what I am changing.
+    fn decided(&self) -> Vec<RowView> {
+        let mut rows = self.log.rows().to_vec();
+        for row in &mut rows {
+            row.another = self.another(row);
+            if let ItemId::Question(id) = &row.question.id {
+                let mine = self.mine.to(id);
+                let mine = mine.filter(|it| it.instead_of.is_some() && is_under_way(it));
+                row.mine = mine.cloned();
+            }
+        }
+        rows
+    }
+
+    /// What I am changing is what I am at, or I left it.
+    fn leaves_a_change_out_of_sight(&mut self) {
+        let is_in_sight = self.filter == Filter::Decided && self.shows_the_question();
+        let at = self.log.selected().filter(|_| is_in_sight);
+        self.changing
+            .take_if(|it| at != Some(&ItemId::Question(it.question.clone())));
     }
 
     /// The question that a key answers at `now`, if one does.
@@ -784,17 +960,31 @@ impl QuestionsState {
         let given = with(&mut writing, &question);
         if given.is_none() && writing.part != part {
             let question = id.clone();
-            self.did.push(Did::Part { question, part });
+            self.parts.push(AnsweredPart { question, part });
         }
         self.writing.insert(id.clone(), writing);
         let given = given?;
-        self.did.push(Did::Answer(id.clone()));
+        let changing = self.changing.take();
+        if let Some(told) = changing.as_ref().and_then(|it| it.told.as_ref())
+            && is_the_same(&given, told)
+        {
+            self.forgets_what_i_wrote(&id);
+            return None;
+        }
         self.answered.insert(id.clone(), question);
-        self.open.go_to_the_next_open();
+        if changing.is_none() {
+            self.open.go_to_the_next_open();
+        }
         Some(Wants::Answer(AnswerCommand::Give {
             question: id,
             given,
+            instead_of: changing.map(|it| it.instead_of.at),
         }))
+    }
+
+    fn forgets_what_i_wrote(&mut self, id: &QuestionId) {
+        self.writing.remove(id);
+        self.parts.retain(|it| it.question != *id);
     }
 
     fn comes_to(&mut self, shown: Shown) {
@@ -906,12 +1096,25 @@ impl QuestionsState {
                     self.writing.insert(id, writing);
                 }
             }
+            QuestionsCommand::Change => {
+                let row = self.selected().filter(|_| self.shows_the_question())?;
+                if row.another == Another::Offered
+                    && let ItemId::Question(id) = row.question.id.clone()
+                {
+                    self.begins_to_change(&id);
+                }
+            }
+            QuestionsCommand::LeaveChange => {
+                let changing = self.changing.take()?;
+                self.forgets_what_i_wrote(&changing.question);
+            }
+            // Its agent has an answer, so nothing waits for me until later.
+            QuestionsCommand::Later if self.changing.is_some() => {}
             QuestionsCommand::Later => {
                 let ItemId::Question(question) = self.takes_an_answer(now)?.id.clone() else {
                     return None;
                 };
                 self.open.go_to_the_next_open();
-                self.did.push(Did::Answer(question.clone()));
                 let later = AnswerCommand::Later { question };
                 return Some(Wants::Answer(later));
             }
@@ -937,12 +1140,7 @@ impl QuestionsState {
                     self.writing.insert(id, writing);
                 }
             }
-            QuestionsCommand::TakeBackTheLast => {
-                if self.takes_a_part_back() || self.has_only_a_part_out_of_sight() {
-                    return None;
-                }
-                return Some(Wants::Answer(AnswerCommand::TakeBackTheLast));
-            }
+            QuestionsCommand::TakeBackAPart(question) => self.takes_a_part_back(&question),
             QuestionsCommand::TakeBack(ItemId::Question(question)) => {
                 return Some(Wants::Answer(AnswerCommand::TakeBack { question }));
             }
@@ -1010,6 +1208,7 @@ impl QuestionsState {
     }
 
     fn renew(&mut self, list: Listing) {
+        self.leaves_a_change_out_of_sight();
         let (now, not_known): (&[_], _) = match &self.said {
             Said::Open(open) => (open, None),
             Said::NotYet => (&[], Some(NotKnown::NotSaidYet)),
@@ -1034,7 +1233,7 @@ impl QuestionsState {
                 }
                 (rows, self.open.selected())
             }
-            Filter::Decided => (self.log.rows().to_vec(), self.log.selected()),
+            Filter::Decided => (self.decided(), self.log.selected()),
         };
         let is_at_later = self.filter == Filter::Open && self.open.is_at_later();
         let is_at_none = self.filter == Filter::Open && selected.is_none() && !is_at_later;
@@ -1084,8 +1283,31 @@ impl QuestionsState {
             writing: None,
             field: Field::HasNot,
             answered_last: self.mine.last().cloned().map(ItemId::Question),
+            leaves: self.leaves_unseen(&rows),
             rows,
         };
+    }
+
+    /// The last answer that did not leave yet, unless one of `rows` tells me of it. It is the one that `⌘Z` takes back, so an
+    /// older one waits until it is the last.
+    fn leaves_unseen(&self, rows: &[RowView]) -> Option<Leaves> {
+        let rows = match self.shown {
+            Shown::List | Shown::Briefing => rows,
+            Shown::BehindAnotherPlace | Shown::Away => &[],
+        };
+        let is_seen = |id: &QuestionId| {
+            let mut rows = rows.iter();
+            rows.any(|it| it.mine.is_some() && it.question.id == ItemId::Question(id.clone()))
+        };
+        let (last, older) = self.mine.held().split_last()?;
+        if is_seen(last) {
+            return None;
+        }
+        Some(Leaves {
+            question: self.answered.get(last)?.clone(),
+            mine: self.mine.to(last)?.clone(),
+            others: older.iter().filter(|it| !is_seen(it)).count(),
+        })
     }
 
     fn how_many_wait(&self) -> usize {
@@ -1116,67 +1338,74 @@ impl QuestionsState {
         })
     }
 
-    /// Goes back to the part that I answered last, when I did nothing after it.
-    fn takes_a_part_back(&mut self) -> bool {
-        if !self.shows_the_question() {
-            return false;
+    /// What its agent has, while I give another answer.
+    pub(crate) fn is_changing(&self) -> bool {
+        self.changing.is_some()
+    }
+
+    /// Goes back to the part of `question` that I answered last.
+    fn takes_a_part_back(&mut self, question: &QuestionId) {
+        let last = self.parts.iter().rposition(|it| it.question == *question);
+        let Some(last) = last.filter(|_| self.takes_a_part(question)) else {
+            return;
+        };
+        let AnsweredPart { part, .. } = self.parts.remove(last);
+        if let Some(writing) = self.writing.get_mut(question) {
+            writing.takes_back(part);
         }
-        while let Some(did) = self.did.last().cloned() {
-            match did {
-                Did::Answer(question) if self.is_there_to_take_back(&question) => return false,
-                Did::Answer(_) => {
-                    self.did.pop();
-                }
-                Did::Part { question, part } => {
-                    self.did.pop();
-                    let id = ItemId::Question(question.clone());
-                    let mut rows = self.open.rows().iter();
-                    let can = rows.any(|it| it.question.id == id && it.takes_an_answer());
-                    if can && let Some(writing) = self.writing.get_mut(&question) {
-                        writing.takes_back(part);
-                        self.filter = Filter::Open;
-                        self.open.select(&id);
-                        return true;
-                    }
-                }
+        if !self.is_being_changed(question) {
+            self.filter = Filter::Open;
+            self.open.select(&ItemId::Question(question.clone()));
+        }
+    }
+
+    fn is_being_changed(&self, question: &QuestionId) -> bool {
+        let changing = self.changing.as_ref();
+        changing.is_some_and(|it| it.question == *question)
+    }
+
+    /// Whether I can answer a part of `question` anew now.
+    fn takes_a_part(&self, question: &QuestionId) -> bool {
+        let mut rows = self.open.rows().iter();
+        self.is_being_changed(question)
+            || rows.any(|it| {
+                it.question.id == ItemId::Question(question.clone()) && it.takes_an_answer()
+            })
+    }
+
+    /// What `⌘Z` is about of all that I answered: the parts of questions, and then the answers, the last one that I gave of
+    /// each at the end.
+    pub fn answers_to_take_back(&self) -> Vec<AnswerStep> {
+        let mut steps: Vec<AnswerStep> = Vec::new();
+        for AnsweredPart { question, .. } in &self.parts {
+            let nth = steps.iter().filter(|it| it.question == *question).count();
+            let sight = match self.takes_a_part(question) {
+                true => self.sight_of_the_parts(),
+                false => Sight::Away,
+            };
+            steps.push(AnswerStep {
+                question: question.clone(),
+                stands: AnswerStands::Part { nth, sight },
+            });
+        }
+        let in_the_line = self.view.leaves.as_ref().map(|it| &it.question.id);
+        steps.extend(self.answers.to_take_back().into_iter().map(|mut step| {
+            let id = ItemId::Question(step.question.clone());
+            if step.stands == AnswerStands::Held && in_the_line == Some(&id) {
+                step.stands = AnswerStands::HeldInTheLine;
             }
+            step
+        }));
+        steps
+    }
+
+    /// Whether I see the question of a part that I would go back to.
+    fn sight_of_the_parts(&self) -> Sight {
+        match self.shown {
+            _ if self.shows_the_question() => Sight::Here,
+            Shown::List | Shown::Briefing => Sight::AtTheOthers,
+            Shown::BehindAnotherPlace | Shown::Away => Sight::Away,
         }
-        false
-    }
-
-    /// Whether `⌘Z` is about my answer to `question`, also when it is too late. One that was dropped is over.
-    fn is_there_to_take_back(&self, question: &QuestionId) -> bool {
-        let mine = self.mine.to(question);
-        mine.is_some_and(|it| it.is != AnswerIs::Dropped)
-    }
-
-    /// Whether `⌘Z` does something on the screens, or says why not.
-    pub(crate) fn takes_something_back(&self) -> bool {
-        match self.shows_the_question() {
-            true => self.did_a_part_last() || self.takes_an_answer_back(),
-            false => !self.has_only_a_part_out_of_sight() && self.takes_an_answer_back(),
-        }
-    }
-
-    /// Whether what I did last is a part of a question that the table does not show, and no answer is held.
-    fn has_only_a_part_out_of_sight(&self) -> bool {
-        let is_in_the_table = self.shown == Shown::List && !self.shows_the_question();
-        is_in_the_table && self.did_a_part_last() && self.mine.last().is_none()
-    }
-
-    fn did_a_part_last(&self) -> bool {
-        let mut did = self.did.iter().rev();
-        // An answer that I have back, or that was dropped, hides nothing that I did before it.
-        let last = did.find(|it| match it {
-            Did::Part { .. } => true,
-            Did::Answer(question) => self.is_there_to_take_back(question),
-        });
-        matches!(last, Some(Did::Part { .. }))
-    }
-
-    /// The same from anywhere.
-    pub(crate) fn takes_an_answer_back(&self) -> bool {
-        self.mine.last().is_some() || self.mine.has_just_left()
     }
 
     fn says_how_many_wait(&mut self) -> Option<QuestionsEvent> {
@@ -1204,17 +1433,16 @@ impl From<DecidedQuestion> for RowView {
             mine: None,
             ended: None,
             section: None,
+            another: Another::NotOffered,
         }
     }
 }
 
-/// Something I did, which can be taken back.
+/// A part of a question that I answered, before I went on to another one of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Did {
-    /// I answered this part of a question, and went on to another one of it.
-    Part { question: QuestionId, part: usize },
-    /// I answered it, or left it for later.
-    Answer(QuestionId),
+struct AnsweredPart {
+    question: QuestionId,
+    part: usize,
 }
 
 /// What comes of something I did.

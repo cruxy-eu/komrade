@@ -7,11 +7,13 @@ mod listing;
 mod marking;
 mod my_mail;
 mod sending;
+mod waiting;
+mod waking;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{Address, MailMark, MessageId, SafehouseId, SessionId};
+use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId, SessionId};
 
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
@@ -26,7 +28,7 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
-use crate::text::RequestId;
+use crate::waking::Waiter;
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
@@ -37,6 +39,8 @@ use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
+use waiting::LookedAt;
+use waking::{Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
 
 /// How much there may be of what. I am held by none of the counts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,6 +142,11 @@ pub enum Output {
         position: u64,
         filed: Box<Filed>,
     },
+    /// A message was kept, or may have been although its save failed. Those of them who wait for mail look again, and
+    /// nobody else has to.
+    LookAgain {
+        who: Vec<Writer>,
+    },
     /// What [`Request::Mine`] is answered may be another one now.
     MyMailChanged,
 }
@@ -227,8 +236,15 @@ pub struct WalkieTalkie {
     sends: BTreeMap<SessionId, VecDeque<DateTime<Utc>>>,
     /// What the agent of each session was given and is not known to have read.
     given: BTreeMap<SessionId, Given>,
+    /// Who waits last to wake the agent of each session.
+    waiters: BTreeMap<SessionId, Waiter>,
+    /// When a hook of the agent of each session was heard last.
+    heard: BTreeMap<SessionId, DateTime<Utc>>,
+    /// The agents that could not be woken when that was asked last, each with since when.
+    cannot_be_woken: BTreeMap<SessionId, DateTime<Utc>>,
     /// The sessions for whom nothing is unread, each with whose mail it reads.
     nothing_for: BTreeMap<SessionId, BTreeSet<Holder>>,
+    looked_at: BTreeMap<SessionId, LookedAt>,
     addresses: AddressesAsOf,
     waiting: VecDeque<Asked>,
     doing: Option<(Ticket, Box<Stage>)>,
@@ -268,6 +284,9 @@ enum Stage {
     ToLook {
         by: Writer,
     },
+    ToWeigh {
+        by: Writer,
+    },
     ToLookForReplies {
         message: MessageId,
         by: Writer,
@@ -284,6 +303,7 @@ enum Stage {
         first: BTreeSet<MessageId>,
     },
     ToDeliver(Delivering),
+    ToWake(Waking),
     ToDeliverMessages {
         delivering: Delivering,
         mailboxes: Mailboxes,
@@ -360,7 +380,11 @@ impl WalkieTalkie {
             fresh,
             sends: BTreeMap::new(),
             given: BTreeMap::new(),
+            waiters: BTreeMap::new(),
+            heard: BTreeMap::new(),
+            cannot_be_woken: BTreeMap::new(),
             nothing_for: BTreeMap::new(),
+            looked_at: BTreeMap::new(),
             addresses: AddressesAsOf::default(),
             waiting: VecDeque::new(),
             doing: None,
@@ -398,6 +422,9 @@ impl WalkieTalkie {
             }
             Input::SessionEnded { session } => {
                 self.given.remove(&session);
+                self.waiters.remove(&session);
+                self.heard.remove(&session);
+                self.cannot_be_woken.remove(&session);
                 self.sends.remove(&session);
                 self.other_addresses();
             }
@@ -407,7 +434,7 @@ impl WalkieTalkie {
             && let Some(asked) = self.waiting.pop_front()
         {
             let ticket = asked.ticket;
-            let step = self.begin(asked);
+            let step = self.begin(asked, now, &mut outputs);
             self.take(ticket, step, &mut outputs);
         }
         outputs
@@ -438,7 +465,7 @@ impl WalkieTalkie {
         }
     }
 
-    fn begin(&mut self, asked: Asked) -> Step {
+    fn begin(&mut self, asked: Asked, now: DateTime<Utc>, outputs: &mut Vec<Output>) -> Step {
         let Asked {
             actor,
             addresses,
@@ -457,13 +484,29 @@ impl WalkieTalkie {
                 addresses,
             }),
             Request::Check(check) => begin_check(actor, addresses, check),
-            Request::LookFor(sought) => begin_look(actor, addresses, sought),
+            Request::LookFor(sought) => {
+                self.looks_at(&actor, &addresses);
+                begin_look(actor, addresses, sought)
+            }
             Request::Take {
                 take,
                 speaks,
                 addresses: as_of,
-            } => begin_delivery(actor, addresses, take, speaks, as_of),
+            } => {
+                outputs.extend(self.hears(&actor, &take, &speaks, now));
+                // Whoever waits to wake this agent does not look itself when this finds nothing.
+                self.looks_at(&actor, &addresses);
+                begin_delivery(actor, addresses, take, speaks, as_of)
+            }
             Request::Printed(printed) => self.printed(&actor, &printed),
+            Request::Wake {
+                wait,
+                addresses: as_of,
+            } => {
+                self.looks_at(&actor, &addresses);
+                begin_waking(actor, addresses, wait, as_of)
+            }
+            Request::IsWorthATurn => begin_whether_it_is_worth_a_turn(&actor, addresses),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
             Request::Hear(hear) => self.begin_hear(actor, addresses, hear),
@@ -510,6 +553,10 @@ impl WalkieTalkie {
                 },
                 Loaded::Messages(messages),
             ) => self.delivered(delivering, mailboxes, give, messages, now),
+            (Stage::ToWake(waking), Loaded::Mailboxes(mailboxes)) => {
+                self.wake(waking, mailboxes, now)
+            }
+            (Stage::ToWeigh { by }, Loaded::Mailboxes(mailboxes)) => weighed(&by, mailboxes),
             (Stage::ToLook { by }, Loaded::Mailboxes(mailboxes)) => {
                 let given = match &by {
                     Writer::Me => None,
@@ -584,6 +631,13 @@ impl WalkieTalkie {
         now: DateTime<Utc>,
     ) -> Step {
         let mine = stage.mine();
+        let look_again = if let Stage::KeepSent { filed, .. } = &stage {
+            let [_, to] = &filed.ends;
+            let who = self.who_reads(to);
+            Some(Output::LookAgain { who })
+        } else {
+            None
+        };
         let step = match (stage, saved) {
             (
                 Stage::KeepSent {
@@ -658,13 +712,16 @@ impl WalkieTalkie {
                 reason: "something was kept that nobody asked to keep".to_owned(),
             })),
         };
-        match (step, mine) {
+        match step {
             // Also when the save failed: it may have been kept all the same, and the next try then finds nothing to change.
-            (Step::Done(answer, mut said), Mine::Changed) => {
-                said.push(Output::MyMailChanged);
+            Step::Done(answer, mut said) => {
+                said.extend(look_again);
+                if mine == Mine::Changed {
+                    said.push(Output::MyMailChanged);
+                }
                 Step::Done(answer, said)
             }
-            (step, _) => step,
+            step => step,
         }
     }
 }
@@ -684,9 +741,11 @@ impl Stage {
             | Self::ToCheck(_)
             | Self::ToHandOverReplies { .. }
             | Self::ToLook { .. }
+            | Self::ToWeigh { .. }
             | Self::ToLookForReplies { .. }
             | Self::ToHandOver { .. }
             | Self::ToDeliver(_)
+            | Self::ToWake(_)
             | Self::ToDeliverMessages { .. }
             | Self::ToList(_)
             | Self::List { .. }
@@ -741,9 +800,13 @@ impl Stage {
                     error: not_checked(reason),
                 }))
             }
+            Self::ToWake(_) => Answer::Woken(Err(DeliveryError::Mail {
+                error: not_checked(reason),
+            })),
             Self::ToLook { .. } | Self::ToLookForReplies { .. } => {
                 Answer::LookedFor(Err(not_checked(reason)))
             }
+            Self::ToWeigh { .. } => Answer::IsWorthATurn(Err(not_checked(reason))),
             Self::ToList(_) | Self::List { .. } => {
                 Answer::Listed(Err(ListError::NotRead { reason }))
             }

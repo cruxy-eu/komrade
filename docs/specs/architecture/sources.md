@@ -394,8 +394,7 @@ A subject stream has the same messages, the same backlog and the same count of f
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so it stays.
 - **A diff is read between the merge base and the head**, as a forge shows it.
 - **A fetch happens when someone looks**: when a review screen opens on a head the clone does not have, and when that head moves while the screen is open.
-  For the unread pull requests of the inbox, review fetches ahead, as many as `fetch_ahead` says, so they open at once and work on a train.
-  [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
+  For the unread pull requests of the inbox, review [fetches ahead](../domains/reviewing.md#content), as many as `review.fetch_ahead` says, so they open at once and work on a train.
 - **Without the internet**, every head that was fetched has its diff, and what is new since my last look.
   A head that was never fetched says so.
 - **A pull request from a fork has its head in the same place**, so its diff is read the same way.
@@ -420,7 +419,7 @@ Tom decided that it shows its diff too.
   Since 2026-12-07 it is unread like any other, because its source states its head, and with a pull request the screen shows the [head](../domains/changes.md#heads) that HQ follows with.
 
 This revises "nothing reads the git state of a worktree", for commits alone.
-[Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan builds it.
+[Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and it is [built](../plan.md#what-is-built).
 
 ## 5. What changes in what is merged
 
@@ -542,7 +541,7 @@ Tom answered these on [the data-flow page](../review-data-flow.html), on 2026-12
 |---|---|
 | Is it right that GitHub goes stale while a screen stays open and I do nothing? | Yes. GitHub is asked on events alone, and the inbox says `as of 14:02`. |
 | Which pull requests ask for my review: the ones that name me, or also the ones that name a team I am in? | The ones that name me. |
-| May review fetch the commits of unread pull requests before I open them? | Yes, 10 of them. [Where that number is set](../open-questions.md#where-fetch_ahead-is-set) is open. |
+| May review fetch the commits of unread pull requests before I open them? | Yes, 10 of them, until `review.fetch_ahead` says another number. |
 | Should following the inbox wake the overview? | No, not now. |
 | May review keep its own bare clone of a repository, for its diffs? | Yes. |
 | How does HQ say which review is open? | By following the stream of that change. |

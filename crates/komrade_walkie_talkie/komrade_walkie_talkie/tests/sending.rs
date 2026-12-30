@@ -6,6 +6,7 @@ use common::{
     API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying, request_id,
     safehouse_id, workspace,
 };
+use komrade_kernel::SessionId;
 use komrade_walkie_talkie::{
     Actor, AddressesError, Body, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
     Reaches, Reference, SendError, SendMessage, Sent, Stands, WalkieTalkieEvent, Wanted, Writer,
@@ -26,6 +27,7 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
             safehouse: safehouse_id(1),
             to: API.parse().unwrap(),
             reaches: Reaches::Session(API.parse().unwrap()),
+            reader: Some(SessionId::from(API)),
         })
     );
     let kept = mail.store.message(&message_id(1)).await.unwrap().unwrap();
@@ -41,6 +43,7 @@ async fn a_message_opens_a_safehouse_and_waits_for_its_recipient() {
             WalkieTalkieEvent::MessageSent(moved) => ("sent", Some(moved.kind)),
             WalkieTalkieEvent::MessageArrived(moved) => ("arrived", Some(moved.kind)),
             WalkieTalkieEvent::MessageHandedOver { .. } => ("handed over", None),
+            WalkieTalkieEvent::AgentWentOn { .. } => ("went on", None),
         })
         .collect();
     assert_eq!(

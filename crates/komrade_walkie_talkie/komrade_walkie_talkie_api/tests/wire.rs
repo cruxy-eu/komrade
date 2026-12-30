@@ -11,8 +11,8 @@ use komrade_walkie_talkie_api::{
     MessagesError, MessagesOf, Moment, MyMail, MyMailChange, Newest, NewestChange, NotMarked, Only,
     Opener, Reaches, Read, ReadError, ReadSafehouse, RepliedTo, Reply, Rest, Scope, Send,
     SendError, SendKind, Sent, Since, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Unread,
-    UnreadMessage, WaitForMail, Waited, WaitsForMain, WalkieTalkieOperation, WorkspaceNotKnown,
-    Writer,
+    UnreadMessage, WaitForMail, WaitToWake, Waited, WaitsForMain, Wake, WalkieTalkieOperation,
+    WorkspaceNotKnown, Writer,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -104,6 +104,7 @@ fn name(operation: &WalkieTalkieOperation) -> &'static str {
         WalkieTalkieOperation::WaitForMail(_) => WaitForMail::NAME,
         WalkieTalkieOperation::TakeDelivery(_) => TakeDelivery::NAME,
         WalkieTalkieOperation::DeliveryPrinted(_) => DeliveryPrinted::NAME,
+        WalkieTalkieOperation::WaitToWake(_) => WaitToWake::NAME,
         WalkieTalkieOperation::Safehouses(_) => ListSafehouses::NAME,
         WalkieTalkieOperation::Read(_) => Read::NAME,
         WalkieTalkieOperation::Messages(_) => ListMessages::NAME,
@@ -116,6 +117,19 @@ fn agent() -> AgentProcess {
         run: "run-1".to_owned(),
         process: 4711,
     }
+}
+
+#[test]
+fn whoever_waits_to_wake_an_agent_is_told_whose_mail_it_is_or_to_go() {
+    let now = Wake::Now {
+        address: "claude@kp/0.19/main".parse().unwrap(),
+    };
+    travels(
+        &now,
+        json!({ "is": "now", "address": "claude@kp/0.19/main" }),
+    );
+    travels(&Wake::NotYet, json!({ "is": "not-yet" }));
+    travels(&Wake::LetGo, json!({ "is": "let-go" }));
 }
 
 #[test]
@@ -297,6 +311,17 @@ fn every_operation_is_its_name_and_its_keys() {
             json!({
                 "operation": "delivery-printed", "agent": { "run": "run-1", "process": 4711 },
                 "taken": 81_230_044, "order": 81_231_502,
+            }),
+        ),
+        (
+            request(&WaitToWake {
+                agent: agent(),
+                conversation: "7c41e0b2".to_owned(),
+                since: 81_230_044,
+            }),
+            json!({
+                "operation": "wait-to-wake", "agent": { "run": "run-1", "process": 4711 },
+                "conversation": "7c41e0b2", "since": 81_230_044,
             }),
         ),
         (
@@ -556,6 +581,18 @@ fn what_was_sent_has_the_whole_address_and_who_reads_it() {
         json(
             "claude@kp/api",
             json!({ "state": "session-without-address", "session": "claude@kp/api" }),
+        ),
+    );
+    travels(
+        &sent(
+            "claude@kp/api",
+            Reaches::NoAgent {
+                session: "claude@kp/api".parse().unwrap(),
+            },
+        ),
+        json(
+            "claude@kp/api",
+            json!({ "state": "no-agent", "session": "claude@kp/api" }),
         ),
     );
     let later = json("kp/api", json!({ "state": "a-crowd", "of": 7 }));

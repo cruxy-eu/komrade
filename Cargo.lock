@@ -6223,6 +6223,8 @@ dependencies = [
  "komrade_questions",
  "komrade_questions_conformance",
  "komrade_review",
+ "komrade_review_conformance",
+ "komrade_review_diff",
  "komrade_session",
  "komrade_session_conformance",
  "komrade_session_files",
@@ -6395,6 +6397,7 @@ dependencies = [
  "komrade_logging",
  "komrade_questions",
  "komrade_review",
+ "komrade_review_diff",
  "komrade_review_inbox",
  "komrade_review_memory",
  "komrade_review_server",
@@ -6523,6 +6526,7 @@ dependencies = [
  "futures",
  "gpui-component",
  "gpui-pre",
+ "gpui-pre-apple",
  "gpui-pre-platform",
  "komrade_control_api",
  "komrade_control_client",
@@ -6533,7 +6537,6 @@ dependencies = [
  "komrade_hq_inbox",
  "komrade_hq_mail",
  "komrade_hq_questions",
- "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_start",
  "komrade_hq_terminal",
@@ -6549,8 +6552,10 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_client",
  "komrade_sessions_server",
+ "komrade_walkie_talkie",
  "komrade_walkie_talkie_api",
  "komrade_walkie_talkie_client",
+ "komrade_walkie_talkie_server",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
  "objc2 0.6.4",
@@ -6569,6 +6574,7 @@ dependencies = [
 name = "komrade_hq_change"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
@@ -6578,6 +6584,7 @@ dependencies = [
  "komrade_review_api",
  "komrade_review_diff",
  "komrade_workspaces_api",
+ "pulldown-cmark",
 ]
 
 [[package]]
@@ -6604,7 +6611,6 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
- "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
@@ -6628,16 +6634,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "komrade_hq_replies"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "komrade_hq_shell",
- "komrade_kernel",
- "komrade_walkie_talkie_api",
-]
-
-[[package]]
 name = "komrade_hq_shell"
 version = "0.1.0"
 dependencies = [
@@ -6653,7 +6649,6 @@ dependencies = [
 name = "komrade_hq_start"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "gpui-component",
  "gpui-pre",
  "komrade_agents",
@@ -6713,6 +6708,7 @@ name = "komrade_journal_client"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_control_api",
  "komrade_control_client",
  "komrade_journal_api",
  "komrade_kernel",
@@ -6908,10 +6904,12 @@ dependencies = [
 name = "komrade_review"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "chrono",
  "exn",
  "komrade_kernel",
  "komrade_review_diff",
+ "komrade_text",
  "thiserror 2.0.17",
 ]
 
@@ -6942,9 +6940,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_review",
+ "komrade_review_diff",
+]
+
+[[package]]
 name = "komrade_review_diff"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "thiserror 2.0.17",
 ]
 
@@ -6993,6 +7002,7 @@ dependencies = [
  "exn",
  "komrade_kernel",
  "komrade_review",
+ "komrade_review_conformance",
  "komrade_review_inbox",
  "tokio",
 ]
@@ -7001,6 +7011,7 @@ dependencies = [
 name = "komrade_review_server"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "chrono",
  "exn",
  "komrade_control_api",
@@ -7010,6 +7021,7 @@ dependencies = [
  "komrade_review",
  "komrade_review_api",
  "komrade_review_client",
+ "komrade_review_diff",
  "komrade_review_inbox",
  "komrade_review_memory",
  "tempfile",
@@ -9808,6 +9820,17 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]

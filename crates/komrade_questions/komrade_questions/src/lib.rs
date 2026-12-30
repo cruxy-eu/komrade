@@ -16,6 +16,7 @@
 //! | [`Facts`] | What its agent says around it: what waits for it, and whether it can be undone. |
 //! | [`Given`], [`PartGiven`] | An answer: numbers, own words or both, for each part. |
 //! | [`Over`], [`How`] | A question that ended, and how. |
+//! | [`Change`] | What I said later in the place of an answer that its agent was told. |
 //! | [`KeptQuestion`], [`LogPage`] | A question as it is kept, and a part of the decision log. |
 //! | [`Letter`], [`Couriers`] | My answer as a message, for an agent whose command is gone, and who brings it. |
 //! | [`InTerminal`] | An agent that stands still in its terminal, and of which no question is on the list. |
@@ -25,6 +26,7 @@
 
 mod asked;
 mod asker;
+mod changing;
 mod given;
 mod keeping;
 mod kept;
@@ -41,17 +43,18 @@ pub use asker::{
     AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, Standing, StandsStillOn,
     StillAsks,
 };
+pub use changing::{Change, InsteadOf, Reached, Reaches};
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use keeping::Keeping;
 pub use kept::{
     KeptQuestion, KeptQuestionError, LoadedQuestions, LogPage, LogRow, QuestionStore,
     QuestionStoreError, QuestionStores,
 };
-pub use letter::{Couriers, Letter, Mailed};
+pub use letter::{Couriers, Letter, LetterId, Mailed, WhichAnswer};
 #[cfg(feature = "memory")]
 pub use memory::MemoryQuestionStore;
 pub use questions::{
-    AnswerError, Ask, AskError, DialogEnded, DialogOpened, EndedWith, How, Input, Now,
+    AnswerError, Answered, Ask, AskError, DialogEnded, DialogOpened, EndedWith, How, Input, Now,
     OpenQuestion, Output, Over, Question, Questions, QuestionsConfig, QuestionsEvent, Replied,
     Sent, StandStill, Terminals, Waited, Watched,
 };

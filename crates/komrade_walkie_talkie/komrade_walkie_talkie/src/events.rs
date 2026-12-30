@@ -18,6 +18,9 @@ pub enum WalkieTalkieEvent {
         session: Option<SessionId>,
         at: DateTime<Utc>,
     },
+    /// The agent of `session` is in a turn, and [could not be woken](crate::WalkieTalkie::cannot_be_woken) for its mail
+    /// before.
+    AgentWentOn { session: SessionId },
 }
 
 /// A message that went from one address to another.

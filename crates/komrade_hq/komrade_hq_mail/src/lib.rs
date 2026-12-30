@@ -3,7 +3,7 @@
 //! `docs/specs/domains/hq.md` describes it. [`MailState`] holds my mailbox as the daemon says it, and a list of
 //! safehouses for the place and for the tab of each workspace, with the messages of the selected one. It sends nothing and
 //! asks nobody: what has to be followed, asked or told is an event, which the app carries out. What I write is
-//! an event too: the app holds it in `komrade_hq_replies`, for every feature, and hands it back.
+//! an event too: the app holds it in [`replies`] and hands it back.
 //!
 //! | Type | Is |
 //! |---|---|
@@ -15,6 +15,7 @@
 //! | [`QuestionId`] | Which question an answer is for. |
 //! | [`MailView`], [`ListView`], [`RowView`], [`OpenView`] | What the window shows, as plain values. |
 //! | [`ReplyView`], [`ReplyAt`], [`ReplyTo`] | What I can send to a message, and where the keys are. |
+//! | [`replies`] | What I wrote and did not send yet, and sending it once. |
 //! | [`talk`] | Which messages go on from the one before, what is said over the others, and what of a text is code. |
 //! | [`COMMANDS`], [`FIELD_KEYS`] | The commands of the mail by their names, with their keys and when each can be done, and the keys that leave its search field. |
 //! | [`is_whole`] | Whether a message is in sight, by its place on the screen. |
@@ -28,6 +29,7 @@ mod commands;
 pub mod fixtures;
 mod list;
 mod reading;
+pub mod replies;
 mod state;
 pub mod talk;
 #[cfg(all(feature = "ui", target_os = "macos"))]

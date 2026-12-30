@@ -194,6 +194,7 @@ async fn mail_to_a_name_that_nobody_has_now_reaches_nobody() {
         let mut again = sent.unwrap();
         if before == "ended" {
             again.reaches = Reaches::SessionEnded(MAIN.parse().unwrap());
+            again.reader = None;
         }
         assert_eq!(mail.send(agent(API), first).await, Ok(again), "{before}");
         let book = mail.store.book().await.unwrap().unwrap();

@@ -4,18 +4,17 @@ use std::num::NonZeroU64;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{
-    Address, MessageId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
+    Address, MessageId, RequestId, SafehouseId, SessionAddress, SessionId, WorkspaceAddress,
 };
 
 use super::{Mine, NoSender, Stage, Step, ToSend, WalkieTalkie, Wanted, address_of};
 use crate::addresses::{AddressBook, AddressesError, SessionStands};
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
-use crate::mailbox::Entry;
+use crate::mailbox::{Entry, Wakes};
 use crate::message::{Draft, Holder, Kind, Message, Safehouse, Writer};
 use crate::requests::{Actor, Answer, Reaches, ReplyToMessage, SendError, SendMessage, Sent};
 use crate::scope::Filed;
-use crate::text::RequestId;
 
 #[derive(Debug)]
 pub(super) struct Unsent {
@@ -158,6 +157,22 @@ impl WalkieTalkie {
             request,
             sent_at: now,
         };
+        let wakes = match (&by, &writes, &goes_on) {
+            // Nobody else begins that turn: I wrote it instead of typing it into the terminal.
+            (Writer::Me, _, _) => Wakes::AnIdleAgent,
+            (Writer::Session { .. }, Writes::Message(message), _) => match message.kind {
+                Kind::Escalation => Wakes::AnIdleAgent,
+                Kind::Note => Wakes::Nobody,
+            },
+            // One to a message of the sender goes to whoever that was sent to, who waits for nothing.
+            (Writer::Session { .. }, Writes::Reply(_), Some((safehouse, to))) => {
+                match safehouse.message(to) {
+                    Some(asked) if asked.by != by => Wakes::AnIdleAgent,
+                    _ => Wakes::Nobody,
+                }
+            }
+            (Writer::Session { .. }, Writes::Reply(_), None) => Wakes::Nobody,
+        };
         let message = match (writes, goes_on) {
             (Writes::Message(message), goes_on) => {
                 let draft = draft(message.request, Some(message.to), message.body);
@@ -200,6 +215,7 @@ impl WalkieTalkie {
             safehouse: message.safehouse.clone(),
             from: message.from.clone(),
             by: message.by.clone(),
+            wakes,
             position: book.last.get(),
         });
         let sent = sent(&message, &addresses);
@@ -431,8 +447,16 @@ fn sent(message: &Message, addresses: &AddressBook) -> Sent {
         (holder @ Holder::Workspace { address, .. }, _) => addresses.reaches_in(holder, address),
         _ => return sent_to_whoever_was_there(message),
     };
+    let reader = match (&reaches, &message.holder) {
+        (Reaches::Session(_), Holder::Session { id }) => Some(id.clone()),
+        (Reaches::Session(_), Holder::Workspace { address, .. }) => {
+            addresses.mains.get(address).cloned()
+        }
+        _ => None,
+    };
     Sent {
         reaches,
+        reader,
         ..sent_to_whoever_was_there(message)
     }
 }
@@ -453,6 +477,10 @@ fn sent_to_whoever_was_there(message: &Message) -> Sent {
             }
             // Which session reads the mail of a workspace changes.
             _ => Reaches::NotKnown,
+        },
+        reader: match &message.holder {
+            Holder::Session { id } => Some(id.clone()),
+            Holder::Me | Holder::Workspace { .. } => None,
         },
     }
 }
