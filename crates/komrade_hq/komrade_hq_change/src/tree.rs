@@ -379,6 +379,7 @@ mod tests {
     use komrade_review_diff::FileStatus;
 
     use super::*;
+    use crate::since::FileStands;
 
     fn tree(paths: &[&str]) -> Tree {
         Tree::grow(paths.iter().copied(), |at, depth| FileView {
@@ -389,7 +390,7 @@ mod tests {
             status: FileStatus::Modified,
             added: 0,
             removed: 0,
-            unseen: false,
+            stands: FileStands::default(),
             generated: false,
         })
     }
@@ -499,7 +500,7 @@ mod tests {
                     status: FileStatus::Modified,
                     added: 0,
                     removed: 0,
-                    unseen: false,
+                    stands: FileStands::default(),
                     generated: false,
                 }
             });

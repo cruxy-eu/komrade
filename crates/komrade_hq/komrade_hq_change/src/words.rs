@@ -1,16 +1,28 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
-use komrade_hq_shell::{Connection, FilePath, Refusal, Zoom};
+use komrade_hq_shell::{
+    ChangeRef, Connection, FilePath, Refusal, Toast, ToastSubject, ToastTone, Zoom,
+};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{FetchFailure, FileAtHead, ReadFileError};
+use komrade_review_api::{
+    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError, Span,
+    StampKind,
+};
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
+use crate::drafting::{Does, NotWritten};
+use crate::list::{RowPlace, RowStands, StampRow};
+use crate::marking::NotMarked;
 use crate::options::{DiffScope, FileTree};
+use crate::ring::InRow;
+use crate::sending::{Behind, CannotSend};
 use crate::side::{Listing, SideNote};
+use crate::since::{MarksNote, MarksView, NthNew, Shows};
+use crate::stamps::{NoPlace, StampView};
 use crate::state::NotRead;
 use crate::view::{
     About, ChangeView, ChecksMark, Extent, FileHead, Fold, HIGHLIGHTED_UP_TO_LINES, HunkView,
-    Missing, Syntax,
+    Missing, NoFiles, Syntax,
 };
 
 /// What the window says where the files of the shown row would be, when it has none to show: a line, and a
@@ -64,6 +76,18 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
     }
 }
 
+/// Why one change of several shows no files, in the same way.
+pub fn no_files_of(why: NoFiles, stream: Connection) -> (&'static str, &'static str) {
+    match why {
+        NoFiles::Missing(why) => missing(why, stream),
+        NoFiles::HasNone => NO_FILE,
+        NoFiles::NothingNew => (
+            "Nothing new here",
+            "I have seen every file of this change. All lists them.",
+        ),
+    }
+}
+
 /// What stands behind the branch of a change that has no pull request, or of which review said nothing yet.
 pub fn compared(about: &About) -> Option<String> {
     match about {
@@ -114,6 +138,60 @@ pub fn listing(listing: Listing) -> &'static str {
     match listing {
         Listing::Files => "Files",
         Listing::Changed => "Changed",
+    }
+}
+
+/// Which of the files that changed are listed.
+pub fn shows(shows: Shows) -> &'static str {
+    match shows {
+        Shows::New => "New",
+        Shows::All => "All",
+    }
+}
+
+/// How many of the files I viewed: `6 of 14 viewed`.
+pub fn viewed(marks: &MarksView) -> String {
+    format!("{} of {} viewed", marks.viewed, marks.files)
+}
+
+/// Where a file is among the new ones: `2 of 3 new`.
+pub fn nth_new(at: NthNew) -> String {
+    format!("{} of {} new", at.nth, at.of)
+}
+
+/// What there is to say under the files that changed: why none of them is told apart as new, or which are not changed any
+/// more since my last look.
+pub fn marks_note(marks: &MarksView) -> Option<String> {
+    match (marks.note, marks.left.as_slice()) {
+        (Some(MarksNote::NothingNew), _) => Some("Nothing new since my last look.".to_owned()),
+        (Some(MarksNote::Lost), _) => Some(
+            "Review no longer has what I saw of this change, so all of it counts as new."
+                .to_owned(),
+        ),
+        (None, []) => None,
+        (None, [only]) => Some(format!("No longer changed since my last look: {only}")),
+        (None, [first, others @ ..]) => Some(format!(
+            "No longer changed since my last look: {first} and {} more",
+            others.len()
+        )),
+    }
+}
+
+/// What the window says when review set no mark.
+pub const NOT_MARKED: &str = "Nothing was marked";
+
+pub(crate) fn not_marked(why: &NotMarked) -> String {
+    match why {
+        NotMarked::NotSeen(MarkSeenError::NotHeld { .. }) => {
+            "Review does not have this head of the change any more.".to_owned()
+        }
+        NotMarked::NotSeen(MarkSeenError::NotRead { reason })
+        | NotMarked::NotAnswered { reason } => reason.clone(),
+        NotMarked::NotSeen(error) => sentence(&error.to_string()),
+        NotMarked::NotViewed(
+            MarkViewedError::AnotherHead { .. } | MarkViewedError::AnotherBase { .. },
+        ) => "The change moved on since, so the file may be another one.".to_owned(),
+        NotMarked::NotViewed(error) => sentence(&error.to_string()),
     }
 }
 
@@ -211,11 +289,11 @@ pub fn removed(lines: u32) -> String {
     format!("−{lines}")
 }
 
-/// What became of a file, for one that is not where and what it was: `new`, `deleted`, `moved from src/a.rs`.
+/// What became of a file, for one that is not where and what it was: `new file`, `deleted`, `moved from src/a.rs`.
 pub fn file_status(status: &FileStatus) -> Option<String> {
     match status {
         FileStatus::Modified => None,
-        FileStatus::Added => Some("new".to_owned()),
+        FileStatus::Added => Some("new file".to_owned()),
         FileStatus::Deleted => Some("deleted".to_owned()),
         FileStatus::Renamed { from } => Some(format!("moved from {from}")),
         FileStatus::Copied { from } => Some(format!("copied from {from}")),
@@ -307,6 +385,302 @@ pub fn not_read(why: &NotRead) -> String {
 
 /// Why a file that was read does not open whole when its lines are not those of the diff.
 pub const NOT_THE_FILE: &str = "What review read is not the file that this diff is about.";
+
+/// The letter of `stamp`, which is its key, and the word that says what it is.
+pub fn stamp(stamp: &StampView) -> (&'static str, &'static str) {
+    kind(stamp.kind)
+}
+
+/// The same for a stamp of `kind`. Words alone have none.
+pub fn kind(kind: Option<StampKind>) -> (&'static str, &'static str) {
+    match kind {
+        Some(StampKind::Delete) => ("D", "Delete"),
+        Some(StampKind::PutBack) => ("D", "Put back"),
+        Some(StampKind::Move) => ("M", "Move"),
+        Some(StampKind::Bad) => ("B", "Bad"),
+        Some(StampKind::Overdone) => ("O", "Overdone"),
+        Some(StampKind::Rename) => ("R", "Rename"),
+        Some(StampKind::Test) => ("T", "Test"),
+        Some(StampKind::Why) => ("W", "Why?"),
+        Some(StampKind::ProveIt) => ("P", "Prove it"),
+        Some(StampKind::Keep) => ("K", "Keep"),
+        Some(StampKind::Unknown) => ("?", "Another stamp"),
+        None => ("C", ""),
+    }
+}
+
+/// The letter and the word of what lies in the row under the ring.
+pub fn in_the_row(it: InRow) -> (&'static str, &'static str) {
+    match it {
+        InRow::ProveIt => kind(Some(StampKind::ProveIt)),
+        InRow::TakeOff => ("U", "Take off"),
+        InRow::MyWords => ("C", "My words"),
+        InRow::Voice => ("V", "Voice"),
+    }
+}
+
+/// What the window says when I press the right button on a stamp that the code does not have to its end.
+pub(crate) fn no_ring() -> Toast {
+    Toast {
+        about: ToastSubject::new("stamps"),
+        tone: ToastTone::Warning,
+        title: "The ring did not open".to_owned(),
+        reason: "The code here does not show all that this stamp is on. Show the whole file, or change the stamp in the list.".to_owned(),
+        button: None,
+    }
+}
+
+/// What the number of the stamps of a file says when the file is no new one, and is listed among them for these.
+pub const KEPT_HERE: &str = "A stamp that was not sent keeps it here";
+
+/// What the window says when I want to speak, until voice is built, and what I can do.
+pub const NO_VOICE: &str = "Voice is not there yet";
+pub const WRITE_THEM: &str = "C writes words of my own.";
+
+/// What the field for my own words says while it is empty.
+pub const MY_WORDS: &str = "My words on this";
+
+/// What the keys do in it.
+pub const KEEPS_AND_LEAVES: &str =
+    "⏎ keeps them, ⇧⏎ starts a new line, esc leaves them as they were";
+
+/// What copies my words when review did not take them.
+pub const COPY_MY_WORDS: &str = "Copy my words";
+
+/// What the window says when the field for my words closed by itself, and how the keys are commands again.
+pub(crate) const FIELD_CLOSED: &str = "The field for your words closed";
+pub(crate) const KEYS_WAIT_ON_THE_CODE: &str =
+    "The code changed under it. The keys do nothing until you press esc.";
+pub(crate) const KEYS_WAIT_IN_THE_LIST: &str =
+    "The stamp in its row went or was sent. The keys do nothing until you press an arrow.";
+
+/// What the window says when a stamp is on no place.
+pub const NOT_SET: &str = "Nothing was set";
+
+/// Why what I selected is no place for a stamp.
+pub fn no_place(why: NoPlace) -> &'static str {
+    match why {
+        NoPlace::NoCode => "There is no code in what is selected.",
+        NoPlace::SeveralFiles => {
+            "A stamp is on one piece of one file, and several files are selected."
+        }
+        NoPlace::SeveralHunks => {
+            "A stamp is on one piece of a file, and there are lines between those that are selected. \
+             The whole file has them: W without a selection, or a click on its @@ row."
+        }
+    }
+}
+
+/// What the window says of a stamp that does not change now.
+pub const IS_ON_ITS_WAY: &str = "This one is on its way";
+
+/// What the window says when the stamp of a line is on something else than what I selected.
+pub const NOT_TAKEN_OFF: &str = "Nothing was taken off";
+
+/// Why it was not.
+pub const IS_ELSEWHERE: &str =
+    "The stamp here is on another part of the code. Select exactly what it is on.";
+
+/// Why nothing was done with it.
+pub fn on_its_way(path: &FilePath) -> String {
+    format!(
+        "What stands there in {path} goes to an agent now, so it does not change until that ended."
+    )
+}
+
+/// What the window says when review did not do `does`.
+pub(crate) fn not_done(does: &Does) -> &'static str {
+    match does {
+        Does::Stamp(_) => "The stamp was not set",
+        Does::Say(_) | Does::SayNothing => "My words were not kept",
+        Does::TakeOff => "The stamp was not taken off",
+        Does::AskAgain => "It was not asked again",
+    }
+}
+
+/// Why review did not write what I did.
+pub(crate) fn not_written(why: &NotWritten) -> String {
+    match why {
+        NotWritten::Refused(DraftError::AnotherHead { .. }) => {
+            "The change has another head since, so the code there may be another one.".to_owned()
+        }
+        NotWritten::Refused(DraftError::NoSuchThread { .. }) => {
+            "What it was about is not in the list any more.".to_owned()
+        }
+        NotWritten::Refused(error) => sentence(&error.to_string()),
+        NotWritten::NotAnswered { reason } => reason.clone(),
+    }
+}
+
+/// What opens the list of the stamps.
+pub const STAMPS: &str = "Stamps";
+
+/// The line that those that are resolved are under.
+pub const RESOLVED: &str = "Resolved";
+
+/// What asks again for one of them.
+pub const OPEN_AGAIN: &str = "Open again";
+
+/// What sends them, and what stands before who gets them.
+pub const SEND: &str = "Send";
+pub const SEND_TO: &str = "To";
+pub const NOBODY_TO_SEND_TO: &str = "No workspace has this change";
+
+/// How a row of the list stands, when it is not simply there to be sent.
+pub fn stands(stands: &RowStands) -> Option<String> {
+    Some(match stands {
+        RowStands::NotSent => return None,
+        RowStands::HoldsUp => "could not be read".to_owned(),
+        RowStands::OnItsWay => "on its way".to_owned(),
+        RowStands::Sent => "with the agent".to_owned(),
+        RowStands::ResolvedByMe => "by me".to_owned(),
+        RowStands::ResolvedBy(Some(session)) => format!("by {session}"),
+        RowStands::ResolvedBy(None) => "by an agent".to_owned(),
+        RowStands::ResolvedItself => "by itself".to_owned(),
+    })
+}
+
+/// Where the code of `row` is: its file and its lines.
+pub fn place_of_a_row(row: &StampRow) -> String {
+    let lines = |span: Span, side: &str| match span.count {
+        0 | 1 => format!("{side}line {}", span.start),
+        count => format!("{side}lines {} to {}", span.start, span.start + count - 1),
+    };
+    let place = match &row.place {
+        RowPlace::At(place) => match (place.old, place.new) {
+            (Some(old), None) => lines(old, "old "),
+            (_, Some(new)) => lines(new, ""),
+            (None, None) => String::new(),
+        },
+        RowPlace::Outdated => "its text is another one now".to_owned(),
+        RowPlace::Gone => "not there any more".to_owned(),
+        RowPlace::NotKnown => "its file was not read".to_owned(),
+    };
+    format!("{}, {place}", row.path)
+}
+
+/// The number of a row, by which I and an agent name it.
+pub fn number_of_a_row(row: &StampRow) -> String {
+    format!("#{}", row.number)
+}
+
+/// What the window says when I want to change words that went.
+pub const WAS_SENT: &str = "This one was sent";
+
+/// Why they do not change.
+pub const SENT_STAYS: &str = "The agent has it as it was. Resolve it with ⌫, and set another one.";
+
+/// The button that opens the list at the stamp that a toast is about.
+pub(crate) const SHOW_IT: &str = "Show it";
+
+/// What the head of Changes says while `count` are on their way.
+pub fn on_their_way(count: usize) -> String {
+    format!(
+        "{count} on {} way",
+        if count == 1 { "its" } else { "their" }
+    )
+}
+
+/// Whether a toast has to say which change it is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Named {
+    /// It is the only one that I see.
+    IsClear,
+    ByItsBranch,
+}
+
+/// What the window says when nothing of `change` was sent, or when that is not known, and why. `behind` is what was to go
+/// after it.
+pub(crate) fn cannot_send(
+    change: &ChangeRef,
+    named: Named,
+    why: &CannotSend,
+    behind: Behind,
+) -> (ToastTone, &'static str, String) {
+    let (tone, title, reason) = not_sent(why);
+    let reason = match named {
+        Named::IsClear => reason,
+        Named::ByItsBranch => format!("{}: {reason}", change.branch),
+    };
+    let reason = match behind {
+        Behind::Nothing => reason,
+        Behind::OtherChanges => format!("{reason} The changes after it wait too."),
+    };
+    (tone, title, reason)
+}
+
+fn not_sent(why: &CannotSend) -> (ToastTone, &'static str, String) {
+    const NOTHING: &str = "Nothing was sent";
+    match why {
+        CannotSend::NothingToSend => {
+            let reason = "Every stamp here was sent already, or there is none.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::OnlyKeep => {
+            let reason = "Only Keep is set here, which asks an agent for nothing by itself.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::StillRead => {
+            let reason =
+                "The daemon has not said yet what is on the code. Send it again in a moment.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::NoWorkspace => {
+            let reason = "No workspace has this change, so there is no agent to send it to.";
+            (ToastTone::Warning, NOTHING, reason.to_owned())
+        }
+        CannotSend::NotTaken {
+            why: NotWritten::Refused(DraftError::NotPlaced { comment }),
+        } => (
+            ToastTone::Failed,
+            NOTHING,
+            format!(
+                "The file of number {comment} could not be read. Take that one off in the list, or send again later."
+            ),
+        ),
+        CannotSend::NotTaken {
+            why: NotWritten::NotAnswered { reason },
+        } => (
+            ToastTone::Warning,
+            "They may be on their way",
+            format!("{reason} ⇧T goes on with it, and the agent gets them once."),
+        ),
+        CannotSend::NotTaken { why } => (ToastTone::Failed, NOTHING, not_written(why)),
+        CannotSend::Refused { reason } => (ToastTone::Failed, NOTHING, reason.clone()),
+        CannotSend::MayBeSent { reason } => (
+            ToastTone::Warning,
+            "It may have been sent",
+            format!("{reason} ⇧T sends the same again, and the agent gets it once."),
+        ),
+        CannotSend::NotEnded { why } => (
+            ToastTone::Warning,
+            "It is still shown as on its way",
+            format!(
+                "The mail has it, and review was not told. ⇧T does that, and sends nothing twice. {}",
+                not_written(why)
+            ),
+        ),
+    }
+}
+
+/// What the window says when the file of a stamp is not one of the change any more.
+pub(crate) fn no_code_of_it(path: &FilePath) -> Toast {
+    Toast {
+        about: ToastSubject::new("stamps"),
+        tone: ToastTone::Warning,
+        title: "Its code is not here any more".to_owned(),
+        reason: format!("{path} is no file of this change now."),
+        button: None,
+    }
+}
+
+/// `text` as a sentence of its own.
+fn sentence(text: &str) -> String {
+    let mut characters = text.chars();
+    let first = characters.next().map(char::to_uppercase);
+    let first = first.into_iter().flatten();
+    first.chain(characters).chain(['.']).collect()
+}
 
 /// A size as somebody says it: `812 bytes`, `4.0 MiB`.
 fn size(bytes: u64) -> String {
@@ -413,7 +787,7 @@ mod tests {
         let from = || "src/hello.rs".to_owned();
 
         assert_eq!(file_status(&FileStatus::Modified), None);
-        assert_eq!(file_status(&FileStatus::Added).as_deref(), Some("new"));
+        assert_eq!(file_status(&FileStatus::Added).as_deref(), Some("new file"));
         assert_eq!(
             file_status(&FileStatus::Deleted).as_deref(),
             Some("deleted")

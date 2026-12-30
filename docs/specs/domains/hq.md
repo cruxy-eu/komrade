@@ -230,7 +230,8 @@ What goes wrong with something I did is said in a toast: a small card at the bot
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
 While a question or [the dialog that starts work](#starting-a-workspace-and-a-session) is open the toasts are at the top right, as the answers and the button are at the bottom of those.
 
-- **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
+- **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button.
+  That copies a text, and the toast stays, or it goes to what the toast is about, which ends it.
 - **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then does what comes before a toast in [the table of keys](#the-keys).
 - **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
 - **Three are in sight at most, the newest at the bottom.**
@@ -1224,12 +1225,49 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   It also ends when a file that it touches was [whole](#the-whole-of-a-file), as a push shows the diff of that again.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
+  `3:0..3:0` is a click, which [marks the line](#the-marked-line), and `--then-keys r c` presses keys after it.
   `--drag 600x20..1200x450` holds the mouse down at one point, moves it to another, and draws the window before it is let go.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
   Collapsing or expanding a folder costs one step for each row in sight.
   Going to another file lays out the diff of that file and nothing else, and a collapsed file is not laid out at all.
   The file tree and the code draw the rows that are in sight.
+
+### What is new and what I viewed
+
+[Review says](reviewing.md#new-since-my-last-look) which files and lines are new since my last look, and which files I viewed.
+
+- **`New` lists the new files alone, and `All` every one**, in the tree and in the code that shows every file.
+  The switch is over the tree while it lists what changed, next to `6 of 14 viewed`, and in the palette. It has no key.
+  Each workspace that I open starts with `New`.
+- **A file with a [stamp](#stamps) or words of mine that were not sent is listed under `New` too**, so that nothing I still have to send is out of sight.
+  That makes it no new one: it has no dot, and does not count in `2 of 3 new`.
+  The number of its stamps in the tree says so when the mouse is on it: "A stamp that was not sent keeps it here".
+- **The switch is there only when some files are new and others are not.**
+  When all of them are, when none is, or while it is not known yet, every file is listed, and no line has an edge.
+  Right over the tree it says that nothing is new since my last look, or that review lost what I saw.
+  Files that left the change since are named there too: the first one, and how many more.
+- *Assumed*: **the list goes from `All` to `New` by itself only while I did nothing in Changes since it opened.**
+  A push lists every file while the two diffs are compared again, and so does a repository that joins the workspace.
+  Once I did something every file stays listed then, and the new ones are one click away.
+  Scrolling the code is something, also when Changes opened on `New`.
+- **I am never moved off the file that I read.**
+  When it is not new any more, by `R` or by a mark that is set elsewhere, I stay at it, and every file is listed.
+- **Going to a file that is not new lists every file**, so what I choose is always there, also when I choose its stamp in [the list](#the-list-of-stamps).
+- **A repository of which nothing is new says "Nothing new here"** in the place of its files, while another one of the workspace has new ones and `New` is listed.
+- **A new line has a yellow edge**, also one that the change removes.
+  The head of a new file says where I am among them, `2 of 3 new`.
+- **`V` marks the file I am at as viewed**, and takes that back when it was.
+  With code selected it is the letter of [voice](#voice), and marks nothing.
+  The box at the head of a file does the same for that file.
+  Two quick presses mark it and take that back, whether review answered in between or not.
+- **In the tree a new file has a yellow dot, and a viewed one a check in the place of its sign** and no dot.
+  A viewed file stays under `New` and keeps its lines, so that nothing moves under my hand.
+- **`R` says that I have seen the change I am at**, at the head and against the base that are on the screen.
+  In a workspace of several repositories it is about the one I am at, as `E` goes from one to the next.
+  It does so also when nothing of it is new: what I saw last may be an earlier head.
+  Taking it back comes with [undo](#undo-and-redo).
+- **A mark is shown once review says that it is there**, and a toast says why when it is not.
 
 ### Every file
 
@@ -1238,6 +1276,7 @@ The code shows the diff of one file, or of every file, one after the other in on
 The choice is a [setting](#settings), kept in `hq.toml`.
 
 - **Each file is under its own head**: its path, what it gains and loses, and what became of it.
+  Where there is no room for the whole path its folders give way first, with "…" in front, and its name stays.
   The head of the file whose lines are at the top stays at the top while I scroll through them.
   A click on a head shows its lines or hides them.
   The head of the file I am at has a dot before it, and is brighter than the others.
@@ -1316,9 +1355,19 @@ A click on a line of code, or on its numbers, marks that line with a thin frame.
 - **A press that moves less than 4 points is a click**, so it does not select one character.
 - **A click on a stamp selects what that stamp is on**: on the marked part of the line, its letter or its word.
   One on old and new lines marks its first line, and is changed from [the list](#the-list-of-stamps).
+  `U` on a line where a stamp is on a part, or on more, takes off nothing, and a toast says so.
+- **The word of a stamp comes after the code of its line.**
+  Where the line is too long for the window the word stays in sight at the edge, until I scroll the code sideways.
 - **A click that closes the ring or brings the window to the front marks nothing**, and one below the code ends what was there.
 - **No key moves the mark.**
 - **A stamp on a place that is out of sight brings it into sight.**
+
+`C` opens a field for my words next to the code, under it or over it, and never on it, with the words that are there.
+
+- *Assumed*: **`⏎` keeps them, `⇧⏎` starts a new line, and `esc` leaves them as they were.**
+  Without any words left, the old ones go, and the stamp stays.
+- **They are kept when I go elsewhere**, with a click or to another tab or file.
+- **When komrade could not keep them, a toast says why and has a button that copies them**, also when a push changed the code under them, or the stamp there was sent, while I wrote.
 
 ### The keys of the stamps
 
@@ -1363,7 +1412,9 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **A letter works as soon as the button is down**, also before the ring is drawn.
 - **Back in the middle, letting go sets nothing.**
 - **A short press leaves it open**, for a click or a letter.
+  *Assumed*: a press is short when I let go in the middle before the ring is drawn, and the ring is there at once then.
   `esc`, a click beside it and scrolling close it.
+- *Assumed*: **left open, the mouse chooses what it is on**, the band or the row, and a click in the open middle closes the ring.
 - **Each stamp always lies in the same place.**
 - *Assumed*: **pressed on the selection, it is about that.**
   Pressed anywhere else on the code, it does first what [a click there](#the-marked-line) does, and is about that.
@@ -1384,15 +1435,32 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **It covers little of the code**: the middle is open, and the band covers about 15,500 square points.
   Its word and the row under it come on top of that.
 - *Assumed*: **`P`, `U`, `C` and `V` are no way on the ring**, so a long move down is still Bad.
-  They are for a click or their key, and the word of one is there only while I point at it.
+  What I point at there has its colour, as on the band.
+  They are for a click or their key, and the word of one is there only while I point at it, between the ring and the row.
+- **Until [voice](#voice) is built, `V` is faint in the row**, and a click on it or its key says in a toast that voice is not there yet.
+  With code selected the key says so without the ring too.
 - **At an edge of the window the ring moves in**, until all of it is 8 points from the edge.
-  The circle stays where I pressed, and the way counts from there, so left is still Delete.
+  The way still counts from where I pressed, so left is still Delete.
+  The circle stays there too, and is drawn only while it lies whole in the hole of the band.
+  *Assumed*: there is always room for the widest word, so the ring does not move while I choose.
+- **The right button on the letter or the word of a stamp** is about what that stamp is on, as a click there.
+  When the code does not show all of that, no ring opens, and a toast says why.
+- **The ring closes when something else comes to the front**: the palette, another place or tab, or another window.
+  When the letting go of the button was lost, as another app came to the front, it closes too, and sets nothing.
+- **In a window that is behind another one the right button opens nothing**, and marks nothing.
+- **`--ring 600x300..660x300` draws the window with it into an image**: the button goes down at the first point and is held at the second.
+  `--ring-left-open` lets go at the first point, and points at the second.
+  Both come after `--select`.
 
 ### Stamps on the code
 
 - **A stamp on a part of a line has a mark under that part**, in its colour, and its line has none.
 - **A stamp on lines has a bar at the numbers**, with its letter in a square at the first line.
+  The square is where that line has no number, or in the place of its number.
+  Of several stamps on the same lines, one that was not sent has both.
+- *Assumed*: **the colour says what it asks for**: orange for a change, blue for an answer, green for Keep, and the accent for words alone, whose letter is `C`.
 - **The word of each stamp is at the end of its line**, with the part it is on and my words.
+  Where there is no room for all of my words, they end with "…".
   In a long line that can be out of sight; the mark is not, and the list has them all.
 - **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
 - **A stamp that was sent is fainter**, and one that is resolved is in [the list](#the-list-of-stamps) alone.
@@ -1403,18 +1471,48 @@ It is one thin band with eight icons and their keys, and the word is there only 
 ### The list of stamps
 
 A button in the head of Changes has the number of stamps that were not sent, and opens the list.
+It says how many are on their way, too.
+It is there once something is in the list, and the palette opens that too.
 It holds those that were not sent, and those that are on their way or with the agent, each under its change and in the order of the code.
 *Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it, until the next review is finished.
-`⌫` or a click on "Open again" makes [a new stamp of one](reviewing.md#what-an-agent-does-with-stamps), which takes the place of one that was not sent there, and `⌘Z` takes that back.
+`⌫` or a click on "Open again" there makes [a new stamp of one](reviewing.md#what-an-agent-does-with-stamps), which takes the place of one that was not sent there, and `⌘Z` takes that back.
 On a pull request the code on my screen changes with the push, so a stamp can be resolved before I see what was done.
 
-- **A row names the stamp, the part it is on, my words and the place.**
+- **A row names the stamp, the part it is on, my words and the place**, and how it stands.
+  Of several lines it has the first one.
+  When the text is another one now, or gone, the old one is crossed out.
+  The number of the stamp is at the end of the line with the place, as `#4`.
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
-- *Assumed*: **the letters of the stamps do nothing in it.**
-  The right button opens the ring on a row, and that changes its stamp.
+  A click next to it closes it too, and so does going to another row of the inbox.
+  A key with `⌘` does what it does elsewhere.
+- **`⌫`, `C` and `⏎` are about the row that I saw.**
+  When it goes just then, or an agent resolves it, the first of them does nothing.
+- **My words are never lost with their row**: when it goes while I write them, or can no longer change, the field closes and a toast has "Copy my words".
+- **What I go on typing after a push closed the field is no command**, in the list and on the code, until I press an arrow or `esc`, or click.
+  On the code the arrow or `esc` does nothing else.
+  A toast says so for as long as that lasts, also when I had typed nothing yet, and taking it away gives the keys back too.
+  A field that closes because I went to another tab, another row or a place says nothing, and the keys are commands at once.
+- **A field on the code stays when the code gets another width**, unless what it is on has no place in the new layout.
+  Then my words are kept, and the keys are commands at once: that was my own doing.
+- *Assumed*: **going to the code closes the list.**
+  When the diff does not have that code, the whole file opens.
+- *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.
+- *Assumed*: **the letters of the stamps do nothing in it**, but for `U`, which does what `⌫` does, and `C`.
+- **The right button opens [the ring](#the-ring) on a row**, and that changes its stamp.
+  A way or a letter of it does what it does on the code, to the stamp of that row alone, and the list stays open.
+  The ring closes when the row goes, or when its stamp is sent.
+- **A row that was sent, or is on its way, has no ring**, as its stamp does not change: `U` takes it off and "Open again" is on the row.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why.
+- *Assumed*: **they go to the workspace unless I pick a session of it in the list**, next to "Send".
+  That counts for its workspace, also while I look at another one, until the session is gone or the app quits.
+- **One whose file cannot be read [holds up its change](reviewing.md#sending-stamps)**, and a toast says so.
+  Its button "Show it" goes to that change and opens the list at the stamp, where `⌫` takes it off.
+  The list never opens by itself, as I may be typing somewhere else by then.
+- **When it is not known whether they went, the toast says that**, and that `⇧T` goes on with it.
+  It goes once another window found out, and when nothing is left to send.
+  It names the branch when that is not the only change I see.
 - *Assumed*: **a file in the tree says how many of its stamps were not sent.**
 - **Sending is [not undone](#undo-and-redo).**
 
@@ -1608,6 +1706,8 @@ The bindings are fixed in the first version.
 | `W` | [The whole of the file](#the-whole-of-a-file) I am at, or its diff |
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
+| `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
+| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark. Later, finish the review |
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
@@ -1640,8 +1740,6 @@ These come with what they are about, and are not on the main screen yet:
 | `F` | [Focus mode](#focus-mode) |
 | `I` | Hide or show the overview |
 | `S` | Go to the stack, in the overview |
-| `V` | Mark the file as viewed |
-| `R` | I have seen this: set the seen mark. Later, finish the review |
 | The right button on the code | [The ring](#the-ring) of the stamps |
 | `W` `T` `K` `R` `B` `O` `D` `M` `P` | [A stamp](#the-keys-of-the-stamps), with a marked line, a selection or the ring |
 | `U` or `⌫` | Take the stamp off this place, with a marked line, a selection or the ring |
