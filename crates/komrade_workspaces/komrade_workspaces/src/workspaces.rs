@@ -21,9 +21,7 @@ use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, Workt
 use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
-use crate::workspace::{
-    Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceParts, WorkspaceRepository,
-};
+use crate::workspace::{ToAdopt, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository};
 
 mod adding;
 mod claimed;
@@ -2327,16 +2325,12 @@ impl Workspaces {
         if workspaces.contains_key(&address) || is_retired {
             return Err(AdoptError::NameTaken { workspace: address });
         }
-        let repositories: Vec<_> = worktree
-            .repository()
-            .into_iter()
-            .map(|repository| WorkspaceRepository {
-                repository: repository.clone(),
-                branches: worktree.branch.iter().cloned().collect(),
-                base: None,
-            })
-            .collect();
-        for wanted in &repositories {
+        let repository = worktree.repository().map(|it| WorkspaceRepository {
+            repository: it.clone(),
+            branches: worktree.branch.iter().cloned().collect(),
+            base: None,
+        });
+        if let Some(wanted) = &repository {
             for branch in &wanted.branches {
                 if let Some(owner) = owner_of(workspaces, &wanted.repository, branch) {
                     return Err(AdoptError::BranchTaken {
@@ -2346,26 +2340,13 @@ impl Workspaces {
                 }
             }
         }
-        let parts = WorkspaceParts {
-            metadata: Workspace::with_worktrees(),
-            title: address.name.to_string(),
+        Ok(Workspace::adopted(ToAdopt {
             address,
-            // It never went, so it is no other one now.
             placed_at: again.map_or(Some(now), |(_, clone)| clone.placed_at),
             machine: self.this_machine.clone(),
             directory,
-            layout: Layout::IsWorktree,
-            prompt: None,
-            placement: Placement::Machine {
-                machine: self.this_machine.clone(),
-            },
-            parent: None,
-            first_session: None,
-            repositories,
-            archived_at: None,
-            unfinished: None,
-        };
-        Ok(Workspace { parts })
+            repository,
+        }))
     }
 
     /// Why no worktree is known at `path`: there is none, or it could not be read.

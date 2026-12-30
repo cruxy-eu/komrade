@@ -38,7 +38,7 @@ It lets off `komrade_sessions_server` too, which does not name `komrade_session`
 Its lists only shrink as well: what is on them and gone fails.
 
 `marked-roots` lets off four roots that a store saves and that are not marked yet, in a list that only shrinks.
-A sixth is open, `MailBook`: no `save` takes it itself, so the check does not see it.
+A fifth is open, `MailBook`: no `save` takes it itself, so the check does not see it.
 What one request writes over several roots, `MailChanges`, is no root, and the check names it as that.
 
 `core-owner` takes a type of a domain crate for a core when it has a `pub fn handle(&mut self, …)`.
