@@ -5,10 +5,10 @@ use komrade_kernel::{ItemNumber, QuestionId, TicketKey};
 use komrade_questions_api::{
     Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
     Choice, DialogEnded, DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping,
-    LogPage, OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question,
-    QuestionRef, QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog, ReadLogError,
-    Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing,
-    UnreadableQuestion, WaitForAnswer, Waited,
+    LogPage, OneQuestion, OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick,
+    Question, QuestionRef, QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog,
+    ReadLogError, ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn,
+    Terminals, Timestamp, TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -389,6 +389,13 @@ fn an_answer_names_the_one_that_it_takes_the_place_of_and_both_are_told() {
             AnswerError::NoMailbox { id: id() },
             json!({ "error": "no-mailbox", "id": ID }),
         ),
+        (
+            AnswerError::NotRead {
+                id: id(),
+                reason: "the disk is full".to_owned(),
+            },
+            json!({ "error": "not-read", "id": ID, "reason": "the disk is full" }),
+        ),
     ] {
         is_written_as(&error, &json);
     }
@@ -405,6 +412,7 @@ fn every_operation_is_one_that_a_server_reads() {
         "dialog-ended",
         "answer",
         "read-log",
+        "read-question",
     ];
     assert_eq!(QuestionsOperation::NAMES, names);
 }
@@ -540,6 +548,66 @@ fn that_nothing_is_kept_any_more_reaches_whoever_follows() {
     let mut list = OpenQuestions::default();
     list.apply(change);
     assert_eq!(list.keeping, keeping);
+}
+
+#[test]
+fn one_question_is_read_by_its_id() {
+    let read = ReadQuestion { id: id() };
+    is_asked_as(
+        &read,
+        &QuestionsOperation::ReadQuestion(read.clone()),
+        &json!({ "operation": "read-question", "id": ID }),
+    );
+    let open = OpenQuestion {
+        question: question(),
+        sent: None,
+        answered: AnsweredWhere::Here,
+    };
+    let over = Over {
+        changes: Vec::new(),
+        question: question(),
+        sent: None,
+        how: How::WentOn,
+        at: at(),
+    };
+    let (open_as_json, over_as_json) = (json!(open), json!(over));
+    for (one, json) in [
+        (
+            OneQuestion::Open {
+                question: Box::new(open),
+            },
+            json!({ "is": "open", "question": open_as_json }),
+        ),
+        (
+            OneQuestion::Over {
+                over: Box::new(over),
+            },
+            json!({ "is": "over", "over": over_as_json }),
+        ),
+        (
+            OneQuestion::Unreadable {
+                reason: "it is damaged".to_owned(),
+            },
+            json!({ "is": "unreadable", "reason": "it is damaged" }),
+        ),
+    ] {
+        is_written_as(&one, &json);
+    }
+    for (error, json) in [
+        (ReadQuestionError::NotYours, json!({ "error": "not-yours" })),
+        (
+            ReadQuestionError::NoSuchQuestion { id: id() },
+            json!({ "error": "no-such-question", "id": ID }),
+        ),
+        (
+            ReadQuestionError::NotRead {
+                reason: "the disk is full".to_owned(),
+            },
+            json!({ "error": "not-read", "reason": "the disk is full" }),
+        ),
+    ] {
+        is_written_as(&error, &json);
+    }
 }
 
 #[test]

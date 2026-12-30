@@ -6537,7 +6537,6 @@ dependencies = [
  "komrade_hq_inbox",
  "komrade_hq_mail",
  "komrade_hq_questions",
- "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_start",
  "komrade_hq_terminal",
@@ -6612,7 +6611,6 @@ dependencies = [
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
- "komrade_hq_replies",
  "komrade_hq_shell",
  "komrade_hq_theme",
  "komrade_kernel",
@@ -6633,16 +6631,6 @@ dependencies = [
  "komrade_kernel",
  "komrade_questions_api",
  "komrade_sessions_api",
-]
-
-[[package]]
-name = "komrade_hq_replies"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "komrade_hq_shell",
- "komrade_kernel",
- "komrade_walkie_talkie_api",
 ]
 
 [[package]]

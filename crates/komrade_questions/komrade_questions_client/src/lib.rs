@@ -13,11 +13,12 @@ pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
     Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
     Choice, DialogEnded, DialogError, DialogOpened, EndedWith, Facts, FindQuestion,
-    FindQuestionError, Found, How, InTerminal, Keeping, LeftDialog, LogPage, OpenQuestion,
-    OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef, QuestionText,
-    Questions, QuestionsChange, Reached, ReadLog, ReadLogError, Sent, Speaker, Standing,
-    StandsStillOn, Terminals, Timestamp, TookAnswer, TookAnswerError, Undoing, UnreadableQuestion,
-    WaitForAnswer, WaitForAnswerError, Waited, Waiting, question_of_dialog,
+    FindQuestionError, Found, How, InTerminal, Keeping, LeftDialog, LogPage, OneQuestion,
+    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
+    QuestionText, Questions, QuestionsChange, Reached, ReadLog, ReadLogError, ReadQuestion,
+    ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer,
+    TookAnswerError, Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited,
+    Waiting, question_of_dialog,
 };
 
 /// A client of the questions, over a client of the control plane. A clone shares its connections.
@@ -62,6 +63,19 @@ impl QuestionsClient {
     pub async fn answer(&self, answer: Answer) -> Result<Result<Answered, AnswerError>, SendError> {
         let answered = self.control.send(answer).await;
         answered.map_err(|error| (*error).clone())
+    }
+
+    /// The question `id`, open or over, however long ago.
+    ///
+    /// # Errors
+    ///
+    /// The inner error when there is none, or it was not read.
+    pub async fn read_question(
+        &self,
+        id: QuestionId,
+    ) -> Result<Result<OneQuestion, ReadQuestionError>, SendError> {
+        let read = self.control.send(ReadQuestion { id }).await;
+        read.map_err(|error| (*error).clone())
     }
 
     /// The questions of the decision log, the one that ended last first: the last ones, or those before the one that `read`

@@ -1,7 +1,7 @@
 # HQ
 
 HQ is the desktop app: where I oversee the fleet, work in its sessions and look at what they changed.
-Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell`, `komrade_hq_replies` and `komrade_hq_theme`.
+Its crates are `komrade_hq`, its features `komrade_hq_inbox`, `komrade_hq_terminal`, `komrade_hq_change`, `komrade_hq_start`, `komrade_hq_mail`, `komrade_hq_questions`, `komrade_hq_board`, `komrade_hq_komrades`, `komrade_hq_journal` and `komrade_hq_fleet`, and what those share: `komrade_hq_shell` and `komrade_hq_theme`.
 It is where I work in my sessions, with no terminal window of their own, and how I look at review.
 It is a native window, dark and quiet, and every part of it answers to a key.
 
@@ -958,8 +958,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   A [toast](#toasts) says which one that is, when it is known.
 - **A question is over only when the daemon says so.**
   One that is missing from its list, as after it started again, keeps my answer until it is there again.
-  The daemon tells for ten minutes what ended, so of one that is missing HQ also asks the [decision log](questions.md#the-decision-log).
-  When that has it, my answer was never sent, and a [toast](#toasts) says so with what I said.
+  The daemon tells for ten minutes what ended, so of one that is missing HQ also [asks for it by its ID](questions.md).
+  When that says that it is over, my answer was never sent, and a [toast](#toasts) says so with what I said.
 
 ### Taking an answer back
 
@@ -2065,7 +2065,7 @@ It also holds whether the list is shown, and what is open over the window: the p
 The other panels, focus mode, the undo history and the settings join it as they are built.
 A tab is a name to the shell, so it knows neither what a session is nor what a change is.
 The palette knows no feature: the app hands it what every feature offers.
-What I have to send to a message is in `komrade_hq_replies`, which is no feature either: what I begin there stays while I go elsewhere.
+What I have to send to a message is in the module `replies` of `komrade_hq_mail`, which the app holds beside the mail: what I begin there stays while I go elsewhere.
 
 - **A feature takes two kinds of input**: a command that I gave, and what a live stream or another feature brought.
   It returns its events, and what the window shows of it is a value that it holds and renews when an input changes it.

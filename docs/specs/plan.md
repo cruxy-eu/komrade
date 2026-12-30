@@ -833,7 +833,6 @@ Later:
 
 - Which session may attach to [the bytes](architecture/control-plane.md#byte-streams) of which terminal, a question to Tom.
   Until then every one may, also to the terminal in which I listen.
-- `komrade_hq_replies` goes into `komrade_hq_mail`, the one feature that is left of those that it was for.
 - `komrade radio listen | head -1` ends with the next message, and not once `head` is gone.
 
 Depends on: B2.
@@ -885,8 +884,6 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
 
 *Built today*: all four, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
 That no agent runs where my answer went is said too, in HQ and in the log.
-
-Later: an operation that reads one question, so that HQ does not read 50 of the decision log to learn whether one is over.
 
 ## Phase C: the journal
 

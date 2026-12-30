@@ -42,6 +42,7 @@ pub async fn check<T: StoreUnderTest>() {
     pages_follow_one_another_the_last_first::<T>().await;
     a_page_after_a_question_that_is_not_in_the_log_is_none::<T>().await;
     a_question_that_is_damaged_holds_up_no_other::<T>().await;
+    one_question_of_the_log_is_found_by_its_id::<T>().await;
 }
 
 /// The ID that is `character` alone, again and again.
@@ -141,6 +142,26 @@ async fn a_question_is_kept_whole_whatever_it_is<T: StoreUnderTest>() {
     // They ended in one moment.
     over.reverse();
     assert_eq!(page(store, None, 10).await.rows, rows(over));
+}
+
+async fn one_question_of_the_log_is_found_by_its_id<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let over = [over_at('a', later(1)), over_at('c', later(2))];
+    save(store, &over).await;
+    save(store, &[asked('b')]).await;
+
+    let [first, _] = over;
+    let found = store.one(&named('a')).await;
+    assert_eq!(found, Ok(rows([first]).pop()));
+    assert_eq!(store.one(&named('b')).await, Ok(None), "it is open");
+    assert_eq!(store.one(&namesake('a')).await, Ok(None), "it is another");
+    under_test.damage(&named('c')).await;
+    let damaged = store.one(&named('c')).await;
+    assert!(matches!(
+        damaged,
+        Ok(Some(LogRow::Unreadable { id, .. })) if id == named('c')
+    ));
 }
 
 async fn saving_a_question_again_replaces_it<T: StoreUnderTest>() {

@@ -81,6 +81,18 @@ async fn over_at(
     }
 }
 
+fn row_of_the_log((id, read): (QuestionId, Result<KeptQuestion, String>)) -> LogRow {
+    match read {
+        Ok(KeptQuestion::Over(over)) => LogRow::Over(Box::new(over)),
+        // It has a moment at which it ended, so it reads as one that is over or not at all.
+        Ok(KeptQuestion::Open { .. }) => LogRow::Unreadable {
+            id,
+            reason: "it is not over".to_owned(),
+        },
+        Err(reason) => LogRow::Unreadable { id, reason },
+    }
+}
+
 /// The last first, and of two that ended in one moment the later ID.
 const LAST_FIRST: &str = "ORDER BY over_at DESC, id DESC";
 
@@ -121,6 +133,13 @@ impl QuestionStore for SqliteQuestionStore {
         Ok(())
     }
 
+    async fn one(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let it = "WHERE id = ?1 AND over_at IS NOT NULL";
+        let found = questions(&connection, it, [id.as_str()]).await?;
+        Ok(found.into_iter().next().map(row_of_the_log))
+    }
+
     async fn page(
         &self,
         before: Option<&QuestionId>,
@@ -148,16 +167,7 @@ impl QuestionStore for SqliteQuestionStore {
             }
         };
         transaction.commit().await.map_err(failed)?;
-        let row = |(id, read)| match read {
-            Ok(KeptQuestion::Over(over)) => LogRow::Over(Box::new(over)),
-            // It has a moment at which it ended, so it reads as one that is over or not at all.
-            Ok(KeptQuestion::Open { .. }) => LogRow::Unreadable {
-                id,
-                reason: "it is not over".to_owned(),
-            },
-            Err(reason) => LogRow::Unreadable { id, reason },
-        };
-        let rows = found.into_iter().map(row).collect();
+        let rows = found.into_iter().map(row_of_the_log).collect();
         Ok(Some(LogPage::first(most, rows)))
     }
 }

@@ -1,8 +1,8 @@
 //! What I send to a message: the field under the messages, and what I have for the other ones.
 
+use crate::replies::Standing;
 use gpui::{Div, Entity, MouseButton, SharedString, Stateful, Window, div, prelude::*, px};
 use gpui_component::input::{Textarea, TextareaState};
-use komrade_hq_replies::Standing;
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{kbd, once};
 use komrade_walkie_talkie_api::Message;
@@ -137,7 +137,7 @@ fn note(says: String, colour: gpui::Hsla, theme: &Theme) -> Div {
 fn became(reply: &ReplyView, theme: &Theme, run: &Run) -> Option<Div> {
     let draft = &reply.draft;
     let id = &reply.message;
-    let says = komrade_hq_replies::words::standing(&draft.standing)?;
+    let says = crate::replies::words::standing(&draft.standing)?;
     let colour = match draft.standing {
         Standing::Writing | Standing::Sending => theme.muted,
         Standing::MayBeSent { .. } => theme.orange,

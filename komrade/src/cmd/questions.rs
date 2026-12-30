@@ -15,9 +15,9 @@ use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
     Advice, Answer, AnswerError, Answered, AnsweredWhere, Asked, Asker, Facts, How, InTerminal,
-    Keeping, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick, Question, QuestionId,
-    QuestionText, Questions, QuestionsChange, Standing, StandsStillOn, Terminals, Timestamp,
-    Undoing,
+    Keeping, LogPage, OneQuestion, OpenQuestion, OpenQuestions, Over, Part, PartGiven, Pick,
+    Question, QuestionId, QuestionText, Questions, QuestionsChange, Standing, StandsStillOn,
+    Terminals, Timestamp, Undoing,
 };
 use serde::Serialize;
 use tokio::time::Instant;
@@ -35,6 +35,10 @@ const TAKEN_WITHIN: Duration = Duration::from_secs(5);
 /// Arguments for `komrade questions`.
 #[derive(Args)]
 pub struct QuestionsArgs {
+    /// Print this question alone, open or over, by its whole ID
+    #[arg(value_name = "QUESTION", conflicts_with = "over")]
+    pub question: Option<QuestionId>,
+
     /// Print the last 50 questions that are over instead, each with what was answered, or that nothing was
     #[arg(long)]
     pub over: bool,
@@ -69,6 +73,10 @@ pub struct AnswerArgs {
 /// Print what waits for me.
 pub async fn questions(args: QuestionsArgs) -> Result<(), CmdError> {
     let daemon = as_who_asks(args.daemon, Asks::from_env()?).await?;
+    if let Some(id) = args.question {
+        let one = log::one(&daemon, id).await?;
+        return print(args.output, &one, |it| one_text(it, Utc::now()));
+    }
     if args.over {
         let page = log::read(&daemon, args.before).await?;
         return print(args.output, &page, |it| log::text(it, &Local));
@@ -464,6 +472,27 @@ fn counted(count: usize, what: &str) -> String {
     match count {
         1 => format!("1 {what}"),
         count => format!("{count} {what}s"),
+    }
+}
+
+fn one_text(one: &OneQuestion, now: Timestamp) -> String {
+    match one {
+        OneQuestion::Open { question } => {
+            let mut lines = Vec::new();
+            question_lines(question, now, &mut lines);
+            lines.join("\n")
+        }
+        OneQuestion::Over { over } => {
+            let page = LogPage {
+                questions: vec![(**over).clone()],
+                ..LogPage::default()
+            };
+            log::text(&page, &Local)
+        }
+        OneQuestion::Unreadable { reason } => {
+            format!("It is kept and cannot be read: {reason}.")
+        }
+        OneQuestion::Unknown => "This komrade does not know what became of it.".to_owned(),
     }
 }
 

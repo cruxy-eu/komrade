@@ -1,6 +1,6 @@
 //! The questions as the wire has them.
 
-use komrade_kernel::{SessionAddress, SessionId};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions as core;
 use komrade_questions_api as api;
 
@@ -40,6 +40,30 @@ pub(crate) fn log_page(page: core::LogPage, keeping: api::Keeping) -> api::LogPa
         unreadable,
         older: page.older,
         keeping,
+    }
+}
+
+/// The question `id` as it is known without its store.
+pub(crate) fn one_question(
+    questions: &core::Questions,
+    id: &QuestionId,
+) -> Option<api::OneQuestion> {
+    let open = questions.open_one(id).map(|it| api::OneQuestion::Open {
+        question: Box::new(open_question(it)),
+    });
+    open.or_else(|| {
+        questions.over_one(id).map(|it| api::OneQuestion::Over {
+            over: Box::new(over(it)),
+        })
+    })
+}
+
+pub(crate) fn one_of_the_log(row: core::LogRow) -> api::OneQuestion {
+    match row {
+        core::LogRow::Over(it) => api::OneQuestion::Over {
+            over: Box::new(over(&it)),
+        },
+        core::LogRow::Unreadable { reason, .. } => api::OneQuestion::Unreadable { reason },
     }
 }
 

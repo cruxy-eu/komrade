@@ -81,12 +81,12 @@ pub struct Known {
     pub last_at: BTreeMap<QuestionId, Timestamp>,
 }
 
-/// Whether the decision log has a question.
+/// Whether a question is over, as the daemon says when it is asked for that one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LookedUp {
-    /// It does, so the question is over.
-    IsInIt,
-    IsNotInIt,
+pub enum LookedUp {
+    IsOver,
+    /// It is open, or the daemon has none like it.
+    IsNotOver,
     /// Nobody could say it.
     NotSaid,
 }
@@ -157,6 +157,7 @@ impl AnswerOutcome {
             | AnswerError::Final { .. }
             | AnswerError::SessionEnded { .. }
             | AnswerError::NoMailbox { .. }
+            | AnswerError::NotRead { .. }
             | AnswerError::Unknown => Self::Refused {
                 reason: error.to_string(),
             },
@@ -191,7 +192,7 @@ pub enum AnswersEvent {
         given: Vec<PartGiven>,
         instead_of: Option<Timestamp>,
     },
-    /// Ask whether the decision log has this question. What comes of it is taken in as [`AnswersInput::LookedUp`].
+    /// Ask whether this question is over. What comes of it is taken in as [`AnswersInput::LookedUp`].
     LooksUp {
         question: QuestionId,
     },
@@ -519,8 +520,8 @@ impl Answers {
         let is_held = |it: &MyAnswer| matches!(it.is, AnswerIs::Held(_));
         self.all.get(&question).filter(|it| is_held(it))?;
         match said {
-            LookedUp::IsInIt if !self.known.waits.contains(&question) => self.drops(question, None),
-            LookedUp::IsInIt | LookedUp::IsNotInIt => None,
+            LookedUp::IsOver if !self.known.waits.contains(&question) => self.drops(question, None),
+            LookedUp::IsOver | LookedUp::IsNotOver => None,
             LookedUp::NotSaid => {
                 self.looked_up.insert(question, Some(said));
                 None
@@ -680,7 +681,7 @@ impl Answers {
             }
             AnswerOutcome::EndedOtherwise { counts } => self.drops(question, counts),
             AnswerOutcome::NotThere if self.is_another(&question) => {
-                let reason = "Too many questions ended since, and the daemon does not have this one any more.".to_owned();
+                let reason = "The daemon does not have this question any more.".to_owned();
                 self.is_not_sent(question, reason)
             }
             // It leaves again once the question is on the list, which it may still be as nobody said otherwise yet.
@@ -1230,7 +1231,7 @@ mod tests {
         assert_eq!(waits(&mut answers, &[], 3), [], "it has none yet");
         let looks_up = AnswersEvent::LooksUp { question: id("a") };
         assert_eq!(passes(&mut answers, 8), [looks_up]);
-        assert_eq!(looked_up(&mut answers, LookedUp::IsNotInIt, 9), []);
+        assert_eq!(looked_up(&mut answers, LookedUp::IsNotOver, 9), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotKnown)));
         assert_eq!(waits(&mut answers, &["a"], 12), [sends("a")]);
 
@@ -1255,13 +1256,13 @@ mod tests {
         assert_eq!(passes(&mut answers, 904), []);
         assert_eq!(waits(&mut answers, &["b"], 905), [looks_up()]);
 
-        let events = looked_up(&mut answers, LookedUp::IsInIt, 906);
+        let events = looked_up(&mut answers, LookedUp::IsOver, 906);
         assert!(matches!(
             events[..],
             [AnswersEvent::Dropped { counts: None, .. }]
         ));
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Dropped));
-        assert_eq!(looked_up(&mut answers, LookedUp::IsInIt, 907), []);
+        assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 907), []);
     }
 
     #[test]

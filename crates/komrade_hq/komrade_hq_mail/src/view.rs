@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use komrade_hq_replies::Draft;
+use crate::replies::Draft;
 use komrade_hq_shell::{Attention, Names, Timestamp};
 use komrade_kernel::{Address, MessageId, SafehouseId, WorkspaceAddress};
 use komrade_walkie_talkie_api::{KeptMessage, LastMessage, MailText, Opener};
