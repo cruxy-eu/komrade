@@ -1148,7 +1148,8 @@ Delivers:
   When these change alone, `files-marked` says them without the patches.
   This is built.
 - In the app: a change opens on its first new file, `New` and `All`, the yellow edge, `2 of 3 new`, `R` for "I have seen this", `V`, and `6 of 14 viewed`.
-  Taking a seen mark back comes with undo.
+  `R` sets the read mark at the same head as well, and only ever sets.
+  Taking its two marks back comes with undo, in one step.
   This is built.
 
 This is the first version that is used every day.
