@@ -409,6 +409,7 @@ fn is_tried_again(error: &SubjectStreamError) -> bool {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotServed { .. }
+        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => false,
     }
 }

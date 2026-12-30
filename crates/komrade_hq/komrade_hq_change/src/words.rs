@@ -42,6 +42,7 @@ pub fn no_files(change: &ChangeView, stream: Connection) -> Option<(&'static str
         ChangeView::NoPullRequest => Some(missing(Missing::NoPullRequest, stream)),
         ChangeView::NoBase => Some(missing(Missing::NoBase, stream)),
         ChangeView::Fetching => Some(missing(Missing::Fetching, stream)),
+        ChangeView::TooLarge => Some(missing(Missing::TooLarge, stream)),
         ChangeView::Unavailable(why) => Some(missing(Missing::Unavailable(*why), stream)),
         ChangeView::Unreadable => Some(missing(Missing::Unreadable, stream)),
     }
@@ -77,6 +78,10 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
             "Nothing says which branch this one was started from.",
         ),
         Missing::Fetching => ("Fetching", "The commits of this change are on their way."),
+        Missing::TooLarge => (
+            "No diff",
+            "The diff of this change is too large to show. A new commit is read again.",
+        ),
         Missing::Unavailable(why) => ("No diff", unavailable(why)),
         Missing::Unreadable => ("No diff", "What review said of this change is no patch."),
     }
@@ -1058,6 +1063,7 @@ mod tests {
             ChangeView::NoPullRequest,
             ChangeView::NoBase,
             ChangeView::Fetching,
+            ChangeView::TooLarge,
             ChangeView::Unavailable(FetchFailure::Unreachable),
             ChangeView::Unreadable,
         ]
@@ -1072,6 +1078,7 @@ mod tests {
                 Some("No pull request"),
                 Some("Nothing to compare with"),
                 Some("Fetching"),
+                Some("No diff"),
                 Some("No diff"),
                 Some("No diff"),
             ]

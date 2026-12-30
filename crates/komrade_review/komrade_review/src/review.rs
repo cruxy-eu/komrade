@@ -71,6 +71,7 @@ pub struct ReviewConfig {
     longest_message: usize,
     fetch_ahead: usize,
     largest_diff: usize,
+    largest_shown: usize,
 }
 
 impl ReviewConfig {
@@ -98,6 +99,10 @@ impl ReviewConfig {
     /// The most bytes of a diff that review keeps for a finished review, until someone sets it.
     pub const LARGEST_DIFF: usize = 16 * 1024 * 1024;
 
+    /// The most bytes of a diff that review says to who follows its change, until someone sets it. It travels as one message:
+    /// a client takes four times that, for what the form of a message adds.
+    pub const LARGEST_SHOWN: usize = 16 * 1024 * 1024;
+
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
@@ -109,6 +114,7 @@ impl ReviewConfig {
             longest_message: usize::MAX,
             fetch_ahead: Self::FETCH_AHEAD,
             largest_diff: Self::LARGEST_DIFF,
+            largest_shown: Self::LARGEST_SHOWN,
         }
     }
 
@@ -153,6 +159,13 @@ impl ReviewConfig {
     #[must_use]
     pub fn with_diffs_up_to(mut self, bytes: usize) -> Self {
         self.largest_diff = bytes;
+        self
+    }
+
+    /// The same, saying of a diff of more than `bytes` that it is [too large](ChangeFiles::TooLarge) to show.
+    #[must_use]
+    pub fn showing_diffs_up_to(mut self, bytes: usize) -> Self {
+        self.largest_shown = bytes;
         self
     }
 
@@ -1067,13 +1080,17 @@ impl Review {
             } => {
                 let head = range.head.clone();
                 self.clone_has(&change, &head, counted, &mut outputs);
-                let files = match FilesAtHead::read(range, diff) {
-                    Some(files) => ChangeFiles::Ready(Arc::new(files)),
-                    // What the clone wrote is no diff that review reads.
-                    None => ChangeFiles::Unavailable {
-                        head: head.clone(),
-                        error: FetchError::Failed,
-                    },
+                let files = if diff.patch.len() > self.config.largest_shown {
+                    ChangeFiles::TooLarge { head: head.clone() }
+                } else {
+                    match FilesAtHead::read(range, diff) {
+                        Some(files) => ChangeFiles::Ready(Arc::new(files)),
+                        // What the clone wrote is no diff that review reads.
+                        None => ChangeFiles::Unavailable {
+                            head: head.clone(),
+                            error: FetchError::Failed,
+                        },
+                    }
                 };
                 let answer = FilesAnswer { files, base };
                 self.fetched(change, which, &head, &against, answer, now);
@@ -2960,6 +2977,7 @@ fn about<'a>(
                 ChangeFiles::NoPullRequest
                 | ChangeFiles::NoBase { .. }
                 | ChangeFiles::Ready(_)
+                | ChangeFiles::TooLarge { .. }
                 | ChangeFiles::Unavailable { .. },
             )
             | None => WithoutFiles::Refused,

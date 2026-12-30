@@ -1272,11 +1272,11 @@ async fn follow_change(
             Err(error) => {
                 tracing::info!(%change, "the stream of a change ended: {error:?}");
                 // A change that left and is asked for its whole state again is no longer known:
-                // opening its stream again would end the same way.
+                // opening its stream again would end the same way. So would one that said too much at once.
                 say(match &*error {
-                    SubjectStreamError::NotKnown | SubjectStreamError::NotServed { .. } => {
-                        refused(&error)
-                    }
+                    SubjectStreamError::NotKnown
+                    | SubjectStreamError::NotServed { .. }
+                    | SubjectStreamError::TooLarge => refused(&error),
                     _ => Input::ChangeEnded {
                         change: change.clone(),
                     },
@@ -1464,6 +1464,7 @@ fn may_open_later(error: &SubjectStreamError) -> bool {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotKnown
+        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => false,
     }
 }
@@ -1630,6 +1631,7 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::Closed { .. }
+        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => Refusal::NotServed,
     }
 }
@@ -1748,6 +1750,7 @@ fn state_refusal(error: &StreamError) -> Refusal {
         | StreamError::NotProven
         | StreamError::NotAllowed
         | StreamError::Closed { .. }
+        | StreamError::TooLarge
         | StreamError::Unreadable => Refusal::NotServed,
     }
 }
@@ -1864,6 +1867,11 @@ mod tests {
         assert_eq!(
             change_refusal(&SubjectStreamError::Unreadable),
             Refusal::NotServed
+        );
+        assert_eq!(
+            change_refusal(&SubjectStreamError::TooLarge),
+            Refusal::NotServed,
+            "the next try would bring the same"
         );
     }
 }

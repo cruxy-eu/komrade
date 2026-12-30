@@ -563,6 +563,7 @@ enum HeldFiles {
     NoPullRequest,
     NoBase,
     Fetching,
+    TooLarge,
     Unavailable(FetchFailure),
     /// The files at one head, compared with one commit.
     At {
@@ -674,6 +675,7 @@ impl Held {
                 return Took::NothingOfItsFiles;
             }
             ChangeFiles::Fetching { .. } => HeldFiles::Fetching,
+            ChangeFiles::TooLarge { .. } => HeldFiles::TooLarge,
             ChangeFiles::Unavailable { reason, .. } => HeldFiles::Unavailable(reason),
             ChangeFiles::Ready(at) => {
                 let marks = Marks::of(at.marks);
@@ -736,6 +738,7 @@ impl Held {
             | HeldFiles::NoPullRequest
             | HeldFiles::NoBase
             | HeldFiles::Fetching
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_) => None,
         }
     }
@@ -748,6 +751,7 @@ impl Held {
             | HeldFiles::NoPullRequest
             | HeldFiles::NoBase
             | HeldFiles::Fetching
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_) => None,
         }
     }
@@ -758,6 +762,7 @@ impl Held {
             HeldFiles::NotSaid | HeldFiles::Fetching => true,
             HeldFiles::NoPullRequest
             | HeldFiles::NoBase
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_)
             | HeldFiles::At { .. } => false,
         }
@@ -786,6 +791,7 @@ impl Held {
             HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
             HeldFiles::NoBase => Err(Missing::NoBase),
             HeldFiles::Fetching => Err(Missing::Fetching),
+            HeldFiles::TooLarge => Err(Missing::TooLarge),
             HeldFiles::Unavailable(why) => Err(Missing::Unavailable(*why)),
             HeldFiles::At { files, .. } => match files {
                 Files::Read(read) => Ok(read),

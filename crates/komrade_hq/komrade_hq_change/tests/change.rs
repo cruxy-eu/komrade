@@ -2245,3 +2245,18 @@ fn a_repository_that_i_left_is_read_once_the_whole_of_it_is_in_sight() {
     let in_sight = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
     assert_eq!(read_in(&in_sight), [change_in("gizmos")]);
 }
+
+#[test]
+fn a_change_that_grew_too_large_says_so_and_no_longer_shows_the_diff_of_the_head_before() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    heard(&mut change, GREETING_ROW, snapshot(ready(GREETING_PATCH)));
+    let head = || "2".repeat(40);
+    let fetching = ContentChange::FilesChanged(ChangeFiles::Fetching { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(2, fetching));
+    assert_eq!(files(&change).count, 4);
+
+    let too_large = ContentChange::FilesChanged(ChangeFiles::TooLarge { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(3, too_large));
+    assert_eq!(*change.view(), ChangeView::TooLarge);
+    assert!(change.head().is_some(), "what else is known of it stays");
+}

@@ -57,6 +57,7 @@ impl Held {
             ChangeFiles::Ready(_) | ChangeFiles::Fetching { .. } => self.asked == Asked::Answered,
             ChangeFiles::NoPullRequest
             | ChangeFiles::NoBase { .. }
+            | ChangeFiles::TooLarge { .. }
             | ChangeFiles::Unavailable { .. } => false,
         }
     }
@@ -222,15 +223,18 @@ impl Review {
             return;
         };
         let is_ready = files.ready().is_some();
+        // The base moved, and the diff grew with it.
+        let is_too_large = matches!(files, ChangeFiles::TooLarge { .. });
         let is_taken = match (&held.files, base) {
             (ChangeFiles::Fetching { .. }, BaseRead::Done) => true,
             (ChangeFiles::Fetching { .. }, BaseRead::Waits)
-            | (ChangeFiles::Ready(_), BaseRead::Done) => is_ready,
+            | (ChangeFiles::Ready(_), BaseRead::Done) => is_ready || is_too_large,
             // Someone asked for a count alone, and these files are as new or newer.
             (ChangeFiles::Ready(_), BaseRead::Waits) => return,
             (
                 ChangeFiles::NoPullRequest
                 | ChangeFiles::NoBase { .. }
+                | ChangeFiles::TooLarge { .. }
                 | ChangeFiles::Unavailable { .. },
                 BaseRead::Done | BaseRead::Waits,
             ) => false,
@@ -258,7 +262,10 @@ impl Review {
             // It may have been amended before it was fetched, and is there again.
             Some(ChangeFiles::Fetching { .. }) => shown == ChangeHead::Local,
             Some(
-                ChangeFiles::Ready(_) | ChangeFiles::NoPullRequest | ChangeFiles::NoBase { .. },
+                ChangeFiles::Ready(_)
+                | ChangeFiles::NoPullRequest
+                | ChangeFiles::NoBase { .. }
+                | ChangeFiles::TooLarge { .. },
             )
             | None => false,
         };
