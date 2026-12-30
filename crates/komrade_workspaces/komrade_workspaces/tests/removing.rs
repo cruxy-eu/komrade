@@ -101,6 +101,10 @@ fn stated() -> Input {
 
 /// The hub of `kp`, at `/git/kp`, which keeps `kept`, on a machine with the clone `main` and its worktree `authz`.
 fn hub(kept: KeptWorkspaces) -> Workspaces {
+    hub_that_finds(kept, search_found())
+}
+
+fn hub_that_finds(kept: KeptWorkspaces, found: Input) -> Workspaces {
     let mut hub = Workspaces::new(laptop(), BranchNaming::default());
     hears(&mut hub, stated());
     hears(
@@ -110,7 +114,7 @@ fn hub(kept: KeptWorkspaces) -> Workspaces {
             loaded: Ok(kept),
         },
     );
-    hears(&mut hub, search_found());
+    hears(&mut hub, found);
     hub
 }
 
@@ -963,6 +967,38 @@ fn a_record_that_cannot_be_read_blocks_its_own_workspace_alone() {
             Some(Path::new("/git/kp/authz"))
         );
         assert_eq!(hub.left_in(&kp()), Ok([address].into()));
+    }
+}
+
+#[test]
+fn no_worktree_of_a_record_that_cannot_be_read_counts_as_left_over() {
+    let both = ["/git/kp/authz/docs", "/git/kp/authz/platform"];
+    let mut worktrees = vec![found("/git/kp/main", WorktreeKind::Clone)];
+    worktrees.extend(both.map(|path| found(path, WorktreeKind::Linked)));
+    let checkouts = FoundCheckouts {
+        worktrees,
+        ..FoundCheckouts::default()
+    };
+    let searched = Input::Found {
+        directory: "/git/kp".into(),
+        checkouts,
+    };
+    let mut hub = hub_that_finds(broken("kp/authz", Some("authz")), searched);
+
+    assert_eq!(hub.discovered().count(), 0);
+    for path in both {
+        let removed = hears(&mut hub, remove(path, WhatToRemove::Worktree, &[]));
+        let workspace = at("kp/authz");
+        assert_eq!(
+            *refused(&removed),
+            RemoveCheckoutError::IsWorkspace {
+                path: path.into(),
+                workspace: workspace.clone(),
+            }
+        );
+        // What removes a worktree without the workspaces asks this first.
+        let held_back = HeldBack::IsWorkspace { workspace };
+        assert_eq!(may_go(&hub, path, &[]), Err(held_back));
     }
 }
 

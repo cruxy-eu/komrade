@@ -26,7 +26,7 @@ use komrade_walkie_talkie_client::{
 use serde::Serialize;
 use tokio::time::Instant;
 
-use crate::cmd::workspace::named::{Named, named};
+use crate::cmd::workspace::named::workspace_around;
 use crate::error::CmdError;
 use crate::fmt::table::Table;
 use crate::global::here;
@@ -257,9 +257,7 @@ impl Radio {
         }
         // In no workspace, a short address is the one that a single workspace has.
         let (here, tree) = (here().ok()?, self.daemon.tree().await.ok()?);
-        match named(&tree, ".", &here).ok()? {
-            Named::Exactly(workspace) | Named::Loosely(workspace) => Some(workspace),
-        }
+        workspace_around(&tree, &here).ok()
     }
 
     /// Why the daemon gave no answer of its own to a request that changes nothing.

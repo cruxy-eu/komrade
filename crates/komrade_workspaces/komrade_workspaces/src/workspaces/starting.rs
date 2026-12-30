@@ -22,7 +22,8 @@ use crate::contracts::{
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
-    FirstSession, Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
+    FirstSession, Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
+    WorkspaceRepository, fit_together,
 };
 
 /// The most characters of a prompt in a title.
@@ -470,7 +471,7 @@ impl Workspaces {
         };
         vec![match making {
             Ok(mut making) => {
-                making.workspace.placed_at = Some(now);
+                making.workspace.place(now);
                 let workspace = making.workspace.clone();
                 self.begun.insert(workspace.address.clone());
                 self.wait(id, Step::Placing(making), Output::Save { id, workspace })
@@ -534,7 +535,8 @@ impl Workspaces {
         mut workspace: Workspace,
         directory: PathBuf,
     ) -> Output {
-        let made = workspace.unfinished.take();
+        let before = workspace.clone();
+        workspace.worktrees_made();
         let output = Output::Save {
             id,
             workspace: workspace.clone(),
@@ -542,7 +544,7 @@ impl Workspaces {
         let step = Step::Settling {
             workspace,
             directory,
-            made,
+            before,
         };
         self.wait(id, step, output)
     }
@@ -918,17 +920,17 @@ impl Workspaces {
                 project: asked.project.clone(),
             });
         }
-        for (index, one) in touched.iter().enumerate() {
-            if touched[index + 1..]
-                .iter()
-                .any(|other| other.name().eq_ignore_ascii_case(one.name()))
-            {
-                return Err(StartWorkspaceError::SameDirectory {
-                    name: one.name().to_owned(),
-                });
+        match fit_together(&touched.iter().collect::<Vec<_>>()) {
+            Ok(()) => Ok(touched),
+            Err(WorkspaceError::SameDirectory { name }) => {
+                Err(StartWorkspaceError::SameDirectory { name })
+            }
+            // One that is there twice has one directory too.
+            Err(WorkspaceError::RepositoryTwice { repository }) => {
+                let name = repository.name().to_owned();
+                Err(StartWorkspaceError::SameDirectory { name })
             }
         }
-        Ok(touched)
     }
 
     /// Every place below the directory of `project` that a worktree can be made from, with its `origin`: the

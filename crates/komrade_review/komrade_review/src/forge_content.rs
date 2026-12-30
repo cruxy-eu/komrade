@@ -250,9 +250,16 @@ impl KnownContent {
         }
     }
 
-    /// The forge said the same again at `now`.
-    pub fn said_again(&mut self, now: Timestamp) {
-        self.at = now;
+    /// What this is once the forge said `content` when it was read again at `now`, and whether it said that before.
+    ///
+    /// The moment is `now` also when that is earlier: a clock that was ahead was put right since, and by the moment of
+    /// before this would count as the newest of all until then.
+    pub fn read_again(&self, content: ForgeContent, now: Timestamp) -> (Self, LastSaid) {
+        let last = match self.content == content {
+            true => LastSaid::AsBefore,
+            false => LastSaid::Another,
+        };
+        (Self::new(self.pull_request.clone(), now, content), last)
     }
 
     pub fn pull_request(&self) -> &PullRequestId {
@@ -301,7 +308,7 @@ impl ContentNow {
     }
 }
 
-/// Whether a follower holds already what a forge said last.
+/// Whether what a forge said last is what it said before, or what a follower holds already.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LastSaid {
     /// The forge said the same as before, or it is what the follower was told.

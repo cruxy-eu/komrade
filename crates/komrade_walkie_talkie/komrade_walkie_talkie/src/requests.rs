@@ -15,7 +15,7 @@ use crate::delivery::{AgentRuns, Delivery, DeliveryError, DeliveryPrinted, Speak
 use crate::message::{Kind, Message};
 use crate::scope::Scope;
 use crate::text::{Body, ReplyBody, Subject};
-use crate::waking::{WaitToWake, Wake};
+use crate::waking::{KnownWake, Resting, WaitToWake, Wake};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.
@@ -48,7 +48,7 @@ pub enum Request {
     /// Whether an agent that rests begins a turn for its mail. It takes none.
     Wake {
         wait: WaitToWake,
-        /// What [`waits_to_wake`](crate::WalkieTalkie::waits_to_wake) said before the addresses were asked for.
+        /// What [`Answer::KnownWake`] said before the addresses were asked for.
         addresses: AddressesAsOf,
     },
     /// Whether mail that is worth a turn waits for a session. It takes none, and wakes nobody.
@@ -73,6 +73,11 @@ pub enum Answer {
     PrintedNoted,
     Woken(Result<Wake, DeliveryError>),
     IsWorthATurn(Result<bool, CheckError>),
+    /// To [`Input::WaitsToWake`](crate::Input::WaitsToWake).
+    KnownWake(KnownWake),
+    /// To [`Input::WhoCannotBeWoken`](crate::Input::WhoCannotBeWoken): those that cannot be, each with since when. Whether
+    /// mail waits for them is not looked at.
+    CannotBeWoken(Vec<(Resting, DateTime<Utc>)>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Heard(Result<HeardMail, HearError>),

@@ -28,7 +28,7 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
-use crate::waking::Waiter;
+use crate::waking::{Resting, WaitToWake, Waiter};
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
@@ -113,6 +113,23 @@ pub enum Input {
     Saved {
         ticket: Ticket,
         saved: Result<(), MailStoreError>,
+    },
+    /// Whoever began `wait` was seen to do so for the agent of `session`. Answered with [`Answer::KnownWake`].
+    ///
+    /// It reads and keeps no mail, so it does not wait for a request that does.
+    WaitsToWake {
+        ticket: Ticket,
+        session: SessionId,
+        wait: WaitToWake,
+    },
+    /// Which of the `resting` agents cannot be woken, asked of a daemon that is `up_for` so long. Answered with
+    /// [`Answer::CannotBeWoken`], and as soon as [`WaitsToWake`](Self::WaitsToWake) is.
+    ///
+    /// The answer is remembered: [`WalkieTalkieEvent::AgentWentOn`] is told of those in it alone.
+    WhoCannotBeWoken {
+        ticket: Ticket,
+        resting: Vec<Resting>,
+        up_for: TimeDelta,
     },
     /// Who reads the mail of whom may be another one.
     AddressesChanged,
@@ -419,6 +436,22 @@ impl WalkieTalkie {
                     let step = self.saved(stage, saved, now);
                     self.take(ticket, step, &mut outputs);
                 }
+            }
+            Input::WaitsToWake {
+                ticket,
+                session,
+                wait,
+            } => {
+                let answer = Answer::KnownWake(self.waits_to_wake(&session, &wait, now));
+                outputs.push(Output::Answer { ticket, answer });
+            }
+            Input::WhoCannotBeWoken {
+                ticket,
+                resting,
+                up_for,
+            } => {
+                let answer = Answer::CannotBeWoken(self.cannot_be_woken(resting, up_for, now));
+                outputs.push(Output::Answer { ticket, answer });
             }
             Input::SessionEnded { session } => {
                 self.given.remove(&session);

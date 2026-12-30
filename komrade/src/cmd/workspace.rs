@@ -12,6 +12,7 @@ mod start;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use komrade_fleet_client::Directory;
 use komrade_machine::prelude::*;
 use komrade_session::Seat;
 use komrade_workspaces_client::{
@@ -114,19 +115,24 @@ pub struct WorkspaceArg {
 }
 
 /// The workspace of `tree` that `of` names, for a command that takes nothing away.
-pub fn named_in(tree: &Tree, of: &WorkspaceArg) -> Result<Workspace, CmdError> {
-    workspace_meant(tree, &of.workspace.join(" "), &here()?)
+pub fn named_in(tree: &Tree, fleet: &Directory, of: &WorkspaceArg) -> Result<Workspace, CmdError> {
+    workspace_meant(tree, fleet, &of.workspace.join(" "), &here()?)
 }
 
 /// The workspace of `tree` that `words` name in `here`, for a command that takes nothing away.
-pub fn workspace_meant(tree: &Tree, words: &str, here: &Path) -> Result<Workspace, CmdError> {
-    let (Named::Exactly(address) | Named::Loosely(address)) = named(tree, words, here)?;
+pub fn workspace_meant(
+    tree: &Tree,
+    fleet: &Directory,
+    words: &str,
+    here: &Path,
+) -> Result<Workspace, CmdError> {
+    let (Named::Exactly(address) | Named::Loosely(address)) = named(tree, fleet, words, here)?;
     workspace_at(tree, &address)
 }
 
 /// What `of` means in `tree`, and whether it says so exactly.
-fn meant_in(tree: &Tree, of: &WorkspaceArg) -> Result<Named, CmdError> {
-    named(tree, &of.workspace.join(" "), &here()?)
+fn meant_in(tree: &Tree, fleet: &Directory, of: &WorkspaceArg) -> Result<Named, CmdError> {
+    named(tree, fleet, &of.workspace.join(" "), &here()?)
 }
 
 /// The workspace of `tree` at `address`.
@@ -165,9 +171,9 @@ pub async fn workspace_add_repo(args: WorkspaceAddRepoArgs) -> Result<(), CmdErr
     let daemon = as_proven(args.daemon).await?;
     let here = here()?;
     let tree = daemon.tree().await?;
-    let (Named::Exactly(workspace) | Named::Loosely(workspace)) =
-        named(&tree, &args.workspace, &here)?;
     let fleet = daemon.fleet_directory().await?;
+    let (Named::Exactly(workspace) | Named::Loosely(workspace)) =
+        named(&tree, &fleet, &args.workspace, &here)?;
     let repository = repository_named(&tree, &fleet, &workspace, &args.repo)?;
     let added = daemon
         .patient_workspaces()
@@ -267,8 +273,15 @@ async fn end(
 ) -> Result<(), CmdError> {
     let daemon = as_proven(of.daemon).await?;
     let words = of.workspace.join(" ");
-    let named = named(&daemon.tree().await?, &words, &here()?)?;
+    let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
+    let named = named(&tree, &fleet, &words, &here()?)?;
     let workspace = match (named, &asked) {
+        // It may be an address that I mistyped, or a branch that is elsewhere by now, and nobody asks me.
+        (Named::Loosely(workspace), HowIAmAsked::NotAtAll) if words.contains('/') => {
+            bail!(CmdError::failed(format!(
+                "`{words}` means `{workspace}`: with `--force`, name it so."
+            )))
+        }
         (Named::Exactly(workspace), _) | (Named::Loosely(workspace), HowIAmAsked::NotAtAll) => {
             workspace
         }
@@ -318,8 +331,8 @@ pub async fn workspace_rename(args: WorkspaceRenameArgs) -> Result<(), CmdError>
 /// Renames the workspace that `args` mean. There is no `agree` where nobody can be asked.
 async fn rename(args: WorkspaceRenameArgs, agree: Option<Agree<'_>>) -> Result<(), CmdError> {
     let daemon = as_proven(args.workspace.daemon.clone()).await?;
-    let tree = daemon.tree().await?;
-    let workspace = match meant_in(&tree, &args.workspace)? {
+    let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
+    let workspace = match meant_in(&tree, &fleet, &args.workspace)? {
         Named::Exactly(address) => workspace_at(&tree, &address)?,
         // Its title is replaced, and may be all that I knew it by, so a guess is asked about first.
         Named::Loosely(address) => {
@@ -442,7 +455,7 @@ mod tests {
 
     use super::*;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
-    use crate::local_daemon::fake::{Answers, FakeDaemon};
+    use crate::local_daemon::fake::{Answers, FakeDaemon, fleet_with};
     use crate::local_daemon::tests::soon;
 
     #[test]
@@ -730,6 +743,118 @@ mod tests {
                 format!("remove `kp/login`, ending `claude`, losing `{LOST}`"),
             ]
         );
+    }
+
+    /// A daemon with `kp/login` and `kp/main`, whose project is also called `platform`.
+    fn daemon_with_an_alias() -> FakeDaemon {
+        FakeDaemon::with(Answers {
+            tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
+            fleet: fleet_with("kp", "platform"),
+            ..Answers::default()
+        })
+    }
+
+    /// What `komrade workspace show` says of `words`, and `komrade workspace rename` where nobody can be asked.
+    async fn shown_and_renamed(
+        daemon: &FakeDaemon,
+        words: &str,
+    ) -> [std::result::Result<(), String>; 2] {
+        let of = || WorkspaceArg {
+            workspace: vec![words.to_owned()],
+            daemon: daemon.socket(),
+        };
+        let shown = soon(show::workspace_show(WorkspaceShowArgs { workspace: of() })).await;
+        let args = WorkspaceRenameArgs {
+            workspace: of(),
+            title: "Log in again".to_owned(),
+        };
+        let renamed = soon(rename(args, None)).await;
+        [shown, renamed].map(|it| it.map_err(|error| error.to_string()))
+    }
+
+    #[tokio::test]
+    async fn an_alias_of_a_project_works_in_the_address_of_a_workspace() {
+        let daemon = daemon_with_an_alias();
+
+        let came = shown_and_renamed(&daemon, "platform/login").await;
+
+        assert_eq!(came, [Ok(()), Ok(())]);
+    }
+
+    #[tokio::test]
+    async fn an_alias_of_a_project_lists_its_workspaces() {
+        let daemon = daemon_with_an_alias();
+        let listed = async |project: &str| {
+            let args = WorkspaceListArgs {
+                factory: None,
+                project: Some(project.to_owned()),
+                archived: false,
+                needs_me: false,
+                daemon: daemon.socket(),
+            };
+            let listed = soon(workspace_list(args)).await;
+            listed.map_err(|error| error.to_string())
+        };
+
+        assert_eq!(listed("kp").await, Ok(()));
+        assert_eq!(listed("platform").await, Ok(()));
+        for none in ["web", "No Name"] {
+            let refused = Err(format!("There is no project `{none}`"));
+            assert_eq!(listed(none).await, refused);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forced_removal_takes_no_guess_with_a_slash() {
+        for (there, words) in [
+            ("kp/login", "feat/login"),
+            // The branch of it is `feat/login-2`.
+            ("kp/login-2", "feat/login"),
+            // The project is mistyped.
+            ("kp/login", "p/login"),
+        ] {
+            let ended = Ok(Ended {
+                workspace: workspace(there),
+                nothing_at: Vec::new(),
+                merged: Vec::new(),
+                left: None,
+            });
+            let has = Answers {
+                tree: tree_of(vec![workspace(there)]),
+                ..Answers::default()
+            };
+            let daemon = FakeDaemon::serving(has, [], [ended]);
+            let args = WorkspaceRmArgs {
+                workspace: WorkspaceArg {
+                    workspace: vec![words.to_owned()],
+                    daemon: daemon.socket(),
+                },
+                force: true,
+            };
+
+            let nobody: HowIAmAsked<'_, MemorySeat> = HowIAmAsked::NobodyIsThere;
+            let refused = soon(remove_from(args, None, nobody)).await;
+
+            assert_eq!(
+                refused.map_err(|error| error.to_string()),
+                Err(format!(
+                    "`{words}` means `{there}`: with `--force`, name it so."
+                ))
+            );
+            assert_eq!(daemon.asked(), Vec::<String>::new(), "{words}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_branch_with_a_slash_names_its_workspace_and_is_a_guess() {
+        let daemon = daemon_with_an_alias();
+
+        let [shown, renamed] = shown_and_renamed(&daemon, "feat/login").await;
+
+        assert_eq!(shown, Ok(()));
+        // The title is replaced, so I am asked first, and here nobody can be.
+        let asks = "`feat/login` means `kp/login`: name it so, as there is no terminal to ask in.";
+        assert_eq!(renamed, Err(asks.to_owned()));
     }
 
     #[tokio::test]

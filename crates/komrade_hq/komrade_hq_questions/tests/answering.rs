@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use chrono::TimeDelta;
 use komrade_hq_questions::{
     Field, Filter, ItemId, Kind, LEAVES_AFTER, Look, PartGiven, Pick, QuestionText,
-    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Saying, Shown, fixtures,
-    words,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Saying, Shown, Stands,
+    fixtures, words,
 };
-use komrade_hq_shell::{AnswerStands, Focus, History, Timestamp, Undo};
+use komrade_hq_shell::{AnswerStands, Connection, Focus, History, Timestamp, Undo};
 
 fn at(milliseconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::milliseconds(1_000_000 + milliseconds)
@@ -655,7 +655,12 @@ fn the_rest_of_my_sentence_stays_in_the_field_when_its_question_ends() {
         QuestionsInput::Open(open)
     };
     let none = || QuestionsInput::Open(Vec::new());
-    let not_served = || QuestionsInput::NotServed;
+    let not_served = || {
+        QuestionsInput::Stands(Stands {
+            connection: Connection::NotServed,
+            live_at: None,
+        })
+    };
     let ends: [&dyn Fn() -> QuestionsInput; 4] = [&fewer, &answered, &none, &not_served];
     for shown in [Shown::List, Shown::Briefing] {
         for end in ends {

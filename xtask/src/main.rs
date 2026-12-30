@@ -12,6 +12,7 @@
 mod agents_md;
 mod boundaries;
 mod ci_parity;
+mod core_owner;
 mod crate_layout;
 mod crate_names;
 mod dyn_errors;
@@ -61,6 +62,8 @@ enum Check {
     Boundaries,
     /// What a store saves is marked as an aggregate root, and every mark is true.
     MarkedRoots,
+    /// `handle` alone changes a core, and only the server of its feature names it.
+    CoreOwner,
     /// One of the rules of `errors.md`.
     Errors(ErrorRule),
     /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
@@ -90,13 +93,14 @@ enum ErrorRule {
 }
 
 impl Check {
-    const ALL: [Check; 15] = [
+    const ALL: [Check; 16] = [
         Check::WorkspaceRules,
         Check::CrateNames,
         Check::SansIo,
         Check::Dependencies,
         Check::Boundaries,
         Check::MarkedRoots,
+        Check::CoreOwner,
         Check::Errors(ErrorRule::WrappedErrors),
         Check::Errors(ErrorRule::DynErrors),
         Check::Errors(ErrorRule::ExhaustiveErrors),
@@ -116,6 +120,7 @@ impl Check {
             Check::Dependencies => "dependencies",
             Check::Boundaries => "boundaries",
             Check::MarkedRoots => "marked-roots",
+            Check::CoreOwner => "core-owner",
             Check::Errors(ErrorRule::WrappedErrors) => "wrapped-errors",
             Check::Errors(ErrorRule::DynErrors) => "dyn-errors",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "exhaustive-errors",
@@ -137,6 +142,7 @@ impl Check {
             Check::Dependencies => "every new crate depends on what its row lists",
             Check::Boundaries => "features are apart, and a domain crate names what is below it",
             Check::MarkedRoots => "what a store saves is a marked root",
+            Check::CoreOwner => "a core has one owner and one way in",
             Check::Errors(ErrorRule::WrappedErrors) => "a held error is in a field error",
             Check::Errors(ErrorRule::DynErrors) => "no dyn Error",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "no non_exhaustive error",
@@ -178,6 +184,11 @@ impl Check {
             Check::MarkedRoots => {
                 let violations =
                     marked_roots::violations(workspace).map_err(|error| error.to_string())?;
+                Ok(lines(&violations))
+            }
+            Check::CoreOwner => {
+                let violations =
+                    core_owner::violations(workspace).map_err(|error| error.to_string())?;
                 Ok(lines(&violations))
             }
             Check::Errors(rule) => {

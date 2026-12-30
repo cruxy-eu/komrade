@@ -458,11 +458,23 @@ pub fn time(at: Timestamp, zone: FixedOffset) -> String {
 }
 
 /// That nobody can say that nothing is open, and a quieter line under it.
-pub fn not_known(what: NotKnown) -> (&'static str, &'static str) {
+pub fn not_known(what: NotKnown, now: Timestamp, zone: FixedOffset) -> (&'static str, String) {
+    let since = |as_of: Option<Timestamp>| match as_of {
+        Some(at) => format!("What came since {} is not known.", moment(at, now, zone)),
+        None => "What waits for you is not known.".to_owned(),
+    };
     match what {
-        NotKnown::NotSaidYet => ("Asking what waits for you…", ""),
-        NotKnown::NotServed => ("This daemon does not serve questions yet.", ""),
+        NotKnown::NotSaidYet => ("Asking what waits for you…", String::new()),
+        NotKnown::NotServed => ("This daemon does not serve questions yet.", String::new()),
+        NotKnown::Connecting { as_of } => ("Connecting to the daemon.", since(as_of)),
+        NotKnown::NoDaemon { as_of } => ("No daemon answers now.", since(as_of)),
     }
+}
+
+/// The same over what is shown, which may have changed.
+pub fn may_be_old(why: NotKnown, now: Timestamp, zone: FixedOffset) -> String {
+    let (says, under) = not_known(why, now, zone);
+    format!("{says} {under}")
 }
 
 /// How many came since nothing was open any more.

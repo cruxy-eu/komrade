@@ -170,7 +170,14 @@ async fn what_a_forge_says_again_moves_only_the_moment_that_is_kept<T: StoresUnd
 
     let again = store.said_again(&kept(&first), later.at()).await;
     assert_eq!(again, Ok(()));
-    assert_eq!(store.load(first.pull_request()).await, Ok(Some(later)));
+    assert_eq!(
+        store.load(first.pull_request()).await,
+        Ok(Some(later.clone()))
+    );
+
+    let earlier = store.said_again(&kept(&later), first.at()).await;
+    assert_eq!(earlier, Ok(()), "the clock was put right");
+    assert_eq!(store.load(first.pull_request()).await, Ok(Some(first)));
 }
 
 async fn the_marks_of_each_change_are_kept_until_they_are_removed<T: StoresUnderTest>() {

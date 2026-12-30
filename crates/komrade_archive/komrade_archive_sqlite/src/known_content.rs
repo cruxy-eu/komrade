@@ -247,6 +247,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_moment_of_what_was_said_again_is_written_as_the_first_one_was() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let path = directory.path().join("archive.db");
+        let archive = SqliteArchive::open(path).await.expect("it opens");
+        let store = archive.known_content();
+        let (first, later) = (known(1, 1), known(1, 2));
+        store.save(&first).await.expect("saved");
+        let kept = KeptContent {
+            pull_request: first.pull_request().clone(),
+            at: first.at(),
+        };
+        store.said_again(&kept, later.at()).await.expect("noted");
+
+        let connection = store.database.connect().expect("open");
+        let moments = "SELECT read_at FROM review_known_content";
+        let mut rows = connection.query(moments, ()).await.expect("asked");
+        let row = rows.next().await.expect("a row").expect("a row");
+        assert_eq!(
+            text(&row, 0).as_deref(),
+            Some("2026-12-30T09:02:00.123456789+00:00")
+        );
+    }
+
+    #[tokio::test]
     async fn a_row_that_names_nothing_that_can_be_read_is_removed_when_the_start_finds_it() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let path = directory.path().join("archive.db");

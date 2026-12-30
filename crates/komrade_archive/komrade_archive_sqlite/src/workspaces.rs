@@ -304,6 +304,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_row_whose_repositories_do_not_fit_together_is_said_with_why_and_stays_as_it_is() {
+        for (third, why) in [
+            (
+                "github.com/Acme/Platform",
+                "the repository `github.com/acme/platform` is in it twice",
+            ),
+            (
+                "github.com/tom/platform",
+                "two of its repositories would have one directory, called `platform`",
+            ),
+        ] {
+            cannot_be_read(third, why).await;
+        }
+    }
+
+    /// A row that touches the platform, the docs and `third` cannot be read, because of `why`.
+    async fn cannot_be_read(third: &str, why: &str) {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.workspaces();
+        let kp = ProjectName::new("kp").expect("a project name");
+        let kept = r#"{"finalizers":["komrade.io/worktrees"],"title":"authz","placement":"anywhere",
+            "machine":"laptop","directory":"0.19/feat_authz","layout":"holds-worktrees","repositories":[
+            {"repository":"github.com/acme/platform","branches":["feat/authz"]},
+            {"repository":"github.com/acme/docs","branches":["feat/authz"]},
+            {"repository":"THIRD","branches":["feat/users"]}]}"#;
+        let kept = kept.replace("THIRD", third);
+        let connection = store.database.connect().expect("a connection");
+        let row = "INSERT INTO workspaces (address, project, root) VALUES ('kp/authz', 'kp', ?1)";
+        connection
+            .execute(row, [kept.as_str()])
+            .await
+            .expect("written");
+
+        let loaded = store.load(&kp).await.expect("loaded");
+
+        let [authz] = loaded.unreadable.as_slice() else {
+            panic!("it cannot be read: {loaded:?}");
+        };
+        assert_eq!(authz.address.to_string(), "kp/authz");
+        let below = authz.directory.as_ref().map(ToString::to_string);
+        assert_eq!(below.as_deref(), Some("0.19/feat_authz"));
+        assert!(authz.reason.contains(why), "{}", authz.reason);
+        assert!(loaded.workspaces.is_empty() && loaded.retired.is_empty());
+        let roots = "SELECT root FROM workspaces";
+        let mut rows = connection.query(roots, ()).await.expect("asked");
+        let row = rows.next().await.expect("a row").expect("a row");
+        assert_eq!(text(&row, 0), Ok(Some(kept)));
+    }
+
+    #[tokio::test]
     async fn a_database_of_before_directories_were_kept_opens_with_its_workspaces() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let path = directory.path().join("archive.db");

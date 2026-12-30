@@ -8,7 +8,7 @@ use komrade_control_server::{
     ControlPlane as Served, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
     NotProven, Proofs, Publisher, Reply, SnapshotError,
 };
-use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
+use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh, Project};
 use komrade_kernel::SessionAddress;
 use komrade_review_api::{
     DraftError, Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, ReplyToThread,
@@ -83,6 +83,22 @@ pub fn empty_fleet() -> Directory {
         factories: Vec::new(),
         projects: Vec::new(),
         mesh: Mesh::Local,
+    }
+}
+
+/// A machine with the project `name`, which is also called `alias`.
+pub fn fleet_with(name: &str, alias: &str) -> Directory {
+    Directory {
+        projects: vec![Project {
+            name: name.parse().unwrap(),
+            factory: "acme".parse().unwrap(),
+            aliases: vec![alias.parse().unwrap()],
+            repositories: vec![],
+            default_repositories: vec![],
+            codes: Default::default(),
+            directory: None,
+        }],
+        ..empty_fleet()
     }
 }
 

@@ -30,7 +30,7 @@ use komrade_hq_mail::{
 };
 use komrade_hq_questions::{
     Distance, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsMessage, QuestionsState,
-    QuestionsView, Shown,
+    QuestionsView, Shown, Stands,
 };
 use komrade_hq_shell::{
     Area, Attention, ChangeRef, Connection, Failure, FilePath, Focus, History, KeyLine,
@@ -1122,6 +1122,8 @@ pub struct Hq {
     told_keys: Option<KeysAt>,
     /// The words that Changes was last told I look for a file by.
     told_words: Option<String>,
+    /// How the stream of the questions stood, as they were last told.
+    told_stands: Stands,
     /// Whether the keys were in the mail when it was last told.
     keys_in_the_mail: bool,
     /// The workspaces that I opened last.
@@ -1155,6 +1157,7 @@ impl Hq {
             mail: MailState::new(),
             replies: Replies::default(),
             questions: QuestionsState::default(),
+            told_stands: Stands::default(),
             history: History::default(),
             terminal: TerminalState::with_config(TerminalConfig {
                 zoom: settings.terminal_zoom,
@@ -1221,6 +1224,7 @@ impl Hq {
             if waiting.is_empty() {
                 waiting.extend(self.keys_moved());
                 waiting.extend(self.looks_for_another_file());
+                waiting.extend(self.the_questions_stand_otherwise());
             }
             // A ring stays over what I am at alone, and Changes cannot know that it no longer is.
             let Some(next) = waiting.pop().or_else(|| self.code_left()) else {
@@ -1246,6 +1250,16 @@ impl Hq {
             self.enter_rests_until = Some(now + ENTER_RESTS_FOR);
         }
         effects
+    }
+
+    /// Tells the questions how their stream stands, once that is something else. The shell alone finds it out.
+    fn the_questions_stand_otherwise(&mut self) -> Option<Routed> {
+        let stands = Stands {
+            connection: self.shell.connection(&Stream::Questions),
+            live_at: self.shell.live_at(&Stream::Questions),
+        };
+        let told = std::mem::replace(&mut self.told_stands, stands);
+        (told != stands).then_some(Routed::Questions(QuestionsInput::Stands(stands)))
     }
 
     /// What Changes hears when a ring is there, and no longer over what I am at.
@@ -1310,24 +1324,11 @@ impl Hq {
                 Routed::Shell(ShellInput::Heard(Stream::Questions)),
                 Routed::Questions(QuestionsInput::Said(message)),
             ],
-            Input::QuestionsRefused(refusal) => {
-                let refused = Routed::Shell(ShellInput::Refused {
-                    stream: Stream::Questions,
-                    refusal,
-                });
-                let away = Routed::Questions(QuestionsInput::Away);
-                match refusal {
-                    Refusal::NotServed | Refusal::NotKnown => {
-                        vec![refused, Routed::Questions(QuestionsInput::NotServed)]
-                    }
-                    // What was open is so still, as far as anybody knows.
-                    Refusal::Unreachable => vec![refused, away],
-                }
-            }
-            Input::QuestionsEnded => vec![
-                Routed::Shell(ShellInput::Ended(Stream::Questions)),
-                Routed::Questions(QuestionsInput::Away),
-            ],
+            Input::QuestionsRefused(refusal) => vec![Routed::Shell(ShellInput::Refused {
+                stream: Stream::Questions,
+                refusal,
+            })],
+            Input::QuestionsEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Questions))],
             Input::Questions(input) => vec![Routed::Questions(input)],
             Input::Messages(input) => vec![Routed::Mail(input)],
             Input::Replies(input) => vec![Routed::Replies(input)],
@@ -1377,7 +1378,7 @@ impl Hq {
                         ]
                     }
                     // It may be back in a moment.
-                    Refusal::Unreachable => vec![refused],
+                    Refusal::Unreachable | Refusal::Closed => vec![refused],
                 }
             }
             Input::SessionsEnded => vec![
@@ -1413,7 +1414,7 @@ impl Hq {
                         vec![refused, Routed::Mail(MailInput::NotServed)]
                     }
                     // What waited for me does so still, as far as anybody knows.
-                    Refusal::Unreachable => vec![refused],
+                    Refusal::Unreachable | Refusal::Closed => vec![refused],
                 }
             }
             Input::MailEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Mail))],

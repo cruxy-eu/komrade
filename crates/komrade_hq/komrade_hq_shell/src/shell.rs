@@ -84,6 +84,9 @@ pub enum Refusal {
     /// The daemon serves the stream, and does not know what the app asked to follow.
     /// Only the stream of a change is refused so, and the app does not try again by itself.
     NotKnown,
+    /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
+    /// tries again. Only the stream of the questions is refused so.
+    Closed,
 }
 
 /// How a live stream stands.
@@ -1153,6 +1156,7 @@ impl Shell {
                         Refusal::Unreachable => Connection::NoDaemon,
                         Refusal::NotServed => Connection::NotServed,
                         Refusal::NotKnown => Connection::NotKnown,
+                        Refusal::Closed => Connection::Connecting,
                     };
                 }
                 if stream == Stream::Layouts && refusal != Refusal::Unreachable {

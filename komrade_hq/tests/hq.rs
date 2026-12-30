@@ -2411,6 +2411,10 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
         .map(|line| change_of(&line.id))
         .collect();
     let row = workspace.id.clone();
+    let select = || Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
+    let selected = hq.handle(Input::Command(select()), now);
+    let is_read = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+    assert!(!selected.iter().any(is_read), "no tab is open");
     for change in &changes {
         let message = unread_at(HEAD, HEAD);
         let change = change.clone();
@@ -2426,14 +2430,11 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
         });
         read.collect()
     };
-    let select = || Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
-    let selected = read_by(select());
     let changes_tab = TabCommand::GoTo(Tab::Changes);
     let first = read_by(Command::Shell(ShellCommand::Tabs(changes_tab)));
     let again = read_by(select());
     let second = read_by(Command::Inbox(InboxCommand::NextRepository));
 
-    assert_eq!(selected, [], "no tab is open");
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(again, []);
     assert_eq!(second.len(), 1, "{second:?}");
@@ -2711,8 +2712,11 @@ fn factory(hq: &Hq) -> Option<String> {
     switch.chosen.map(|it| it.to_string())
 }
 
+/// The commit that [`its_stream_says_the_new_commits`] says.
+const NEW_COMMIT: &str = "3333333333333333333333333333333333333333";
+
 /// The fixtures with Changes in front of their first workspace, which I read and left for the next one. New commits came
-/// since. Hands out the change, and the row of that workspace.
+/// since, which nobody says of a change that no selected row names. Hands out the change, and the row of that workspace.
 fn left_with_new_commits(beside_its_session: bool) -> (Hq, ChangeRef, RowId) {
     let mut hq = over_the_fixtures();
     let row = open(&hq);
@@ -2729,14 +2733,18 @@ fn left_with_new_commits(beside_its_session: bool) -> (Hq, ChangeRef, RowId) {
         tiles.find(|tile| tile.selected).map(|tile| tile.id.clone())
     };
     assert_ne!(next.expect("a tile is selected"), row);
-    let commit = "3333333333333333333333333333333333333333";
-    let message = unread_at(commit, commit);
-    let pushed = Input::Change {
-        change: change.clone(),
-        message,
-    };
-    hq.handle(pushed, morning());
+    let streams = hq.view().streams;
+    assert!(streams.iter().all(|(followed, _)| *followed != change));
     (hq, change, row)
+}
+
+/// The stream of `change`, which opened again as I came back, begins.
+fn its_stream_says_the_new_commits(hq: &mut Hq, change: &ChangeRef, now: Timestamp) -> Vec<Effect> {
+    let begins = Input::Change {
+        change: change.clone(),
+        message: unread_at(NEW_COMMIT, NEW_COMMIT),
+    };
+    hq.handle(begins, now)
 }
 
 fn pass(hq: &mut Hq, command: InboxCommand, now: Timestamp) -> Vec<Effect> {
@@ -2758,6 +2766,8 @@ fn passing_a_workspace_whose_changes_are_in_sight_reads_nothing_until_the_select
     assert_eq!(open(&hq), row);
     assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
     assert!(!reads(&comes, &change));
+    let said = its_stream_says_the_new_commits(&mut hq, &change, morning());
+    assert!(!reads(&said, &change));
     let leaves = pass(&mut hq, InboxCommand::NextWorkspace, soon);
     assert!(!reads(&leaves, &change));
     let later = hq.handle(Input::TimePassed, soon + RESTS_AFTER);
@@ -2765,6 +2775,7 @@ fn passing_a_workspace_whose_changes_are_in_sight_reads_nothing_until_the_select
 
     let back = noon();
     pass(&mut hq, InboxCommand::PreviousWorkspace, back);
+    its_stream_says_the_new_commits(&mut hq, &change, back);
     let early = hq.handle(Input::TimePassed, back + RESTS_AFTER / 2);
     assert!(!reads(&early, &change));
     let rested = hq.handle(Input::TimePassed, back + RESTS_AFTER);
@@ -2780,6 +2791,8 @@ fn a_session_that_i_move_aside_reads_none_of_the_changes_behind_it_until_i_go_th
     pass(&mut hq, InboxCommand::NextWorkspace, morning());
     pass(&mut hq, InboxCommand::SelectRow { row }, morning());
     press(&mut hq, "t");
+    let said = its_stream_says_the_new_commits(&mut hq, &change, morning());
+    assert!(!reads(&said, &change), "its session is in front of them");
 
     let moves = press(&mut hq, "cmd-shift-right");
     let shown = hq.view().tabs;
@@ -2801,18 +2814,36 @@ fn going_into_a_workspace_that_i_was_passing_reads_its_changes_at_once() {
     for key in ["enter", "t"] {
         let (mut hq, change, _) = left_with_new_commits(true);
         pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+        its_stream_says_the_new_commits(&mut hq, &change, morning());
         assert!(reads(&press(&mut hq, key), &change), "{key}");
     }
     let (mut hq, change, row) = left_with_new_commits(true);
     pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    its_stream_says_the_new_commits(&mut hq, &change, morning());
     let click = InboxCommand::SelectRow { row };
     assert!(reads(&pass(&mut hq, click, morning()), &change), "a click");
 
     let (mut hq, change, _) = left_with_new_commits(false);
     pass(&mut hq, InboxCommand::PreviousWorkspace, morning());
+    its_stream_says_the_new_commits(&mut hq, &change, morning());
     let covered = press(&mut hq, "t");
     assert_eq!(hq.focus(), Focus::Session);
     assert!(!reads(&covered, &change), "its session is in front of them");
+}
+
+#[test]
+fn a_workspace_that_i_click_back_to_is_read_at_the_commits_that_came_while_i_was_elsewhere() {
+    let (mut hq, change, row) = left_with_new_commits(false);
+
+    let clicks = pass(&mut hq, InboxCommand::SelectRow { row }, morning());
+    let says = its_stream_says_the_new_commits(&mut hq, &change, morning());
+    let says_again = its_stream_says_the_new_commits(&mut hq, &change, noon());
+
+    assert!(!reads(&clicks, &change), "its stream said nothing yet");
+    let head = NEW_COMMIT.to_owned();
+    assert!(!reads(&says_again, &change), "I opened it once");
+    let read = Effect::MarkRead { change, head };
+    assert!(says.contains(&read), "{says:?}");
 }
 
 #[test]
@@ -3064,8 +3095,6 @@ fn an_older_daemon_serves_no_questions_and_nobody_keeps_what_was_decided() {
     hq.handle(Input::WindowOpened, morning());
     let not_known = |hq: &Hq| hq.view().questions.not_known;
     assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
-    hq.handle(Input::QuestionsRefused(Refusal::Unreachable), morning());
-    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
     hq.handle(Input::QuestionsRefused(Refusal::NotServed), morning());
     assert_eq!(not_known(&hq), Some(NotKnown::NotServed));
     let made_up = &mut fixtures::MadeUp::default();
@@ -3165,6 +3194,45 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
     assert_eq!(hq.view().questions.leaves, None);
 }
 
+#[test]
+fn a_window_that_never_heard_a_daemon_says_that_none_answers_and_not_that_it_asks() {
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    let not_known = |hq: &Hq| hq.view().questions.not_known;
+    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
+    hq.handle(Input::QuestionsRefused(Refusal::Unreachable), morning());
+    assert_eq!(not_known(&hq), Some(NotKnown::NoDaemon { as_of: None }));
+    hq.handle(Input::QuestionsRefused(Refusal::Closed), morning());
+    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet), "one answers");
+}
+
+#[test]
+fn the_hotline_and_the_briefing_say_no_silence_while_no_daemon_answers() {
+    for place in ["h", "b"] {
+        let made_up = &mut fixtures::MadeUp::default();
+        let mut hq = Hq::new();
+        hq.handle(Input::WindowOpened, morning());
+        hq.handle(says_open(&[]), morning());
+        keys(&mut hq, &["g", place], morning(), made_up);
+        let not_known = |hq: &Hq| hq.view().questions.not_known;
+        assert_eq!(not_known(&hq), None, "{place}");
+
+        hq.handle(Input::QuestionsEnded, noon());
+        let as_of = Some(noon());
+        let connecting = Some(NotKnown::Connecting { as_of });
+        assert_eq!(not_known(&hq), connecting, "{place}");
+        let later = noon() + TimeDelta::minutes(5);
+        hq.handle(Input::QuestionsRefused(Refusal::Closed), later);
+        assert_eq!(not_known(&hq), connecting, "{place}");
+        hq.handle(Input::QuestionsRefused(Refusal::Unreachable), later);
+        let no_daemon = Some(NotKnown::NoDaemon { as_of });
+        assert_eq!(not_known(&hq), no_daemon, "{place}");
+
+        hq.handle(says_open(&[]), noon());
+        assert_eq!(not_known(&hq), None, "{place}");
+    }
+}
+
 /// The daemon slept as well, so its stream is alive and has nothing to say.
 #[test]
 fn an_answer_that_a_sleeping_machine_held_leaves_with_a_new_word_of_the_daemon() {
@@ -3185,6 +3253,30 @@ fn an_answer_that_a_sleeping_machine_held_leaves_with_a_new_word_of_the_daemon()
 
     let said = hq.handle(says_open(&["a"]), awake + TimeDelta::seconds(2));
     assert!(said.iter().any(|it| matches!(it, Effect::Answer { .. })));
+}
+
+#[test]
+fn after_a_sleep_a_stream_that_is_being_opened_is_not_opened_again_and_its_first_word_sends_once() {
+    for refused in [None, Some(Refusal::Unreachable)] {
+        let made_up = &mut fixtures::MadeUp::default();
+        let mut hq = Hq::new();
+        hq.handle(Input::WindowOpened, morning());
+        hq.handle(says_open(&["a"]), morning());
+        keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
+        keys(&mut hq, &["1"], noon(), made_up);
+        hq.handle(Input::QuestionsEnded, noon());
+        if let Some(refusal) = refused {
+            hq.handle(Input::QuestionsRefused(refusal), noon());
+        }
+
+        let awake = noon() + TimeDelta::hours(1);
+        assert_eq!(hq.handle(Input::TimePassed, awake), [], "{refused:?}");
+        let said = hq.handle(says_open(&["a"]), awake + TimeDelta::seconds(1));
+        let is_once = matches!(said.as_slice(), [Effect::Answer { .. }]);
+        assert!(is_once, "{refused:?}: {said:?}");
+        let after = hq.handle(Input::TimePassed, awake + TimeDelta::seconds(2));
+        assert_eq!(after, [], "{refused:?}");
+    }
 }
 
 /// The same, of which `over` ended without an answer.

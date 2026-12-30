@@ -101,7 +101,7 @@ pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailbo
     });
     let checks = checks.collect::<Result<_, komrade_walkie_talkie::RequestIdError>>();
     let checks = checks.map_err(not_a_mailbox)?;
-    Mailbox::kept(holder, entries, checks).map_err(not_a_mailbox)
+    Mailbox::from_parts(holder, entries, checks).map_err(not_a_mailbox)
 }
 
 fn not_a_mailbox(reason: impl ToString) -> KeptMailboxError {
@@ -145,7 +145,7 @@ mod tests {
             request: RequestId::new("r-0d4f7b12").unwrap(),
             messages: vec!["msg-7f3a9c-809".parse().unwrap()],
         }];
-        let mailbox = Mailbox::kept(Holder::Me, entries, checks).unwrap();
+        let mailbox = Mailbox::from_parts(Holder::Me, entries, checks).unwrap();
 
         assert_eq!(write(&mailbox), Ok(DOCUMENT.to_owned()));
         assert_eq!(read(Holder::Me, DOCUMENT), Ok(mailbox));

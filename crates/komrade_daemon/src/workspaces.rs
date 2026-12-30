@@ -583,7 +583,7 @@ mod tests {
             .unwrap()
             .with_default_repositories(NamedRepositories::from_iter([docs.clone()]))
         };
-        let mut directory = FleetDirectory::restore(
+        let mut directory = FleetDirectory::from_parts(
             laptop.clone(),
             "tom".parse().unwrap(),
             [Machine::new(laptop.clone()), Machine::new(studio.clone())],

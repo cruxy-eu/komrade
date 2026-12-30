@@ -1754,13 +1754,13 @@ fn read_in(events: &[ChangeEvent]) -> Vec<ChangeRef> {
     read.collect()
 }
 
-/// A window at `gizmos` of the workspace, which I selected, with `gizmos` and `widgets` unread before that.
+/// A window at `gizmos` of the workspace, which I selected, with `gizmos` and `widgets` said to be unread.
 fn with_two_unread() -> ChangeState {
     let mut change = ChangeState::with_options(every_file());
-    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
-    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
-    let events = show(&mut change, at_repository("gizmos"));
+    show(&mut change, at_repository("gizmos"));
+    let events = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
     assert_eq!(read_in(&events), [change_in("gizmos")]);
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
     change
 }
 
@@ -1787,12 +1787,12 @@ fn a_repository_that_is_whole_in_sight_is_read_once_in_a_workspace_that_i_select
 #[test]
 fn what_was_in_sight_while_i_only_passed_a_workspace_is_read_once_i_chose_it() {
     let mut change = ChangeState::with_options(every_file());
-    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
-    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
-    let passes = change.handle(ChangeInput::Show {
+    change.handle(ChangeInput::Show {
         subject: at_repository("gizmos"),
         by: SelectedBy::Itself,
     });
+    let passes = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
     let changes = vec![change_in("gizmos"), change_in("widgets")];
     let in_sight = command(&mut change, ChangeCommand::WholeInSight { changes });
     assert_eq!(read_in(&passes), []);
@@ -1901,10 +1901,12 @@ fn my_place_and_my_folds_stay_when_a_second_repository_joins_and_leaves_again() 
 #[test]
 fn a_repository_that_names_no_branch_leaves_the_others_shown_and_reads_none() {
     let mut change = ChangeState::with_options(every_file());
-    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
-    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
 
-    let events = show(&mut change, workspace_of(&["gizmos", "widgets"], None));
+    let mut events = show(&mut change, workspace_of(&["gizmos", "widgets"], None));
+    let gizmos = unread_at(HEAD, GREETING_PATCH);
+    events.extend(said_in(&mut change, "gizmos", gizmos));
+    let widgets = unread_at(HEAD, FAREWELL_PATCH);
+    events.extend(said_in(&mut change, "widgets", widgets));
 
     assert_eq!(files(&change).count, 5);
     let is_said = |event: &ChangeEvent| matches!(event, ChangeEvent::FileOpened { .. });
@@ -2003,11 +2005,11 @@ fn tab_is(change: &mut ChangeState, tab: Attention, by: SelectedBy) -> Vec<Chang
 #[test]
 fn a_change_behind_another_tab_is_read_when_i_go_to_its_tab() {
     let mut change = ChangeState::new();
-    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
     tab_is(&mut change, Attention::Behind, SelectedBy::Itself);
 
-    let shown = show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
-    assert_eq!(read_in(&shown), [], "a session is in front");
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    let said = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    assert_eq!(read_in(&said), [], "a session is in front");
     assert_eq!(change.command_for("x", Focus::Commands), None);
     let hide = change.command_for("alt-f", Focus::Commands);
     assert_eq!(hide, Some(ChangeCommand::ToggleFileTree));
@@ -2019,9 +2021,9 @@ fn a_change_behind_another_tab_is_read_when_i_go_to_its_tab() {
 #[test]
 fn a_tab_that_comes_in_front_by_itself_reads_nothing_until_i_go_there() {
     let mut change = ChangeState::new();
-    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
     tab_is(&mut change, Attention::Behind, SelectedBy::Itself);
     show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
 
     // The tabs are those of another row before the change hears that this one is selected.
     let tabs_of_another = change.handle(ChangeInput::Tab {
@@ -2050,12 +2052,12 @@ fn whole_in_sight(changes: &[&str]) -> ChangeCommand {
 #[test]
 fn what_the_overview_covered_is_not_read_when_i_choose_a_file_somewhere_else() {
     let mut change = ChangeState::with_options(every_file());
-    said_in(&mut change, "gears", unread_at(HEAD, LOCKED_PATCH));
+    let three = workspace_of(&["gears", "gizmos", "widgets"], Some("gears"));
+    show(&mut change, three);
+    let events = said_in(&mut change, "gears", unread_at(HEAD, LOCKED_PATCH));
+    assert_eq!(read_in(&events), [change_in("gears")]);
     said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
     said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
-    let three = workspace_of(&["gears", "gizmos", "widgets"], Some("gears"));
-    let events = show(&mut change, three);
-    assert_eq!(read_in(&events), [change_in("gears")]);
     command(&mut change, ChangeCommand::ToggleOverview);
     let covered = command(&mut change, whole_in_sight(&["gears", "gizmos"]));
     assert_eq!(read_in(&covered), []);
@@ -2070,13 +2072,14 @@ fn what_the_overview_covered_is_not_read_when_i_choose_a_file_somewhere_else() {
 /// `gizmos` alone, which I selected and read, and then the window goes behind another one and `widgets` joins.
 fn with_one_that_joined_behind() -> ChangeState {
     let mut change = ChangeState::with_options(every_file());
-    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
-    let events = show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    show(&mut change, workspace_of(&["gizmos"], Some("gizmos")));
+    let events = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
     assert_eq!(read_in(&events), [change_in("gizmos")]);
     window_is(&mut change, Attention::Behind);
-    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
     let both = workspace_of(&["gizmos", "widgets"], Some("gizmos"));
-    assert_eq!(read_in(&show(&mut change, both)), []);
+    show(&mut change, both);
+    let events = said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    assert_eq!(read_in(&events), []);
     change
 }
 
@@ -2142,4 +2145,74 @@ fn a_change_that_i_opened_is_read_when_i_am_back_if_its_stream_spoke_behind_anot
     assert_eq!(read_in(&said), []);
     let events = window_is(&mut change, Attention::InFront);
     assert_eq!(read_in(&events), [change_in("gizmos")]);
+}
+
+#[test]
+fn a_change_that_i_come_back_to_is_read_at_the_head_it_has_now_and_not_at_the_one_it_had() {
+    let widgets = change_in("widgets");
+    let read_at = |head: &str| ChangeEvent::Read {
+        change: widgets.clone(),
+        head: head.to_owned(),
+    };
+    let (before, now) = ("1".repeat(40), "2".repeat(40));
+    let row = Subject::one(RowId::new(WORKSPACE), widgets.clone());
+    let mut change = ChangeState::new();
+    // I passed it, and read nothing of it.
+    change.handle(ChangeInput::Show {
+        subject: row.clone(),
+        by: SelectedBy::Itself,
+    });
+    let passed = said_in(&mut change, "widgets", unread_at(&before, FAREWELL_PATCH));
+    assert!(!passed.contains(&read_at(&before)));
+    show(&mut change, naming_a_change(GREETING_ROW));
+
+    let back = show(&mut change, row);
+    assert!(!back.contains(&read_at(&before)), "{back:?}");
+    let said = said_in(&mut change, "widgets", unread_at(&now, FAREWELL_PATCH));
+    assert!(said.contains(&read_at(&now)), "{said:?}");
+}
+
+#[test]
+fn a_change_that_the_row_i_left_names_too_is_read_at_once() {
+    let widgets = change_in("widgets");
+    let head = "1".repeat(40);
+    let mut change = ChangeState::new();
+    change.handle(ChangeInput::Show {
+        subject: Subject::one(RowId::new(WORKSPACE), widgets.clone()),
+        by: SelectedBy::Itself,
+    });
+    said_in(&mut change, "widgets", unread_at(&head, FAREWELL_PATCH));
+
+    // Its stream goes on, so nothing says it again.
+    let another = Subject::one(RowId::new("workspace:widgets/again"), widgets.clone());
+    let shown = show(&mut change, another);
+
+    let read = ChangeEvent::Read {
+        change: widgets,
+        head,
+    };
+    assert!(shown.contains(&read), "{shown:?}");
+}
+
+#[test]
+fn a_change_that_i_had_read_is_read_again_when_i_come_back_to_new_commits_of_it() {
+    let widgets = change_in("widgets");
+    let (before, now) = ("1".repeat(40), "2".repeat(40));
+    let row = Subject::one(RowId::new(WORKSPACE), widgets.clone());
+    let mut change = showing(row.clone());
+    let was_read = ChangeContent {
+        state: Some(ReadState::Read),
+        ..unread_at(&before, FAREWELL_PATCH)
+    };
+    said_in(&mut change, "widgets", was_read);
+    show(&mut change, naming_a_change(GREETING_ROW));
+
+    show(&mut change, row);
+    let said = said_in(&mut change, "widgets", unread_at(&now, FAREWELL_PATCH));
+
+    let read = ChangeEvent::Read {
+        change: widgets,
+        head: now,
+    };
+    assert!(said.contains(&read), "{said:?}");
 }

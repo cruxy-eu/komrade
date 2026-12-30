@@ -189,11 +189,11 @@ enum Message {
     WaitsToWake {
         session: SessionId,
         wait: WaitToWake,
-        reply: oneshot::Sender<KnownWake>,
+        reply: oneshot::Sender<Answer>,
     },
     CannotBeWoken {
         resting: Vec<Resting>,
-        reply: oneshot::Sender<Vec<(Resting, DateTime<Utc>)>>,
+        reply: oneshot::Sender<Answer>,
     },
     /// The agent of a session may do something else than before.
     AgentChanged(SessionId),
@@ -281,8 +281,11 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         let (reply, answered) = oneshot::channel();
         let asked = Message::CannotBeWoken { resting, reply };
         self.messages.send(asked).ok()?;
+        let Answer::CannotBeWoken(cannot_be) = answered.await.ok()? else {
+            return None;
+        };
         let mut not_woken = Vec::new();
-        for (agent, since) in answered.await.ok()? {
+        for (agent, since) in cannot_be {
             let actor = komrade_walkie_talkie::Actor::Session {
                 id: agent.session.clone(),
                 address: Some(agent.address.clone()),
@@ -452,7 +455,10 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             reply,
         };
         self.messages.send(asked).ok()?;
-        let addresses = match answered.await.ok()? {
+        let Answer::KnownWake(known) = answered.await.ok()? else {
+            return None;
+        };
+        let addresses = match known {
             KnownWake::LetGo => return Some(Ok(Wake::LetGo)),
             KnownWake::NotKnown { addresses } if rests == Rests::Yes => addresses,
             KnownWake::NotKnown { .. } | KnownWake::Nothing => return Some(Ok(Wake::NotYet)),
@@ -726,18 +732,22 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 wait,
                 reply,
             } => {
-                let _ = reply.send(
-                    self.walkie_talkie
-                        .waits_to_wake(&session, &wait, Utc::now()),
-                );
+                let ticket = self.ticket(Waiting::Reply(reply));
+                self.handle(Input::WaitsToWake {
+                    ticket,
+                    session,
+                    wait,
+                });
             }
             Message::CannotBeWoken { resting, reply } => {
                 let up_for = TimeDelta::from_std(self.started.elapsed());
                 let up_for = up_for.unwrap_or(TimeDelta::MAX);
-                let all = self
-                    .walkie_talkie
-                    .cannot_be_woken(resting, up_for, Utc::now());
-                let _ = reply.send(all);
+                let ticket = self.ticket(Waiting::Reply(reply));
+                self.handle(Input::WhoCannotBeWoken {
+                    ticket,
+                    resting,
+                    up_for,
+                });
             }
             Message::AgentChanged(session) => {
                 self.tell(LookAgain::These(vec![Writer::Session { id: session }]));
@@ -770,15 +780,21 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
         request: Box<Request>,
         waiting: Waiting,
     ) {
-        self.tickets += 1;
-        let ticket = Ticket(self.tickets);
-        self.waiting.insert(ticket, waiting);
+        let ticket = self.ticket(waiting);
         self.handle(Input::Asked {
             ticket,
             actor,
             addresses,
             request,
         });
+    }
+
+    /// Names what is asked next, whose answer is for `waiting`.
+    fn ticket(&mut self, waiting: Waiting) -> Ticket {
+        self.tickets += 1;
+        let ticket = Ticket(self.tickets);
+        self.waiting.insert(ticket, waiting);
+        ticket
     }
 
     /// Works out my mailbox, for `wanted` too, once the addresses are known.
