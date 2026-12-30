@@ -1,15 +1,42 @@
 //! What Forgejo says, in the words of review.
 
+use std::collections::BTreeSet;
+
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    BranchName, ChangeId, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeItem, IssueState,
-    ItemKind, MergedBranch, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestState,
-    PullRequestSummary, Unmerged, UnmergedState,
+    BranchName, ChangeId, CheckCounts, Checks, CommitId, Concern, FetchSource, ForgeHost,
+    ForgeItem, IssueState, ItemKind, MergedBranch, MergedDetails, MergedPullRequest,
+    PullRequestNumber, PullRequestState, PullRequestSummary, Unmerged, UnmergedState,
 };
 
-use crate::answer::{Issue, Pull, Status, User};
+use crate::answer::{Entries, Issue, Listed, Pull, Review, Status, User};
 
 const OPEN: &str = "open";
+
+/// The `flow` of a pull request that has a branch.
+const FROM_A_BRANCH: i64 = 0;
+
+/// The `state` of a review that was asked for and is not given yet.
+const ASKED_FOR: &str = "REQUEST_REVIEW";
+
+/// Whom a pull request asks for a review.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Asks {
+    ByName,
+    /// It names them and asks a team. Who gave a review stays named, so it may be the team alone: its reviews say it.
+    ByNameOrATeam,
+    NotByName,
+}
+
+/// `entries`, each once: a list that changes while it is read has the same one on two pages.
+pub(crate) fn once_each<T, K: Ord>(
+    entries: impl IntoIterator<Item = T>,
+    key: impl Fn(&T) -> K,
+) -> Vec<T> {
+    let mut seen = BTreeSet::new();
+    let entries = entries.into_iter();
+    entries.filter(|entry| seen.insert(key(entry))).collect()
+}
 
 /// The ref that a Forgejo keeps the head of a pull request under, in the repository it merges into. It stays where it is
 /// once the pull request is merged.
@@ -25,6 +52,14 @@ pub(crate) fn repository(host: &ForgeHost, full_name: &str) -> Option<Repository
 /// Whether two logins are the same one. A Forgejo tells none apart by their case.
 fn is_login(login: &str, other: &str) -> bool {
     login.eq_ignore_ascii_case(other)
+}
+
+impl Review {
+    /// Whether it is one that `login` is asked for by name.
+    pub(crate) fn is_asked_of(&self, login: &str) -> bool {
+        let user = self.user.as_ref();
+        self.state == ASKED_FOR && user.is_some_and(|user| is_login(&user.login, login))
+    }
 }
 
 impl Issue {
@@ -59,16 +94,23 @@ impl Pull {
         self.state == OPEN
     }
 
-    /// Whether it names `login` among its reviewers, and not only a team that they are in.
-    pub(crate) fn asks(&self, login: &str) -> bool {
-        let named = self.requested_reviewers.iter().flatten().flatten();
-        named.into_iter().any(|user| is_login(&user.login, login))
+    /// Whom it asks for a review, when it is on the list of those that ask `login` or a team that they are in.
+    pub(crate) fn asks(&self, login: &str) -> Asks {
+        let mut named = self.requested_reviewers.iter().flatten().flatten();
+        let mut teams = self.requested_reviewers_teams.iter().flatten().flatten();
+        if !named.any(|user| is_login(&user.login, login)) {
+            Asks::NotByName
+        } else if teams.next().is_some() {
+            Asks::ByNameOrATeam
+        } else {
+            Asks::ByName
+        }
     }
 
     /// Whether its branch is in no repository but another one than it merges into: a fork, also one that is deleted, or
     /// nowhere, when it was pushed to `refs/for`.
     fn is_from_elsewhere(&self) -> bool {
-        self.head.label.is_empty() || self.head.repo_id != self.base.repo_id
+        self.flow != FROM_A_BRANCH || self.head.repo_id != self.base.repo_id
     }
 
     /// The name of its branch. `ref` is another one once the branch is deleted.
@@ -170,17 +212,21 @@ impl Pull {
     }
 }
 
-/// How the checks of a commit stand. One that ended in a way that is not known did not end well.
-pub(crate) fn checks<'a>(statuses: impl IntoIterator<Item = &'a Status>) -> Checks {
-    let mut checks = Checks::default();
-    for status in statuses {
+/// How the checks of a commit stand, by its `statuses`. One that ended in a way that is not known did not end well. A part
+/// of them is no count.
+pub(crate) fn checks(statuses: &Listed<Status>) -> Checks {
+    if statuses.are != Entries::All {
+        return Checks::NotSaid;
+    }
+    let mut counts = CheckCounts::default();
+    for status in &statuses.entries {
         match status.status.as_str() {
-            "success" | "skipped" => checks.passed += 1,
-            "pending" => checks.running += 1,
-            _ => checks.failed += 1,
+            "success" | "skipped" => counts.passed += 1,
+            "pending" => counts.running += 1,
+            _ => counts.failed += 1,
         }
     }
-    checks
+    Checks::Counted(counts)
 }
 
 /// The pull requests of one branch, of the ones that its repository has.

@@ -3,7 +3,7 @@
 use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
-use crate::pull_request::Checks;
+use crate::pull_request::CheckCounts;
 use crate::source::SourceStatus;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
@@ -50,7 +50,7 @@ pub enum PullRequestNews {
     /// [`Edited`](Self::Edited).
     ChecksEnded {
         number: PullRequestNumber,
-        checks: Checks,
+        checks: CheckCounts,
     },
     /// Its forge says something else of it: its title, its base, a count of its checks, or only when it last changed.
     Edited { number: PullRequestNumber },

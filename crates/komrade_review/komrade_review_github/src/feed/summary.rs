@@ -3,8 +3,8 @@
 use komrade_github::OpenPullRequest;
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeStack, PullRequestNumber,
-    PullRequestSummary,
+    BranchName, CheckCounts, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeStack,
+    PullRequestNumber, PullRequestSummary,
 };
 
 /// The summary of a pull request on the forge of `host`.
@@ -27,10 +27,13 @@ pub(crate) fn summary(
         head_commit: CommitId::new(&pull_request.head_commit).ok()?,
         base: BranchName::new(&pull_request.base).ok()?,
         from_fork: pull_request.from_fork,
-        checks: Checks {
-            passed: pull_request.checks.passed,
-            failed: pull_request.checks.failed,
-            running: pull_request.checks.running,
+        checks: match pull_request.checks {
+            Some(checks) => Checks::Counted(CheckCounts {
+                passed: checks.passed,
+                failed: checks.failed,
+                running: checks.running,
+            }),
+            None => Checks::NotSaid,
         },
         updated_at: pull_request.updated_at,
         url: pull_request.url.clone(),

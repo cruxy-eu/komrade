@@ -654,7 +654,7 @@ impl Change {
                 author: self.author.to_owned(),
                 draft: self.draft,
                 head_commit: format!("{:040x}", self.number),
-                checks: self.checks,
+                checks: Some(self.checks),
                 updated_at: as_of(),
                 url,
                 concern: Some(self.concern),

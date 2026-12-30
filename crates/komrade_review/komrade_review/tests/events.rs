@@ -6,11 +6,11 @@ mod common;
 use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::Repository;
 use komrade_review::{
-    Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, ChangeMarks, Checks,
-    CommitId, FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input, KnownPullRequests,
-    KnownSince, LoadedChangeMarks, Looked, Output, Points, PullRequestNews, PullRequestNumber,
-    PullRequestSummary, RefreshError, Request, Review, ReviewConfig, ReviewEvent, SourceStatus,
-    StatedBranch, Ticket,
+    Answer, AskOutcome, AskedBecause, BranchName, BranchesStated, ChangeHead, ChangeMarks,
+    CheckCounts, Checks, CommitId, FeedError, ForgeAsked, ForgeHost, ForgeQuestion, Input,
+    KnownPullRequests, KnownSince, LoadedChangeMarks, Looked, Output, Points, PullRequestNews,
+    PullRequestNumber, PullRequestSummary, RefreshError, Request, Review, ReviewConfig,
+    ReviewEvent, SourceStatus, StatedBranch, Ticket,
 };
 
 /// The events among what review returned, in their order.
@@ -699,18 +699,22 @@ fn a_pull_request_says_what_became_of_it() {
     let scene = Scene::new();
     let widgets = scene.widgets();
     let at_first = scene.pull_request(&widgets, 1, "feature/one", DEFAULT_BRANCH);
-    let checks = |passed, failed, running| Checks {
+    let checks = |passed, failed, running| CheckCounts {
         passed,
         failed,
         running,
     };
     let with = |checks| PullRequestSummary {
-        checks,
+        checks: Checks::Counted(checks),
         ..at_first.clone()
     };
     let pushed = |checks| PullRequestSummary {
         head_commit: CommitId::new(NEXT_HEAD).unwrap(),
         ..with(checks)
+    };
+    let not_said = PullRequestSummary {
+        checks: Checks::NotSaid,
+        ..at_first.clone()
     };
     let ended = |checks| PullRequestNews::ChecksEnded {
         number: number(1),
@@ -739,6 +743,8 @@ fn a_pull_request_says_what_became_of_it() {
         // The head moved and its checks ended between two deliveries.
         (with(checks(2, 0, 0)), ended(checks(2, 0, 0))),
         (with(checks(0, 0, 0)), edited),
+        (not_said, edited),
+        (with(checks(0, 1, 0)), ended(checks(0, 1, 0))),
     ] {
         let delivery = Input::Delivered(scene.delivery(vec![now.clone()]));
         let said = news(review.handle(delivery, scene.at(1)));

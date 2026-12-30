@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use exn::{Exn, ResultExt};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::spent::{Answer, RATE_LIMIT_NAME, Spent};
 use super::{
@@ -269,17 +269,19 @@ impl Response {
 
 /// The lists that `said` has, of which each that `pages` names has to be there.
 pub(super) fn found(said: Said<Data>, pages: &Pages) -> exn::Result<FoundPullRequests, AskError> {
-    let page = |asked: bool, list: Option<List>| match (asked, list) {
+    let page = |asked: bool, name: &str, list: Option<List>| match (asked, list) {
         (false, _) => Ok(None),
-        (true, Some(list)) => list_page(list).or_raise(unreadable).map(Some),
+        (true, Some(list)) => list_page(list, name, &said.errors)
+            .or_raise(unreadable)
+            .map(Some),
         (true, None) => Err(Exn::new(UnreadableBody::ListMissing {
             messages: messages(&said.errors),
         })
         .raise(unreadable())),
     };
     Ok(FoundPullRequests {
-        opened: page(pages.opened.is_some(), said.data.opened)?,
-        asking_review: page(pages.asking_review.is_some(), said.data.asking)?,
+        opened: page(pages.opened.is_some(), "opened", said.data.opened)?,
+        asking_review: page(pages.asking_review.is_some(), "asking", said.data.asking)?,
     })
 }
 
@@ -313,17 +315,42 @@ impl GraphError {
     }
 }
 
-/// A page of a list, with the pull requests of it that are open and that the login may read.
-fn list_page(list: List) -> exn::Result<ListPage, UnreadableBody> {
+/// A page of the list that the question calls `name`, with the pull requests of it that are open and that the login may
+/// read. `errors` say what went wrong with a part of one.
+fn list_page(
+    list: List,
+    name: &str,
+    errors: &[GraphError],
+) -> exn::Result<ListPage, UnreadableBody> {
     /// What GitHub calls the state of an open pull request. A list can be behind, and name one that is not.
     const OPEN: &str = "OPEN";
 
     let pull_requests = list
         .nodes
         .into_iter()
-        .flatten()
-        .filter(|node| node.state == OPEN)
-        .map(pull_request)
+        .enumerate()
+        .filter_map(|(at, node)| Some((at, node?)))
+        .filter(|(_, node)| node.state == OPEN)
+        .map(|(at, node)| {
+            let is_about_its_checks = |error: &GraphError| {
+                let to = [
+                    &json!(name),
+                    &json!("nodes"),
+                    &json!(at),
+                    &json!("statusCheckRollup"),
+                ];
+                error
+                    .path
+                    .as_array()
+                    .is_some_and(|path| path.iter().take(4).eq(to))
+            };
+            let checks_are = if errors.iter().any(is_about_its_checks) {
+                ChecksAre::Refused
+            } else {
+                ChecksAre::Said
+            };
+            pull_request(node, checks_are)
+        })
         .collect::<exn::Result<_, UnreadableBody>>()?;
     Ok(ListPage {
         pull_requests,
@@ -335,7 +362,14 @@ fn list_page(list: List) -> exn::Result<ListPage, UnreadableBody> {
     })
 }
 
-fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
+/// Whether GitHub said how the checks of a pull request stand. Without any it says `null`, and next to an error too.
+#[derive(Clone, Copy)]
+enum ChecksAre {
+    Said,
+    Refused,
+}
+
+fn pull_request(node: Node, checks_are: ChecksAre) -> exn::Result<OpenPullRequest, UnreadableBody> {
     let name = node.repository.name_with_owner;
     let repository = match name.split_once('/') {
         Some((owner, name)) if !owner.is_empty() && !name.is_empty() => RepositoryName {
@@ -357,7 +391,11 @@ fn pull_request(node: Node) -> exn::Result<OpenPullRequest, UnreadableBody> {
         updated_at: node.updated_at,
         url: node.url,
         clone_url: format!("{}.git", node.repository.url),
-        checks: node.status_check_rollup.map(checks).unwrap_or_default(),
+        checks: match (checks_are, node.status_check_rollup) {
+            (ChecksAre::Refused, _) => None,
+            (ChecksAre::Said, Some(rollup)) => Some(checks(rollup)),
+            (ChecksAre::Said, None) => Some(CommitChecks::default()),
+        },
         stack: node
             .stack
             .zip(node.stack_entry)
@@ -550,7 +588,7 @@ mod tests {
             updated_at: Utc.with_ymd_and_hms(2026, 11, 30, 8, 30, 0).unwrap(),
             url: "https://github.com/acme/widgets/pull/4".into(),
             clone_url: "https://github.com/acme/widgets.git".into(),
-            checks: CommitChecks::default(),
+            checks: Some(CommitChecks::default()),
             stack: None,
         }
     }
@@ -723,12 +761,41 @@ mod tests {
 
         assert_eq!(
             found.opened.unwrap().pull_requests[0].checks,
-            CommitChecks {
+            Some(CommitChecks {
                 passed: 5,
                 failed: 3,
                 running: 4,
-            }
+            })
         );
+    }
+
+    #[test]
+    fn checks_that_may_not_be_read_are_never_no_checks() {
+        let body = format!(
+            r#"{{
+                "data": {{ "opened": {}, "asking": {} }},
+                "errors": [{{
+                    "type": "FORBIDDEN",
+                    "message": "Resource not accessible",
+                    "path": ["opened", "nodes", 1, "statusCheckRollup"]
+                }}]
+            }}"#,
+            list(
+                &["null".into(), node("OPEN", "null"), node("OPEN", "null")],
+                None
+            ),
+            list(&[node("OPEN", "null"), node("OPEN", "null")], None),
+        );
+
+        let found = read(&answer(OK, &body), &both_lists()).unwrap();
+
+        let checks = |page: Option<ListPage>| {
+            let of_each = page.unwrap().pull_requests.into_iter();
+            of_each.map(|it| it.checks).collect::<Vec<_>>()
+        };
+        let none = Some(CommitChecks::default());
+        assert_eq!(checks(found.opened), [None, none]);
+        assert_eq!(checks(found.asking_review), [none, none]);
     }
 
     #[test]

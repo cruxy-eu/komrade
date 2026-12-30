@@ -760,7 +760,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 - **A long text is cut, and says so**: each text of the forge is `{ "text": "…", "shown": "whole" }`, or `cut` when it is only its beginning.
   A description has 64 KiB at most and a text of the timeline 16 KiB, so a change stays small enough for one message.
   All of it is on the page of the entry, or on that of the pull request.
-- **The numbers next to the checks are those of the checks**: the `checks` of `pull_request` are the forge's own count, as the row has them, with the older runs of a check that ran again.
+- **The numbers next to the checks are those of the checks**: the `checks` of `pull_request` are the forge's own count, as the row has them, with the older runs of a check that ran again, or `null` when the forge did not say them.
   A client that shows the checks one by one counts these.
 - **`files-changed` says how the commits and the files stand**, by its `state`.
 

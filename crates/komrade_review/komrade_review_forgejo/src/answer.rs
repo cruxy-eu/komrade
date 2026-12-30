@@ -91,14 +91,14 @@ impl Response {
     }
 }
 
-/// The moment that a `Retry-After` names.
+/// The moment that a `Retry-After` names, a day from `now` at most.
 fn until(retry_after: &str, now: Timestamp) -> Option<Timestamp> {
     let text = retry_after.trim();
     match text.parse() {
         Ok(seconds) => Some(after(now, Duration::from_secs(seconds))),
         Err(_) => DateTime::parse_from_rfc2822(text)
             .ok()
-            .map(|date| date.with_timezone(&Utc)),
+            .map(|date| date.with_timezone(&Utc).min(now + TimeDelta::days(1))),
     }
 }
 
@@ -157,9 +157,14 @@ pub(crate) struct Pull {
     pub(crate) merged_at: Option<Timestamp>,
     pub(crate) updated_at: Timestamp,
     pub(crate) html_url: String,
-    /// Who is asked for a review, and who gave one already. One that stands for a team is `null`.
+    /// Who is asked for a review, and who approved it or asked for changes since.
     #[serde(default)]
     pub(crate) requested_reviewers: Option<Vec<Option<User>>>,
+    #[serde(default)]
+    pub(crate) requested_reviewers_teams: Option<Vec<Option<serde::de::IgnoredAny>>>,
+    /// How it was opened: 0 from a branch, and 1 by a push to `refs/for`, which makes no branch.
+    #[serde(default)]
+    pub(crate) flow: i64,
     pub(crate) base: Side,
     pub(crate) head: Side,
 }
@@ -167,7 +172,8 @@ pub(crate) struct Pull {
 /// The branch that a pull request comes from, or the one that it merges into.
 #[derive(Deserialize)]
 pub(crate) struct Side {
-    /// The name of the branch, also once it is deleted. Empty for one that was pushed to `refs/for`, which has none.
+    /// The name of the branch, also once it is deleted. Of one that was pushed to `refs/for` it is empty in Forgejo 15,
+    /// and a name such as `mila/topic` in 17, which is no branch.
     pub(crate) label: String,
     #[serde(rename = "ref")]
     pub(crate) git_ref: String,
@@ -187,20 +193,12 @@ pub(crate) struct RepositoryOfPull {
 #[derive(Deserialize)]
 pub(crate) struct CombinedStatus {
     /// `None` when there is none.
-    pub(crate) statuses: Option<Vec<Status>>,
+    pub(crate) statuses: Option<Vec<Option<Status>>>,
 }
 
 #[derive(Deserialize)]
 pub(crate) struct Status {
     pub(crate) status: String,
-}
-
-/// What Forgejo says of one ref: itself, or a list when several begin like it.
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(crate) enum Refs {
-    One(GitRef),
-    Several(Vec<GitRef>),
 }
 
 #[derive(Deserialize)]
@@ -215,16 +213,61 @@ struct GitObject {
     sha: String,
 }
 
-impl Refs {
-    /// The commit that the ref `name` is at.
-    pub(crate) fn commit_of(self, name: &str) -> Option<String> {
-        let refs = match self {
-            Self::One(git_ref) => vec![git_ref],
-            Self::Several(refs) => refs,
-        };
+impl GitRef {
+    /// The commit that the ref `name` is at, of `refs`: Forgejo answers with every one that begins like it.
+    pub(crate) fn commit_of(name: &str, refs: Vec<Self>) -> Option<String> {
         let found = refs.into_iter().find(|git_ref| git_ref.name == name);
         found.map(|git_ref| git_ref.object.sha)
     }
+}
+
+/// A review of a pull request, or that one was asked for.
+#[derive(Deserialize)]
+pub(crate) struct Review {
+    pub(crate) state: String,
+    /// `None` for a team.
+    pub(crate) user: Option<User>,
+}
+
+/// One page of a list. Forgejo writes `null` for an entry that it could not put together, and for a list of none.
+pub(crate) trait Page: DeserializeOwned {
+    type Entry;
+
+    fn into_entries(self) -> Vec<Option<Self::Entry>>;
+}
+
+impl<T: DeserializeOwned> Page for Option<Vec<Option<T>>> {
+    type Entry = T;
+
+    fn into_entries(self) -> Vec<Option<T>> {
+        self.unwrap_or_default()
+    }
+}
+
+impl Page for CombinedStatus {
+    type Entry = Status;
+
+    fn into_entries(self) -> Vec<Option<Status>> {
+        self.statuses.unwrap_or_default()
+    }
+}
+
+/// The entries of a list that were read, without those that were `null`.
+pub(crate) struct Listed<T> {
+    pub(crate) entries: Vec<T>,
+    pub(crate) are: Entries,
+}
+
+/// How much of a list its entries are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entries {
+    All,
+    /// As many as were asked for, and there may be more.
+    Enough,
+    /// Some are missing that Forgejo counts.
+    NotAll,
+    /// It went on after the last page that is read of a list.
+    WithoutEnd,
 }
 
 #[cfg(test)]
@@ -262,6 +305,8 @@ mod tests {
         assert_eq!(error(503, Some("30")), wait("2026-12-30T10:00:30Z"));
         let for_ever = u64::MAX.to_string();
         assert_eq!(error(429, Some(&for_ever)), wait("2026-12-31T10:00:00Z"));
+        let far = Some("Wed, 30 Dec 2099 10:00:00 GMT");
+        assert_eq!(error(429, far), wait("2026-12-31T10:00:00Z"));
     }
 
     #[test]

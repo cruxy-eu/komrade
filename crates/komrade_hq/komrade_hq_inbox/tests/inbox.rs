@@ -96,7 +96,7 @@ fn pull_request(number: u64, title: &str, author: &str) -> PullRequest {
         author: author.to_owned(),
         draft: false,
         head_commit: "0".repeat(40),
-        checks: Checks::default(),
+        checks: Some(Checks::default()),
         updated_at: morning(),
         url: format!("https://{WIDGETS}/pull/{number}"),
         concern: None,
@@ -1569,7 +1569,7 @@ fn inbox_keeps_an_item_that_is_unread_or_has_an_unread_row_under_it_and_all_keep
 
 #[test]
 fn an_item_whose_checks_failed_needs_me_and_the_selected_one_is_listed_and_not_counted() {
-    let on = |id: &str, checks: Checks| Row {
+    let on = |id: &str, checks: Option<Checks>| Row {
         state: READ,
         attachments: vec![
             Attachment::Worktree {
@@ -1582,10 +1582,12 @@ fn an_item_whose_checks_failed_needs_me_and_the_selected_one_is_listed_and_not_c
         ],
         ..row(id)
     };
-    let checks = |failed, running| Checks {
-        passed: 1,
-        failed,
-        running,
+    let checks = |failed, running| {
+        Some(Checks {
+            passed: 1,
+            failed,
+            running,
+        })
     };
     let mut inbox = holding(vec![group(
         WIDGETS_GROUP,
@@ -1594,6 +1596,7 @@ fn an_item_whose_checks_failed_needs_me_and_the_selected_one_is_listed_and_not_c
             on("failed", checks(1, 0)),
             on("passed", checks(0, 0)),
             on("running", checks(0, 1)),
+            on("not-said", None),
         ],
     )]);
     command(&mut inbox, select("passed"));
@@ -1727,10 +1730,12 @@ fn display_options_show_only_the_items_with_a_pull_request_and_say_what_changed(
 #[test]
 fn a_row_shows_what_it_has_attached_and_nothing_it_lacks() {
     let session = SessionId::from("a1b2c3d4");
-    let checks = |passed, failed, running| Checks {
-        passed,
-        failed,
-        running,
+    let checks = |passed, failed, running| {
+        Some(Checks {
+            passed,
+            failed,
+            running,
+        })
     };
     let with = |id: &str, attachments: Vec<Attachment>| Row {
         attachments,
@@ -2287,11 +2292,11 @@ fn every_workspace_is_offered_whatever_the_list_leaves_out() {
 
 #[test]
 fn sessions_and_pull_requests_are_offered_with_where_they_are() {
-    let checks = Checks {
+    let checks = Some(Checks {
         passed: 1,
         failed: 0,
         running: 2,
-    };
+    });
     let change = PullRequest {
         checks,
         ..pull_request(LOGIN_PULL_REQUEST, "Add the form", "robin")

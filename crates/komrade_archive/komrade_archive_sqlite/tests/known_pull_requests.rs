@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use chrono::{TimeDelta, TimeZone};
 use komrade_archive_sqlite::{NoFormerFiles, OpenArchiveError, SqliteArchive};
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeStack, KnownPullRequests,
-    KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores, SourceStatus,
-    Timestamp,
+    BranchName, CheckCounts, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeStack,
+    KnownPullRequests, KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores,
+    SourceStatus, Timestamp,
 };
 use tempfile::TempDir;
 
@@ -56,11 +56,11 @@ fn pull_request_with_everything(host: &str, number: u64) -> PullRequestSummary {
     PullRequestSummary {
         draft: true,
         from_fork: true,
-        checks: Checks {
+        checks: Checks::Counted(CheckCounts {
             passed: 3,
             failed: 1,
             running: 2,
-        },
+        }),
         concern: Some(Concern::OpenedByMe),
         stack: Some(ForgeStack {
             id: "stack-7".to_owned(),

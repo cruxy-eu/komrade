@@ -295,7 +295,8 @@ pub struct OpenPullRequest {
     pub url: String,
     /// The address git clones its repository from, over HTTPS.
     pub clone_url: String,
-    pub checks: CommitChecks,
+    /// None when GitHub did not say them, as when the login may not read them.
+    pub checks: Option<CommitChecks>,
     /// Its place in a stack of pull requests, when GitHub keeps it in one.
     pub stack: Option<StackPlace>,
 }

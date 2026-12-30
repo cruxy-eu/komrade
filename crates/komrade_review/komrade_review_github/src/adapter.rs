@@ -599,7 +599,9 @@ mod tests {
         Budget, CommitChecks, FoundPullRequests, ListPage, OpenPullRequest, Pages, RepositoryName,
         Spent,
     };
-    use komrade_review::{AskOutcome, BranchName, CommitId, Concern, Points, Timestamp};
+    use komrade_review::{
+        AskOutcome, BranchName, CheckCounts, Checks, CommitId, Concern, Points, Timestamp,
+    };
     use tokio::sync::Notify;
 
     use super::*;
@@ -667,11 +669,11 @@ mod tests {
                 updated_at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
                 url: format!("https://github.com/acme/widgets/pull/{NUMBER}"),
                 clone_url: "https://github.com/acme/widgets.git".into(),
-                checks: CommitChecks {
+                checks: Some(CommitChecks {
                     passed: 1,
                     failed: 0,
                     running: 0,
-                },
+                }),
                 stack: None,
             };
             let found = FoundPullRequests {
@@ -810,6 +812,10 @@ mod tests {
         };
 
         assert_eq!(delivery.host, config().host);
+        let passed = CheckCounts {
+            passed: 1,
+            ..CheckCounts::default()
+        };
         let delivered: Vec<_> = delivery
             .pull_requests
             .iter()
@@ -818,7 +824,7 @@ mod tests {
                     pr.repository.to_string(),
                     pr.number.get(),
                     pr.concern,
-                    pr.checks.passed,
+                    pr.checks,
                 )
             })
             .collect();
@@ -828,7 +834,7 @@ mod tests {
                 "github.com/acme/widgets".to_owned(),
                 NUMBER,
                 Some(Concern::OpenedByMe),
-                1
+                Checks::Counted(passed)
             )]
         );
     }

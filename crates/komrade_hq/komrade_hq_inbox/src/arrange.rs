@@ -188,7 +188,8 @@ pub(crate) fn reference(pull_request: &PullRequest) -> String {
 pub(crate) fn needs_me(item: &Row, sessions: &Sessions) -> bool {
     let waits = |row: &Row| {
         let of_its_pull_request = |pull_request: &PullRequest| {
-            pull_request.checks.failed > 0 || tiles::has_no_workspace(row)
+            let failed = pull_request.checks.is_some_and(|checks| checks.failed > 0);
+            failed || tiles::has_no_workspace(row)
         };
         is_unread(row) || row.pull_request().is_some_and(of_its_pull_request)
     };

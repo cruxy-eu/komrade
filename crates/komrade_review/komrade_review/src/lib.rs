@@ -79,8 +79,8 @@ pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 pub use komrade_review_diff::{PatchHash, PatchHashError};
 pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
 pub use pull_request::{
-    CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
-    ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
+    CheckCounts, CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews,
+    FetchSource, ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{

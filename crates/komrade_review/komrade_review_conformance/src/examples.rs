@@ -1,9 +1,9 @@
 use chrono::TimeDelta;
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId, CommitId,
-    CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent, ForgeStack,
-    ForgeVerdict, Given, Happened, ItemText, LongText, PatchHash, PullRequestNumber,
+    BranchName, ChangeId, ChangeMarks, CheckCounts, CheckState, Checks, Comment, CommentId,
+    CommitId, CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent,
+    ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText, PatchHash, PullRequestNumber,
     PullRequestSummary, Pushed, Reply, ReplyBy, Resolved, ResolvedBy, Says, Sending, Sent, Shown,
     Thread, ThreadId, Timeline, TimelineEntry, Timestamp, Words,
 };
@@ -138,11 +138,11 @@ pub(crate) fn whole_pull_request(host: &str, number: u64) -> PullRequestSummary 
     PullRequestSummary {
         draft: true,
         from_fork: true,
-        checks: Checks {
+        checks: Checks::Counted(CheckCounts {
             passed: 3,
             failed: 1,
             running: 2,
-        },
+        }),
         concern: Some(Concern::OpenedByMe),
         stack: Some(ForgeStack {
             id: "stack-7".to_owned(),

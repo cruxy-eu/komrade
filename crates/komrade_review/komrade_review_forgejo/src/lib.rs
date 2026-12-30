@@ -2,8 +2,7 @@
 //!
 //! [`ForgejoClient`] asks when it is told to, and never by itself. The feed over it, which says when, comes next.
 //!
-//! What it asks is written after the documentation of Forgejo and the source of Gitea 1.22, the last version whose API
-//! Forgejo promises to follow. It was not tried against a real Forgejo yet.
+//! What it asks was compared with what Forgejo 15 and 17 answer. The tests have their answers.
 //!
 //! # IO
 //!
@@ -12,6 +11,10 @@
 
 mod answer;
 mod client;
+mod config;
 mod words;
 
-pub use client::{ForgejoClient, ForgejoClientError, ForgejoConfig, ForgejoToken};
+pub use client::{ForgejoClient, ForgejoClientError};
+pub use config::{
+    ForgejoAddress, ForgejoAddressError, ForgejoConfig, ForgejoToken, ForgejoTokenError,
+};

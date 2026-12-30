@@ -5,11 +5,11 @@ mod content;
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
-    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
-    Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
-    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError, MarkViewedError,
-    PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen, Source,
-    SourceStatus, StackPlace, UnmergedState, ViewState,
+    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Checks, Commit, CommitId,
+    CommitRange, Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus,
+    FilesAtHead, HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError,
+    MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
+    Source, SourceStatus, StackPlace, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -586,10 +586,13 @@ fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
         author: pull_request.author.clone(),
         draft: pull_request.draft,
         head_commit: pull_request.head_commit.to_string(),
-        checks: api::Checks {
-            passed: pull_request.checks.passed,
-            failed: pull_request.checks.failed,
-            running: pull_request.checks.running,
+        checks: match pull_request.checks {
+            Checks::Counted(counts) => Some(api::Checks {
+                passed: counts.passed,
+                failed: counts.failed,
+                running: counts.running,
+            }),
+            Checks::NotSaid => None,
         },
         updated_at: pull_request.updated_at,
         url: pull_request.url.clone(),

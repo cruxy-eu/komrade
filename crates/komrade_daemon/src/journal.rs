@@ -14,7 +14,7 @@ use komrade_journal::{
 use komrade_kernel::{Address, AskedBy, ItemNumber, SessionAddress, SessionId};
 use komrade_questions::QuestionsEvent;
 use komrade_review::{
-    self as review, ChangeHead, ChangeId, Checks, ForgeAsked, KnownSince, PullRequestNews,
+    self as review, ChangeHead, ChangeId, CheckCounts, ForgeAsked, KnownSince, PullRequestNews,
     PullRequestNumber, ReviewEvent,
 };
 use komrade_session::{Session, SessionsEvent};
@@ -169,7 +169,7 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
                 }
                 PullRequestNews::Went { number } => (number, PullRequestBecame::Went),
                 PullRequestNews::ChecksEnded { number, checks } => {
-                    let Checks {
+                    let CheckCounts {
                         passed,
                         failed,
                         running,
@@ -634,7 +634,7 @@ mod tests {
 
     #[test]
     fn the_number_of_a_pull_request_is_that_of_the_news() {
-        let checks = Checks {
+        let checks = CheckCounts {
             passed: 4,
             failed: 1,
             running: 0,

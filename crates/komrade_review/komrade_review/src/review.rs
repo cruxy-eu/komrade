@@ -2347,12 +2347,10 @@ fn became(
         (Some(_), None) => Some(PullRequestNews::Went { number }),
         (Some(was), Some(now)) if was == now => None,
         (Some(was), Some(now)) => {
-            let had_ended = was.head_commit == now.head_commit && was.checks.have_ended();
-            Some(if now.checks.have_ended() && !had_ended {
-                let checks = now.checks;
-                PullRequestNews::ChecksEnded { number, checks }
-            } else {
-                PullRequestNews::Edited { number }
+            let had_ended = was.head_commit == now.head_commit && was.checks.ended().is_some();
+            Some(match now.checks.ended() {
+                Some(checks) if !had_ended => PullRequestNews::ChecksEnded { number, checks },
+                _ => PullRequestNews::Edited { number },
             })
         }
     }

@@ -95,7 +95,7 @@ Review holds a **summary** of every open pull request that concerns me:
 | `head`, `head_commit` | The branch it comes from, and the commit the forge has for it. | `feature/review/104-control`, `9f86d08…` |
 | `base` | The branch it merges into. | `main` |
 | `from_fork` | Whether its head branch is in another repository. | `false` |
-| `checks` | How its checks stand: how many passed, failed and still run. | `8 of 8 passed` |
+| `checks` | How its checks stand: how many passed, failed and still run. Not said when the forge did not say them, or not all of them, which is not that there are none. | `8 of 8 passed` |
 | `updated_at` | When it last changed on its forge. | `2026-11-28T09:14:02Z` |
 | `url` | Its page on its forge. | |
 | `concern` | Why it concerns me: I opened it, or it asks for my review. Empty when a feed brings it without it concerning me. | Opened by me |
@@ -793,13 +793,18 @@ Its adapter comes [later](../plan.md#28-forgejo).
   That heals a delivery that was lost while the laptop slept or was elsewhere.
 - **A round is many requests, a few at a time**: who I am, the two lists, and for each pull request itself and its checks.
   Its lists hold neither the branches nor the checks of a pull request.
+  They have what changed last first, and are read to their end or to `review.pull_request_limit`.
 - **Those that ask for my review by my name count, and not through a team**, as on GitHub.
-  Its list has both, so each is looked at for my name.
+  Its list has both, so each is looked at for my name, and those that ask a team alone take no place of the limit.
+  Who gave a review stays among the names that Forgejo has for a pull request.
+  When one names me and asks a team too, its reviews say whether it waits for mine.
 - **What was merged from a branch is found among the last 100 pull requests of its repository that changed.**
   The oldest Forgejo that is supported cannot be asked for one branch, so a merge that is older is not known.
 - **A merged pull request counts at the commit its ref is at**, `refs/pull/104/head`.
   The commit that Forgejo names for it is the tip of its branch, which goes on when somebody pushes to it after the merge.
+- **One that was pushed to `refs/for` has no branch**, and counts as one of a fork.
 - **Its token needs to read alone**: `read:user`, `read:issue` and `read:repository`.
+  It goes to the address that is configured and nowhere else: a redirect is followed within that one.
 - **It never asks at an interval.**
 
 ## Aggregates

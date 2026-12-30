@@ -1346,7 +1346,7 @@ Depends on: 21.
 Delivers:
 
 - `komrade_review_forgejo`: Forgejo as a forge of review.
-  Built: what it asks for its feed, over Forgejo's API. It was not tried against a real Forgejo yet.
+  Built: what it asks for its feed, over Forgejo's API, compared with what Forgejo 15 and 17 answer.
   Its [feed](domains/changes.md#forgejos-feed) is told: it asks once when it starts to work, and applies the webhooks of its forge after that.
   It fills the content over Forgejo's API.
 - `komrade_daemon` serves one route for the webhooks of a forge, on a listener of its own that the home network reaches, checks the signature of each delivery, and hands it to the adapter of its forge.
