@@ -1164,9 +1164,9 @@ Delivers:
 - [Undo and redo](domains/hq.md#undo-and-redo) in `komrade_hq_shell`: the history in memory, a step as an operation and its inverse, and `⌘Z` and `⇧⌘Z`.
   Built.
 - `komrade_hq` sends the inverse that a step names, one at a time, and takes what the answer says was there before.
-- It works for the seen mark, the viewed marks, the stamps and my answers.
+- It works for the seen mark with the read mark that `R` sets, the viewed marks, the stamps and my answers.
   Built.
-  Reading and unreading a change by a key, and the settings, join it as they come.
+  Reading and unreading a change by a key of its own, and the settings, join it as they come.
 - The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on the overview once [step 21](#21-the-overview-of-a-pull-request) has built that.
   Until then it opens on the files since my last look.
 

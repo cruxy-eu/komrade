@@ -73,7 +73,8 @@ pub use pull_request::{
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{
-    Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, RefreshError, Request, Ticket,
+    Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, MarkedRead, RefreshError,
+    Request, Ticket,
 };
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{

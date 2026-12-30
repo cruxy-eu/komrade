@@ -5016,7 +5016,7 @@ fn the_mail_of_a_workspace_goes_to_its_tile_and_says_so_when_there_is_none() {
 }
 
 #[test]
-fn a_change_of_the_fixtures_has_no_dot_any_more_once_i_read_it() {
+fn a_change_of_the_fixtures_has_no_dot_from_when_i_read_it_until_i_take_that_back() {
     let now = fixtures::as_of();
     let first = fixtures::snapshot_at(now);
     let mut stream = fixtures::InboxOfAStream::of(&first).expect("the first message");
@@ -5031,9 +5031,14 @@ fn a_change_of_the_fixtures_has_no_dot_any_more_once_i_read_it() {
     let changes = fixtures::changes().into_iter().map(|it| it.change);
     let mut mine = changes.filter(|it| it.branch == "feature/api/operations");
     let mine = mine.next().expect("its change");
-    let said = stream.read(&mine).expect("it was unread");
+    let said = stream.read(&mine, "1").expect("it was unread");
     inbox.handle(InboxInput::Review(said), now);
 
     assert_eq!(dot(&inbox), None);
-    assert_eq!(stream.read(&mine), None, "it is read once");
+    assert_eq!(stream.read(&mine, "1"), None, "it is read once");
+
+    let (head, said) = stream.unread(&mine).expect("it was read");
+    inbox.handle(InboxInput::Review(said), now);
+    assert_eq!(head, "1");
+    assert_eq!(dot(&inbox), Some(Dot { new: Some(2) }));
 }

@@ -869,9 +869,11 @@ fn a_change_that_was_marked_as_seen_and_not_as_read_says_so() {
     let refused = NotMarked::NotRead(MarkError::UnknownChange { repository, branch });
     let events = window.state.handle(ChangeInput::Marked(Err(refused)));
 
-    let [ChangeEvent::Say(toast)] = events.as_slice() else {
-        panic!("a toast says it, and not {events:?}");
-    };
+    let toast = events.iter().find_map(|event| match event {
+        ChangeEvent::Say(toast) => Some(toast),
+        _ => None,
+    });
+    let toast = toast.expect("a toast says it");
     assert_eq!(toast.title, "Marked as seen, but still unread");
 }
 

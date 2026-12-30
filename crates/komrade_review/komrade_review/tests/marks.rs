@@ -11,8 +11,9 @@ use chrono::TimeDelta;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId,
-    CommitRange, CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, MarkMoves, Output,
-    PullRequestSummary, ReadError, ReadState, Request, Review, ReviewEvent, SinceMark, Ticket,
+    CommitRange, CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, MarkMoves, MarkedRead,
+    Output, PullRequestSummary, ReadError, ReadState, Request, Review, ReviewEvent, SinceMark,
+    Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -45,6 +46,12 @@ fn asks_the_clone(outputs: &[Output]) -> Vec<CommitRange> {
         _ => None,
     });
     asks.collect()
+}
+
+/// The answer when the read mark went from `was` to `is`.
+fn went(was: Option<&str>, is: &str) -> Answer {
+    let (was, is) = (was.map(commit), commit(is));
+    Answer::MarkedRead(Ok(MarkedRead { was, is }))
 }
 
 /// The answer of the only request among what review returned.
@@ -228,7 +235,7 @@ fn a_change_i_never_read_is_unread_and_reading_it_at_its_head_makes_it_read_once
     let again = stage.mark_read(2, HEAD);
 
     assert_eq!(unread_before, Some(ReadState::Unread { new: None }));
-    assert_eq!(answer(&read), Answer::MarkedRead(Ok(None)));
+    assert_eq!(answer(&read), went(None, HEAD));
     assert_eq!(
         about_marks(&read),
         [
@@ -240,7 +247,7 @@ fn a_change_i_never_read_is_unread_and_reading_it_at_its_head_makes_it_read_once
         ]
     );
     assert_eq!(stage.state(), Some(ReadState::Read));
-    assert_eq!(answer(&again), Answer::MarkedRead(Ok(Some(commit(HEAD)))));
+    assert_eq!(answer(&again), went(Some(HEAD), HEAD));
     assert_eq!(about_marks(&again), []);
 }
 
@@ -254,23 +261,19 @@ fn a_mark_that_only_moves_forward_stays_when_the_head_has_nothing_past_it() {
     let asked = stage.mark_read_forward(3, HEAD);
     assert_eq!(asks_the_clone(&asked), [from_to(NEXT_HEAD, HEAD)]);
     let stays = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
-    let there = Answer::MarkedRead(Ok(Some(commit(NEXT_HEAD))));
-    assert_eq!(answer(&stays), there);
+    assert_eq!(answer(&stays), went(Some(NEXT_HEAD), NEXT_HEAD));
     assert_eq!(about_marks(&stays), []);
 
     // At one that has something past it, it goes there.
     stage.mark_read_forward(4, LOCAL_HEAD);
     let goes = stage.looked(NEXT_HEAD, LOCAL_HEAD, Ok(CommitsSince::Counted(1)));
-    assert_eq!(answer(&goes), there);
+    assert_eq!(answer(&goes), went(Some(NEXT_HEAD), LOCAL_HEAD));
     assert_eq!(stage.state(), Some(ReadState::Read));
 
     // Whoever may move it anywhere takes it back, as an undo does, and no clone is asked.
     let back = stage.mark_read(5, HEAD);
     assert_eq!(asks_the_clone(&back), []);
-    assert_eq!(
-        answer(&back),
-        Answer::MarkedRead(Ok(Some(commit(LOCAL_HEAD))))
-    );
+    assert_eq!(answer(&back), went(Some(LOCAL_HEAD), HEAD));
 }
 
 #[test]
@@ -280,8 +283,8 @@ fn a_mark_that_only_moves_forward_goes_at_once_when_there_is_none_or_it_is_there
     let first = stage.mark_read_forward(1, HEAD);
     let again = stage.mark_read_forward(2, HEAD);
 
-    assert_eq!(answer(&first), Answer::MarkedRead(Ok(None)));
-    assert_eq!(answer(&again), Answer::MarkedRead(Ok(Some(commit(HEAD)))));
+    assert_eq!(answer(&first), went(None, HEAD));
+    assert_eq!(answer(&again), went(Some(HEAD), HEAD));
     assert_eq!(asks_the_clone(&[first, again].concat()), []);
 }
 
@@ -328,7 +331,7 @@ fn what_i_ask_of_the_read_mark_after_one_that_waits_for_its_clone_is_done_after_
     assert_eq!(
         answers(&looked),
         [
-            Answer::MarkedRead(Ok(Some(commit(HEAD)))),
+            went(Some(HEAD), NEXT_HEAD),
             Answer::MarkedUnread(Ok(Some(commit(NEXT_HEAD)))),
         ]
     );

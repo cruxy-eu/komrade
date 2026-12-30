@@ -1583,6 +1583,43 @@ fn the_history_takes_back_what_i_marked_and_what_i_wrote_in_turn_and_sets_it_aga
 }
 
 #[test]
+fn r_and_then_undo_brings_back_what_was_new_and_the_dot_of_the_card() {
+    let first = fixtures::snapshot();
+    let made_up = &mut fixtures::MadeUp {
+        inbox: komrade_hq_inbox::fixtures::InboxOfAStream::of(&first),
+        ..Default::default()
+    };
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let stands = |hq: &Hq| {
+        let view = hq.view();
+        let new = view.side.marks.as_ref().map(|it| it.new);
+        let tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+        let selected = tiles.into_iter().find(|it| it.selected);
+        (new, selected.expect("the workspace I am in").dot)
+    };
+    let before = stands(&hq);
+    assert!(before.1.is_some());
+
+    // One key right after the other, and review answers both later.
+    let asked = press(&mut hq, "r");
+    assert_eq!(press(&mut hq, "cmd-z"), []);
+    for effect in asked {
+        for answer in made_up.answers(effect, morning()) {
+            does(&mut hq, answer, made_up);
+        }
+    }
+    assert_eq!(stands(&hq), before);
+    assert_eq!(hq.command_for("cmd-z"), None, "it was one step");
+
+    keys(&mut hq, &["cmd-shift-z"], morning(), made_up);
+    assert_eq!(stands(&hq), (Some(None), None), "nothing is new or unread");
+    keys(&mut hq, &["cmd-z"], morning(), made_up);
+    assert_eq!(stands(&hq), before);
+    assert_eq!(hq.view().toasts.len(), 0);
+}
+
+#[test]
 fn v_and_then_undo_at_once_takes_back_the_v() {
     let mut hq = over_the_fixtures();
     open_changes(&mut hq);

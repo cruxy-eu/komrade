@@ -547,9 +547,10 @@ impl Desk {
         let since_before = since_before.map(|(_, since)| since.clone());
         let marks = self.marks_on(&change);
         let was = match &mark {
-            ChangeMark::Seen(_) | ChangeMark::NotSeen(_) | ChangeMark::Read(_) => {
-                MarkWas::Seen(seen.clone())
-            }
+            ChangeMark::Seen(_)
+            | ChangeMark::NotSeen(_)
+            | ChangeMark::Read(_)
+            | ChangeMark::NotRead(_) => MarkWas::Seen(seen.clone()),
             ChangeMark::Viewed(MarkViewed { path, .. })
             | ChangeMark::NotViewed(UnmarkViewed { path, .. }) => {
                 MarkWas::Viewed(match marks.viewed.contains(path) {
@@ -580,7 +581,7 @@ impl Desk {
                 marks.viewed.push(it.path);
             }
             // The card of the change says that, and not its files.
-            ChangeMark::Read(_) => {}
+            ChangeMark::Read(_) | ChangeMark::NotRead(_) => {}
             ChangeMark::NotViewed(it) => marks.viewed.retain(|path| *path != it.path),
         }
         let marks = marks.clone();

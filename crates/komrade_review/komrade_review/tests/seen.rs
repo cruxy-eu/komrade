@@ -11,8 +11,8 @@ use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange,
     CommitsSince, Input, LoadedChangeMarks, MarkError, MarkMoves, MarkSeenError, MarkViewedError,
-    Output, PatchHash, PullRequestSummary, ReadError, Request, Review, ReviewEvent, Ticket,
-    ViewState,
+    MarkedRead, Output, PatchHash, PullRequestSummary, ReadError, Request, Review, ReviewEvent,
+    Ticket, ViewState,
 };
 
 /// The commit that every head is compared with.
@@ -615,7 +615,11 @@ fn marks_that_could_not_be_read_are_not_written_over() {
     };
     stage.handle(not_read(stage.one.clone()));
     let read = mark_read(&mut stage);
-    assert_eq!(answer(&read), Answer::MarkedRead(Ok(None)));
+    let (was, is) = (None, commit(HEAD));
+    assert_eq!(
+        answer(&read),
+        Answer::MarkedRead(Ok(MarkedRead { was, is }))
+    );
     assert!(!keeps(&read));
     assert!(!keeps(&stage.mark_seen(HEAD)));
     assert!(!keeps(&stage.unmark_seen()));

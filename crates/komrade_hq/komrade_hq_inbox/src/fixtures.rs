@@ -275,6 +275,8 @@ pub fn changes() -> Vec<FixtureChange> {
 pub struct InboxOfAStream {
     inbox: Inbox,
     revision: u64,
+    /// Up to which head I read each change, and how it stood before.
+    read: Vec<(ChangeRef, String, ReadState)>,
 }
 
 impl InboxOfAStream {
@@ -284,35 +286,54 @@ impl InboxOfAStream {
             StreamMessage::Snapshot(first) | StreamMessage::Resync(first) => Some(Self {
                 inbox: first.state.clone(),
                 revision: first.revision.number(),
+                read: Vec::new(),
             }),
             StreamMessage::Change(_) => None,
         }
     }
 
-    /// What the stream says once I read `change`: its group. None when no row has it unread.
-    pub fn read(&mut self, change: &ChangeRef) -> Option<InboxMessage> {
+    /// What the stream says once I read `change` up to `head`: its group. None when no row has it unread.
+    pub fn read(&mut self, change: &ChangeRef, head: &str) -> Option<InboxMessage> {
+        let (before, says) = self.stands(change, ReadState::Read)?;
+        self.read.push((change.clone(), head.to_owned(), before));
+        Some(says)
+    }
+
+    /// The same once I take that back, with the head that I had read it up to.
+    pub fn unread(&mut self, change: &ChangeRef) -> Option<(String, InboxMessage)> {
+        let at = self.read.iter().position(|(it, ..)| it == change)?;
+        let (_, head, before) = self.read.remove(at);
+        let (_, says) = self.stands(change, before)?;
+        Some((head, says))
+    }
+
+    /// Has `change` stand as `now`. Says how it stood, unless it stood so.
+    fn stands(&mut self, change: &ChangeRef, now: ReadState) -> Option<(ReadState, InboxMessage)> {
         let mut groups = self.inbox.groups.iter_mut();
-        let group = groups.find_map(|group| mark_read(&mut group.rows, change).then_some(group))?;
+        let (before, group) = groups.find_map(|group| {
+            let before = set_state(&mut group.rows, change, now)?;
+            Some((before, group))
+        })?;
         self.revision += 1;
-        Some(StreamMessage::Change(StreamChange {
+        let says = StreamMessage::Change(StreamChange {
             revision: Revision::new(self.revision),
             change: InboxChange::GroupChanged(group.clone()),
-        }))
+        });
+        Some((before, says))
     }
 }
 
-/// Whether one of `rows`, or one under them, had `change` unread, which it is no longer.
-fn mark_read(rows: &mut [Row], change: &ChangeRef) -> bool {
-    let mut was_unread = false;
+/// Has each of `rows` that is `change`, and those under them, stand as `now`. Says how one of them stood.
+fn set_state(rows: &mut [Row], change: &ChangeRef, now: ReadState) -> Option<ReadState> {
+    let mut before = None;
     for row in rows {
         let is_it = row.change_ref().as_ref() == Some(change);
-        if is_it && matches!(row.state, Some(ReadState::Unread { .. })) {
-            row.state = Some(ReadState::Read);
-            was_unread = true;
+        if is_it && row.state != Some(now) {
+            before = row.state.replace(now).or(before);
         }
-        was_unread |= mark_read(&mut row.children, change);
+        before = set_state(&mut row.children, change, now).or(before);
     }
-    was_unread
+    before
 }
 
 /// The page of the pull request `number` of `repository`.

@@ -209,6 +209,7 @@ pub(crate) fn nothing_marked(asked: Option<&Answered>) -> &'static str {
             None,
             ChangeMark::Seen(_)
             | ChangeMark::NotSeen(_)
+            | ChangeMark::NotRead(_)
             | ChangeMark::Viewed(_)
             | ChangeMark::NotViewed(_),
         ) => "Nothing was marked",
@@ -224,7 +225,7 @@ pub(crate) fn not_marked(why: &NotMarked) -> String {
         | NotMarked::NotAnswered { reason } => reason.clone(),
         NotMarked::NotSeen(error) => sentence(&error.to_string()),
         NotMarked::NotUnseen(error) => sentence(&error.to_string()),
-        NotMarked::NotRead(error) => sentence(&error.to_string()),
+        NotMarked::NotRead(error) | NotMarked::NotUnread(error) => sentence(&error.to_string()),
         NotMarked::NotViewed(
             MarkViewedError::AnotherHead { .. } | MarkViewedError::AnotherBase { .. },
         ) => "The change moved on since, so the file may be another one.".to_owned(),

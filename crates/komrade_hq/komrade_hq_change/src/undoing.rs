@@ -7,8 +7,9 @@ use std::collections::BTreeSet;
 
 use komrade_hq_shell::{ChangeRef, Goes, History, Step, StepId, StepOutcome};
 use komrade_review_api::{
-    ChangeComment, Changed, DeleteComment, DraftError, MarkSeen, MarkViewed, RestoreComment, Says,
-    SeenMark, Thread, UnmarkSeen, UnmarkViewed, ViewState, WrittenText,
+    ChangeComment, Changed, DeleteComment, DraftError, MarkMoves, MarkRead, MarkSeen, MarkUnread,
+    MarkViewed, RestoreComment, Says, SeenMark, Thread, UnmarkSeen, UnmarkViewed, ViewState,
+    WrittenText,
 };
 
 use crate::drafting::{NotWritten, Write, Wrote};
@@ -17,10 +18,18 @@ use crate::marking::{ChangeMark, NotMarked};
 /// What an undo or a redo asks of review.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Operation {
-    Mark(ChangeMark),
+    Mark(Box<Marks>),
     Change(ChangeComment),
     Delete(DeleteComment),
     Restore(RestoreComment),
+}
+
+/// What one gesture marks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marks {
+    pub mark: ChangeMark,
+    /// Set after it, once review has that one.
+    pub then: Option<ChangeMark>,
 }
 
 /// What became of the steps of the window.
@@ -75,14 +84,18 @@ impl StepNews {
 pub enum MarkWas {
     Seen(Option<SeenMark>),
     /// The head that I had read it up to.
-    Read(Option<String>),
+    Read {
+        was: Option<String>,
+        /// Where it is now: the same when it stayed.
+        is: Option<String>,
+    },
     Viewed(ViewState),
 }
 
 impl Operation {
     pub fn change(&self) -> ChangeRef {
         let (repository, branch) = match self {
-            Self::Mark(mark) => return mark.change(),
+            Self::Mark(marks) => return marks.mark.change(),
             Self::Change(it) => (&it.repository, &it.branch),
             Self::Delete(it) => (&it.repository, &it.branch),
             Self::Restore(it) => (&it.repository, &it.branch),
@@ -130,10 +143,13 @@ pub(crate) fn step_of_mark(
     mark: &ChangeMark,
     was: &MarkWas,
     viewed: Option<MarkViewed>,
-) -> Option<Step<Operation>> {
+) -> Option<Step<ChangeMark>> {
     let puts_back = match (mark, was) {
         (ChangeMark::Seen(_) | ChangeMark::NotSeen(_), MarkWas::Seen(was)) => {
             seen_before(mark, was.as_ref())?
+        }
+        (ChangeMark::Read(_) | ChangeMark::NotRead(_), MarkWas::Read { was, is }) if was != is => {
+            read_before(mark, was.clone())
         }
         (ChangeMark::Viewed(it), MarkWas::Viewed(ViewState::NotViewed)) => {
             ChangeMark::NotViewed(UnmarkViewed {
@@ -145,17 +161,72 @@ pub(crate) fn step_of_mark(
         (ChangeMark::NotViewed(_), MarkWas::Viewed(ViewState::Viewed)) => {
             ChangeMark::Viewed(viewed?)
         }
-        (ChangeMark::Read(_), _)
-        | (ChangeMark::Viewed(_), MarkWas::Viewed(ViewState::Viewed))
+        (ChangeMark::Viewed(_), MarkWas::Viewed(ViewState::Viewed))
         | (ChangeMark::NotViewed(_), MarkWas::Viewed(ViewState::NotViewed))
-        | (ChangeMark::Seen(_) | ChangeMark::NotSeen(_), MarkWas::Viewed(_))
-        | (ChangeMark::Viewed(_) | ChangeMark::NotViewed(_), MarkWas::Seen(_))
-        | (_, MarkWas::Read(_)) => return None,
+        | (ChangeMark::Read(_) | ChangeMark::NotRead(_), _)
+        | (
+            ChangeMark::Seen(_) | ChangeMark::NotSeen(_),
+            MarkWas::Viewed(_) | MarkWas::Read { .. },
+        )
+        | (
+            ChangeMark::Viewed(_) | ChangeMark::NotViewed(_),
+            MarkWas::Seen(_) | MarkWas::Read { .. },
+        ) => return None,
     };
     Some(Step {
-        sets: Operation::Mark(mark.clone()),
-        puts_back: Operation::Mark(puts_back),
+        sets: mark.clone(),
+        puts_back,
     })
+}
+
+/// The step of a gesture whose marks were these. None when neither changed something.
+pub(crate) fn step_of_marks(
+    first: Option<Step<ChangeMark>>,
+    then: Option<Step<ChangeMark>>,
+) -> Option<Step<Marks>> {
+    let both = [first, then].map(|half| half.map(|it| (it.sets, it.puts_back)).unzip());
+    let [(first_sets, first_back), (then_sets, then_back)] = both;
+    Some(Step {
+        sets: Marks::of([first_sets, then_sets])?,
+        puts_back: Marks::of([first_back, then_back])?,
+    })
+}
+
+impl Marks {
+    fn of(marks: [Option<ChangeMark>; 2]) -> Option<Self> {
+        let mut marks = marks.into_iter().flatten();
+        Some(Self {
+            mark: marks.next()?,
+            then: marks.next(),
+        })
+    }
+}
+
+/// What puts the read mark `was` back that `mark` moved. An undo goes back to it from wherever the mark is, and a redo only
+/// forward, as the press did: I may have read more since.
+fn read_before(mark: &ChangeMark, was: Option<String>) -> ChangeMark {
+    let ChangeRef { repository, branch } = mark.change();
+    let moves = match mark {
+        ChangeMark::Read(MarkRead {
+            moves: MarkMoves::Forward,
+            ..
+        }) => MarkMoves::Anywhere,
+        ChangeMark::Read(_)
+        | ChangeMark::NotRead(_)
+        | ChangeMark::Seen(_)
+        | ChangeMark::NotSeen(_)
+        | ChangeMark::Viewed(_)
+        | ChangeMark::NotViewed(_) => MarkMoves::Forward,
+    };
+    match was {
+        Some(head) => ChangeMark::Read(MarkRead {
+            repository,
+            branch,
+            head,
+            moves,
+        }),
+        None => ChangeMark::NotRead(MarkUnread { repository, branch }),
+    }
 }
 
 /// What puts the seen mark `was` back that `mark` replaced. None when it is the same.
@@ -164,6 +235,7 @@ fn seen_before(mark: &ChangeMark, was: Option<&SeenMark>) -> Option<ChangeMark> 
         ChangeMark::Seen(it) => Some((&it.head, &it.base)),
         ChangeMark::NotSeen(_)
         | ChangeMark::Read(_)
+        | ChangeMark::NotRead(_)
         | ChangeMark::Viewed(_)
         | ChangeMark::NotViewed(_) => None,
     };
@@ -289,23 +361,47 @@ pub(crate) fn stands_in_the_way(why: &NotWritten) -> InTheWay {
     }
 }
 
-/// The same for `mark`.
-pub(crate) fn came_of_marking(
+/// What takes `mark` back that an undo or a redo set, when `was` was there before. `other` is what its step had for that.
+pub(crate) fn puts_back_again(
     mark: &ChangeMark,
-    answer: &Result<MarkWas, NotMarked>,
-) -> StepOutcome<Operation> {
-    match answer {
-        Ok(was) => StepOutcome::Done {
-            // What puts a viewed mark back is what the step has already.
-            before: step_of_mark(mark, was, None).map(|step| step.puts_back),
+    was: &MarkWas,
+    other: Option<ChangeMark>,
+) -> Option<ChangeMark> {
+    let changed = step_of_mark(mark, was, None).map(|step| step.puts_back);
+    changed.or(match mark {
+        // It was past that by then, so this is not what moved it.
+        ChangeMark::Read(MarkRead {
+            moves: MarkMoves::Forward,
+            ..
+        }) => None,
+        ChangeMark::Read(_)
+        | ChangeMark::NotRead(_)
+        | ChangeMark::Seen(_)
+        | ChangeMark::NotSeen(_)
+        | ChangeMark::Viewed(_)
+        | ChangeMark::NotViewed(_) => other,
+    })
+}
+
+/// What came of an undo or a redo whose marks were all set, when these take them back. Without one it is no step any more.
+pub(crate) fn came_of_marking(back: [Option<ChangeMark>; 2]) -> StepOutcome<Operation> {
+    match Marks::of(back) {
+        Some(marks) => StepOutcome::Done {
+            before: Some(Operation::Mark(Box::new(marks))),
         },
-        Err(NotMarked::NotAnswered { .. }) => StepOutcome::NotNow,
-        Err(
-            NotMarked::NotSeen(_)
-            | NotMarked::NotUnseen(_)
-            | NotMarked::NotRead(_)
-            | NotMarked::NotViewed(_),
-        ) => StepOutcome::Refused,
+        None => StepOutcome::Refused,
+    }
+}
+
+/// What came of one with a mark that was not set.
+pub(crate) fn not_marked(why: &NotMarked) -> StepOutcome<Operation> {
+    match why {
+        NotMarked::NotAnswered { .. } => StepOutcome::NotNow,
+        NotMarked::NotSeen(_)
+        | NotMarked::NotUnseen(_)
+        | NotMarked::NotRead(_)
+        | NotMarked::NotUnread(_)
+        | NotMarked::NotViewed(_) => StepOutcome::Refused,
     }
 }
 

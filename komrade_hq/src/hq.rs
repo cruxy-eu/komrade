@@ -2349,18 +2349,32 @@ pub mod fixtures {
                         repository: read.repository,
                         branch: read.branch,
                     };
-                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
-                    let said = said.map(Input::Review).into_iter();
-                    said.chain([Input::Marked(Ok(MarkWas::Read(None)))])
-                        .collect()
+                    let is = Some(read.head.clone());
+                    let mut inbox = self.inbox.as_mut();
+                    let said = inbox.as_mut().and_then(|it| it.read(&change, &read.head));
+                    // One that no row has unread was read already.
+                    let was = is.clone().filter(|_| said.is_none());
+                    let went = Input::Marked(Ok(MarkWas::Read { was, is }));
+                    said.map(Input::Review).into_iter().chain([went]).collect()
+                }
+                Effect::MarkChange(ChangeMark::NotRead(mark)) => {
+                    let change = ChangeRef {
+                        repository: mark.repository,
+                        branch: mark.branch,
+                    };
+                    let unread = self.inbox.as_mut().and_then(|it| it.unread(&change));
+                    let (was, said) = unread.unzip();
+                    let went = Input::Marked(Ok(MarkWas::Read { was, is: None }));
+                    said.map(Input::Review).into_iter().chain([went]).collect()
                 }
                 Effect::MarkChange(mark) => {
                     let (change, message, was) = self.desk.mark(mark);
                     let message = Box::new(message);
                     vec![Input::Change { change, message }, Input::Marked(Ok(was))]
                 }
-                Effect::MarkRead { change, .. } => {
-                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
+                Effect::MarkRead { change, head } => {
+                    let inbox = self.inbox.as_mut();
+                    let said = inbox.and_then(|inbox| inbox.read(&change, &head));
                     said.map(Input::Review).into_iter().collect()
                 }
                 Effect::Resize { attach, size, .. } => {

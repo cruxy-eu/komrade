@@ -36,8 +36,8 @@ use komrade_hq_shell::{
 };
 use komrade_questions_client::{Answer, LogPage, QuestionsClient, ReadLogError};
 use komrade_review_client::{
-    ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, ReadFile, Refresh,
-    ReviewClient, TakeCommentsToSend, Timestamp, Unread,
+    ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, MarkedRead, ReadFile,
+    Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
 };
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
@@ -1002,7 +1002,13 @@ async fn marked(
         }
         ChangeMark::Read(mark) => {
             let read = review.mark_read(mark).await;
-            read.map(|it| it.map(MarkWas::Read).map_err(NotMarked::NotRead))
+            let went = |MarkedRead { was, is }| MarkWas::Read { was, is: Some(is) };
+            read.map(|it| it.map(went).map_err(NotMarked::NotRead))
+        }
+        ChangeMark::NotRead(mark) => {
+            let unread = review.mark_unread(mark).await;
+            let went = |was| MarkWas::Read { was, is: None };
+            unread.map(|it| it.map(went).map_err(NotMarked::NotUnread))
         }
         ChangeMark::Viewed(mark) => {
             let viewed = review.mark_viewed(mark).await;

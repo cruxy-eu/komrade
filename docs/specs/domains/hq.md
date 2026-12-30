@@ -1277,7 +1277,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   A mark that is past that head already stays.
   When review does not set the seen mark, it is not asked for the read mark either.
 - **`R` only ever sets.**
-  Pressed again it takes nothing back: [undo](#undo-and-redo) does, once it is there for the marks, with both in one step.
+  Pressed again it takes nothing back: [undo](#undo-and-redo) does, with both marks in one step.
 - **A mark is shown once review says that it is there**, and a toast says why when it is not.
 
 ### Every file
@@ -1785,10 +1785,13 @@ Undo reverses what I set, and never what happened.
   It is lost when the app quits, and nothing of it is kept or sent anywhere.
 - **It holds as many steps as `undo_depth` says**, 100 until someone sets it.
   The oldest step goes when a new one would be one too many.
-- **One gesture is one step**, because one gesture is one operation.
+- **One gesture is one step**, also `R`, which sets two marks.
+  `⌘Z` takes back the seen mark and the read mark together, and `⇧⌘Z` sets both again.
+  A read mark that `R` did not move stays: it was at that head already, or past it.
+  When nobody answers for the second of the two, the step stays, and the same key asks for both once more.
 - **A step is an operation and its inverse.**
   The app does not guess the inverse.
-  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, the seen mark that a `mark-seen` replaced.
+  The answer to an operation says what was there before: the read mark that a `mark-read` replaced, with the one that is there now, and the seen mark that a `mark-seen` replaced.
   Undo sends the operation that puts that back.
   An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes five seconds after it left.
   Until then `⌘Z` says that it is [too late](#taking-an-answer-back), unless I set something after it.

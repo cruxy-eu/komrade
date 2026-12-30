@@ -953,11 +953,11 @@ impl ChangeState {
                 other,
             }) => {
                 let history = ForHistory { step, goes };
-                match operation {
-                    Operation::Mark(mark) => self.marking.push_for(history, mark),
-                    Operation::Change(_) | Operation::Delete(_) | Operation::Restore(_) => {
-                        self.stamping.writes_for(history, operation, other);
+                match (operation, other) {
+                    (Operation::Mark(marks), Operation::Mark(other)) => {
+                        self.marking.push_for(history, *marks, *other);
                     }
+                    (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
             // It is one of either.

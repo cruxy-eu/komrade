@@ -4,13 +4,16 @@
 
 use std::collections::VecDeque;
 
-use komrade_hq_shell::{ChangeRef, FilePath, Goes, StepId};
+use komrade_hq_shell::{ChangeRef, FilePath, Goes, Step, StepId, StepOutcome};
 use komrade_review_api::{
-    MarkError, MarkRead, MarkSeen, MarkSeenError, MarkViewed, MarkViewedError, UnmarkSeen,
-    UnmarkViewed,
+    MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError,
+    UnmarkSeen, UnmarkViewed,
 };
 
-use crate::undoing::{ForHistory, MarkWas, Operation, StepNews, came_of_marking, step_of_mark};
+use crate::undoing::{
+    ForHistory, MarkWas, Marks, Operation, StepNews, came_of_marking, not_marked, puts_back_again,
+    step_of_mark, step_of_marks,
+};
 
 /// What review is asked to do with a mark of mine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,8 @@ pub enum ChangeMark {
     /// So I have read it up to the head that I saw. It follows once review has the seen mark, with no other mark between
     /// them: I set both with one press.
     Read(MarkRead),
+    /// I have read nothing of it.
+    NotRead(MarkUnread),
     /// I viewed the file as it is on the screen.
     Viewed(MarkViewed),
     NotViewed(UnmarkViewed),
@@ -36,6 +41,8 @@ pub enum NotMarked {
     NotUnseen(MarkError),
     /// Review says why the change does not count as read. It has the seen mark all the same.
     NotRead(MarkError),
+    /// Review says why the change still counts as read.
+    NotUnread(MarkError),
     /// Review says why nothing changed for the file.
     NotViewed(MarkViewedError),
     /// Review gave no answer.
@@ -77,9 +84,22 @@ enum By {
         /// Marks the file as viewed again, as it was on the screen, when this takes that back.
         viewed: Option<MarkViewed>,
     },
-    History(ForHistory),
-    /// The mark before it, of the same press.
-    TheOneBefore,
+    /// It is the second mark of my press, and `first` is what the first one was.
+    MeToo {
+        step: StepId,
+        first: Option<Step<ChangeMark>>,
+    },
+    History {
+        history: ForHistory,
+        /// The other marks of its step.
+        other: Marks,
+    },
+    /// It is the second mark of an undo or a redo, and `first` takes back what the first one did.
+    HistoryToo {
+        history: ForHistory,
+        first: Option<ChangeMark>,
+        other: Option<ChangeMark>,
+    },
 }
 
 /// What review answered.
@@ -115,14 +135,10 @@ impl Marking {
         self.waiting.push_back(Waits::Mark(Box::new(asks)));
     }
 
-    /// An undo or a redo asks for `mark`.
-    pub(crate) fn push_for(&mut self, history: ForHistory, mark: ChangeMark) {
-        let by = By::History(history);
-        self.waiting.push_back(Waits::Mark(Box::new(Asks {
-            mark,
-            then: None,
-            by,
-        })));
+    /// An undo or a redo asks for `marks`. `other` are the other ones of its step.
+    pub(crate) fn push_for(&mut self, history: ForHistory, marks: Marks, other: Marks) {
+        let asks = Asks::of_history(history, marks, other);
+        self.waiting.push_back(asks);
     }
 
     /// Takes back what `step` marks, once review answered that. What I mark after this comes after it. Nothing, when `step`
@@ -144,7 +160,10 @@ impl Marking {
 
     fn mark_of(&self, step: StepId) -> Option<&ChangeMark> {
         let mut asks = self.asks();
-        let is_it = |it: &&Asks| matches!(&it.by, By::Me { step: of, .. } if *of == step);
+        let is_it = |it: &&Asks| match &it.by {
+            By::Me { step: of, .. } | By::MeToo { step: of, .. } => *of == step,
+            By::History { .. } | By::HistoryToo { .. } => false,
+        };
         asks.find(is_it).map(|it| &it.mark)
     }
 
@@ -166,56 +185,98 @@ impl Marking {
     /// Review answered what it was asked last, which this returns.
     pub(crate) fn answered(&mut self, answer: &Result<MarkWas, NotMarked>) -> Option<Answered> {
         let Asks { mark, then, by } = self.asked.take()?;
+        let half = |viewed| step_of_mark(&mark, answer.as_ref().ok()?, viewed);
+        // The second one is asked for only when the first one was done.
+        let then = then.filter(|_| answer.is_ok());
         let history = match by {
             By::Me { step, viewed } => {
-                let what = answer.as_ref().ok();
-                let what = what.and_then(|was| step_of_mark(&mark, was, viewed));
-                self.goes_back(step, what.as_ref().map(|it| &it.puts_back));
-                let what = what.map(Box::new);
-                self.news.push(StepNews::Became { step, what });
+                let first = half(viewed);
+                match then {
+                    Some(then) => self.goes_on_with(then, By::MeToo { step, first }),
+                    None => self.became(step, step_of_marks(first, None)),
+                }
                 None
             }
-            By::History(history) => {
-                self.news.push(StepNews::Came {
-                    step: history.step,
-                    outcome: Box::new(came_of_marking(&mark, answer)),
-                });
+            By::MeToo { step, first } => {
+                self.became(step, step_of_marks(first, half(None)));
+                None
+            }
+            By::History { history, other } => {
+                match answer {
+                    Err(why) => self.came(history, not_marked(why)),
+                    Ok(was) => {
+                        let first = puts_back_again(&mark, was, Some(other.mark));
+                        let other = other.then;
+                        match then {
+                            Some(then) => self.goes_on_with(
+                                then,
+                                By::HistoryToo {
+                                    history,
+                                    first,
+                                    other,
+                                },
+                            ),
+                            None => self.came(history, came_of_marking([first, None])),
+                        }
+                    }
+                }
                 Some(history)
             }
-            By::TheOneBefore => None,
+            By::HistoryToo {
+                history,
+                first,
+                other,
+            } => {
+                let outcome = match answer {
+                    Err(why) => not_marked(why),
+                    Ok(was) => came_of_marking([first, puts_back_again(&mark, was, other)]),
+                };
+                self.came(history, outcome);
+                Some(history)
+            }
         };
         if answer.is_ok() {
             self.done.push(mark.clone());
-            let then = then.map(|mark| Asks {
-                mark,
-                then: None,
-                by: By::TheOneBefore,
-            });
-            let then = then.map(|asks| Waits::Mark(Box::new(asks)));
-            then.into_iter().for_each(|it| self.waiting.push_front(it));
         }
         Some(Answered { mark, history })
     }
 
-    /// What takes `step` back is known now, or that nothing does.
-    fn goes_back(&mut self, step: StepId, puts_back: Option<&Operation>) {
+    /// Asks for `mark` before whatever waits: it belongs to the one before it.
+    fn goes_on_with(&mut self, mark: ChangeMark, by: By) {
+        let then = None;
+        let asks = Asks { mark, then, by };
+        self.waiting.push_front(Waits::Mark(Box::new(asks)));
+    }
+
+    fn came(&mut self, history: ForHistory, outcome: StepOutcome<Operation>) {
+        self.news.push(StepNews::Came {
+            step: history.step,
+            outcome: Box::new(outcome),
+        });
+    }
+
+    /// What `step` was is known now, or that it changed nothing. An undo that waits for it knows what to ask then.
+    fn became(&mut self, step: StepId, what: Option<Step<Marks>>) {
         let is_it = |it: &Waits| *it == Waits::Back(step);
-        let Some(at) = self.waiting.iter().position(is_it) else {
-            return;
-        };
-        match puts_back {
-            Some(Operation::Mark(mark)) => {
-                let goes = Goes::Back;
-                self.waiting[at] = Waits::Mark(Box::new(Asks {
-                    mark: mark.clone(),
-                    then: None,
-                    by: By::History(ForHistory { step, goes }),
-                }));
-            }
-            Some(Operation::Change(_) | Operation::Delete(_) | Operation::Restore(_)) | None => {
-                self.waiting.remove(at);
+        if let Some(at) = self.waiting.iter().position(is_it) {
+            match what.clone() {
+                Some(Step { sets, puts_back }) => {
+                    let goes = Goes::Back;
+                    let history = ForHistory { step, goes };
+                    self.waiting[at] = Asks::of_history(history, puts_back, sets);
+                }
+                None => {
+                    self.waiting.remove(at);
+                }
             }
         }
+        let what = what.map(|Step { sets, puts_back }| {
+            Box::new(Step {
+                sets: Operation::Mark(Box::new(sets)),
+                puts_back: Operation::Mark(Box::new(puts_back)),
+            })
+        });
+        self.news.push(StepNews::Became { step, what });
     }
 
     /// What became of the steps since this was asked last.
@@ -245,12 +306,21 @@ impl Marking {
     }
 }
 
+impl Asks {
+    fn of_history(history: ForHistory, marks: Marks, other: Marks) -> Waits {
+        let Marks { mark, then } = marks;
+        let by = By::History { history, other };
+        Waits::Mark(Box::new(Self { mark, then, by }))
+    }
+}
+
 impl ChangeMark {
     pub fn change(&self) -> ChangeRef {
         let (repository, branch) = match self {
             Self::Seen(it) => (&it.repository, &it.branch),
             Self::NotSeen(it) => (&it.repository, &it.branch),
             Self::Read(it) => (&it.repository, &it.branch),
+            Self::NotRead(it) => (&it.repository, &it.branch),
             Self::Viewed(it) => (&it.repository, &it.branch),
             Self::NotViewed(it) => (&it.repository, &it.branch),
         };
@@ -263,7 +333,7 @@ impl ChangeMark {
     /// Whether the file at `path` is viewed after it. None when it is about something else.
     fn views(&self, path: &FilePath) -> Option<bool> {
         match self {
-            Self::Seen(_) | Self::NotSeen(_) | Self::Read(_) => None,
+            Self::Seen(_) | Self::NotSeen(_) | Self::Read(_) | Self::NotRead(_) => None,
             Self::Viewed(it) => (it.path == path.as_str()).then_some(true),
             Self::NotViewed(it) => (it.path == path.as_str()).then_some(false),
         }
@@ -272,8 +342,8 @@ impl ChangeMark {
 
 #[cfg(test)]
 mod tests {
-    use komrade_hq_shell::{Step, StepOutcome};
-    use komrade_review_api::ViewState;
+    use komrade_hq_shell::{History, Sends, Undo};
+    use komrade_review_api::{MarkMoves, SeenMark, ViewState};
 
     use super::*;
 
@@ -293,6 +363,10 @@ mod tests {
             base: "0".repeat(40),
             path: path.to_owned(),
         })
+    }
+
+    fn alone(mark: ChangeMark) -> Operation {
+        Operation::Mark(Box::new(Marks { mark, then: None }))
     }
 
     fn not_viewed(path: &str) -> ChangeMark {
@@ -380,8 +454,8 @@ mod tests {
         }
         assert_eq!(asked, [not_viewed("a.rs"), viewed("a.rs")]);
         let what = Step {
-            sets: Operation::Mark(viewed("a.rs")),
-            puts_back: Operation::Mark(not_viewed("a.rs")),
+            sets: alone(viewed("a.rs")),
+            puts_back: alone(not_viewed("a.rs")),
         };
         let news = marking.news();
         let became = |step| StepNews::Became {
@@ -444,7 +518,225 @@ mod tests {
         ] {
             let step = step_of_mark(&mark, &MarkWas::Seen(before), None);
             let back = step.map(|it| it.puts_back);
-            assert_eq!(back, puts_back.map(Operation::Mark));
+            assert_eq!(back, puts_back);
         }
+    }
+
+    const SEEN: &str = "2";
+    const BEFORE: &str = "1";
+
+    fn seen(head: &str) -> ChangeMark {
+        let ChangeRef { repository, branch } = change();
+        ChangeMark::Seen(MarkSeen {
+            repository,
+            branch,
+            head: head.to_owned(),
+            base: "0".to_owned(),
+        })
+    }
+
+    fn read(head: &str, moves: MarkMoves) -> ChangeMark {
+        let ChangeRef { repository, branch } = change();
+        ChangeMark::Read(MarkRead {
+            repository,
+            branch,
+            head: head.to_owned(),
+            moves,
+        })
+    }
+
+    fn not_read() -> ChangeMark {
+        let ChangeRef { repository, branch } = change();
+        ChangeMark::NotRead(MarkUnread { repository, branch })
+    }
+
+    fn was_seen(head: &str) -> MarkWas {
+        MarkWas::Seen(Some(SeenMark {
+            head: head.to_owned(),
+            base: "0".to_owned(),
+        }))
+    }
+
+    fn read_went(was: Option<&str>, is: Option<&str>) -> MarkWas {
+        let [was, is] = [was, is].map(|it| it.map(str::to_owned));
+        MarkWas::Read { was, is }
+    }
+
+    /// `R`, `⌘Z` and `⇧⌘Z` one after the other, with a history that hears of it.
+    #[derive(Default)]
+    struct Window {
+        marking: Marking,
+        history: History<Operation>,
+    }
+
+    impl Window {
+        fn hears(&mut self) {
+            for news in self.marking.news() {
+                news.tell(&mut self.history);
+            }
+        }
+
+        fn presses_r(&mut self) {
+            let read = read(SEEN, MarkMoves::Forward);
+            self.marking.push(seen(SEEN), Some(read), None);
+            self.hears();
+        }
+
+        fn sends(&mut self, sends: Sends<Operation>) {
+            let Sends {
+                step,
+                goes,
+                operation: Operation::Mark(marks),
+                other: Operation::Mark(other),
+            } = sends
+            else {
+                panic!("only marks were set");
+            };
+            let history = ForHistory { step, goes };
+            self.marking.push_for(history, *marks, *other);
+        }
+
+        fn undoes(&mut self) {
+            match self.history.undo().expect("a step") {
+                Undo::Send(sends) => self.sends(sends),
+                Undo::WhenAnswered(step) => self.marking.push_back_of(step),
+                other => panic!("nobody asked me anything: {other:?}"),
+            }
+        }
+
+        fn redoes(&mut self) {
+            let sends = self.history.redo().expect("it was taken back");
+            self.sends(sends);
+        }
+
+        /// Answers each mark that is asked for with the next of `answers`, and says which those were.
+        fn answers(&mut self, answers: Vec<Result<MarkWas, NotMarked>>) -> Vec<ChangeMark> {
+            let mut asked = Vec::new();
+            for answer in answers {
+                asked.extend(self.marking.go_on());
+                self.marking.answered(&answer);
+                self.hears();
+            }
+            assert_eq!(self.marking.go_on(), None, "nothing more is asked");
+            asked
+        }
+    }
+
+    #[test]
+    fn r_is_one_step_that_takes_both_marks_back_and_sets_them_again() {
+        for (before, put_back) in [
+            (Some(BEFORE), read(BEFORE, MarkMoves::Anywhere)),
+            (None, not_read()),
+        ] {
+            let mut window = Window::default();
+            window.presses_r();
+            window.answers(vec![
+                Ok(was_seen(BEFORE)),
+                Ok(read_went(before, Some(SEEN))),
+            ]);
+
+            for _ in 0..2 {
+                window.undoes();
+                let asked =
+                    window.answers(vec![Ok(was_seen(SEEN)), Ok(read_went(Some(SEEN), before))]);
+                assert_eq!(asked, [seen(BEFORE), put_back.clone()]);
+                assert!(!window.history.can_undo(), "it was one step");
+
+                window.redoes();
+                let asked = window.answers(vec![
+                    Ok(was_seen(BEFORE)),
+                    Ok(read_went(before, Some(SEEN))),
+                ]);
+                assert_eq!(asked, [seen(SEEN), read(SEEN, MarkMoves::Forward)]);
+            }
+        }
+    }
+
+    #[test]
+    fn r_that_i_take_back_at_once_goes_back_once_both_marks_are_there() {
+        let mut window = Window::default();
+        window.presses_r();
+        window.undoes();
+        let asked = window.answers(vec![
+            Ok(was_seen(BEFORE)),
+            Ok(read_went(None, Some(SEEN))),
+            Ok(was_seen(SEEN)),
+            Ok(read_went(Some(SEEN), None)),
+        ]);
+        let forward = read(SEEN, MarkMoves::Forward);
+        assert_eq!(asked, [seen(SEEN), forward, seen(BEFORE), not_read()]);
+        assert!(!window.history.can_undo() && window.history.can_redo());
+    }
+
+    #[test]
+    fn a_read_mark_that_r_did_not_move_stays_when_i_take_r_back() {
+        let refused = || {
+            let ChangeRef { repository, branch } = change();
+            NotMarked::NotRead(MarkError::UnknownChange { repository, branch })
+        };
+        // It is past what I saw, or it is there already, or it was not set.
+        for answer in [
+            Ok(read_went(Some("3"), Some("3"))),
+            Ok(read_went(Some(SEEN), Some(SEEN))),
+            Err(refused()),
+        ] {
+            let mut window = Window::default();
+            window.presses_r();
+            window.answers(vec![Ok(was_seen(BEFORE)), answer]);
+            window.undoes();
+            assert_eq!(window.answers(vec![Ok(was_seen(SEEN))]), [seen(BEFORE)]);
+        }
+    }
+
+    #[test]
+    fn r_that_only_read_the_change_is_a_step_and_one_that_did_nothing_is_none() {
+        let mut window = Window::default();
+        window.presses_r();
+        window.answers(vec![Ok(was_seen(SEEN)), Ok(read_went(None, Some(SEEN)))]);
+        window.undoes();
+        assert_eq!(
+            window.answers(vec![Ok(read_went(Some(SEEN), None))]),
+            [not_read()]
+        );
+
+        let mut window = Window::default();
+        window.presses_r();
+        window.answers(vec![
+            Ok(was_seen(SEEN)),
+            Ok(read_went(Some(SEEN), Some(SEEN))),
+        ]);
+        assert!(!window.history.can_undo());
+    }
+
+    #[test]
+    fn an_undo_of_r_that_stops_between_its_marks_is_tried_again_with_both() {
+        let mut window = Window::default();
+        window.presses_r();
+        window.answers(vec![Ok(was_seen(BEFORE)), Ok(read_went(None, Some(SEEN)))]);
+        let not_answered = NotMarked::NotAnswered {
+            reason: "no daemon".to_owned(),
+        };
+        window.undoes();
+        window.answers(vec![Ok(was_seen(SEEN)), Err(not_answered)]);
+
+        window.undoes();
+        let asked = window.answers(vec![Ok(was_seen(BEFORE)), Ok(read_went(Some(SEEN), None))]);
+        assert_eq!(asked, [seen(BEFORE), not_read()]);
+        window.redoes();
+        let asked = window.answers(vec![Ok(was_seen(BEFORE)), Ok(read_went(None, Some(SEEN)))]);
+        assert_eq!(asked, [seen(SEEN), read(SEEN, MarkMoves::Forward)]);
+    }
+
+    #[test]
+    fn a_redo_that_finds_the_read_mark_further_on_leaves_it_there_for_the_next_undo_too() {
+        let mut window = Window::default();
+        window.presses_r();
+        window.answers(vec![Ok(was_seen(SEEN)), Ok(read_went(None, Some(SEEN)))]);
+        window.undoes();
+        window.answers(vec![Ok(read_went(Some(SEEN), None))]);
+
+        window.redoes();
+        window.answers(vec![Ok(read_went(Some("3"), Some("3")))]);
+        assert!(!window.history.can_undo(), "it set nothing");
     }
 }
