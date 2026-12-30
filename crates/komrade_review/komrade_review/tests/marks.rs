@@ -406,6 +406,32 @@ fn local_state(stage: &Stage) -> Option<ReadState> {
 }
 
 #[test]
+fn a_head_without_a_base_that_was_set_back_is_read_once_i_opened_it() {
+    let mut stage = Stage::new();
+    on_main_at(&mut stage, 1, NEXT_HEAD);
+    stage.mark_read(2, NEXT_HEAD);
+    on_main_at(&mut stage, 3, HEAD);
+    assert_eq!(local_state(&stage), Some(ReadState::Unread { new: None }));
+
+    stage.mark_read_forward(4, HEAD);
+    let looked = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
+    assert_eq!(answer(&looked), went(Some(NEXT_HEAD), NEXT_HEAD));
+    assert_eq!(local_state(&stage), Some(ReadState::Read));
+    // The inbox writes its row again.
+    let is_counted = Output::Emit(ReviewEvent::HeadFetched {
+        change: stage.one.clone(),
+        head: commit(HEAD),
+    });
+    assert_eq!(about_marks(&looked), [is_counted]);
+
+    // It is told once, and stays read.
+    stage.mark_read_forward(5, HEAD);
+    let again = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
+    assert_eq!(about_marks(&again), []);
+    assert_eq!(local_state(&stage), Some(ReadState::Read));
+}
+
+#[test]
 fn a_new_commit_without_a_base_is_read_once_i_opened_it_though_no_clone_has_it() {
     let mut stage = Stage::new();
     on_main_at(&mut stage, 1, HEAD);

@@ -173,7 +173,33 @@ impl Review {
         let waiting: Vec<ChangeId> = waiting.map(|(change, _)| change.clone()).collect();
         for change in waiting {
             self.answer_about_marks(&change, Some(Looked { range, held }), outputs);
+            if let Ok(commits) = held {
+                self.keep_count(&change, range, *commits, outputs);
+            }
         }
+    }
+
+    /// The clone counted `commits` in `range`, from the read mark of `change` to a head of it. No fetch brings that count for
+    /// a head with no base.
+    fn keep_count(
+        &mut self,
+        change: &ChangeId,
+        range: &CommitRange,
+        commits: CommitsSince,
+        outputs: &mut Vec<Output>,
+    ) {
+        let CommitRange { base: mark, head } = range;
+        let is_mark = self.marks.get(change).and_then(ChangeMarks::read) == Some(mark);
+        let is_at_head = self.changes.get(change).is_some_and(|it| it.is_at(head));
+        if !is_mark || !is_at_head || self.counted_from(change, head, mark).is_some() {
+            return;
+        }
+        let of_head = self.counted.entry((change.clone(), head.clone()));
+        of_head.or_default().insert(mark.clone(), Some(commits));
+        outputs.push(Output::Emit(ReviewEvent::HeadFetched {
+            change: change.clone(),
+            head: head.clone(),
+        }));
     }
 
     /// Answers who asked about a mark of `change`, in the order they asked in, up to one that has to wait for its

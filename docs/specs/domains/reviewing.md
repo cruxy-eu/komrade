@@ -64,6 +64,7 @@ Review works that out for the local head and for the pushed head, each by itself
   Review asks its clones for a head that moved: at once when the change is followed, and [ahead](#content) for the unread ones.
   A local head is fetched from the git directory of my clone, with no network.
   When the clone has the head, review says `HeadFetched`, and counts.
+  A head with no base is not fetched: it is counted when I read it, and that count is kept too.
 - **The inbox shows one state for each item.**
   Whoever follows the inbox says which head counts, and each item says `read` or `unread` for that head, with the count when it is known: see [read state](changes.md#read-state).
   An item names no head.
