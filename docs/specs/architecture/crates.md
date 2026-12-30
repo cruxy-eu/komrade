@@ -155,9 +155,10 @@ domain = "sessions"
 It names the domain crates of its own domain, `komrade_kernel`, `komrade_text` and `kibernetika_apimachinery`, and no other crate of the workspace.
 It does not name `komrade_control_api`, although that is vocabulary too: a core does not know how it is asked, and its `_server` turns an operation into an input.
 
-The directory of each feature holds at least one domain crate, and the `_server` of the feature names it.
-An `_api`, a `_client` and HQ name none, but HQ may name `komrade_agents` and `komrade_review_diff`.
+The directory of each feature holds at least one domain crate, and the `_server` of the feature names its core: every one that no other domain crate of the feature depends on.
+An `_api` and a `_client` name none, and HQ no other than [the layers](#layers) say.
 The [`boundaries` check](../guidelines/checks.md) holds all of that.
+The daemon, the archive and the binaries but HQ may name any domain crate, and an adapter the core of its feature.
 
 `komrade_agents` lives beside `crates/komrade_sessions/`, and this line makes it a crate of the sessions.
 
@@ -204,7 +205,7 @@ flowchart BT
 
 An arrow means "depends on".
 Every crate below the IO edge is sans-IO.
-Of the logic, the app state names `komrade_agents`, `komrade_review_diff` and `komrade_walkie_talkie_listening` alone.
+Of the logic, the app state names the domain crates `komrade_agents` and `komrade_review_diff`, and `komrade_walkie_talkie_listening`, alone.
 The view of a feature of the app is in the crate of that feature, behind its feature `ui`: with it, the crate is part of the IO edge.
 
 ## The IO edge
