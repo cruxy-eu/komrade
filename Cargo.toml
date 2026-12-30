@@ -9,6 +9,8 @@ members = [
     "crates/komrade-*",
     "crates/komrade_agents",
     "crates/komrade_daemon",
+    "crates/komrade_ddd",
+    "crates/komrade_ddd_macros",
     "crates/komrade_dirs",
     "crates/komrade_git",
     "crates/komrade_github",
@@ -177,9 +179,13 @@ objc2-foundation = { version = "0.3", default-features = false }
 postcard = { version = "1", features = ["use-std"] }
 rand = "0.10"
 tower = "0.5"
-# For the checks in `xtask/`, which read Rust source and keep the line of what they find.
-proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
-syn = { version = "3", default-features = false, features = ["full", "parsing", "visit"] }
+# `#[ddd::aggregate]`: the one crate of ours that code names otherwise than its directory.
+ddd = { package = "komrade_ddd", path = "crates/komrade_ddd" }
+komrade_ddd_macros = { path = "crates/komrade_ddd_macros" }
+# For `komrade_ddd_macros`, and for the checks in `xtask/`, which read Rust source.
+proc-macro2 = { version = "1", default-features = false }
+quote = { version = "1", default-features = false }
+syn = { version = "3", default-features = false, features = ["parsing"] }
 
 [profile.dev]
 opt-level = 1

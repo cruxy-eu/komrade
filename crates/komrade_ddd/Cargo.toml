@@ -1,0 +1,11 @@
+[package]
+name = "komrade_ddd"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The marks of the building blocks of a domain: #[ddd::aggregate]"
+
+[dependencies]
+komrade_ddd_macros.workspace = true

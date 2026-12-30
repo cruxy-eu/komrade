@@ -34,6 +34,7 @@ A new crate gets its row in the file of its group and a `//!` of its own, and no
 A crate is named with underscores, never hyphens, and its name starts with `komrade_`, or with `kibernetika_` for the Kubernetes-like crates.
 `komrade`, the binary of the CLI, carries the name of the product alone.
 The name in `Cargo.toml`, the directory and the path in code are then one string, so one search finds all three.
+One crate has another name in code: the root `Cargo.toml` names `komrade_ddd` `ddd`, so that a mark reads `#[ddd::aggregate]`.
 The crates of one group share a directory, and every directory carries the full name of its crate: `crates/komrade_review/komrade_review_api` holds `komrade_review_api`.
 A crate of a group whose name does not start with the group's, as `komrade_machine` of `komrade_sessions`, says so in its `Cargo.toml`, with `group = "komrade_sessions"` under `[package.metadata.komrade]`, and lives in that group's directory. Only `komrade_sessions` and `komrade_fleet` hold such crates, and a crate whose name belongs to another group declares none.
 
@@ -152,12 +153,17 @@ It says so in its `Cargo.toml`, with the name of the feature without `komrade_`:
 domain = "sessions"
 ```
 
-It names the domain crates of its own domain, `komrade_kernel`, `komrade_text` and `kibernetika_apimachinery`, and no other crate of the workspace.
+It names the domain crates of its own domain, `komrade_kernel`, `komrade_text`, `kibernetika_apimachinery` and `komrade_ddd`, and no other crate of the workspace.
 It does not name `komrade_control_api`, although that is vocabulary too: a core does not know how it is asked, and its `_server` turns an operation into an input.
 
-The directory of each feature holds at least one domain crate, and the `_server` of the feature names it.
-An `_api`, a `_client` and HQ name none, but HQ may name `komrade_agents` and `komrade_review_diff`.
+The directory of each feature holds at least one domain crate, and the `_server` of the feature names its core: every one that no other domain crate of the feature depends on.
+An `_api` and a `_client` name none, and HQ no other than [the layers](#layers) say.
 The [`boundaries` check](../guidelines/checks.md) holds all of that.
+The daemon, the archive and the binaries but HQ may name any domain crate, and an adapter the core of its feature.
+
+An aggregate root is marked `#[ddd::aggregate]`, and does not compile with a field that is `pub`.
+So what is outside its core changes it through its methods alone, and makes it again through its constructor.
+[`komrade_ddd`](crates/shared.md) says what else the mark refuses.
 
 `komrade_agents` lives beside `crates/komrade_sessions/`, and this line makes it a crate of the sessions.
 
@@ -181,7 +187,7 @@ It awaits the store it checks, so it is not sans-IO, although it touches nothing
 
 ```mermaid
 flowchart BT
-  V["Vocabulary<br/>komrade_kernel · komrade_text · kibernetika_apimachinery · komrade_control_api"]
+  V["Vocabulary<br/>komrade_kernel · komrade_text · komrade_ddd · kibernetika_apimachinery · komrade_control_api"]
   L["Logic<br/>the core of each group · komrade_agents · komrade_archive"]
   A["Feature APIs<br/>every _api"]
   S["App state<br/>komrade_hq_shell · each feature of the app · komrade_picker"]
@@ -204,7 +210,7 @@ flowchart BT
 
 An arrow means "depends on".
 Every crate below the IO edge is sans-IO.
-Of the logic, the app state names `komrade_agents`, `komrade_review_diff` and `komrade_walkie_talkie_listening` alone.
+Of the logic, the app state names the domain crates `komrade_agents` and `komrade_review_diff`, and `komrade_walkie_talkie_listening`, alone.
 The view of a feature of the app is in the crate of that feature, behind its feature `ui`: with it, the crate is part of the IO edge.
 
 ## The IO edge

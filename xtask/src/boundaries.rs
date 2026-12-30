@@ -8,7 +8,8 @@
 //! It names the crates of [`SHARED`] and the domain crates of its own domain, and no other crate of the workspace.
 //! With that line a crate that lives beside the directory of its feature is of it too, as `komrade_agents` is.
 //!
-//! The directory of each feature holds a domain crate, and the `_server` of the feature names one.
+//! The directory of each feature holds a domain crate, and the `_server` of the feature names its core.
+//! The core has no mark of its own, so the server names every domain crate of the feature that no other one depends on.
 //! An `_api`, a `_client` and HQ name none, but HQ may name those of [`OPEN_TO_HQ`].
 //!
 //! [`LET_OFF`] and [`SERVERS_LET_OFF`] hold what is older than this check. None joins them, and one that is gone fails,
@@ -18,7 +19,10 @@
 //!
 //! - A crate that holds rules and does not say so, unless a domain crate names it or its feature has no other.
 //! - A domain crate whose row says that it does IO: `sans-io` goes by the row alone.
-//! - Another client that names a domain crate, as the picker and the menu bar item could.
+//! - A server that names what stands on the core and not the core: `komrade_review_inbox` alone, for review.
+//! - A server that names the core, and leaves its work to somebody else.
+//! - Another client that names a domain crate, as the picker and the menu bar item could, and a client or HQ that
+//!   reaches a core through a `_server`, a `_memory` or `komrade_machine`.
 //! - A feature that reaches another one through a crate that is of none.
 //! - A feature of the app that names another one, which `crates/hq.md` forbids: `crates/komrade_hq/` is no feature here.
 //! - A feature that depends on the archive or on the app.
@@ -42,7 +46,7 @@ const NO_FEATURE: [&str; 3] = ["komrade_archive", "komrade_control", HQ];
 /// `komrade_machine` names the branch of a worktree that it makes, until step D6 of the plan takes that out of it.
 const LET_OFF: [(&str, &str); 1] = [("komrade_machine", "komrade_workspaces")];
 
-/// The servers that name no domain crate of their feature and are let off.
+/// The servers that do not name the core of their feature and are let off.
 ///
 /// The daemon carries out the operations of the sessions, until `komrade_sessions_server` owns their core.
 const SERVERS_LET_OFF: [&str; 1] = ["komrade_sessions_server"];
@@ -50,8 +54,14 @@ const SERVERS_LET_OFF: [&str; 1] = ["komrade_sessions_server"];
 /// The domain crates that HQ may name, as `crates.md` says under "Layers".
 const OPEN_TO_HQ: [&str; 2] = ["komrade_agents", "komrade_review_diff"];
 
-/// What a domain crate may name besides the domain crates of its own domain: the words that every feature shares.
-const SHARED: [&str; 3] = ["kibernetika_apimachinery", "komrade_kernel", "komrade_text"];
+/// What a domain crate may name besides the domain crates of its own domain: the words that every feature shares,
+/// and the marks of its building blocks.
+const SHARED: [&str; 4] = [
+    "kibernetika_apimachinery",
+    "komrade_ddd",
+    "komrade_kernel",
+    "komrade_text",
+];
 
 /// Every dependency on another feature that is not let off, every one that is let off and is gone,
 /// everything in which a domain crate is not one, and everything above the domain crates that names them wrongly.
@@ -153,7 +163,7 @@ fn of_the_domain_crates(
     violations
 }
 
-/// The features without a domain crate, the servers that name none of their feature,
+/// The features without a domain crate, the servers that do not name the core of theirs,
 /// and the domain crates that an `_api`, a `_client` or HQ names.
 fn above_the_domain_crates(
     workspace: &Workspace,
@@ -165,9 +175,21 @@ fn above_the_domain_crates(
         .filter(|member| member.domain.is_some())
         .map(|member| member.name.as_str())
         .collect();
+    // The core of each feature, or what stands on it.
+    let cores: Vec<&str> = domain_crates
+        .iter()
+        .copied()
+        .filter(|core| {
+            !workspace.members.iter().any(|member| {
+                member.domain.is_some()
+                    && member.dependencies.contains(*core)
+                    && features.get(member.name.as_str()) == features.get(core)
+            })
+        })
+        .collect();
     // Whether the directory of each feature holds one.
     let mut directories: BTreeMap<&str, bool> = BTreeMap::new();
-    let mut servers_without: BTreeSet<&str> = BTreeSet::new();
+    let mut servers_without: BTreeMap<&str, &str> = BTreeMap::new();
     let mut violations = Vec::new();
     for member in &workspace.members {
         let name = member.name.as_str();
@@ -175,15 +197,17 @@ fn above_the_domain_crates(
             *directories.entry(directory).or_default() |= member.domain.is_some();
         }
         let feature = features.get(name);
-        let mut named = member
+        let named = member
             .dependencies
             .iter()
             .map(String::as_str)
             .filter(|dependency| domain_crates.contains(dependency));
         if name.ends_with("_server") && feature.is_some() {
-            if !named.any(|dependency| features.get(dependency) == feature) {
-                servers_without.insert(name);
-            }
+            let without = cores
+                .iter()
+                .filter(|core| features.get(*core) == feature)
+                .find(|core| !member.dependencies.contains(**core));
+            servers_without.extend(without.map(|core| (name, *core)));
         } else if let Some(open) = open_to(member) {
             // One of another feature is a crossing, and not told twice.
             violations.extend(
@@ -203,15 +227,16 @@ fn above_the_domain_crates(
             feature: feature.to_owned(),
         }),
     );
-    for name in &servers_without {
+    for (name, core) in &servers_without {
         if !SERVERS_LET_OFF.contains(name) {
-            violations.push(BoundaryViolation::ServerWithoutDomainCrate {
+            violations.push(BoundaryViolation::ServerWithoutCore {
                 name: (*name).to_owned(),
+                core: (*core).to_owned(),
             });
         }
     }
     for name in SERVERS_LET_OFF {
-        if !servers_without.contains(name) {
+        if !servers_without.contains_key(name) {
             violations.push(BoundaryViolation::ServerNoLongerLetOff {
                 name: name.to_owned(),
             });
@@ -288,9 +313,10 @@ pub enum BoundaryViolation {
     NotBelowADomainCrate { name: String, dependency: String },
     /// No crate in the directory of a feature declares a domain.
     NoDomainCrate { feature: String },
-    /// The `_server` of a feature names no domain crate of it, and is not let off.
-    ServerWithoutDomainCrate { name: String },
-    /// A server of [`SERVERS_LET_OFF`] names a domain crate of its feature, or is gone, and stays on the list.
+    /// The `_server` of a feature does not name `core`, a domain crate of it that no other one depends on,
+    /// and is not let off.
+    ServerWithoutCore { name: String, core: String },
+    /// A server of [`SERVERS_LET_OFF`] names the core of its feature, or is gone, and stays on the list.
     ServerNoLongerLetOff { name: String },
     /// An `_api`, a `_client` or a crate of HQ names a domain crate that is not open to it.
     NamesADomainCrate { name: String, dependency: String },
@@ -331,9 +357,10 @@ impl fmt::Display for BoundaryViolation {
                 "no crate in `crates/{feature}/` says its `domain` under `[package.metadata.komrade]`, \
                  and the core of the feature does"
             ),
-            Self::ServerWithoutDomainCrate { name } => write!(
+            Self::ServerWithoutCore { name, core } => write!(
                 f,
-                "`{name}` depends on no domain crate of its feature, and a `_server` owns the core"
+                "`{name}` does not depend on `{core}`, which is the core of its feature or stands on it, \
+                 and a `_server` owns the core"
             ),
             Self::ServerNoLongerLetOff { name } => write!(
                 f,
@@ -534,8 +561,8 @@ mod tests {
         assert_eq!(
             violations[1].to_string(),
             "`komrade_review` is a domain crate, and depends on `komrade_review_api`, which is not below it: \
-             it may name `kibernetika_apimachinery`, `komrade_kernel`, `komrade_text`, and what says the same \
-             `domain` in its `Cargo.toml`"
+             it may name `kibernetika_apimachinery`, `komrade_ddd`, `komrade_kernel`, `komrade_text`, and what says \
+             the same `domain` in its `Cargo.toml`"
         );
     }
 
@@ -587,6 +614,7 @@ mod tests {
              or there is no `crates/komrade_session/`"
         );
     }
+
     #[test]
     fn a_feature_without_a_domain_crate_fails() {
         // `komrade_agents` is one of the sessions, and does not live in their directory.
@@ -602,18 +630,32 @@ mod tests {
     }
 
     #[test]
-    fn a_server_that_names_no_domain_crate_of_its_feature_fails() {
-        let workspace = workspace(vec![
-            domain_crate("komrade_review/komrade_review", "review", &[]),
-            member("komrade_review/komrade_review_server", &[]),
+    fn a_server_that_names_only_what_is_below_the_core_of_its_feature_fails() {
+        let violations = violations(&workspace(vec![
+            domain_crate(
+                "komrade_review/komrade_review",
+                "review",
+                &["komrade_review_diff"],
+            ),
+            domain_crate("komrade_review/komrade_review_diff", "review", &[]),
+            member(
+                "komrade_review/komrade_review_server",
+                &["komrade_review_diff"],
+            ),
             member("komrade_control/komrade_control_server", &[]),
-        ]);
+        ]));
 
         assert_eq!(
-            violations(&workspace),
-            [BoundaryViolation::ServerWithoutDomainCrate {
-                name: "komrade_review_server".to_owned()
+            violations,
+            [BoundaryViolation::ServerWithoutCore {
+                name: "komrade_review_server".to_owned(),
+                core: "komrade_review".to_owned(),
             }]
+        );
+        assert_eq!(
+            violations[0].to_string(),
+            "`komrade_review_server` does not depend on `komrade_review`, which is the core of its feature or stands \
+             on it, and a `_server` owns the core"
         );
     }
 
@@ -645,6 +687,10 @@ mod tests {
                 &["komrade_session"],
             ),
             member("komrade_hq/komrade_hq_start", &both),
+            Member {
+                dir: PathBuf::from("komrade_hq"),
+                ..member("komrade_hq", &both)
+            },
         ]));
 
         assert_eq!(
@@ -653,6 +699,7 @@ mod tests {
                 ("komrade_sessions_api", "komrade_agents"),
                 ("komrade_sessions_client", "komrade_session"),
                 ("komrade_hq_start", "komrade_session"),
+                ("komrade_hq", "komrade_session"),
             ]
             .map(|(name, dependency)| BoundaryViolation::NamesADomainCrate {
                 name: name.to_owned(),

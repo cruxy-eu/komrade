@@ -9,6 +9,7 @@ use crate::vocabulary::DiffState;
 ///
 /// It is an aggregate root, named by the hash of what it holds, and [`DiffStore`](crate::DiffStore) keeps it. So it never
 /// changes, and the same diff is one root, whichever reviews name it.
+#[ddd::aggregate]
 #[derive(Clone, PartialEq, Eq)]
 pub struct KeptDiff {
     state: DiffState,
