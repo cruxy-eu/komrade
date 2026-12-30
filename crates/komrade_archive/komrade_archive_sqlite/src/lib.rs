@@ -9,6 +9,7 @@
 //! | [`SqliteKnownContentStore`] | `komrade_review::KnownContentStore` | What a forge last said of each pull request in full: one root for each, by its repository and its number, with when it was read. | `review_known_content` |
 //! | [`SqliteChangeMarksStore`] | `komrade_review::ChangeMarksStore` | The marks of each change: one root for each change, by its repository and its branch. | `review_change_marks` |
 //! | [`SqliteReviewStore`] | `komrade_review::ReviewStore` | What I wrote about each change: one root for each, with since when the change is gone. | `review_logs` |
+//! | [`SqliteDiffStore`] | `komrade_review::DiffStore` | The diffs that my reviews name: one root for each, by the hash of what it holds. | `review_kept_diffs` |
 //! | [`SqliteDirectoryStore`] | `komrade_fleet::DirectoryStore` | This daemon's copy of the fleet directory: one root, in one row. | `fleet_directory` |
 //! | [`SqlitePollingStore`] | `komrade_fleet::PollingStore` | What the daemon was last told to poll, in one row. | `polling` |
 //! | [`SqliteWorkspaceStore`] | `komrade_workspaces::WorkspaceStore` | The workspaces of each project: one root for each, by its address, which stays when it is removed, and the directory of each that was only forgotten. | `workspaces`, `workspaces_forgotten` |
@@ -43,6 +44,7 @@
 mod archive;
 mod change_marks;
 mod connection;
+mod diffs;
 mod document;
 mod fleet_directory;
 mod former;
@@ -50,6 +52,7 @@ mod former_files;
 mod journal;
 mod kept;
 mod kept_content;
+mod kept_diff;
 mod kept_directory;
 mod kept_entry;
 mod kept_layout;
@@ -77,6 +80,7 @@ mod workspaces;
 
 pub use archive::{OpenArchiveError, SqliteArchive};
 pub use change_marks::SqliteChangeMarksStore;
+pub use diffs::SqliteDiffStore;
 pub use fleet_directory::SqliteDirectoryStore;
 pub use former_files::{FormerFiles, NoFormerFiles};
 pub use journal::SqliteJournalStore;

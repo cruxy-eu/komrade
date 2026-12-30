@@ -11,10 +11,11 @@ use crate::change::ChangeId;
 use crate::drafts::KeptReviewLog;
 use crate::forge::KnownPullRequests;
 use crate::forge_content::{KeptContent, KnownContent};
+use crate::kept_diff::KeptDiff;
 use crate::marks::ChangeMarks;
 use crate::pull_request::PullRequestId;
 use crate::review_log::ReviewLog;
-use crate::vocabulary::{ForgeHost, Timestamp};
+use crate::vocabulary::{DiffState, ForgeHost, Timestamp};
 
 /// The stores that review needs, as one type: one store for each kind of root that review keeps.
 ///
@@ -33,6 +34,9 @@ pub trait ReviewStores: Send + Sync {
     /// What keeps what I wrote about each change.
     type ReviewStore: ReviewStore;
 
+    /// What keeps the diffs that my reviews name.
+    type DiffStore: DiffStore;
+
     /// The store of what each forge last said.
     fn known_pull_requests(&self) -> &Self::KnownPullRequestsStore;
 
@@ -44,6 +48,9 @@ pub trait ReviewStores: Send + Sync {
 
     /// The store of what I wrote about each change.
     fn review_logs(&self) -> &Self::ReviewStore;
+
+    /// The store of the diffs that my reviews name.
+    fn kept_diffs(&self) -> &Self::DiffStore;
 }
 
 /// What each forge last said, kept from one run to the next: a store of [`KnownPullRequests`], one root for
@@ -204,5 +211,31 @@ pub trait ReviewStore: Send + Sync {
 pub enum ReviewStoreError {
     /// What keeps the roots could not be read or written.
     #[error("what I wrote about a change could not be read or written where it is kept: {reason}")]
+    Failed { reason: String },
+}
+
+/// The diffs that my reviews name, kept durably: a store of [`KeptDiff`], one root for each, by its state.
+///
+/// A diff is large, and more than one review can name it, so it is a root of its own and no part of a [`ReviewLog`].
+/// Which of them are still named only the logs say.
+pub trait DiffStore: Send + Sync {
+    /// The root that `state` names, or none when none is kept.
+    fn load(
+        &self,
+        state: &DiffState,
+    ) -> impl Future<Output = Result<Option<KeptDiff>, DiffStoreError>> + Send;
+
+    /// Keeps `diff`. One that is kept already stays the one root of its state.
+    fn save(&self, diff: &KeptDiff) -> impl Future<Output = Result<(), DiffStoreError>> + Send;
+
+    /// Removes the root that `state` names. Removing one that is not kept changes nothing.
+    fn remove(&self, state: &DiffState) -> impl Future<Output = Result<(), DiffStoreError>> + Send;
+}
+
+/// Why a diff that a review names was not loaded, saved or removed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DiffStoreError {
+    /// What keeps the roots could not be read or written.
+    #[error("the diff of a review could not be read or written where it is kept: {reason}")]
     Failed { reason: String },
 }

@@ -1261,6 +1261,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    This is built.
 9. **Replies and suggestions** in threads.
 10. **`KeptDiff`** and its store.
+    This is built, in memory and in the archive.
+    Nothing keeps a diff yet: finishing a review does, with 11, and removes those that no review names any more.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
     It needs step 18, because finishing sets the seen mark.
     That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.

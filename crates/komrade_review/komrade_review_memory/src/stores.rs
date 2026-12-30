@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
 use komrade_review::{
-    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptContent,
-    KeptReviewLog, KnownContent, KnownContentStore, KnownContentStoreError, KnownPullRequests,
-    KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks, PullRequestId,
-    ReviewLog, ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
+    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, DiffState, DiffStore,
+    DiffStoreError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog, KnownContent,
+    KnownContentStore, KnownContentStoreError, KnownPullRequests, KnownPullRequestsStore,
+    KnownPullRequestsStoreError, LoadedChangeMarks, PullRequestId, ReviewLog, ReviewStore,
+    ReviewStoreError, ReviewStores, Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -21,6 +22,7 @@ pub struct MemoryStores {
     known_content: MemoryKnownContentStore,
     change_marks: MemoryChangeMarksStore,
     review_logs: MemoryReviewStore,
+    kept_diffs: MemoryDiffStore,
 }
 
 impl MemoryStores {
@@ -36,6 +38,7 @@ impl MemoryStores {
             known_content: MemoryKnownContentStore::unavailable(),
             change_marks: MemoryChangeMarksStore::unavailable(),
             review_logs: MemoryReviewStore::unavailable(),
+            kept_diffs: MemoryDiffStore::unavailable(),
         }
     }
 }
@@ -45,6 +48,7 @@ impl ReviewStores for MemoryStores {
     type KnownContentStore = MemoryKnownContentStore;
     type ChangeMarksStore = MemoryChangeMarksStore;
     type ReviewStore = MemoryReviewStore;
+    type DiffStore = MemoryDiffStore;
 
     fn known_pull_requests(&self) -> &MemoryKnownPullRequestsStore {
         &self.known_pull_requests
@@ -60,6 +64,10 @@ impl ReviewStores for MemoryStores {
 
     fn review_logs(&self) -> &MemoryReviewStore {
         &self.review_logs
+    }
+
+    fn kept_diffs(&self) -> &MemoryDiffStore {
+        &self.kept_diffs
     }
 }
 
@@ -269,6 +277,51 @@ impl ChangeMarksStore for MemoryChangeMarksStore {
         self.roots
             .available(ChangeMarksStoreError::Failed)?
             .remove(change);
+        Ok(())
+    }
+}
+
+/// The diffs that my reviews name, in memory. A clone is the same store.
+#[derive(Clone, Default)]
+pub struct MemoryDiffStore {
+    roots: Arc<Roots<DiffState, KeptDiff>>,
+}
+
+impl MemoryDiffStore {
+    /// A store that holds nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A store that fails whatever it is asked, as a database that is gone.
+    pub fn unavailable() -> Self {
+        Self {
+            roots: Arc::new(Roots::unavailable()),
+        }
+    }
+
+    fn held(&self) -> Result<MutexGuard<'_, BTreeMap<DiffState, KeptDiff>>, DiffStoreError> {
+        if self.roots.unavailable {
+            return Err(DiffStoreError::Failed {
+                reason: "the store is unavailable".to_owned(),
+            });
+        }
+        Ok(self.roots.held())
+    }
+}
+
+impl DiffStore for MemoryDiffStore {
+    async fn load(&self, state: &DiffState) -> Result<Option<KeptDiff>, DiffStoreError> {
+        Ok(self.held()?.get(state).cloned())
+    }
+
+    async fn save(&self, diff: &KeptDiff) -> Result<(), DiffStoreError> {
+        self.held()?.insert(diff.state().clone(), diff.clone());
+        Ok(())
+    }
+
+    async fn remove(&self, state: &DiffState) -> Result<(), DiffStoreError> {
+        self.held()?.remove(state);
         Ok(())
     }
 }

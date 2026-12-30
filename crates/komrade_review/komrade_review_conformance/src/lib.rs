@@ -9,9 +9,10 @@
 mod examples;
 
 use komrade_review::{
-    ChangeMarksStore, FeedError, ForgeHost, KeptContent, KeptReviewLog, KnownContent,
-    KnownContentStore, KnownPullRequests, KnownPullRequestsStore, LoadedChangeMarks, PullRequestId,
-    PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore, ReviewStores, SourceStatus,
+    ChangeMarksStore, DiffStore, FeedError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog,
+    KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, LoadedChangeMarks,
+    PullRequestId, PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore, ReviewStores,
+    SourceStatus,
 };
 
 use examples::{
@@ -40,6 +41,7 @@ pub async fn check<T: StoresUnderTest>() {
     the_marks_of_each_change_are_kept_until_they_are_removed::<T>().await;
     the_log_of_each_change_is_kept_until_it_is_removed::<T>().await;
     since_when_a_change_is_gone_stands_next_to_its_log::<T>().await;
+    a_diff_is_kept_once_under_its_state_until_it_is_removed::<T>().await;
 }
 
 fn forge(host: &str) -> ForgeHost {
@@ -250,4 +252,27 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
     assert_eq!(store.list().await, Ok(vec![gone]), "saving leaves it");
     store.note_gone(&of(None)).await.expect("noted");
     assert_eq!(store.list().await, Ok(vec![of(None)]));
+}
+
+async fn a_diff_is_kept_once_under_its_state_until_it_is_removed<T: StoresUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.stores().kept_diffs();
+    let of = |patches: &[&str]| KeptDiff::new(patches.iter().map(ToString::to_string).collect());
+    let one = of(&["+\"one\"\n", "-two\r\n\\ No newline at end of file\n"]);
+    let (other, nothing) = (of(&["+one\n"]), of(&[]));
+    assert_eq!(store.load(one.state()).await, Ok(None));
+
+    for diff in [&one, &other, &nothing, &one] {
+        store.save(diff).await.expect("saved");
+    }
+    for diff in [&one, &other, &nothing] {
+        assert_eq!(store.load(diff.state()).await, Ok(Some(diff.clone())));
+    }
+
+    for _ in 0..2 {
+        let removed = store.remove(one.state()).await;
+        removed.expect("removing it again changes nothing");
+    }
+    assert_eq!(store.load(one.state()).await, Ok(None), "it was one root");
+    assert_eq!(store.load(other.state()).await, Ok(Some(other)));
 }

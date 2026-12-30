@@ -14,6 +14,7 @@ use turso::Database;
 
 use crate::change_marks::SqliteChangeMarksStore;
 use crate::connection::SharedDatabase;
+use crate::diffs::SqliteDiffStore;
 use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::former_files::{FormerFiles, NoFormerFiles};
@@ -46,6 +47,7 @@ pub struct SqliteArchive {
     known_content: SqliteKnownContentStore,
     change_marks: SqliteChangeMarksStore,
     review_logs: SqliteReviewStore,
+    kept_diffs: SqliteDiffStore,
     directory: SqliteDirectoryStore,
     polling: SqlitePollingStore,
     workspaces: SqliteWorkspaceStore,
@@ -193,6 +195,7 @@ impl SqliteArchive {
             known_content: SqliteKnownContentStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
             review_logs: SqliteReviewStore::new(opened.clone()),
+            kept_diffs: SqliteDiffStore::new(opened.clone()),
             directory: SqliteDirectoryStore::new(opened.clone()),
             polling: SqlitePollingStore::new(opened.clone()),
             workspaces: SqliteWorkspaceStore::new(opened.clone()),
@@ -221,6 +224,7 @@ impl ReviewStores for SqliteArchive {
     type KnownContentStore = SqliteKnownContentStore;
     type ChangeMarksStore = SqliteChangeMarksStore;
     type ReviewStore = SqliteReviewStore;
+    type DiffStore = SqliteDiffStore;
 
     fn known_pull_requests(&self) -> &SqliteKnownPullRequestsStore {
         &self.known_pull_requests
@@ -236,6 +240,10 @@ impl ReviewStores for SqliteArchive {
 
     fn review_logs(&self) -> &SqliteReviewStore {
         &self.review_logs
+    }
+
+    fn kept_diffs(&self) -> &SqliteDiffStore {
+        &self.kept_diffs
     }
 }
 

@@ -31,6 +31,7 @@ mod forge;
 mod forge_content;
 mod gone;
 mod item;
+mod kept_diff;
 mod marks;
 mod pull_request;
 mod request;
@@ -69,6 +70,7 @@ pub use item::{
     AskForge, Extent, ForgeItem, FoundTitles, IssueState, ItemKind, ItemText, ItemTextError,
     LookedUp, PullRequestState, TitleWords, TitlesKnown,
 };
+pub use kept_diff::{KeptDiff, KeptDiffError};
 /// What happened to a file in a change, in the words of the diff: they are `komrade_review_diff`'s.
 pub use komrade_review_diff::FileStatus;
 /// What is new between two diffs, and by which lines: `komrade_review_diff`'s as well.
@@ -95,9 +97,9 @@ pub use review_log::{
 pub use source::{Source, SourceStatus};
 pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
 pub use stores::{
-    ChangeMarksStore, ChangeMarksStoreError, KnownContentStore, KnownContentStoreError,
-    KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks, ReviewStore,
-    ReviewStoreError, ReviewStores,
+    ChangeMarksStore, ChangeMarksStoreError, DiffStore, DiffStoreError, KnownContentStore,
+    KnownContentStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks,
+    ReviewStore, ReviewStoreError, ReviewStores,
 };
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,
