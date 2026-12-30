@@ -3,6 +3,7 @@
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
 use komrade_review_api::StampKind;
 
+use crate::finding::{Found, FoundFile};
 use crate::list::ListCommand;
 use crate::options::FileTree;
 use crate::ring::RingInput;
@@ -318,12 +319,43 @@ fn can_zoom(change: &ChangeState, other: impl Fn(Zoom) -> Zoom) -> bool {
     code_in_front(change).is_some() && other(zoom) != zoom
 }
 
-/// What the palette offers of the change on `page`, next to its commands: its lines of Display options, each with the
-/// value it has. Choosing one goes to its next value.
+/// What the palette offers of the change on `page`, next to its commands.
 pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeCommand>> {
-    if *page != Page::DISPLAY_OPTIONS {
-        return Vec::new();
+    match page {
+        page if *page == Page::DISPLAY_OPTIONS => display_options(change),
+        page if *page == Page::FILES => found(change),
+        _ => Vec::new(),
     }
+}
+
+/// The files that I look for by name. Choosing one is a click on it at the side.
+fn found(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
+    let files = change.found().files.iter();
+    let line = |file: &FoundFile| Offer {
+        id: format!("file:{}", file.path),
+        under: words::caption_of_the_found(&file.is),
+        kind: None,
+        symbol: Some(Symbol::File),
+        title: file.name().to_owned(),
+        beside: file.folder().to_owned(),
+        right: words::mark_of_the_found(&file.is).to_owned(),
+        mark: None,
+        words: file.path.to_string(),
+        command: match file.is {
+            Found::Changed(_) => ChangeCommand::SelectFile {
+                path: file.path.clone(),
+            },
+            Found::Unchanged => ChangeCommand::SelectUnchanged {
+                path: file.path.clone(),
+            },
+        },
+        then: Then::Closes,
+    };
+    files.map(line).collect()
+}
+
+/// The lines of Display options, each with the value it has. Choosing one goes to its next value.
+fn display_options(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
     let options = change.options();
     let line = |id: &str, title: &str, value: String, command| Offer {
         id: format!("option:{id}"),

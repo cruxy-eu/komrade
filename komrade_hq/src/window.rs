@@ -1445,6 +1445,7 @@ mod tests {
         VisualTestContext, point, size,
     };
     use gpui_component::Root;
+    use komrade_hq_change::TreeRow;
     use komrade_hq_inbox::{
         AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView, TileSession,
     };
@@ -1978,6 +1979,44 @@ mod tests {
         assert_eq!(shown(&mut cx), Some((String::new(), Some(0))));
         cx.simulate_keystrokes("escape");
         assert_eq!(shown(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn a_file_is_found_from_a_session_and_what_was_not_looked_through_is_said_under_the_lines(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_keystrokes("t cmd-p");
+        cx.simulate_input("docs md");
+        cx.run_until_parked();
+        let (first, last) = ("api.md", "start.md");
+        for line in [first, last] {
+            assert!(cx.debug_bounds(line).is_some(), "{line}");
+        }
+        assert_eq!(cx.debug_bounds("palette note"), None);
+
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let side = hq.hq.view().side.row.clone().expect("a workspace is open");
+                let worktree = side.as_str().trim_start_matches("worktree:").to_owned();
+                let refusal = Refusal::Unreachable;
+                let refused = Input::FilesRefused { worktree, refusal };
+                hq.arrive(refused, Utc::now(), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let last = cx.debug_bounds(last).expect("it stays");
+        let note = cx.debug_bounds("palette note").expect("it is said");
+        assert!(note.top() >= last.bottom());
+
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let view = hq.read(cx).hq.view();
+            assert_eq!(view.focus, Focus::Session, "the keys are where they were");
+            let row = view.side.at.and_then(|at| view.side.tree.rows.get(at));
+            assert!(matches!(row, Some(TreeRow::Unchanged(file)) if file.name == "start.md"));
+        });
     }
 
     #[gpui::test]
@@ -2597,7 +2636,7 @@ mod tests {
     fn a_click_lists_every_file_and_one_on_the_box_of_a_file_says_that_i_viewed_it(
         cx: &mut TestAppContext,
     ) {
-        use komrade_hq_change::{Shows, TreeRow};
+        use komrade_hq_change::Shows;
 
         let (hq, mut cx) = window(cx);
         cx.simulate_resize(size(px(1440.), px(900.)));

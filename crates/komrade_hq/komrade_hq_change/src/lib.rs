@@ -68,6 +68,7 @@ mod commands;
 mod drafting;
 mod every;
 mod files;
+mod finding;
 pub mod fixtures;
 mod generated;
 mod list;
@@ -92,6 +93,7 @@ pub use all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Jump, Part, Place, StuckHe
 pub use commands::{COMMANDS, STAMPS};
 pub use drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS};
+pub use finding::{FOUND_AT_MOST, Found, FoundFile, FoundFiles, FoundNote};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use list::{
     Agents, ListAt, ListCommand, ListRow, ListWords, Picked, RowPlace, RowStands, StampList,

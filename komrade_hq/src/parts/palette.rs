@@ -166,6 +166,9 @@ impl PalettePane {
                     .child(Input::new(&self.field).appearance(false).bordered(false)),
             );
         let rows = rows(view);
+        let note = view.note.clone();
+        // That nothing was found is not said of what could not be looked through.
+        let has_lines = !rows.is_empty() || note.is_none();
         let most = window.viewport_size().height * LINES_OF_THE_WINDOW;
         let height = px((rows.len().max(1) as f32 * LINE_HEIGHT).min(LINES_HEIGHT)).min(most);
         let panel = with_the_keys(div(), run)
@@ -174,12 +177,16 @@ impl PalettePane {
             .flex_col()
             .text_color(theme.text_2)
             .child(field)
-            .child(
+            .children(has_lines.then(|| {
                 div()
                     .h(height + px(2. * AROUND))
                     .p(px(AROUND))
-                    .child(self.lines(rows, theme, run)),
-            );
+                    .child(self.lines(rows, theme, run))
+            }))
+            .children(note.map(|note| {
+                let note = caption(note.into(), theme).debug_selector(|| "palette note".to_owned());
+                div().flex_none().px(px(AROUND)).child(note)
+            }));
         over(
             panel.into_any_element(),
             FREE_ABOVE,

@@ -604,12 +604,28 @@ Every session and every tab has them next to it.
   *Assumed*: in a project of several repositories a workspace with one of them has that folder too, as it has on the disk, and a worktree that I adopted there has none.
 - **A click on a file that changed goes to it in Changes**, and opens that tab when it is not there.
   A click on any other file selects it and opens nothing: HQ shows no file that did not change.
+- **[`⌘P` finds a file by its name](#a-file-by-its-name)**, also while the files are hidden.
 - **It hides with `⌥F`** or with its button, and the choice is a [setting](#settings).
   While they are hidden, the head of Changes has the button that brings them back.
 - **The files are the ones that [git tracks](../architecture/control-plane.md#the-live-state-of-the-files-of-a-worktree)**, as the daemon lists them.
   A file that changed is there also when git does not track it in the worktree.
   A line under the tree says when the daemon has not read them yet, cannot read them, or leaves some out, and the changed ones are there all the same.
   When the daemon is gone the files that it listed last stay, and the line says that first.
+
+### A file by its name
+
+`⌘P` lists the files of the open workspace in the [command palette](#command-palette), also from a session.
+
+- **It searches by words in any order**, over the whole path of a file.
+- **The files that changed come first**, with their `M`, `A` or `D`, and then every other one.
+  *Assumed*: both are in the order of the tree, whatever part of a path has my words.
+- **Nothing moves until I press `⏎`**, and `esc` or `⌘P` again leaves everything as it was: the files at the side, the code and where the keys are.
+- **`⏎` does what a click on the file in the tree does.**
+  One that changed opens in Changes, and any other is selected at the side.
+  *Assumed*: for that one the side goes to `Files`, comes back when it is hidden, and expands the folders around it.
+- *Assumed*: **it lists 200 files at most**, and a line under them says when there are more.
+  That line also says when the daemon has not read the files yet, cannot read them, or leaves some out.
+- *Assumed*: **of a pull request that has no workspace, it lists the files that changed.**
 
 ## Places
 
@@ -1575,7 +1591,6 @@ Each one toggles with a key.
 - **A setting decides the default, a key overrides it on the spot.**
 - **The overview is a part of Changes, and remembers where I was.**
   `I` slides it over the code, and `I` again drops back into the diff at the same line.
-- **`⌘P` finds a file by name**, also while the files are hidden.
 
 ## Focus mode
 
@@ -1616,7 +1631,7 @@ While nothing is typed, the workspaces I [opened last](#aggregates) come first, 
 - *Assumed*: **a workspace counts as opened when it is on the screen for two seconds**, and at once when I chose it in the palette, so one that I pass with `J` does not count.
 - **[Display options](#display-options) open in it too**, one line for each, with its value.
   `⏎` goes to the next value, and the palette stays open.
-- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted).
+- **The worktrees that nobody adopted open in it too**, [alone](#worktrees-that-are-not-adopted), and so do [the files](#a-file-by-its-name).
 - **A page with nothing left in it closes**, as the one of those worktrees does when the last one goes.
 
 ## Keymap
@@ -1671,6 +1686,7 @@ The bindings are fixed in the first version.
 | `N` | New workspace: in the project and the folder of the selected heading or card, and from Changes in those of the open workspace |
 | `⌘N` | New workspace in the project and the folder of the open workspace, from anywhere |
 | `⌘T` | New session, or a tab for one that runs |
+| `⌘P` | [Go to a file](#a-file-by-its-name), also from a session |
 | `U` | [The worktrees that are not adopted](#worktrees-that-are-not-adopted) |
 | `⌘R` | [Refresh](#connection): ask review to ask its forges now |
 | `⌘1` … `⌘9` | A tab of the pane |
@@ -1716,7 +1732,6 @@ These come with what they are about, and are not on the main screen yet:
 
 | Key | Command |
 |---|---|
-| `⌘P` | Go to a file |
 | `F` | [Focus mode](#focus-mode) |
 | `I` | Hide or show the overview |
 | `S` | Go to the stack, in the overview |
