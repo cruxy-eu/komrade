@@ -113,6 +113,8 @@ Each has one, and an address is what they are called now.
   No session gets it, also not one of the same name.
   What an [address](workspaces.md#address) reaches when it no longer exists is the workspaces' matter.
 - **A session with no agent keeps its mail.**
+  Whoever sends it is told that no agent of komrade runs there.
+  While one is about to start there, that is not known, and nobody is told so.
   The mail waits until an agent starts there, and comes with its first prompt.
   Nothing is ever typed into my own shell.
 

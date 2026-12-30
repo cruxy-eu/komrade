@@ -583,6 +583,18 @@ fn what_was_sent_has_the_whole_address_and_who_reads_it() {
             json!({ "state": "session-without-address", "session": "claude@kp/api" }),
         ),
     );
+    travels(
+        &sent(
+            "claude@kp/api",
+            Reaches::NoAgent {
+                session: "claude@kp/api".parse().unwrap(),
+            },
+        ),
+        json(
+            "claude@kp/api",
+            json!({ "state": "no-agent", "session": "claude@kp/api" }),
+        ),
+    );
     let later = json("kp/api", json!({ "state": "a-crowd", "of": 7 }));
     let read: Sent = serde_json::from_value(later).expect("it says that it was sent");
     assert_eq!(read, sent("kp/api", Reaches::Unknown));

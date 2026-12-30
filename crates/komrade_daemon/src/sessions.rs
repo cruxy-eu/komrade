@@ -25,9 +25,9 @@ use komrade_session::{
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
-    Rests, SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, Speaks,
-    TerminalsSeen, Waiting, WaitsSince, WhileWorking,
+    AgentRuns, AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError,
+    ListSessionsError, Rests, SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen,
+    Speaks, TerminalsSeen, Waiting, WaitsSince, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
@@ -151,6 +151,7 @@ fn starts_here(what: &str) -> String {
 fn go_on<C: Context + Send + Sync + 'static>(
     client: &Arc<Client<C>>,
     agents: &AgentsSeen,
+    starting: &Arc<AgentsStarting>,
     komrade: Option<&str>,
     session: &Session,
 ) {
@@ -159,6 +160,7 @@ fn go_on<C: Context + Send + Sync + 'static>(
     let (Some(last), Some(komrade)) = (last, komrade) else {
         return;
     };
+    let goes_on = starting.goes_on(session.id.clone());
     let not_there = "an agent does not go on with its conversation";
     let mut terminal =
         match client.hold_terminal(&session.terminal(), &starts_here(last.cli.name())) {
@@ -174,8 +176,14 @@ fn go_on<C: Context + Send + Sync + 'static>(
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
         let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
+            // Its command says when it runs, and to nobody when it does not.
+            runtime.spawn(async move {
+                tokio::time::sleep(TAKEN_WITHIN).await;
+                drop(goes_on);
+            });
             return;
         };
+        drop(goes_on);
         tracing::warn!(%error, "{not_there}");
         let said = [
             "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
@@ -597,6 +605,22 @@ where
             .unwrap_or_else(|reason| Rests::NotKnown { reason })
     }
 
+    async fn agent_runs(&self, id: SessionId) -> AgentRuns {
+        // Its command says that it runs before it takes what it starts with, so this is looked at first.
+        let is_pending = self.starting.is_pending(&id);
+        let agents = Arc::clone(&self.agents);
+        let runs = self.carry_out(move |_| async move {
+            match agents.runs(&id) {
+                AgentRuns::No if is_pending => AgentRuns::NotKnown {
+                    reason: "an agent starts in this session".to_owned(),
+                },
+                runs => runs,
+            }
+        });
+        runs.await
+            .unwrap_or_else(|reason| AgentRuns::NotKnown { reason })
+    }
+
     async fn waits_since(&self, asked: AskedAt) -> WaitsSince {
         let agents = Arc::clone(&self.agents);
         let known = self.carry_out(move |client| async move {
@@ -944,12 +968,13 @@ where
     ) -> Result<api::StartedTerminal, api::StartTerminalError> {
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
+        let starting = Arc::clone(&self.starting);
         let running = self
             .change(move |client| async move {
                 check_not_going(&going, &client, &id).await?;
                 let started = client.start_terminal(id).await;
                 if let Some(session) = started_again(&started) {
-                    go_on(&client, &agents, komrade.as_deref(), session);
+                    go_on(&client, &agents, &starting, komrade.as_deref(), session);
                 }
                 started
             })
@@ -1002,13 +1027,14 @@ where
         let not_shown = |reason| api::OpenTerminalError::NotShown { reason };
         let going = self.going.clone();
         let (agents, komrade) = (Arc::clone(&self.agents), self.komrade.clone());
+        let starting = Arc::clone(&self.starting);
         match open.of {
             api::TerminalOf::Session { id } => self
                 .change(move |client| async move {
                     check_not_going(&going, &client, &id).await?;
                     let started = client.start_terminal(id.clone()).await;
                     if let Some(session) = started_again(&started) {
-                        go_on(&client, &agents, komrade.as_deref(), session);
+                        go_on(&client, &agents, &starting, komrade.as_deref(), session);
                     }
                     let opened = opened_as(&started?.opened);
                     client.show_session(id.clone(), show_in).await?;
@@ -2027,6 +2053,8 @@ pub(crate) mod tests {
         soon(async || !typed(&sessions).is_empty()).await;
         assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Shown));
         assert_eq!(typed(&sessions), ["'/bin/komrade' agent claude --resume"]);
+        let runs = sessions.agent_runs(id()).await;
+        assert!(matches!(runs, AgentRuns::NotKnown { .. }), "{runs:?}");
 
         ended();
         sessions.client.pty().unwrap().fail_to_type("busy");
@@ -2732,6 +2760,31 @@ pub(crate) mod tests {
         let calls = sessions.client.pty().unwrap().calls();
         assert!(!format!("{calls:?}").contains("rm x"));
         assert_eq!(started.prompt, None);
+    }
+
+    #[tokio::test]
+    async fn while_an_agent_is_about_to_start_it_is_not_known_whether_one_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let files = AgentFiles::new(dir.path().join("agents"));
+        let sessions = sessions
+            .with_agents(files.clone())
+            .starting_agents_with("komrade");
+        let id = SessionId::from("a1b2c3d4");
+        assert_eq!(sessions.agent_runs(id.clone()).await, AgentRuns::No);
+
+        let agent = api::AgentToStart {
+            cli: api::AgentCli::Claude,
+            model: None,
+            message: None,
+        };
+        let expected = sessions.starting.expect(id.clone(), agent);
+        let runs = sessions.agent_runs(id.clone()).await;
+        assert!(matches!(runs, AgentRuns::NotKnown { .. }), "{runs:?}");
+        let running = files.run(&id).unwrap();
+        assert_eq!(sessions.agent_runs(id.clone()).await, AgentRuns::Yes);
+        drop((expected, running));
+        assert_eq!(sessions.agent_runs(id).await, AgentRuns::No);
     }
 
     #[tokio::test]

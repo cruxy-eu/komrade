@@ -748,6 +748,9 @@ Under the messages is one field with its button, and it is always there.
   It goes only when its message is not among those.
 - **Messages that come while I write do not move the ones on the screen.**
 - **What I did not send stays for as long as the window is open**, for each message.
+- **HQ says so when no agent reads what I sent**, in a [toast](#toasts): none runs in that session, though its shell is open, or the session ended.
+  It was sent all the same, and an agent that starts there reads it.
+  An agent that I started by hand in a shell is unknown to komrade, so the toast speaks of an agent of komrade.
 - **What was not sent keeps its words and says why**, in the words of the daemon.
   When no daemon answers it is not sent, and HQ does not send it later by itself.
 - **What may have been sent goes out again by itself**, with the same request ID, so it is never there twice.
@@ -1539,7 +1542,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   They [wake an agent that is idle](walkie-talkie.md#who-is-woken).
   Caps lock does not count as `⇧`.
-  When nothing can be sent, a toast says why.
+  When nothing can be sent, a toast says why, and when no agent reads them now, another one says that, as for [mail](#answering-in-a-safehouse).
 - *Assumed*: **they go to the workspace unless I pick a session of it in the list**, next to "Send".
   That counts for its workspace, also while I look at another one, until the session is gone or the app quits.
 - **One whose file cannot be read [holds up its change](reviewing.md#sending-stamps)**, and a toast says so.

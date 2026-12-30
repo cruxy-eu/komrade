@@ -45,6 +45,18 @@ pub trait Agents: Send + Sync {
         agent: &AgentProcess,
         conversation: &str,
     ) -> impl Future<Output = Rests> + Send;
+
+    /// Whether an agent runs in `session`.
+    fn runs(&self, session: &SessionId) -> impl Future<Output = AgentRuns> + Send;
+}
+
+/// Whether an agent that komrade started runs in a session. One that I started by hand is unknown to komrade, and no mail
+/// reaches it by itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRuns {
+    Yes,
+    No,
+    NotKnown { reason: String },
 }
 
 /// From a prompt to the end of what the agent does with it.

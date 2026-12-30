@@ -81,7 +81,11 @@ pub enum Since {
 /// What came of a message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mailed {
-    Sent(MessageId),
+    Sent {
+        message: MessageId,
+        /// Why nobody reads it now, when nobody does. It waits in its mailbox all the same.
+        nobody_reads: Option<String>,
+    },
     /// It was sent before, and cannot be read any more.
     Damaged,
     Refused {

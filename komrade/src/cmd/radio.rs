@@ -851,6 +851,15 @@ fn sent_line(sent: &Sent) -> String {
         Reaches::Session { .. } => {
             format!("Sent to {to}: {id}, which is read when that session checks its mail. Over.")
         }
+        Reaches::NoAgent { session } => {
+            let whose = match to {
+                Address::Workspace { .. } => format!("{session}, the main session there"),
+                Address::Name { .. } | Address::Session { .. } => "that session".to_owned(),
+            };
+            format!(
+                "Sent to {to}: {id}. No agent of komrade runs in {whose}, so it waits for one that starts there. Over."
+            )
+        }
         Reaches::SessionEnded { .. } => {
             format!("Sent to {to}: {id}. That session ended, so the user alone can read it. Over.")
         }
@@ -1108,8 +1117,9 @@ mod tests {
     };
     use komrade_sessions_client::Place;
     use komrade_walkie_talkie::{
-        AddressBook, Addresses, AddressesError, AgentProcess, Agents, KnownProject, KnownWorkspace,
-        KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
+        AddressBook, Addresses, AddressesError, AgentProcess, AgentRuns, Agents, KnownProject,
+        KnownWorkspace, KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks,
+        Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
     use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo, WAITS_WITHIN};
@@ -1232,6 +1242,17 @@ mod tests {
         assert_eq!(
             sent_line(&sent("kp/docs", main)),
             "Sent to kp/docs: msg-7f3a9c-813, which claude@kp/docs reads when it checks its mail. Over."
+        );
+        let no_agent = |session: &str| Reaches::NoAgent {
+            session: session.parse().unwrap(),
+        };
+        assert_eq!(
+            sent_line(&sent("claude@kp/api", no_agent("claude@kp/api"))),
+            "Sent to claude@kp/api: msg-7f3a9c-813. No agent of komrade runs in that session, so it waits for one that starts there. Over."
+        );
+        assert_eq!(
+            sent_line(&sent("kp/docs", no_agent("claude@kp/docs"))),
+            "Sent to kp/docs: msg-7f3a9c-813. No agent of komrade runs in claude@kp/docs, the main session there, so it waits for one that starts there. Over."
         );
     }
 
@@ -1759,6 +1780,10 @@ mod tests {
 
         async fn rests(&self, _: &SessionId, _: &AgentProcess, _: &str) -> Rests {
             Rests::ForAnother
+        }
+
+        async fn runs(&self, _: &SessionId) -> AgentRuns {
+            AgentRuns::Yes
         }
     }
 

@@ -13,7 +13,7 @@ use komrade_machine::agent_files::{self, AgentFiles};
 use komrade_machine::{Client, Context};
 use komrade_session::{AgentIs, Session, SessionStoreError, TerminalState};
 use komrade_sessions_api as api;
-use komrade_sessions_server::{AskedAt, RestingAgent, Rests, WaitsForMe, WaitsSince};
+use komrade_sessions_server::{AgentRuns, AskedAt, RestingAgent, Rests, WaitsForMe, WaitsSince};
 
 /// What was heard of the agent of each session, held in memory. What the hooks left on disk fills in what this daemon
 /// did not hear, as before it ran.
@@ -229,6 +229,22 @@ impl AgentsSeen {
                 }
             }
             _ => Rests::ForAnother,
+        }
+    }
+
+    /// Whether an agent that komrade started runs in `session`, whatever it said until now. It waits for the disk.
+    pub(crate) fn runs(&self, session: &SessionId) -> AgentRuns {
+        let Some(files) = &self.files else {
+            return AgentRuns::NotKnown {
+                reason: "this daemon has no files of agents".to_owned(),
+            };
+        };
+        match files.is_running(session) {
+            Ok(true) => AgentRuns::Yes,
+            Ok(false) => AgentRuns::No,
+            Err(error) => AgentRuns::NotKnown {
+                reason: error.to_string(),
+            },
         }
     }
 
@@ -608,6 +624,22 @@ mod tests {
         assert_eq!(resting.conversation, "7c41e0b2");
         assert_eq!(resting.since, at(2).at);
         assert_eq!(of_it(None).resting, None, "it has no mail");
+    }
+
+    #[test]
+    fn whether_an_agent_runs_goes_by_its_process_and_is_not_known_without_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = AgentFiles::new(dir.path());
+        let agents = AgentsSeen::over(files.clone());
+        assert_eq!(agents.runs(&id()), AgentRuns::No);
+
+        let runs = files.run(&id()).unwrap();
+        assert_eq!(agents.runs(&id()), AgentRuns::Yes, "it did nothing yet");
+        drop(runs);
+        assert_eq!(agents.runs(&id()), AgentRuns::No);
+
+        let not_known = AgentsSeen::default().runs(&id());
+        assert!(matches!(not_known, AgentRuns::NotKnown { .. }));
     }
 
     #[test]

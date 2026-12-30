@@ -30,6 +30,7 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
+use komrade_hq_replies::words::nobody_reads;
 use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
@@ -421,7 +422,9 @@ async fn serve(
                 };
                 tokio::spawn(async move {
                     let outcome = match mail.reply(&reply).await {
-                        Ok(Ok(_)) => Outcome::Sent,
+                        Ok(Ok(sent)) => Outcome::Sent {
+                            reaches: sent.reaches,
+                        },
                         Ok(Err(error)) => not_replied(&error),
                         Err(unsent) => reply_unsent(&unsent),
                     };
@@ -1121,7 +1124,10 @@ async fn mailed(mail: &WalkieTalkieClient, mailing: &Mailing) -> Mailed {
         r#in: None,
     };
     match mail.send(&send).await {
-        Ok(Ok(sent)) => Mailed::Sent(sent.id),
+        Ok(Ok(sent)) => Mailed::Sent {
+            message: sent.id,
+            nobody_reads: nobody_reads(&sent.reaches),
+        },
         Ok(Err(error)) => not_mailed(&error),
         // Also when nobody was reached now: an earlier try may have been.
         Err(unsent) => Mailed::NotKnown {
@@ -1139,9 +1145,11 @@ fn not_mailed(error: &ReplyError) -> Mailed {
     match not_replied(error) {
         Outcome::Damaged { .. } => Mailed::Damaged,
         Outcome::Refused { reason } => Mailed::Refused { reason },
-        Outcome::Sent | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => Mailed::NotKnown {
-            reason: error.to_string(),
-        },
+        Outcome::Sent { .. } | Outcome::NotAsked { .. } | Outcome::NotKnown { .. } => {
+            Mailed::NotKnown {
+                reason: error.to_string(),
+            }
+        }
     }
 }
 

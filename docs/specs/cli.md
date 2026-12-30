@@ -213,6 +213,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **What I read is in the theme, and what an agent reads is plain.**
   I read "Radio silence. No unread mail for tom.", and an agent "No unread mail for claude@kp/0.19/main."
   Of a line that both read, the facts come first and the theme only closes it: "Sent to tom: msg-7f3a9c-820. Over."
+  When no agent of komrade runs in the session that it is for, the line says so, and that the message waits for one.
 - **A message is sent once.**
   When the daemon gives no answer, the command asks it three times under one ID, and then prints that ID for `--request`.
   When no daemon runs, it says that nothing was sent, and keeps nothing to send later.

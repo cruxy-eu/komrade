@@ -13,9 +13,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Agents, DeliveryLimits, Holder, KnownProject,
-    KnownWorkspace, KnownWorkspaces, MailConfig, MailStore, MailStores, MemoryMailStore, Placed,
-    Resting, Rests, Speaks, Stands, WalkieTalkieEvent,
+    AddressBook, Addresses, AddressesError, AgentRuns, Agents, DeliveryLimits, Holder,
+    KnownProject, KnownWorkspace, KnownWorkspaces, MailConfig, MailStore, MailStores,
+    MemoryMailStore, Placed, Resting, Rests, Speaks, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, AgentProcess, Check, Delivery, DeliveryError, DeliveryPrinted, Field, HandedMail,
@@ -80,6 +80,8 @@ struct Told {
     stuck: Arc<Notify>,
     /// Whether each agent works.
     works: Arc<Mutex<bool>>,
+    /// The sessions whose agent exited, and whose shell is still open.
+    exited: Arc<Mutex<BTreeSet<komrade_kernel::SessionId>>>,
 }
 
 impl Addresses for Told {
@@ -120,6 +122,13 @@ impl Agents for Told {
             (1, false) => Rests::Yes,
             (1, true) => Rests::No,
             _ => Rests::ForAnother,
+        }
+    }
+
+    async fn runs(&self, session: &komrade_kernel::SessionId) -> AgentRuns {
+        match self.exited.lock().unwrap().contains(session) {
+            true => AgentRuns::No,
+            false => AgentRuns::Yes,
         }
     }
 }
@@ -190,6 +199,7 @@ impl Served {
             asked: Arc::default(),
             stuck: Arc::default(),
             works: Arc::default(),
+            exited: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
             InMemory(store.clone(), within),
@@ -847,6 +857,28 @@ async fn mail_to_a_workspace_goes_to_its_main_session() {
     assert_eq!(waits.unwrap().unwrap().reaches, Reaches::NobodyYet);
     assert_eq!(checked.messages.len(), 1);
     assert_eq!(checked.messages[0].to.to_string(), "kp/main");
+}
+
+/// `kp/main` goes to its main session, which is the same one.
+#[tokio::test]
+async fn mail_to_a_session_whose_agent_exited_says_so_and_waits_there() {
+    let served = Served::start();
+    let (api, main) = (served.agent(API), served.agent(MAIN));
+    served.addresses.exited.lock().unwrap().insert(MAIN.into());
+
+    for (request, to) in [("1", MAIN), ("2", "kp/main")] {
+        let sent = soon(api.send(&message(request, to, SendKind::Note))).await;
+        let session = MAIN.parse().unwrap();
+        let reaches = sent.unwrap().unwrap().reaches;
+        assert_eq!(reaches, Reaches::NoAgent { session }, "{to}");
+    }
+    served.addresses.exited.lock().unwrap().clear();
+    let sent = soon(api.send(&message("3", MAIN, SendKind::Note))).await;
+    let session = MAIN.parse().unwrap();
+    assert_eq!(sent.unwrap().unwrap().reaches, Reaches::Session { session });
+
+    let checked = soon(main.check(&check("a"))).await.unwrap().unwrap();
+    assert_eq!(checked.messages.len(), 3, "it waits there");
 }
 
 #[tokio::test]
