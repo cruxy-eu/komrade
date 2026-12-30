@@ -8,11 +8,13 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use komrade_hq_shell::ChangeRef;
+use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_review_diff::Layout;
 
 use crate::files::ReadFiles;
-use crate::selection::{SharedLine, Side, first_shared_line as line_that_both_have, line_from};
+use crate::selection::{
+    SharedLine, Side, first_shared_line as line_that_both_have, line_from, same_lines,
+};
 use crate::view::{self, DiffKey, DiffView, FileHead, Fold};
 
 /// The diff of every file of a change, one after the other, each under its head.
@@ -260,6 +262,18 @@ impl AllFiles {
         }
     }
 
+    /// The change that the listed file `file` is of.
+    pub fn change_of(&self, file: usize) -> Option<&ChangeRef> {
+        self.files.file(file)?;
+        self.changes.get(self.files.change_of(file))
+    }
+
+    /// Where the file at `path` of `change` is among the listed files.
+    pub(crate) fn find(&self, change: &ChangeRef, path: &FilePath) -> Option<usize> {
+        let change = self.changes.iter().position(|it| it == change)?;
+        self.files.position_in(change, path)
+    }
+
     /// Where I am in it.
     pub fn place(&self) -> Option<Place> {
         self.at
@@ -502,6 +516,40 @@ impl AllFiles {
         }
     }
 
+    /// Where `rows` of `before`, a selection on `side`, are now: nowhere when its lines are not the same ones any more, or
+    /// when it is not certain which ones these are.
+    pub(crate) fn rows_from(&self, before: &Self, rows: Range<usize>, side: Side) -> Option<usize> {
+        let files = before.files_in(rows.clone());
+        let now = |file| self.where_the_file_is(before, file);
+        let is_as_it_was = |file: usize| {
+            now(file).is_some_and(|now| {
+                self.layout == before.layout
+                    && self.folds[now] == before.folds[file]
+                    && self.has_the_patch_of(now, before, file)
+            })
+        };
+        if files.is_empty() {
+            return Some(self.row_from(before, rows.start, side));
+        }
+        let first = files.start;
+        let stay_together = || {
+            files
+                .clone()
+                .all(|it| now(it) == now(first).map(|now| now + it - first))
+        };
+        if files.clone().all(is_as_it_was) && stay_together() {
+            return Some(self.row_from(before, rows.start, side));
+        }
+        if files.len() > 1 {
+            return None;
+        }
+        let lines = |all: &Self, file| Some(all.first_row(file)? + HEAD_ROWS);
+        let (was, is) = (lines(before, first)?, lines(self, now(first)?)?);
+        let held = rows.start.checked_sub(was)?..rows.end - was;
+        let (before, there) = (before.lay_out(first)?, self.lay_out(now(first)?)?);
+        Some(is + same_lines(&before, &there, held, side)?)
+    }
+
     /// Whether the file that `row` of `before` is of is still there. A row that is of no file is of nothing that can go.
     pub(crate) fn has_the_file_of(&self, before: &Self, row: usize) -> bool {
         let Some(file) = before.row(row).and_then(AllFilesRow::file) else {
@@ -569,10 +617,9 @@ impl AllFiles {
     /// my last look. A collapsed file has no lines to lay out.
     pub fn lay_out(&self, file: usize) -> Option<DiffView> {
         let listed = self.files.file(file)?;
-        let unseen = self.files.unseen_in(&listed.view.path);
         Some(view::diff_view(
             listed,
-            unseen,
+            self.files.news_of(file),
             self.layout,
             *self.folds.get(file)?,
             self.key,

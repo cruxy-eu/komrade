@@ -228,7 +228,11 @@ impl GitBackend for MockGitBackend {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
+
+    const LIMIT: Duration = Duration::from_secs(1);
 
     #[test]
     fn test_mock_repo_root() {
@@ -309,7 +313,7 @@ mod tests {
             fetched("refs/pull/7/head", None),
         ];
 
-        clone.fetch("forge:widgets", &refs).expect("fetched");
+        clone.fetch("forge:widgets", &refs, LIMIT).expect("fetched");
         clone.keep(HEAD, "refs/komrade/head").expect("kept");
 
         let again = mock.open_clone(&path, Access::User).expect("a clone");
@@ -345,14 +349,16 @@ mod tests {
         let clone = mock.open_clone(&path, Access::User).expect("a clone");
         let main = [fetched("refs/heads/main", None)];
 
-        let nowhere = clone.fetch("forge:gadgets", &main).expect_err("nowhere");
+        let nowhere = clone
+            .fetch("forge:gadgets", &main, LIMIT)
+            .expect_err("nowhere");
         let no_ref = clone
-            .fetch("forge:widgets", &[fetched("refs/pull/9/head", None)])
+            .fetch("forge:widgets", &[fetched("refs/pull/9/head", None)], LIMIT)
             .expect_err("no such ref");
         let no_access = mock
             .open_clone(&path, Access::Own(OwnAccess::NotConfigured))
             .expect("a clone")
-            .fetch("forge:widgets", &main)
+            .fetch("forge:widgets", &main, LIMIT)
             .expect_err("no access");
 
         assert!(matches!(*nowhere, FetchError::Unreachable { .. }));

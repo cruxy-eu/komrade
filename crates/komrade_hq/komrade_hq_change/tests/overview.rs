@@ -9,9 +9,9 @@ use komrade_hq_change::{ChangeInput, ChangeMessage, ChangeState, Subject, fixtur
 use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     ChangeContent, ChangeSummary, Check, CheckState, Checks, Concern, ContentChange, ContentNow,
-    ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks, ItemText, LastSaid, LongText,
-    PullRequest, PullRequestContent, ReadContent, Shown, StackPlace, Timeline, TimelineEntry,
-    Timestamp, WhyNotRead,
+    ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks, HeadsNow, ItemText, LastSaid,
+    LongText, PullRequest, PullRequestContent, ReadContent, Shown, StackPlace, Timeline,
+    TimelineEntry, Timestamp, WhyNotRead,
 };
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -529,7 +529,7 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     let of = |number| {
         let mut summary = summary(HEAD);
         summary.pull_request.as_mut().expect("one").number = number;
-        let message = fixtures::about(fixtures::without_pull_request(), summary);
+        let message = fixtures::about(fixtures::without_base(), summary, HeadsNow::default());
         let mut stage = Stage::silent();
         stage.hear(message);
         stage.view()
@@ -543,7 +543,11 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     let old = of(fixtures::NOT_ANSWERED);
     assert!(matches!(old.notice, Some(Notice::NotRead(_))) && old.said.is_some());
     assert_eq!(of(fixtures::ON_ITS_WAY).notice, Some(Notice::Reading));
-    let branch = fixtures::about(fixtures::without_pull_request(), ChangeSummary::default());
+    let branch = fixtures::about(
+        fixtures::without_base(),
+        ChangeSummary::default(),
+        HeadsNow::default(),
+    );
     let mut stage = Stage::silent();
     stage.hear(branch);
     assert_eq!(stage.view().notice, Some(Notice::NoPullRequest));
