@@ -4,8 +4,8 @@ use std::collections::BTreeMap;
 
 use crate::change::ChangeId;
 use crate::checkout::{LocalHead, StatedBranch};
-use crate::pull_request::PullRequestSummary;
-use crate::vocabulary::BranchName;
+use crate::pull_request::{Checks, PullRequestSummary};
+use crate::vocabulary::{BranchName, PullRequestNumber};
 
 /// The place of a change in its stack: the changes that are stacked on each other, from a trunk up.
 ///
@@ -20,6 +20,23 @@ pub struct StackPlace {
     pub size: u32,
     /// What names the stack on its forge, when the forge keeps it as one.
     pub id: Option<String>,
+}
+
+/// One change of a stack, with what names it and how it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackedChange {
+    pub branch: BranchName,
+    /// None for a branch that no forge knows a pull request of.
+    pub pull_request: Option<StackedPullRequest>,
+}
+
+/// What a stack says of a pull request in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackedPullRequest {
+    pub number: PullRequestNumber,
+    pub title: String,
+    pub draft: bool,
+    pub checks: Checks,
 }
 
 /// What makes a change known, and what it is compared with.
@@ -132,13 +149,33 @@ impl KnownChanges {
         stacked
     }
 
-    /// The place of `change` in its stack, or `None` for a change that is stacked on nothing and has nothing
-    /// stacked on it.
+    /// The place of `change` in its stack and every change of that, or `None` for a change that is stacked on nothing and
+    /// has nothing stacked on it.
+    ///
+    /// The changes are those that review knows, from the root down, each before the ones stacked on it. A forge that keeps
+    /// the stack can count more of them.
+    pub(crate) fn stack(&self, change: &ChangeId) -> Option<(StackPlace, Vec<StackedChange>)> {
+        let root = self.below(change).last().copied().unwrap_or(change);
+        let stack = self.with_the_stacked(root);
+        let place = self.place(change, &stack)?;
+        let changes = stack.into_iter().map(|change| StackedChange {
+            branch: change.branch.clone(),
+            pull_request: self.pull_request(change).map(|it| StackedPullRequest {
+                number: it.number,
+                title: it.title.clone(),
+                draft: it.draft,
+                checks: it.checks,
+            }),
+        });
+        Some((place, changes.collect()))
+    }
+
+    /// The place of `change` in `stack`, which is its own.
     ///
     /// It is the forge's, when the forge keeps the pull request of the change in a stack.
     /// Otherwise it is counted over the tree of the bases, from its root down, each change before the ones
     /// stacked on it.
-    pub(crate) fn place(&self, change: &ChangeId) -> Option<StackPlace> {
+    fn place(&self, change: &ChangeId, stack: &[&ChangeId]) -> Option<StackPlace> {
         let kept = self
             .pull_request(change)
             .and_then(|pull_request| pull_request.stack.as_ref());
@@ -149,8 +186,6 @@ impl KnownChanges {
                 id: Some(stack.id.clone()),
             });
         }
-        let root = self.below(change).last().copied().unwrap_or(change);
-        let stack = self.with_the_stacked(root);
         let at = stack.iter().position(|branch| *branch == change)?;
         let counted = |branches: usize| u32::try_from(branches).unwrap_or(u32::MAX);
         (stack.len() > 1).then(|| StackPlace {

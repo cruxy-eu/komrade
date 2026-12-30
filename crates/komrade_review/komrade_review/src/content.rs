@@ -1,6 +1,6 @@
 //! What one change is now, for whoever has it open: the live state of a change.
 
-use crate::changes::StackPlace;
+use crate::changes::{StackPlace, StackedChange};
 use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
@@ -26,6 +26,9 @@ pub struct ChangeContent {
     pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+    /// When its local head was fetched, while the files are the ones of that head and its base was read with it. Nothing says
+    /// that a pushed head is as of a moment: its forge does, in the summary.
+    pub fetched_at: Option<Timestamp>,
     /// How I stand with those files. While they are not there, it says nothing of them.
     pub marks: FileMarks,
     pub threads: ChangeThreads,
@@ -62,6 +65,8 @@ pub struct ChangeSummary {
     pub pull_request: Option<PullRequestSummary>,
     /// The place of its branch in its stack. A branch that is in no stack has none.
     pub stack: Option<StackPlace>,
+    /// Every change of that stack that review knows, itself among them, from the trunk up.
+    pub stack_changes: Vec<StackedChange>,
     /// The forge of its repository, with how current what it said is. `None` when its host has no forge.
     pub forge: Option<Source>,
 }
@@ -85,10 +90,15 @@ pub enum ChangeUpdate {
     /// How its commits and its files stand now, and how I stand with them.
     Files {
         files: ChangeFiles,
+        fetched_at: Option<Timestamp>,
         marks: FileMarks,
     },
-    /// How I stand now with the files of `at`, which are the ones that its follower was told.
-    FilesMarked { at: CommitRange, marks: FileMarks },
+    /// How I stand now with the files of `at`, which are the ones that its follower was told, and when they were fetched.
+    FilesMarked {
+        at: CommitRange,
+        fetched_at: Option<Timestamp>,
+        marks: FileMarks,
+    },
     /// What I wrote on its code, with where each thread is now.
     Threads(ChangeThreads),
     /// The change is no longer known: no checkout has its branch, and no forge an open pull request of it.
@@ -121,8 +131,15 @@ impl ChangeHeads {
         }
     }
 
-    /// The head that counts as unread when `unread` does: that one, or the other one when the change has only that.
+    /// Which head is shown, and counts as unread, for who follows with `unread`: that one, or the other one when the
+    /// change has only that. `None` when it has neither.
+    pub fn shown(&self, unread: ChangeHead) -> Option<ChangeHead> {
+        let mut heads = [unread, unread.other()].into_iter();
+        heads.find(|head| self.get(*head).is_some())
+    }
+
+    /// The commit of the head that is [shown](Self::shown).
     pub fn counted(&self, unread: ChangeHead) -> Option<&HeadAt> {
-        self.get(unread).or_else(|| self.get(unread.other()))
+        self.get(self.shown(unread)?)
     }
 }

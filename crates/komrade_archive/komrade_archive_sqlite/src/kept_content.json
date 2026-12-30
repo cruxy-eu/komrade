@@ -1,5 +1,6 @@
 {
   "head_commit": "1111111111111111111111111111111111111111",
+  "opened": { "by": "ada", "at": "2026-12-29T09:00:00Z" },
   "description": { "text": "It stops.", "shown": "whole" },
   "checks": { "known": {
     "checks": [

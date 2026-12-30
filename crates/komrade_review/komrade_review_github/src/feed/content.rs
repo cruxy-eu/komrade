@@ -3,7 +3,7 @@
 use komrade_github::{Check, HeadChecks, Verdict, WholePullRequest};
 use komrade_review::{
     CheckState, CommitId, ContentError, FeedError, ForgeCheck, ForgeChecks, ForgeContent,
-    ForgeVerdict, Happened, LongText, Pushed, Timeline, TimelineEntry,
+    ForgeVerdict, Happened, LongText, Opened, Pushed, Timeline, TimelineEntry,
 };
 
 /// `whole` in the words of review, or that GitHub has no such pull request.
@@ -17,6 +17,10 @@ pub(crate) fn content(whole: Option<WholePullRequest>) -> Result<ForgeContent, C
     let entries = whole.timeline.entries.into_iter().filter_map(entry);
     Ok(ForgeContent {
         head_commit,
+        opened: Opened {
+            by: whole.opened_by,
+            at: whole.opened_at,
+        },
         description: LongText::whole(whole.description.0),
         checks: match whole.checks {
             HeadChecks::NotSaid => ForgeChecks::NotSaid,
@@ -143,6 +147,8 @@ mod tests {
         let entries = what.into_iter().zip([30, 10, 40]);
         WholePullRequest {
             head_commit: HEAD.into(),
+            opened_by: Some("tom".into()),
+            opened_at: at(5),
             description: komrade_github::ItemText("It stops.".into()),
             checks: HeadChecks::NotSaid,
             timeline: komrade_github::Timeline {
@@ -245,6 +251,7 @@ mod tests {
     fn checks_that_are_not_said_stay_so_and_a_pull_request_that_is_not_there_is_none() {
         let read = content(Some(said(vec![]))).expect("it is there");
         assert_eq!(read.checks, ForgeChecks::NotSaid);
+        assert_eq!(read.opened.by.as_deref(), Some("tom"));
         assert_eq!(content(None), Err(ContentError::NoPullRequest));
     }
 }

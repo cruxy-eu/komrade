@@ -48,6 +48,10 @@ fn read(known: &KnownContent) -> api::ReadContent {
     api::ReadContent {
         at: known.at,
         head_commit: content.head_commit.to_string(),
+        opened: api::Opened {
+            by: content.opened.by.clone(),
+            at: content.opened.at,
+        },
         description: text(&content.description),
         checks: match &content.checks {
             ForgeChecks::NotSaid => api::HeadChecks::NotSaid,
