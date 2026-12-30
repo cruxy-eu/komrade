@@ -63,9 +63,10 @@ pub use inbox::{
 };
 pub use operation::{
     BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
-    FileAtHead, FileText, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread,
-    MarkViewed, MarkViewedError, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, Refresh,
-    RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen, UnmarkViewed, ViewState,
+    FileAtHead, FileText, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError,
+    MarkUnread, MarkViewed, MarkViewedError, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, Refresh, RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen,
+    UnmarkViewed, ViewState,
 };
 pub use thread::{
     AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span,

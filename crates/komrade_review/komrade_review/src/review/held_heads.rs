@@ -6,7 +6,7 @@ use komrade_kernel::Repository;
 
 use super::{Output, Review};
 use crate::gone::Found;
-use crate::review::marking::AboutSeen;
+use crate::review::marking::AboutMark;
 use crate::vocabulary::CommitId;
 
 impl Review {
@@ -68,11 +68,12 @@ impl Review {
                 needed.extend(marks.seen().map(|seen| &seen.head));
             }
         }
-        for (change, asked) in &self.about_seen {
+        for (change, asked) in &self.about_marks {
             if change.repository == *repository {
                 needed.extend(asked.iter().filter_map(|(_, about)| match about {
-                    AboutSeen::Mark(seen) => Some(&seen.head),
-                    AboutSeen::Unmark => None,
+                    AboutMark::Seen(seen) => Some(&seen.head),
+                    AboutMark::Read { head, .. } => Some(head),
+                    AboutMark::NotSeen | AboutMark::NotRead => None,
                 }));
             }
         }

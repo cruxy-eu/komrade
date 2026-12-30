@@ -10,8 +10,8 @@ use common::Scene;
 use komrade_kernel::Repository;
 use komrade_review::{
     Answer, BranchName, ChangeHead, ChangeId, CommitId, CommitsSince, Delivery, FetchError,
-    FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, Output, PullRequestSummary, ReadState,
-    Request, Review, ReviewConfig, ReviewEvent, SinceMark, StatedBranch, Ticket,
+    FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, MarkMoves, Output, PullRequestSummary,
+    ReadState, Request, Review, ReviewConfig, ReviewEvent, SinceMark, StatedBranch, Ticket,
 };
 
 /// The commit whose every digit is `digit`.
@@ -156,6 +156,7 @@ impl Stage {
         let request = Request::MarkRead {
             change: self.change(branch),
             head: commit(head),
+            moves: MarkMoves::Anywhere,
         };
         let id = Ticket::new(self.minute.unsigned_abs());
         let outputs = self.handle(Input::Requested { id, request });

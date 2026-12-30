@@ -2020,8 +2020,8 @@ pub mod fixtures {
 
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
-    use komrade_hq_change::NotRead;
     use komrade_hq_change::fixtures::Desk;
+    use komrade_hq_change::{ChangeMark, NotRead};
     use komrade_hq_inbox::fixtures::InboxOfAStream;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
@@ -2305,6 +2305,15 @@ pub mod fixtures {
                     said.map(|said| says(attach, said)).chain(selects).collect()
                 }
                 Effect::Draft(write) => vec![Input::Drafted(self.desk.write(write, now))],
+                Effect::MarkChange(ChangeMark::Read(read)) => {
+                    let change = ChangeRef {
+                        repository: read.repository,
+                        branch: read.branch,
+                    };
+                    let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));
+                    let said = said.map(Input::Review).into_iter();
+                    said.chain([Input::Marked(Ok(()))]).collect()
+                }
                 Effect::MarkChange(mark) => {
                     let (change, message) = self.desk.mark(mark);
                     let message = Box::new(message);
