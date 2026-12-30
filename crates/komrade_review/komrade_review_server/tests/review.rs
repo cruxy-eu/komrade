@@ -16,7 +16,8 @@ use komrade_review::{
     CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeChecks,
     ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind,
     KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest, Opened,
-    PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
+    PullRequestNumber, PullRequestSummary, ReviewConfig, ReviewEvent, SourceId, Timeline,
+    Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -3206,4 +3207,10 @@ async fn review_that_panicked_ends_every_stream_and_answers_that_it_does_not_run
         ));
         served.server.stop().await;
     }
+}
+
+#[test]
+fn a_client_takes_the_largest_diff_that_review_says() {
+    // The form of a message makes a diff longer.
+    const { assert!(ControlClientConfiguration::LARGEST_MESSAGE >= 4 * ReviewConfig::LARGEST_SHOWN) }
 }
