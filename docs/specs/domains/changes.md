@@ -182,22 +182,28 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   While a mark of the repository is there and cannot be read, all its heads stay.
   What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
-  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
+  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh.
+  komrade adds only that none of them asks for anything, and that ssh ends.
   That is what a forge gets when nothing else is said.
   Or as komrade: with a token, or with an ssh key and the hosts it knows, that komrade holds for itself, and with none of my configuration, my ssh setup or my agent.
   A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
-- **A fetch never asks for a password.**
-  An address that wants one that the clone was not given is unreachable.
+- **A fetch asks for nothing**: no password, no passphrase and no host, neither in a terminal nor in a window.
+  Review also fetches while nobody looks, and a question would hold the clone until somebody finds it.
+  An address that wants a password that the clone was not given is unreachable, and says so in the place of the files.
+  What a program of mine asks by itself, such as the agent that holds my ssh key, is not in komrade's hands.
+- **A fetch ends.**
+  ssh gives up on a connection on which the other side is silent for a minute, as after my Mac slept.
+  Whatever else holds it up, a fetch that is not through after 15 minutes failed, and the clone is free for the next one.
 - **A fetch brings whole commits.**
   A clone that left the content of files on its forge would ask for it when a diff is read, and a diff must read without the internet.
 - **gitoxide does it all, in the daemon's own process**: the fetch, the refs, the merge base, the commits, and the diff, which it writes as the patch that `git diff` writes.
-  No `git` command is started for a clone.
+  The one `git` command that is started for a clone is `git credential`, which knows my credential helpers.
 
 A fetch fails in the ways that review says something about:
 
 | Why | Means |
 |---|---|
-| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. |
+| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. Or it did not send everything in time. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
 | Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |

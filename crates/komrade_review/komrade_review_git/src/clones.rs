@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 use exn::{OptionExt, ResultExt};
 use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone, GitFile};
@@ -22,14 +23,21 @@ pub struct GitClonesConfiguration {
     /// How a fetch gets in to each forge, by its host.
     /// A forge that is not named is reached as [`Access::User`]: as the user's own git reaches it.
     pub access: BTreeMap<ForgeHost, Access>,
+    /// How long one fetch may take, after which it failed and the next one into that clone begins. The first fetch of a
+    /// large repository brings its whole history.
+    pub fetch_limit: Duration,
 }
 
 impl GitClonesConfiguration {
+    /// How long one fetch may take until someone says otherwise.
+    pub const FETCH_LIMIT: Duration = Duration::from_secs(15 * 60);
+
     /// Clones below `directory`, which reach every forge as the user's own git does.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
             access: BTreeMap::new(),
+            fetch_limit: Self::FETCH_LIMIT,
         }
     }
 
@@ -202,11 +210,15 @@ impl<G: GitBackend> Shared<G> {
                         local: None,
                     });
                 }
+                let limit = self.configuration.fetch_limit;
                 clone
-                    .fetch(&wanted.source.address, &refs)
+                    .fetch(&wanted.source.address, &refs, limit)
                     .map_err(|error| {
                         let reason = match &*error {
-                            komrade_git::FetchError::Unreachable { .. } => FetchError::Unreachable,
+                            komrade_git::FetchError::Unreachable { .. }
+                            | komrade_git::FetchError::TookTooLong { .. } => {
+                                FetchError::Unreachable
+                            }
                             komrade_git::FetchError::RefNotFound { .. } => FetchError::RefNotFound,
                             komrade_git::FetchError::NotConfigured { .. } => {
                                 FetchError::NotConfigured
