@@ -1458,7 +1458,7 @@ fn a_title_that_says_nothing_or_too_much_is_refused_and_so_is_an_unknown_workspa
         let outputs = hub.hears(rename(address, title));
         renamed(&outputs).clone().expect_err("refused")
     };
-    let no_title = |error| RenameWorkspaceError::NoTitle { error };
+    let no_title = |error| RenameWorkspaceError::InvalidTitle { error };
 
     assert_eq!(
         refused("kp/authz", " \n "),

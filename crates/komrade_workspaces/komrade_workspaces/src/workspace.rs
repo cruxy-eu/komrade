@@ -381,12 +381,21 @@ impl Workspace {
         self
     }
 
-    /// The same, which goes or stays as `other` does. It may have another title by now.
-    pub(crate) fn ending_as(mut self, other: &Self) -> Self {
-        self.parts.metadata = other.parts.metadata.clone();
-        self.parts.archived_at = other.parts.archived_at;
-        self.parts.unfinished = other.parts.unfinished.clone();
-        self
+    /// The same, whose end stands again where it stood `before`. What else changed since stays, such as its title. Nothing
+    /// changes when `before` is of another workspace, also when that one had this address.
+    pub(crate) fn with_end_of(self, before: &Self) -> Self {
+        let this = (&self.parts.address, self.parts.placed_at);
+        if this != (&before.parts.address, before.parts.placed_at) {
+            return self;
+        }
+        Self {
+            parts: WorkspaceParts {
+                metadata: before.parts.metadata.clone(),
+                archived_at: before.parts.archived_at,
+                unfinished: before.parts.unfinished.clone(),
+                ..self.parts
+            },
+        }
     }
 
     /// Whether its worktrees are to go, and that was not finished.
@@ -604,6 +613,25 @@ mod tests {
         }
         joining.leave_out(&docs);
         assert_eq!(joining, before);
+    }
+
+    #[test]
+    fn only_the_end_of_the_same_workspace_is_taken_back() {
+        let before = made(Layout::HoldsWorktrees);
+        let mut renamed = ends(before.clone(), End::Remove);
+        renamed.rename(WorkspaceTitle::new("Links").expect("a title"));
+        let mut at_another_address = renamed.clone();
+        at_another_address.parts.address.name = "links".parse().expect("a name");
+        let mut the_next_one_there = renamed.clone();
+        the_next_one_there.place(DateTime::UNIX_EPOCH);
+
+        for other in [at_another_address, the_next_one_there] {
+            assert_eq!(other.clone().with_end_of(&before), other);
+        }
+        let stays = renamed.with_end_of(&before).into_parts();
+        assert_eq!(stays.metadata, before.parts().metadata);
+        assert_eq!(stays.unfinished, None);
+        assert_eq!(stays.title.as_str(), "Links", "it keeps its title");
     }
 
     #[test]
