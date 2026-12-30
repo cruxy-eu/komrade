@@ -15,6 +15,7 @@ fn at(milliseconds: i64) -> Timestamp {
 /// The Briefing over the questions of the fixtures, at the first one.
 fn briefing() -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     let open = fixtures::open_at(at(0));
     state.handle(QuestionsInput::Open(open), at(0));
     state.handle(QuestionsInput::Shown(Shown::Briefing), at(0));

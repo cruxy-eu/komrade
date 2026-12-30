@@ -351,12 +351,13 @@ pub(crate) fn came_of_writing(
     history: ForHistory,
     answer: &Result<Wrote, NotWritten>,
     refusals: &Refusals,
+    gone: &BTreeSet<ChangeRef>,
 ) -> StepOutcome<Operation> {
     match answer {
         Ok(wrote) => StepOutcome::Done {
             before: step_of(change, wrote).map(|step| step.puts_back),
         },
-        Err(why) => refusals.of_writing(history, why).outcome(),
+        Err(why) => refusals.of_writing(history, why, gone).outcome(),
     }
 }
 
@@ -368,11 +369,10 @@ pub(crate) enum InTheWay {
     ForGood,
 }
 
-/// What decides whether a refusal passes.
+/// What decides whether a refusal passes, with the changes that left the inbox, which are `gone` here. Review may not know
+/// one that is not among them yet, as right after its start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Refusals {
-    /// The changes that left the inbox. Review may not know one that is not among them yet, as right after its start.
-    gone: BTreeSet<ChangeRef>,
     /// The undo or the redo that was refused last, and why, while no other one was asked for since.
     last: Option<(ForHistory, Refusal)>,
 }
@@ -384,22 +384,24 @@ enum Refusal {
 }
 
 impl Refusals {
-    pub(crate) fn left(&mut self, changes: Vec<ChangeRef>) {
-        self.gone.extend(changes);
-    }
-
-    pub(crate) fn is_there(&mut self, change: &ChangeRef) {
-        self.gone.remove(change);
-    }
-
-    pub(crate) fn of_writing(&self, history: ForHistory, why: &NotWritten) -> InTheWay {
+    pub(crate) fn of_writing(
+        &self,
+        history: ForHistory,
+        why: &NotWritten,
+        gone: &BTreeSet<ChangeRef>,
+    ) -> InTheWay {
         let refusal = || Refusal::Writing(why.clone());
-        self.unless_said_before(InTheWay::of_writing(why, self), history, refusal)
+        self.unless_said_before(InTheWay::of_writing(why, gone), history, refusal)
     }
 
-    pub(crate) fn of_marking(&self, history: ForHistory, why: &NotMarked) -> InTheWay {
+    pub(crate) fn of_marking(
+        &self,
+        history: ForHistory,
+        why: &NotMarked,
+        gone: &BTreeSet<ChangeRef>,
+    ) -> InTheWay {
         let refusal = || Refusal::Marking(why.clone());
-        self.unless_said_before(InTheWay::of_marking(why, self), history, refusal)
+        self.unless_said_before(InTheWay::of_marking(why, gone), history, refusal)
     }
 
     /// What should pass and is said twice in a row may never do so, and would hold up every step before this one.
@@ -454,25 +456,25 @@ impl Refusals {
             Ok(()) => self.last = self.last.take().filter(|(of, _)| *of == history),
         }
     }
-
-    /// Review says that it knows no such change.
-    fn unknown(&self, repository: &Repository, branch: &str) -> InTheWay {
-        let is_it = |it: &ChangeRef| it.repository == *repository && it.branch == branch;
-        match self.gone.iter().any(is_it) {
-            true => InTheWay::ForGood,
-            false => InTheWay::ForNow,
-        }
-    }
 }
 
 impl InTheWay {
-    fn of_writing(why: &NotWritten, refusals: &Refusals) -> Self {
+    /// Review says that it knows no such change.
+    fn of_unknown(repository: &Repository, branch: &str, gone: &BTreeSet<ChangeRef>) -> Self {
+        let is_it = |it: &ChangeRef| it.repository == *repository && it.branch == branch;
+        match gone.iter().any(is_it) {
+            true => Self::ForGood,
+            false => Self::ForNow,
+        }
+    }
+
+    fn of_writing(why: &NotWritten, gone: &BTreeSet<ChangeRef>) -> Self {
         let NotWritten::Refused(error) = why else {
             return InTheWay::ForNow;
         };
         match error {
             DraftError::UnknownChange { repository, branch } => {
-                refusals.unknown(repository, branch)
+                Self::of_unknown(repository, branch, gone)
             }
             DraftError::NotRead
             | DraftError::NotSaved
@@ -516,14 +518,14 @@ impl InTheWay {
         }
     }
 
-    fn of_marking(why: &NotMarked, refusals: &Refusals) -> Self {
+    fn of_marking(why: &NotMarked, gone: &BTreeSet<ChangeRef>) -> Self {
         match why {
             NotMarked::NotUnseen(MarkError::UnknownChange { repository, branch })
             | NotMarked::NotRead(MarkError::UnknownChange { repository, branch })
             | NotMarked::NotUnread(MarkError::UnknownChange { repository, branch })
             | NotMarked::NotSeen(MarkSeenError::UnknownChange { repository, branch })
             | NotMarked::NotViewed(MarkViewedError::UnknownChange { repository, branch }) => {
-                refusals.unknown(repository, branch)
+                Self::of_unknown(repository, branch, gone)
             }
             NotMarked::NotAnswered { .. }
             | NotMarked::NotSeen(MarkSeenError::NotRead { .. })

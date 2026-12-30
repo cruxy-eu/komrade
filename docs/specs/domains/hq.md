@@ -421,6 +421,8 @@ The main area is the open workspace, as tabs.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
+  *Assumed*: the rest of the line that I was typing runs no command there: a key within a second of the one before it does nothing.
+  A chord with `⌘` works all the same, and after a pause every key is a command again.
   When it ends behind the Hotline, the Briefing or the Walkie Talkie, the keys are in the list once I leave that.
 
 ### The sign of an agent
@@ -850,7 +852,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 - **It says so only when that is known.**
   A daemon that serves no questions says nothing of them.
   While the stream of the questions is opened again, or no daemon answers, it says that in place of the silence, and since when what came is not known.
-  Over the questions that were open then, a line says it.
+  Over the questions that were open then, a line says it, once that lasts for two seconds.
   The line moves the question, so nothing answers for a moment when it comes or goes.
   While something is for later, the last page says that in place of the silence, and `⏎` brings it back.
 
@@ -2020,6 +2022,7 @@ Review's are the first two kinds:
   A change that review does not know is asked for again when the inbox says something new, and when I select its row anew.
   A daemon that just started may be asked for the change before it has read which branches are there, and the inbox says them later.
   It is one question at a time: what the inbox says while there is no answer yet asks once more after that answer, and only when it is "not known".
+  The pane goes on saying "Not known" until there is another answer.
 - **Following a change does not read it.**
   The app sends `mark-read` only when [Changes is in sight](#changes).
 - **The app sends `refresh` when its window comes to the front**, and when I press its key, `⌘R`.
@@ -2052,6 +2055,7 @@ Where the files of the selected row would be, the window says why there are none
 | Names a change that nobody says a commit of | That no forge knows a pull request of its branch, and no checkout says which commit it is at. |
 | Names a branch with no pull request and no base | That there is nothing to compare it with, because nothing says which branch it was started from. |
 | Names a change whose commits are on their way | That they are being fetched. |
+| Names a change whose diff is [too large](../architecture/control-plane.md#the-live-state-of-a-change) | That it is too large to show, and that a new commit is read again. What else is known of the change stays. |
 | Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
 - **The other features have streams of their own**, followed while what they are about is in sight: a safehouse, the board of a factory, the journal from a number.

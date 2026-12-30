@@ -4,7 +4,7 @@
 //! first left there, so each waits for the answer to the one before it, and is worked out then. Sending waits in the same
 //! queue, so it takes the stamp along that I set just before.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId, StepOutcome};
 use komrade_kernel::{Address, MessageId};
@@ -391,6 +391,7 @@ impl Drafting {
         &mut self,
         answer: &Result<Wrote, NotWritten>,
         refusals: &Refusals,
+        gone: &BTreeSet<ChangeRef>,
     ) -> Option<Asked> {
         let asked = self.asked.take()?;
         let change = asked.intent.change();
@@ -401,7 +402,7 @@ impl Drafting {
         match (&asked.intent, answer) {
             (Intent::ForHistory { history, .. }, answer) => self.news.push(StepNews::Came {
                 step: history.step,
-                outcome: Box::new(came_of_writing(change, *history, answer, refusals)),
+                outcome: Box::new(came_of_writing(change, *history, answer, refusals, gone)),
             }),
             (Intent::Send(_), Ok(Wrote::Taken { sending, .. })) => {
                 self.news.push(StepNews::Sent {

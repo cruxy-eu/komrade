@@ -381,14 +381,14 @@ pub enum EndSessionError {
     /// No session of this machine has that ID.
     #[error("no session has that ID")]
     UnknownSession,
-    /// The session could not be forgotten, and runs on.
+    /// The session could not be forgotten. It stays, so it can be ended again, and its tmux session may have ended.
     #[error("the session did not end: {reason}")]
     NotEnded { reason: String },
     /// Its tmux session did not end. The session stays, so it can be ended again.
     #[error("the tmux session `{terminal}` did not end, so the session stays: {reason}")]
     TerminalLeft { terminal: String, reason: String },
     /// Its tmux session did not end, and the session is forgotten all the same: what runs on is a tmux session as I
-    /// start one by hand.
+    /// start one by hand. Only a daemon from before says it, which forgot the session first.
     #[error("the tmux session `{terminal}` did not end, and its session is forgotten: {reason}")]
     TerminalLeftForgotten { terminal: String, reason: String },
     /// Its worktree holds what I did not agree to lose. Nothing went, and nothing ended.

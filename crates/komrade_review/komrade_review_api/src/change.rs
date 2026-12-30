@@ -121,6 +121,8 @@ pub enum ChangeFiles {
     Fetching { head: String },
     /// The commits and the files of the change at its head.
     Ready(FilesAtHead),
+    /// The commits of this head are there, and its diff is too large to be sent. The next head may have one that is not.
+    TooLarge { head: String },
     /// The commits of this head are not there, and why.
     /// Review asks for them again when someone starts to look at the change, and on `refresh`.
     Unavailable { head: String, reason: FetchFailure },

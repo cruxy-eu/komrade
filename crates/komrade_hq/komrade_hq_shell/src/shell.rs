@@ -85,7 +85,7 @@ pub enum Refusal {
     /// Only the stream of a change is refused so, and the app does not try again by itself.
     NotKnown,
     /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
-    /// tries again. Only the stream of the questions is refused so.
+    /// tries again. Only the streams of the questions and of my mailbox are refused so.
     Closed,
 }
 
@@ -153,6 +153,22 @@ pub enum Attention {
     InFront,
     /// It is behind another one, or another app is in front.
     Behind,
+}
+
+/// Who sends a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SentBy {
+    /// I pressed a key or the mouse, or moved it on purpose.
+    Me,
+    /// The view says what is in sight, or what lies under the mouse, also when I do nothing.
+    TheView,
+}
+
+/// Where I type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypedIn {
+    TheSession,
+    AField,
 }
 
 /// How I come to a screen.
@@ -250,6 +266,29 @@ pub enum Refreshing {
     Idle,
     /// A refresh was asked, and the sources said nothing since.
     Asking,
+}
+
+impl ShellCommand {
+    /// Who sends it.
+    pub fn sent_by(&self) -> SentBy {
+        match self {
+            Self::Toast { command, .. } => command.sent_by(),
+            Self::Tabs(_)
+            | Self::Drag(_)
+            | Self::Show(_)
+            | Self::GoToOrLeave(_)
+            | Self::LeavePlace
+            | Self::Refresh
+            | Self::Open(_)
+            | Self::OpenNewTabIn(_)
+            | Self::OpenSessionMenu { .. }
+            | Self::AskToEnd
+            | Self::Menu(_)
+            | Self::ToggleKeys
+            | Self::ToggleList
+            | Self::ToggleFactories => SentBy::Me,
+        }
+    }
 }
 
 impl ShellCommand {
@@ -573,6 +612,9 @@ fn place_of_the_tab(key: &str) -> Option<usize> {
 /// How long after the first of two keys the second one counts as pressed after it.
 pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1200);
 
+/// How long after the last key of a line that I type in a session the next one still belongs to it.
+pub const TYPES_ON_WITHIN: chrono::TimeDelta = chrono::TimeDelta::seconds(1);
+
 /// How long a refresh shows as asking when the sources say nothing.
 /// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
 pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
@@ -643,7 +685,9 @@ pub enum ShellInput {
     SessionComes(SessionId),
     /// I typed, in the session in front or in a field. One that I started before does not come to the front any more: it
     /// would get the rest of what I type.
-    Typed,
+    Typed(TypedIn),
+    /// I did something else than typing, so the line that I typed in a session is over.
+    DidSomethingElse,
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
@@ -709,6 +753,40 @@ impl Followed {
     }
 }
 
+/// A change that the window looks at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LookedAt {
+    change: ChangeRef,
+    stream: Followed,
+    asking: Asking,
+}
+
+impl LookedAt {
+    /// The daemon is asked for `change`, and said nothing yet.
+    fn opening(change: ChangeRef) -> Self {
+        Self {
+            change,
+            stream: OPENING,
+            asking: Asking::Out,
+        }
+    }
+
+    /// Whether the daemon said last that it does not know it, and is not asked again.
+    fn stays_not_known(&self) -> bool {
+        self.stream.connection == Connection::NotKnown && self.asking == Asking::Answered
+    }
+}
+
+/// How asking for a change stands, which the daemon answers with its stream or a refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asking {
+    /// It has no answer yet.
+    Out,
+    /// It has no answer yet, and the inbox said something since it was asked.
+    Overtaken,
+    Answered,
+}
+
 /// The state of one window that no feature owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shell {
@@ -726,16 +804,15 @@ pub struct Shell {
     tabs: AllTabs,
     /// The key I pressed last, while it waits for the one after it.
     first_key: Option<FirstKey>,
+    /// When the last key came of the line that I type in a session, while I did nothing else since.
+    line_typed_at: Option<Timestamp>,
     inbox: Followed,
     sessions: Followed,
     fleet: Followed,
     layouts: Followed,
     mail: Followed,
     questions: Followed,
-    /// The changes that the window looks at, and how the stream of each stands.
-    looking: Vec<(ChangeRef, Followed)>,
-    /// Those of them that the inbox said something after, while the daemon was being asked for them.
-    overtaken: Vec<ChangeRef>,
+    looking: Vec<LookedAt>,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
     /// Until when a refresh that I asked for shows as asking, while the sources did not answer it.
@@ -779,6 +856,7 @@ impl Shell {
             list: Panel::Shown,
             tabs: AllTabs::default(),
             first_key: None,
+            line_typed_at: None,
             inbox: OPENING,
             sessions: OPENING,
             fleet: OPENING,
@@ -786,7 +864,6 @@ impl Shell {
             mail: OPENING,
             questions: OPENING,
             looking: Vec::new(),
-            overtaken: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
             toasts: Toasts::default(),
@@ -983,8 +1060,16 @@ impl Shell {
                 let done = self.tabs.start_answered(start.id, session);
                 self.tell(done)
             }
-            ShellInput::Typed => {
+            ShellInput::Typed(typed_in) => {
                 self.tabs.stay_here();
+                self.line_typed_at = match typed_in {
+                    TypedIn::TheSession => Some(now),
+                    TypedIn::AField => None,
+                };
+                Vec::new()
+            }
+            ShellInput::DidSomethingElse => {
+                self.line_typed_at = None;
                 Vec::new()
             }
             ShellInput::SessionComes(session) => {
@@ -1151,7 +1236,9 @@ impl Shell {
                 match stream {
                     Stream::Inbox => self.inbox_said_more(),
                     Stream::Change(change) => {
-                        self.overtaken.retain(|it| *it != change);
+                        if let Some(looked_at) = self.looked_at_mut(&change) {
+                            looked_at.asking = Asking::Answered;
+                        }
                         Vec::new()
                     }
                     Stream::Sessions
@@ -1177,11 +1264,19 @@ impl Shell {
                     let done = self.tabs.has_its_own();
                     return self.tell(done);
                 }
+                let answers = match refusal {
+                    Refusal::NotKnown | Refusal::NotServed => true,
+                    // It is tried again.
+                    Refusal::Unreachable | Refusal::Closed => false,
+                };
                 if let Stream::Change(change) = &stream
-                    && refusal == Refusal::NotKnown
-                    && self.overtaken.contains(change)
+                    && answers
+                    && let Some(looked_at) = self.looked_at_mut(change)
                 {
-                    return self.look_again_at_what_is_not_known();
+                    let asking = std::mem::replace(&mut looked_at.asking, Asking::Answered);
+                    if asking == Asking::Overtaken && looked_at.stays_not_known() {
+                        return vec![self.look()];
+                    }
                 }
                 Vec::new()
             }
@@ -1210,14 +1305,15 @@ impl Shell {
                 self.questions.ended(now);
                 vec![ShellEffect::Follow(Stream::Questions)]
             }
-            ShellInput::Ended(stream @ Stream::Change(_)) => {
+            ShellInput::Ended(Stream::Change(change)) => {
                 // A stream that ended while the window looks at its change is opened again.
                 // One that ended because the window looks elsewhere is the one of another change.
-                let Some(followed) = self.followed_mut(&stream) else {
+                let Some(looked_at) = self.looked_at_mut(&change) else {
                     return Vec::new();
                 };
-                followed.ended(now);
-                vec![ShellEffect::LookAt(self.changes_looked_at())]
+                looked_at.stream.ended(now);
+                looked_at.asking = Asking::Out;
+                vec![self.look()]
             }
             ShellInput::Focused(focus) => {
                 // The field that they go to is in the list.
@@ -1251,14 +1347,12 @@ impl Shell {
                 if changes == self.changes_looked_at() {
                     return Vec::new();
                 }
-                let stands = |change: &ChangeRef| {
-                    let followed = self.followed(&Stream::Change(change.clone()));
-                    followed.copied().unwrap_or(OPENING)
+                let stands = |change: ChangeRef| {
+                    let looked_at = self.looking.iter().find(|it| it.change == change);
+                    looked_at.cloned().unwrap_or(LookedAt::opening(change))
                 };
-                let looking = changes.iter().map(|it| (it.clone(), stands(it))).collect();
-                self.looking = looking;
-                self.overtaken.retain(|it| changes.contains(it));
-                vec![ShellEffect::LookAt(changes)]
+                self.looking = changes.into_iter().map(stands).collect();
+                vec![self.look()]
             }
             ShellInput::Counted(counting) => {
                 if counting == self.counting {
@@ -1269,10 +1363,10 @@ impl Shell {
                 self.inbox.ended(now);
                 let mut effects = vec![ShellEffect::Follow(Stream::Inbox)];
                 if !self.looking.is_empty() {
-                    for (_, followed) in &mut self.looking {
-                        *followed = OPENING;
+                    for looked_at in &mut self.looking {
+                        *looked_at = LookedAt::opening(looked_at.change.clone());
                     }
-                    effects.push(ShellEffect::LookAt(self.changes_looked_at()));
+                    effects.push(self.look());
                 }
                 effects
             }
@@ -1551,6 +1645,22 @@ impl Shell {
         self.list
     }
 
+    /// Takes `key`, which I press or hold at `now`, for the line that I was typing when its session lost the keys by itself,
+    /// and says whether it belongs to that. It runs no command then, and the line goes on with it.
+    pub fn types_on(&mut self, key: &str, now: Timestamp) -> bool {
+        let is_a_chord = key.split('-').any(|it| it == "cmd");
+        let follows = |last: Timestamp| now - last <= TYPES_ON_WITHIN;
+        let is_a_command = match self.focus {
+            Focus::Commands | Focus::Tab => true,
+            Focus::Session | Focus::Text | Focus::TextInPlace | Focus::Menu => false,
+        };
+        let types_on = is_a_command && !is_a_chord && self.line_typed_at.is_some_and(follows);
+        if types_on {
+            self.line_typed_at = Some(now);
+        }
+        types_on
+    }
+
     /// The key that waits for the one I press at `now`. It waits no longer.
     pub fn first_key(&mut self, now: Timestamp) -> Option<String> {
         let first = self.first_key.take()?;
@@ -1737,33 +1847,36 @@ impl Shell {
 
     /// The changes that the window looks at.
     pub fn looking(&self) -> impl Iterator<Item = &ChangeRef> {
-        self.looking.iter().map(|(change, _)| change)
+        self.looking.iter().map(|it| &it.change)
     }
 
     /// A daemon that just started may be asked for a change before it has read which branches are there, and what the
     /// inbox says next may be those. Nothing is asked for a change that has no answer yet.
     fn inbox_said_more(&mut self) -> Vec<ShellEffect> {
-        let asked = self.looking.iter().filter(|(_, it)| match it.connection {
-            Connection::Connecting | Connection::NoDaemon => true,
-            Connection::Live | Connection::NotServed | Connection::NotKnown => false,
-        });
-        self.overtaken = asked.map(|(change, _)| change.clone()).collect();
-        self.look_again_at_what_is_not_known()
-    }
-
-    fn look_again_at_what_is_not_known(&mut self) -> Vec<ShellEffect> {
-        let mut asks_again = false;
-        for (change, followed) in &mut self.looking {
-            if followed.connection == Connection::NotKnown {
-                followed.connection = Connection::Connecting;
-                self.overtaken.retain(|it| it != change);
-                asks_again = true;
+        for looked_at in &mut self.looking {
+            if looked_at.asking == Asking::Out {
+                looked_at.asking = Asking::Overtaken;
             }
         }
-        match asks_again {
-            true => vec![ShellEffect::LookAt(self.changes_looked_at())],
+        match self.looking.iter().any(LookedAt::stays_not_known) {
+            true => vec![self.look()],
             false => Vec::new(),
         }
+    }
+
+    /// Follows the changes that the window looks at, which asks again for those that are not known. Until there is another
+    /// answer, that one stands.
+    fn look(&mut self) -> ShellEffect {
+        for looked_at in &mut self.looking {
+            if looked_at.stays_not_known() {
+                looked_at.asking = Asking::Out;
+            }
+        }
+        ShellEffect::LookAt(self.changes_looked_at())
+    }
+
+    fn looked_at_mut(&mut self, change: &ChangeRef) -> Option<&mut LookedAt> {
+        self.looking.iter_mut().find(|it| it.change == *change)
     }
 
     fn changes_looked_at(&self) -> Vec<ChangeRef> {
@@ -1780,7 +1893,7 @@ impl Shell {
             Stream::Questions => Some(&self.questions),
             Stream::Change(change) => {
                 let mut looking = self.looking.iter();
-                looking.find(|(it, _)| it == change).map(|(_, it)| it)
+                looking.find(|it| it.change == *change).map(|it| &it.stream)
             }
         }
     }
@@ -1793,10 +1906,7 @@ impl Shell {
             Stream::Layouts => Some(&mut self.layouts),
             Stream::Mail => Some(&mut self.mail),
             Stream::Questions => Some(&mut self.questions),
-            Stream::Change(change) => {
-                let mut looking = self.looking.iter_mut();
-                looking.find(|(it, _)| it == change).map(|(_, it)| it)
-            }
+            Stream::Change(change) => self.looked_at_mut(change).map(|it| &mut it.stream),
         }
     }
 }

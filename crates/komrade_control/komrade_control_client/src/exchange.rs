@@ -120,6 +120,8 @@ pub(crate) trait StreamEnd: std::error::Error + Clone + Send + Sync + 'static {
     fn unanswered() -> Self;
     /// The daemon and the client do not read each other.
     fn unreadable() -> Self;
+    /// The daemon sent a message above the limit of the client.
+    fn too_large() -> Self;
     /// The token of the client does not hold.
     fn not_proven() -> Self;
     /// What the stream carries is not for who asks.
@@ -144,6 +146,10 @@ impl StreamEnd for StreamError {
 
     fn unreadable() -> Self {
         Self::Unreadable
+    }
+
+    fn too_large() -> Self {
+        Self::TooLarge
     }
 
     fn not_proven() -> Self {
@@ -175,6 +181,10 @@ impl StreamEnd for SubjectStreamError {
 
     fn unreadable() -> Self {
         Self::Unreadable
+    }
+
+    fn too_large() -> Self {
+        Self::TooLarge
     }
 
     fn not_proven() -> Self {

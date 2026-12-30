@@ -41,6 +41,7 @@ mod layouts;
 mod memory;
 mod naming;
 mod panes;
+mod title;
 mod tree;
 mod workspace;
 mod workspaces;
@@ -78,6 +79,7 @@ pub use panes::{
     PaneLayoutError, PaneLayoutParts, PaneTree, PanesError, Share, ShareError, Split, SplitId, Tab,
     TabPlace, Way,
 };
+pub use title::{WorkspaceTitle, WorkspaceTitleError};
 pub use tree::{
     Contents, Folder, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
     TreeSearch,

@@ -2,8 +2,10 @@
 
 use std::path::Path;
 
-use komrade_kernel::MachineName;
-use komrade_workspaces::{Layout, Placement, Workspace, WorkspaceDir, WorkspaceParts};
+use komrade_kernel::{MachineName, WorkspaceAddress};
+use komrade_workspaces::{
+    Layout, Placement, Workspace, WorkspaceDir, WorkspaceParts, WorkspaceTitle,
+};
 
 /// The workspace at `address`, as a store kept it, but for what `but` changes: it is on the machine `laptop`, is the
 /// worktree in the directory that is called as its folders and its name are, has that name as its title, and touches no
@@ -14,9 +16,10 @@ use komrade_workspaces::{Layout, Placement, Workspace, WorkspaceDir, WorkspacePa
 /// When `address` is none of a workspace, or when no workspace can be like that.
 pub fn a_workspace(address: &str, but: impl FnOnce(&mut WorkspaceParts)) -> Workspace {
     let (_, below) = address.split_once('/').expect("a project and a name");
-    let address = address
+    let address: WorkspaceAddress = address
         .parse()
         .unwrap_or_else(|error| panic!("`{address}` is no address of a workspace: {error}"));
+    let title = WorkspaceTitle::of_name(&address.name);
     let mut parts = WorkspaceParts {
         metadata: Workspace::with_worktrees(),
         address,
@@ -24,7 +27,7 @@ pub fn a_workspace(address: &str, but: impl FnOnce(&mut WorkspaceParts)) -> Work
         machine: MachineName::new("laptop").expect("a machine name"),
         directory: WorkspaceDir::new(Path::new(below)).expect("a directory"),
         layout: Layout::IsWorktree,
-        title: String::new(),
+        title,
         prompt: None,
         placement: Placement::Anywhere,
         parent: None,
@@ -33,7 +36,6 @@ pub fn a_workspace(address: &str, but: impl FnOnce(&mut WorkspaceParts)) -> Work
         archived_at: None,
         unfinished: None,
     };
-    parts.title = parts.address.name.to_string();
     but(&mut parts);
     Workspace::from_parts(parts).expect("a workspace")
 }

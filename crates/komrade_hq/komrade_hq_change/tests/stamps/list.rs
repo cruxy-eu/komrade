@@ -369,8 +369,8 @@ fn a_file_that_cannot_be_read_is_shown_in_the_list_when_i_press_the_button_that_
 
     let press = ChangeInput::ShowWhatIsSaid(toast.about.clone());
     let events = desktop.change.handle(press);
-    let row = RowId::new(ROW);
-    assert!(events.contains(&ChangeEvent::GoesToChangesOf { row }));
+    let change = change_of();
+    assert!(events.contains(&ChangeEvent::GoesToChange { change }));
     assert!(events.contains(&ChangeEvent::ListOpened));
     let row = here(&desktop);
     assert_eq!((row.number, &row.stands), (2, &RowStands::HoldsUp));
@@ -1027,16 +1027,20 @@ fn what_a_toast_shows_me_is_on_the_code_when_changes_open_on_the_overview() {
     let opens_on = OpensOn::Overview;
     desktop.run(ChangeCommand::OpenChangesOn { opens_on });
     let on = desktop.change.on().cloned().expect("I am at a change");
-    let show = |row: &str| ChangeInput::Show {
-        subject: Subject::one(RowId::new(row), on.clone()),
+    let show = |row: &str, change: &ChangeRef| ChangeInput::Show {
+        subject: Subject::one(RowId::new(row), change.clone()),
         by: SelectedBy::Me,
     };
-    desktop.change.handle(show("row:another"));
+    let another = ChangeRef {
+        branch: "another".to_owned(),
+        ..on.clone()
+    };
+    desktop.change.handle(show("row:another", &another));
     assert!(desktop.change.overview().is_some());
 
     let press = ChangeInput::ShowWhatIsSaid(toast.about.clone());
     desktop.change.handle(press);
-    desktop.change.handle(show(ROW));
+    desktop.change.handle(show("row:moved", &on));
     assert!(desktop.change.overview().is_none());
     assert!(desktop.change.stamps().list.is_some());
 }

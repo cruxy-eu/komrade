@@ -538,6 +538,11 @@ async fn a_question_leaves_once_its_agent_went_on_and_stays_while_that_is_not_kn
     assert_eq!(served.me().list().await.unwrap().questions.len(), 1);
 
     let mut stream = served.me().follow().await.unwrap();
+    // A question that is over before the stream says its first state leaves with no change.
+    let StreamMessage::Snapshot(first) = stream.next().await.unwrap() else {
+        panic!("a stream begins with a snapshot");
+    };
+    assert_eq!(first.state.questions.len(), 1);
     served.said.0.lock().unwrap().0 = StillAsks::WentOn;
     let over = loop {
         if let StreamMessage::Change(change) = stream.next().await.unwrap()

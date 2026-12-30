@@ -7,7 +7,7 @@ use komrade_hq_questions::{
     QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, RowView, Shown,
     Undoing, fixtures, words,
 };
-use komrade_hq_shell::{Focus, Timestamp};
+use komrade_hq_shell::{Focus, Timestamp, Zone};
 use komrade_kernel::SessionId;
 use komrade_questions_api::{
     self as api, How, LogPage, Over, Pick, QuestionsChange, ReadLog, Sent,
@@ -30,8 +30,8 @@ fn number(answer: usize) -> Vec<PartGiven> {
 }
 
 /// A question of one part, or of more, to which I answered 1.
-fn zone() -> chrono::FixedOffset {
-    chrono::FixedOffset::east_opt(0).unwrap()
+fn zone() -> Zone {
+    Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap())
 }
 
 fn over(parts: usize) -> Over {
@@ -110,6 +110,7 @@ fn in_a_workspace() -> Place {
 /// I am at this question in `Decided`, and its session is there.
 fn at_it(over: Over) -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     let all = StreamMessage::Snapshot(Snapshot {
         run: RunId::from_random_bits(0),
         revision: Revision::new(1),
@@ -249,6 +250,7 @@ fn that_no_agent_reads_my_answer_is_said_once_for_each_answer() {
         }))
     };
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(
         QuestionsInput::Said(StreamMessage::Snapshot(Snapshot {
             run: RunId::from_random_bits(1),
@@ -283,6 +285,7 @@ fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
         open
     };
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(-100)), at(-100));
     state.handle(
         QuestionsInput::Open(vec![is_open("a"), is_open("b")]),
         at(-100),

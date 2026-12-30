@@ -309,11 +309,20 @@ fn replace_standing(path: &Path, standing: &AgentStanding) -> Result<(), AgentFi
     };
     let text =
         toml::to_string(&Written::from(standing)).map_err(|error| failed(error.to_string()))?;
-    replace(path, &text)
+    replace(path, &text, Keeps::WhileTheMachineRuns)
+}
+
+/// What a file is to outlast.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Keeps {
+    /// It is written with every hook, and says nothing any more once the machine started again.
+    WhileTheMachineRuns,
+    /// It is on disk before anybody goes on.
+    WithoutPower,
 }
 
 /// Puts `text` in place of the file at `path`, which nobody ever sees half written.
-pub(crate) fn replace(path: &Path, text: &str) -> Result<(), AgentFilesError> {
+pub(crate) fn replace(path: &Path, text: &str, keeps: Keeps) -> Result<(), AgentFilesError> {
     let next = path.with_extension("next");
     let written = OpenOptions::new()
         .write(true)
@@ -321,8 +330,19 @@ pub(crate) fn replace(path: &Path, text: &str) -> Result<(), AgentFilesError> {
         .truncate(true)
         .mode(0o600)
         .open(&next)
-        .and_then(|mut file| file.write_all(text.as_bytes()))
-        .and_then(|()| std::fs::rename(&next, path));
+        .and_then(|mut file| {
+            file.write_all(text.as_bytes())?;
+            match keeps {
+                Keeps::WhileTheMachineRuns => Ok(()),
+                Keeps::WithoutPower => file.sync_all(),
+            }
+        })
+        .and_then(|()| std::fs::rename(&next, path))
+        .and_then(|()| match (keeps, path.parent()) {
+            // The new name is in the directory.
+            (Keeps::WithoutPower, Some(directory)) => File::open(directory)?.sync_all(),
+            (Keeps::WithoutPower, None) | (Keeps::WhileTheMachineRuns, _) => Ok(()),
+        });
     written.map_err(|error| disk(path, &error))
 }
 

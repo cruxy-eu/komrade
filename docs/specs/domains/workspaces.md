@@ -496,7 +496,7 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Field | Meaning |
 |---|---|
 | Name | Its name in its project, with its folders. |
-| Title | What it is about, in a few words. It starts as its prompt, shortened, or as its name when it was adopted, and I may change it. `komrade workspace show` says it, `komrade workspace list` does when it is not the name, and words of it find the workspace. HQ and the picker [show the name](changes.md#what-the-workspaces-state). |
+| Title | What it is about, in a few words. It starts as its prompt, shortened, or as its name when it was adopted, and I may change it. One that I type is a line of 60 characters at most, without a control character. One that was kept before that was so is still read. `komrade workspace show` says it, `komrade workspace list` does when it is not the name, and words of it find the workspace. HQ and the picker [show the name](changes.md#what-the-workspaces-state). |
 | Prompt | What it was started with. Absent for an adopted workspace. |
 | Repositories | The repositories it touches, each with the branches of its stack, and the branch that the lowest one was started from when that was not the default branch. |
 | Placement and binding | What it asked for, and the machine it was bound to. |
@@ -983,9 +983,12 @@ Invariants:
 
 - It has one worktree for each repository it touches, and never two of one repository.
 - No two of its repositories have one name, also not in another case: the worktree of each is named after it.
+- The directory of one with several repositories holds their worktrees, and is none itself.
+- A repository joins it only while its worktrees are all made, and it is neither archived nor being removed.
 - Each of its repositories is one of its project's.
 - Its name is unique in its folder of its project, and was never used there before.
 - It is bound once, and its binding never changes.
+- It is placed at its address once, and the moment of that never changes.
 - Its parent is in a project of the same factory, and it is not its parent's ancestor.
 - A branch of a repository belongs to one workspace of its project at most.
 

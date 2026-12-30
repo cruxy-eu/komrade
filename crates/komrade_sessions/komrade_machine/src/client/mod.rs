@@ -509,8 +509,8 @@ impl<C: Context> Client<C> {
     ///    uncommitted changes or unpushed commits.
     /// 2. **Worktree** — Removes it. Skipped when its directory is gone, and for a session that was handed its
     ///    directory, or whose worktree was adopted as a workspace: that stays and is not checked.
-    /// 3. **Session** — The sessions forget it, and end its terminal last,
-    ///    sending the caller to the lobby first when they are in it.
+    /// 3. **Session** — Its terminal ends, once the caller is sent to the lobby when
+    ///    they are in it, and the sessions forget it last.
     pub async fn remove_session(
         &self,
         query: &str,

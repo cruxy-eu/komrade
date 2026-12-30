@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use komrade_hq_shell::{
     Failure, Focus, MenuAt, MenuCommand, MenuLine, NewSession, OpenWorkspace, Over, Page, RowId,
     Screen, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput, StartAnswer,
-    TOLD_FOR, Tab, TabCommand, TabsEvent, Timestamp, WorkspaceKind,
+    TOLD_FOR, Tab, TabCommand, TabsEvent, Timestamp, TypedIn, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
 
@@ -141,7 +141,8 @@ fn a_shell_stays_behind_once_i_went_elsewhere() {
         ShellInput::WentToTheList,
         ShellInput::Focused(Focus::Text),
         ShellInput::Focused(Focus::TextInPlace),
-        ShellInput::Typed,
+        ShellInput::Typed(TypedIn::TheSession),
+        ShellInput::Typed(TypedIn::AField),
         ShellInput::Command(ShellCommand::Tabs(TabCommand::Enter)),
     ];
     for input in elsewhere {
