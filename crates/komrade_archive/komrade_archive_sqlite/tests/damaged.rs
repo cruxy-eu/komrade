@@ -11,7 +11,7 @@ use komrade_walkie_talkie::{Holder, MailStore, MailStoreError, MailStores, Reque
 /// The size of a page of the database.
 const PAGE: usize = 4096;
 
-/// An archive at `database` that opens, and has nothing sound after its first page.
+/// An archive at `database` that opens, and of which no table can be read.
 async fn damaged(database: &Path) -> SqliteArchive {
     drop(SqliteArchive::open(database).await.expect("it opens"));
     let path = database.to_str().expect("a path of text");
@@ -22,13 +22,21 @@ async fn damaged(database: &Path) -> SqliteArchive {
         .await
         .expect("the log is written into the file");
     while written.next().await.expect("a row").is_some() {}
-    drop((written, connection));
+    // The list of the tables is on more pages than the first one, and an archive without it does not open.
+    let mut listed = connection
+        .query("SELECT rootpage FROM sqlite_schema", ())
+        .await
+        .expect("the list of the tables");
     let mut file = fs::read(database).expect("the file");
-    assert!(file.len() > PAGE);
-    file[PAGE..].fill(0);
+    while let Some(row) = listed.next().await.expect("a row") {
+        let page: i64 = row.get(0).expect("the first page of a table");
+        let page = usize::try_from(page).expect("the number of a page");
+        file[(page - 1) * PAGE..page * PAGE].fill(0);
+    }
+    drop((written, listed, connection));
     fs::write(database, file).expect("written");
     let archive = SqliteArchive::open(database).await;
-    archive.expect("its first page is sound")
+    archive.expect("its list of the tables is sound")
 }
 
 #[tokio::test]

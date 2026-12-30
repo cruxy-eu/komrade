@@ -38,9 +38,18 @@ Review works that out for the local head and for the pushed head, each by itself
 
 - **Reading sets the mark to the head I had on the screen.**
   Opening a change reads it, when the [setting](hq.md#settings) says so.
-  Otherwise viewing its last file or marking it as seen does.
+  Otherwise viewing its last file does.
   The app sends `mark-read` in each case, so the setting stays a matter of the app.
   Review saves the marks, and says `ChangeRead`, with the change and that head.
+- *Assumed*: **marking a change as [seen](#seen-mark) reads it too**, up to the same head, whatever that setting says.
+  I have seen all of it, so no commit of it is new to me.
+  The app sends `mark-read` for that as well, once review has the seen mark.
+- **Seeing a change never takes the read mark back.**
+  The screen can have an earlier head than the one I read up to, as when the new one could not be fetched.
+  So that `mark-read` says that the mark only goes forward, and review asks its clone which of the two is later.
+  When git cannot tell, as after a rebase, the mark goes to a head that the change has now, and not to one from before.
+- **An undo takes the read mark back only from where it left it.**
+  Its `mark-read` or `mark-unread` names that commit, and review leaves a mark that is at another one by then.
 - **I can mark a change unread again.**
   `mark-unread` removes its read mark, and review says `ChangeMarkedUnread`.
   Every head of the change is unread again.
@@ -77,6 +86,10 @@ The seen mark is the state up to which I have looked.
 - **It keeps no diff.**
   A mark that names a head that its clone lost is as no mark: everything is new.
   A [review](#reviews) must not be lost that way, so a review keeps its diff.
+- **A head that review does not hold any more can be marked too**, when its clone has it: undoing sets the mark back to a head from before.
+  Review looks for it there first, with no network, and a head that the clone lacks is refused.
+- **What I do last with it stays.**
+  While the clone is asked, whatever else is asked about the seen mark of the change waits, so an answer that comes late never puts an old head in the place of a new one.
 - **Without one, everything is new.**
 
 ### Viewed mark
@@ -84,7 +97,15 @@ The seen mark is the state up to which I have looked.
 A file is viewed when I said so, with `V`.
 The mark keeps a hash of the file's patch at that moment.
 A file whose patch changed since is not viewed any more, whatever its name is.
+Where its lines are, the function that git finds around them and the names git gives to its content are no part of the hash of a text, so a file stays viewed on a newer base for as long as the lines around each change are the same.
+So does a file in which a change moved to another place that has the same lines around it.
+A file has one mark, whichever head I viewed it at.
+So when its patch is another one at the other head, viewing it there takes it off here.
+*For later*: a mark for each head.
+Of a text that is no UTF-8 those names are a part, as of a picture, because the bytes that the diff lost are in neither.
 Review says `FileViewed` when I set it, and `FileMarkedUnviewed` when I take it back.
+Setting it names the head that was on the screen and the commit it was compared with: when review holds something else by then, nobody viewed what that has, and it is refused.
+A mark of a file whose patch changed since stays until I set it again or take it back.
 
 Each mark has an event for setting it and one for taking it back, in one pattern.
 Undo sends the operation that takes a mark back, and an event for one half of a pair would be a trap.
@@ -94,14 +115,21 @@ Undo sends the operation that takes a mark back, and an event for one half of a 
 Review keeps the marks in the [archive](#the-archive): one database.
 It writes them when a mark changes, in the same step that says the event, and reads them once when it starts.
 A store is no listener: a mark that was said and not saved would be wrong after a restart, so saving is review's own duty.
+A mark that cannot be saved is set all the same, and holds until the daemon stops or the next mark of that change is saved, since all of them are saved as one.
+My [review log](#review-log) is stricter, and says that it was not kept: without a mark I see something once more, and nobody can write my words again.
+Marks that are there and cannot be read are left as they are: what I mark in that run is not kept, because a read mark, which opening a change sets, would take the place of all that I have seen and viewed of it.
 The commits that a mark names stay in review's clone for as long as the mark does.
 
 The marks of a change go when the change has been gone for `review.keep_marks`, 30 days until someone sets it.
 
-- **The days count from `ChangeLeft`**: the moment that no worktree of a workspace had its branch and no forge an open pull request of it any more.
-  Review notes that moment with the marks, and takes it away when the change is known again.
-- **Marks of a change that left while no daemon ran count from the first statement of the workspaces in the next run**, unless they hold an earlier moment.
-  By then review holds what each forge last said too, so a change that is not known then is gone.
+- **A change is gone once review can tell**: no worktree of a workspace has its branch and no forge an open pull request of it, every source of checkouts has looked everywhere, and the forge of the repository has answered in this run.
+  Until then nothing is noted and no mark goes, also when its days are over.
+  At the start of the daemon the workspaces are found one after the other, and what is not found yet is not gone.
+  While its forge cannot be asked or is switched off, the marks stay.
+- **The days count from the moment that review could tell.**
+  Review notes it with the marks, and takes it away when the change is known again.
+  A change that left while no daemon ran is noted in the next run, unless its marks hold an earlier moment.
+- **My [review log](#review-log) goes by the same rule**, since neither can be had again.
 - **Review looks at the time when it handles an input**, and sets no timer for it.
 
 No head and no unread is kept: both are worked out.
@@ -115,6 +143,7 @@ The content of a change is everything about it that the inbox leaves out.
 | **Commits** | Each commit from the base to the head. | Git. |
 | **Files** | Each changed file, with its path, its old path when it was renamed, what happened to it, the lines added and removed, and its patch. | Git. |
 | **Description** | The text of the pull request. | The forge. Without one, the prompt its workspace was started with. |
+| **Opened** | Who opened the pull request, and when. | The forge. |
 | **Checks** | Each check, with its name, its state and its page. | The forge. |
 | **Timeline** | Pushes, comments and merges on the forge, in the order they happened, and my own reviews among them. | The forge, and komrade. |
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |
@@ -122,6 +151,8 @@ The content of a change is everything about it that the inbox leaves out.
 - **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
   A [local head](changes.md#heads) is the branch of a worktree, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
+  What the forge said last stays until it says more: while it is asked again, when it does not answer, while it is switched off, and in the next run of the daemon.
+  A pull request that I look at is read again when its forge delivers it as another one, also when somebody only wrote a comment, and once for each delivery.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
   Content of an older state is of no use for the files and is dropped.
@@ -133,11 +164,23 @@ The content of a change is everything about it that the inbox leaves out.
   The app shows each part as soon as it is there, and waits for none.
   When the screen closes, review stops reading for that change.
 - **Opening is instant when the content is there.**
-  Review fetches the heads of unread changes ahead, the newest first, as many as `fetch_ahead` says: 10 until someone sets it.
-  A local head costs no network, and does not count against that number.
-  It does so only while someone follows the inbox.
-  [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
-- **Review keeps the content of a bounded number of changes**, the ones opened last.
+  Review fetches the heads of unread changes ahead, the one that changed last first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  It is a [setting of the daemon](changes.md#githubs-feed).
+  It does so while someone follows the inbox, and also with no app open while the daemon [keeps review current](../architecture/fleet.md#active-and-idle).
+- **What is fetched ahead is worked out at each delivery of a forge.**
+  Of the unread changes of every forge together, the ones that changed last are due, as many as the setting says: each of them whose pushed head was not fetched yet is.
+  One that I read leaves its place to the next one at the next delivery, of whichever forge.
+  A forge that is [switched off](changes.md#a-forge-that-is-switched-off) is not fetched from, and its changes take the place of no other.
+- **A local head costs no network, and does not count against that number.**
+  Each unread one is fetched as soon as its source states it, and at once when someone begins to follow the inbox.
+- **What could not be fetched ahead is asked for again after a minute, and then ever longer apart**, up to an hour, whatever is delivered meanwhile.
+  Once the head is there, that begins anew.
+  When I open the change its head is asked for at once.
+- **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most, and for none when its head is there.
+- **Fetching ahead reads no diff.**
+  The commits are in the clone, and [counted](#read-mark) from the read mark.
+  The diff is read when I open the change.
+- **Review keeps the content of a bounded number of changes**, the ones read last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
 
@@ -167,13 +210,43 @@ A line that the second adds or removes and the first does not is new.
 It compares what the change holds, not the commits in between.
 A rebase onto a newer base therefore shows nothing as new, and a force-push by an agent shows only what the agent changed.
 
+- **Lines are compared within one file, and where they stand in it.**
+  A line that moved past others is new where it is now, whether the change made those or leaves them alone.
+  A line that is there twice now, and was there once, is new once.
+  A line whose line end changed is new, and so is a last one that lost its newline.
+- **On the same base, the numbers of its lines say where something stands.**
+  On a newer one, the lines around it do, above and below, up to the first with a word in it: a brace is everywhere.
+  When they are other ones on either side, the line is new, since one line too many is better than one that nobody is shown.
+- **A line that is no UTF-8 is there as before only in the same file.**
+  Its bytes are lost when the diff is read, so an `é` that became an `è` looks the same, and only the name git gives to the content says that it is not.
+- **A file is the one with the same path at my seen mark**, or the one that was made out of the same file of the base when the change gave it another name since.
+- **What has no lines can be new too.**
+  A file is new, with no new line, when the change gave it another name or mode since, when it deletes what it had only emptied, or when the file is no text and has other content.
+  So is one that the change makes out of another file than before, or renames where it was a copy: the other file is gone then, and nothing else says so.
+- **A file is never compared for minutes.**
+  Its lines that are left when the work is too much count as new: a file of that size was made by a tool.
+
 | The app shows | Meaning |
 |---|---|
-| **New** | Only the new files, and in them the new lines with a yellow edge. The default. |
+| **New** | Only the new files, and in them the new lines with a yellow edge. The default. A file with [something of mine that was not sent](hq.md#what-is-new-and-what-i-viewed) is there too. |
 | **All** | Every file. New lines keep their yellow edge. |
 | `2 of 3 new` | Where I am among the new files. |
 
+The app works out none of this: it is told, with the files, how I stand with them.
+
+| It is told | So it can show |
+|---|---|
+| The new lines of each file, the added and the removed ones | The yellow edge, on a removed line too |
+| That a file is new with no new line | The file under **New**, with what became of it in the place of lines |
+| The files that left the change since | Their paths under **New**: they have no diff any more |
+| The files that I viewed as they are now | `6 of 14 viewed` |
+| That the two diffs are being compared | Every file, with nothing marked as new yet |
+| That all of it is new, since I have not seen the change | Every file, and no seen mark to take back |
+| That all of it counts as new, since review's clone lost what I saw | The same, with the reason, and a seen mark that can be taken back |
+
 Both diffs are read in review's own clone, so this works with no forge and no network.
+It is worked out while someone has the change open: when its files are there, and again when I set my seen mark to another state.
+The files are shown before that, and are marked once it is known.
 
 ## Reviews
 
@@ -221,6 +294,49 @@ A thread is a conversation on one place of a change: a part of a line, a line or
 It holds comments, and it is open or resolved.
 A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
 
+The first comment is mine, and what comes after it is a **reply**: words of mine, or of a session.
+
+- *Assumed*: **an agent's answer is in the thread, under its line, and not also in the mail.**
+  One answer is in one place, and each line has its own.
+  Until HQ shows threads it is [in the mail](#what-an-agent-does-with-stamps).
+  The mail is for what is about no single comment.
+- *Assumed*: **an answer resolves nothing.**
+  I resolve the thread, or write back, and then it waits for the agent again.
+- *Assumed*: **my reply goes with `⇧T`**, [as every comment of mine](#sending-stamps), and not at once.
+  I have one reply in a thread at most that was not sent, and another one changes it.
+- *Assumed*: **a thread that is resolved takes no reply of mine.**
+  I ask for it again instead.
+  When an agent resolves it while my reply waits, the reply is sent all the same, and the thread is open again: my words are never lost.
+  An agent that resolves it by the number of my reply has read that, and then it stays resolved.
+  I do not resolve a thread myself while a reply of mine waits there: I send it or take it off first.
+- *Assumed*: **a thread with a reply does not resolve itself.**
+  It is a conversation, so only an agent or I end it.
+- *Assumed*: **only I write suggestions.**
+  An agent changes the code itself.
+- *Assumed*: **a suggestion is on whole lines of the file as the change has it**, and not on old lines or on a part of a line.
+  It has at least one line and 4,000 characters at most: the stamp Delete takes code out.
+- *Assumed*: **a suggestion has no stamp**, and my words beside it when I have some.
+  On one place, the last of the two that I give takes the place of the other, and my words stay.
+- *Assumed*: **a suggestion never resolves itself**, also when its lines are in the file: the agent resolves it, or I do.
+- **A reply is words alone**: no stamp, and no place of its own.
+  It has a number as every comment does, and any number of a thread names it.
+- **What was never sent takes no reply.**
+  I change its words instead.
+- **A session replies only where it may [resolve](#what-an-agent-does-with-stamps).**
+  What it says twice in a row is there once, so a command whose answer was lost can run again.
+- **My reply stands after the answers that came before it was sent.**
+  When it goes out or I write it again, and answers came since, it moves below them and has a new number.
+- **A thread takes 100 replies at most**, and one has 4,000 characters, as my own words have.
+  The answers of sessions on one change have 200,000 characters together, and then a session is told to say the rest in the mail.
+  My replies do not count for that, so agents never use up what I can write.
+- **On a change that is gone, a session still replies, and I do not**: mine would not be sent.
+  One that I wrote before and did not send can be taken off there.
+- **The row of a change says how many of its threads wait for me**: a session had the last word there, and they are not resolved.
+  The number goes down when I reply or resolve, and not when I look, and it makes nothing unread.
+  It is there after a restart too, before anybody looks at the change.
+- **Where an agent reads what another one answered, it says that these are no words of mine.**
+  It reads the first comment, the last reply before mine and how many are left out.
+
 ### Stamps
 
 A stamp is a comment whose words are ready: I press one key, and the agent reads a whole sentence.
@@ -239,7 +355,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
 | **Overdone** | A change | This is more than the task needs. Do the same with less: fewer lines, no extra layer, no case that cannot happen. |
 | **Rename** | A change | The name here is wrong or unclear. Choose one that says what it is, and use it everywhere. |
 | **Test** | A change | Is this tested? If it is, name the test. If not, write one that fails without it. |
-| **Why?** | Words | Why is this here, and why in this way? Answer in a few sentences. Do not change it. |
+| **Why?** | Words | Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it. |
 | **Prove it** | Words | Show that this works. Run it, and say what you ran and what came out. Change nothing. |
 | **Keep** | Nothing | This is right. Leave it as it is while you change the rest. |
 
@@ -250,6 +366,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
   It is the same comment, so my words stay.
   When the text there is another one than the comment was written on, it is a new comment, and the old one goes.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
+  Which one is there goes by the head of now: a stamp that I set right after a push waits until every thread is placed on it.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
   That is when every line it is on was taken out.
@@ -266,10 +383,11 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when its agent did not.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **Delete resolves itself** once nothing stands in its place any more: its file is gone, or it has no place any more and the lines around it stand together, with nothing but blank lines between.
+- *Assumed*: **Delete resolves itself** once it is [gone](#where-a-thread-sits) at the head that it was written at: nothing stands in its place any more.
   On a part of a line that is when nothing is left between what stood before it and after it.
-  When its text was only changed it is [outdated](#where-a-thread-sits), and stays.
-- *Assumed*: **Put back resolves itself** once the change does not take its lines out any more.
+  When its text was only changed, or its place is not clear, it is outdated, and stays.
+  So does one in a file that the change made and that is not there now, and I resolve it.
+- *Assumed*: **Put back resolves itself** once the change does not take its lines out any more, at the head that it was written at.
 - **One that resolves before it was sent goes**, and is not sent.
   No other stamp does, as a new name can be a bad one too: it waits for its agent, or for me.
 - *Assumed*: **Keep asks for nothing**, and is resolved once all that it was sent with is.
@@ -280,13 +398,14 @@ A thread is anchored to what I saw when I wrote it.
 
 | The anchor holds | Example |
 |---|---|
-| The commit, and the state of the diff, it was written on | `4be1c07…` |
-| The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
+| The file, with the name it has at the base, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
 | The lines, of each side that it is on | 46 to 49 |
 | The columns, when it is on a part of a line | 9 to 12 |
 | The text of those lines, and of the three before and after them | `Err(RecvError::Lagged(_)) => {` … |
-| Whether that text stood in the file more than once | No |
+| What told this place apart in the file, and how often the lines before it and after it stood there | The text stood once |
 
+The thread holds the head and the base that it was written on, and a hash of its file on each side that it is on, and the anchor does not.
+An anchor has a greatest size: 1,000 lines, and 128 KiB of text on each side.
 The columns count code points from 1, and a tab is one.
 An unchanged line is on both sides, and its anchor names the new one.
 
@@ -296,27 +415,57 @@ It reads both in [its own clone](changes.md#reviews-own-clone), and the patch on
 
 1. The file was renamed: the thread follows it.
 2. The text stood in the file once, and does so now: the thread is there, also when that is elsewhere.
-3. It stood or stands there several times: the thread is at the one place that has the same three lines before it, or after it.
-4. Otherwise the thread is **outdated**, also when the place is not clear, so it never jumps to another copy.
+3. It stood or stands there several times: the thread is at the one place that has the same three lines before it **and** after it.
+   Nothing else stood between those lines when the thread was written, whatever its text was, and nothing else does now.
+   Where the file started or ended next to it, it has to start or end there.
+4. Otherwise the thread is **outdated**.
    The overview lists it with the text it was written on, and the diff does not show it.
+5. It is **gone**, and not only outdated, when nothing stands in its place.
+   Its text is nowhere in the file, with no other indentation either, and the lines around it stand together, with nothing but blank lines between.
+   They did so nowhere when the thread was written, and neither those before it nor those after it stand there more often than then: its own text may have become the same as they are.
+
+**When it is not certain, it is outdated**, so it never jumps to another copy.
+A thread that is outdated costs me a look, and one that jumps, or a Delete that resolves itself, costs me code.
 
 - **A line that the diff does not have is not gone.**
   Its thread is in the list, and on the code in [the whole file](changes.md#the-whole-of-one-file).
+- **A thread is not placed again while its file stays as it is.**
+  That is the file it was written on, and not the one of the last head, so it comes out the same after a restart.
+- **Two things cannot be told from the file.**
+  A text that stood once, and that went from there while another one like it was written elsewhere: the thread is on that one.
+  Code that was moved to another file, or moved and changed at once: it is gone from its place.
+- **On old and new lines, the new ones decide.**
+  Old lines that are not there any more are left out.
+- **A file that is not there any more is gone, unless the change makes another one.**
+  It may be split, or moved with so many changes that git calls it deleted and added.
+- **A file that the change made, and that is not there now, is outdated and never gone.**
+  The diff shows a new file, and cannot say that it had another name before.
 - **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
-  Every thread in it stays as it was.
-- **A pull request shows what was pushed**, so its threads move once the agent pushed, and not when it commits.
+  Every thread in it stays, and it is not known where it is now: nothing takes it out, it resolves nothing, and it is not sent.
+  What I do that needs its place is refused, and says why.
+- **A thread is placed in the files of the head that I look at.**
+  At what was pushed, threads move once the agent pushed, and at [what is here](changes.md#a-branch-with-no-pull-request) with each commit.
+- **A thread keeps which head it was written at**, and only the files of that one say that there is nothing left to do for it.
+  A line that only a local commit has is not in what was pushed, and nobody took it out.
+  At the other head its thread is placed, and nothing more: it stays in my draft, or open.
+- **When both heads are one commit, either decides.**
+  A push makes them one, so what I wrote at a local commit is settled in the pushed files as well once the agent pushed its work.
+- **When its head is gone, nothing settles it by itself.**
+  A worktree that was removed may have had commits that nobody pushed, so such a thread stays until I or an agent resolve it, or I take it off.
 
 An outdated thread is how I see that something was done about a comment.
 It stays open until I or an agent resolve it, or until its [stamp](#stamps) does so itself.
 
 A thread on a part of a line needs one more answer when that line is another one now.
-The line that took its place is the one that stands between the same lines around it.
-*Assumed*: the first of these that fits decides.
+The line that took its place is the one that stands between the same lines around it, where no other one did when the thread was written.
+A part that was a whole word is found as a whole word alone, so `id` is not in `uuid`.
+The first of these that fits decides.
 
-1. What stands before the part and after it is the same: the thread is on what stands between them now.
+1. What stands before the part and after it is the same, with a letter, a digit or `_` in it: the thread is on what stands between them now.
+   Blanks and punctuation stand around anything, so with those alone this rule does not decide.
    When the old text is in there once, it is on that alone.
    So a stamp on a name goes along to the new name.
-   When nothing stands between them, the part is gone and the thread is outdated.
+   When nothing stands between them, the part is gone.
 2. The old text is in the line as often as before: the thread is on the same one of them, counted from the left.
    When it is in there once, it is on that one.
 3. Otherwise the thread is outdated.
@@ -350,7 +499,8 @@ The comments of the draft that have no stamp go along.
 
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
-- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent to [reply once](#what-an-agent-does-with-stamps), when it is through.
+- *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent for [no report](#what-an-agent-does-with-stamps).
+  It [wakes an agent that is idle](walkie-talkie.md#who-is-woken), because I wrote it.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
@@ -359,14 +509,15 @@ The comments of the draft that have no stamp go along.
   It says how much is left out.
 - **Words that I spoke are marked as spoken**, because a name in them may be spelled wrong.
 - **A stamp that is outdated before I send it** is sent all the same, with the text it was on, and says that this is not there any more.
+  One that I wrote on what is here, and that is not in what was pushed, says that while the pushed commits are shown.
 
 ```
 2 stamps on komrade#104, at 4be1c07.
 Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.
-Do what each stamp says, and change nothing else. Skip what is resolved already.
-Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change komrade#104 <number>`.
-When that is refused, go on and say so in your reply.
-Reply once when you are through: what the stamps ask you to say, and which ones you did not do and why. Leave those open.
+Do what each of them says, and change nothing else. Skip what is resolved already.
+Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
+Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
+Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
     | let data = self.feed.snapshot();
@@ -379,7 +530,7 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
     | if self.waiting.len() == self.limit {
     |     return Err(BacklogFull);
     | }
-    Why is this here, and why in this way? Answer in a few sentences. Do not change it.
+    Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it.
     I said: does anyone ever reach this
 ```
 
@@ -387,33 +538,49 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
+- **The first line of the text is the subject of the message**, and the rest its body.
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
+  A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
+  When one window learned that it was refused and another one sent it after that, it was sent, and does not go again.
 - **When the app does not learn how it ended, nothing ended.**
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
+  That needs neither the files nor the pull request, so it can end after that was closed.
+  It needs no workspace either: it goes to the address that it was taken for, because only the mail knows whether it went before.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
+- **One comment whose file cannot be read holds up the message of its change**, because nobody knows where it is now.
+  The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
+  The other changes of the workspace go all the same.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
-  The ID of a request is a `RequestId`, which moves from the Walkie Talkie to `komrade_kernel`, so review names no other feature.
+  The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.
 
 ### What an agent does with stamps
 
-**It does what a stamp asks, and marks it resolved**, as any review comment.
+**It does what a stamp asks, and marks it resolved**, as any review comment, unless the stamp asks for an answer.
 I see that in the code, so a stamp has no answer of its own.
 
-- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and resolves the stamp.
+- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and leaves the stamp open.
+  I resolve it when I have read the answer.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
 - *Assumed*: **all of that is one text**, the reply to that message.
-  When there is nothing to say, it says that it is through.
+  When there is nothing to say, it sends none: nobody asks an agent for a report.
 - *Assumed*: **it resolves with a command**, `komrade stamp resolve`, which the message gives whole.
+  It names the change by its repository and its branch, so it needs no pull request.
+  When the name of the branch has a character that does not show, the message says so in place of the command, and I resolve what it did: what stood there would name another branch.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
-- *Assumed*: **a session resolves only what was sent**, and what is [on its way](#stamps) too.
+  No other comment ever has it, also when the branch went and came back.
+  An agent that names one that is not there any more hears that nothing is left to do for it.
+- *Assumed*: **a session resolves only what was sent to it or to its workspace**, and what is [on its way](#stamps) there too.
+  Any session of the workspace may, so another one can go on with the work.
+  The log keeps the address that each comment was sent to.
+  A session that was renamed after stamps went to its own address is refused.
   It knows the number, so the message arrived. That ends the sending of this one alone.
 - *Assumed*: **the log keeps who resolved a stamp**, and when it was not done I can [open it again](hq.md#the-list-of-stamps).
   That makes a new stamp in my draft, with the same place, kind and words and a number of its own, and the old one stays resolved.
@@ -514,6 +681,11 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 10 | [The journal](journal.md#retention): each entry, and what tells this journal from every other one. |
 | 11 | [The questions](questions.md#what-is-kept), open and over. |
 | 12 | Mail without questions and answers. The mail of version 11 is let go, as before, and the journal calls what was sent a note where it was a question, its answer or what closed it. |
+| 13 | [What I wrote about each change](#review-log), with since when the change is gone. |
+| 14 | Questions that are over can have [another answer](questions.md#another-answer). Nothing that is there changes. |
+| 15 | [What I have seen of a change and which files I viewed](#marks-of-a-change), in the document of its marks. No table changed: a build from before would read such a document and write it back without them. |
+| 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
+| 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -608,6 +780,9 @@ Invariants:
 - It never changes: another diff has another state, and is another root.
 - Its identifier is the hash of its patches, so the same diff is kept once, whoever names it.
 - It is dropped when no review names it.
+  The review logs say which are named, and the diff itself does not.
+- What is kept is read back only when its patches still have that hash.
+  Anything else was damaged, and saving the same diff again mends it.
 
 A diff is a root of its own because it is large and shared.
 A review log that held its diffs would write megabytes to add one comment, and two reviews of one state would keep it twice.
@@ -620,9 +795,9 @@ Everything I wrote about one change.
 |---|---|
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
-| **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), and when each was written. |
-| **Store** | `ReviewStore`: load one root, save one root, remove one root. |
+| **Entities** | `Review`, `Thread`, `Comment` and `Reply`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
+| **Store** | `ReviewStore`: list which logs are kept, load one root, save one root, note since when its change is gone, remove one root. |
 
 Invariants:
 
@@ -633,9 +808,12 @@ Invariants:
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
 - A review, a thread and a comment keep their numbers, and a number is not used again.
-- A comment has a stamp, a text or both.
+- A comment has a stamp, a text or both, and a reply has a text.
+  A thread that was not sent has none, and one reply of mine at most waits to be sent.
 - One place has one stamp at most that was not sent.
+  There are two when the mail refused one and its place has another one by then, because neither may be lost.
 - One request is on its way at most, and it does not change until it ended.
+  The one that ended last is not used again.
 - A comment that is on its way or was sent does not change.
 - A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.
@@ -652,10 +830,18 @@ A log is small, so loading and saving it whole costs nothing that matters.
 - **It is saved at the speed I type.**
   One comment is one save of one small root.
 - **A log ends with its change.**
-  It is dropped some time after its branch is gone, so no log grows for years.
+  What I wrote is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  Only its last numbers stay, for good: when the branch comes back, an old message to an agent names no new comment.
+  Of a log that cannot be read they are lost too.
+  Whether it is gone goes by [the rule of the marks](#where-marks-are-kept): only once review can tell.
+  It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
+- **What I do is said to be there once it is kept**, and not before.
+  When it cannot be kept, nothing is done or taken, and I hear so.
+  Only what resolves by itself stays without that, as it does so again after a restart.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
-Agents that answer in threads, or orchestration that writes its own notes there, would be the first.
+Orchestration that writes its own notes there would be the first.
+Agents that answer in threads are held by the [most that their answers on a change have together](#threads), which bounds what a log grows by without me.
 The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
 Nothing outside review would notice, because the store is the only thing that changes shape.
 

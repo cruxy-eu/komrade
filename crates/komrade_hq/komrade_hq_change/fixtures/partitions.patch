@@ -1,0 +1,16 @@
+diff --git a/gizmos_ui/src/partitions.rs b/gizmos_ui/src/partitions.rs
+index 5c1f0a2..b7d94e1 100644
+--- a/gizmos_ui/src/partitions.rs
++++ b/gizmos_ui/src/partitions.rs
+@@ -4,7 +4,10 @@ use crate::Partition;
+ 
+ /// The partitions of a topic, as the table shows them.
+ pub fn rows(partitions: &[Partition]) -> Vec<Row> {
+-    partitions.iter().map(Row::of).collect()
++    let mut rows: Vec<Row> = partitions.iter().map(Row::of).collect();
++    // The ones that are behind come first.
++    rows.sort_by_key(|row| std::cmp::Reverse(row.lag));
++    rows
+ }
+ 
+ /// One partition.

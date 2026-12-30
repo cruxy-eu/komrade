@@ -15,6 +15,7 @@ mod message;
 mod requests;
 mod scope;
 mod text;
+mod waking;
 mod walkie_talkie;
 
 pub use addresses::{
@@ -26,11 +27,13 @@ pub use contracts::{
     MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage, ScopePage, Since,
 };
 pub use delivery::{
-    AgentProcess, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted, HandedMail,
-    Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
+    AgentProcess, AgentRuns, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted,
+    HandedMail, Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
 };
 pub use events::{Moved, WalkieTalkieEvent};
-pub use mailbox::{Entry, Handed, Mailbox, MailboxError};
+/// What a sender calls one request. It is the kernel's, because review keeps the request of what it hands out.
+pub use komrade_kernel::{RequestId, RequestIdError};
+pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Wakes};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
@@ -45,9 +48,8 @@ pub use requests::{
     Whose,
 };
 pub use scope::{Filed, Scope};
-pub use text::{
-    Body, BodyError, ReplyBody, ReplyBodyError, RequestId, RequestIdError, Subject, SubjectError,
-};
+pub use text::{Body, BodyError, ReplyBody, ReplyBodyError, Subject, SubjectError};
+pub use waking::{KnownWake, Resting, Rests, WaitToWake, Wake};
 pub use walkie_talkie::{
     AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,
     Ticket, ToSend, WalkieTalkie, Wanted,

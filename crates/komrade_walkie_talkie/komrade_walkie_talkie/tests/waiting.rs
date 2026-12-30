@@ -4,7 +4,8 @@ mod common;
 
 use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Arrived, CheckError, CheckMail, Reference, SendMessage, Sought, Then,
+    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, MailStoreError, Reference,
+    SendError, SendMessage, Sought, Then, Writer,
 };
 
 fn replies_to(message: u64) -> Sought {
@@ -190,4 +191,87 @@ async fn mail_that_cannot_be_looked_at_is_never_said_to_be_missing() {
         matches!(mine, Err(CheckError::AddressesNotKnown { .. })),
         "{mine:?}"
     );
+}
+
+fn session(address: &str) -> Writer {
+    Writer::Session { id: address.into() }
+}
+
+#[tokio::test]
+async fn a_message_has_those_look_again_whose_mail_it_is() {
+    let mut mail = Mail::new();
+    for who in [MAIN, API, REVIEWER] {
+        let _ = mail.look_for(agent(who), Sought::Unread).await;
+    }
+    let sends = [
+        (agent(API), "tom"),
+        (Actor::Me, API),
+        (Actor::Me, REVIEWER),
+        (Actor::Me, "kp/0.19/main"),
+        // Nobody reads its mail yet.
+        (Actor::Me, "kp/0.20/docs"),
+    ];
+    for (number, (from, to)) in sends.into_iter().enumerate() {
+        let sent = mail.send(from, note(&number.to_string(), to, "One")).await;
+        sent.unwrap();
+    }
+
+    let expected = [
+        vec![Writer::Me],
+        vec![session(API)],
+        vec![session(REVIEWER)],
+        vec![session(MAIN)],
+        vec![],
+    ];
+    assert_eq!(mail.look_again, expected);
+}
+
+/// The agent took its mail as its turn ended and found none, so whoever waits to wake it does not read any.
+#[tokio::test]
+async fn a_message_to_its_workspace_has_an_agent_look_again_that_was_only_handed_nothing() {
+    let mut mail = Mail::new();
+    let end = common::at(komrade_walkie_talkie::Moment::TurnEnd, "one", 1);
+    mail.take(agent(MAIN), end).await.unwrap();
+
+    let sent = mail.send(Actor::Me, note("1", "kp/0.19/main", "One")).await;
+    sent.unwrap();
+
+    assert_eq!(mail.look_again, [[session(MAIN)]]);
+}
+
+#[tokio::test]
+async fn who_may_read_the_mail_of_a_workspace_looks_again_for_that_of_any() {
+    let mut mail = Mail::new();
+    let known = mail.addresses.clone();
+    mail.addresses = Err(AddressesError {
+        reason: "the fleet does not run".to_owned(),
+    });
+    let _ = mail.look_for(agent(MAIN), Sought::Unread).await;
+    mail.addresses = known;
+    let to_workspace = |request| note(request, "kp/0.19/api", "One");
+
+    mail.send(Actor::Me, to_workspace("1")).await.unwrap();
+    mail.walkie_talkie.handle(Input::AddressesChanged, mail.now);
+    let _ = mail.look_for(agent(MAIN), Sought::Unread).await;
+    mail.send(Actor::Me, to_workspace("2")).await.unwrap();
+
+    assert_eq!(mail.look_again, [vec![session(MAIN)], vec![]]);
+}
+
+#[tokio::test]
+async fn a_message_that_was_kept_although_its_save_failed_has_its_reader_look_again() {
+    let mut mail = Mail::new();
+    let _ = mail.look_for(agent(MAIN), Sought::Unread).await;
+    mail.says_of_a_save = |_| {
+        Err(MailStoreError::Unavailable {
+            reason: "it did not say in time".to_owned(),
+        })
+    };
+
+    let failed = mail.send(Actor::Me, note("1", "kp/0.19/main", "One")).await;
+
+    assert!(matches!(failed, Err(SendError::NotKept { .. })));
+    assert_eq!(mail.look_again, [[session(MAIN)]]);
+    let arrived = mail.look_for(agent(MAIN), Sought::Unread).await;
+    assert_eq!(arrived, Ok(Arrived::Yes));
 }

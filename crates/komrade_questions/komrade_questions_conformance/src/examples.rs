@@ -2,8 +2,9 @@
 
 use komrade_kernel::{ItemNumber, TicketKey};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, OwnWords, Part,
-    PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
+    Advice, AgentStart, Asked, Asker, Change, Choice, Facts, Given, How, KeptQuestion,
+    KeptQuestionError, OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Reached,
+    Sent, Standing, Undoing,
 };
 
 use crate::{first_moment, later, named};
@@ -108,7 +109,7 @@ pub(crate) fn number(answer: usize) -> PartGiven {
     }
 }
 
-fn words(answers: &[usize], words: &str) -> PartGiven {
+pub(crate) fn words(answers: &[usize], words: &str) -> PartGiven {
     PartGiven {
         answers: answers.iter().copied().collect(),
         words: Some(OwnWords::new(words).expect("words")),
@@ -125,6 +126,7 @@ fn ways(question: &Question) -> Vec<(How, Option<Sent>)> {
     };
     let _has_an_example = |how: &How| match how {
         How::Answered
+        | How::InItsMailbox
         | How::InItsTerminal {
             given: Some(_) | None,
         }
@@ -134,6 +136,7 @@ fn ways(question: &Question) -> Vec<(How, Option<Sent>)> {
     };
     vec![
         (How::Answered, sent(1)),
+        (How::InItsMailbox, sent(1)),
         (
             How::InItsTerminal {
                 given: Some(given(question, vec![number(2)])),
@@ -146,6 +149,28 @@ fn ways(question: &Question) -> Vec<(How, Option<Sent>)> {
         (How::NotKnown, sent(1)),
         (How::AskerGone, None),
     ]
+}
+
+/// One that has another answer than the first, four times: one for each way in which that reached somebody or nobody.
+fn changed() -> Result<KeptQuestion, KeptQuestionError> {
+    let question = bare('l');
+    let sent = |answer, seconds| Sent {
+        given: given(&question, vec![number(answer)]),
+        at: later(seconds),
+    };
+    let _has_an_example = |it: &Reached| match it {
+        Reached::NotYet | Reached::ItsSession | Reached::ItsMailbox | Reached::Nobody => (),
+    };
+    let changes = [
+        (sent(2, 6), Reached::Nobody),
+        (sent(1, 7), Reached::ItsSession),
+        (sent(2, 8), Reached::ItsMailbox),
+        (sent(1, 9), Reached::NotYet),
+    ];
+    let changes = changes.map(|(sent, reached)| Change { sent, reached });
+    let first = Some(sent(1, 3));
+    let over = KeptQuestion::new(question, first, Some((How::Answered, later(5))))?;
+    over.with_changes(changes.into())
 }
 
 /// Every example, each with an ID of its own, by which they are in order.
@@ -161,8 +186,8 @@ pub fn examples() -> Vec<KeptQuestion> {
         at: later(2),
     };
     let answered = KeptQuestion::new(question, Some(sent), None);
-    let asked = KeptQuestion::new(bare('i'), None, None);
-    let of_one_that_works_on = bare('j');
+    let asked = KeptQuestion::new(bare('j'), None, None);
+    let of_one_that_works_on = bare('k');
     let of_one_that_works_on = Question {
         asker: Asker {
             standing: Standing::WorksOn,
@@ -173,12 +198,12 @@ pub fn examples() -> Vec<KeptQuestion> {
     };
     let of_one_that_works_on = KeptQuestion::new(of_one_that_works_on, None, None);
     let ways = ways(&bare('b'));
-    assert_eq!(ways.len(), 7, "each has an ID");
-    let over = ('b'..='h')
+    assert_eq!(ways.len(), 8, "each has an ID");
+    let over = ('b'..='i')
         .zip(ways)
         .map(|(it, (how, sent))| KeptQuestion::new(bare(it), sent, Some((how, later(5)))));
     let all = std::iter::once(answered)
         .chain(over)
-        .chain([asked, of_one_that_works_on]);
+        .chain([asked, of_one_that_works_on, changed()]);
     all.map(|it| it.expect("a question to keep")).collect()
 }

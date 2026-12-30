@@ -2,16 +2,22 @@
 //! questions ask for it.
 
 use std::sync::Arc;
+use std::time::Duration;
 
+use chrono::{DateTime, Utc};
 use komrade_kernel::SessionAddress;
 use komrade_questions::{
     Asker, Askers, AskersError, InTerminal, QuestionRef, SeenInTerminals, StandsStillOn, StillAsks,
 };
 use komrade_sessions_api::BlockedOn;
-use komrade_sessions_server::{AskedAt, WaitsForMe, WaitsSince};
+use komrade_sessions_server::{AskedAt, RestingAgent, WaitsForMe, WaitsSince};
+use komrade_walkie_talkie::{AgentProcess, Resting};
 
 use crate::control::Mounted;
 use crate::question_refs;
+
+/// How long the mail has to say which agents could not be woken. A look of the questions has five seconds for everything.
+const MAIL_WITHIN: Duration = Duration::from_secs(2);
 
 /// Those who ask on this daemon.
 pub(crate) struct AskersHere {
@@ -54,10 +60,42 @@ impl Askers for AskersHere {
         let waiting = sessions.waiting().await.map_err(|error| AskersError {
             reason: error.to_string(),
         })?;
-        Ok(SeenInTerminals {
+        let mut seen = SeenInTerminals {
             all: waiting.all.into_iter().map(in_terminal).collect(),
             not_read: waiting.not_read,
-        })
+        };
+        // Without the mail nobody was to be woken, and a slow one keeps nobody else off the list.
+        if let Some(mail) = self.mounted.mail.get() {
+            let resting = waiting.resting.into_iter().map(resting).collect();
+            let not_woken = tokio::time::timeout(MAIL_WITHIN, mail.not_woken(resting)).await;
+            let not_woken = not_woken.ok().flatten().unwrap_or_default();
+            seen.all
+                .extend(not_woken.into_iter().map(could_not_be_woken));
+        }
+        Ok(seen)
+    }
+}
+
+fn resting(agent: RestingAgent) -> Resting {
+    Resting {
+        session: agent.session,
+        address: agent.address,
+        agent: AgentProcess {
+            run: agent.run,
+            process: agent.process,
+        },
+        conversation: agent.conversation,
+        since: agent.since,
+    }
+}
+
+fn could_not_be_woken((agent, since): (Resting, DateTime<Utc>)) -> InTerminal {
+    InTerminal {
+        session: agent.session,
+        address: Some(agent.address),
+        helper: None,
+        on: StandsStillOn::Mail,
+        since,
     }
 }
 

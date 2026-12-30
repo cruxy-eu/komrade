@@ -3,7 +3,6 @@
 //! The hook that waits holds nothing up: the dialog stands in its terminal meanwhile, and is answered by whoever is first.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use backon::{BackoffBuilder as _, ExponentialBuilder};
 use komrade_agent_status::{AgentRun, Moment};
@@ -11,7 +10,6 @@ use komrade_agents::{
     Dialog, DialogAnswer, DialogDoes, DialogEnd, DialogHook, DialogPicks, DialogShows, DialogTakes,
     DialogText,
 };
-use komrade_control_client::SendError;
 use komrade_machine::dialog_files::{DialogFiles, LeftDialogs};
 use komrade_questions_client::{
     AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith, Facts, LeftDialog,
@@ -20,10 +18,8 @@ use komrade_questions_client::{
 };
 use komrade_sessions_client::SessionId;
 
+use super::waiting::{NotNow, ROUND_WITHIN, may_be_back, pauses};
 use crate::local_daemon::asking::{Asks, as_who_asks};
-
-/// How long one question to the daemon may take, which itself waits for 20 seconds at most.
-const ROUND_WITHIN: Duration = Duration::from_secs(25);
 
 /// Which agent a hook runs for, and since when.
 #[derive(Debug, Clone)]
@@ -176,9 +172,6 @@ enum Round {
     Ends,
 }
 
-/// The daemon is away, or does not answer now.
-struct NotNow;
-
 impl WaitsForMe {
     /// `None` when it was called for anything but a dialog that waits, or for one that can only be answered where it is.
     pub fn at(
@@ -196,11 +189,6 @@ impl WaitsForMe {
         if dialog.takes() != DialogTakes::Answers || asks == Asks::Me {
             return None;
         }
-        let pauses = ExponentialBuilder::default()
-            .with_min_delay(Duration::from_millis(100))
-            .with_max_delay(Duration::from_secs(5))
-            .with_jitter()
-            .without_max_times();
         Some(Self {
             dialog,
             session: agent.session.clone(),
@@ -209,7 +197,7 @@ impl WaitsForMe {
             asked_at: agent.moment.at,
             socket,
             asks,
-            pauses,
+            pauses: pauses(),
         })
     }
 
@@ -282,7 +270,7 @@ impl WaitsForMe {
                 // The daemon may have been away, or too slow, when they were asked. One that it knows is not asked anew.
                 for ask in self.left().await {
                     if let Err(error) = questions.ask(ask).await {
-                        return may_be_back(&error);
+                        return may_be_back(&error, Round::Ends);
                     }
                 }
                 let opened = DialogOpened {
@@ -292,7 +280,7 @@ impl WaitsForMe {
                 let id = match questions.dialog_opened(opened).await {
                     Ok(Ok(opened)) => opened.question,
                     Ok(Err(_)) => None,
-                    Err(error) => return may_be_back(&error),
+                    Err(error) => return may_be_back(&error, Round::Ends),
                 };
                 let Some(id) = id else {
                     return Ok(Round::Ends);
@@ -309,25 +297,12 @@ impl WaitsForMe {
                 match questions.ask(ask).await {
                     Ok(Ok(())) => Ok(Round::Open),
                     Ok(Err(_)) => Ok(Round::Ends),
-                    Err(error) => may_be_back(&error),
+                    Err(error) => may_be_back(&error, Round::Ends),
                 }
             }
             Ok(Ok(Waited::Over | Waited::Unknown) | Err(_)) => Ok(Round::Ends),
-            Err(error) => may_be_back(&error),
+            Err(error) => may_be_back(&error, Round::Ends),
         }
-    }
-}
-
-/// A daemon that knows no questions, or not what is said to it, does not learn it while this hook waits.
-fn may_be_back(error: &SendError) -> Result<Round, NotNow> {
-    match error {
-        SendError::NotServed { .. } | SendError::NotRead { .. } | SendError::Unreadable => {
-            Ok(Round::Ends)
-        }
-        SendError::Unreachable
-        | SendError::Unanswered { .. }
-        | SendError::NotProven { .. }
-        | SendError::Unavailable { .. } => Err(NotNow),
     }
 }
 
@@ -401,6 +376,8 @@ fn ended_with(end: &DialogEnd) -> EndedWith {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use chrono::Utc;
     use std::path::Path;
     use std::sync::LazyLock;
@@ -547,6 +524,7 @@ mod tests {
     async fn answer_blue(socket: &Path) {
         let list = list_once(socket, AnsweredWhere::Here).await;
         let answer = Answer {
+            instead_of: None,
             id: list.questions[0].question.id.clone(),
             given: vec![PartGiven {
                 answers: [2].into(),

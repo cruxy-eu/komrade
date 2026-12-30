@@ -9,13 +9,12 @@ mod reply;
 
 use std::rc::Rc;
 
-use chrono::FixedOffset;
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, FocusHandle, Focusable, FontWeight, IntoElement,
     ScrollHandle, Window, div, prelude::*, px, relative,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
-use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_shell::{Clock, Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::{HEAD_HEIGHT, nothing};
 use komrade_walkie_talkie_api::{Kind, MailText};
@@ -42,9 +41,7 @@ pub struct Around {
     pub connection: Connection,
     pub as_of: Option<Timestamp>,
     pub focus: Focus,
-    pub now: Timestamp,
-    /// The zone in which the window writes a moment.
-    pub zone: FixedOffset,
+    pub clock: Clock,
 }
 
 /// What the view of the mail holds between two frames: its fields, and how far its list and its messages are
@@ -184,20 +181,34 @@ impl MailPane {
         }
     }
 
-    /// The place, with `before` at the left of its head.
+    /// The place, with `before` at the left of its head, and `says` in the bar over the open safehouse: what the app says
+    /// wherever I am.
     pub fn place(
         &self,
         before: Option<AnyElement>,
+        says: Option<Div>,
         view: &MailView,
         around: Around,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
         let open = match &view.open {
-            Some(open) => self.messages.open(open, self, around, theme, run),
+            Some(open) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(open::head(open, says, theme))
+                .child(self.messages.open(open, self, around, theme, run)),
             None => div()
                 .size_full()
-                .child(div().h(px(HEAD_HEIGHT)))
+                .child(
+                    div()
+                        .h(px(HEAD_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .px(px(22.))
+                        .children(says),
+                )
                 .child(nothing("No safehouse is open", "", theme).size_full()),
         };
         div()
@@ -234,19 +245,20 @@ fn chip(theme: &Theme) -> Div {
         .text_color(theme.text_2)
 }
 
-/// The type of a message.
-fn kind(kind: Kind, theme: &Theme) -> Div {
+/// The type of a message, when it is worth a tag.
+fn kind(kind: Kind, theme: &Theme) -> Option<Div> {
+    let word = words::kind(kind)?;
     let (soft, colour) = match kind {
         Kind::Note | Kind::Unknown => (theme.raised, theme.text_2),
         Kind::Escalation => (theme.orange_soft, theme.orange),
     };
-    div()
+    let tag = div()
         .flex_none()
         .px(px(6.))
         .rounded(px(4.))
         .bg(soft)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(colour)
-        .child(words::kind(kind))
+        .text_color(colour);
+    Some(tag.child(word))
 }

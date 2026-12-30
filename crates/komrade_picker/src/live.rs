@@ -537,6 +537,7 @@ pub(crate) mod tests {
             children: Vec::new(),
             changed_at: None,
             state: None,
+            answered: 0,
             adoption: None,
             can_join: Vec::new(),
         }

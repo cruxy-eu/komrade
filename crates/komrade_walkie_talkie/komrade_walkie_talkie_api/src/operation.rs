@@ -5,7 +5,7 @@ use komrade_control_api::{AnyOperation, Operation};
 use komrade_kernel::{Address, MessageId, SafehouseId, SessionAddress, WorkspaceAddress};
 use serde::{Deserialize, Serialize};
 
-use crate::delivery::{DeliveryPrinted, TakeDelivery};
+use crate::delivery::{DeliveryPrinted, TakeDelivery, WaitToWake};
 use crate::messages::{ListMessages, MessagesOf};
 use crate::{MailReference, MailText, MessageReference, Timestamp, WalkieTalkie};
 
@@ -19,6 +19,7 @@ pub enum WalkieTalkieOperation {
     WaitForMail(WaitForMail),
     TakeDelivery(TakeDelivery),
     DeliveryPrinted(DeliveryPrinted),
+    WaitToWake(WaitToWake),
     Safehouses(ListSafehouses),
     Read(Read),
     Messages(ListMessages),
@@ -33,6 +34,7 @@ impl AnyOperation for WalkieTalkieOperation {
         WaitForMail::NAME,
         TakeDelivery::NAME,
         DeliveryPrinted::NAME,
+        WaitToWake::NAME,
         ListSafehouses::NAME,
         Read::NAME,
         ListMessages::NAME,
@@ -140,6 +142,10 @@ pub struct Sent {
 pub enum Reaches {
     Me,
     Session {
+        session: SessionAddress,
+    },
+    /// The session is there and no agent that komrade started runs in it, so it waits for one that starts there.
+    NoAgent {
         session: SessionAddress,
     },
     /// The session that it is for ended, so the user alone can read it.
@@ -397,8 +403,8 @@ pub enum Writer {
 ///
 /// `{ "operation": "wait-for-mail", "replies_to": "msg-7f3a9c-820" }`
 ///
-/// It is answered once there is some, or with none after 20 seconds, which is sooner than a client gives up. Whoever
-/// waits longer asks again.
+/// It is answered once there is some, or with none after [`WAITS_WITHIN`](crate::WAITS_WITHIN), which is sooner than a
+/// client gives up. Whoever waits longer asks again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitForMail {
     /// The message of whoever asks to which a reply is waited for. Without it, anything unread is.

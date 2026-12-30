@@ -12,11 +12,11 @@ use common::{DEFAULT_BRANCH, Scene};
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
     Answer, AskForge, Extent, FeedError, ForgeItem, ForgeSwitch, FoundTitles, Input, IssueState,
-    ItemKind, ItemText, ItemTextError, LookedUp, Output, PullRequestState, Request, RequestId,
-    Review, TitleWords, TitlesKnown,
+    ItemKind, ItemText, ItemTextError, LookedUp, Output, PullRequestState, Request, Review, Ticket,
+    TitleWords, TitlesKnown,
 };
 
-const ID: RequestId = RequestId::new(7);
+const ID: Ticket = Ticket::new(7);
 
 fn number(number: u64) -> ItemNumber {
     ItemNumber::new(number).unwrap()
