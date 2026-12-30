@@ -1,9 +1,8 @@
 //! What the screen says of the questions, in words.
 
 use crate::answers::{AnswerIs, Holds, MyAnswer};
-use chrono::{DateTime, FixedOffset};
 use komrade_hq_shell::words::moment;
-use komrade_hq_shell::{Names, Timestamp};
+use komrade_hq_shell::{Names, Timestamp, Zone};
 use komrade_questions_api::{self as api, Over, PartGiven};
 
 use crate::question::{
@@ -199,7 +198,7 @@ pub fn before_that(
     question: &Question,
     ended: &Ended,
     now: Timestamp,
-    zone: FixedOffset,
+    zone: Zone,
 ) -> Option<String> {
     let first = ended.first()?;
     let first = format!(
@@ -319,7 +318,7 @@ pub enum InTheAnswer<'a> {
 pub fn answer_and_when(
     row: &RowView,
     now: Timestamp,
-    zone: FixedOffset,
+    zone: Zone,
 ) -> (InTheAnswer<'_>, Option<String>) {
     let question = &row.question;
     if let Some(given) = &row.mine
@@ -388,7 +387,7 @@ pub fn unreadable(count: usize) -> Option<String> {
 }
 
 /// When it was answered, under the day on which it ended: with its own day when that is another one.
-pub fn answered_at(ended: &Ended, zone: FixedOffset) -> String {
+pub fn answered_at(ended: &Ended, zone: Zone) -> String {
     moment(ended.answered_at(), ended.at, zone)
 }
 
@@ -441,9 +440,9 @@ pub fn span(since: Timestamp, now: Timestamp) -> String {
 }
 
 /// The day of `at` as a heading says it at `now`.
-pub fn day(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
-    let at = at.with_timezone(&zone).date_naive();
-    let today = now.with_timezone(&zone).date_naive();
+pub fn day(at: Timestamp, now: Timestamp, zone: Zone) -> String {
+    let at = zone.at(at).date_naive();
+    let today = zone.at(now).date_naive();
     match (today - at).num_days() {
         ..=0 => "Today".to_owned(),
         1 => "Yesterday".to_owned(),
@@ -452,13 +451,13 @@ pub fn day(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
     }
 }
 
-pub fn time(at: Timestamp, zone: FixedOffset) -> String {
-    let at: DateTime<FixedOffset> = at.with_timezone(&zone);
+pub fn time(at: Timestamp, zone: Zone) -> String {
+    let at = zone.at(at);
     at.format("%H:%M").to_string()
 }
 
 /// That nobody can say that nothing is open, and a quieter line under it.
-pub fn not_known(what: NotKnown, now: Timestamp, zone: FixedOffset) -> (&'static str, String) {
+pub fn not_known(what: NotKnown, now: Timestamp, zone: Zone) -> (&'static str, String) {
     let since = |as_of: Option<Timestamp>| match as_of {
         Some(at) => format!("What came since {} is not known.", moment(at, now, zone)),
         None => "What waits for you is not known.".to_owned(),
@@ -472,7 +471,7 @@ pub fn not_known(what: NotKnown, now: Timestamp, zone: FixedOffset) -> (&'static
 }
 
 /// The same over what is shown, which may have changed.
-pub fn may_be_old(why: NotKnown, now: Timestamp, zone: FixedOffset) -> String {
+pub fn may_be_old(why: NotKnown, now: Timestamp, zone: Zone) -> String {
     let (says, under) = not_known(why, now, zone);
     format!("{says} {under}")
 }
@@ -572,7 +571,7 @@ pub fn mine(
     question: &Question,
     mine: &MyAnswer,
     now: Timestamp,
-    zone: FixedOffset,
+    zone: Zone,
 ) -> Option<(String, String)> {
     let is = match &mine.is {
         AnswerIs::Held(Holds::Until(at)) => format!("{} s", seconds(*at, now)),
@@ -609,7 +608,7 @@ pub fn and_others(leaves: &Leaves) -> Option<String> {
 }
 
 /// How my answer stands, under the question.
-pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> String {
+pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: Zone) -> String {
     match mine {
         AnswerIs::Held(holds) => held(holds, now),
         AnswerIs::OnItsWay => "Sending…".to_owned(),
@@ -623,7 +622,7 @@ pub fn how_mine_stands(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> St
 }
 
 /// The same in so few words that what I said has room next to it.
-pub fn how_mine_stands_in_short(mine: &AnswerIs, now: Timestamp, zone: FixedOffset) -> String {
+pub fn how_mine_stands_in_short(mine: &AnswerIs, now: Timestamp, zone: Zone) -> String {
     match mine {
         AnswerIs::Held(Holds::Until(at)) => format!("{} s", seconds(*at, now)),
         AnswerIs::Held(Holds::NotHeard | Holds::NotKnown) => "Not sent yet".to_owned(),

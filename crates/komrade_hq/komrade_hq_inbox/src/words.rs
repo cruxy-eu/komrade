@@ -1,15 +1,14 @@
 //! What the view of the inbox says in words: how current each source is, the checks and the stack of a row,
 //! why a pull request concerns me, what is new on an unread row, and the values of Display options.
 //!
-//! A moment is written in the zone of the offset that is handed in: the window knows the zone, and this does not.
+//! A moment is written in the zone that is handed in: the window knows the zone, and this does not.
 
 use std::path::{Path, PathBuf};
 
-use chrono::FixedOffset;
 use komrade_hq_shell::words::moment;
 use komrade_hq_shell::{
     Connection, Copied, CopyButton, Failure, Timestamp, Toast, ToastButton, ToastSubject,
-    ToastTone, UnreadCounts,
+    ToastTone, UnreadCounts, Zone,
 };
 use komrade_kernel::WorkspaceAddress;
 use komrade_review_api::{ForgeError, Source, SourceStatus};
@@ -32,7 +31,7 @@ pub fn asking(asked: Asked) -> &'static str {
 }
 
 /// One source of the inbox with how current it is: `GitHub · as of 14:02`.
-pub fn source(source: &Source, now: Timestamp, zone: FixedOffset) -> String {
+pub fn source(source: &Source, now: Timestamp, zone: Zone) -> String {
     let title = &source.title;
     let at = |at: &Timestamp| moment(*at, now, zone);
     match &source.status {
@@ -60,7 +59,7 @@ pub fn sessions_missing(
     connection: Connection,
     live_at: Option<Timestamp>,
     now: Timestamp,
-    zone: FixedOffset,
+    zone: Zone,
 ) -> Option<String> {
     let why = match (connection, live_at) {
         (Connection::Live, _) => return None,
@@ -649,8 +648,8 @@ mod tests {
         moment.parse().unwrap()
     }
 
-    fn utc() -> FixedOffset {
-        FixedOffset::east_opt(0).unwrap()
+    fn utc() -> Zone {
+        Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap())
     }
 
     fn forge(status: SourceStatus) -> Source {

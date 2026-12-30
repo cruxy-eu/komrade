@@ -6,7 +6,7 @@ use komrade_hq_questions::{
     AnsweredWhere, Asked, ItemId, Kind, QuestionsCommand, QuestionsEvent, QuestionsInput,
     QuestionsMessage, QuestionsState, RowIs, RowView, Shown, Stands, Terminals, fixtures, words,
 };
-use komrade_hq_shell::{Connection, Timestamp};
+use komrade_hq_shell::{Connection, Timestamp, Zone};
 use komrade_kernel::SessionId;
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, PartGiven, QuestionText, QuestionsChange};
@@ -323,7 +323,7 @@ fn a_command_stands_next_to_the_question_with_a_mark_where_a_line_ended_and_nobo
         let row = row(Some(command));
         let wants = words::wants(&row.question);
         assert_eq!(wants.as_deref(), Some(expected), "{command:?}");
-        let zone = chrono::FixedOffset::east_opt(0).expect("a zone");
+        let zone = Zone::new(|_| chrono::FixedOffset::east_opt(0).expect("a zone"));
         let (answer, _) = words::answer_and_when(&row, at(60), zone);
         assert_eq!(answer, words::InTheAnswer::Nothing);
     }
