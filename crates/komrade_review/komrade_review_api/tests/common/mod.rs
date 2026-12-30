@@ -39,7 +39,9 @@ pub fn thread(stands: Stands) -> Thread {
         replies: vec![
             reply(
                 7,
-                ReplyBy::Session("a1b2c3d4".into()),
+                ReplyBy::Session {
+                    session: "a1b2c3d4".into(),
+                },
                 "They are read nowhere.",
             ),
             reply(
@@ -94,9 +96,9 @@ pub fn thread_json(stands: &Value) -> Value {
             "at": "2026-11-30T09:00:00Z",
         },
         "replies": [
-            reply_json(7, &json!({ "session": "a1b2c3d4" }), "They are read nowhere."),
-            reply_json(9, &json!({ "me": { "state": "sent" } }), "In the docs."),
-            reply_json(10, &json!({ "me": { "state": "not-sent" } }), "And in the wiki."),
+            reply_json(7, &json!({ "who": "session", "session": "a1b2c3d4" }), "They are read nowhere."),
+            reply_json(9, &json!({ "who": "me", "state": "sent" }), "In the docs."),
+            reply_json(10, &json!({ "who": "me", "state": "not-sent" }), "And in the wiki."),
         ],
         "again": 3,
         "stands": stands,
