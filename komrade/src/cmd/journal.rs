@@ -2,7 +2,6 @@
 //!
 //! What to print of what the daemon says is [`Following`]'s. This follows its stream, and prints.
 
-mod following;
 mod settings;
 
 use std::io::{self, Write};
@@ -12,11 +11,11 @@ use std::time::Duration;
 use chrono::Local;
 use clap::Args;
 use komrade_control_client::{SendError, StreamError};
+use komrade_journal_client::following::{Following, Line, Notice};
 use komrade_journal_client::{Entry, EntryId, JournalClient, ReadAfterError, words};
 use komrade_machine::prelude;
 use serde::Serialize;
 
-use self::following::{Following, Line, Notice};
 use crate::error::CmdError;
 use crate::live::{Lost, Pauses, Stopped, TextOrJson, while_read};
 use crate::local_daemon::asking::{Asks, as_who_asks};
@@ -86,8 +85,8 @@ async fn print_once<W: Write, N: Write>(
     }
     let last = following.goes_on_from();
     printed.end(match (since, last) {
-        (Some(since), Some(last)) if *since == last => Some(Notice::NothingSince),
-        (_, last) => last.map(|entry| Notice::GoesOnFrom { entry }),
+        (Some(since), Some(last)) if *since == last => Some(End::NothingSince),
+        (_, last) => last.map(|entry| End::GoesOnFrom { entry }),
     })
 }
 
@@ -273,6 +272,14 @@ fn not_read(refused: &ReadAfterError) -> CmdError {
     }
 }
 
+/// What is said below everything else.
+enum End {
+    /// Nothing came after the entry that was asked for.
+    NothingSince,
+    /// The last entry that was printed, with which the command can be asked for those after it.
+    GoesOnFrom { entry: EntryId },
+}
+
 /// Where the lines go, and how they look: the entries, and apart from them what komrade says of itself.
 struct Printed<W, N> {
     entries: W,
@@ -312,22 +319,30 @@ impl<W: Write, N: Write> Printed<W, N> {
                     };
                     writeln!(self.entries, "{line}")?;
                 }
-                // The entries go on when nobody hears this.
-                Line::Say(notice) => {
-                    self.entries.flush()?;
-                    let _ = writeln!(self.notices, "-- {}", said(&notice));
-                    let _ = self.notices.flush();
-                }
+                Line::Say(notice) => self.say(&said(&notice))?,
             }
         }
         Ok(self.entries.flush()?)
     }
 
-    /// Says `notice` below everything else. A script has the ID of each entry in its JSON.
-    fn end(&mut self, notice: Option<Notice>) -> Result<(), Stopped> {
-        match self.output {
-            TextOrJson::Text => self.lines(notice.map(Line::Say).into_iter().collect()),
-            TextOrJson::Json => Ok(()),
+    /// The entries go on when nobody hears this.
+    fn say(&mut self, words: &str) -> Result<(), Stopped> {
+        self.entries.flush()?;
+        let _ = writeln!(self.notices, "-- {words}");
+        let _ = self.notices.flush();
+        Ok(())
+    }
+
+    /// Says `end` below everything else. A script has the ID of each entry in its JSON.
+    fn end(&mut self, end: Option<End>) -> Result<(), Stopped> {
+        match (self.output, end) {
+            (TextOrJson::Text, Some(End::NothingSince)) => {
+                self.say("Nothing happened after that entry.")
+            }
+            (TextOrJson::Text, Some(End::GoesOnFrom { entry })) => self.say(&format!(
+                "`komrade journal --since {entry}` prints what comes after this."
+            )),
+            (TextOrJson::Json, _) | (_, None) => Ok(()),
         }
     }
 }
@@ -353,10 +368,6 @@ fn said(notice: &Notice) -> String {
     let now = Local::now().format("%H:%M:%S");
     match notice {
         Notice::Nothing => "Nothing is in the journal yet.".to_owned(),
-        Notice::NothingSince => "Nothing happened after that entry.".to_owned(),
-        Notice::GoesOnFrom { entry } => {
-            format!("`komrade journal --since {entry}` prints what comes after this.")
-        }
         Notice::Lost { reason } => {
             format!("{now}  Lost contact: {reason}. Following goes on as soon as it is back.")
         }

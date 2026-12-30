@@ -6708,6 +6708,7 @@ name = "komrade_journal_client"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_control_api",
  "komrade_control_client",
  "komrade_journal_api",
  "komrade_kernel",
