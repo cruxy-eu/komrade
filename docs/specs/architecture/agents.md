@@ -465,6 +465,7 @@ For a session, what the recipient is doing decides how and when.
   Claude Code did not begin the turn, as at its limit, or a turn failed, also the first one, after which no waiter begins.
   Whatever I write to it begins a turn, and its mail comes with that.
   Nothing of this is kept: a daemon that starts waits those 35 seconds for the waiters to ask, and knows it then.
+  It waits them once more after the machine slept, as nobody could ask meanwhile.
 - **The shell of the hook decides that there is a reason to wake**: a text of a komrade that ended well.
   Claude Code wakes for the exit code 2, which is also what a komrade says that does not know its arguments, and each turn would then begin the next one.
 - **An agent that ran before its komrade had the waiter has none** until it is started again, because Claude Code reads its hooks at the start.

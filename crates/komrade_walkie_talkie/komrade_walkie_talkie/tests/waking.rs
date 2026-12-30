@@ -165,9 +165,16 @@ fn resting(conversation: &str, since: DateTime<Utc>) -> Resting {
     }
 }
 
-/// Since when `agent` cannot be woken, by a daemon that runs for an hour.
+/// Since when `agent` cannot be woken, by a daemon that ran for an hour before, on a machine that never slept.
 fn cannot_be_woken(mail: &mut Mail, agent: &Resting) -> Option<DateTime<Utc>> {
-    after_a_start(mail, agent, TimeDelta::hours(1))
+    after_a_sleep(mail, agent, TimeDelta::zero())
+}
+
+/// The same on a machine that slept for so long by now.
+fn after_a_sleep(mail: &mut Mail, agent: &Resting, slept: TimeDelta) -> Option<DateTime<Utc>> {
+    let since_the_test_began = mail.now - DateTime::UNIX_EPOCH;
+    let up_for = TimeDelta::hours(1) + since_the_test_began - slept;
+    after_a_start(mail, agent, up_for)
 }
 
 fn after_a_start(mail: &mut Mail, agent: &Resting, up_for: TimeDelta) -> Option<DateTime<Utc>> {
@@ -267,6 +274,35 @@ async fn a_daemon_that_starts_leaves_time_to_ask_and_then_knows_who_cannot_be_wo
     // The first turn of another conversation failed, and the one that waits does so for the one before.
     let another = resting("conversation-2", rests.since);
     assert_eq!(cannot_be_woken(&mut mail, &another), Some(rests.since));
+}
+
+#[tokio::test]
+async fn a_machine_that_slept_leaves_time_to_ask_again() {
+    let mut mail = Mail::new();
+    let rests = resting("conversation-1", mail.now);
+    asked_and_replied(&mut mail).await;
+    let asked_at = mail.now;
+    wake(&mut mail, 1).await;
+    mail.now += TimeDelta::seconds(20);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), None);
+
+    let night = TimeDelta::hours(8);
+    mail.now += night + TimeDelta::seconds(2);
+    assert_eq!(after_a_sleep(&mut mail, &rests, night), None, "it slept");
+    mail.now += TimeDelta::seconds(34);
+    assert_eq!(after_a_sleep(&mut mail, &rests, night), None);
+    // Nobody asks any more.
+    mail.now += TimeDelta::seconds(1);
+    let silent = after_a_sleep(&mut mail, &rests, night);
+    assert_eq!(silent, Some(asked_at));
+
+    // That is no news after another night.
+    let nights = night * 2;
+    mail.now += night;
+    let still = after_a_sleep(&mut mail, &rests, nights);
+    assert_eq!(still, Some(asked_at));
+    wake(&mut mail, 2).await;
+    assert_eq!(after_a_sleep(&mut mail, &rests, nights), None);
 }
 
 #[tokio::test]
