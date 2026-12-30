@@ -810,7 +810,8 @@ pub struct ChangeState {
     /// Who went last to the change of it to go to: when that one left, the selection came to another by itself.
     went_by: SelectedBy,
     /// What each change holds, by what names it, as far as its stream said it.
-    /// It stays when the window looks elsewhere, so a change that is shown again is there at once.
+    /// It stays when the window looks elsewhere, so a change that is shown again is there at once. One that left the inbox
+    /// goes, once the shown row does not name it.
     held: BTreeMap<ChangeRef, Held>,
     /// The change I am at, one of those that the shown row names.
     on: Option<ChangeRef>,
@@ -1058,6 +1059,7 @@ impl ChangeState {
                     None => {}
                 }
                 self.show(subject, by);
+                self.let_go_of_what_is_gone();
             }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
@@ -1106,7 +1108,10 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
-            ChangeInput::Gone(changes) => self.refusals.left(changes),
+            ChangeInput::Gone(changes) => {
+                self.refusals.left(changes);
+                self.let_go_of_what_is_gone();
+            }
             // It is one of either.
             ChangeInput::TakeBack(step) => {
                 self.marking.push_back_of(step);
@@ -1992,6 +1997,14 @@ impl ChangeState {
             }
         }
         events
+    }
+
+    /// Lets go of the changes that left the inbox. What the shown row names is drawn, and stays.
+    fn let_go_of_what_is_gone(&mut self) {
+        let shown = self.subject.changes();
+        let stays = |it: &ChangeRef| shown.contains(it) || !self.refusals.is_gone(it);
+        self.held.retain(|change, _| stays(change));
+        self.whole_files.retain(|(change, _), _| stays(change));
     }
 
     /// Lets go of the lines of the files that were opened first, beyond [`WHOLE_FILES_KEPT`]. The ones of the shown changes

@@ -2216,3 +2216,22 @@ fn a_change_that_i_had_read_is_read_again_when_i_come_back_to_new_commits_of_it(
     };
     assert!(said.contains(&read), "{said:?}");
 }
+
+#[test]
+fn what_is_held_of_a_change_that_left_the_inbox_goes_once_no_row_shows_it() {
+    let is_drawn =
+        |change: &ChangeState| matches!(change.view(), ChangeView::Files(files) if files.count > 0);
+    let mut change = ChangeState::new();
+    show(&mut change, workspace_of(&["gizmos"], None));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    change.handle(ChangeInput::Gone(vec![change_in("gizmos")]));
+    assert!(is_drawn(&change), "I am looking at it");
+
+    show(&mut change, workspace_of(&["widgets"], None));
+    said_in(&mut change, "widgets", unread_at(HEAD, GREETING_PATCH));
+    show(&mut change, workspace_of(&["gizmos"], None));
+    assert!(!is_drawn(&change), "it is said again if it is there");
+
+    show(&mut change, workspace_of(&["widgets"], None));
+    assert!(is_drawn(&change), "this one did not leave");
+}
