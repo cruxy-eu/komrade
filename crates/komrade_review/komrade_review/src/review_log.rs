@@ -446,6 +446,9 @@ pub enum CommentError {
     NoSuggestionThere,
     #[error("there is no comment {} on this change", comment.0)]
     NoSuchComment { comment: CommentId },
+    /// An old message still names it.
+    #[error("comment {} is not there any more, so nothing is left to do for it", comment.0)]
+    CommentGone { comment: CommentId },
     #[error("there is no thread {} on this change", thread.0)]
     NoSuchThread { thread: ThreadId },
     #[error("comment {} is on its way to an agent, so it does not change now", comment.0)]
@@ -541,6 +544,17 @@ impl ReviewLog {
     /// As many characters as the answers of sessions have at most in one log. What I write does not count: it is never
     /// refused because agents wrote so much.
     pub const MOST_ANSWERED: usize = 200_000;
+
+    /// Nothing but the numbers that were handed out, for a change that is gone for good. When its branch comes back, no
+    /// comment on it has the number of one that an agent may still read of in an old message.
+    #[must_use]
+    pub fn emptied(self) -> Self {
+        Self {
+            last_thread: self.last_thread,
+            last_comment: self.last_comment,
+            ..Self::new(self.change)
+        }
+    }
 
     /// The log that `parts` are of.
     ///
@@ -657,8 +671,11 @@ impl ReviewLog {
                 held.ok_or(CommentError::NoSuchThread { thread })
             }
             NamedThread::OfComment(comment) => {
-                let held = self.thread_of(comment);
-                held.ok_or(CommentError::NoSuchComment { comment })
+                let was_there = (1..=self.last_comment).contains(&comment.0);
+                self.thread_of(comment).ok_or(match was_there {
+                    true => CommentError::CommentGone { comment },
+                    false => CommentError::NoSuchComment { comment },
+                })
             }
         }
     }

@@ -1267,7 +1267,6 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    *Not built*: what `V` does, which needs 13.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
    No command lists what is resolved, so an agent that is told to skip it learns that when it resolves one again.
-   *Not built*: the numbers start at 1 again once the log of a change that is gone was removed, so an old message about that branch could resolve a new comment.
    This is built.
 9. **Replies and suggestions** in threads, in five steps:
    1. A thread takes [replies](domains/reviewing.md#threads) in the core and where it is kept, and the text for the agent shows what was said.

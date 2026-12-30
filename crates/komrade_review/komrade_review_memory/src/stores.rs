@@ -395,8 +395,11 @@ impl ReviewStore for MemoryReviewStore {
         Ok(())
     }
 
-    async fn remove(&self, change: &ChangeId) -> Result<(), ReviewStoreError> {
-        self.held()?.remove(change);
+    async fn empty(&self, change: &ChangeId) -> Result<(), ReviewStoreError> {
+        if let Some(kept) = self.held()?.get_mut(change) {
+            kept.log = kept.log.clone().emptied();
+            kept.gone_since = None;
+        }
         Ok(())
     }
 }
@@ -478,6 +481,6 @@ mod tests {
 
         assert!(store.load(&change).await.is_err());
         assert!(store.save(&ReviewLog::new(change.clone())).await.is_err());
-        assert!(store.remove(&change).await.is_err());
+        assert!(store.empty(&change).await.is_err());
     }
 }

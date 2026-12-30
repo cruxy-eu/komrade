@@ -323,7 +323,10 @@ impl Desk {
                 self.answered.push(answered);
                 None
             }
-            noted @ (Output::NoteReviewLogGone(_) | Output::RemoveReviewLog(_)) => {
+            noted @ (Output::NoteReviewLogGone(_) | Output::EmptyReviewLog(_)) => {
+                if let (Output::EmptyReviewLog(_), Ok(kept)) = (&noted, &mut self.store) {
+                    *kept = kept.take().map(ReviewLog::emptied);
+                }
                 self.noted.push(noted);
                 None
             }
@@ -824,7 +827,7 @@ fn a_log_goes_once_its_change_is_gone_for_long_and_not_when_its_marks_do() {
     gone(&mut desk, 2 + kept_for);
     assert_eq!(desk.noted, []);
     gone(&mut desk, 3 + kept_for);
-    assert_eq!(desk.noted, [Output::RemoveReviewLog(change)]);
+    assert_eq!(desk.noted, [Output::EmptyReviewLog(change)]);
 }
 
 #[test]
@@ -875,7 +878,7 @@ fn a_log_whose_time_is_over_stays_until_every_source_looked_everywhere() {
     desk.take(scene.stated(late, Vec::new()));
     assert_eq!(desk.noted, []);
     desk.take(Input::Delivered(scene.delivery(Vec::new())));
-    assert_eq!(desk.noted, [Output::RemoveReviewLog(change)]);
+    assert_eq!(desk.noted, [Output::EmptyReviewLog(change)]);
 }
 
 #[test]
@@ -1009,7 +1012,7 @@ fn a_change_that_is_gone_while_its_files_are_there_is_asked_for_once() {
     let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
     desk.minute += kept_for;
     gone(&mut desk);
-    let removed = Output::RemoveReviewLog(desk.change.clone());
+    let removed = Output::EmptyReviewLog(desk.change.clone());
     assert_eq!(desk.noted.last(), Some(&removed));
     desk.fetched(HEAD);
     assert_eq!(desk.loads, loads);
@@ -1375,6 +1378,39 @@ fn how_many_threads_wait_for_me_is_said_when_an_answer_is_kept_and_when_i_reply_
     assert_eq!(desk.answered, [1, 0]);
     desk.take(listed(2));
     assert_eq!(desk.answered, [1, 0], "what is held is newer");
+}
+
+#[test]
+fn a_number_is_never_handed_out_again_also_when_the_log_of_its_change_was_emptied() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let old = desk.add(line(2), StampKind::Why).comment.id;
+    desk.ask(send()).unwrap();
+    let kept_for = chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
+    for minutes in [0, kept_for] {
+        desk.minute += minutes;
+        desk.take(scene.stated(desk.minute, Vec::new()));
+        desk.take(Input::Delivered(scene.delivery(Vec::new())));
+    }
+    let emptied = Output::EmptyReviewLog(desk.change.clone());
+    assert_eq!(desk.noted.last(), Some(&emptied));
+    let by_an_old_message = || DraftRequest::ResolveThread {
+        thread: NamedThread::OfComment(old),
+        by: Caller::Session {
+            id: "a1b2c3d4".into(),
+            address: "claude@komrade/one".parse().ok(),
+        },
+    };
+    let error = CommentError::CommentGone { comment: old };
+    let gone = Err(DraftError::Comment { error });
+    assert_eq!(desk.ask(by_an_old_message()), gone);
+
+    // The branch is there again.
+    desk.delivered(HEAD);
+    desk.fetched(HEAD);
+    let new = desk.add(line(2), StampKind::Why).comment.id;
+    assert!(new > old, "{new:?}");
+    assert_eq!(desk.ask(by_an_old_message()), gone);
 }
 
 #[test]

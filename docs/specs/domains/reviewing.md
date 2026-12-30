@@ -575,6 +575,8 @@ I see that in the code, so a stamp has no answer of its own.
   It names the change by its repository and its branch, so it needs no pull request.
   When the name of the branch has a character that does not show, the message says so in place of the command, and I resolve what it did: what stood there would name another branch.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
+  No other comment ever has it, also when the branch went and came back.
+  An agent that names one that is not there any more hears that nothing is left to do for it.
 - *Assumed*: **a session resolves only what was sent to it or to its workspace**, and what is [on its way](#stamps) there too.
   Any session of the workspace may, so another one can go on with the work.
   The log keeps the address that each comment was sent to.
@@ -810,7 +812,9 @@ A log is small, so loading and saving it whole costs nothing that matters.
 - **It is saved at the speed I type.**
   One comment is one save of one small root.
 - **A log ends with its change.**
-  It is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  What I wrote is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  Only its last numbers stay, for good: when the branch comes back, an old message to an agent names no new comment.
+  Of a log that cannot be read they are lost too.
   Whether it is gone goes by [the rule of the marks](#where-marks-are-kept): only once review can tell.
   It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
 - **What I do is said to be there once it is kept**, and not before.

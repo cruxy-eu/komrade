@@ -466,6 +466,7 @@ impl InTheWay {
             | DraftError::NoPlace { .. }
             | DraftError::InvalidComment { .. }
             | DraftError::NoSuchComment { .. }
+            | DraftError::CommentGone { .. }
             | DraftError::NoSuchThread { .. }
             | DraftError::WasSent { .. }
             | DraftError::NotSent { .. }

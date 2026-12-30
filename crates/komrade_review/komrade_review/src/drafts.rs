@@ -429,7 +429,7 @@ impl Drafts {
             self.kept.remove(&change);
             self.forget(&change, outputs);
             self.now_answered(&change, 0, outputs);
-            outputs.push(Output::RemoveReviewLog(change));
+            outputs.push(Output::EmptyReviewLog(change));
         }
     }
 

@@ -228,6 +228,9 @@ fn error(error: DraftError) -> api::DraftError {
 fn comment_error(error: CommentError) -> api::DraftError {
     match error {
         CommentError::NoSuggestionThere => no_place(CommentError::NoSuggestionThere),
+        CommentError::CommentGone { comment } => {
+            api::DraftError::CommentGone { comment: comment.0 }
+        }
         CommentError::NoSuchComment { comment } => {
             api::DraftError::NoSuchComment { comment: comment.0 }
         }
