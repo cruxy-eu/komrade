@@ -13,7 +13,7 @@ use gpui::{
     Stateful, StyledText, TextLayout, UniformList, UniformListDecoration, UniformListScrollHandle,
     Window, combine_highlights, div, pattern_slash, prelude::*, px, relative, uniform_list,
 };
-use komrade_hq_shell::ChangeRef;
+use komrade_hq_shell::{ChangeRef, Clock};
 use komrade_hq_theme::bits::{kbd, nothing};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::{Layout, LineKind};
@@ -22,7 +22,7 @@ use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines_of_both_sides;
 use super::ring;
 use super::stamps::{NextToTheCode, OnFile, bar, frame, letter, said, under_the_parts};
-use super::{Around, Run, Streams, head};
+use super::{Run, Streams, head};
 use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
 use crate::stamps::{OnLine, StampView};
@@ -68,7 +68,7 @@ pub(super) struct Drawing {
     /// The changes of a workspace of several repositories, and how the stream of each stands.
     pub(super) parts: Arc<[ChangePart]>,
     pub(super) streams: Streams,
-    around: Around,
+    clock: Clock,
     /// What the mouse does to the selection.
     pub(super) mouse: Rc<Mouse>,
     /// What I wrote on the code, and the change that I am at.
@@ -116,7 +116,7 @@ impl Drawing {
     pub(super) fn of(
         files: &FilesView,
         streams: &Streams,
-        around: Around,
+        clock: Clock,
         (column, width): (Pixels, Pixels),
         theme: &Theme,
         mouse: &Rc<Mouse>,
@@ -130,7 +130,7 @@ impl Drawing {
             selection: files.selection,
             parts: Arc::clone(&files.parts),
             streams: streams.clone(),
-            around,
+            clock,
             mouse: Rc::clone(mouse),
             stamps: Arc::clone(&files.stamps),
             change: files.change.clone(),
@@ -411,7 +411,7 @@ fn head_of_a_change(change: usize, drawing: &Drawing) -> Div {
             drawing
                 .parts
                 .get(change)
-                .map(|part| head::named(&part.head, drawing.around, theme)),
+                .map(|part| head::named(&part.head, drawing.clock, theme)),
         )
 }
 

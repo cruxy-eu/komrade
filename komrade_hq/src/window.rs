@@ -25,7 +25,7 @@ use komrade_hq_mail::ui::MailPane;
 use komrade_hq_questions::ui::QuestionsPane;
 use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
 use komrade_hq_shell::{
-    Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
+    Area, Clock, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
     ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
@@ -1081,6 +1081,10 @@ impl Render for HqWindow {
         let view = self.hq.view();
         let row = view.tabs.open.map(|open| &open.row);
         self.hand.draws_the_tabs_of(row);
+        let clock = Clock {
+            now: Utc::now(),
+            zone: zone(),
+        };
         let around = Around {
             connection: view.connection,
             as_of: view.as_of,
@@ -1089,8 +1093,7 @@ impl Render for HqWindow {
             socket: self.socket.as_deref(),
             focus: view.focus,
             keys: view.keys_in,
-            now: Utc::now(),
-            zone: zone(),
+            clock,
         };
         let is_without = view.list == Panel::Hidden;
         // The menu of the "+" drops from there, and the palette is over the window.
@@ -1115,10 +1118,7 @@ impl Render for HqWindow {
                     stamps: view.stamps,
                     head: view.change_head.as_ref(),
                     streams: &Streams::new(view.streams.clone()),
-                    around: komrade_hq_change::ui::Around {
-                        now: around.now,
-                        zone: around.zone,
-                    },
+                    clock,
                 };
                 let run = &run_in_the_change;
                 self.change
@@ -1143,9 +1143,8 @@ impl Render for HqWindow {
         let widest = widest.map(|pane| pane.id);
         let leaves = || {
             let (leaves, run) = (view.questions.leaves.as_ref()?, &run_in_the_questions);
-            let (now, zone) = (around.now, around.zone);
             Some(komrade_hq_questions::ui::leaves(
-                leaves, now, zone, &theme, run,
+                leaves, clock.now, clock.zone, &theme, run,
             ))
         };
         let mut pane = |pane: &PaneView<'_>| {
@@ -1218,8 +1217,7 @@ impl Render for HqWindow {
                     connection: view.mail_connection,
                     as_of: view.mail_as_of,
                     focus: view.focus,
-                    now: around.now,
-                    zone: around.zone,
+                    clock,
                 };
                 let run = &run_in_the_mail;
                 let place = self
@@ -1235,8 +1233,7 @@ impl Render for HqWindow {
                     Screen::Briefing => None,
                 };
                 let around = komrade_hq_questions::ui::Around {
-                    now: around.now,
-                    zone: around.zone,
+                    clock,
                     width: f32::from(window.viewport_size().width),
                     height: f32::from(window.viewport_size().height),
                     movement: match cx.reduce_motion() {
@@ -1278,10 +1275,10 @@ impl Render for HqWindow {
         let panes: Vec<_> = panes.map(&mut pane).collect();
         let lines = tabs.into_iter().flat_map(|it| &it.lines);
         let lines = lines.map(|line| parts::line(line, &self.hand, &theme, &run_in_the_shell));
-        let asking = self.hq.asking(around.now).map(SharedString::from);
+        let asking = self.hq.asking(clock.now).map(SharedString::from);
         let told = || {
             self.hq
-                .told(around.now)
+                .told(clock.now)
                 .map(str::to_owned)
                 .map(SharedString::from)
         };
@@ -1388,13 +1385,9 @@ impl Render for HqWindow {
             }))
             .children(view.start.map(|start| {
                 let width = parts::fitting(komrade_hq_start::ui::WIDTH, window);
-                let when = komrade_hq_start::ui::Around {
-                    now: around.now,
-                    zone: around.zone,
-                };
                 let dialog = self
                     .start
-                    .dialog(start, when, width, &theme, &run_in_the_dialog);
+                    .dialog(start, clock, width, &theme, &run_in_the_dialog);
                 let close = Rc::new(move |window: &mut Window, cx: &mut App| {
                     run_in_the_dialog(StartCommand::Close, window, cx);
                 });
@@ -1448,11 +1441,13 @@ mod tests {
     use std::sync::Arc;
 
     use gpui::{
-        AppContext, Entity, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+        AppContext, Bounds, Entity, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
         VisualTestContext, point, size,
     };
     use gpui_component::Root;
-    use komrade_hq_inbox::{AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView};
+    use komrade_hq_inbox::{
+        AdoptionOutcome, Answer, InboxCommand, InboxMessage, LineView, TileSession,
+    };
     use komrade_hq_shell::{Refusal, RowId, WARNING_SHOWN_FOR};
     use komrade_hq_start::{Outcome, StartView};
     use komrade_hq_theme::bits::HEAD_HEIGHT;
@@ -2396,6 +2391,90 @@ mod tests {
 
         let of_a_pull_request = open("feature/api/operations", &mut cx);
         assert_eq!(of_a_pull_request, [None; 3]);
+    }
+
+    #[gpui::test]
+    fn in_a_narrow_window_the_moment_goes_first_then_the_base_and_only_then_the_branch_is_cut(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        let mut named = komrade_hq_inbox::fixtures::changes().into_iter();
+        let row = named.find(|it| it.change.branch == "spike/partitions");
+        let row = row.expect("a branch with no pull request").row;
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                hq.command(Command::Inbox(InboxCommand::SelectRow { row }), window, cx);
+                let changes = ShellCommand::Tabs(TabCommand::GoTo(Tab::Changes));
+                hq.command(Command::Shell(changes), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let mut at = |width: f32| {
+            cx.simulate_resize(size(px(width), px(900.)));
+            cx.run_until_parked();
+            let mut bounds = |part| cx.debug_bounds(part).expect("it is drawn");
+            let line = bounds("named");
+            let is_seen = |part: Bounds<Pixels>| part.bottom() <= line.bottom() + px(1.);
+            let (against, as_of) = (bounds("against"), bounds("as-of"));
+            (
+                bounds("the-branch").size.width,
+                is_seen(against),
+                is_seen(as_of),
+            )
+        };
+
+        let (whole, against, as_of) = at(1440.);
+        assert!(against && as_of, "there is room for all of it");
+        let widths = (0_u16..=36).map(|step| 1440. - 20. * f32::from(step));
+        let narrower: Vec<_> = widths.map(|width| (width, at(width))).collect();
+        for (width, (branch, against, as_of)) in &narrower {
+            assert!(*against || !as_of, "at {width} the moment goes first");
+            assert!(
+                *branch == whole || !against,
+                "at {width} the branch is cut last"
+            );
+        }
+        let without = |goes: fn(&(Pixels, bool, bool)) -> bool| {
+            narrower.iter().filter(|(_, it)| goes(it)).count()
+        };
+        assert!(without(|(_, against, as_of)| *against && !as_of) > 0);
+        assert!(without(|(_, against, _)| !against) > 0);
+    }
+
+    #[gpui::test]
+    fn a_short_name_of_a_session_is_whole_on_its_card_however_narrow_the_list_is(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = window(cx);
+        let sessions: Vec<TileSession> = cx.update(|_, cx| {
+            let inbox = hq.read(cx).hq.view().inbox;
+            let tiles = inbox.groups.iter().flat_map(|group| group.tiles());
+            tiles.flat_map(|tile| tile.sessions.clone()).collect()
+        });
+        let mut at = |width: f32| {
+            cx.simulate_resize(size(px(width), px(1600.)));
+            cx.run_until_parked();
+            let called_so = sessions.iter().filter(|it| it.name == "claude");
+            let parts = called_so.filter_map(|session| {
+                let mut drawn = |part| cx.debug_bounds(format!("{part}:{}", session.id).leak());
+                let (line, name) = (drawn("session")?, drawn("name")?);
+                Some([line, name, drawn("about")?, drawn("says")?, drawn("age")?])
+            });
+            parts.collect::<Vec<[Bounds<Pixels>; 5]>>()
+        };
+
+        let (wide, narrow) = (at(1440.), at(900.));
+
+        assert!(wide.len() > 2 && narrow.len() == wide.len());
+        for (wide, [line, name, about, says, age]) in wide.iter().zip(narrow) {
+            assert_eq!(name.size.width, wide[1].size.width);
+            let is_out_of_sight = about.top() >= name.bottom();
+            assert!(is_out_of_sight || about.size.width >= px(47.), "a dot");
+            let is_whole = says.size.width == wide[3].size.width;
+            assert!(is_out_of_sight || is_whole, "its title goes first");
+            assert!(age.right() <= line.right(), "the age is on the card");
+        }
     }
 
     #[gpui::test]

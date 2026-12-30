@@ -16,16 +16,15 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use chrono::FixedOffset;
 use gpui::{
     App, Entity, FocusHandle, Focusable, IntoElement, Pixels, ScrollHandle, ScrollStrategy,
     UniformListScrollHandle, Window, div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use komrade_hq_shell::{ChangeRef, Connection, RowId};
+use komrade_hq_shell::{ChangeRef, Clock, Connection, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
-use komrade_review_api::{Timestamp, WrittenText};
+use komrade_review_api::WrittenText;
 
 use crate::all_files::HEAD_ROWS;
 use crate::list::StampsView;
@@ -62,13 +61,6 @@ impl Streams {
     }
 }
 
-/// When and where Changes is drawn: a moment that it says is written as I would.
-#[derive(Debug, Clone, Copy)]
-pub struct Around {
-    pub now: Timestamp,
-    pub zone: FixedOffset,
-}
-
 /// What Changes shows.
 #[derive(Clone, Copy)]
 pub struct Shown<'a> {
@@ -77,7 +69,7 @@ pub struct Shown<'a> {
     /// What heads the change I am at.
     pub head: Option<&'a ChangeHead>,
     pub streams: &'a Streams,
-    pub around: Around,
+    pub clock: Clock,
 }
 
 /// What the view of a change holds between two frames: how far its file tree and its code are scrolled, the diff
@@ -337,7 +329,7 @@ impl ChangePane {
             stamps,
             head,
             streams,
-            around,
+            clock,
         } = shown;
         self.show(view);
         self.paint(view, theme);
@@ -348,7 +340,7 @@ impl ChangePane {
                 let width = self.code.0.borrow().base_handle.bounds().size.width;
                 let sizes = (column, width);
                 let mouse = &self.mouse;
-                let drawing = Drawing::of(changed, streams, around, sizes, theme, mouse);
+                let drawing = Drawing::of(changed, streams, clock, sizes, theme, mouse);
                 let drawing = Rc::new(drawing);
                 let words = changed.words.clone().map(|words| NextToTheCode {
                     words,
@@ -405,7 +397,7 @@ impl ChangePane {
             .min_h_0()
             .flex()
             .flex_col()
-            .child(head::head(head, view, stamps, around, theme, run))
+            .child(head::head(head, view, stamps, clock, theme, run))
             .child(body)
             .children(
                 list.map(|list| list::list(list, &self.field, &self.list, &self.mouse, theme, run)),
