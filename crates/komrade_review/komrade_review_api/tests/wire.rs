@@ -385,6 +385,18 @@ fn draft_json(name: &str) -> Value {
     operation
 }
 
+#[test]
+fn a_reply_of_somebody_that_this_client_does_not_know_is_still_read() {
+    let reply = json!({
+        "number": 9,
+        "by": { "who": "linter", "rule": { "name": "unused" } },
+        "words": { "text": "It is unused.", "given": "typed" },
+        "at": "2026-12-29T14:02:11Z",
+    });
+    let read: komrade_review_api::Reply = serde_json::from_value(reply).unwrap();
+    assert_eq!(read.by, komrade_review_api::ReplyBy::Unknown);
+}
+
 /// The operation `O` as it is written, which is its [`draft_json`].
 fn draft_operation<O>() -> String
 where
@@ -1361,6 +1373,14 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::ReplyWaits { comment: 4 },
             json!({ "error": "reply-waits", "comment": 4 }),
+        ),
+        (
+            DraftError::ReplyOnItsWay { comment: 5 },
+            json!({ "error": "reply-on-its-way", "comment": 5 }),
+        ),
+        (
+            DraftError::AnswersFull { most: 200_000 },
+            json!({ "error": "answers-full", "most": 200_000 }),
         ),
         (
             DraftError::TooManyReplies {
