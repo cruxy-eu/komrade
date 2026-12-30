@@ -734,6 +734,8 @@ pub struct Shell {
     questions: Followed,
     /// The changes that the window looks at, and how the stream of each stands.
     looking: Vec<(ChangeRef, Followed)>,
+    /// Those of them that the inbox said something after, while the daemon was being asked for them.
+    overtaken: Vec<ChangeRef>,
     /// The head that the streams are followed with.
     counting: UnreadCounts,
     /// Until when a refresh that I asked for shows as asking, while the sources did not answer it.
@@ -784,6 +786,7 @@ impl Shell {
             mail: OPENING,
             questions: OPENING,
             looking: Vec::new(),
+            overtaken: Vec::new(),
             counting: UnreadCounts::default(),
             refresh_shown_until: None,
             toasts: Toasts::default(),
@@ -1141,14 +1144,21 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Heard(stream) => {
-                let opens = self.connection(&stream) != Connection::Live;
                 if let Some(followed) = self.followed_mut(&stream) {
                     followed.connection = Connection::Live;
                     followed.live_at = Some(now);
                 }
-                match stream == Stream::Inbox && opens {
-                    true => self.look_again_at_what_was_not_known(),
-                    false => Vec::new(),
+                match stream {
+                    Stream::Inbox => self.inbox_said_more(),
+                    Stream::Change(change) => {
+                        self.overtaken.retain(|it| *it != change);
+                        Vec::new()
+                    }
+                    Stream::Sessions
+                    | Stream::Fleet
+                    | Stream::Layouts
+                    | Stream::Mail
+                    | Stream::Questions => Vec::new(),
                 }
             }
             ShellInput::Refused { stream, refusal } => {
@@ -1166,6 +1176,12 @@ impl Shell {
                 if stream == Stream::Layouts && refusal != Refusal::Unreachable {
                     let done = self.tabs.has_its_own();
                     return self.tell(done);
+                }
+                if let Stream::Change(change) = &stream
+                    && refusal == Refusal::NotKnown
+                    && self.overtaken.contains(change)
+                {
+                    return self.look_again_at_what_is_not_known();
                 }
                 Vec::new()
             }
@@ -1241,6 +1257,7 @@ impl Shell {
                 };
                 let looking = changes.iter().map(|it| (it.clone(), stands(it))).collect();
                 self.looking = looking;
+                self.overtaken.retain(|it| changes.contains(it));
                 vec![ShellEffect::LookAt(changes)]
             }
             ShellInput::Counted(counting) => {
@@ -1723,12 +1740,23 @@ impl Shell {
         self.looking.iter().map(|(change, _)| change)
     }
 
-    /// A daemon that just started may have been asked for a change before it had read which branches are there.
-    fn look_again_at_what_was_not_known(&mut self) -> Vec<ShellEffect> {
+    /// A daemon that just started may be asked for a change before it has read which branches are there, and what the
+    /// inbox says next may be those. Nothing is asked for a change that has no answer yet.
+    fn inbox_said_more(&mut self) -> Vec<ShellEffect> {
+        let asked = self.looking.iter().filter(|(_, it)| match it.connection {
+            Connection::Connecting | Connection::NoDaemon => true,
+            Connection::Live | Connection::NotServed | Connection::NotKnown => false,
+        });
+        self.overtaken = asked.map(|(change, _)| change.clone()).collect();
+        self.look_again_at_what_is_not_known()
+    }
+
+    fn look_again_at_what_is_not_known(&mut self) -> Vec<ShellEffect> {
         let mut asks_again = false;
-        for (_, followed) in &mut self.looking {
+        for (change, followed) in &mut self.looking {
             if followed.connection == Connection::NotKnown {
                 followed.connection = Connection::Connecting;
+                self.overtaken.retain(|it| it != change);
                 asks_again = true;
             }
         }
