@@ -318,7 +318,7 @@ mod tests {
                 in_workspace("c1b2c3d4", "kp/authz"),
                 of("d1b2c3d4", "a", Place::Free),
             ],
-            fleet: Directory {
+            fleet: Some(Directory {
                 projects: vec![Project {
                     name: "kp".parse().unwrap(),
                     factory: "acme".parse().unwrap(),
@@ -329,7 +329,7 @@ mod tests {
                     directory: Some("/git/kp".into()),
                 }],
                 ..empty_fleet()
-            },
+            }),
             tree: tree_of(vec![workspace("kp/main"), workspace("kp/authz")]),
             ..Answers::default()
         })

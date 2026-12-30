@@ -152,7 +152,7 @@ mod tests {
     fn daemon(place: Place) -> FakeDaemon {
         FakeDaemon::with(Answers {
             session: session_in(place),
-            fleet: fleet(),
+            fleet: Some(fleet()),
             ..Answers::default()
         })
     }
