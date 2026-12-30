@@ -20,7 +20,7 @@ use gpui::{
     point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, TextareaState};
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Clock, Timestamp};
 use komrade_hq_theme::bits::{HEAD_HEIGHT, kbd, nothing, once};
 use komrade_hq_theme::{Icon, Theme};
 use komrade_questions_api::{QuestionText, Terminals};
@@ -50,9 +50,7 @@ const LIGHTS: f32 = 78.;
 
 /// What the view is told that the questions do not hold.
 pub struct Around {
-    pub now: Timestamp,
-    /// The zone in which the window writes a moment.
-    pub zone: FixedOffset,
+    pub clock: Clock,
     /// How large the window is.
     pub width: f32,
     pub height: f32,
@@ -274,8 +272,8 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
         .child(back)
         .child(leaves::between(
             view.leaves.as_ref(),
-            around.now,
-            around.zone,
+            around.clock.now,
+            around.clock.zone,
             theme,
             run,
         ))

@@ -1,9 +1,9 @@
 use chrono::TimeDelta;
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId, CommitId,
-    CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent, ForgeStack,
-    ForgeVerdict, Given, Happened, ItemText, LongText, PatchHash, PullRequestNumber,
+    BranchName, ChangeHead, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId,
+    CommitId, CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent,
+    ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText, PatchHash, PullRequestNumber,
     PullRequestSummary, Pushed, Resolved, ResolvedBy, Says, Sending, Sent, Shown, Thread, ThreadId,
     Timeline, TimelineEntry, Timestamp, Words,
 };
@@ -166,7 +166,8 @@ fn request(number: u32) -> RequestId {
     RequestId::new(&format!("r-{number:08}")).expect("a request")
 }
 
-/// Two threads: one that was sent and is resolved, and one that is on its way with [`sending`].
+/// Two threads: one on the pushed head that was sent and is resolved, and one on the local head that is on its way with
+/// [`sending`].
 pub(crate) fn threads() -> Vec<Thread> {
     let patch: Patch = PATCH.parse().expect("a patch");
     let texts = FileSides {
@@ -177,7 +178,7 @@ pub(crate) fn threads() -> Vec<Thread> {
         lines: LineRange { start: 1, count: 1 },
         columns: None,
     };
-    let thread = |number, place, says: &str| {
+    let thread = |number, of_head, place, says: &str| {
         let anchor = Anchor::new(&patch.files()[0], place, texts).expect("it is in the file");
         Thread {
             id: ThreadId(number),
@@ -185,6 +186,7 @@ pub(crate) fn threads() -> Vec<Thread> {
                 base: commit('0'),
                 head: commit('1'),
             },
+            of_head,
             written_in: FileHash::of(&anchor, texts),
             anchor,
             comment: Comment {
@@ -197,7 +199,7 @@ pub(crate) fn threads() -> Vec<Thread> {
             resolved: None,
         }
     };
-    let mut done = thread(1, Sided::New(first_line), "Why two?");
+    let mut done = thread(1, ChangeHead::Pushed, Sided::New(first_line), "Why two?");
     done.comment.sent = Some(Sent {
         request: request(1),
         to: "komrade/one".parse().expect("an address"),
@@ -207,7 +209,13 @@ pub(crate) fn threads() -> Vec<Thread> {
         by: ResolvedBy::Me,
         at: moment(2),
     });
-    vec![done, thread(2, Sided::Old(first_line), "Keep this one.")]
+    let on_its_way = thread(
+        2,
+        ChangeHead::Local,
+        Sided::Old(first_line),
+        "Keep this one.",
+    );
+    vec![done, on_its_way]
 }
 
 pub(crate) fn sending() -> Sending {

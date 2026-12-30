@@ -10,12 +10,11 @@ mod tiles;
 use std::path::Path;
 use std::rc::Rc;
 
-use chrono::FixedOffset;
 use gpui::{
     AnyElement, App, AppContext, Entity, Focusable, IntoElement, Pixels, ScrollHandle, Size, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use komrade_hq_shell::{Area, Connection, Focus, Timestamp};
+use komrade_hq_shell::{Area, Clock, Connection, Focus, Timestamp};
 use komrade_hq_theme::Theme;
 
 use crate::ending::{QuestionView, Toward};
@@ -44,9 +43,7 @@ pub struct Around<'a> {
     pub focus: Focus,
     /// The part of the window that the keys are in.
     pub keys: Area,
-    pub now: Timestamp,
-    /// The zone in which the window writes a moment.
-    pub zone: FixedOffset,
+    pub clock: Clock,
 }
 
 /// What the view of the inbox holds between two frames: its search field, and how far its list is scrolled.

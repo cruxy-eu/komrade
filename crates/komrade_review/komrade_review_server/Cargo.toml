@@ -12,6 +12,7 @@ description = "The edge of review inside a daemon: the task that owns review, an
 sans_io_modules = ["drafts", "wire"]
 
 [dependencies]
+backon.workspace = true
 chrono.workspace = true
 exn.workspace = true
 komrade_control_api.workspace = true
