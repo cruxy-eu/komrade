@@ -2,10 +2,22 @@
 
 use chrono::TimeZone;
 use komrade_review_api::{
-    AtBase, ChangeHead, Clue, CodeLines, Comment, Given, Span, Stamp, StampKind, Stands, Thread,
-    Words, Written, WrittenLines, WrittenText,
+    AtBase, ChangeHead, Clue, CodeLines, Comment, Given, Reply, ReplyBy, ReplyStands, Span, Stamp,
+    StampKind, Stands, Thread, Words, Written, WrittenLines, WrittenText,
 };
 use serde_json::{Value, json};
+
+fn reply(number: u32, by: ReplyBy, says: &str) -> Reply {
+    Reply {
+        number,
+        by,
+        words: Words {
+            text: WrittenText::new(says),
+            given: Given::Typed,
+        },
+        at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 5, 0).unwrap(),
+    }
+}
 
 /// A thread that asks again for comment 3, with a stamp and words, on one line of a file that the change renamed.
 pub fn thread(stands: Stands) -> Thread {
@@ -24,6 +36,21 @@ pub fn thread(stands: Stands) -> Thread {
             }),
             at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
         },
+        replies: vec![
+            reply(
+                7,
+                ReplyBy::Session {
+                    session: "a1b2c3d4".into(),
+                },
+                "They are read nowhere.",
+            ),
+            reply(
+                9,
+                ReplyBy::Me(ReplyStands::Sent { message: None }),
+                "In the docs.",
+            ),
+            reply(10, ReplyBy::Me(ReplyStands::NotSent), "And in the wiki."),
+        ],
         again: Some(3),
         stands,
         written: Written {
@@ -51,6 +78,15 @@ pub fn thread(stands: Stands) -> Thread {
     }
 }
 
+fn reply_json(number: u32, by: &Value, says: &str) -> Value {
+    json!({
+        "number": number,
+        "by": by,
+        "words": { "text": says, "given": "typed" },
+        "at": "2026-11-30T09:05:00Z",
+    })
+}
+
 pub fn thread_json(stands: &Value) -> Value {
     json!({
         "id": 4,
@@ -60,6 +96,11 @@ pub fn thread_json(stands: &Value) -> Value {
             "words": { "text": "the notes are needed", "given": "spoken" },
             "at": "2026-11-30T09:00:00Z",
         },
+        "replies": [
+            reply_json(7, &json!({ "who": "session", "session": "a1b2c3d4" }), "They are read nowhere."),
+            reply_json(9, &json!({ "who": "me", "state": "sent" }), "In the docs."),
+            reply_json(10, &json!({ "who": "me", "state": "not-sent" }), "And in the wiki."),
+        ],
         "again": 3,
         "stands": stands,
         "written": {

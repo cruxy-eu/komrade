@@ -227,6 +227,11 @@ enum RadioCommands {
 
 #[derive(Subcommand)]
 enum StampCommands {
+    /// Say something to a stamp, where it stands on the code. It stays open. For the agent that it was sent to
+    Answer {
+        #[command(flatten)]
+        args: cmd::StampAnswerArgs,
+    },
     /// Mark a stamp as resolved, once you did what it asks and committed it. For the agent that it was sent to
     Resolve {
         #[command(flatten)]
@@ -546,6 +551,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         },
         Commands::Ask { args } => run(cmd::ask(args).await),
         Commands::Stamp { command } => match command {
+            StampCommands::Answer { args } => run(cmd::stamp_answer(args).await),
             StampCommands::Resolve { args } => run(cmd::stamp_resolve(args).await),
         },
         Commands::Questions { args } => run(cmd::questions(args).await),

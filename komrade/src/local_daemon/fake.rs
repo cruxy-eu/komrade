@@ -11,8 +11,8 @@ use komrade_control_server::{
 use komrade_fleet_client::{Directory, DirectoryChange, Fleet, Mesh};
 use komrade_kernel::SessionAddress;
 use komrade_review_api::{
-    DraftError, Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, ResolveThread,
-    Review, ReviewOperation,
+    DraftError, Inbox, InboxChange, ItemText, ReadItemText, ReadItemTextError, ReplyToThread,
+    ResolveThread, Review, ReviewOperation,
 };
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
@@ -98,7 +98,7 @@ pub struct Answers {
     pub terminals: Terminals,
     /// What review answers to whoever reads the text of a number. None when the daemon serves no review.
     pub text: Option<Result<ItemText, ReadItemTextError>>,
-    /// Why review resolves no comment. None when nobody is to ask for that.
+    /// Why review resolves no comment and takes no reply. None when nobody is to ask for that.
     pub unresolved: Option<DraftError>,
     /// What the Walkie Talkie answers. None when the daemon serves none.
     pub mail: Option<Mail>,
@@ -467,6 +467,12 @@ impl FeatureServer for FakeReview {
                     .ask(serde_json::to_string(&OperationRequest::new(&read)).unwrap());
                 let answer = self.0.answers.text.clone();
                 Reply::of::<ReadItemText>(answer.expect("an answer that the test gave"))
+            }
+            ReviewOperation::ReplyToThread(reply) => {
+                self.0
+                    .ask(serde_json::to_string(&OperationRequest::new(&reply)).unwrap());
+                let refused = self.0.answers.unresolved.clone();
+                Reply::of::<ReplyToThread>(Err(refused.expect("an answer that the test gave")))
             }
             ReviewOperation::ResolveThread(resolve) => {
                 self.0

@@ -41,7 +41,7 @@ use crate::pull_request::{
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
 };
 use crate::request::{Answer, RefreshError, Request, Ticket};
-use crate::review_log::{Places, ReviewLog};
+use crate::review_log::{Caller, Places, ReviewLog};
 use crate::source::{Source, SourceStatus};
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
@@ -995,14 +995,20 @@ impl Review {
                 change,
                 request,
             } => {
-                // What is on its way can end, and an agent that is through is heard, also once the change is merged.
-                let is_about_what_was_sent = matches!(
+                // What is on its way can end, and an agent that is through is heard, also once the change is merged. I
+                // take off what I did not send. A new reply of mine would be stuck: nothing is sent from there.
+                let goes_on_without_the_change = matches!(
                     request,
                     DraftRequest::TakeCommentsToSend { .. }
                         | DraftRequest::EndSending { .. }
+                        | DraftRequest::DeleteComment { .. }
+                        | DraftRequest::Reply {
+                            by: Caller::Session { .. },
+                            ..
+                        }
                         | DraftRequest::ResolveThread { .. }
                 );
-                if self.changes.get(&change).is_some() || is_about_what_was_sent {
+                if self.changes.get(&change).is_some() || goes_on_without_the_change {
                     let about = about(
                         &self.config,
                         &self.contents,

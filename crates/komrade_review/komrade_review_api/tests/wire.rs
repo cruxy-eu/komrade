@@ -15,9 +15,10 @@ use komrade_review_api::{
     Inbox, InboxChange, InboxName, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen,
     MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, PullRequest,
     ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
-    ReopenThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row,
-    SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend,
-    Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    ReopenThread, ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review,
+    ReviewOperation, Row, SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands,
+    TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
+    ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -341,6 +342,7 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::ChangeComment(_) => ChangeComment::NAME,
         ReviewOperation::DeleteComment(_) => DeleteComment::NAME,
         ReviewOperation::RestoreComment(_) => RestoreComment::NAME,
+        ReviewOperation::ReplyToThread(_) => ReplyToThread::NAME,
         ReviewOperation::ResolveThread(_) => ResolveThread::NAME,
         ReviewOperation::ReopenThread(_) => ReopenThread::NAME,
         ReviewOperation::TakeCommentsToSend(_) => TakeCommentsToSend::NAME,
@@ -364,6 +366,9 @@ fn draft_json(name: &str) -> Value {
         ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
         DeleteComment::NAME => json!({ "comment": 5 }),
         RestoreComment::NAME => json!({ "thread": thread_json(&json!({ "state": "not-sent" })) }),
+        ReplyToThread::NAME => {
+            json!({ "comment": 5, "words": { "text": "It is not.", "given": "typed" } })
+        }
         ResolveThread::NAME => json!({ "comment": 5 }),
         ReopenThread::NAME => json!({ "thread": 4 }),
         TakeCommentsToSend::NAME => {
@@ -379,6 +384,18 @@ fn draft_json(name: &str) -> Value {
     let what = what.as_object().unwrap().clone();
     operation.as_object_mut().unwrap().extend(what);
     operation
+}
+
+#[test]
+fn a_reply_of_somebody_that_this_client_does_not_know_is_still_read() {
+    let reply = json!({
+        "number": 9,
+        "by": { "who": "linter", "rule": { "name": "unused" } },
+        "words": { "text": "It is unused.", "given": "typed" },
+        "at": "2026-12-29T14:02:11Z",
+    });
+    let read: komrade_review_api::Reply = serde_json::from_value(reply).unwrap();
+    assert_eq!(read.by, komrade_review_api::ReplyBy::Unknown);
 }
 
 /// The operation `O` as it is written, which is its [`draft_json`].
@@ -515,6 +532,7 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
         (ChangeComment::NAME, draft_operation::<ChangeComment>()),
         (DeleteComment::NAME, draft_operation::<DeleteComment>()),
         (RestoreComment::NAME, draft_operation::<RestoreComment>()),
+        (ReplyToThread::NAME, draft_operation::<ReplyToThread>()),
         (ResolveThread::NAME, draft_operation::<ResolveThread>()),
         (ReopenThread::NAME, draft_operation::<ReopenThread>()),
         (
@@ -1375,6 +1393,33 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::NoSuchThread { thread: 4 },
             json!({ "error": "no-such-thread", "thread": 4 }),
+        ),
+        (
+            DraftError::IsResolved { comment: 4 },
+            json!({ "error": "is-resolved", "comment": 4 }),
+        ),
+        (
+            DraftError::IsAReply { comment: 4 },
+            json!({ "error": "is-a-reply", "comment": 4 }),
+        ),
+        (
+            DraftError::ReplyWaits { comment: 4 },
+            json!({ "error": "reply-waits", "comment": 4 }),
+        ),
+        (
+            DraftError::ReplyOnItsWay { comment: 5 },
+            json!({ "error": "reply-on-its-way", "comment": 5 }),
+        ),
+        (
+            DraftError::AnswersFull { most: 200_000 },
+            json!({ "error": "answers-full", "most": 200_000 }),
+        ),
+        (
+            DraftError::TooManyReplies {
+                comment: 4,
+                most: 100,
+            },
+            json!({ "error": "too-many-replies", "comment": 4, "most": 100 }),
         ),
         (
             DraftError::TooLong { most: 1, given: 2 },

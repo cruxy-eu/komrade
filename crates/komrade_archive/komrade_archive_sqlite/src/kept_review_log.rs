@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, RequestId, SessionId};
 use komrade_review::{
-    ChangeHead, ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given,
-    Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind, Thread,
-    ThreadId, Words,
+    ChangeHead, ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply,
+    ReplyBy, Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp,
+    StampKind, Thread, ThreadId, Words,
 };
 use komrade_review_diff::{
     Anchor, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Sided, Stood,
@@ -142,7 +142,7 @@ struct KeptEnded {
 #[serde(deny_unknown_fields)]
 struct KeptThread {
     id: u32,
-    /// One, until a thread takes replies.
+    /// Its comment, and the replies after it.
     comments: Vec<KeptComment>,
     path: String,
     at_base: KeptAtBase,
@@ -161,6 +161,9 @@ struct KeptThread {
 #[serde(deny_unknown_fields)]
 struct KeptComment {
     id: u32,
+    /// The session that wrote it, when I did not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    by: Option<SessionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stamp: Option<KeptStamp>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -283,6 +286,7 @@ impl KeptThread {
             of_head,
             written_in,
             comment,
+            replies,
             again,
             resolved,
         } = thread;
@@ -294,7 +298,9 @@ impl KeptThread {
         };
         Self {
             id: id.0,
-            comments: vec![KeptComment::of(comment)],
+            comments: std::iter::once(KeptComment::of(comment))
+                .chain(replies.into_iter().map(KeptComment::of_reply))
+                .collect(),
             path,
             at_base: match at_base {
                 AtBase::SamePath => KeptAtBase::SamePath,
@@ -351,8 +357,10 @@ impl KeptThread {
             },
             on,
         });
-        let [comment] = <[KeptComment; 1]>::try_from(self.comments)
-            .map_err(|_| not_a_log("a thread has another number of comments than one"))?;
+        let mut comments = self.comments.into_iter();
+        let comment = comments.next();
+        let comment = comment.ok_or_else(|| not_a_log("a thread has no comment"))?;
+        let replies = comments.map(KeptComment::into_reply);
         Ok(Thread {
             id: ThreadId(self.id),
             anchor: anchor.map_err(not_a_log)?,
@@ -369,6 +377,7 @@ impl KeptThread {
                 new: hash(self.file.new)?,
             },
             comment: comment.into_comment()?,
+            replies: replies.collect::<Result<_, _>>()?,
             again: self.again.map(CommentId),
             resolved: self.resolved.map(|resolved| Resolved {
                 by: match resolved.by {
@@ -382,56 +391,108 @@ impl KeptThread {
     }
 }
 
+impl KeptWords {
+    fn of(words: &Words) -> Self {
+        let text = words.as_str().to_owned();
+        match words.given() {
+            Given::Typed => Self::Typed(text),
+            Given::Spoken => Self::Spoken(text),
+        }
+    }
+
+    fn into_words(self) -> Result<Words, KeptReviewLogError> {
+        let words = match self {
+            Self::Typed(text) => Words::new(&text, Given::Typed),
+            Self::Spoken(text) => Words::new(&text, Given::Spoken),
+        };
+        words.map_err(not_a_log)
+    }
+}
+
+impl KeptSent {
+    fn of(sent: Sent) -> Self {
+        Self {
+            request: sent.request.as_str().to_owned(),
+            to: sent.to,
+            message: sent.message,
+        }
+    }
+
+    fn into_sent(self) -> Result<Sent, KeptReviewLogError> {
+        Ok(Sent {
+            request: request(&self.request)?,
+            to: self.to,
+            message: self.message,
+        })
+    }
+}
+
 impl KeptComment {
     fn of(comment: Comment) -> Self {
         Self {
             id: comment.id.0,
+            by: None,
             stamp: comment.says.stamp().map(|stamp| KeptStamp {
                 kind: KeptKind::of(stamp.kind),
                 sentence: stamp.sentence.clone(),
             }),
-            words: comment.says.words().map(|words| {
-                let text = words.as_str().to_owned();
-                match words.given() {
-                    Given::Typed => KeptWords::Typed(text),
-                    Given::Spoken => KeptWords::Spoken(text),
-                }
-            }),
+            words: comment.says.words().map(KeptWords::of),
             written_at: comment.written_at,
-            sent: comment.sent.map(|sent| KeptSent {
-                request: sent.request.as_str().to_owned(),
-                to: sent.to,
-                message: sent.message,
-            }),
+            sent: comment.sent.map(KeptSent::of),
+        }
+    }
+
+    fn of_reply(reply: Reply) -> Self {
+        let (by, sent) = match reply.by {
+            ReplyBy::Me { sent } => (None, sent.map(KeptSent::of)),
+            ReplyBy::Session(session) => (Some(session), None),
+        };
+        Self {
+            id: reply.id.0,
+            by,
+            stamp: None,
+            words: Some(KeptWords::of(&reply.words)),
+            written_at: reply.written_at,
+            sent,
         }
     }
 
     fn into_comment(self) -> Result<Comment, KeptReviewLogError> {
-        let words = self.words.map(|words| match words {
-            KeptWords::Typed(text) => Words::new(&text, Given::Typed),
-            KeptWords::Spoken(text) => Words::new(&text, Given::Spoken),
-        });
+        if self.by.is_some() {
+            return Err(not_a_log("a thread begins with a comment of a session"));
+        }
+        let words = self.words.map(KeptWords::into_words).transpose()?;
         let stamp = self.stamp.map(|it| Stamp {
             kind: it.kind.into_kind(),
             sentence: it.sentence,
         });
-        let sent = self.sent.map(|sent| {
-            Ok(Sent {
-                request: request(&sent.request)?,
-                to: sent.to,
-                message: sent.message,
-            })
-        });
         Ok(Comment {
             id: CommentId(self.id),
-            says: match (stamp, words.transpose().map_err(not_a_log)?) {
+            says: match (stamp, words) {
                 (Some(stamp), Some(words)) => Says::Both { stamp, words },
                 (Some(stamp), None) => Says::Stamp(stamp),
                 (None, Some(words)) => Says::Words(words),
                 (None, None) => return Err(not_a_log("a comment says nothing")),
             },
             written_at: self.written_at,
-            sent: sent.transpose()?,
+            sent: self.sent.map(KeptSent::into_sent).transpose()?,
+        })
+    }
+
+    fn into_reply(self) -> Result<Reply, KeptReviewLogError> {
+        let (None, Some(words)) = (self.stamp, self.words) else {
+            return Err(not_a_log("a reply has a stamp, or says nothing"));
+        };
+        let sent = self.sent.map(KeptSent::into_sent).transpose()?;
+        Ok(Reply {
+            id: CommentId(self.id),
+            by: match (self.by, sent) {
+                (None, sent) => ReplyBy::Me { sent },
+                (Some(session), None) => ReplyBy::Session(session),
+                (Some(_), Some(_)) => return Err(not_a_log("a reply of a session was sent")),
+            },
+            words: words.into_words()?,
+            written_at: self.written_at,
         })
     }
 }
@@ -541,6 +602,39 @@ mod tests {
 
         assert_eq!(write(&log), Ok(document()));
         assert_eq!(log.threads().count(), 3);
+    }
+
+    #[test]
+    fn a_thread_is_kept_with_its_replies_and_who_wrote_each() {
+        let after = r#""written_at":"2026-12-29T20:00:00Z""#;
+        let (reply, mine) = (
+            format!(r#"{{"id":6,"by":"a1b2c3d4","words":{{"typed":"It is."}},{after}}}"#),
+            format!(r#"{{"id":7,"words":{{"typed":"No."}},{after}}}"#),
+        );
+        let first = document();
+        let end = first
+            .find(r#"],"path""#)
+            .expect("the comments of the first thread");
+        let document = |replies: &str| {
+            let (before, after) = first.split_at(end);
+            let document = format!("{before},{replies}{after}");
+            document.replacen(r#""last_comment":5"#, r#""last_comment":7"#, 1)
+        };
+        let both = document(&format!("{reply},{mine}"));
+        let log = read(change(), &both).expect("it reads");
+        assert_eq!(write(&log), Ok(both));
+        let replies = log.threads().next().map(|it| it.replies.len());
+        assert_eq!(replies, Some(2));
+
+        for damaged in [
+            format!("{mine},{reply}"),
+            format!("{reply},{}", mine.replace(r#""id":7"#, r#""id":6"#)),
+            mine.replace(r#"{"typed":"No."}"#, r#"{"typed":" "}"#),
+        ] {
+            assert!(read(change(), &document(&damaged)).is_err(), "{damaged}");
+        }
+        let two_wait = format!("{},{mine}", mine.replace(r#""id":7"#, r#""id":6"#));
+        assert!(read(change(), &document(&two_wait)).is_err());
     }
 
     #[test]

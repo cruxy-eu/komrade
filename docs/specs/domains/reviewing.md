@@ -294,6 +294,41 @@ A thread is a conversation on one place of a change: a part of a line, a line or
 It holds comments, and it is open or resolved.
 A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
 
+The first comment is mine, and what comes after it is a **reply**: words of mine, or of a session.
+
+- *Assumed*: **an agent's answer is in the thread, under its line, and not also in the mail.**
+  One answer is in one place, and each line has its own.
+  Until HQ shows threads it is [in the mail](#what-an-agent-does-with-stamps).
+  The mail is for what is about no single comment.
+- *Assumed*: **an answer resolves nothing.**
+  I resolve the thread, or write back, and then it waits for the agent again.
+- *Assumed*: **my reply goes with `⇧T`**, [as every comment of mine](#sending-stamps), and not at once.
+  I have one reply in a thread at most that was not sent, and another one changes it.
+- *Assumed*: **a thread that is resolved takes no reply of mine.**
+  I ask for it again instead.
+  When an agent resolves it while my reply waits, the reply is sent all the same, and the thread is open again: my words are never lost.
+  An agent that resolves it by the number of my reply has read that, and then it stays resolved.
+  I do not resolve a thread myself while a reply of mine waits there: I send it or take it off first.
+- *Assumed*: **a thread with a reply does not resolve itself.**
+  It is a conversation, so only an agent or I end it.
+- *Assumed*: **only I write suggestions.**
+  An agent changes the code itself.
+- **A reply is words alone**: no stamp, and no place of its own.
+  It has a number as every comment does, and any number of a thread names it.
+- **What was never sent takes no reply.**
+  I change its words instead.
+- **A session replies only where it may [resolve](#what-an-agent-does-with-stamps).**
+  What it says twice in a row is there once, so a command whose answer was lost can run again.
+- **My reply stands after the answers that came before it was sent.**
+  When it goes out or I write it again, and answers came since, it moves below them and has a new number.
+- **A thread takes 100 replies at most**, and one has 4,000 characters, as my own words have.
+  The answers of sessions on one change have 200,000 characters together, and then a session is told to say the rest in the mail.
+  My replies do not count for that, so agents never use up what I can write.
+- **On a change that is gone, a session still replies, and I do not**: mine would not be sent.
+  One that I wrote before and did not send can be taken off there.
+- **Where an agent reads what another one answered, it says that these are no words of mine.**
+  It reads the first comment, the last reply before mine and how many are left out.
+
 ### Stamps
 
 A stamp is a comment whose words are ready: I press one key, and the agent reads a whole sentence.
@@ -732,7 +767,7 @@ Everything I wrote about one change.
 |---|---|
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
-| **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
+| **Entities** | `Review`, `Thread`, `Comment` and `Reply`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
 | **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
 | **Store** | `ReviewStore`: list which logs are kept, load one root, save one root, note since when its change is gone, remove one root. |
 
@@ -745,7 +780,8 @@ Invariants:
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
 - A review, a thread and a comment keep their numbers, and a number is not used again.
-- A comment has a stamp, a text or both.
+- A comment has a stamp, a text or both, and a reply has a text.
+  A thread that was not sent has none, and one reply of mine at most waits to be sent.
 - One place has one stamp at most that was not sent.
   There are two when the mail refused one and its place has another one by then, because neither may be lost.
 - One request is on its way at most, and it does not change until it ended.
@@ -774,7 +810,8 @@ A log is small, so loading and saving it whole costs nothing that matters.
   Only what resolves by itself stays without that, as it does so again after a restart.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
-Agents that answer in threads, or orchestration that writes its own notes there, would be the first.
+Orchestration that writes its own notes there would be the first.
+Agents that answer in threads are held by the [most that their answers on a change have together](#threads), which bounds what a log grows by without me.
 The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
 Nothing outside review would notice, because the store is the only thing that changes shape.
 

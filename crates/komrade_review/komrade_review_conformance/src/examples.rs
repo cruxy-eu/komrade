@@ -199,6 +199,7 @@ pub(crate) fn threads() -> Vec<Thread> {
                 written_at: moment(1),
                 sent: None,
             },
+            replies: Vec::new(),
             again: None,
             resolved: None,
         }

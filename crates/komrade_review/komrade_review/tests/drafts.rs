@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate,
+    BaseRead, BranchName, Caller, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate,
     CommentError, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf,
-    Input, KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Resolver, Review,
+    Given, Input, KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Review,
     ReviewConfig, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp,
-    StampKind, Stands, TakeError, Thread, ThreadId, Ticket,
+    StampKind, Stands, TakeError, Thread, ThreadId, Ticket, Words,
 };
 use komrade_review_diff::{LineRange, Placed, Sided, Span};
 
@@ -931,9 +931,14 @@ fn a_change_that_nobody_knows_and_nothing_is_kept_of_leaves_no_log() {
     };
     let resolve = DraftRequest::ResolveThread {
         thread: NamedThread::Thread(ThreadId(1)),
-        by: Resolver::Me,
+        by: Caller::Me,
     };
-    for request in [end, resolve, send()] {
+    let reply = DraftRequest::Reply {
+        thread: NamedThread::Thread(ThreadId(1)),
+        by: Caller::Me,
+        words: Words::new("Well?", Given::Typed).unwrap(),
+    };
+    for request in [end, resolve, reply, send()] {
         let unknown = DraftError::UnknownChange {
             change: change.clone(),
         };
@@ -1164,4 +1169,67 @@ fn what_i_write_is_about_the_head_of_whoever_began_to_follow_last_also_when_othe
     desk.follow_with(ChangeHead::Local, 2);
     desk.follow(1);
     assert!(is_about(&mut desk, LOCAL_HEAD));
+}
+
+#[test]
+fn an_agent_replies_also_when_the_change_is_gone_by_then() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let thread = desk.add(line(2), StampKind::Why).id;
+    desk.ask(send()).unwrap();
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    desk.take(Input::Delivered(scene.delivery(Vec::new())));
+
+    let replied = desk.ask(DraftRequest::Reply {
+        thread: NamedThread::Thread(thread),
+        by: Caller::Session {
+            id: "a1b2c3d4".into(),
+            address: "claude@komrade/one".parse().ok(),
+        },
+        words: Words::new("Because it is new.", Given::Typed).unwrap(),
+    });
+
+    let Ok(DraftAnswer::Changed(changed)) = replied else {
+        panic!("{replied:?}")
+    };
+    assert_eq!(changed.thread.replies.len(), 1);
+}
+
+#[test]
+fn no_reply_of_mine_is_stuck_when_the_change_is_gone() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    let thread = NamedThread::Thread(desk.add(line(2), StampKind::Why).id);
+    desk.ask(send()).unwrap();
+    desk.ask(DraftRequest::EndSending {
+        request: RequestId::new("r-00000001").unwrap(),
+        how: SendingEnded::Sent { message: None },
+    })
+    .unwrap();
+    let reply = |by| DraftRequest::Reply {
+        thread,
+        by,
+        words: Words::new("And now?", Given::Typed).unwrap(),
+    };
+    let resolve = || DraftRequest::ResolveThread {
+        thread,
+        by: Caller::Me,
+    };
+    let Ok(DraftAnswer::Changed(replied)) = desk.ask(reply(Caller::Me)) else {
+        panic!("it was sent")
+    };
+    let waits = replied.thread.replies[0].id;
+
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    desk.take(Input::Delivered(scene.delivery(Vec::new())));
+
+    let unknown = DraftError::UnknownChange {
+        change: desk.change.clone(),
+    };
+    assert_eq!(desk.ask(reply(Caller::Me)), Err(unknown));
+    let error = CommentError::ReplyWaits { comment: waits };
+    assert_eq!(desk.ask(resolve()), Err(DraftError::Comment { error }));
+    desk.ask(DraftRequest::DeleteComment { comment: waits })
+        .expect("I take it off");
+    desk.ask(resolve()).expect("and then nothing holds it");
 }

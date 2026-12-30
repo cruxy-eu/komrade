@@ -2,9 +2,9 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, NewComment, PlacedAt, Places,
-    Resolver, ReviewLog, Says, SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend,
-    Words,
+    Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, NamedThread,
+    NewComment, PlacedAt, Places, ReviewLog, Says, SendingEnded, Sits, Stamp, StampKind, Thread,
+    Timestamp, ToSend, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -17,7 +17,8 @@ pub struct Stamped<'a> {
 }
 
 impl Stamped<'_> {
-    /// The log of the change: one comment that a session resolved, one that was sent, and two that were not.
+    /// The log of the change: one comment that a session answered and resolved, one that it asks about, with my
+    /// reply that was not sent, and two comments that were not.
     /// `text_of` says what a file has at the head.
     pub fn log(&self, text_of: impl Fn(&str) -> String) -> ReviewLog {
         let mut log = ReviewLog::new(self.change.clone());
@@ -39,7 +40,7 @@ impl Stamped<'_> {
             "event.preventDefault();",
             stamp(StampKind::Why),
         );
-        add(
+        let rename = add(
             &mut log,
             &mut places,
             "web/app.js",
@@ -71,6 +72,23 @@ impl Stamped<'_> {
             "<button",
             label,
         );
+        let agent = agent();
+        for (thread, by, says) in [
+            (
+                &why,
+                &agent,
+                "Without it the browser loads the page again, and the error is gone.",
+            ),
+            (
+                &rename,
+                &agent,
+                "What do you want it to be called? It is a page, and no form.",
+            ),
+            (&rename, &Caller::Me, "`page`, then."),
+        ] {
+            let replied = log.reply(NamedThread::Thread(thread.id), by, words(says), self.at);
+            replied.expect("it was sent");
+        }
         log
     }
 
@@ -124,10 +142,14 @@ impl Stamped<'_> {
     }
 
     fn resolved(&self, log: &mut ReviewLog, thread: &Thread) -> Result<Thread, CommentError> {
-        let by = Resolver::Session {
-            id: SessionId::from("c3d4e5f6"),
-            address: "claude@widgets/auth".parse().ok(),
-        };
-        log.resolve(thread.id, &by, self.at)
+        log.resolve(NamedThread::Thread(thread.id), &agent(), self.at)
+    }
+}
+
+/// The session that made the change.
+fn agent() -> Caller {
+    Caller::Session {
+        id: SessionId::from("c3d4e5f6"),
+        address: "claude@widgets/auth".parse().ok(),
     }
 }

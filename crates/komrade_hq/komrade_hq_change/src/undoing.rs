@@ -399,7 +399,9 @@ impl Refusals {
             history,
             answer.map_err(|why| match why {
                 // One that is on its way comes back or is sent, both soon.
-                NotWritten::Refused(DraftError::OnItsWay { .. })
+                NotWritten::Refused(
+                    DraftError::OnItsWay { .. } | DraftError::ReplyOnItsWay { .. },
+                )
                 | NotWritten::NotAnswered { .. } => None,
                 NotWritten::Refused(_) => Some(Refusal::Writing(why.clone())),
             }),
@@ -454,7 +456,9 @@ impl InTheWay {
             | DraftError::FileNotRead { .. }
             | DraftError::NotPlaced { .. }
             | DraftError::OtherHead { .. }
-            | DraftError::OnItsWay { .. } => InTheWay::ForNow,
+            | DraftError::OnItsWay { .. }
+            | DraftError::ReplyWaits { .. }
+            | DraftError::ReplyOnItsWay { .. } => InTheWay::ForNow,
             DraftError::NotYours
             | DraftError::AnotherHead { .. }
             | DraftError::NoSuchFile { .. }
@@ -466,6 +470,10 @@ impl InTheWay {
             | DraftError::NotSent { .. }
             | DraftError::SentToAnother { .. }
             | DraftError::NotResolved { .. }
+            | DraftError::IsResolved { .. }
+            | DraftError::IsAReply { .. }
+            | DraftError::TooManyReplies { .. }
+            | DraftError::AnswersFull { .. }
             | DraftError::NeverWent { .. }
             | DraftError::NothingToSend
             | DraftError::OnlyKeep
