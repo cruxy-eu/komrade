@@ -91,10 +91,9 @@ impl Workspaces {
             });
         }
         let workspace = workspaces.get(address).ok_or_else(unknown)?;
-        Ok(Workspace {
-            title: checked(title)?,
-            ..workspace.clone()
-        })
+        let mut renamed = workspace.clone();
+        renamed.rename(checked(title)?);
+        Ok(renamed)
     }
 
     /// Answers a rename, once it was kept or was not.

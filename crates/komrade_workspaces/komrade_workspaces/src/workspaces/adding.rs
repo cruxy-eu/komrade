@@ -11,7 +11,7 @@ use crate::contracts::{
     AtPath, BranchStart, IfOneFails, MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError,
     WorktreeToMake,
 };
-use crate::workspace::{Unfinished, Workspace, WorkspaceRepository};
+use crate::workspace::{Unfinished, Workspace, WorkspaceError, WorkspaceRepository};
 
 /// Another repository of its project for a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,11 +196,8 @@ impl Workspaces {
                 project: address.project.clone(),
             }));
         }
-        if workspace.has_directory_for(repository) {
-            return Err(refused(StartWorkspaceError::SameDirectory {
-                name: repository.name().to_owned(),
-            }));
-        }
+        let room = workspace.has_room_for(repository);
+        room.map_err(|error| no_room(address, error))?;
         let within = project.stated.directory.as_deref().ok_or_else(|| {
             refused(StartWorkspaceError::NoDirectory {
                 project: address.project.clone(),
@@ -288,7 +285,7 @@ impl Workspaces {
             None => self
                 .repositories_of(name, project)
                 .into_iter()
-                .filter(|it| !workspace.has_directory_for(it))
+                .filter(|it| workspace.has_room_for(it).is_ok())
                 .collect(),
         }
     }
@@ -364,13 +361,14 @@ impl Workspaces {
             }
         };
         let is_there = start == BranchStart::Existing;
-        workspace.repositories.push(WorkspaceRepository {
-            repository: repository.clone(),
+        let joins = WorkspaceRepository {
+            repository,
             branches: vec![branch.clone()],
             // A branch that is there starts from nothing.
             base: base.filter(|_| !is_there),
-        });
-        workspace.unfinished = Some(Unfinished::Adding { repository });
+        };
+        let added = workspace.add(joins);
+        added.map_err(|error| no_room(&workspace.address, error))?;
         Ok(Making {
             workspace,
             directory,
@@ -399,10 +397,7 @@ impl Workspaces {
         error: MakeWorktreeError,
     ) -> Output {
         let mut without = workspace.clone();
-        without.unfinished = None;
-        without
-            .repositories
-            .retain(|touched| touched.repository != repository);
+        without.leave_out(&repository);
         let output = Output::Save {
             id,
             workspace: without.clone(),
@@ -493,6 +488,19 @@ fn bases_of(
     let mut of_parent = of_parent.filter(|it| is_stacked && it.repository == *repository);
     bases.extend(of_parent.find_map(|it| it.branches.last().cloned()));
     bases
+}
+
+/// Why `workspace` has no room for one more repository.
+fn no_room(workspace: &WorkspaceAddress, error: WorkspaceError) -> AddRepositoryError {
+    match error {
+        WorkspaceError::RepositoryTwice { repository } => AddRepositoryError::HasRepository {
+            workspace: workspace.clone(),
+            repository: Box::new(repository),
+        },
+        WorkspaceError::SameDirectory { name } => {
+            refused(StartWorkspaceError::SameDirectory { name })
+        }
+    }
 }
 
 fn refused(error: StartWorkspaceError) -> AddRepositoryError {

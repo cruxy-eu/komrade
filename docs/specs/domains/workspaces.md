@@ -756,7 +756,8 @@ What it began is kept before it touches the first one, and the daemon that start
 ### A record that cannot be read
 
 A later komrade may have kept a workspace in a form that this one does not know, or its record is damaged.
-One that names a repository twice is damaged too, and why it cannot be read names that repository.
+One that names a repository twice is damaged too, and so is one with two repositories for one directory.
+Why it cannot be read names that repository, or that directory.
 
 - **It holds up no other workspace.**
   The project is ready, and lists the record by its address, with its directory when that can still be read, and with why the rest cannot.
@@ -981,6 +982,7 @@ Invariants:
 Invariants:
 
 - It has one worktree for each repository it touches, and never two of one repository.
+- No two of its repositories have one name, also not in another case: the worktree of each is named after it.
 - Each of its repositories is one of its project's.
 - Its name is unique in its folder of its project, and was never used there before.
 - It is bound once, and its binding never changes.

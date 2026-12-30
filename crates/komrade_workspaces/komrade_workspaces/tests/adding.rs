@@ -682,6 +682,24 @@ fn a_workspace_that_can_take_no_repository_refuses_it_and_offers_none() {
 }
 
 #[test]
+fn a_repository_whose_worktree_would_have_the_directory_of_another_is_refused_and_not_offered() {
+    let mut machine = Machine::with(on_the_platform());
+    let fork = "github.com/tom/platform";
+    let clone = found("/git/kp/fork", fork, "main", WorktreeKind::Clone);
+    machine.disk.push(clone);
+    machine.search();
+
+    assert_eq!(machine.can_join(), ["docs", "widgets"]);
+    let name = "platform".to_owned();
+    assert_eq!(
+        machine.refuses(fork),
+        AddRepositoryError::Refused {
+            error: Box::new(StartWorkspaceError::SameDirectory { name }),
+        }
+    );
+}
+
+#[test]
 fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused() {
     let mut machine = Machine::with(on_the_platform());
 

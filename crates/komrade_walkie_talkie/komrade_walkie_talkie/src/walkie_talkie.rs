@@ -114,15 +114,18 @@ pub enum Input {
         ticket: Ticket,
         saved: Result<(), MailStoreError>,
     },
-    /// Whoever began `wait` was seen to do so for the agent of `session`. Answered at once, also while a request is carried
-    /// out, with [`Answer::KnownWake`].
+    /// Whoever began `wait` was seen to do so for the agent of `session`. Answered with [`Answer::KnownWake`].
+    ///
+    /// It reads and keeps no mail, so it does not wait for a request that does.
     WaitsToWake {
         ticket: Ticket,
         session: SessionId,
         wait: WaitToWake,
     },
-    /// Which of the `resting` agents cannot be woken, asked of a daemon that is `up_for` so long. Answered at once, also
-    /// while a request is carried out, with [`Answer::CannotBeWoken`].
+    /// Which of the `resting` agents cannot be woken, asked of a daemon that is `up_for` so long. Answered with
+    /// [`Answer::CannotBeWoken`], and as soon as [`WaitsToWake`](Self::WaitsToWake) is.
+    ///
+    /// The answer is remembered: [`WalkieTalkieEvent::AgentWentOn`] is told of those in it alone.
     WhoCannotBeWoken {
         ticket: Ticket,
         resting: Vec<Resting>,
