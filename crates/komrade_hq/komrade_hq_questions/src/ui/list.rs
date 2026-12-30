@@ -33,7 +33,7 @@ pub(super) fn list(
     theme: &Theme,
     run: &Run,
 ) -> Div {
-    let children = lines(view, around.now, around.zone).into_iter();
+    let children = lines(view, around.clock.now, around.clock.zone).into_iter();
     let children = children.map(|child| match child {
         Line::Group(section, _) => {
             heading(words::section(section).to_owned(), theme).into_any_element()

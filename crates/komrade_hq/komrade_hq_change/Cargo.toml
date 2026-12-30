@@ -16,12 +16,15 @@ io_features = ["ui"]
 ui = ["dep:gpui", "dep:gpui-component", "dep:komrade_hq_theme"]
 
 [dependencies]
+chrono.workspace = true
 komrade_control_api.workspace = true
 komrade_hq_shell.workspace = true
 komrade_kernel.workspace = true
 komrade_review_api.workspace = true
 komrade_review_diff.workspace = true
 komrade_workspaces_api.workspace = true
+# Markdown, read as a flat run of events: a text of anybody nests as deep as it likes.
+pulldown-cmark.workspace = true
 
 # The view is macOS first, as the window of `komrade_hq` is: on another system the feature `ui` adds nothing.
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -11,12 +11,13 @@
 //! [`changes`] names the change of each row that has one, so that whoever holds what a change holds can say it
 //! of the row.
 
-use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
+use komrade_control_api::{Change as StreamChange, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    Adoption, Attachment, ChangeSummary, Checks, Concern, Group, Inbox, PullRequest, ReadState,
-    Row, Source, SourceStatus, Timestamp,
+    Adoption, Attachment, ChangeSummary, Checks, Concern, Group, HeadAt, Heads, HeadsNow, Inbox,
+    InboxChange, PullRequest, ReadState, Row, Source, SourceStatus, StackPlace, StackedChange,
+    StackedPullRequest, Timestamp,
 };
 use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, TerminalState,
@@ -236,24 +237,152 @@ pub struct FixtureChange {
     pub change: ChangeRef,
     /// What its row says of it, as the stream of the change would.
     pub summary: ChangeSummary,
+    /// The head of its pull request, or of its checkout when it has none, and how I stand with it as its row says.
+    pub heads: HeadsNow,
 }
 
 /// The rows of the inbox that name a change, in the order of the inbox.
 pub fn changes() -> Vec<FixtureChange> {
     let inbox = inbox();
-    arrange::every_row(&inbox)
+    let mut changes: Vec<FixtureChange> = arrange::every_row(&inbox)
         .filter_map(|row| {
+            let pushed = row.pull_request().map(|it| HeadAt {
+                commit: it.head_commit.clone(),
+                at: it.updated_at,
+            });
+            let local = pushed.is_none().then(|| HeadAt {
+                commit: "1".repeat(40),
+                at: as_of(),
+            });
             Some(FixtureChange {
                 row: RowId::new(&row.id),
                 change: row.change_ref()?,
                 summary: ChangeSummary {
                     base: row.branch().and_then(|(_, base)| base.map(str::to_owned)),
                     pull_request: row.pull_request().cloned(),
+                    stack: row.stack().map(|(position, size)| StackPlace {
+                        position,
+                        size,
+                        id: None,
+                    }),
                     ..ChangeSummary::default()
+                },
+                heads: HeadsNow {
+                    heads: Heads { local, pushed },
+                    state: row.state,
                 },
             })
         })
-        .collect()
+        .collect();
+    let stacks: Vec<Vec<StackedChange>> = changes
+        .iter()
+        .map(|it| match it.summary.stack {
+            Some(_) => stack_of(it, &changes),
+            None => Vec::new(),
+        })
+        .collect();
+    for (change, stack) in changes.iter_mut().zip(stacks) {
+        change.summary.stack_changes = stack;
+    }
+    changes
+}
+
+/// The changes of the stack of `change` among `all`, from the trunk up. No made-up change has two stacked on it.
+fn stack_of(change: &FixtureChange, all: &[FixtureChange]) -> Vec<StackedChange> {
+    let of_its_repository = || {
+        all.iter()
+            .filter(|it| it.change.repository == change.change.repository)
+    };
+    let below = |it: &&FixtureChange| {
+        let base = it.summary.base.as_ref()?;
+        of_its_repository().find(|it| it.change.branch == *base && it.summary.stack.is_some())
+    };
+    let on_top = |it: &&FixtureChange| {
+        let branch = Some(&it.change.branch);
+        of_its_repository().find(|it| it.summary.base.as_ref() == branch)
+    };
+    let root = std::iter::successors(Some(change), below).last();
+    let stack = std::iter::successors(root, on_top);
+    let named = stack.map(|it| StackedChange {
+        branch: it.change.branch.clone(),
+        pull_request: it
+            .summary
+            .pull_request
+            .as_ref()
+            .map(|it| StackedPullRequest {
+                number: it.number,
+                title: it.title.clone(),
+                draft: it.draft,
+                checks: it.checks,
+            }),
+    });
+    named.collect()
+}
+
+/// The inbox that a stream said, in which I read changes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxOfAStream {
+    inbox: Inbox,
+    revision: u64,
+    /// Up to which head I read each change, and how it stood before.
+    read: Vec<(ChangeRef, String, ReadState)>,
+}
+
+impl InboxOfAStream {
+    /// The inbox of `message`, which has the whole of it. None when it says one change alone.
+    pub fn of(message: &InboxMessage) -> Option<Self> {
+        match message {
+            StreamMessage::Snapshot(first) | StreamMessage::Resync(first) => Some(Self {
+                inbox: first.state.clone(),
+                revision: first.revision.number(),
+                read: Vec::new(),
+            }),
+            StreamMessage::Change(_) => None,
+        }
+    }
+
+    /// What the stream says once I read `change` up to `head`: its group. None when no row has it unread.
+    pub fn read(&mut self, change: &ChangeRef, head: &str) -> Option<InboxMessage> {
+        let (before, says) = self.stands(change, ReadState::Read)?;
+        self.read.push((change.clone(), head.to_owned(), before));
+        Some(says)
+    }
+
+    /// The same once I take that back, with the head that I had read it up to.
+    pub fn unread(&mut self, change: &ChangeRef) -> Option<(String, InboxMessage)> {
+        let at = self.read.iter().position(|(it, ..)| it == change)?;
+        let (_, head, before) = self.read.remove(at);
+        let (_, says) = self.stands(change, before)?;
+        Some((head, says))
+    }
+
+    /// Has `change` stand as `now`. Says how it stood, unless it stood so.
+    fn stands(&mut self, change: &ChangeRef, now: ReadState) -> Option<(ReadState, InboxMessage)> {
+        let mut groups = self.inbox.groups.iter_mut();
+        let (before, group) = groups.find_map(|group| {
+            let before = set_state(&mut group.rows, change, now)?;
+            Some((before, group))
+        })?;
+        self.revision += 1;
+        let says = StreamMessage::Change(StreamChange {
+            revision: Revision::new(self.revision),
+            change: InboxChange::GroupChanged(group.clone()),
+        });
+        Some((before, says))
+    }
+}
+
+/// Has each of `rows` that is `change`, and those under them, stand as `now`. Says how one of them stood.
+fn set_state(rows: &mut [Row], change: &ChangeRef, now: ReadState) -> Option<ReadState> {
+    let mut before = None;
+    for row in rows {
+        let is_it = row.change_ref().as_ref() == Some(change);
+        if is_it && row.state != Some(now) {
+            before = row.state.replace(now).or(before);
+        }
+        before = set_state(&mut row.children, change, now).or(before);
+    }
+    before
 }
 
 /// The page of the pull request `number` of `repository`.
@@ -430,7 +559,7 @@ fn platform() -> Group {
         ..Change::of(WIDGETS)
     };
     let two = |position| Some((position, 2));
-    let mut spike = worktree(GIZMOS, "spike", "spike/partitions");
+    let mut spike = started_from("main", worktree(GIZMOS, "spike", "spike/partitions"));
     spike
         .attachments
         .insert(1, session("f7a8b9c0", String::new()));
@@ -766,6 +895,16 @@ fn worktree(repository: &str, name: &str, branch: &str) -> Row {
         children: Vec::new(),
         changed_at: None,
     }
+}
+
+/// `row`, whose branch was started from the branch `base`.
+fn started_from(base: &str, mut row: Row) -> Row {
+    for attachment in &mut row.attachments {
+        if let Attachment::Branch { base: of_it, .. } = attachment {
+            *of_it = Some(base.to_owned());
+        }
+    }
+    row
 }
 
 fn worktree_path(repository: &str, name: &str) -> String {

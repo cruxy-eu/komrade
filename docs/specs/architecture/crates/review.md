@@ -1,7 +1,7 @@
 # The crates of review
 
 In `crates/komrade_review/`.
-`komrade_review_forgejo` and `komrade_review_conformance` come with [the review track](../../plan.md#the-review-track).
+`komrade_review_forgejo` comes with [the review track](../../plan.md#the-review-track).
 See [changes](../../domains/changes.md) and [reviewing](../../domains/reviewing.md).
 
 | Crate | Holds | Depends on |
@@ -16,7 +16,7 @@ See [changes](../../domains/changes.md) and [reviewing](../../domains/reviewing.
 | `komrade_review_memory` | The [contracts of review](#the-contracts-of-review) and of the inbox in memory, for tests and for the steps that run over fake data: a source of rows that states what it is told, a forge that delivers the pull requests and the content it is handed, or stays silent, clones that hold the commits and patches of a list, and the stores of review in memory. An implementation of an async contract has an async body, so this code cannot sit in `komrade_review`: it is a crate of its own, and it is not sans-IO, although it touches nothing outside its process. This crate does IO. | `komrade_review`, `komrade_review_inbox`, `komrade_kernel` |
 | `komrade_review_github` | GitHub as a [forge](../../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../../domains/changes.md#githubs-feed), the forge's part of the [content](../../domains/reviewing.md#content) of a pull request, and later merging. GitHub cannot tell komrade anything without a webhook, so its feed asks, with one GraphQL query and a second one for what was merged, when review says that someone looks: when it starts to work, when a pull request is opened on a review screen, and when it is asked to. It has no timer. It asks in rounds, one at a time: the two lists of what concerns me, each pull request whole, page after page up to `review.pull_request_limit`, and it holds nothing between two rounds. For someone who waits it also asks what has a number, its text, and which titles have some words, and it does so while it rests too. It reaches GitHub through `komrade_github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. Which requests an event leads to, and what an answer changes in the set it holds, is sans-IO code. This crate does IO. | `komrade_review`, `komrade_github`, `komrade_kernel` |
 | `komrade_review_forgejo` | Later. Forgejo as a forge of review: the same contracts for each Forgejo host of `[review.forges]`, over Forgejo's API, with the token the configuration names. Its [feed](../../domains/changes.md#forgejos-feed) is told: it asks once when it starts to work, and applies the webhooks that the daemon hands it after that. It hands the daemon the route that takes them. This crate does IO. | `komrade_review`, `komrade_kernel` |
-| `komrade_review_conformance` | What every store of review does, as one check: the marks, the kept diffs, what the forges last said, and the review logs. This crate is test support. This crate does IO. | `komrade_review` |
+| `komrade_review_conformance` | What every store of review does, as one check: the marks, what the forges last said, of each pull request in full too, the review logs, and the diffs that reviews name. The stores in memory and those of the archive pass it. This crate is test support. This crate does IO. | `komrade_review`, `komrade_review_diff`, `komrade_kernel` |
 
 What the target changes in review is small.
 A row of the inbox is a [workspace](../../domains/workspaces.md), which the feature `workspaces` states, with the sessions under it that the feature `sessions` states, and the host routes both, so `komrade_daemon`'s own reporter goes.
@@ -55,15 +55,18 @@ The sketch shows the shape of the interface, not its final names.
 | `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. While the daemon keeps review current with nothing open, that counts as one. |
 | `BringUpToDate`, `ForgeSwitched` | The daemon: ask every forge now, or ask one nothing from now on, or again. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
-| `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
+| `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, and whether its base was read for them or waits for another fetch, or why they are not there. |
+| `FetchedAhead`, `FetchAheadFailed` | Review's clones: that they have a head that nobody looks at yet, with how many commits it has past the read mark, or that they do not. |
+| `WaitedToFetchAhead` | The edge: the wait for a head that could not be fetched ahead is over. |
 | `CommitsLookedFor` | Review's clones: whether they hold the head and the base that I want as the seen mark of a change. |
 | `HeadsListed` | Review's clones: the heads that the clone of a repository keeps. |
 | `Compared` | The edge: what is new in the files of a change since its seen mark, or that its clone lost what I saw. |
 | `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. A log that could not be loaded is not taken for an empty one, so nothing is written over it, and neither over marks that could not be read. |
 | `ReviewLogsListed`, `ReviewLogSaved` | The store of the review logs: which are kept and since when their change is gone, once at the start, and whether a log that it was handed is kept. An answer about my draft waits for that. |
+| `KnownContentListed`, `KnownContentLoaded` | The store of what the forges said in full: of which pull requests it keeps something, once at the start, and one root when it is asked for. |
 | `DraftAsked` | Someone who does something with my [draft](../../domains/reviewing.md#draft-review): a comment, what is sent, what is resolved. |
 | `FilesRead` | Review's clones: the text of the files that have threads, at the head and at its base, or why one was not read. |
-| `ContentArrived`, `ContentFailed` | The forge's part of the content of one pull request. |
+| `ContentRead` | The forge's part of the content of one pull request, or why it did not say it. |
 | `SessionsChanged`, later | The event of the feature `sessions`, which the host routes: it reaches the inbox as rows, and review not at all, since a session names no branch. |
 | An operation | A client, through the control plane. |
 
@@ -75,8 +78,10 @@ The sketch shows the shape of the interface, not its final names.
 | `AskMergedFrom` | Asks the feed of one forge what was merged from some branches, and hands the answer back, or that there was none within a short time. |
 | `AnswerMergedAt` | Answers the one who asked whether a commit was merged. |
 | `AskNow` | Asks the feed of one forge, by its host, at once. |
-| `ReadContent` | Asks the forge of a pull request for its part of the content. |
+| `ReadContent` | Asks the forge of a pull request for its part of the content, and hands the answer back. One question for each pull request at a time. |
 | `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there: from its forge, or from the git directory of my clone for a local head. |
+| `FetchAhead` | Has review's clones [fetch a head ahead](../../domains/reviewing.md#content), of a change that nobody looks at yet, and count its commits from the read mark. Its diff is not read. One head of a repository is on its way at a time. |
+| `WaitToFetchAhead` | Has the edge wait before that head is asked for ahead again: ever longer for the same head, [up to an hour](../../domains/reviewing.md#content). |
 | `LookForCommits` | Asks review's clones whether they hold the two commits of a seen mark, with no network. |
 | `ListHeads`, `LetGoOfHeads` | Asks which heads the clone of a repository keeps, once in a run, and has it let go of [the ones that nothing needs](../../domains/changes.md#reviews-own-clone). |
 | `Compare` | Has the diff at the seen mark of a followed change read in its clone, and what is new since then worked out with `FilesAtHead::new_since`. That is a plain function of review, and whoever carries this out calls it, on a thread of its own: two diffs of a file that a tool made can take seconds, and a call never waits. |
@@ -84,9 +89,11 @@ The sketch shows the shape of the interface, not its final names.
 | `Answer` | Answers the operation it belongs to. |
 | `Emit` | Hands on a `ReviewEvent`: something happened to a change. The server hands it to the inbox first, and then on, for another feature to react to. |
 | `SaveMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
+| `NoteSaidAgain` | Notes when a forge said again what is kept of a pull request, and writes none of it. |
+| `RemoveKnownContent` | Removes what a forge said of a pull request that is no more among the last ones. |
 | `ListReviewLogs` | Says which review logs are kept, once more, when that could not be read at the start: once the store answers again, or with a refresh. |
 | `NoteReviewLogGone`, `EmptyReviewLog` | Notes since when the change of a log is gone, or that it is back, and empties the log of one that is gone for good, whose last numbers stay. |
-| `LoadDiff`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
+| `LoadDiff`, `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
 | `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |
 | `AnswerDraft` | Answers the one who did something with my draft. A comment on a place waits for its file. |
 | `Merge`, later | Asks the forge of a pull request to merge it. |
@@ -151,9 +158,9 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. How many commits this head holds that this commit does not. The whole of the file at this path, as this head has it, or as the base of a head that was fetched has it. Which heads it keeps, and let go of these. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
 | `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. |
+| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `KnownContentStore` | Load what a forge last said of this pull request. Save it. Remove it. | `komrade_archive_sqlite`. |
+| `KnownContentStore` | Of which pull requests something is kept, and when each was read. Load what a forge last said of this one. Save it. Note that the forge said it again. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `ReviewStore` | Which review logs are kept, and since when the change of each is gone. Load the one of this change. Save it. Note that its change is gone, or back. Remove it. | `komrade_review_memory`, for as long as it lives, and `komrade_archive_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: step 10 of the first plan removed it.
