@@ -323,7 +323,27 @@ impl Mail {
 
     /// What is known for `wait` of the agent of `session` without reading any mail.
     pub fn waits_to_wake(&mut self, session: &SessionId, wait: &WaitToWake) -> KnownWake {
-        self.walkie_talkie.waits_to_wake(session, wait, self.now)
+        let (session, wait) = (session.clone(), wait.clone());
+        let answer = self.answered_at_once(|ticket| Input::WaitsToWake {
+            ticket,
+            session,
+            wait,
+        });
+        match answer {
+            Answer::KnownWake(known) => known,
+            other => panic!("another answer: {other:?}"),
+        }
+    }
+
+    /// The answer to the input that `asks`, before anything else is read or kept.
+    pub fn answered_at_once(&mut self, asks: impl FnOnce(Ticket) -> Input) -> Answer {
+        self.tickets += 1;
+        let ticket = Ticket(self.tickets);
+        let mut outputs = self.walkie_talkie.handle(asks(ticket), self.now);
+        match (outputs.pop(), outputs.as_slice()) {
+            (Some(Output::Answer { ticket: of, answer }), []) if of == ticket => answer,
+            (last, before) => panic!("not answered alone: {before:?}, {last:?}"),
+        }
     }
 
     /// Asks for an agent that rests, as a daemon does.

@@ -5,8 +5,8 @@ mod common;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::{API, MAIN, Mail, agent, at, checking, note, process, replying};
 use komrade_walkie_talkie::{
-    Actor, AgentProcess, Kind, KnownMail, KnownWake, Moment, Output, Request, Resting, SendMessage,
-    Speaks, WaitToWake, Wake, WalkieTalkieEvent,
+    Actor, AgentProcess, Answer, Input, Kind, KnownMail, KnownWake, Moment, Output, Request,
+    Resting, SendMessage, Speaks, WaitToWake, Wake, WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -172,10 +172,15 @@ fn cannot_be_woken(mail: &mut Mail, agent: &Resting) -> Option<DateTime<Utc>> {
 
 fn after_a_start(mail: &mut Mail, agent: &Resting, up_for: TimeDelta) -> Option<DateTime<Utc>> {
     let resting = vec![agent.clone()];
-    let all = mail
-        .walkie_talkie
-        .cannot_be_woken(resting, up_for, mail.now);
-    all.first().map(|(_, since)| *since)
+    let answer = mail.answered_at_once(|ticket| Input::WhoCannotBeWoken {
+        ticket,
+        resting,
+        up_for,
+    });
+    match answer {
+        Answer::CannotBeWoken(all) => all.first().map(|(_, since)| *since),
+        other => panic!("another answer: {other:?}"),
+    }
 }
 
 fn went_on(outputs: &[Output]) -> bool {
