@@ -211,7 +211,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
 - **Nothing is marked read or selected by opening it or moving through it.**
 - **Choosing a worktree adopts it**, under the name that komrade proposes, as `komrade workspace adopt` does without `--name`.
   The line says so while it runs, "96 not adopted · adopting 0.19/fix_retry…".
-- **Once it is adopted, the card of the workspace is there and selected**, unless I selected another one, or typed in a session or in the search, meanwhile.
+- **Once it is adopted, the card of the workspace is there and selected**, unless I selected another one, or typed in a session, in the search, in a note or in another text field, meanwhile.
   The inbox's own stream brings it, under the same row, so the app follows no workspaces for it.
   Adopting is not reading.
 - **A refusal is said in a [toast](#toasts), in the words of the daemon**, and the worktree stays in the list.
@@ -377,7 +377,7 @@ The main area is the open workspace, as tabs.
   Opening a workspace starts nothing by itself.
 - *Assumed*: **a session that I start here comes to the front with the keys**, as soon as the list has it in its workspace.
   When I went to another tab, to the list or to a text field meanwhile, it only gets its tab.
-  The same when I typed in a session meanwhile: the rest of my line, and its `⏎`, would answer what Claude asks when it starts.
+  The same when I typed in a session or in a text field meanwhile: the rest of my line, and its `⏎`, would answer what Claude asks when it starts.
   Of two that I start, the last one comes to the front.
   A workspace starts one at a time: until the daemon answers, none is offered there again.
 - **What the daemon refuses is said in a [toast](#toasts)**: a session that does not start, a session that does not end, and one that does not open in my terminal.
@@ -421,6 +421,7 @@ The main area is the open workspace, as tabs.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
+  When it ends behind the Hotline, the Briefing or the Walkie Talkie, the keys are in the list once I leave that.
 
 ### The sign of an agent
 
@@ -1050,7 +1051,7 @@ One dialog starts a workspace.
   While it is not known which branch a new one starts from, the dialog says so and creates nothing.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
-  When I typed in a session or in the search before the list had it, only its card comes, and the selection and the keys stay where I am.
+  When I typed in a session, in the search, in a note on the code or in another text field before the list had it, only its card comes, and the selection and the keys stay where I am.
 - **`esc` closes it while it works, and the work goes on.**
   It takes minutes when a repository is cloned first.
   When something goes wrong after that, a [toast](#toasts) says it, and when all went well the card is there and the selection stays where I am.

@@ -140,7 +140,8 @@ fn a_shell_stays_behind_once_i_went_elsewhere() {
     let elsewhere = [
         ShellInput::WentToTheList,
         ShellInput::Focused(Focus::Text),
-        ShellInput::TypedInASession,
+        ShellInput::Focused(Focus::TextInPlace),
+        ShellInput::Typed,
         ShellInput::Command(ShellCommand::Tabs(TabCommand::Enter)),
     ];
     for input in elsewhere {

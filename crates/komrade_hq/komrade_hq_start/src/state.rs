@@ -133,6 +133,16 @@ pub enum StartCommand {
     CopyCommand,
 }
 
+impl StartCommand {
+    /// Whether I type with it, in a field.
+    pub fn is_typing(&self) -> bool {
+        matches!(
+            self,
+            Self::Type { .. } | Self::Search { .. } | Self::TypeCommand { .. }
+        )
+    }
+}
+
 /// What came of making a workspace and its first session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {

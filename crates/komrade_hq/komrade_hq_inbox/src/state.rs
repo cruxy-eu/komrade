@@ -72,7 +72,7 @@ pub enum InboxInput {
         outcome: EndOutcome,
     },
     /// `workspace` is made, or was chosen elsewhere. The selection goes to it as soon as it is in the inbox, unless I
-    /// select something else, search or type in a session before.
+    /// select something else or type before.
     WorkspaceMade { workspace: WorkspaceAddress },
     /// Go to `workspace`, which the mail that I was at is about.
     GoToWorkspace { workspace: WorkspaceAddress },
@@ -83,8 +83,8 @@ pub enum InboxInput {
     },
     /// I asked for what GitHub says now, on another screen. When a refresh asks it nothing, I am told why.
     GitHubWanted,
-    /// I typed in a session: the selection stays at its workspace, whatever I asked for before.
-    TypedInASession,
+    /// I typed, in a session or in a field: the selection stays at its workspace, whatever I asked for before.
+    Typed,
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
     CameTo { change: ChangeRef },
@@ -179,6 +179,11 @@ pub enum InboxCommand {
 }
 
 impl InboxCommand {
+    /// Whether I type with it, in a field.
+    pub fn is_typing(&self) -> bool {
+        matches!(self, Self::Search { .. })
+    }
+
     /// Whether it goes to a line of the list, where the keys are then.
     pub fn goes_to_a_line(&self) -> bool {
         matches!(
@@ -526,7 +531,7 @@ impl InboxState {
                 let why = why_github_is_not_asked(&self.inbox.sources, now);
                 events.extend(why.map(InboxEvent::Say));
             }
-            InboxInput::TypedInASession => self.stay_where_i_go(),
+            InboxInput::Typed => self.stay_where_i_go(),
             InboxInput::Command(command) => self.run(command, &mut events),
             InboxInput::Addition {
                 workspace,

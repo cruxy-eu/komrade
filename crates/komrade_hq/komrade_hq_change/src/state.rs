@@ -370,6 +370,11 @@ impl ChangeInput {
 }
 
 impl ChangeCommand {
+    /// Whether I type with it, in a field.
+    pub fn is_typing(&self) -> bool {
+        matches!(self, Self::WordsTyped { .. })
+    }
+
     /// Whether I did something among the files with it, so that they stay as they are from then on.
     fn is_mine_among_the_files(&self) -> bool {
         !matches!(

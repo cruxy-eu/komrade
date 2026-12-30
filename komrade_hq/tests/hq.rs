@@ -27,9 +27,9 @@ use komrade_hq_questions::{
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
     Named, NewSession, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR,
-    RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput,
-    StartAnswer, Tab, TabCommand, TabsEvent, Timestamp, ToastButton, ToastCommand, UnreadCounts,
-    Within, WorkspaceLayout, Zoom,
+    RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName, SessionStart, ShellCommand,
+    ShellInput, StartAnswer, Tab, TabCommand, TabsEvent, Timestamp, ToastButton, ToastCommand,
+    UnreadCounts, Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -233,7 +233,10 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
 fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
     assert_eq!(
         route(Event::Inbox(InboxEvent::SearchEntered)),
-        [Routed::Shell(ShellInput::Focused(Focus::Text))]
+        [
+            Routed::Shell(ShellInput::Focused(Focus::Text)),
+            Routed::Inbox(InboxInput::Typed),
+        ]
     );
     assert_eq!(
         route(Event::Inbox(InboxEvent::SearchLeft)),
@@ -1527,6 +1530,150 @@ fn a_field_on_the_code_that_i_leave_for_another_tab_a_new_shell_or_a_place_says_
         assert_eq!(hq.view().toasts.len(), 0, "{goes:?}");
         assert_ne!(hq.focus(), Focus::TextInPlace, "{goes:?}");
     }
+}
+
+/// The rest of what I write, and its `⏎`, would be a prompt or a command there.
+#[test]
+fn a_session_that_i_started_takes_no_keys_out_of_what_i_write() {
+    let the_shell = |effects: Vec<Effect>| {
+        let start = effects.into_iter().find_map(|effect| match effect {
+            Effect::StartInTabs(start) => Some(start),
+            _ => None,
+        });
+        start.expect("a shell is asked for")
+    };
+    let starts = ShellCommand::Tabs(TabCommand::Start(NewSession::Shell));
+    let starts = Input::Command(Command::Shell(starts));
+    let writes = || {
+        let words = WrittenText::new("Why?");
+        Input::Command(Command::Change(ChangeCommand::WordsTyped { words }))
+    };
+    let searches = || {
+        let query = "or".to_owned();
+        Input::Command(Command::Inbox(InboxCommand::Search { query }))
+    };
+    let comes = |hq: &mut Hq, start: SessionStart| {
+        let answer = StartAnswer::Started(another_session());
+        hq.handle(Input::StartAnswered { start, answer }, morning());
+        let listed = with_another_session(&another_session());
+        hq.handle(Input::Review(listed), morning());
+    };
+    let looks_up = || {
+        let query = "re".to_owned();
+        Input::Command(Command::Palette(PaletteCommand::Search { query }))
+    };
+    let at_a_line = || {
+        let mut hq = over_the_fixtures();
+        has_room(&mut hq);
+        open_changes(&mut hq);
+        mark(&mut hq, 3);
+        hq
+    };
+
+    // The field opens after I asked for the shell.
+    let mut hq = at_a_line();
+    let start = the_shell(hq.handle(starts, morning()));
+    press(&mut hq, "c");
+    comes(&mut hq, start);
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+
+    // It was open before, and I write on.
+    for (key, types) in [("c", writes()), ("/", searches())] {
+        let mut hq = at_a_line();
+        if key == "/" {
+            press(&mut hq, "cmd-l");
+        }
+        press(&mut hq, key);
+        let focus = hq.focus();
+        assert!(matches!(focus, Focus::Text | Focus::TextInPlace), "{key}");
+        let start = the_shell(press(&mut hq, "cmd-d"));
+        hq.handle(types, morning());
+        comes(&mut hq, start);
+        assert_eq!(hq.focus(), focus, "{key}");
+    }
+
+    // The palette is open over the search, which has the keys again after it.
+    let mut hq = at_a_line();
+    press(&mut hq, "cmd-l");
+    press(&mut hq, "/");
+    let start = the_shell(press(&mut hq, "cmd-d"));
+    press(&mut hq, "cmd-k");
+    hq.handle(looks_up(), morning());
+    comes(&mut hq, start);
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.focus(), Focus::Text);
+}
+
+/// It would be selected and end a note that I write, and the rest of that would be commands of the list.
+#[test]
+fn a_workspace_that_i_made_is_not_selected_while_i_write() {
+    let session = SessionId::from("b2c3d4e5");
+    let is_made = |hq: &mut Hq| {
+        let made_up = fixtures::MadeUp::default();
+        let effects = press(hq, "cmd-n");
+        answered(hq, effects, &made_up);
+        type_a_name(hq, "login", &made_up);
+        let effects = press(hq, "cmd-enter");
+        let [Effect::StartWorkspace { question, .. }] = effects.as_slice() else {
+            panic!("a workspace is made: {effects:?}");
+        };
+        let outcome = Outcome::Made {
+            workspace: "gadgets/login".parse().unwrap(),
+            session: Some(session.clone()),
+        };
+        let question = *question;
+        hq.handle(Input::WorkStarted { question, outcome }, morning());
+    };
+    let is_listed = |hq: &mut Hq| {
+        hq.handle(Input::Review(with_the_new_workspace(&session)), morning());
+    };
+    let at_a_note = || {
+        let mut hq = over_the_fixtures();
+        open_changes(&mut hq);
+        mark(&mut hq, 3);
+        press(&mut hq, "c");
+        assert_eq!(hq.focus(), Focus::TextInPlace);
+        hq
+    };
+    let writes = |words: &str| {
+        let words = WrittenText::new(words);
+        Input::Command(Command::Change(ChangeCommand::WordsTyped { words }))
+    };
+
+    // I write on in a note that was open before.
+    let mut hq = at_a_note();
+    let before = open(&hq);
+    is_made(&mut hq);
+    hq.handle(writes("Why?"), morning());
+    is_listed(&mut hq);
+    assert_eq!((open(&hq), hq.focus()), (before, Focus::TextInPlace));
+
+    // The note opens after it was made.
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let before = open(&hq);
+    is_made(&mut hq);
+    mark(&mut hq, 3);
+    press(&mut hq, "c");
+    is_listed(&mut hq);
+    assert_eq!((open(&hq), hq.focus()), (before, Focus::TextInPlace));
+
+    // I write an answer in the Briefing, and come back to the workspace that I left.
+    let mut hq = over_the_fixtures();
+    hq.handle(says_open(&["a"]), morning());
+    let before = open(&hq);
+    is_made(&mut hq);
+    keys(
+        &mut hq,
+        &["g", "b"],
+        morning(),
+        &mut fixtures::MadeUp::default(),
+    );
+    keys(&mut hq, &["m"], morning(), &mut fixtures::MadeUp::default());
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    is_listed(&mut hq);
+    assert_eq!((open(&hq), hq.focus()), (before, Focus::TextInPlace));
 }
 
 #[test]
