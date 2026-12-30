@@ -542,7 +542,7 @@ impl Held {
                         Took::NothingOfItsFiles
                     }
                     // Nothing here shows what the forge says of it in full yet.
-                    ContentChange::ContentChanged(_) => false,
+                    ContentChange::ContentChanged(_) => Took::NothingOfItsFiles,
                     ContentChange::HeadsChanged(heads) => {
                         self.heads = heads;
                         Took::NothingOfItsFiles
