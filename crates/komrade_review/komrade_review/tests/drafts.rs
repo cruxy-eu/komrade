@@ -737,6 +737,30 @@ fn a_stamp_right_after_a_push_or_a_restart_leaves_the_one_that_was_on_its_line()
 }
 
 #[test]
+fn while_a_push_is_fetched_a_stamp_on_the_head_before_is_refused_and_one_on_the_new_head_waits() {
+    let mut desk = Desk::new();
+    desk.has(NEXT_HEAD, MOVED);
+    desk.delivered(NEXT_HEAD);
+
+    desk.begin(add_at(NEXT_HEAD, 2));
+    assert_eq!(desk.answers, []);
+    desk.fetched(NEXT_HEAD);
+    assert!(matches!(
+        desk.answers.pop(),
+        Some(Ok(DraftAnswer::Changed(_)))
+    ));
+
+    let far = "3333333333333333333333333333333333333333";
+    desk.delivered(far);
+    desk.begin(add_at(NEXT_HEAD, 2));
+    let error = DraftError::AnotherHead {
+        head: commit(NEXT_HEAD),
+        now: commit(far),
+    };
+    assert_eq!(desk.answers, [Err(error)]);
+}
+
+#[test]
 fn a_file_that_is_read_for_an_older_head_places_nothing() {
     let mut desk = Desk::new();
     let thread = desk.add(line(2), StampKind::Bad);

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::{FixedOffset, Local, Offset, TimeDelta, Utc};
+use chrono::{Local, Offset, TimeDelta, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
@@ -26,7 +26,7 @@ use komrade_hq_questions::ui::QuestionsPane;
 use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
 use komrade_hq_shell::{
     Area, Clock, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
-    ShownToast, Tab, TabCommand, ToastButton, ToastCommand, ToastTone,
+    ShownToast, Tab, TabCommand, ToastButton, ToastCommand, ToastTone, Zone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -1046,9 +1046,9 @@ fn other_names(keystroke: &Keystroke) -> Vec<String> {
     typed.unwrap_or_default().names(held)
 }
 
-/// The zone of this machine now, in which the window writes a moment.
-fn zone() -> FixedOffset {
-    Local::now().offset().fix()
+/// The zone of this machine, in which the window writes a moment.
+fn zone() -> Zone {
+    Zone::new(|moment| moment.with_timezone(&Local).offset().fix())
 }
 
 /// Lies over what is drawn in its parent and has `pressed` done for a press on any of that, which then gets the press too.
@@ -1693,6 +1693,16 @@ mod tests {
         });
         let back = (Some(0), "not yet".to_owned());
         assert_eq!(at_and_in_the_field(&hq, &mut cx), back);
+    }
+
+    /// Says something where the clocks of this machine change alone.
+    #[test]
+    fn a_moment_is_written_with_the_offset_that_this_machine_had_then() {
+        for moment in ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"] {
+            let moment: chrono::DateTime<Utc> = moment.parse().unwrap();
+            let here = moment.with_timezone(&Local).naive_local();
+            assert_eq!(zone().at(moment).naive_local(), here);
+        }
     }
 
     /// Where what is about to leave has little room, and where it has much.

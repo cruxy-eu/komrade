@@ -7,7 +7,7 @@ use komrade_hq_questions::{
     QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, RowView, Shown,
     Undoing, fixtures, words,
 };
-use komrade_hq_shell::{Focus, Timestamp};
+use komrade_hq_shell::{Focus, Timestamp, Zone};
 use komrade_kernel::SessionId;
 use komrade_questions_api::{
     self as api, How, LogPage, Over, Pick, QuestionsChange, ReadLog, Sent,
@@ -30,8 +30,8 @@ fn number(answer: usize) -> Vec<PartGiven> {
 }
 
 /// A question of one part, or of more, to which I answered 1.
-fn zone() -> chrono::FixedOffset {
-    chrono::FixedOffset::east_opt(0).unwrap()
+fn zone() -> Zone {
+    Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap())
 }
 
 fn over(parts: usize) -> Over {

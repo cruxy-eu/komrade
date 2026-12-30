@@ -480,6 +480,7 @@ impl ChangePane {
             | ChangeView::NoPullRequest
             | ChangeView::NoBase
             | ChangeView::Fetching
+            | ChangeView::TooLarge
             | ChangeView::Unavailable(_)
             | ChangeView::Unreadable => None,
         };
@@ -513,6 +514,7 @@ fn words_field<'a>(view: &'a ChangeView, stamps: &'a StampsView) -> Option<(u64,
         | ChangeView::NoPullRequest
         | ChangeView::NoBase
         | ChangeView::Fetching
+        | ChangeView::TooLarge
         | ChangeView::Unavailable(_)
         | ChangeView::Unreadable => None,
     }

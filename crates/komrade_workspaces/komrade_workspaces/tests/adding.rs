@@ -342,7 +342,7 @@ fn the_new_worktree_is_on_the_branch_that_is_there_or_on_a_new_one_from_the_base
         let extending = machine.taken(&reading);
         let making = machine.saved();
         let kept = match extending.as_slice() {
-            [Output::Save { workspace, .. }] => workspace.repositories[1].base.clone(),
+            [Output::Save { workspace, .. }] => workspace.parts().repositories[1].base.clone(),
             other => panic!("not kept: {other:?}"),
         };
         match making.as_slice() {
@@ -502,7 +502,7 @@ fn one_that_was_cut_off_is_made_by_the_next_daemon_and_one_that_i_removed_by_han
     let unfinished: Vec<_> = machine
         .hub
         .unfinished()
-        .map(|it| it.address.clone())
+        .map(|it| it.parts().address.clone())
         .collect();
     let could_join = machine.can_join();
 
@@ -634,7 +634,7 @@ fn a_worktree_that_is_half_made_stays_with_the_reason_and_the_next_try_goes_on_w
     assert!(
         matches!(
             answers.as_slice(),
-            [(ID, Answer::RepositoryAdded(Ok(made)))] if made.unfinished.is_none()
+            [(ID, Answer::RepositoryAdded(Ok(made)))] if made.parts().unfinished.is_none()
         ),
         "{answers:?}"
     );
@@ -696,7 +696,6 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
     let mut machine = Machine::with(on_the_platform());
 
     let has_it = machine.refuses(PLATFORM);
-    let other = machine.refuses("github.com/tom/notes");
 
     assert_eq!(
         has_it,
@@ -705,11 +704,14 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
             repository: Box::new(repository(PLATFORM)),
         }
     );
-    let not_of_project = StartWorkspaceError::NotOfProject {
-        repository: repository("github.com/tom/notes"),
-        project: kp(),
-    };
-    assert_eq!(other, refused(not_of_project));
+    // The second would have the directory of the platform too.
+    for other in ["github.com/tom/notes", "github.com/tom/platform"] {
+        let not_of_project = StartWorkspaceError::NotOfProject {
+            repository: repository(other),
+            project: kp(),
+        };
+        assert_eq!(machine.refuses(other), refused(not_of_project));
+    }
 }
 
 #[test]
@@ -723,7 +725,7 @@ fn a_stacked_workspace_starts_the_new_branch_from_the_top_of_its_parent() {
         }
     });
     let child = links(vec![touched(PLATFORM, Some("feat/users"))]);
-    let child = changed(child, |it| it.parent = Some(parent.address.clone()));
+    let child = changed(child, |it| it.parent = Some(parent.parts().address.clone()));
     let mut machine = Machine::with_all(vec![child, parent]);
     machine.branches = vec!["main", "feat/users"];
 

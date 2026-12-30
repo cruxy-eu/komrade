@@ -8,6 +8,7 @@ use tokio_tungstenite::tungstenite;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::http::header::AUTHORIZATION;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 
 use crate::bytes;
 use crate::exchange::{self, JSON, NOT_ALLOWED, NOT_PROVEN, NOT_SERVED, StreamEnd, UNAVAILABLE};
@@ -214,9 +215,14 @@ impl ControlClient {
             let connection = UnixStream::connect(&self.configuration.socket)
                 .await
                 .or_raise(E::unreachable)?;
-            let (socket, _) = tokio_tungstenite::client_async(request, connection)
-                .await
-                .map_err(|error| refused(error, not_served))?;
+            let largest = Some(self.configuration.largest_message);
+            // The daemon sends each message as one frame.
+            let limits = WebSocketConfig::default()
+                .max_message_size(largest)
+                .max_frame_size(largest);
+            let opened =
+                tokio_tungstenite::client_async_with_config(request, connection, Some(limits));
+            let (socket, _) = opened.await.map_err(|error| refused(error, not_served))?;
             Ok(socket)
         };
         tokio::time::timeout(self.configuration.request_timeout, opening)

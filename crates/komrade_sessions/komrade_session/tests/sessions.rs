@@ -634,7 +634,7 @@ fn a_session_that_is_not_kept_starts_no_terminal() {
 }
 
 #[test]
-fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
+fn ending_a_session_ends_its_terminal_and_forgets_it_last() {
     let fix = session("abc123", "fix-login");
     let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
 
@@ -647,6 +647,14 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
                 asked_by: AskedBy::Me,
             },
         ),
+        [Output::End {
+            ticket: TICKET,
+            name: name("fix-login"),
+        }],
+        "a daemon that is killed now leaves no terminal without its session"
+    );
+    assert_eq!(
+        ended(&mut sessions),
         [Output::Remove {
             ticket: TICKET,
             id: fix.id.clone(),
@@ -654,13 +662,6 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
     );
     assert_eq!(
         removed(&mut sessions),
-        [Output::End {
-            ticket: TICKET,
-            name: name("fix-login"),
-        }]
-    );
-    assert_eq!(
-        ended(&mut sessions),
         [
             Output::Event(SessionsEvent::SessionEnded {
                 session: fix.clone(),
@@ -674,7 +675,7 @@ fn ending_a_session_forgets_it_and_ends_its_terminal_last() {
 }
 
 #[test]
-fn a_session_whose_terminal_does_not_end_is_kept_again() {
+fn a_session_whose_terminal_does_not_end_is_not_forgotten() {
     let fix = session("abc123", "fix-login");
     let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
     ask(
@@ -685,20 +686,9 @@ fn a_session_whose_terminal_does_not_end_is_kept_again() {
             asked_by: AskedBy::Me,
         },
     );
-    removed(&mut sessions);
-
-    let undoing = not_ended(&mut sessions, "fix-login");
-    let answered = saved(&mut sessions);
 
     assert_eq!(
-        undoing,
-        [Output::Save {
-            ticket: TICKET,
-            session: fix.clone(),
-        }]
-    );
-    assert_eq!(
-        answered,
+        not_ended(&mut sessions, "fix-login"),
         [answer(Answer::Ended(Err(EndSessionError::TerminalLeft {
             name: name("fix-login"),
             reason: "tmux did not answer".to_owned(),
@@ -706,49 +696,6 @@ fn a_session_whose_terminal_does_not_end_is_kept_again() {
     );
     assert_eq!(sessions.records(), std::slice::from_ref(&fix));
     assert_eq!(sessions.state_of(&fix), TerminalState::Live);
-}
-
-#[test]
-fn a_session_that_cannot_be_kept_again_is_said_to_be_forgotten_with_its_terminal_left() {
-    let fix = session("abc123", "fix-login");
-    let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
-    ask(
-        &mut sessions,
-        Request::End {
-            id: fix.id.clone(),
-            caller: Caller::Elsewhere,
-            asked_by: AskedBy::Me,
-        },
-    );
-    removed(&mut sessions);
-    not_ended(&mut sessions, "fix-login");
-
-    let outputs = sessions.handle(
-        Input::Saved {
-            ticket: TICKET,
-            result: Err(SessionStoreError {
-                reason: "disk full".to_owned(),
-            }),
-        },
-        now(),
-    );
-
-    assert_eq!(
-        outputs,
-        [
-            Output::Event(SessionsEvent::SessionEnded {
-                session: fix,
-                address: None,
-                asked_by: AskedBy::Me,
-            }),
-            answer(Answer::Ended(Err(EndSessionError::TerminalLeftForgotten {
-                name: name("fix-login"),
-                reason: "tmux did not answer".to_owned(),
-                not_kept: "disk full".to_owned(),
-            }))),
-        ]
-    );
-    assert!(sessions.records().is_empty());
 }
 
 #[test]
@@ -828,7 +775,7 @@ fn a_session_whose_directory_cannot_be_reached_is_not_gone_and_not_opened() {
 }
 
 #[test]
-fn a_session_that_is_not_forgotten_keeps_its_terminal() {
+fn a_session_that_cannot_be_forgotten_is_there_and_down() {
     let fix = session("abc123", "fix-login");
     let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
     ask(
@@ -839,6 +786,8 @@ fn a_session_that_is_not_forgotten_keeps_its_terminal() {
             asked_by: AskedBy::Me,
         },
     );
+
+    ended(&mut sessions);
 
     let outputs = sessions.handle(
         Input::Removed {
@@ -853,10 +802,12 @@ fn a_session_that_is_not_forgotten_keeps_its_terminal() {
     assert_eq!(
         outputs,
         [answer(Answer::Ended(Err(EndSessionError::NotForgotten {
-            id: fix.id,
+            id: fix.id.clone(),
             reason: "read-only".to_owned(),
         })))]
     );
+    assert_eq!(sessions.records(), std::slice::from_ref(&fix));
+    assert_eq!(sessions.state_of(&fix), TerminalState::Down);
 }
 
 fn lobby() -> Lobby {
@@ -878,7 +829,7 @@ fn ending_the_session_i_am_in_sends_me_to_the_lobby_first() {
         ..session("def456", "other")
     };
     let mut sessions = sessions(&[fix.clone(), today], &["fix-login"], &[]);
-    ask(
+    let outputs = ask(
         &mut sessions,
         Request::End {
             id: fix.id.clone(),
@@ -892,7 +843,7 @@ fn ending_the_session_i_am_in_sends_me_to_the_lobby_first() {
     );
 
     assert_eq!(
-        removed(&mut sessions),
+        outputs,
         [
             Output::EnterLobby(EnterLobby {
                 from: name("fix-login"),
@@ -922,7 +873,7 @@ fn a_lobby_that_is_there_is_not_started_again() {
         &["fix-login", "komrade-lobby"],
         &[],
     );
-    ask(
+    let outputs = ask(
         &mut sessions,
         Request::End {
             id: fix.id.clone(),
@@ -935,8 +886,6 @@ fn a_lobby_that_is_there_is_not_started_again() {
         },
     );
 
-    let outputs = removed(&mut sessions);
-
     assert!(matches!(
         &outputs[0],
         Output::EnterLobby(EnterLobby { start: None, .. })
@@ -947,7 +896,7 @@ fn a_lobby_that_is_there_is_not_started_again() {
 fn ending_a_session_from_another_one_sends_nobody_to_the_lobby() {
     let fix = session("abc123", "fix-login");
     let mut sessions = sessions(std::slice::from_ref(&fix), &["fix-login"], &[]);
-    ask(
+    let outputs = ask(
         &mut sessions,
         Request::End {
             id: fix.id.clone(),
@@ -961,7 +910,7 @@ fn ending_a_session_from_another_one_sends_nobody_to_the_lobby() {
     );
 
     assert_eq!(
-        removed(&mut sessions),
+        outputs,
         [Output::End {
             ticket: TICKET,
             name: name("fix-login"),
@@ -1302,7 +1251,7 @@ fn a_session_is_not_opened_nor_started_while_the_terminals_cannot_be_listed() {
 fn a_terminal_that_may_be_alive_is_ended_with_its_session() {
     let fix = session("abc123", "fix-login");
     let mut sessions = not_listed(std::slice::from_ref(&fix));
-    ask(
+    let outputs = ask(
         &mut sessions,
         Request::End {
             id: fix.id.clone(),
@@ -1312,7 +1261,7 @@ fn a_terminal_that_may_be_alive_is_ended_with_its_session() {
     );
 
     assert_eq!(
-        removed(&mut sessions),
+        outputs,
         [Output::End {
             ticket: TICKET,
             name: name("fix-login"),

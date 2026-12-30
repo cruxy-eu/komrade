@@ -655,6 +655,7 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Takes {
         Answers(u16),
+        /// It stops the clock of the test, which then runs to the limit of the client by itself. So this comes last.
         NeverAnswers,
         /// It sends whoever merges to another address of its own.
         SendsOn,
@@ -668,7 +669,10 @@ mod tests {
             seen.lock().expect("nothing panicked").push(body);
             let status = match takes {
                 Takes::Answers(status) => status,
-                Takes::NeverAnswers => return std::future::pending().await,
+                Takes::NeverAnswers => {
+                    tokio::time::pause();
+                    return std::future::pending().await;
+                }
                 Takes::SendsOn => 307,
             };
             let status = axum::http::StatusCode::from_u16(status).expect("a status");
@@ -688,7 +692,6 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, router).await });
         let client = GitHubClient::new(GitHubClientConfig {
             api_url: format!("http://{address}"),
-            timeout: Duration::from_millis(500),
             ..GitHubClientConfig::default()
         })
         .expect("a client");
@@ -719,11 +722,11 @@ mod tests {
             (Takes::Answers(200), Ok(())),
             (Takes::Answers(409), Err(MergeError::AnotherHead)),
             (Takes::Answers(502), not_known("GitHub answered 502")),
+            (Takes::SendsOn, Err(moved)),
             (
                 Takes::NeverAnswers,
                 not_known("GitHub did not answer in time"),
             ),
-            (Takes::SendsOn, Err(moved)),
         ] {
             let (client, sent) = that_merges(mergeable(&json!({})), takes).await;
             assert_eq!(client.merge(&merge()).await, expected, "{takes:?}");

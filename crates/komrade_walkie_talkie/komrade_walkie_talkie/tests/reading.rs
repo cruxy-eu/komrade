@@ -442,8 +442,11 @@ async fn my_mail_is_what_is_unread_and_the_newest_of_the_rest() {
         .await
         .unwrap();
 
+    mail.safehouses_read = 0;
+
     let mine = mail.mine().await.unwrap();
 
+    assert_eq!(mail.safehouses_read, 2, "none is read twice");
     assert_eq!(mine.me.to_string(), "tom");
     assert_eq!(mine.unread, 1);
     let listed: Vec<_> = (mine.safehouses.iter())

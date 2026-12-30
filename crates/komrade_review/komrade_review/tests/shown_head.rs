@@ -703,6 +703,25 @@ fn a_diff_against_an_old_base_that_does_not_read_is_waited_for_with_the_new_one(
 }
 
 #[test]
+fn a_diff_that_is_too_large_against_an_old_base_is_waited_for_with_the_new_one() {
+    let mut stage = Stage::on_this_machine();
+    stage.review = Review::new(Scene::config().showing_diffs_up_to(PATCH.len()));
+    stage.checkout_at(LOCAL_HEAD);
+    stage.followed(ChangeHead::Local, 1);
+    let old = range(ChangeHead::Local, LOCAL_HEAD);
+    let too_large = PATCH.repeat(2);
+
+    // As after a rebase onto a newer main: the old base brings the commits of others along.
+    let waits = stage.answered(ChangeHead::Local, old, BaseRead::Waits, &too_large);
+
+    assert_eq!(stage.files(ChangeHead::Local), fetching(LOCAL_HEAD));
+    assert_eq!(from(&waits), [FetchFrom::WhereItIs]);
+    let new = range(ChangeHead::Pushed, LOCAL_HEAD);
+    stage.fetched_at(ChangeHead::Local, new.clone());
+    assert_eq!(stage.shown(ChangeHead::Local), Some(new));
+}
+
+#[test]
 fn a_head_that_stays_is_fetched_again_once_it_is_compared_with_another_branch() {
     for which in [ChangeHead::Local, ChangeHead::Pushed] {
         let mut stage = match which {

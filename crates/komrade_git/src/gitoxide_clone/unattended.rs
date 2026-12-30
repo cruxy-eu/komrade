@@ -182,12 +182,9 @@ mod tests {
 
     /// A program that leaves a file behind when it is asked for a password.
     fn askpass(directory: &Path) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
-
         let (program, asked) = (directory.join("askpass"), directory.join("asked"));
         let script = format!("#!/bin/sh\ntouch '{}'\necho secret\n", asked.display());
-        fs::write(&program, script).expect("the program is written");
-        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("it can be run");
+        crate::test_program::write_program(&program, &script);
         program
     }
 

@@ -383,6 +383,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
   When the text there is another one than the comment was written on, it is a new comment, and the old one goes.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
   Which one is there goes by the head of now: a stamp that I set right after a push waits until every thread is placed on it.
+  One on the head from before the push is refused at once, also while the new files are on their way.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
   That is when every line it is on was taken out.

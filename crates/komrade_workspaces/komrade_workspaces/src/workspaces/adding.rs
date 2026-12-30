@@ -11,7 +11,7 @@ use crate::contracts::{
     AtPath, BranchStart, IfOneFails, MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError,
     WorktreeToMake,
 };
-use crate::workspace::{Unfinished, Workspace, WorkspaceError, WorkspaceRepository};
+use crate::workspace::{JoinError, Unfinished, Workspace, WorkspaceError, WorkspaceRepository};
 
 /// Another repository of its project for a workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -170,40 +170,36 @@ impl Workspaces {
             .ok_or_else(|| AddRepositoryError::NoWorkspace {
                 workspace: address.clone(),
             })?;
-        self.may_join(workspace)?;
-        if let Some(unfinished) = &workspace.unfinished {
-            let is_this_one = matches!(unfinished, Unfinished::Adding { repository: added } if added == repository);
-            return if is_this_one {
-                Ok(Join::Again(Box::new(workspace.clone())))
-            } else {
-                Err(AddRepositoryError::Unfinished {
-                    workspace: address.clone(),
-                })
-            };
-        }
-        if workspace.touches(repository) {
-            return Err(AddRepositoryError::HasRepository {
+        if workspace.parts().machine != self.this_machine {
+            return Err(AddRepositoryError::OnOtherMachine {
                 workspace: address.clone(),
-                repository: Box::new(repository.clone()),
+                machine: workspace.parts().machine.clone(),
             });
         }
-        if !self
-            .repositories_of(&address.project, project)
-            .contains(repository)
-        {
-            return Err(refused(StartWorkspaceError::NotOfProject {
-                repository: repository.clone(),
-                project: address.project.clone(),
-            }));
+        if workspace.joining() == Some(repository) {
+            return Ok(Join::Again(Box::new(workspace.clone())));
         }
-        let room = workspace.has_room_for(repository);
-        room.map_err(|error| no_room(address, error))?;
+        let of_project = self.repositories_of(&address.project, project);
+        match workspace.can_join(repository) {
+            // One of another project is refused for that, whatever it is called.
+            Ok(())
+            | Err(JoinError::DoesNotFit {
+                error: WorkspaceError::SameDirectory { .. },
+            }) if !of_project.contains(repository) => {
+                return Err(refused(StartWorkspaceError::NotOfProject {
+                    repository: repository.clone(),
+                    project: address.project.clone(),
+                }));
+            }
+            joins => joins.map_err(|error| cannot_join(address, error))?,
+        }
         let within = project.stated.directory.as_deref().ok_or_else(|| {
             refused(StartWorkspaceError::NoDirectory {
                 project: address.project.clone(),
             })
         })?;
         let branch = workspace
+            .parts()
             .repositories
             .first()
             .and_then(|touched| touched.branches.first())
@@ -211,7 +207,7 @@ impl Workspaces {
                 workspace: address.clone(),
                 reason: "it names no branch".into(),
             })?;
-        let directory = workspace.directory.below(within);
+        let directory = workspace.parts().directory.below(within);
         let found = self.found.worktrees.iter().map(|it| &it.path);
         not_within(&directory, found.chain(self.cloning.keys())).map_err(refused)?;
         let path = directory.join(repository.name());
@@ -240,54 +236,28 @@ impl Workspaces {
         })))
     }
 
-    /// Whether `workspace` is one that a repository can join, whichever it is.
-    fn may_join(&self, workspace: &Workspace) -> Result<(), AddRepositoryError> {
-        let address = || workspace.address.clone();
-        if workspace.machine != self.this_machine {
-            return Err(AddRepositoryError::OnOtherMachine {
-                workspace: address(),
-                machine: workspace.machine.clone(),
-            });
-        }
-        if workspace.is_ending() || !workspace.may_have_worktrees() {
-            return Err(AddRepositoryError::Ended {
-                workspace: address(),
-            });
-        }
-        if !workspace.has_directory_above() {
-            return Err(AddRepositoryError::IsWorktree {
-                workspace: address(),
-            });
-        }
-        Ok(())
-    }
-
     /// The repositories of its project that `workspace` lacks and that can join it now, by their names. The one whose
     /// last try left something is one of them, and alone.
     pub(super) fn can_join(&self, workspace: &Workspace) -> Vec<Repository> {
-        let name = &workspace.address.project;
+        let name = &workspace.parts().address.project;
         let Some(project) = self.projects.get(name) else {
             return Vec::new();
         };
         if project.contents().is_err()
             || project.stated.directory.is_none()
-            || self.may_join(workspace).is_err()
+            || workspace.parts().machine != self.this_machine
         {
             return Vec::new();
         }
-        match &workspace.unfinished {
-            Some(Unfinished::Adding { repository })
-                if self.not_finished.contains_key(&workspace.address) =>
-            {
-                vec![repository.clone()]
-            }
-            Some(_) => Vec::new(),
-            None => self
-                .repositories_of(name, project)
-                .into_iter()
-                .filter(|it| workspace.has_room_for(it).is_ok())
-                .collect(),
+        if let Some(repository) = workspace.joining()
+            && self.not_finished.contains_key(&workspace.parts().address)
+        {
+            return vec![repository.clone()];
         }
+        self.repositories_of(name, project)
+            .into_iter()
+            .filter(|it| workspace.can_join(it).is_ok())
+            .collect()
     }
 
     /// The names in the directory of the workspace, and the branches of the clone, are `taken`.
@@ -303,7 +273,7 @@ impl Workspaces {
         vec![match making {
             Ok(making) => {
                 let workspace = making.workspace.clone();
-                self.begun.insert(workspace.address.clone());
+                self.begun.insert(workspace.parts().address.clone());
                 self.wait(id, Step::Extending(making), Output::Save { id, workspace })
             }
             Err(error) => not_added(id, error),
@@ -333,7 +303,7 @@ impl Workspaces {
             return Err(AddRepositoryError::PathTaken { path });
         }
         let clones = [(&repository, clone.as_path())];
-        let project = &workspace.address.project;
+        let project = &workspace.parts().address.project;
         if let Some(path) = self.checked_out(project, &branch, clones.into_iter(), taken) {
             return Err(refused(StartWorkspaceError::BranchElsewhere {
                 branch,
@@ -368,7 +338,7 @@ impl Workspaces {
             base: base.filter(|_| !is_there),
         };
         let added = workspace.add(joins);
-        added.map_err(|error| no_room(&workspace.address, error))?;
+        added.map_err(|error| cannot_join(&workspace.parts().address, error))?;
         Ok(Making {
             workspace,
             directory,
@@ -429,7 +399,7 @@ impl Workspaces {
         } else {
             let left = Vec::new();
             AddRepositoryError::NotMade {
-                workspace: workspace.address,
+                workspace: workspace.into_parts().address,
                 repository: Box::new(repository),
                 error: Box::new(WorktreesNotMade { error, left }),
             }
@@ -466,6 +436,7 @@ fn bases_of(
 ) -> Vec<BranchName> {
     let mut bases = Vec::<BranchName>::new();
     for base in workspace
+        .parts()
         .repositories
         .iter()
         .filter_map(|it| it.base.as_ref())
@@ -474,32 +445,43 @@ fn bases_of(
             bases.push(base.clone());
         }
     }
-    let parent = workspace.parent.as_ref().and_then(|it| workspaces.get(it));
+    let parent = workspace
+        .parts()
+        .parent
+        .as_ref()
+        .and_then(|it| workspaces.get(it));
     let Some(parent) = parent else {
         return bases;
     };
     // It may have been started from a base of its own instead.
     let is_stacked = bases.is_empty()
         || parent
+            .parts()
             .repositories
             .iter()
             .any(|it| it.branches.iter().any(|branch| bases.contains(branch)));
-    let of_parent = parent.repositories.iter();
+    let of_parent = parent.parts().repositories.iter();
     let mut of_parent = of_parent.filter(|it| is_stacked && it.repository == *repository);
     bases.extend(of_parent.find_map(|it| it.branches.last().cloned()));
     bases
 }
 
-/// Why `workspace` has no room for one more repository.
-fn no_room(workspace: &WorkspaceAddress, error: WorkspaceError) -> AddRepositoryError {
+/// Why no repository joins `workspace`, or not that one.
+fn cannot_join(workspace: &WorkspaceAddress, error: JoinError) -> AddRepositoryError {
+    let workspace = workspace.clone();
     match error {
-        WorkspaceError::RepositoryTwice { repository } => AddRepositoryError::HasRepository {
-            workspace: workspace.clone(),
+        JoinError::Ended => AddRepositoryError::Ended { workspace },
+        JoinError::IsWorktree => AddRepositoryError::IsWorktree { workspace },
+        JoinError::Unfinished => AddRepositoryError::Unfinished { workspace },
+        JoinError::DoesNotFit {
+            error: WorkspaceError::RepositoryTwice { repository },
+        } => AddRepositoryError::HasRepository {
+            workspace,
             repository: Box::new(repository),
         },
-        WorkspaceError::SameDirectory { name } => {
-            refused(StartWorkspaceError::SameDirectory { name })
-        }
+        JoinError::DoesNotFit {
+            error: WorkspaceError::SameDirectory { name },
+        } => refused(StartWorkspaceError::SameDirectory { name }),
     }
 }
 
@@ -546,9 +528,9 @@ fn not_added(id: RequestId, error: AddRepositoryError) -> Output {
 /// The answer that the worktrees of `workspace` were not made: of the repository that is being added when one is, and
 /// of its start otherwise.
 pub(super) fn not_made(id: RequestId, workspace: &Workspace, error: StartWorkspaceError) -> Output {
-    match &workspace.unfinished {
+    match &workspace.parts().unfinished {
         Some(Unfinished::Adding { repository }) => {
-            not_added(id, of_adding(error, &workspace.address, repository))
+            not_added(id, of_adding(error, &workspace.parts().address, repository))
         }
         Some(Unfinished::Making | Unfinished::Ending { .. }) | None => not_started(id, error),
     }

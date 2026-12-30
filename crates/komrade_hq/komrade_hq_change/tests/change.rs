@@ -451,6 +451,36 @@ fn a_change_that_left_holds_nothing_until_its_stream_says_it_again() {
 }
 
 #[test]
+fn a_change_that_left_the_inbox_and_is_back_while_i_look_at_it_is_held_when_i_go() {
+    let mut change = ChangeState::new();
+    show(&mut change, workspace_of(&["gizmos"], None));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    change.handle(ChangeInput::Gone(vec![change_in("gizmos")]));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+
+    show(&mut change, workspace_of(&["widgets"], None));
+    show(&mut change, workspace_of(&["gizmos"], None));
+    let is_drawn = matches!(change.view(), ChangeView::Files(files) if files.count > 0);
+    assert!(is_drawn, "it is there at once");
+}
+
+#[test]
+fn a_change_whose_stream_says_that_it_left_is_not_back() {
+    let mut change = ChangeState::new();
+    show(&mut change, workspace_of(&["gizmos"], None));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    change.handle(ChangeInput::Gone(vec![change_in("gizmos")]));
+    change.handle(ChangeInput::Content {
+        change: change_in("gizmos"),
+        message: Box::new(changed_at(2, ContentChange::Left)),
+    });
+
+    show(&mut change, workspace_of(&["widgets"], None));
+    show(&mut change, workspace_of(&["gizmos"], None));
+    assert_eq!(*change.view(), ChangeView::Waiting);
+}
+
+#[test]
 fn the_files_of_a_head_that_is_held_are_not_read_again_when_its_stream_opens_again() {
     let mut change = at_the_greeting();
     go_to(&mut change, GREETING);
@@ -2263,4 +2293,19 @@ fn a_repository_that_i_left_is_read_once_the_whole_of_it_is_in_sight() {
 
     let in_sight = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
     assert_eq!(read_in(&in_sight), [change_in("gizmos")]);
+}
+
+#[test]
+fn a_change_that_grew_too_large_says_so_and_no_longer_shows_the_diff_of_the_head_before() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    heard(&mut change, GREETING_ROW, snapshot(ready(GREETING_PATCH)));
+    let head = || "2".repeat(40);
+    let fetching = ContentChange::FilesChanged(ChangeFiles::Fetching { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(2, fetching));
+    assert_eq!(files(&change).count, 4);
+
+    let too_large = ContentChange::FilesChanged(ChangeFiles::TooLarge { head: head() });
+    heard(&mut change, GREETING_ROW, changed_at(3, too_large));
+    assert_eq!(*change.view(), ChangeView::TooLarge);
+    assert!(change.head().is_some(), "what else is known of it stays");
 }

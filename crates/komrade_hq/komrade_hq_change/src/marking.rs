@@ -2,7 +2,7 @@
 //!
 //! The marks themselves come back on the stream of the change. An answer says what was there before, or why there is none.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 
 use komrade_hq_shell::{ChangeRef, FilePath, Goes, Step, StepId, StepOutcome};
 use komrade_review_api::{
@@ -187,6 +187,7 @@ impl Marking {
         &mut self,
         answer: &Result<MarkWas, NotMarked>,
         refusals: &Refusals,
+        gone: &BTreeSet<ChangeRef>,
     ) -> Option<Answered> {
         let Asks { mark, then, by } = self.asked.take()?;
         let half = |viewed| step_of_mark(&mark, answer.as_ref().ok()?, viewed);
@@ -207,7 +208,9 @@ impl Marking {
             }
             By::History { history, other } => {
                 match answer {
-                    Err(why) => self.came(history, refusals.of_marking(history, why).outcome()),
+                    Err(why) => {
+                        self.came(history, refusals.of_marking(history, why, gone).outcome())
+                    }
                     Ok(was) => {
                         let first = puts_back_again(&mark, was, Some(other.mark));
                         let other = other.then;
@@ -232,7 +235,7 @@ impl Marking {
                 other,
             } => {
                 let outcome = match answer {
-                    Err(why) => refusals.of_marking(history, why).outcome(),
+                    Err(why) => refusals.of_marking(history, why, gone).outcome(),
                     Ok(was) => came_of_marking([first, puts_back_again(&mark, was, other)]),
                 };
                 self.came(history, outcome);
@@ -393,7 +396,7 @@ mod tests {
         let refused = NotMarked::NotAnswered {
             reason: "no daemon".to_owned(),
         };
-        marking.answered(&Err(refused), &Refusals::default());
+        marking.answered(&Err(refused), &Refusals::default(), &BTreeSet::new());
         assert_eq!(
             marking.go_on(),
             Some(not_viewed("a.rs")),
@@ -410,6 +413,7 @@ mod tests {
         marking.answered(
             &Ok(MarkWas::Viewed(ViewState::NotViewed)),
             &Refusals::default(),
+            &BTreeSet::new(),
         );
         assert_eq!(marking.go_on(), None);
         marking.push(viewed("a.rs"), None, None);
@@ -432,6 +436,7 @@ mod tests {
             marking.answered(
                 &Ok(MarkWas::Viewed(ViewState::NotViewed)),
                 &Refusals::default(),
+                &BTreeSet::new(),
             );
             marking.go_on();
         }
@@ -459,7 +464,7 @@ mod tests {
 
         let mut asked = Vec::new();
         for was in [WAS_NOT_VIEWED, WAS_VIEWED, WAS_NOT_VIEWED] {
-            marking.answered(&Ok(was), &Refusals::default());
+            marking.answered(&Ok(was), &Refusals::default(), &BTreeSet::new());
             asked.extend(marking.go_on());
         }
         assert_eq!(asked, [not_viewed("a.rs"), viewed("a.rs")]);
@@ -494,7 +499,7 @@ mod tests {
             marking.push(viewed("a.rs"), None, None);
             marking.go_on();
             marking.push_back_of(step);
-            marking.answered(&answer, &Refusals::default());
+            marking.answered(&answer, &Refusals::default(), &BTreeSet::new());
 
             let nothing = StepNews::Became { step, what: None };
             assert_eq!(marking.news(), [StepNews::Began(step), nothing]);
@@ -581,6 +586,7 @@ mod tests {
     struct Window {
         marking: Marking,
         refusals: Refusals,
+        gone: BTreeSet<ChangeRef>,
         history: History<Operation>,
     }
 
@@ -629,7 +635,7 @@ mod tests {
             let mut asked = Vec::new();
             for answer in answers {
                 asked.extend(self.marking.go_on());
-                let asked = self.marking.answered(&answer, &self.refusals);
+                let asked = self.marking.answered(&answer, &self.refusals, &self.gone);
                 if let Some(history) = asked.and_then(|it| it.history) {
                     self.refusals.marked(history, answer.as_ref().map(|_| ()));
                 }
@@ -817,7 +823,7 @@ mod tests {
         }
 
         let mut window = viewed_two();
-        window.refusals.left(vec![change()]);
+        window.gone.insert(change());
         window.undoes();
         window.answers(vec![Err(NotMarked::NotViewed(not_known))]);
         window.undoes();

@@ -62,9 +62,9 @@ impl Workspaces {
             .filter_map(|project| project.contents().ok())
             .flat_map(|(workspaces, _)| workspaces.values())
             .filter(|workspace| {
-                workspace.machine == self.this_machine
-                    && (workspace.unfinished.is_some() || workspace.is_ending())
-                    && !self.begun.contains(&workspace.address)
+                workspace.parts().machine == self.this_machine
+                    && (workspace.parts().unfinished.is_some() || workspace.is_ending())
+                    && !self.begun.contains(&workspace.parts().address)
             })
     }
 
@@ -77,7 +77,7 @@ impl Workspaces {
         }
         let workspace = project
             .and_then(|project| project.loaded()?.get(&address))
-            .filter(|workspace| workspace.machine == self.this_machine)
+            .filter(|workspace| workspace.parts().machine == self.this_machine)
             .cloned();
         match workspace {
             Some(workspace) if workspace.is_ending() => {
@@ -91,7 +91,7 @@ impl Workspaces {
                     Err(error) => self.give_up(id, &address, error),
                 }]
             }
-            Some(workspace) if workspace.unfinished.is_some() => {
+            Some(workspace) if workspace.parts().unfinished.is_some() => {
                 self.make_the_rest(id, workspace, Request::Finish { workspace: address })
             }
             _ => vec![Output::Answer {
@@ -130,11 +130,11 @@ impl Workspaces {
     /// Its work is read again first, and lost only when that was asked for and each worktree is still the workspace's.
     fn ending_again(&self, workspace: &Workspace) -> Result<Ending, EndWorkspaceError> {
         let how = workspace.how_it_ends().unwrap_or(End::Remove);
-        let if_work_is_lost = match workspace.unfinished {
+        let if_work_is_lost = match workspace.parts().unfinished {
             Some(Unfinished::Ending { if_work_is_lost }) => if_work_is_lost,
             Some(Unfinished::Making | Unfinished::Adding { .. }) | None => IfWorkIsLost::Refuse,
         };
-        let project = &workspace.address.project;
+        let project = &workspace.parts().address.project;
         let contents = self.projects.get(project).map(Project::contents);
         // I may end it now, and nothing is tried by itself.
         if let Some(Err(NotReady::Unavailable { error })) = contents {
@@ -143,7 +143,7 @@ impl Workspaces {
                 error,
             });
         }
-        let mut ending = self.ending(&workspace.address, how, Consent::default())?;
+        let mut ending = self.ending(&workspace.parts().address, how, Consent::default())?;
         ending.tried = Tried::Again;
         if if_work_is_lost == IfWorkIsLost::LoseIt {
             ending.consent.lose_work = ending.worktrees.iter().cloned().collect();
@@ -153,24 +153,24 @@ impl Workspaces {
 
     /// What making the rest of `workspace` takes.
     fn resume(&self, workspace: &Workspace) -> Result<Resume, StartWorkspaceError> {
-        let name = &workspace.address.project;
+        let name = &workspace.parts().address.project;
         let (project, _, _) = self.loaded_project(name)?;
         let of_project = project.stated.directory.as_deref().ok_or_else(|| {
             StartWorkspaceError::NoDirectory {
                 project: name.clone(),
             }
         })?;
-        let directory = workspace.directory.below(of_project);
+        let directory = workspace.parts().directory.below(of_project);
         let within = directory.parent().unwrap_or(of_project);
         let mut missing = Vec::new();
         let mut clones = BTreeMap::new();
         for (path, touched) in workspace
             .worktrees(of_project)
             .into_iter()
-            .zip(&workspace.repositories)
+            .zip(&workspace.parts().repositories)
         {
             // Another one that is missing was removed by hand.
-            if let Some(Unfinished::Adding { repository }) = &workspace.unfinished
+            if let Some(Unfinished::Adding { repository }) = &workspace.parts().unfinished
                 && touched.repository != *repository
             {
                 continue;

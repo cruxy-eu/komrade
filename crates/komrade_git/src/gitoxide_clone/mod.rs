@@ -489,15 +489,15 @@ fn is_full_ref(reference: &FetchRef) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::fs::{OpenOptions, Permissions};
+    use std::fs::OpenOptions;
     use std::io::Write;
     use std::net::TcpListener;
-    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     use tempfile::TempDir;
 
     use super::*;
+    use crate::test_program::write_program;
     use crate::{GitBackend, GitoxideBackend};
 
     /// Far more than a fetch from a repository on this machine takes.
@@ -806,8 +806,7 @@ mod tests {
         let told = directory.path().join("told");
         let ssh = directory.path().join("ssh");
         let script = format!("#!/bin/sh\necho \"$@\" > '{}'\nexit 1\n", told.display());
-        std::fs::write(&ssh, script).expect("the program is written");
-        std::fs::set_permissions(&ssh, Permissions::from_mode(0o755)).expect("it can be run");
+        write_program(&ssh, &script);
         let clone = clone_in(&directory);
         clone.make().expect("a clone");
         // The configuration of the clone counts as that of the user does.

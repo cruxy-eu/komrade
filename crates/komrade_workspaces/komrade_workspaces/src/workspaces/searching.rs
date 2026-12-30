@@ -156,7 +156,7 @@ impl Project {
         };
         let mut here = workspaces
             .values()
-            .filter(|workspace| &workspace.machine == this_machine);
+            .filter(|workspace| &workspace.parts().machine == this_machine);
         found.worktrees.iter().any(|it| is_own(&it.path))
             || found.bare_clones.iter().any(|it| is_own(&it.path))
             || if self.is_cleared {

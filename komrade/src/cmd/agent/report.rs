@@ -26,6 +26,8 @@ pub struct Reports {
     pub socket: PathBuf,
     /// Who reports.
     pub asks: Asks,
+    /// [`REPORTED_WITHIN`], but for a test, which may run on a machine that is busy.
+    pub within: Duration,
 }
 
 impl Reports {
@@ -36,13 +38,14 @@ impl Reports {
             dialogs: DialogFiles::new(dirs.dialogs()),
             socket,
             asks,
+            within: REPORTED_WITHIN,
         }
     }
 
     /// Leaves `report` on disk, for a daemon that does not listen now, and then tells the one that does. What fails is
     /// left out: an agent goes on as if komrade were not there.
     pub async fn send(&self, session: SessionId, report: AgentReport) {
-        self.send_and_tell_until(session, report, Instant::now() + REPORTED_WITHIN)
+        self.send_and_tell_until(session, report, Instant::now() + self.within)
             .await;
     }
 
@@ -54,9 +57,9 @@ impl Reports {
         report: AgentReport,
         told_by: Instant,
     ) {
-        let told_by = told_by.min(Instant::now() + REPORTED_WITHIN);
+        let told_by = told_by.min(Instant::now() + self.within);
         let sent = self.leave_and_tell(session, report, told_by);
-        let _ = tokio::time::timeout(REPORTED_WITHIN, sent).await;
+        let _ = tokio::time::timeout(self.within, sent).await;
     }
 
     async fn leave_and_tell(&self, session: SessionId, report: AgentReport, told_by: Instant) {
@@ -104,7 +107,7 @@ impl Reports {
 
     fn daemon(&self, token: Option<Token>) -> Option<SessionsClient> {
         let control = ControlClient::new(ControlClientConfiguration {
-            request_timeout: REPORTED_WITHIN,
+            request_timeout: self.within,
             token,
             ..ControlClientConfiguration::new(self.socket.clone())
         });
@@ -213,7 +216,10 @@ mod tests {
         let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
         let dir = tempfile::tempdir().unwrap();
         let socket = daemon.socket().socket.unwrap();
-        let reports = Reports::to(&KomradeDirs::at(dir.path()), socket, Asks::Me);
+        let reports = Reports {
+            within: Duration::from_secs(20),
+            ..Reports::to(&KomradeDirs::at(dir.path()), socket, Asks::Me)
+        };
         let id = SessionId::from("a1b2c3d4");
 
         soon(reports.send(id.clone(), starts())).await;
@@ -268,7 +274,15 @@ mod tests {
             token(TOKEN_THAT_HANGS),
             Asks::Me,
         ] {
-            let reports = Reports::to(&KomradeDirs::at(dir.path()), socket.clone(), asks);
+            // The half of it is waited for in full where the daemon hangs.
+            let within = match asks == token(TOKEN_THAT_HANGS) {
+                true => Duration::from_secs(4),
+                false => Duration::from_secs(20),
+            };
+            let reports = Reports {
+                within,
+                ..Reports::to(&KomradeDirs::at(dir.path()), socket.clone(), asks)
+            };
             soon(reports.send(id.clone(), starts())).await;
         }
 

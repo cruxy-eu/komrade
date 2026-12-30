@@ -1123,14 +1123,18 @@ fn a_forgotten_clone_is_its_workspace_again_and_no_other_directory_is() {
         let [Output::Save { workspace, .. }] = saves.as_slice() else {
             panic!("it is not adopted: {saves:?}");
         };
-        assert_eq!(workspace.address, at("kp/platform"));
-        assert_eq!(workspace.placed_at, long_ago, "it never went");
+        assert_eq!(workspace.parts().address, at("kp/platform"));
+        assert_eq!(workspace.parts().placed_at, long_ago, "it never went");
     }
     let renamed = adopts("/git/kp/main", Some("gizmos"));
     let [Output::Save { workspace, .. }] = renamed.as_slice() else {
         panic!("it is not adopted: {renamed:?}");
     };
-    assert_eq!(workspace.placed_at, Some(now()), "it is another one");
+    assert_eq!(
+        workspace.parts().placed_at,
+        Some(now()),
+        "it is another one"
+    );
     for (refused, workspace) in [(another, at("kp/platform")), (removed, at("kp/old"))] {
         assert_eq!(
             *answered(&refused),
@@ -1144,7 +1148,7 @@ fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes()
     let main = workspace("kp/main");
     let clone = ForgottenClone {
         directory: "/git/kp/main".into(),
-        placed_at: main.placed_at,
+        placed_at: main.parts().placed_at,
     };
     let mut hub = hub(keeps(vec![main]));
 

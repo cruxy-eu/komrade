@@ -5,9 +5,9 @@ use std::num::NonZeroU64;
 
 use komrade_kernel::{Address, AddressError, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Among, Body, Holder, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf,
-    MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary,
-    NewMessage, Reader, RequestId, Safehouse, Scope, ScopePage, Since, Writer,
+    Body, Holder, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
+    MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage,
+    Reader, RequestId, Safehouse, Scope, ScopePage, Since, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -338,11 +338,7 @@ impl MailStore for SqliteMailStore {
                 tracing::warn!("a safehouse whose ID is none is left out of a list");
                 continue;
             };
-            let is_among = match &filter.among {
-                Among::All => true,
-                Among::Only(ids) => ids.contains(&id),
-            };
-            if !is_among {
+            if !filter.among.holds(&id) {
                 continue;
             }
             listed.push(match kept_safehouse(&connection, &id, &spans, filter.last).await {
@@ -779,7 +775,7 @@ async fn keep_message(connection: &Connection, sent: &NewMessage) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
-    use komrade_walkie_talkie::{Body, Kind, MailStores, Subject, Writer};
+    use komrade_walkie_talkie::{Among, Body, Kind, MailStores, Subject, Writer};
     use komrade_walkie_talkie_conformance::StoreUnderTest;
     use tempfile::TempDir;
 
