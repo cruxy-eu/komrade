@@ -24,7 +24,7 @@ use crate::vocabulary::CommitId;
 #[derive(Debug, Clone)]
 pub(super) enum AboutMark {
     Read { head: CommitId, moves: MarkMoves },
-    NotRead,
+    NotRead { from: Option<CommitId> },
     Seen(CommitRange),
     NotSeen,
 }
@@ -36,7 +36,7 @@ impl AboutMark {
             Self::Seen(seen) => seen == range,
             // Its mark may be another one since: then it is asked for from that one.
             Self::Read { head, .. } => *head == range.head,
-            Self::NotRead | Self::NotSeen => false,
+            Self::NotRead { .. } | Self::NotSeen => false,
         }
     }
 }
@@ -77,16 +77,22 @@ impl Review {
         };
     }
 
-    /// Sets the read mark of `change` to `head`.
+    /// Sets the read mark of `change` to `head`, or leaves it out when it goes to none.
     fn mark_read(
         &mut self,
         change: ChangeId,
-        head: CommitId,
+        head: Option<CommitId>,
         outputs: &mut Vec<Output>,
     ) -> Result<MarkedRead, MarkError> {
         if self.changes.get(&change).is_none() {
             return Err(MarkError::UnknownChange { change });
         }
+        let Some(head) = head else {
+            return Ok(MarkedRead {
+                was: None,
+                is: None,
+            });
+        };
         let was = self.marks_to_set(&change).mark_read(head.clone());
         if was.as_ref() != Some(&head) {
             self.keep_marks_of(&change, outputs);
@@ -95,19 +101,24 @@ impl Review {
                 head: head.clone(),
             }));
         }
-        Ok(MarkedRead { was, is: head })
+        Ok(MarkedRead {
+            was,
+            is: Some(head),
+        })
     }
 
-    /// Removes the read mark of `change`, and returns it.
+    /// Removes the read mark of `change`, when it is at `from` if that is said, and returns it.
     fn mark_unread(
         &mut self,
         change: ChangeId,
+        from: Option<&CommitId>,
         outputs: &mut Vec<Output>,
     ) -> Result<Option<CommitId>, MarkError> {
         if self.changes.get(&change).is_none() {
             return Err(MarkError::UnknownChange { change });
         }
         let marks = self.marks.get_mut(&change);
+        let marks = marks.filter(|marks| from.is_none() || marks.read() == from);
         let removed = marks.and_then(ChangeMarks::mark_unread);
         if removed.is_some() {
             self.keep_marks_of(&change, outputs);
@@ -161,33 +172,34 @@ impl Review {
             return;
         };
         while let Some((id, asked)) = waiting.pop_front() {
-            let known = match &asked {
-                AboutMark::NotRead => Known::Yes(Answer::MarkedUnread(
-                    self.mark_unread(change.clone(), outputs),
-                )),
-                AboutMark::NotSeen => {
-                    Known::Yes(Answer::UnmarkedSeen(self.unmark_seen(change, outputs)))
-                }
-                AboutMark::Read { head, moves } => {
-                    match self.goes_to(change, head, *moves, looked.as_ref()) {
-                        Known::Yes(goes_to) => Known::Yes(Answer::MarkedRead(self.mark_read(
-                            change.clone(),
-                            goes_to,
-                            outputs,
-                        ))),
-                        Known::Ask(range) => Known::Ask(range),
+            let known =
+                match &asked {
+                    AboutMark::NotRead { from } => Known::Yes(Answer::MarkedUnread(
+                        self.mark_unread(change.clone(), from.as_ref(), outputs),
+                    )),
+                    AboutMark::NotSeen => {
+                        Known::Yes(Answer::UnmarkedSeen(self.unmark_seen(change, outputs)))
                     }
-                }
-                AboutMark::Seen(seen) => match self.may_be_seen(change, seen, looked.as_ref()) {
-                    Known::Yes(Ok(())) => Known::Yes(Answer::MarkedSeen(Ok(self.mark_seen(
-                        change.clone(),
-                        seen.clone(),
-                        outputs,
-                    )))),
-                    Known::Yes(Err(error)) => Known::Yes(Answer::MarkedSeen(Err(error))),
-                    Known::Ask(range) => Known::Ask(range),
-                },
-            };
+                    AboutMark::Read { head, moves } => {
+                        match self.goes_to(change, head, moves, looked.as_ref()) {
+                            Known::Yes(goes_to) => Known::Yes(Answer::MarkedRead(self.mark_read(
+                                change.clone(),
+                                goes_to,
+                                outputs,
+                            ))),
+                            Known::Ask(range) => Known::Ask(range),
+                        }
+                    }
+                    AboutMark::Seen(seen) => {
+                        match self.may_be_seen(change, seen, looked.as_ref()) {
+                            Known::Yes(Ok(())) => Known::Yes(Answer::MarkedSeen(Ok(
+                                self.mark_seen(change.clone(), seen.clone(), outputs)
+                            ))),
+                            Known::Yes(Err(error)) => Known::Yes(Answer::MarkedSeen(Err(error))),
+                            Known::Ask(range) => Known::Ask(range),
+                        }
+                    }
+                };
             match known {
                 Known::Yes(answer) => outputs.push(Output::Answer { id, answer }),
                 Known::Ask(range) => {
@@ -204,7 +216,7 @@ impl Review {
     }
 
     /// Where the read mark of `change` goes when it is asked to `head`: there, or nowhere when it only `moves` forward and
-    /// `head` holds nothing past it.
+    /// `head` holds nothing past it, or when it moves from another commit alone. None when there is none then.
     ///
     /// When git cannot tell which of the two is later, as after a rebase, it goes to a head that the change has now, and not
     /// to one from before.
@@ -212,16 +224,21 @@ impl Review {
         &self,
         change: &ChangeId,
         head: &CommitId,
-        moves: MarkMoves,
+        moves: &MarkMoves,
         looked: Option<&Looked<'_>>,
-    ) -> Known<CommitId> {
+    ) -> Known<Option<CommitId>> {
         let known = self.changes.get(change);
         let mark = self.marks.get(change).and_then(ChangeMarks::read);
-        let (Some(known), Some(mark), MarkMoves::Forward) = (known, mark, moves) else {
-            return Known::Yes(head.clone());
+        match moves {
+            MarkMoves::Forward => {}
+            MarkMoves::From(from) if mark != Some(from) => return Known::Yes(mark.cloned()),
+            MarkMoves::From(_) | MarkMoves::Anywhere => return Known::Yes(Some(head.clone())),
+        }
+        let (Some(known), Some(mark)) = (known, mark) else {
+            return Known::Yes(Some(head.clone()));
         };
         if mark == head {
-            return Known::Yes(head.clone());
+            return Known::Yes(Some(head.clone()));
         }
         let range = CommitRange {
             base: mark.clone(),
@@ -238,10 +255,10 @@ impl Review {
                 [pushed, local].contains(&Some(head))
             }
         };
-        Known::Yes(match is_later {
+        Known::Yes(Some(match is_later {
             true => range.head,
             false => range.base,
-        })
+        }))
     }
 
     /// Whether `seen` can be the seen mark of `change`.

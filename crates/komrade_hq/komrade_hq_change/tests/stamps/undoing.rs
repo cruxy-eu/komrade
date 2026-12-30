@@ -300,3 +300,30 @@ fn no_debug_of_a_step_says_what_i_wrote() {
     assert!(hq.history.can_undo());
     assert!(!format!("{:?}", hq.history).contains("right"));
 }
+
+#[test]
+fn a_step_that_is_refused_twice_for_the_same_reason_goes_with_my_words_in_the_toast() {
+    let no_files = || NotWritten::Refused(DraftError::NoFiles);
+    let mut hq = with_my_words();
+    hq.key("u");
+    takes_back(&mut hq);
+    let (first, _) = told(&mut hq, no_files());
+    assert!(
+        first.reason.ends_with("⌘Z tries it once more."),
+        "{first:?}"
+    );
+
+    takes_back(&mut hq);
+    let (second, copies) = told(&mut hq, no_files());
+    assert_eq!(second.title, "It was not taken back");
+    assert!(!second.reason.contains("once more"), "{second:?}");
+    assert_eq!(copies.as_deref(), Some(MY_WORDS));
+
+    // The one before it is what the key takes back now.
+    takes_back(&mut hq);
+    let (before, _) = told(&mut hq, no_files());
+    assert!(
+        before.reason.ends_with("⌘Z tries it once more."),
+        "{before:?}"
+    );
+}

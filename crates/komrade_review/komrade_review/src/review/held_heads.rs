@@ -73,7 +73,7 @@ impl Review {
                 needed.extend(asked.iter().filter_map(|(_, about)| match about {
                     AboutMark::Seen(seen) => Some(&seen.head),
                     AboutMark::Read { head, .. } => Some(head),
-                    AboutMark::NotSeen | AboutMark::NotRead => None,
+                    AboutMark::NotSeen | AboutMark::NotRead { .. } => None,
                 }));
             }
         }

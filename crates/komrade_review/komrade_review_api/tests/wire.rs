@@ -440,6 +440,7 @@ fn mark_unread() -> MarkUnread {
     MarkUnread {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
+        from: None,
     }
 }
 
@@ -577,8 +578,23 @@ fn marks_name_their_change_and_answer_what_was_there_or_null() {
     );
     let went = |was| MarkedRead {
         was,
-        is: HEAD.into(),
+        is: Some(HEAD.into()),
     };
+    let back = MarkRead {
+        moves: MarkMoves::From(MERGE_BASE.into()),
+        ..mark_read()
+    };
+    assert_eq!(round_trip(&back)["moves"], json!({ "from": MERGE_BASE }));
+    let away = MarkUnread {
+        from: Some(HEAD.into()),
+        ..mark_unread()
+    };
+    assert_eq!(round_trip(&away)["from"], json!(HEAD));
+    let nowhere = MarkedRead {
+        was: None,
+        is: None,
+    };
+    assert_eq!(round_trip(&nowhere), json!({ "was": null, "is": null }));
     let none: <MarkUnread as Operation>::Answer = None;
     assert_eq!(round_trip(&went(None)), json!({ "was": null, "is": HEAD }));
     assert_eq!(

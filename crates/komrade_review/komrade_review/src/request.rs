@@ -37,8 +37,11 @@ pub enum Request {
         head: CommitId,
         moves: MarkMoves,
     },
-    /// Remove the read mark of `change`.
-    MarkUnread { change: ChangeId },
+    /// Remove the read mark of `change`, or only when it is at `from`.
+    MarkUnread {
+        change: ChangeId,
+        from: Option<CommitId>,
+    },
     /// Set the seen mark of `change` to `seen`: the head I had on the screen, and the commit it was compared with there.
     MarkSeen { change: ChangeId, seen: CommitRange },
     /// Remove the seen mark of `change`.
@@ -62,12 +65,14 @@ pub enum Request {
 }
 
 /// Where a read mark that is there may go.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MarkMoves {
     /// To any head, also to one from before.
     Anywhere,
     /// To a head that holds commits past it. At any other one it stays where it is.
     Forward,
+    /// To any head, but only while it is at this one. Without any mark none is set.
+    From(CommitId),
 }
 
 /// What came of [`Request::MarkRead`]. The mark stayed when both are the same.
@@ -75,8 +80,8 @@ pub enum MarkMoves {
 pub struct MarkedRead {
     /// The read mark before, which there may not have been.
     pub was: Option<CommitId>,
-    /// Where it is now: not at the head that was asked for when it only moves forward and is past that.
-    pub is: CommitId,
+    /// Where it is now, which is not the head that was asked for when it stayed.
+    pub is: Option<CommitId>,
 }
 
 /// What review answers a [`Request`] with.

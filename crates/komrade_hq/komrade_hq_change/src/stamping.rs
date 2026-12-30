@@ -24,7 +24,7 @@ use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::{ChangeCommand, ChangeEvent};
-use crate::undoing::{ForHistory, GoneChanges, InTheWay, Operation, StepNews};
+use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -592,9 +592,9 @@ impl Stamping {
         &mut self,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
-        gone: &GoneChanges,
+        refusals: &mut Refusals,
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered(&answer, gone) else {
+        let Some(asked) = self.drafting.answered(&answer, refusals) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -612,10 +612,13 @@ impl Stamping {
                 ..
             } => {
                 let Err(why) = answer else {
+                    refusals.wrote(history, Ok(()));
                     return vec![ChangeEvent::Unsay(about_the_stamps())];
                 };
                 let goes = history.goes;
-                return vec![match InTheWay::of_writing(&why, gone) {
+                let stands = refusals.of_writing(history, &why);
+                refusals.wrote(history, Err(&why));
+                return vec![match stands {
                     InTheWay::ForNow => {
                         let mine = match goes {
                             // The step has my words still.

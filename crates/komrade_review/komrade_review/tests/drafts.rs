@@ -775,6 +775,7 @@ fn a_log_goes_once_its_change_is_gone_for_long_and_not_when_its_marks_do() {
     desk.take(Input::Requested {
         id: Ticket::new(99),
         request: Request::MarkUnread {
+            from: None,
             change: desk.change.clone(),
         },
     });

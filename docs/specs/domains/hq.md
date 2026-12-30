@@ -1276,6 +1276,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
 - **`R` marks the change as read as well**, up to the same head, so its card says nothing of new commits that I have seen.
   A mark that is past that head already stays.
   When review does not set the seen mark, it is not asked for the read mark either.
+  It is asked also when the change counts as read, because what HQ heard last may be from before an undo.
 - **`R` only ever sets.**
   Pressed again it takes nothing back: [undo](#undo-and-redo) does, with both marks in one step.
 - **A mark is shown once review says that it is there**, and a toast says why when it is not.
@@ -1788,6 +1789,7 @@ Undo reverses what I set, and never what happened.
 - **One gesture is one step**, also `R`, which sets two marks.
   `⌘Z` takes back the seen mark and the read mark together, and `⇧⌘Z` sets both again.
   A read mark that `R` did not move stays: it was at that head already, or past it.
+  So does one that moved on since, as when I opened the change again at a later head: undo takes it back only from where `R` left it.
   When nobody answers for the second of the two, the step stays, and the same key asks for both once more.
 - **A step is an operation and its inverse.**
   The app does not guess the inverse.
@@ -1808,6 +1810,9 @@ Undo reverses what I set, and never what happened.
   That review does not know the change passes too, until the change left the inbox: a daemon that just started has yet to find it.
   It is the same for a mark and for a stamp.
   The toast says why, and that the same key tries it once more.
+- **A step that is refused twice in a row for the same reason goes all the same**, so it does not hold up the ones before it for ever.
+  Its toast says why, with my words if it has some.
+  A daemon that does not answer refuses nothing, so the step stays then.
 - **An undo never loses my words.**
   When a step that has some goes because it was refused, its toast has them, with "Copy my words", and nothing that is said later takes its place.
 - **A gesture that changed nothing leaves no step.**

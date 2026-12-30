@@ -151,18 +151,23 @@ pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<Request> {
     Some(Request::MarkRead {
         change,
         head: CommitId::new(&mark.head).ok()?,
-        moves: match mark.moves {
+        moves: match &mark.moves {
             api::MarkMoves::Anywhere => MarkMoves::Anywhere,
             api::MarkMoves::Forward => MarkMoves::Forward,
+            api::MarkMoves::From(from) => MarkMoves::From(CommitId::new(from).ok()?),
         },
     })
 }
 
-/// The change that `mark-unread` names. `None` when its branch is none that git has.
-pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<ChangeId> {
-    Some(ChangeId {
-        repository: mark.repository.clone(),
-        branch: BranchName::new(&mark.branch).ok()?,
+/// What `mark-unread` asks for. `None` when what names the change or the commit is no branch or no commit.
+pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<Request> {
+    let from = mark.from.as_deref().map(CommitId::new).transpose();
+    Some(Request::MarkUnread {
+        change: ChangeId {
+            repository: mark.repository.clone(),
+            branch: BranchName::new(&mark.branch).ok()?,
+        },
+        from: from.ok()?,
     })
 }
 

@@ -16,7 +16,7 @@ use komrade_review_api::{
 
 use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
-use crate::undoing::{ForHistory, GoneChanges, Operation, StepNews, came_of_writing, step_of};
+use crate::undoing::{ForHistory, Operation, Refusals, StepNews, came_of_writing, step_of};
 
 /// What somebody is asked to do with what I write on the code: review, or the mail that takes it to an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -380,7 +380,7 @@ impl Drafting {
     pub(crate) fn answered(
         &mut self,
         answer: &Result<Wrote, NotWritten>,
-        gone: &GoneChanges,
+        refusals: &Refusals,
     ) -> Option<Asked> {
         let asked = self.asked.take()?;
         let change = asked.intent.change();
@@ -391,7 +391,7 @@ impl Drafting {
         match (&asked.intent, answer) {
             (Intent::ForHistory { history, .. }, answer) => self.news.push(StepNews::Came {
                 step: history.step,
-                outcome: Box::new(came_of_writing(change, answer, gone)),
+                outcome: Box::new(came_of_writing(change, *history, answer, refusals)),
             }),
             (Intent::Send(_), Ok(Wrote::Taken { sending, .. })) => {
                 self.news.push(StepNews::Sent {

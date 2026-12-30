@@ -120,12 +120,13 @@ pub struct MarkRead {
 pub struct MarkedRead {
     /// The read mark before, or `null`.
     pub was: Option<String>,
-    /// Where it is now: not at the head that was asked for when it only moves forward and is past that.
-    pub is: String,
+    /// Where it is now, which is not the head that was asked for when it stayed. `null` when there is none, and it only
+    /// moves [from](MarkMoves::From) one.
+    pub is: Option<String>,
 }
 
-/// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+/// Where a read mark that is there may go. With `serde`: `"anywhere"`, `"forward"`, `{ "from": "9f86d081…" }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum MarkMoves {
     /// To any head, also to one from before.
@@ -133,6 +134,8 @@ pub enum MarkMoves {
     Anywhere,
     /// To a head that holds commits past it. At any other one it stays where it is.
     Forward,
+    /// To any head, but only while it is at this one. An undo says so: whoever read more since keeps that.
+    From(String),
 }
 
 impl Operation for MarkRead {
@@ -149,6 +152,9 @@ impl Operation for MarkRead {
 pub struct MarkUnread {
     pub repository: Repository,
     pub branch: String,
+    /// The only commit that the mark is taken away from. Missing when it goes wherever it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
 }
 
 impl Operation for MarkUnread {

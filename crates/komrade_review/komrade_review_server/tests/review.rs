@@ -2198,7 +2198,7 @@ mod read {
     }
 
     fn went(was: Option<&str>, is: &str) -> Result<MarkedRead, wire::MarkError> {
-        let (was, is) = (was.map(str::to_owned), is.to_owned());
+        let (was, is) = (was.map(str::to_owned), Some(is.to_owned()));
         Ok(MarkedRead { was, is })
     }
 
@@ -2237,6 +2237,20 @@ mod read {
 
         assert_eq!(stays, went(Some(HEAD), HEAD));
         assert_eq!(after, went(Some(HEAD), HEAD));
+
+        let from_another = MarkRead {
+            moves: MarkMoves::From("8".repeat(40)),
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(from_another).await.unwrap();
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        let not_there = MarkUnread {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            from: Some("8".repeat(40)),
+        };
+        let stays = served.client.mark_unread(not_there).await.unwrap();
+        assert_eq!(stays, Ok(None));
         served.server.stop().await;
     }
 
@@ -2287,6 +2301,7 @@ mod read {
             .mark_unread(MarkUnread {
                 repository: widgets(),
                 branch: BRANCH.into(),
+                from: None,
             })
             .await
             .unwrap();
