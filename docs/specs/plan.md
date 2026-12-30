@@ -1282,7 +1282,8 @@ Depends on: 18, 20 and 21, each for the pull request that names it alone.
 Delivers:
 
 - The contract `PullRequestMerge`, which a forge's adapter may fill, and GitHub's does through `komrade_github`.
-- `merge`, with the method the repository prefers, offered when the change has a pull request and its forge can be asked.
+- `merge`, with the method that the forge offers me for the repository, offered when the change has a pull request and its forge can be asked.
+  *Assumed*: on GitHub that is the one that I used last there, and only else the default of the repository.
 
 It is the one thing review asks a forge to do, and nothing else needs it.
 
