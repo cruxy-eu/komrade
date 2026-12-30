@@ -18,7 +18,7 @@ use crate::workspaces::End;
 #[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
-    pub(crate) parts: WorkspaceParts,
+    parts: WorkspaceParts,
 }
 
 /// Everything of a [`Workspace`], for whoever reads one or [makes one again](Workspace::from_parts).
@@ -55,6 +55,34 @@ pub struct WorkspaceParts {
     /// What its machine began and did not finish. None once its worktrees were all made, and once they were all
     /// removed: one that is missing then was not cut off, and one that is there then is somebody's.
     pub unfinished: Option<Unfinished>,
+}
+
+/// What a workspace is [started](Workspace::started) with. Each field is the one of that name in [`WorkspaceParts`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToStart {
+    pub(crate) address: WorkspaceAddress,
+    pub(crate) machine: MachineName,
+    pub(crate) directory: WorkspaceDir,
+    pub(crate) layout: Layout,
+    pub(crate) title: String,
+    pub(crate) prompt: String,
+    pub(crate) placement: Placement,
+    pub(crate) parent: Option<WorkspaceAddress>,
+    pub(crate) first_session: Option<FirstSession>,
+    pub(crate) repositories: Vec<WorkspaceRepository>,
+}
+
+/// The worktree that a workspace [adopts](Workspace::adopted).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ToAdopt {
+    pub(crate) address: WorkspaceAddress,
+    /// Now, or what it was for a clone that comes back: it never went, so it is no other one.
+    pub(crate) placed_at: Option<DateTime<Utc>>,
+    /// The one it is on.
+    pub(crate) machine: MachineName,
+    pub(crate) directory: WorkspaceDir,
+    /// None when its clone names none.
+    pub(crate) repository: Option<WorkspaceRepository>,
 }
 
 /// Why a workspace cannot touch the repositories that it is to touch.
@@ -115,6 +143,54 @@ pub enum FirstSession {
 pub const WORKTREES: &str = "komrade.io/worktrees";
 
 impl Workspace {
+    /// The workspace that somebody asked for. Its worktrees are being made, and it has no moment until it gets its
+    /// [place](Self::place).
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError`] when it cannot touch those repositories together.
+    pub(crate) fn started(with: ToStart) -> Result<Self, WorkspaceError> {
+        Self::from_parts(WorkspaceParts {
+            metadata: Self::with_worktrees(),
+            address: with.address,
+            placed_at: None,
+            machine: with.machine,
+            directory: with.directory,
+            layout: with.layout,
+            title: with.title,
+            prompt: Some(with.prompt),
+            placement: with.placement,
+            parent: with.parent,
+            first_session: with.first_session,
+            repositories: with.repositories,
+            archived_at: None,
+            unfinished: Some(Unfinished::Making),
+        })
+    }
+
+    /// The workspace that a worktree becomes which is there already. One repository always fits, so nothing is refused.
+    pub(crate) fn adopted(worktree: ToAdopt) -> Self {
+        let parts = WorkspaceParts {
+            metadata: Self::with_worktrees(),
+            title: worktree.address.name.to_string(),
+            address: worktree.address,
+            placed_at: worktree.placed_at,
+            machine: worktree.machine.clone(),
+            directory: worktree.directory,
+            layout: Layout::IsWorktree,
+            prompt: None,
+            placement: Placement::Machine {
+                machine: worktree.machine,
+            },
+            parent: None,
+            first_session: None,
+            repositories: worktree.repository.into_iter().collect(),
+            archived_at: None,
+            unfinished: None,
+        };
+        Self { parts }
+    }
+
     /// The workspace again, from what a store kept of it.
     ///
     /// # Errors
@@ -131,6 +207,7 @@ impl Workspace {
         &self.parts
     }
 
+    /// Everything of it, for whoever is done with the workspace and goes on with one of its parts.
     pub fn into_parts(self) -> WorkspaceParts {
         self.parts
     }
@@ -386,6 +463,38 @@ impl fmt::Display for WorkspaceDir {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_workspace_does_not_start_on_two_repositories_that_would_have_one_directory() {
+        let start_on = |repositories: &[&str]| {
+            let repositories = repositories.iter().map(|it| WorkspaceRepository {
+                repository: it.parse().expect("a repository"),
+                branches: vec!["fix/links".parse().expect("a branch")],
+                base: None,
+            });
+            Workspace::started(ToStart {
+                address: "kp/fix-links".parse().expect("an address"),
+                machine: "laptop".parse().expect("a machine name"),
+                directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
+                layout: Layout::HoldsWorktrees,
+                title: "fix links".into(),
+                prompt: "fix links".into(),
+                placement: Placement::Anywhere,
+                parent: None,
+                first_session: None,
+                repositories: repositories.collect(),
+            })
+        };
+
+        let started = start_on(&["github.com/acme/platform", "github.com/acme/docs"]);
+        let refused = start_on(&["github.com/acme/platform", "github.com/tom/Platform"]);
+
+        let parts = started.expect("started").into_parts();
+        assert_eq!(parts.unfinished, Some(Unfinished::Making));
+        assert_eq!(parts.placed_at, None, "it has no place yet");
+        let name = "platform".to_owned();
+        assert_eq!(refused, Err(WorkspaceError::SameDirectory { name }));
+    }
 
     #[test]
     fn the_directory_of_a_workspace_is_below_the_one_of_its_project() {
