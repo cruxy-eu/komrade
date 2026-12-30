@@ -63,8 +63,6 @@ pub struct Given(Vec<PartGiven>);
 /// Why something is no answer to a question. Parts and answers are named by their numbers.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum NotGivenError {
-    #[error("the message to its agent has {given} bytes with it, and {most} fit: say it shorter")]
-    TooLong { most: usize, given: usize },
     #[error("the question has {asked} parts, and {given} are answered")]
     Parts { asked: usize, given: usize },
     #[error("part {part} is not answered")]

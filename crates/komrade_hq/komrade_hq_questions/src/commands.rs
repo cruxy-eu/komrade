@@ -3,7 +3,7 @@
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Symbol, command_for, offered};
 
 use crate::question;
-use crate::state::{Another, Filter, QuestionsCommand, QuestionsState, RowView, Shown};
+use crate::state::{Filter, QuestionsCommand, QuestionsState, RowView, Shown};
 use crate::writing::Saying;
 
 /// Every named command of the questions. They are for the screen, and its keys work while the keys are in it.
@@ -65,7 +65,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Later,
-        |it: &QuestionsState| takes_an_answer(it) && !it.is_changing(),
+        takes_an_answer,
     )
     .with_keys("L", &["l"]),
     Named::new(
@@ -84,17 +84,6 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         takes_an_answer,
     )
     .with_keys("M", &["m"]),
-    Named::new(
-        "Change my answer",
-        Group::Questions,
-        Kind::Often,
-        QuestionsCommand::Change,
-        |it: &QuestionsState| {
-            let selected = it.selected().filter(|_| it.shows_the_question());
-            selected.is_some_and(|it| it.another == Another::Offered)
-        },
-    )
-    .with_keys("C", &["c"]),
     Named::new(
         "Take my last answer back",
         Group::Questions,
@@ -165,15 +154,11 @@ impl QuestionsState {
         }
     }
 
-    /// The command that `key` runs when nobody else has it, before it leaves the screen: from another answer back to the one
-    /// that counts, and from a question back to the table.
+    /// The command that `key` runs when nobody else has it, before it leaves the screen: from a question back to the table.
     pub fn goes_back_by(&self, key: &str) -> Option<QuestionsCommand> {
         let is_at_one = self.shown() == Shown::List && self.selected().is_some();
         let is_it = key == "escape" && is_at_one && self.shows_the_question();
-        is_it.then(|| match self.is_changing() {
-            true => QuestionsCommand::LeaveChange,
-            false => QuestionsCommand::ShowTable,
-        })
+        is_it.then_some(QuestionsCommand::ShowTable)
     }
 
     /// The commands that can be done now, as the palette offers them.

@@ -256,7 +256,6 @@ All are built.
   The colon needs a space after it, so `2:30` is words, and never the answer 2.
   The command prints what it sent with the text of the answers.
 - **An answer can be corrected** by answering again, until its agent was told the one before.
-  To [change it after that](domains/questions.md#another-answer) is for HQ alone, and `komrade questions --over` has every answer, with the one that counts.
 - **`komrade answer` waits five seconds for the agent to take it.**
   When it does not, the answer is there all the same, the command says that it was not taken yet, and its exit code is 3.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.

@@ -6,7 +6,6 @@
 use chrono::{DateTime, Utc};
 use komrade_kernel::QuestionId;
 
-use crate::changing::Change;
 use crate::questions::{How, Over, Question, Sent};
 
 /// A question as it is kept.
@@ -26,8 +25,6 @@ pub enum KeptQuestion {
 pub enum KeptQuestionError {
     #[error("its agent has an answer from here, and there is none")]
     NoAnswer,
-    #[error("another answer takes the place of one from here, and there is none")]
-    NothingToChange,
 }
 
 impl KeptQuestion {
@@ -45,20 +42,7 @@ impl KeptQuestion {
                 sent,
                 how,
                 at,
-                changes: Vec::new(),
             })),
-        }
-    }
-
-    /// The same with what I answered `later`, each in the place of the one before.
-    pub fn with_changes(self, later: Vec<Change>) -> Result<Self, KeptQuestionError> {
-        match self {
-            it if later.is_empty() => Ok(it),
-            Self::Over(over) if over.sent.is_some() => Ok(Self::Over(Over {
-                changes: later,
-                ..over
-            })),
-            Self::Open { .. } | Self::Over(_) => Err(KeptQuestionError::NothingToChange),
         }
     }
 
@@ -229,35 +213,6 @@ mod tests {
             let over = kept(sent, ended(how));
             assert!(matches!(over, Ok(KeptQuestion::Over(_))));
         }
-    }
-
-    #[test]
-    fn only_a_question_that_is_over_and_that_i_answered_has_another_answer() {
-        let sent = Sent {
-            given: Given::to(
-                &parts(),
-                vec![PartGiven {
-                    answers: [1].into(),
-                    words: None,
-                }],
-            )
-            .unwrap(),
-            at: DateTime::UNIX_EPOCH,
-        };
-        let change = crate::Change {
-            sent: sent.clone(),
-            reached: crate::Reached::NotYet,
-        };
-        let asked = question("q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8");
-        let with_one = |sent, ended| {
-            let kept = KeptQuestion::new(asked.clone(), sent, ended).unwrap();
-            kept.with_changes(vec![change.clone()])
-        };
-        let ended = Some((How::NotKnown, DateTime::UNIX_EPOCH));
-        let refused = Err(KeptQuestionError::NothingToChange);
-        assert_eq!(with_one(Some(sent.clone()), None), refused);
-        assert_eq!(with_one(None, ended.clone()), refused);
-        assert!(with_one(Some(sent), ended).is_ok());
     }
 
     #[test]

@@ -6,8 +6,7 @@ use chrono::TimeZone;
 use komrade_control_client::SendError;
 use komrade_machine::prelude::*;
 use komrade_questions_client::{
-    Asked, Change, How, LogPage, Over, Part, QuestionId, QuestionRef, Reached, ReadLog,
-    ReadLogError,
+    Asked, How, LogPage, Over, QuestionId, QuestionRef, ReadLog, ReadLogError,
 };
 
 use super::{ended, for_the_user_alone, given_lines, not_kept, not_known_who_asks, quoted, who};
@@ -109,7 +108,6 @@ fn question_lines(over: &Over, lines: &mut Vec<String>) {
                         given_lines(part, given, lines);
                     }
                 }
-                changes_lines(part, index, &over.changes, lines);
             }
         }
         Asked::Unknown => {
@@ -132,35 +130,13 @@ fn question_lines(over: &Over, lines: &mut Vec<String>) {
     }
 }
 
-/// What I answered to `part`, which is at `index`, in the place of the answer before.
-fn changes_lines(part: &Part, index: usize, changes: &[Change], lines: &mut Vec<String>) {
-    let Some((last, before)) = changes.split_last() else {
-        return;
-    };
-    let before = before.iter().map(|it| ("You changed that to:", it));
-    for (says, change) in before.chain([("You changed that, and this counts:", last)]) {
-        if let Some(given) = change.sent.given.get(index) {
-            lines.push(format!("  {says}"));
-            given_lines(part, given, lines);
-            match change.reached {
-                Reached::ItsSession | Reached::Unknown => {}
-                Reached::NotYet => lines.push("  Its agent was not told that yet.".to_owned()),
-                Reached::Nobody => lines.push(
-                    "  Its agent was not told that: its session has ended, or takes no mail."
-                        .to_owned(),
-                ),
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use chrono::Utc;
     use komrade_kernel::ItemNumber;
     use komrade_questions_client::{
-        Asker, Choice, Facts, Keeping, PartGiven, Pick, Question, QuestionText, Sent, Standing,
-        UnreadableQuestion,
+        Asker, Choice, Facts, Keeping, Part, PartGiven, Pick, Question, QuestionText, Sent,
+        Standing, UnreadableQuestion,
     };
 
     use super::*;
@@ -196,7 +172,6 @@ mod tests {
     fn over(character: char, at: &str, sent: Option<Vec<PartGiven>>, how: How) -> Over {
         let at = at.parse().unwrap();
         Over {
-            changes: Vec::new(),
             question: Question {
                 id: id(character),
                 asker: Asker {
@@ -280,34 +255,6 @@ q-dddddddd is kept and cannot be read: it is kept as no text.
 `komrade questions --over --before q-cccccccccccccccccccccccccccccccc` prints those that ended before these.
 What is asked and decided now is not kept: the disk is full.";
         assert_eq!(text(&page, &Utc), expected);
-    }
-
-    #[test]
-    fn an_answer_that_i_changed_is_there_with_the_one_that_counts() {
-        let mine = Some(given(&[2], None));
-        let mut changed = over('a', "2026-12-29T13:58:02Z", mine, How::Answered);
-        let change = |answer, reached| Change {
-            sent: Sent {
-                given: given(&[answer], None),
-                at: changed.at,
-            },
-            reached,
-        };
-        changed.changes = vec![change(1, Reached::NotYet), change(2, Reached::Nobody)];
-        let page = LogPage {
-            questions: vec![changed],
-            ..LogPage::default()
-        };
-        let expected = "  You answered:
-   2 > A new one
-  You changed that to:
-   1 > The old one
-  Its agent was not told that yet.
-  You changed that, and this counts:
-   2 > A new one
-  Its agent was not told that: its session has ended, or takes no mail.";
-        let said = text(&page, &Utc);
-        assert!(said.contains(expected), "{said}");
     }
 
     #[test]

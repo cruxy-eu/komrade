@@ -796,7 +796,6 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   The last one leads to those before it, by a key and by "Show older ones", and what ends while I look is read again.
   The daemon tells that something ended before it is in the log, so what it tells stands there too, each question once.
   Of one that ended without my answer it says what is known of that, and what I had answered.
-  When the stream begins anew, all that was read is read again, each question in its place, because an old answer may have changed meanwhile.
 - **What is wrong is said over the list**: that what I decide now is not kept, that the log could not be read, and how many questions cannot be.
   A daemon that keeps none says so in the place of the question.
 - **A question shows all that its agent said**: what each answer leads to, what is recommended and why, what waits for it, what happens when I say nothing, and whether it can be undone.
@@ -873,9 +872,8 @@ They are the same on both screens, and `J`, `K`, `T` and `?` mean what they mean
 | `B` | The other screen |
 | `T` | The session that asks |
 | `A` | What I decided, and back to what is open |
-| `C` | [Changes the answer](#taking-an-answer-back) that its agent has, at a question in `Decided` |
 | `⌘Z` | [Takes the last answer back](#taking-an-answer-back) |
-| `esc` | Leaves the field. Without one, leaves the answer that I am changing as it is, and otherwise goes back, from a question in the Hotline to the table |
+| `esc` | Leaves the field. Without one, goes back, from a question in the Hotline to the table |
 
 - **The number of an answer is on the screen**, and `D`, `P`, `L` and `0` are buttons under the answers.
 - **A blue frame is around the answer that `⏎` takes**, and around none where `⏎` takes none: on what nothing takes back, on what is answered in its terminal, and while there is a draft.
@@ -937,8 +935,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   Until then "Undo" on the row, or `⌘Z` from anywhere, takes it back, and its agent read nothing.
   A line in the bar at the top of the window says what is about to leave, wherever I am in HQ, with "Undo".
   It stands in the room that the bar has free, so it covers nothing: after the tabs of the widest pane at the top, next to the subject of the open safehouse, and in the head of the Hotline and of the Briefing.
-  Where that is too little, this gives way in turn: the question, which is not there at all where it has no room for some words, then "Leaves in 6 s" becomes "6 s", then how many more there are, then the tabs, and what I said is cut last.
-  The time and "Undo" always stay, and so does the beginning of the first tab.
+  Where that is too little the question is cut first, then what I said, and the time and "Undo" always stay.
+  *Assumed*: next to many tabs there is no room, so they get narrower while the line is there, and the last ones are cut when that is not enough.
   *Assumed*: of my own words it has the first 60 characters, and an answer that I chose is there whole.
   *Assumed*: where a row of the Hotline or the Briefing itself says it already there is no line, since it would hide the answers to the next question.
   It tells of the last one that I gave, which is the one that `⌘Z` takes back, with how many more there are, and stays while an answer cannot leave, with why.
@@ -955,18 +953,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
 - **After that it can be changed, and not taken back.**
-  "Change" on the question in `Decided`, or `C`, opens it again, and what I say now is sent as a [second answer](questions.md#another-answer) that says which one it takes the place of.
-  The answer that its agent has is marked among the others meanwhile.
-  It is held for 8 seconds as the first was, and "Undo" brings back what I wrote.
-  `esc` leaves the first as it was, and the same answer again sends nothing, unless it did not reach its agent.
-  A question that ended so long ago that the daemon does not have it any more is refused, which a [toast](#toasts) says.
-  A question of several parts is answered anew as a whole.
-- **`Decided` shows the answer that counts**, and at the question the first one below it, with a word when its agent was not told of the new one.
-- **"Change" is there for as long as its agent can be told**: the session that asked runs, in a workspace, and I answered from here.
-  What I am writing stays when that session ends, and the daemon refuses it then, which a [toast](#toasts) says with what I said.
-  What I typed stays while I go elsewhere, until I send it or leave it with `esc`.
-- *Assumed*: **"Change" is in `Decided` alone**, and not on the row of `Open` whose question ended while I was there.
-  "Undo" from another place takes a change back without going to its question: the first answer counts, so nothing waits for me.
+  "Change" opens the question again, and what I say now is sent as a second answer that says which one it takes the place of.
+  `esc` leaves the first as it was, and the same answer again sends nothing.
 - **What cannot be turned round cannot be changed**: a release that I agreed to, or a command that I allowed.
 - **Quitting HQ within the 8 seconds sends nothing**, and the question still waits.
 - **An answer that could not be sent is sent again as it is**, because it may have arrived, and only while the daemon says that its question is open and has no answer.

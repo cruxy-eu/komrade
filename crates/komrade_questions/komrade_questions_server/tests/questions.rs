@@ -12,14 +12,14 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    AgentStart, Asker, Askers, AskersError, Couriers, InTerminal, KeptQuestion, Letter, LetterId,
-    Mailed, MemoryQuestionStore, Parts, QuestionRef, QuestionStore, QuestionsConfig,
-    QuestionsEvent, Reaches, SeenInTerminals, StandsStillOn, StillAsks,
+    AgentStart, Asker, Askers, AskersError, Couriers, InTerminal, KeptQuestion, Letter, Mailed,
+    MemoryQuestionStore, Parts, QuestionRef, QuestionStore, QuestionsConfig, QuestionsEvent,
+    SeenInTerminals, StandsStillOn, StillAsks,
 };
 use komrade_questions_client::{
-    Answer, AnswerError, Answered, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened,
-    EndedWith, Facts, How, Keeping, LeftDialog, OpenQuestions, Part, PartGiven, Pick, QuestionText,
-    QuestionsChange, QuestionsClient, Reached, ReadLog, ReadLogError, Speaker, Standing, Terminals,
+    Answer, AnswerError, AnsweredWhere, Ask, Asked, Choice, DialogEnded, DialogOpened, EndedWith,
+    Facts, How, Keeping, LeftDialog, OpenQuestions, Part, PartGiven, Pick, QuestionText,
+    QuestionsChange, QuestionsClient, ReadLog, ReadLogError, Speaker, Standing, Terminals,
     TookAnswerError, Waited,
 };
 use komrade_questions_server::{LeftIs, NoMail, QuestionsEvents, QuestionsServer};
@@ -117,16 +117,9 @@ impl Askers for Said {
 struct Letterbox(tokio::sync::mpsc::UnboundedSender<(String, Letter)>);
 
 impl Couriers for Letterbox {
-    async fn mail(&self, session: &SessionId, _: &LetterId, letter: &Letter) -> Mailed {
+    async fn mail(&self, session: &SessionId, _: &QuestionId, letter: &Letter) -> Mailed {
         let sent = self.0.send((session.to_string(), letter.clone()));
         sent.map_or(Mailed::NotNow, |()| Mailed::Sent)
-    }
-
-    async fn reaches(&self, session: &SessionId) -> Reaches {
-        match session.as_str() {
-            "a1b2c3d4" => Reaches::ItsMailbox,
-            _ => Reaches::NoMailbox,
-        }
     }
 }
 
@@ -292,7 +285,6 @@ fn answer(number_of_it: usize) -> Answer {
     Answer {
         id: id(),
         given: number(number_of_it),
-        instead_of: None,
     }
 }
 
@@ -317,10 +309,7 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
 
     let waits = tokio::spawn(async move { agent.wait_for_answer(id()).await });
     let answered = served.me().answer(answer(2)).await.unwrap().unwrap();
-    let Answered::Open { question } = answered else {
-        panic!("it is not over")
-    };
-    assert_eq!(question.sent.map(|it| it.given), Some(number(2)));
+    assert_eq!(answered.sent.map(|it| it.given), Some(number(2)));
     let waited = waits.await.unwrap().unwrap().unwrap();
     assert_eq!(waited, Waited::Answered { given: number(2) });
 
@@ -353,50 +342,6 @@ async fn my_answer_reaches_who_waits_for_it_and_is_over_once_its_dialog_ended() 
     for expected in expected {
         assert_eq!(served.events.next().await, Some(expected));
     }
-}
-
-#[tokio::test]
-async fn another_answer_reaches_the_session_of_a_dialog_that_ended_as_mail() {
-    let mut served = Served::start().await;
-    let agent = served.session(API);
-    agent.ask(ask()).await.unwrap().unwrap();
-    agent.dialog_opened(opened()).await.unwrap().unwrap();
-    let answered = served.me().answer(answer(2)).await.unwrap().unwrap();
-    let Answered::Open { question } = answered else {
-        panic!("it is not over")
-    };
-    let first = question.sent.expect("I answered").at;
-    agent.wait_for_answer(id()).await.unwrap().unwrap();
-    let ended = DialogEnded {
-        id: id(),
-        speaker: speaker(20),
-        at: Utc::now(),
-        ended: EndedWith::Answer {
-            reads: vec![number(2)],
-        },
-    };
-    agent.dialog_ended(ended).await.unwrap().unwrap();
-
-    let instead_of = |at| Answer {
-        instead_of: Some(at),
-        ..answer(1)
-    };
-    let changed = served.me().answer(instead_of(first)).await.unwrap();
-    let Ok(Answered::Changed { over }) = changed else {
-        panic!("{changed:?}")
-    };
-    assert_eq!(over.last_answer().map(|it| &it.given), Some(&number(1)));
-    let (session, letter) = served.brought.recv().await.expect("a letter");
-    assert_eq!(session, "a1b2c3d4");
-    assert!(letter.body().contains("does not count any more"));
-    let has_it = |list: &OpenQuestions| {
-        let over = list.over(&id());
-        over.is_some_and(|it| it.changes[0].reached == Reached::ItsSession)
-    };
-    served.list_once(has_it).await;
-
-    let late = served.me().answer(instead_of(first)).await.unwrap();
-    assert!(matches!(late, Err(AnswerError::NotTheLast { .. })));
 }
 
 /// As `komrade ask` asks it.

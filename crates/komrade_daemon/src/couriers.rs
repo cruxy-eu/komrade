@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use komrade_kernel::{SessionAddress, SessionId};
-use komrade_questions::{Couriers, Letter, LetterId, Mailed, Reaches};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
+use komrade_questions::{Couriers, Letter, Mailed};
 use komrade_sessions_server::SessionAddresses;
 use komrade_walkie_talkie::{Body, Kind, RequestId, SendError, SendMessage, Subject};
 
@@ -15,7 +15,7 @@ pub(crate) struct CouriersHere {
 }
 
 impl Couriers for CouriersHere {
-    async fn mail(&self, session: &SessionId, id: &LetterId, letter: &Letter) -> Mailed {
+    async fn mail(&self, session: &SessionId, id: &QuestionId, letter: &Letter) -> Mailed {
         let Some(mail) = self.mounted.mail.get() else {
             return Mailed::NoMailbox;
         };
@@ -31,7 +31,7 @@ impl Couriers for CouriersHere {
         };
         let (Ok(request), Ok(subject), Ok(body)) = (
             // The same one each time, so the mail knows a letter that it has already.
-            RequestId::new(&id.to_string()),
+            RequestId::new(id.as_str()),
             Subject::new(letter.subject()),
             Body::new(letter.body()),
         ) else {
@@ -53,23 +53,6 @@ impl Couriers for CouriersHere {
             None => Mailed::NotNow,
         }
     }
-
-    async fn reaches(&self, session: &SessionId) -> Reaches {
-        let (Some(_), Some(sessions)) =
-            (self.mounted.mail.get(), self.mounted.served_sessions.get())
-        else {
-            return Reaches::NotKnown;
-        };
-        let Ok(kept) = sessions.addresses().await else {
-            return Reaches::NotKnown;
-        };
-        match address_now(&kept, session) {
-            Ok(_) => Reaches::ItsMailbox,
-            Err(Mailed::NoMailbox) => Reaches::NoMailbox,
-            Err(Mailed::SessionEnded) => Reaches::SessionEnded,
-            Err(Mailed::Sent | Mailed::NotNow) => Reaches::NotKnown,
-        }
-    }
 }
 
 /// The address of `session`, which may be another one than when it asked, or what comes of a letter to it without one.
@@ -85,9 +68,9 @@ fn address_now<'a>(
     }
 }
 
-fn mailed(id: &LetterId, error: &SendError) -> Mailed {
+fn mailed(id: &QuestionId, error: &SendError) -> Mailed {
     match error {
-        // Only this letter has its ID.
+        // Only a letter to this question has its ID.
         SendError::RequestUsed { .. } => Mailed::Sent,
         SendError::NoAddress
         | SendError::Address { .. }

@@ -10,9 +10,8 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, SecondsFormat, Utc};
 use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Change, Choice, Facts, Given, How, KeptQuestion, Line,
-    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Reached, Sent, Standing,
-    Undoing,
+    Advice, AgentStart, Asked, Asker, Choice, Facts, Given, How, KeptQuestion, Line, Over,
+    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Sent, Standing, Undoing,
 };
 use serde::{Deserialize, Serialize};
 
@@ -53,25 +52,6 @@ struct Document {
     /// Of one that is over.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     how: Option<KeptHow>,
-    /// What I answered after it was over. Since version 13.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    changes: Vec<KeptChange>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct KeptChange {
-    given: Vec<KeptPartGiven>,
-    at: DateTime<Utc>,
-    reached: KeptReached,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum KeptReached {
-    NotYet,
-    ItsSession,
-    Nobody,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -236,12 +216,9 @@ fn question_ref(kept: KeptRef) -> QuestionRef {
 
 /// The row of `question`. The same question has the same row.
 pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestionError> {
-    let (sent, ended, changes) = match question {
-        KeptQuestion::Open { sent, .. } => (sent.as_ref(), None, [].as_slice()),
-        KeptQuestion::Over(over) => {
-            let ended = Some((&over.how, &over.at));
-            (over.sent.as_ref(), ended, over.changes.as_slice())
-        }
+    let (sent, ended) = match question {
+        KeptQuestion::Open { sent, .. } => (sent.as_ref(), None),
+        KeptQuestion::Over(Over { sent, how, at, .. }) => (sent.as_ref(), Some((how, at))),
     };
     let Question {
         id,
@@ -276,7 +253,6 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
             How::NotKnown => KeptHow::NotKnown,
             How::AskerGone => KeptHow::AskerGone,
         }),
-        changes: changes.iter().map(change_of).collect(),
     };
     let document = serde_json::to_string(&document);
     Ok(QuestionRow {
@@ -299,9 +275,6 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         let given = read_given(&parts, given)?;
         Ok(Sent { given, at })
     });
-    let changes = document.changes.into_iter();
-    let changes = changes.map(|it| read_change(&parts, it));
-    let changes = changes.collect::<Result<Vec<_>, _>>()?;
     let ended = match (document.how, &row.over_at) {
         (Some(how), Some(at)) => Some((read_how(&parts, how)?, read_moment(at)?)),
         (None, None) => None,
@@ -328,34 +301,7 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         refs: document.refs.into_iter().map(question_ref).collect(),
         asked_at: document.asked_at,
     };
-    let question = KeptQuestion::new(question, sent.transpose()?, ended);
-    let question = question.and_then(|it| it.with_changes(changes));
-    question.map_err(not_a_question)
-}
-
-fn change_of(change: &Change) -> KeptChange {
-    KeptChange {
-        given: given_of(&change.sent.given),
-        at: change.sent.at,
-        reached: match change.reached {
-            Reached::NotYet => KeptReached::NotYet,
-            Reached::ItsSession => KeptReached::ItsSession,
-            Reached::Nobody => KeptReached::Nobody,
-        },
-    }
-}
-
-fn read_change(parts: &Parts, change: KeptChange) -> Result<Change, KeptQuestionError> {
-    let KeptChange { given, at, reached } = change;
-    let given = read_given(parts, given)?;
-    Ok(Change {
-        sent: Sent { given, at },
-        reached: match reached {
-            KeptReached::NotYet => Reached::NotYet,
-            KeptReached::ItsSession => Reached::ItsSession,
-            KeptReached::Nobody => Reached::Nobody,
-        },
-    })
+    KeptQuestion::new(question, sent.transpose()?, ended).map_err(not_a_question)
 }
 
 fn not_a_question(error: impl ToString) -> KeptQuestionError {
@@ -542,7 +488,7 @@ mod tests {
                 KeptQuestion::Over(over) => Some(over),
                 KeptQuestion::Open { .. } => None,
             });
-            let over = komrade_questions::Over {
+            let over = Over {
                 at: DateTime::from_timestamp_nanos(nanoseconds),
                 ..over.expect("one that is over")
             };

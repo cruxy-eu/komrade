@@ -269,24 +269,6 @@ rename to src/greeting.rs
 }
 
 #[test]
-fn a_file_is_known_by_the_path_that_the_base_has_it_at() {
-    let path_at_base = |patch: &str| {
-        let patch = Patch::parse(patch).unwrap();
-        patch.files()[0].path_at_base().map(str::to_owned)
-    };
-    let moved = "diff --git a/old.rs b/new.rs\nrename from old.rs\nrename to new.rs\n";
-    let deleted = "diff --git a/old.rs b/old.rs\ndeleted file mode 100644\n";
-    let copied = "diff --git a/old.rs b/new.rs\ncopy from old.rs\ncopy to new.rs\n";
-    let made = "diff --git a/new.rs b/new.rs\nnew file mode 100644\n";
-
-    assert_eq!(path_at_base(GREETING).as_deref(), Some("src/greeting.rs"));
-    assert_eq!(path_at_base(moved).as_deref(), Some("old.rs"));
-    assert_eq!(path_at_base(deleted).as_deref(), Some("old.rs"));
-    assert_eq!(path_at_base(copied), None);
-    assert_eq!(path_at_base(made), None);
-}
-
-#[test]
 fn a_copied_file_says_what_it_is_a_copy_of() {
     let patch = Patch::parse(
         "\

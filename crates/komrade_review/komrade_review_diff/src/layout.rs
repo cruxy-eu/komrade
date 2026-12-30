@@ -88,7 +88,7 @@ impl Hunk {
     }
 
     /// Every line with the number it has, or would have, in the old file and in the new one.
-    pub(crate) fn numbered(&self) -> impl Iterator<Item = (&Line, u32, u32)> {
+    fn numbered(&self) -> impl Iterator<Item = (&Line, u32, u32)> {
         let (mut old, mut new) = (self.old_lines().start, self.new_lines().start);
         self.lines().iter().map(move |line| {
             let numbers = (line, old, new);

@@ -6,11 +6,10 @@ use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
 
 use crate::asked::{AnsweredWhere, Asked, Facts, Parts, QuestionRef};
 use crate::asker::{Asker, InTerminal, SeenInTerminals, Standing, StandsStillOn, StillAsks};
-use crate::changing::{Becomes, Came, Change, InsteadOf, Telling, Tells};
 use crate::given::{Given, NotGivenError, PartGiven};
 use crate::keeping::{Changed, Keeper, Keeping};
 use crate::kept::{KeptQuestion, LoadedQuestions, QuestionStoreError};
-use crate::letter::{Letter, LetterId, Mailed, WhichAnswer};
+use crate::letter::{Letter, Mailed};
 
 /// The moment at which something happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,8 +52,6 @@ pub struct Over {
     pub sent: Option<Sent>,
     pub how: How,
     pub at: DateTime<Utc>,
-    /// What I answered after its asker was told `sent`, each in the place of the one before. The last one counts.
-    pub changes: Vec<Change>,
 }
 
 /// An answer from here.
@@ -105,8 +102,6 @@ pub struct QuestionsConfig {
     pub kept_within: Duration,
     /// How many questions one session may have open. One more stays in its terminal.
     pub open_in_a_session: usize,
-    /// How many bytes the text of a letter has at most, as whoever brings it says. There is no limit without one.
-    pub letter_longest: usize,
 }
 
 impl Default for QuestionsConfig {
@@ -121,7 +116,6 @@ impl Default for QuestionsConfig {
             over_known: 1_000,
             kept_within: Duration::from_secs(2),
             open_in_a_session: 20,
-            letter_longest: usize::MAX,
         }
     }
 }
@@ -221,16 +215,15 @@ pub enum Input {
     },
     /// What came of [`Output::Mail`].
     Mailed {
-        id: LetterId,
+        id: QuestionId,
         mailed: Mailed,
     },
     DialogOpened(Box<DialogOpened>),
     DialogEnded(Box<DialogEnded>),
-    /// I answer the question with this ID. One that is over takes only an answer that says which one it takes the place of.
+    /// I answer the open question with this ID.
     Answer {
         id: QuestionId,
         given: Vec<PartGiven>,
-        instead_of: Option<InsteadOf>,
     },
     /// What came of [`Output::Look`].
     Looked {
@@ -275,7 +268,7 @@ pub enum Output {
     /// Have a [courier](crate::Couriers) bring this to `session`, and say what came of it.
     Mail {
         session: SessionId,
-        id: LetterId,
+        id: QuestionId,
         letter: Letter,
     },
     /// Keep this, in place of what was kept with its ID, and say what came of it. At most one is not answered at a time.
@@ -298,15 +291,7 @@ pub enum Replied {
     /// its own: the dialog can only be answered where it is.
     DialogOpened(Option<QuestionId>),
     DialogEnded,
-    Answered(Result<Answered, AnswerError>),
-}
-
-/// The question that I answered, as it is then.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Answered {
-    Open(Box<OpenQuestion>),
-    /// It was over, and has another answer now.
-    Changed(Box<Over>),
+    Answered(Result<Box<OpenQuestion>, AnswerError>),
 }
 
 /// What somebody who waits for an answer is told.
@@ -341,17 +326,6 @@ pub enum AnswerError {
     Answered { id: QuestionId, given: Given },
     #[error("`{id}` is over")]
     Over { id: QuestionId, how: How },
-    /// The answer that this one was to take the place of is not the last one.
-    #[error("`{id}` has another answer than the one that this takes the place of")]
-    NotTheLast { id: QuestionId, last: Option<Sent> },
-    /// Its agent said that nothing takes back what was agreed to.
-    #[error("what `{id}` was about cannot be undone")]
-    Final { id: QuestionId },
-    /// So nobody would be told.
-    #[error("the session that asked `{id}` has ended")]
-    SessionEnded { id: QuestionId },
-    #[error("the session that asked `{id}` takes no mail")]
-    NoMailbox { id: QuestionId },
     #[error("that does not answer `{id}`: {error}")]
     NotGiven {
         id: QuestionId,
@@ -399,7 +373,6 @@ pub struct Questions {
     /// When the next [`Input::TimePassed`] comes, by [`Now::awake`].
     wakes_at: Option<Duration>,
     keeper: Keeper,
-    telling: Telling,
 }
 
 /// Somebody who stands still.
@@ -482,7 +455,6 @@ impl Questions {
             looked: Duration::ZERO,
             wakes_at: None,
             keeper: Keeper::new(config.kept_within),
-            telling: Telling::default(),
         }
     }
 
@@ -548,12 +520,6 @@ impl Questions {
         self.over.by_id.contains_key(id) || self.open().any(|it| it.question.id == *id)
     }
 
-    /// Who would be told another answer to the question `id`, which is over.
-    pub fn asker_of_one_that_is_over(&self, id: &QuestionId) -> Option<&SessionId> {
-        let over = self.over.by_id.get(id);
-        over.map(|it| &it.question.asker.session)
-    }
-
     /// How many questions are not kept as they are now: what is lost of them if the daemon ends now.
     pub fn unsaved(&self) -> usize {
         self.keeper.unsaved()
@@ -584,12 +550,7 @@ impl Questions {
                 self.took(&session, &id, now, &mut out);
                 out.push(Output::Reply(Replied::Took));
             }
-            Input::Mailed { id, mailed } => match id.answer {
-                WhichAnswer::First => self.mailed(&id.question, mailed, now, &mut out),
-                WhichAnswer::Change(at) => {
-                    self.told_a_change(&id.question, at, mailed, now, &mut out);
-                }
-            },
+            Input::Mailed { id, mailed } => self.mailed(&id, mailed, now, &mut out),
             Input::DialogOpened(opened) => {
                 let question = self.dialog_opened(&opened, now, &mut out);
                 out.push(Output::Reply(Replied::DialogOpened(question)));
@@ -598,12 +559,8 @@ impl Questions {
                 self.dialog_ended(*ended, now, &mut out);
                 out.push(Output::Reply(Replied::DialogEnded));
             }
-            Input::Answer {
-                id,
-                given,
-                instead_of,
-            } => {
-                let answered = self.answer(id, given, instead_of, now, &mut out);
+            Input::Answer { id, given } => {
+                let answered = self.answer(id, given, now, &mut out);
                 out.push(Output::Reply(Replied::Answered(answered)));
             }
             Input::Looked {
@@ -660,9 +617,8 @@ impl Questions {
     /// When something is to be done though nothing happens: a look, a hook that was silent for too long, or an agent that
     /// stood still for long enough to be named.
     fn next_moment(&self, now: Now) -> Option<Duration> {
-        let told = self.telling.next(|id| self.keeper.holds_back(id));
         if !self.is_at_work() {
-            return told;
+            return None;
         }
         let here = self.held.iter();
         let here = here.filter(|it| it.is_silenced() && it.open.answered == AnsweredWhere::Here);
@@ -677,7 +633,7 @@ impl Questions {
         let kept = self.held.iter();
         let kept = kept.filter(|it| !self.keeper.holds_back(&it.open.question.id));
         let mailed = kept.filter_map(|it| it.is_mailed_at(self.config.mailed_after));
-        let all = silent.chain(named).chain(mailed).chain(told);
+        let all = silent.chain(named).chain(mailed);
         all.chain([self.next_look()]).min()
     }
 
@@ -781,7 +737,6 @@ impl Questions {
         self.held.sort_by_key(|it| it.open.question.asked_at);
         over.sort_by_key(|it| it.at);
         for over in over {
-            self.telling.begin(&over, now.awake);
             self.over.keep(over, self.config.over_known, |_| false);
         }
         self.look(now, out);
@@ -968,9 +923,7 @@ impl Questions {
             return Waited::Answered(sent.given.clone());
         }
         match self.over.by_id.get(id) {
-            // A change that waits to be kept is told once it is.
-            Some(_) if self.telling.is_of(id) && self.keeper.holds_back(id) => Waited::Open,
-            Some(over) if is_it(&over.question) => match over.last_answer() {
+            Some(over) if is_it(&over.question) => match &over.sent {
                 // Nothing else says it to them again, also when their agent before this one is gone. A dialog has it already.
                 Some(sent) if over.question.asker.standing == Standing::WorksOn => {
                     Waited::Answered(sent.given.clone())
@@ -1098,12 +1051,17 @@ impl Questions {
         &mut self,
         id: QuestionId,
         given: Vec<PartGiven>,
-        instead_of: Option<InsteadOf>,
         now: Now,
         out: &mut Vec<Output>,
-    ) -> Result<Answered, AnswerError> {
+    ) -> Result<Box<OpenQuestion>, AnswerError> {
         let Some(held) = self.held.iter_mut().find(|it| it.open.question.id == id) else {
-            return self.change(id, given, instead_of, now, out);
+            return Err(match self.over.by_id.get(&id) {
+                Some(over) => AnswerError::Over {
+                    how: over.how.clone(),
+                    id,
+                },
+                None => AnswerError::NoSuchQuestion { id },
+            });
         };
         let hand_over = match held.mail {
             Mail::OnItsWay | Mail::MayHaveArrived(_) => HandOver::Done,
@@ -1120,11 +1078,6 @@ impl Questions {
             }
             // Nobody has the one before, so this one takes its place, also while whoever asked is silent.
             (Some(_), HandOver::NotYet, _) | (None, _, AnsweredWhere::Here) => {}
-        }
-        let last = open.sent.as_ref();
-        if instead_of.is_some_and(|it| last.map(|last| last.at) != Some(it.at)) {
-            let last = last.cloned();
-            return Err(AnswerError::NotTheLast { id, last });
         }
         let Asked::Choice(parts) = &open.question.asked;
         let given = match Given::to(parts, given) {
@@ -1144,52 +1097,7 @@ impl Questions {
             id,
             session: open.question.asker.session.clone(),
         }));
-        Ok(Answered::Open(Box::new(open.clone())))
-    }
-
-    /// Takes another answer to a question that is over, whose asker was told the one before.
-    fn change(
-        &mut self,
-        id: QuestionId,
-        given: Vec<PartGiven>,
-        instead_of: Option<InsteadOf>,
-        now: Now,
-        out: &mut Vec<Output>,
-    ) -> Result<Answered, AnswerError> {
-        let Some(over) = self.over.by_id.get_mut(&id) else {
-            return Err(AnswerError::NoSuchQuestion { id });
-        };
-        let longest = self.config.letter_longest;
-        if over.change(given, instead_of, longest, now.at)? == Becomes::Another {
-            self.telling.begin(over, now.awake);
-            self.keeper.hold_back(&id, now.awake);
-            out.push(Output::WakeKeepingIn(self.config.kept_within));
-            out.push(Output::Left(Box::new(over.clone())));
-            out.push(Output::Happened(QuestionsEvent::QuestionAnswered {
-                id,
-                session: over.question.asker.session.clone(),
-            }));
-        }
-        Ok(Answered::Changed(Box::new(over.clone())))
-    }
-
-    fn told_a_change(
-        &mut self,
-        id: &QuestionId,
-        at: DateTime<Utc>,
-        mailed: Mailed,
-        now: Now,
-        out: &mut Vec<Output>,
-    ) {
-        let Some(over) = self.over.by_id.get_mut(id) else {
-            return;
-        };
-        let again_at = now.awake.saturating_add(self.config.mailed_after);
-        let came = Came { mailed, again_at };
-        if self.telling.came(over, at, came, now.awake) == Becomes::Another {
-            self.keeper.save(id);
-            out.push(Output::Left(Box::new(over.clone())));
-        }
+        Ok(Box::new(open.clone()))
     }
 
     fn looked(&mut self, id: &QuestionId, asker: StillAsks, now: Now, out: &mut Vec<Output>) {
@@ -1254,30 +1162,10 @@ impl Questions {
                 let question = &held.open.question;
                 out.push(Output::Mail {
                     session: question.asker.session.clone(),
-                    id: LetterId {
-                        question: question.id.clone(),
-                        answer: WhichAnswer::First,
-                    },
+                    id: question.id.clone(),
                     letter: Letter::of(question, &sent.given),
                 });
                 held.mail = Mail::OnItsWay;
-            }
-        }
-        for id in self.telling.all() {
-            if !self.keeper.holds_back(&id)
-                && let Some(over) = self.over.by_id.get(&id)
-                && let Some(tells) = self.telling.tells(over, now.awake)
-            {
-                let Tells {
-                    session,
-                    id,
-                    letter,
-                } = tells;
-                out.push(Output::Mail {
-                    session,
-                    id,
-                    letter,
-                });
             }
         }
         if self.is_at_work() && self.next_look() <= now.awake {
@@ -1300,13 +1188,12 @@ impl Questions {
             sent,
             how,
             at,
-            changes: Vec::new(),
         };
         out.push(Output::Left(Box::new(over.clone())));
         self.keeper.save(id);
-        let (keeper, telling) = (&self.keeper, &self.telling);
-        let is_needed = |id: &QuestionId| keeper.is_unsaved(id) || telling.is_of(id);
-        self.over.keep(over, self.config.over_known, is_needed);
+        let keeper = &self.keeper;
+        let is_unsaved = |id: &QuestionId| keeper.is_unsaved(id);
+        self.over.keep(over, self.config.over_known, is_unsaved);
     }
 
     /// Says who stands still when that is not what was said last. One of which a question is on the list is there with
@@ -1437,11 +1324,11 @@ fn how_it_ended(question: &Question, sent: Option<&Sent>, ended: EndedWith) -> H
 }
 
 impl OverOnes {
-    /// Holds `most`, and more while one that has to go first is not saved, or its asker has to be told something.
-    fn keep(&mut self, over: Over, most: usize, is_needed: impl Fn(&QuestionId) -> bool) {
+    /// Holds `most`, and more while one that has to go first is not saved.
+    fn keep(&mut self, over: Over, most: usize, is_unsaved: impl Fn(&QuestionId) -> bool) {
         self.order.push_back(over.question.id.clone());
         self.by_id.insert(over.question.id.clone(), over);
-        while self.order.len() > most && self.order.front().is_some_and(|it| !is_needed(it)) {
+        while self.order.len() > most && self.order.front().is_some_and(|it| !is_unsaved(it)) {
             if let Some(first) = self.order.pop_front() {
                 self.by_id.remove(&first);
             }
@@ -1458,7 +1345,6 @@ mod tests {
     use super::*;
     use crate::asked::{Choice, Part, Pick};
     use crate::asker::AgentStart;
-    use crate::changing::{Reached, Reaches};
     use crate::given::OwnWords;
 
     fn at(second: u32) -> Now {
@@ -1548,7 +1434,6 @@ mod tests {
 
     fn answer(answer: usize) -> Input {
         Input::Answer {
-            instead_of: None,
             id: id('a'),
             given: vec![number(answer)],
         }
@@ -1685,365 +1570,9 @@ mod tests {
 
     fn mailed(mailed: Mailed) -> Input {
         Input::Mailed {
-            id: LetterId {
-                question: id('a'),
-                answer: WhichAnswer::First,
-            },
+            id: id('a'),
             mailed,
         }
-    }
-
-    /// What came of the letter with the change of second `second`.
-    fn change_mailed(second: u32, mailed: Mailed) -> Input {
-        change_of_mailed(at(second).at, mailed)
-    }
-
-    fn change_of_mailed(at: DateTime<Utc>, mailed: Mailed) -> Input {
-        Input::Mailed {
-            id: LetterId {
-                question: id('a'),
-                answer: WhichAnswer::Change(at),
-            },
-            mailed,
-        }
-    }
-
-    /// Another answer than the one of second `second`.
-    fn instead(second: u32, answer: usize) -> Input {
-        instead_when(second, answer, Reaches::ItsMailbox)
-    }
-
-    fn instead_when(second: u32, answer: usize, reaches: Reaches) -> Input {
-        let at = at(second).at;
-        Input::Answer {
-            id: id('a'),
-            given: vec![number(answer)],
-            instead_of: Some(InsteadOf { at, reaches }),
-        }
-    }
-
-    /// The question `a` of a dialog that ended with the 2 that I answered at second 1, and all of it is kept.
-    fn answered_in_a_dialog() -> Questions {
-        let (mut questions, _) = after(vec![
-            (1, answer(2)),
-            (1, Input::Saved),
-            (2, wait()),
-            (3, ends('a', Some(2))),
-            (3, Input::Saved),
-        ]);
-        questions.handle(Input::Saved, at(3));
-        questions
-    }
-
-    fn refused(out: &[Output]) -> &AnswerError {
-        match replied(out) {
-            Replied::Answered(Err(error)) => error,
-            other => panic!("{other:?}"),
-        }
-    }
-
-    fn left(out: &[Output]) -> Option<&Over> {
-        out.iter().find_map(|it| match it {
-            Output::Left(over) => Some(&**over),
-            _ => None,
-        })
-    }
-
-    #[test]
-    fn another_answer_after_a_dialog_ended_goes_out_as_mail_that_has_both() {
-        let mut questions = answered_in_a_dialog();
-        let out = questions.handle(instead(1, 1), at(100));
-        let over = left(&out).expect("it is another one now");
-        assert_eq!(over.how, How::Answered, "how it ended stays");
-        assert_eq!(over.sent, Some(sent_at(2, 1)));
-        let change = |reached| Change {
-            sent: sent_at(1, 100),
-            reached,
-        };
-        assert_eq!(over.changes, [change(Reached::NotYet)]);
-        assert_eq!(over.last_answer(), Some(&sent_at(1, 100)));
-        assert_eq!(letter(&questions.handle(Input::TimePassed, at(100))), None);
-
-        let out = questions.handle(Input::Saved, at(101));
-        assert_eq!(wakes_in(&out), Some(0), "once it is kept");
-        let out = questions.handle(Input::TimePassed, at(101));
-        let body = "I changed my answer. This one takes the place of the one that you were told before.\n\n\
-                    You asked:\nWhich secret?\n\n\
-                    The answer before, which does not count any more:\n2. blue\n\nThe answer now:\n1. red";
-        assert_eq!(letter(&out).map(Letter::body), Some(body));
-
-        assert_eq!(letter(&questions.handle(Input::TimePassed, at(200))), None);
-        let out = questions.handle(change_mailed(100, Mailed::Sent), at(201));
-        let over = left(&out).expect("its agent has it");
-        assert_eq!(over.changes, [change(Reached::ItsSession)]);
-        assert_eq!(letter(&questions.handle(Input::TimePassed, at(300))), None);
-    }
-
-    #[test]
-    fn another_answer_names_the_last_one_or_is_refused() {
-        let mut questions = answered_in_a_dialog();
-        let out = questions.handle(answer(1), at(10));
-        assert!(matches!(refused(&out), AnswerError::Over { .. }));
-        let out = questions.handle(instead(0, 1), at(10));
-        let last = |last| AnswerError::NotTheLast {
-            id: id('a'),
-            last: Some(last),
-        };
-        assert_eq!(refused(&out), &last(sent_at(2, 1)));
-
-        questions.handle(instead(1, 1), at(11));
-        let out = questions.handle(instead(1, 2), at(12));
-        assert_eq!(refused(&out), &last(sent_at(1, 11)));
-        let out = questions.handle(instead(11, 1), at(13));
-        assert_eq!(left(&out), None, "it is the same answer");
-        assert!(matches!(replied(&out), Replied::Answered(Ok(_))));
-    }
-
-    #[test]
-    fn two_answers_in_a_row_go_out_one_after_the_other_and_have_two_ids() {
-        let mut questions = answered_in_a_dialog();
-        questions.handle(instead(1, 1), at(10));
-        questions.handle(Input::Saved, at(10));
-        // The clock was set back, and still each has a moment of its own.
-        let out = questions.handle(instead(10, 2), at(5));
-        let moments = left(&out).expect("another one").changes.clone();
-        assert!(moments[1].sent.at > moments[0].sent.at);
-        questions.handle(Input::Saved, at(10));
-
-        let id_with = |at| {
-            let question = id('a');
-            let answer = WhichAnswer::Change(at);
-            LetterId { question, answer }.to_string()
-        };
-        let first = questions.handle(Input::TimePassed, at(10));
-        assert_eq!(id_of(&first), Some(id_with(moments[0].sent.at)));
-        assert_eq!(id_of(&questions.handle(Input::TimePassed, at(11))), None);
-        questions.handle(change_mailed(10, Mailed::NotNow), at(12));
-        assert_eq!(id_of(&questions.handle(Input::TimePassed, at(56))), None);
-        let again = questions.handle(Input::TimePassed, at(57));
-        assert_eq!(id_of(&again), id_of(&first));
-        questions.handle(change_mailed(10, Mailed::Sent), at(58));
-        questions.handle(Input::Saved, at(58));
-        let second = questions.handle(Input::TimePassed, at(58));
-        assert_eq!(id_of(&second), Some(id_with(moments[1].sent.at)));
-        assert!(letter(&second).unwrap().body().contains("more:\n1. red"));
-    }
-
-    /// The question `a`, which ended so after I answered 2 at second 1.
-    fn ended(how: How) -> Questions {
-        let mut over = answered_in_a_dialog()
-            .just_over(at(3))
-            .next()
-            .expect("it is over")
-            .clone();
-        over.how = how;
-        let mut questions = Questions::new(QuestionsConfig::default());
-        questions.handle(Input::Loaded(only(KeptQuestion::Over(over))), at(3));
-        questions
-    }
-
-    /// What goes out once the last answer is kept.
-    fn goes_out(questions: &mut Questions, second: u32) -> String {
-        questions.handle(Input::Saved, at(second));
-        let out = questions.handle(Input::TimePassed, at(second));
-        letter(&out).expect("a letter").body().to_owned()
-    }
-
-    /// The name of the letter that goes out.
-    fn id_of(out: &[Output]) -> Option<String> {
-        out.iter().find_map(|it| match it {
-            Output::Mail { id, .. } => Some(id.to_string()),
-            _ => None,
-        })
-    }
-
-    #[test]
-    fn a_change_after_one_that_was_mailed_and_not_kept_has_a_letter_of_its_own() {
-        let mut questions = answered_in_a_dialog();
-        questions.handle(instead(1, 1), at(10));
-        // It waited for long enough to be kept, and goes out all the same.
-        questions.handle(Input::KeepingWoke, at(13));
-        let lost = id_of(&questions.handle(Input::TimePassed, at(13)));
-
-        let mut again = ended(How::Answered);
-        let mut other = instead(1, 1);
-        if let Input::Answer { given, .. } = &mut other {
-            given[0].words = Some(OwnWords::new("but not today").unwrap());
-        }
-        again.handle(other, at(20));
-        again.handle(Input::Saved, at(20));
-        let second = id_of(&again.handle(Input::TimePassed, at(20)));
-        assert!(lost.is_some() && second.is_some());
-        assert_ne!(lost, second);
-        // As many characters as the mail takes of the name of a request.
-        assert!(second.is_some_and(|it| it.len() <= 64));
-    }
-
-    #[test]
-    fn a_change_that_no_letter_can_hold_is_refused_with_how_long_it_is() {
-        let config = QuestionsConfig {
-            letter_longest: 200,
-            ..QuestionsConfig::default()
-        };
-        let over = answered_in_a_dialog().just_over(at(3)).next().cloned();
-        let mut questions = Questions::new(config);
-        let kept = only(KeptQuestion::Over(over.expect("it is over")));
-        questions.handle(Input::Loaded(kept), at(3));
-        let mut long = instead(1, 1);
-        if let Input::Answer { given, .. } = &mut long {
-            given[0].words = Some(OwnWords::new(&"long ".repeat(50)).unwrap());
-        }
-        let out = questions.handle(long, at(10));
-        let AnswerError::NotGiven { error, .. } = refused(&out) else {
-            panic!("{out:?}")
-        };
-        assert!(matches!(error, NotGivenError::TooLong { most: 200, .. }));
-        assert_eq!(left(&out), None);
-    }
-
-    #[test]
-    fn a_command_that_waits_hears_a_change_once_it_is_kept() {
-        let mut questions = answered_one_that_works_on();
-        questions.handle(wait(), at(2));
-        questions.handle(took(), at(3));
-        questions.handle(Input::Saved, at(3));
-        questions.handle(instead(1, 1), at(4));
-        let out = questions.handle(wait(), at(4));
-        assert_eq!(replied(&out), &Replied::Waited(Waited::Open));
-        questions.handle(Input::Saved, at(4));
-        questions.handle(Input::Saved, at(4));
-        let out = questions.handle(wait(), at(5));
-        let told = Replied::Waited(Waited::Answered(given(1)));
-        assert_eq!(replied(&out), &told);
-    }
-
-    #[test]
-    fn a_letter_names_the_answer_before_only_when_its_agent_was_told_that() {
-        let mut questions = ended(How::WentOn);
-        questions.handle(instead(1, 1), at(10));
-        let body = goes_out(&mut questions, 10);
-        assert_eq!(body, "You asked:\nWhich secret?\n\nThe answer:\n1. red");
-
-        for how in [How::NotKnown, How::AskerGone] {
-            let mut questions = ended(how);
-            questions.handle(instead(1, 1), at(10));
-            let body = goes_out(&mut questions, 10);
-            assert!(body.contains("which you may have been told"), "{body}");
-            assert!(body.contains("any more:\n2. blue"), "{body}");
-        }
-    }
-
-    #[test]
-    fn a_second_change_names_the_last_answer_that_reached_somebody() {
-        for (how, expected) in [
-            (How::Answered, Some("any more:\n2. blue")),
-            (How::WentOn, None),
-        ] {
-            let mut questions = ended(how);
-            questions.handle(instead(1, 1), at(10));
-            goes_out(&mut questions, 10);
-            questions.handle(change_mailed(10, Mailed::NoMailbox), at(11));
-            questions.handle(Input::Saved, at(11));
-            questions.handle(instead(10, 2), at(12));
-            questions.handle(change_mailed(9, Mailed::Sent), at(12));
-            let body = goes_out(&mut questions, 12);
-            assert!(!body.contains("1. red"), "nobody was told that: {body}");
-            match expected {
-                Some(expected) => assert!(body.contains(expected), "{body}"),
-                None => assert!(!body.contains("before"), "{body}"),
-            }
-        }
-    }
-
-    #[test]
-    fn the_same_answer_goes_out_again_when_it_reached_nobody_and_otherwise_not() {
-        for (how, goes_out_again) in [
-            (How::Answered, false),
-            (How::WentOn, true),
-            (How::NotKnown, true),
-        ] {
-            let mut questions = ended(how);
-            let out = questions.handle(instead(1, 2), at(10));
-            assert_eq!(left(&out).is_some(), goes_out_again);
-            if goes_out_again {
-                let body = goes_out(&mut questions, 10);
-                assert_eq!(body, "You asked:\nWhich secret?\n\nThe answer:\n2. blue");
-                // It is on its way, so once is enough.
-                let out = questions.handle(instead(10, 2), at(11));
-                assert_eq!(left(&out), None);
-                questions.handle(change_mailed(10, Mailed::NoMailbox), at(12));
-                let out = questions.handle(instead(10, 2), at(13));
-                assert!(left(&out).is_some(), "nobody has it");
-            }
-        }
-    }
-
-    #[test]
-    fn nobody_changes_what_cannot_be_undone_or_what_was_answered_in_a_terminal() {
-        let Input::Ask(mut asked) = ask('a') else {
-            panic!("it asks")
-        };
-        asked.facts = Facts::new(None, None, Some(crate::asked::Undoing::Final));
-        let mut questions = Questions::new(QuestionsConfig::default());
-        for input in [Input::Ask(asked), wait(), answer(2), ends('a', Some(2))] {
-            questions.handle(input, at(1));
-        }
-        let out = questions.handle(instead(1, 1), at(10));
-        assert_eq!(refused(&out), &AnswerError::Final { id: id('a') });
-
-        let (mut questions, _) = after(vec![(1, answer(2)), (2, ends('a', Some(1)))]);
-        let out = questions.handle(instead(1, 1), at(10));
-        assert!(matches!(refused(&out), AnswerError::Over { .. }));
-    }
-
-    #[test]
-    fn an_answer_that_would_reach_nobody_is_refused_and_one_that_did_not_says_so() {
-        let mut questions = answered_in_a_dialog();
-        for (reaches, expected) in [
-            (
-                Reaches::SessionEnded,
-                AnswerError::SessionEnded { id: id('a') },
-            ),
-            (Reaches::NoMailbox, AnswerError::NoMailbox { id: id('a') }),
-        ] {
-            let out = questions.handle(instead_when(1, 1, reaches), at(10));
-            assert_eq!(refused(&out), &expected);
-        }
-        questions.handle(instead_when(1, 1, Reaches::NotKnown), at(10));
-        questions.handle(Input::Saved, at(10));
-        assert!(letter(&questions.handle(Input::TimePassed, at(10))).is_some());
-        let out = questions.handle(change_mailed(10, Mailed::SessionEnded), at(11));
-        let over = left(&out).expect("that is known now");
-        assert_eq!(over.changes[0].reached, Reached::Nobody);
-    }
-
-    #[test]
-    fn a_change_that_nobody_was_told_goes_out_after_a_restart_and_a_told_one_does_not() {
-        let mut before = answered_in_a_dialog();
-        before.handle(instead(1, 1), at(10));
-        let not_told = before.just_over(at(10)).next().expect("it is over").clone();
-        let mut told = not_told.clone();
-        told.changes[0].reached = Reached::ItsSession;
-        for (over, goes_out) in [(not_told, true), (told, false)] {
-            let mut questions = Questions::new(QuestionsConfig::default());
-            let kept = only(KeptQuestion::Over(over));
-            questions.handle(Input::Loaded(kept), at(20));
-            let out = questions.handle(Input::TimePassed, at(20));
-            assert_eq!(letter(&out).is_some(), goes_out);
-        }
-    }
-
-    #[test]
-    fn an_open_question_takes_an_answer_in_the_place_of_its_last_one_alone() {
-        let mut questions = with_one_that_works_on();
-        questions.handle(answer(2), at(1));
-        let out = questions.handle(instead(0, 1), at(2));
-        assert!(matches!(refused(&out), AnswerError::NotTheLast { .. }));
-        let out = questions.handle(instead(1, 1), at(2));
-        assert!(matches!(
-            replied(&out),
-            Replied::Answered(Ok(Answered::Open(_)))
-        ));
     }
 
     fn letter(out: &[Output]) -> Option<&Letter> {
@@ -2563,7 +2092,6 @@ mod tests {
             words: Some(OwnWords::new("blue").unwrap()),
         };
         let mine = Input::Answer {
-            instead_of: None,
             id: id('a'),
             given: vec![words.clone()],
         };
@@ -2818,13 +2346,6 @@ mod tests {
         }
     }
 
-    fn sent_at(answer: usize, second: u32) -> Sent {
-        Sent {
-            given: given(answer),
-            at: at(second).at,
-        }
-    }
-
     fn sent(answer: usize) -> Sent {
         Sent {
             given: given(answer),
@@ -2885,7 +2406,6 @@ mod tests {
 
         let out = questions.handle(looked(StillAsks::Gone), at(3_602));
         let over = Over {
-            changes: Vec::new(),
             question: question(),
             sent: None,
             how: How::AskerGone,
@@ -2951,7 +2471,6 @@ mod tests {
             inputs.push((5, last));
             let (_, out) = after(inputs);
             let over = Over {
-                changes: Vec::new(),
                 question: question(),
                 sent,
                 how,
@@ -2982,7 +2501,6 @@ mod tests {
     #[test]
     fn what_i_answered_in_its_terminal_is_kept_also_when_that_is_heard_after_a_restart() {
         let ended = |how| Over {
-            changes: Vec::new(),
             question: question(),
             sent: None,
             how,
@@ -3118,7 +2636,6 @@ mod tests {
     fn a_question_that_ended_before_a_restart_does_not_come_back_nor_is_it_kept_as_another() {
         let mut questions = Questions::new(QuestionsConfig::default());
         let over = Over {
-            changes: Vec::new(),
             question: question(),
             sent: Some(sent(2)),
             how: How::Answered,
@@ -3420,7 +2937,6 @@ mod tests {
     #[test]
     fn no_debug_and_no_event_says_a_text() {
         let words = Input::Answer {
-            instead_of: None,
             id: id('a'),
             given: vec![PartGiven {
                 answers: [].into(),

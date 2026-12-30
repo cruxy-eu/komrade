@@ -4,9 +4,7 @@ use std::cmp::Ordering;
 
 use komrade_hq_shell::{PullRequestRef, Timestamp};
 use komrade_kernel::{QuestionId, SessionAddress, SessionId, TicketKey};
-pub use komrade_questions_api::{
-    Advice, AnsweredWhere, Change, Choice, Facts, How, Pick, Reached, Sent, Undoing,
-};
+pub use komrade_questions_api::{Advice, AnsweredWhere, Choice, Facts, How, Pick, Sent, Undoing};
 use komrade_questions_api::{PartGiven, QuestionText};
 
 /// What names one thing on the list.
@@ -150,38 +148,16 @@ pub struct Ended {
     /// What I answered from here, whatever its agent went on with.
     pub sent: Option<Sent>,
     pub at: Timestamp,
-    /// What I answered after that, each in the place of the one before.
-    pub changes: Vec<Change>,
-    /// What I answered from here last, which another answer takes the place of.
-    pub last_answer: Option<Sent>,
 }
 
 impl Ended {
-    /// Whether its agent has my last answer, or is about to. The same one again would tell it nothing.
-    pub fn is_told_the_last(&self) -> bool {
-        match self.changes.last() {
-            Some(change) => change.reached != Reached::Nobody,
-            None => self.how == How::Answered,
-        }
-    }
-
-    /// When the answer that counts was given, or it ended without another one.
-    pub fn answered_at(&self) -> Timestamp {
-        self.changes.last().map_or(self.at, |it| it.sent.at)
-    }
-
-    /// What I answered first, when another answer counts.
-    pub fn first(&self) -> Option<&Sent> {
-        self.sent.as_ref().filter(|_| !self.changes.is_empty())
-    }
-
     /// What I answered, as far as that is known: when nobody knows it, none of its answers is mine.
     pub fn given(&self) -> &[PartGiven] {
-        match (&self.last_answer, &self.how) {
-            (Some(sent), _) => &sent.given,
-            (None, How::InItsTerminal { given }) => given.as_deref().unwrap_or_default(),
-            (None, How::Answered | How::WentOn | How::NotKnown | How::AskerGone | How::Unknown) => {
-                &[]
+        match &self.how {
+            How::InItsTerminal { given } => given.as_deref().unwrap_or_default(),
+            How::Answered | How::WentOn | How::NotKnown | How::AskerGone | How::Unknown => {
+                let sent = self.sent.as_ref();
+                sent.map_or(&[], |it| it.given.as_slice())
             }
         }
     }

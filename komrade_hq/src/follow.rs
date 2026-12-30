@@ -428,17 +428,12 @@ async fn serve(
                 });
             }
             // Nothing stops it: what I answered is closed until something came of it.
-            Effect::Answer {
-                question,
-                given,
-                instead_of,
-            } => {
+            Effect::Answer { question, given } => {
                 let (questions, arrived) = (questions.clone(), arrived.clone());
                 tokio::spawn(async move {
                     let answer = Answer {
                         id: question.clone(),
                         given: given.clone(),
-                        instead_of,
                     };
                     let outcome = match questions.answer(answer).await {
                         Ok(said) => AnswerOutcome::of(&given, &said),

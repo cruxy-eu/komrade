@@ -384,7 +384,6 @@ fn decided_at(now: Timestamp) -> Vec<Over> {
         words: words.map(text),
     };
     let asked = |id, asker: &str, asks, choices: &[(&str, &str)], how, at: Timestamp| Over {
-        changes: Vec::new(),
         question: api::Question {
             id: id_of(id),
             asker: api::Asker {
@@ -426,15 +425,6 @@ fn decided_at(now: Timestamp) -> Vec<Over> {
         ),
     );
     missed.question.facts.holds_up = Some(text("#104 cannot be merged"));
-    // Its session is in a workspace, so it can be told of another answer.
-    missed.question.asker.session = SessionId::from("e5f6a7b8");
-    missed.changes = vec![api::Change {
-        sent: Sent {
-            given: vec![part(&[2], None)],
-            at: at(0, 8, 3),
-        },
-        reached: api::Reached::ItsSession,
-    }];
     let mut format = asked(
         "format",
         "claude@gadgets/export",

@@ -24,13 +24,13 @@ pub use dialog::{LeftDialog, question_of_dialog};
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
 pub use log::{Keeping, LogPage, ReadLog, ReadLogError, UnreadableQuestion};
 pub use operation::{
-    Answer, AnswerError, Answered, Ask, AskError, DialogEnded, DialogError, DialogOpened,
-    EndedWith, FindQuestion, FindQuestionError, Found, Opened, QuestionsOperation, Speaker,
-    TookAnswer, TookAnswerError, WaitForAnswer, WaitForAnswerError, Waited,
+    Answer, AnswerError, Ask, AskError, DialogEnded, DialogError, DialogOpened, EndedWith,
+    FindQuestion, FindQuestionError, Found, Opened, QuestionsOperation, Speaker, TookAnswer,
+    TookAnswerError, WaitForAnswer, WaitForAnswerError, Waited,
 };
 pub use question::{
-    Advice, AnsweredWhere, Asked, Asker, Change, Choice, Facts, How, OpenQuestion, Over, Part,
-    PartGiven, Pick, Question, QuestionRef, QuestionText, Reached, Sent, Standing, Undoing,
+    Advice, AnsweredWhere, Asked, Asker, Choice, Facts, How, OpenQuestion, Over, Part, PartGiven,
+    Pick, Question, QuestionRef, QuestionText, Sent, Standing, Undoing,
 };
 pub use waiting::Waiting;
 

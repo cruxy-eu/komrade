@@ -126,12 +126,6 @@ pub(crate) const STEPS: &[Step] = &[
         version: 13,
         statements: &[REVIEW_LOGS],
     },
-    Step {
-        version: 14,
-        // A question that is over can have another answer in the place of the first one. No row changes: the version keeps a
-        // build that cannot read such a question from the archive.
-        statements: &[],
-    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
