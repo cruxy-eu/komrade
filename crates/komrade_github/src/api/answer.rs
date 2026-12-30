@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::spent::{Answer, RATE_LIMIT_NAME, Spent};
 use super::{
     AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, MergeError, OpenPullRequest,
-    Pages, RepositoryName, StackPlace,
+    Pages, RepositoryName, StackPlace, StopsMerge,
 };
 
 /// An answer of GitHub as it arrived, with the headers that are read.
@@ -232,10 +232,17 @@ impl Response {
                 let for_a_limit = status == TOO_MANY_REQUESTS
                     || refusal.is_some_and(|it| it.names_a_rate_limit());
                 let wait = self.wait(now, wait_when_unsaid, for_a_limit);
-                Err(wait.map_or(MergeError::NoRight, |error| MergeError::NotAsked { error }))
+                let no_right = MergeError::Stopped {
+                    by: StopsMerge::NoRight,
+                };
+                Err(wait.map_or(no_right, |error| MergeError::NotAsked { error }))
             }
             NOT_FOUND => Err(MergeError::NotThere),
             CONFLICT => Err(MergeError::AnotherHead),
+            // The repository is called otherwise now. GitHub did nothing, and nobody goes after it with a merge.
+            status if (300..400).contains(&status) => Err(MergeError::Refused {
+                reason: "the repository moved".into(),
+            }),
             status if (400..500).contains(&status) => Err(MergeError::Refused {
                 reason: refusal.map_or_else(
                     || format!("it answered {status}"),
@@ -652,13 +659,16 @@ mod tests {
             (
                 403,
                 r#"{ "message": "Must have push access" }"#,
-                Err(MergeError::NoRight),
+                Err(MergeError::Stopped {
+                    by: StopsMerge::NoRight,
+                }),
             ),
             (
                 403,
                 r#"{ "message": "You have exceeded a secondary rate limit" }"#,
                 Err(MergeError::NotAsked { error: wait }),
             ),
+            (307, "", refused("the repository moved")),
             (404, "", Err(MergeError::NotThere)),
             (
                 405,

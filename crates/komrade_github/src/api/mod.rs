@@ -32,7 +32,8 @@ pub use content::{
     Check, Happened, HeadChecks, Timeline, TimelineEntry, Verdict, WholePullRequest, WorkflowOf,
 };
 pub use merging::{
-    GitHubMerges, HeadChecksAre, Merge, MergeError, MergeMethod, MergeStands, Mergeable,
+    FullCommitId, FullCommitIdError, GitHubMerges, HeadChecksAre, Merge, MergeError, MergeMethod,
+    MergeStands, Mergeable, ReviewsAre, StopsMerge,
 };
 pub use spent::{Answer, Budget, Spent};
 pub use text::ItemText;

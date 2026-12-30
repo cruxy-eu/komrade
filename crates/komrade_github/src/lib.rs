@@ -12,10 +12,10 @@ mod api;
 
 pub use api::{
     Answer, AskError, BRANCHES_PER_QUESTION, Budget, Check, CheckState, CommitChecks, Cursor,
-    FoundPullRequests, GitHubApi, GitHubClient, GitHubClientConfig, GitHubClientError,
-    GitHubMerges, Happened, HeadBranch, HeadChecks, HeadChecksAre, Item, ItemKind, ItemState,
-    ItemText, ListPage, Merge, MergeError, MergeMethod, MergeStands, Mergeable, MergedBranch,
-    MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName, Spent,
-    StackPlace, Timeline, TimelineEntry, Titled, TitlesPage, UnmergedPullRequest, Verdict,
-    WholePullRequest, WorkflowOf,
+    FoundPullRequests, FullCommitId, FullCommitIdError, GitHubApi, GitHubClient,
+    GitHubClientConfig, GitHubClientError, GitHubMerges, Happened, HeadBranch, HeadChecks,
+    HeadChecksAre, Item, ItemKind, ItemState, ItemText, ListPage, Merge, MergeError, MergeMethod,
+    MergeStands, Mergeable, MergedBranch, MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE,
+    Page, Pages, RepositoryName, ReviewsAre, Spent, StackPlace, StopsMerge, Timeline,
+    TimelineEntry, Titled, TitlesPage, UnmergedPullRequest, Verdict, WholePullRequest, WorkflowOf,
 };
