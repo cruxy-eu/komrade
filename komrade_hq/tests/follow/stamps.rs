@@ -342,7 +342,6 @@ async fn a_stamp_reaches_the_agent_of_the_workspace_and_the_list_says_who_resolv
         .await;
 }
 
-/// The mail goes when it was asked to send, and the app is quit before it is back.
 #[tokio::test]
 async fn a_stamp_to_a_session_whose_agent_exited_is_sent_and_i_am_told() {
     let daemon = Daemon::start_where_the_agent(AgentRuns::No);
@@ -360,6 +359,7 @@ async fn a_stamp_to_a_session_whose_agent_exited_is_sent_and_i_am_told() {
     assert_eq!(daemon.the_agent_reads("check-000001").await.len(), 1);
 }
 
+/// The mail goes when it was asked to send, and the app is quit before it is back.
 async fn arrives_once_though_the_mail_is(is: Is) {
     let daemon = Daemon::start();
     let mut app = daemon.app().await;
