@@ -153,6 +153,10 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
   It happens when I select a row whose change has a head the clone does not have, when that head moves while the row is selected, and ahead of time for a bounded number of unread changes.
 - **A local head is fetched from my clone on this machine**: from the git directory and the ref that its source names, with no network.
   It is what the count of new commits of a local head needs.
+- **It is compared with the nearest of two**: the base as my clone last fetched it from `origin`, and the branch of that name in my clone.
+  A workspace [starts from the first](workspaces.md#what-it-starts-from), as the second is often old.
+  In a stack that is not pushed yet the second is ahead, or the only one.
+  Of the two commits where the head left them, it is the one that has the other in its history.
 - **A pull request from a fork is fetched the same way**: its forge keeps its head in the repository it merges into.
 - **Every head that was fetched has its diff without the internet**, and what is new since my last look.
 
@@ -167,12 +171,18 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
 | Say which heads you keep, and let go of these. | The heads that it keeps. One that was let go is fetched again when somebody wants it. |
 | Count the commits from this commit to that head. | How many commits the head holds that the first one does not. Or that the first is no ancestor of the head: the branch was pushed again. |
 
-- **A head that the clone holds is not fetched again.**
+- **A pushed head that was fetched from its forge is not fetched again.**
   Asking for it reaches no network, and answers with the same commits.
+  That the clone has the commit is not enough: an agent on this machine makes it before it is pushed, and by then the base in the clone may be an old one.
+  So a head counts as fetched from its forge once it came together with the base that it is compared with, and a pull request that gets another base has that one fetched.
+- **The base of a local head is read again each time that the head is asked for**, from my clone and with no network.
 - **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
 - **A clone keeps what review looked at under refs of its own.**
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
+  That a pushed head came from its forge with that base is said by `refs/komrade/pushed/<commit>/<branch>`.
+  The base of a local head comes from my clone, which is often behind the forge, so it has refs of its own below `refs/komrade/local-bases`.
+  A pull request is never compared with those, or it would show commits of others as its own.
   A clone has no remote and no branch, and it never collects garbage by itself.
 - **A head goes when nothing needs it any more**: no [mark](reviewing.md#marks-of-a-change) names it, no change is at it, neither pushed nor local, and review holds no files of it.
   A head that waits to be marked as seen stays too, until its mark is set or refused.
@@ -182,22 +192,28 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   While a mark of the repository is there and cannot be read, all its heads stay.
   What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
-  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
+  As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh.
+  komrade adds only that none of them asks for anything, and that ssh ends.
   That is what a forge gets when nothing else is said.
   Or as komrade: with a token, or with an ssh key and the hosts it knows, that komrade holds for itself, and with none of my configuration, my ssh setup or my agent.
   A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
-- **A fetch never asks for a password.**
-  An address that wants one that the clone was not given is unreachable.
+- **A fetch asks for nothing**: no password, no passphrase and no host, neither in a terminal nor in a window.
+  Review also fetches while nobody looks, and a question would hold the clone until somebody finds it.
+  An address that wants a password that the clone was not given is unreachable, and says so in the place of the files.
+  What a program of mine asks by itself, such as the agent that holds my ssh key, is not in komrade's hands.
+- **A fetch ends.**
+  ssh gives up on a connection on which the other side is silent for a minute, as after my Mac slept.
+  Whatever else holds it up, a fetch that is not through after 15 minutes failed, and the clone is free for the next one.
 - **A fetch brings whole commits.**
   A clone that left the content of files on its forge would ask for it when a diff is read, and a diff must read without the internet.
 - **gitoxide does it all, in the daemon's own process**: the fetch, the refs, the merge base, the commits, and the diff, which it writes as the patch that `git diff` writes.
-  No `git` command is started for a clone.
+  The one `git` command that is started for a clone is `git credential`, which knows my credential helpers.
 
 A fetch fails in the ways that review says something about:
 
 | Why | Means |
 |---|---|
-| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. |
+| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. Or it did not send everything in time. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
 | Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
@@ -238,7 +254,7 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
 - **The workspaces say where git finds the branch**: the git directory of its clone, which the machine of its workspace knows already, and the ref of the branch.
   It says so in the words a pull request says where its forge keeps its head.
   It also states the head commit of the branch and the date of that commit, read in that git directory.
-- **Review fetches that head into its own clone** when the change is followed and its local head is another commit than the clone has, and when I refresh while it is followed.
+- **Review fetches that head into its own clone** when the change is followed and its local head is another commit than the clone has, when I refresh while it is followed, and [ahead](reviewing.md#content) while it is unread.
   That fetch is from one directory of the machine into another, and needs no network.
 - **Its diff is against the base that its workspace states.**
   A branch that has no base stated says that there is nothing to compare its branch with.
@@ -761,9 +777,11 @@ sequenceDiagram
 | Setting | Meaning | Default |
 |---|---|---|
 | `review.pull_request_limit` | The most open pull requests read of one forge: the ones I opened first, the one that changed last first. | 200 |
+| `review.fetch_ahead` | Of how many unread changes, of every forge together, the pushed head is [fetched ahead](reviewing.md#content). With 0 none is. | 10 |
 
-It is set in `[review]` of the global configuration, which the daemon reads when it starts.
-The app does not know it.
+They are set in `[review]` of the global configuration, which the daemon reads when it starts.
+The app does not know them.
+*Assumed*: `review.fetch_ahead` is set there too, and [not with review's clones](../open-questions.md#where-fetch_ahead-is-set).
 
 Two things can replace this adapter later, behind the same contract, and nothing in review would change: one that asks at an interval while someone looks, and a bot that listens to GitHub's webhooks.
 
@@ -924,4 +942,3 @@ Open, and written here as its recommendation says:
 Open:
 
 - [Pull requests from forks.](../open-questions.md#pull-requests-from-forks)
-- [Where `fetch_ahead` is set.](../open-questions.md#where-fetch_ahead-is-set)

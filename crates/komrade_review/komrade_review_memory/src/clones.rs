@@ -34,6 +34,8 @@ pub struct MemoryClones {
     /// The heads that they keep, and did not let go of.
     kept: Arc<Mutex<BTreeSet<(Repository, CommitId)>>>,
     files: Arc<Mutex<BTreeMap<FileAt, FileAtHead>>>,
+    /// Every head that they were to fetch, also one that they do not have.
+    fetches: Arc<Mutex<Vec<CommitId>>>,
 }
 
 impl MemoryClones {
@@ -72,6 +74,12 @@ impl MemoryClones {
             .insert(at, file);
     }
 
+    /// Every head that they were to fetch, in the order in which they were asked.
+    pub fn fetches(&self) -> Vec<CommitId> {
+        let fetches = self.fetches.lock();
+        fetches.unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     fn keep(&self, head: (Repository, CommitId)) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         kept.insert(head);
@@ -88,6 +96,10 @@ impl MemoryClones {
 
 impl Clones for MemoryClones {
     async fn fetch(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        self.fetches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(head.head.clone());
         let held = self
             .held(&head.repository, &head.head)
             .ok_or_raise(|| FetchError::Unreachable)?;
@@ -184,7 +196,7 @@ impl Clones for MemoryClones {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review::{BranchName, FetchSource};
+    use komrade_review::{BranchName, ChangeHead, FetchSource};
 
     use super::*;
 
@@ -217,6 +229,7 @@ mod tests {
                 address: "https://example.com/acme/widgets.git".to_owned(),
                 head_ref: "refs/pull/7/head".to_owned(),
             },
+            which: ChangeHead::Pushed,
             head,
             base: BranchName::new("main").expect("a branch"),
         }

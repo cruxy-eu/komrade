@@ -149,10 +149,21 @@ The content of a change is everything about it that the inbox leaves out.
   The app shows each part as soon as it is there, and waits for none.
   When the screen closes, review stops reading for that change.
 - **Opening is instant when the content is there.**
-  Review fetches the heads of unread changes ahead, the newest first, as many as `fetch_ahead` says: 10 until someone sets it.
-  A local head costs no network, and does not count against that number.
-  It does so only while someone follows the inbox.
-  [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
+  Review fetches the heads of unread changes ahead, the one that changed last first, as many as `review.fetch_ahead` says: 10 until someone sets it.
+  It is a [setting of the daemon](changes.md#githubs-feed).
+  It does so while someone follows the inbox, and also with no app open while the daemon [keeps review current](../architecture/fleet.md#active-and-idle).
+- **What is fetched ahead is worked out at each delivery of a forge.**
+  Of the unread changes of every forge together, the ones that changed last are due, as many as the setting says: each of them whose pushed head was not fetched yet is.
+  One that I read leaves its place to the next one at the next delivery, of whichever forge.
+  A forge that is [switched off](changes.md#a-forge-that-is-switched-off) is not fetched from.
+- **A local head costs no network, and does not count against that number.**
+  Each unread one is fetched as soon as its source states it, and at once when someone begins to follow the inbox.
+- **What could not be fetched ahead is asked for again after a minute, and then ever longer apart**, up to an hour, whatever is delivered meanwhile.
+  When I open the change its head is asked for at once.
+- **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most.
+- **Fetching ahead reads no diff.**
+  The commits are in the clone, and [counted](#read-mark) from the read mark.
+  The diff is read when I open the change.
 - **Review keeps the content of a bounded number of changes**, the ones opened last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.

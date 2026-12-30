@@ -136,6 +136,7 @@ Phase F waits for the clients of A6 alone, so it can start early, and its later 
 | The control plane with subject streams, review as a state machine, pull requests from GitHub, review's clones, the files of a change from git, HQ with the inbox and the diff, the archive with what the forges last said. | Steps 1 to 3 and 6 to 16 of the first plan. |
 | Review knows changes and no rows, and `komrade_review_inbox` maps changes and checkouts to items, so a pull request with no worktree here is an item too. | Step 29 of the first plan. |
 | Read and unread: the read mark, the local head and the pushed head of a change, the count of new commits, `mark-read` and `mark-unread`, the inbox followed for the head that counts, and in HQ the dots, `Unread` and `All`, and "Unread counts". | Step 17 of the first plan. |
+| Fetching ahead: while someone follows the inbox, the pushed heads of the unread changes that changed last, as many as `review.fetch_ahead` says, and every unread local head. An unread change then opens at once, also without the internet. | Step 19 of the first plan. |
 | The order of the list: `changed_at` on each item, the list ordered by last activity, and Display options with "Changed in", "Unread counts" and "Show". | Step 30 of the first plan. |
 | In HQ: the command palette behind `⌘K` and every key behind `?`, made from the commands that the shell and each feature state, with Display options and the worktrees that nobody adopted in it, `⌘[`, `⌘]`, `\` and `G` `I`. | H2. |
 | In HQ: the files at the right side of the window, under folders that nest and collapse, which `⌥F` hides, and Changes in the whole main area, with a head for each repository of a workspace. | H3. |
@@ -1118,7 +1119,7 @@ Depends on: F2 and C3.
 These are the steps of the first plan that are not built.
 They keep their numbers, and they build on what is there.
 Steps 4 and 5 of the first plan are in A6 and A1.
-Steps 17, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
+Steps 17, 19, 29 and 30 are [built](#what-is-built), and step 18 waits for nothing that is not built.
 Steps 18 and 23 are due before [step D5](#d5-review-closes-the-loop), and the others at any moment that what they depend on allows.
 Steps 24, 25 and 27, the sessions feature and the fleet in the inbox, are replaced by phases A and F.
 What steps 24 and 25 built ahead of themselves, `open-terminal` and `T`, is [built](#what-is-built), and phase A takes it in.
@@ -1151,25 +1152,6 @@ Delivers:
 
 This is the first version that is used every day.
 It works without the internet for every head that was fetched: both diffs are read in review's clone.
-
-Depends on: 17.
-
-### 19. Fetching ahead
-
-Delivers:
-
-- The setting `fetch_ahead`, 10 until someone sets it.
-  [Where it is set](open-questions.md#where-fetch_ahead-is-set) is open: in `[review]` of the global configuration, or with review's clones.
-  This step waits for that answer, and for no other.
-- In `komrade_review`: on a delivery, while the inbox is followed, the heads of the unread changes that its clones do not have are fetched, the one that changed last first, as many as the setting says.
-  A local head is fetched ahead too.
-  It costs no network, so it does not count against the setting.
-- Its tests hand in deliveries, statements, marks and followers, and compare what is fetched.
-
-An unread change then opens at once, also without the internet.
-Nothing is fetched while nobody follows the inbox.
-
-Tom decided that review fetches ahead: see [what he settled](open-questions.md#by-tom).
 
 Depends on: 17.
 
@@ -1353,6 +1335,8 @@ Delivers:
   Open: who does it, git or `komrade_review_git`, and when.
 - The clone of a repository of which review knows no change and no mark goes, or its heads do.
   Review never asks such a clone today.
+- The heads that nothing needs go while the daemon runs too.
+  An agent leaves a ref for each commit that it makes, since every unread local head is [fetched ahead](domains/reviewing.md#content), and review lets go of them only once in each run of the daemon.
 - A mark that is set or put back keeps its head under a ref again.
   Today it is enough that the clone holds the commit, which it does also without a ref: once garbage is collected, undo would set a mark that names a commit that is gone.
 - A comment that needs a file of a head that was let go of waits until that head is fetched again.

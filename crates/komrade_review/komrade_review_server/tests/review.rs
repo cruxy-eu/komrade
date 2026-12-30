@@ -947,6 +947,30 @@ async fn titles_are_looked_for_on_a_forge_that_rests_and_only_when_told_to() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_head_that_cannot_be_fetched_ahead_is_asked_for_ever_less_often_and_not_at_each_delivery()
+{
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let clones = MemoryClones::default();
+    let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+    let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+    FeatureServer::followers_changed(&review, 1);
+    let mut asked = tokio::time::Instant::now();
+
+    let mut waited = Vec::new();
+    for fetches in 1..=5 {
+        while clones.fetches().len() < fetches {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            feed.set([pull_request(HEAD)]);
+        }
+        waited.push(asked.elapsed().as_secs());
+        asked = tokio::time::Instant::now();
+    }
+
+    let minutes: Vec<u64> = waited.iter().map(|seconds| (seconds + 5) / 60).collect();
+    assert_eq!(minutes, [0, 1, 2, 4, 8], "{waited:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn whoever_looks_a_number_up_waits_no_longer_than_the_limit() {
     let feed = MemoryFeed::new(forge(), []);
     feed.hold_answers();
@@ -1889,6 +1913,35 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn the_heads_of_unread_changes_are_fetched_with_nobody_looking_also_after_one_that_cannot_be()
+     {
+        let rows = MemoryRows::silent();
+        let not_there = PullRequestSummary {
+            number: PullRequestNumber::new(NUMBER + 1).unwrap(),
+            head: BranchName::new("feature/two").unwrap(),
+            updated_at: at(1),
+            ..pull_request(NEXT_HEAD)
+        };
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD), not_there]);
+        let clones = MemoryClones::new([held(HEAD)]);
+        let head = [CommitId::new(HEAD).unwrap()];
+        clones.let_go(&widgets(), &head).await.unwrap();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+
+        let _inbox = Follower::follow(&served.client).await;
+
+        let is_fetched = async {
+            while *clones.heads(&widgets()).await.unwrap() != head {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, is_fetched)
+            .await
+            .expect("the clones have the one that can be fetched");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn what_i_have_seen_and_viewed_is_marked_through_the_client_and_kept() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);
@@ -2260,7 +2313,7 @@ mod read {
     const LOCAL_COMMITS: u32 = 1;
 
     #[tokio::test]
-    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_once_its_change_is_followed()
+    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_with_nobody_looking_at_its_change()
      {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -2315,17 +2368,6 @@ mod read {
             .await
             .unwrap()
             .unwrap();
-        local
-            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
-            .await;
-
-        let name = wire::ChangeName {
-            repository: widgets(),
-            branch: BRANCH.into(),
-            unread: wire::Unread::Local,
-        };
-        let _looking = served.client.follow_change(&name).await.unwrap();
-
         local
             .until(|inbox| {
                 read_at_head(inbox)

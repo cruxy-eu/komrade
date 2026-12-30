@@ -259,7 +259,7 @@ While the inbox has a follower, with either choice of head or on the live stream
 The read state of the inbox is worked out only for a choice of head that someone follows.
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
 A local head is fetched from the git directory of my clone on the machine, which its source names.
-With no follower at all, nothing is asked and nothing is fetched.
+With no follower at all, nothing is asked and nothing is fetched, unless the daemon [keeps review current](fleet.md#active-and-idle) by itself.
 The terminal of a session needs no count: it travels to each follower for as long as the attach of that follower lives.
 
 - **The server pings every follower, and a follower answers.**
