@@ -229,7 +229,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **A line of komrade starts with `-- ` in `listen`, and a line of a sender with `> `.**
   A message has the form that it has in `show`.
 - **`listen -o json` prints one document on each line**: a message with its `position`, or a `notice`, which is `listening`, `lost`, `back`, `older` or `renamed`.
-- Ctrl-C ends `listen` as it ends any command. It ends with 0 when whatever reads its lines is gone, and with 1 when no daemon runs as it starts.
+- Ctrl-C ends `listen` as it ends any command. It ends with 0 as soon as whatever reads its lines is gone, also when no message comes, and with 1 when no daemon runs as it starts.
 
 ## What agents ask me
 
