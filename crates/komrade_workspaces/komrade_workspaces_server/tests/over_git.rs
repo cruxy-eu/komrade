@@ -20,14 +20,14 @@ use komrade_workspaces::{
     CloneToRemove, EnrollError, FetchBranchError, FoundCheckouts, HubProject, LeftBehind,
     MadeWorktree, MakeCloneError, MakeWorktreeError, MemoryOutside, MemoryWorkspaceStores,
     Occupants, Premises, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, TakeBackError,
-    Taken, VacateError, WorkAt, WorkspaceDir, WorkspaceStore, WorkspaceStores, WorktreeToMake,
-    WorktreeToRemove,
+    Taken, VacateError, WorkAt, WorkspaceStore, WorkspaceStores, WorktreeToMake, WorktreeToRemove,
 };
 use komrade_workspaces_client::{
     AddRepository, AddRepositoryError, ArchiveWorkspace, AskForge, Consent, EndWorkspaceError,
     Ended, Placement, ProjectStatus, Proposal, ProposeWorkspace, RemoveWorkspace, StartOn,
     StartWorkspace, StartWorkspaceError, Workspace, WorkspacesClient,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 use komrade_workspaces_git::{GitCheckouts, GitIndex};
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
@@ -298,22 +298,10 @@ fn authz_on(repositories: &[&str]) -> core::Workspace {
         branches: vec!["feat/authz".parse().expect("a branch")],
         base: None,
     });
-    core::Workspace {
-        metadata: core::Workspace::with_worktrees(),
-        address: "kp/authz".parse().expect("an address"),
-        machine: laptop(),
-        directory: WorkspaceDir::new(Path::new("authz")).expect("a directory"),
-        layout: core::Layout::HoldsWorktrees,
-        title: "authz".into(),
-        prompt: None,
-        placement: core::Placement::Anywhere,
-        parent: None,
-        first_session: None,
-        repositories: repositories.collect(),
-        placed_at: None,
-        archived_at: None,
-        unfinished: None,
-    }
+    a_workspace("kp/authz", |it| {
+        it.layout = core::Layout::HoldsWorktrees;
+        it.repositories = repositories.collect();
+    })
 }
 
 async fn remove(
@@ -1032,12 +1020,11 @@ async fn a_worktree_that_git_fails_to_make_leaves_nothing_and_the_next_try_makes
 
 /// `kp/authz` as a daemon kept it that ended while the docs joined it.
 fn while_the_docs_join() -> core::Workspace {
-    core::Workspace {
-        unfinished: Some(core::Unfinished::Adding {
+    changed(authz(), |it| {
+        it.unfinished = Some(core::Unfinished::Adding {
             repository: "github.com/acme/docs".parse().expect("a repository"),
-        }),
-        ..authz()
-    }
+        })
+    })
 }
 
 /// The workspace once the daemon that started finished it, or said why it could not.

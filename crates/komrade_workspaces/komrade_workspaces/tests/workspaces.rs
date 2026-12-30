@@ -13,6 +13,7 @@ use komrade_workspaces::{
     Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
     WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 
 const PLATFORM: &str = "github.com/acme/platform";
 
@@ -71,26 +72,16 @@ fn worktree(path: &str, branch: &str) -> FoundWorktree {
 }
 
 fn workspace(address: &str, directory: &str, branch: &str) -> Workspace {
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: at(address),
-        machine: laptop(),
-        title: at(address).name.to_string(),
-        prompt: None,
-        placement: Placement::Machine { machine: laptop() },
-        parent: None,
-        first_session: None,
-        directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
-        layout: Layout::IsWorktree,
-        repositories: vec![WorkspaceRepository {
+    a_workspace(address, |it| {
+        it.placement = Placement::Machine { machine: laptop() };
+        it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
+        it.repositories = vec![WorkspaceRepository {
             repository: PLATFORM.parse().expect("a repository"),
             branches: vec![branch.parse().expect("a branch")],
             base: None,
-        }],
-        placed_at: Some(now()),
-        archived_at: None,
-        unfinished: None,
-    }
+        }];
+        it.placed_at = Some(now());
+    })
 }
 
 /// The hub has the projects `named`, each in its directory.
@@ -734,13 +725,13 @@ fn ended(ended: Result<Workspace, EndWorkspaceError>) -> Output {
 #[test]
 fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
     let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
-    let mut going = authz;
-    going.metadata.delete(now());
-    going.unfinished = Some(Unfinished::Ending {
-        if_work_is_lost: IfWorkIsLost::Refuse,
+    let going = changed(authz, |it| {
+        it.metadata.delete(now());
+        it.unfinished = Some(Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::Refuse,
+        });
     });
-    let mut gone = going.clone();
-    gone.metadata.finalizers.clear();
+    let gone = changed(going.clone(), |it| it.metadata.finalizers.clear());
 
     let steps = [
         end(End::Remove, Consent::default()),
@@ -823,10 +814,7 @@ fn a_workspace_is_removed_once_its_worktrees_are_and_its_name_stays_taken() {
 #[test]
 fn an_archived_workspace_loses_its_worktrees_and_stays_at_its_hub() {
     let (mut hub, authz) = hub_of_authz(WorktreeKind::Linked);
-    let archived = Workspace {
-        archived_at: Some(now()),
-        ..authz
-    };
+    let archived = changed(authz, |it| it.archived_at = Some(now()));
 
     hub.hears(end(End::Archive, Consent::default()));
     hub.hears(work_read(0));
@@ -1109,12 +1097,10 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         again,
         [Output::Save {
             id: END,
-            workspace: Workspace {
-                unfinished: Some(Unfinished::Ending {
+            workspace: changed(kept[0].clone(), |it| it.unfinished =
+                Some(Unfinished::Ending {
                     if_work_is_lost: IfWorkIsLost::LoseIt,
-                }),
-                ..kept[0].clone()
-            },
+                })),
         }]
     );
 }
@@ -1168,12 +1154,14 @@ fn an_answer_that_nothing_waits_for_changes_nothing() {
 
 #[test]
 fn a_workspace_of_several_repositories_has_a_worktree_for_each_in_its_directory() {
-    let mut links = workspace("kp/fix-links", "fix-links", "fix/links");
-    links.layout = Layout::HoldsWorktrees;
-    links.repositories.push(WorkspaceRepository {
-        repository: "github.com/acme/docs".parse().expect("a repository"),
-        branches: vec![],
-        base: None,
+    let one = workspace("kp/fix-links", "fix-links", "fix/links");
+    let links = changed(one, |it| {
+        it.layout = Layout::HoldsWorktrees;
+        it.repositories.push(WorkspaceRepository {
+            repository: "github.com/acme/docs".parse().expect("a repository"),
+            branches: vec![],
+            base: None,
+        });
     });
 
     assert_eq!(
@@ -1318,17 +1306,15 @@ fn a_hub_with_no_project_searches_nothing_and_one_that_lost_its_project_answers_
 #[test]
 fn what_is_left_in_a_project_is_each_workspace_that_is_not_archived() {
     let kp = name("kp");
-    let archived = Workspace {
-        archived_at: Some(now()),
-        ..workspace("kp/old", "old", "old")
-    };
-    let half_archived = Workspace {
-        archived_at: Some(now()),
-        unfinished: Some(Unfinished::Ending {
+    let archived = changed(workspace("kp/old", "old", "old"), |it| {
+        it.archived_at = Some(now())
+    });
+    let half_archived = changed(workspace("kp/going", "going", "going"), |it| {
+        it.archived_at = Some(now());
+        it.unfinished = Some(Unfinished::Ending {
             if_work_is_lost: IfWorkIsLost::Refuse,
-        }),
-        ..workspace("kp/going", "going", "going")
-    };
+        });
+    });
     let of = |workspaces| KeptWorkspaces {
         workspaces,
         ..KeptWorkspaces::default()
@@ -1423,10 +1409,7 @@ fn a_renamed_workspace_has_another_title_once_that_was_kept_and_nothing_else_cha
     );
     let id = RequestId::new(1);
     let before = workspace("kp/authz", "authz", "feat/authz");
-    let after = Workspace {
-        title: "Roles for everyone".into(),
-        ..before.clone()
-    };
+    let after = changed(before.clone(), |it| it.title = "Roles for everyone".into());
 
     let saving = hub.hears(rename("kp/authz", " Roles  for\neveryone "));
     let error = WorkspaceStoreError {

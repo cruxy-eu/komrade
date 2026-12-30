@@ -18,6 +18,10 @@ komrade_kernel.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+# Its tests make their workspaces as those of every other crate do.
+komrade_workspaces_conformance.workspace = true
+
 [package.metadata.komrade]
 domain = "workspaces"
 io_features = ["memory"]

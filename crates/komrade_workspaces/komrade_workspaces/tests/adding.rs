@@ -10,11 +10,12 @@ use komrade_kernel::{
 use komrade_workspaces::{
     AddRepository, AddRepositoryError, Answer, AtPath, BranchNaming, BranchStart, FirstSession,
     FoundCheckouts, FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout,
-    MakeCloneError, MakeWorktreeError, Output, Placement, RemoveWorktreeError, Request, RequestId,
+    MakeCloneError, MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId,
     StartWorkspaceError, TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir,
     WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
     WorktreesNotMade,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 
 const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
@@ -63,22 +64,14 @@ fn touched(of: &str, base: Option<&str>) -> WorkspaceRepository {
 
 /// `kp/fix-links` on `repositories`, whose worktrees are in its directory.
 fn links(repositories: Vec<WorkspaceRepository>) -> Workspace {
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: at_links(),
-        machine: "laptop".parse().expect("a machine name"),
-        directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
-        layout: Layout::HoldsWorktrees,
-        title: "fix links".into(),
-        prompt: Some("fix links".into()),
-        placement: Placement::Anywhere,
-        parent: None,
-        first_session: Some(FirstSession::Shell),
-        repositories,
-        placed_at: Some(now()),
-        archived_at: None,
-        unfinished: None,
-    }
+    a_workspace("kp/fix-links", |it| {
+        it.layout = Layout::HoldsWorktrees;
+        it.title = "fix links".into();
+        it.prompt = Some("fix links".into());
+        it.first_session = Some(FirstSession::Shell);
+        it.repositories = repositories;
+        it.placed_at = Some(now());
+    })
 }
 
 /// `kp/fix-links` on the platform.
@@ -88,12 +81,14 @@ fn on_the_platform() -> Workspace {
 
 /// The same while the docs join it.
 fn while_the_docs_join() -> Workspace {
-    Workspace {
-        unfinished: Some(Unfinished::Adding {
-            repository: repository(DOCS),
-        }),
-        ..links(vec![touched(PLATFORM, None), touched(DOCS, None)])
-    }
+    changed(
+        links(vec![touched(PLATFORM, None), touched(DOCS, None)]),
+        |it| {
+            it.unfinished = Some(Unfinished::Adding {
+                repository: repository(DOCS),
+            })
+        },
+    )
 }
 
 /// The hub of a daemon, and what is in the directory of its project, which each search finds.
@@ -647,10 +642,8 @@ fn a_worktree_that_is_half_made_stays_with_the_reason_and_the_next_try_goes_on_w
 
 #[test]
 fn a_workspace_that_can_take_no_repository_refuses_it_and_offers_none() {
-    let mut clone_itself = on_the_platform();
-    clone_itself.layout = Layout::IsWorktree;
-    let mut archived = on_the_platform();
-    archived.archived_at = Some(now());
+    let clone_itself = changed(on_the_platform(), |it| it.layout = Layout::IsWorktree);
+    let archived = changed(on_the_platform(), |it| it.archived_at = Some(now()));
     let workspace = at_links;
     for (kept, expected) in [
         (
@@ -666,10 +659,9 @@ fn a_workspace_that_can_take_no_repository_refuses_it_and_offers_none() {
             },
         ),
         (
-            Workspace {
-                unfinished: Some(Unfinished::Making),
-                ..on_the_platform()
-            },
+            changed(on_the_platform(), |it| {
+                it.unfinished = Some(Unfinished::Making)
+            }),
             AddRepositoryError::Unfinished {
                 workspace: workspace(),
             },
@@ -722,14 +714,16 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
 
 #[test]
 fn a_stacked_workspace_starts_the_new_branch_from_the_top_of_its_parent() {
-    let mut parent = links(vec![touched(PLATFORM, None), touched(DOCS, None)]);
-    parent.address = "kp/users".parse().expect("an address");
-    parent.directory = WorkspaceDir::new(Path::new("users")).expect("a directory");
-    for touched in &mut parent.repositories {
-        touched.branches = vec![branch("feat/users")];
-    }
-    let mut child = links(vec![touched(PLATFORM, Some("feat/users"))]);
-    child.parent = Some(parent.address.clone());
+    let of_both = links(vec![touched(PLATFORM, None), touched(DOCS, None)]);
+    let parent = changed(of_both, |it| {
+        it.address = "kp/users".parse().expect("an address");
+        it.directory = WorkspaceDir::new(Path::new("users")).expect("a directory");
+        for touched in &mut it.repositories {
+            touched.branches = vec![branch("feat/users")];
+        }
+    });
+    let child = links(vec![touched(PLATFORM, Some("feat/users"))]);
+    let child = changed(child, |it| it.parent = Some(parent.address.clone()));
     let mut machine = Machine::with_all(vec![child, parent]);
     machine.branches = vec!["main", "feat/users"];
 

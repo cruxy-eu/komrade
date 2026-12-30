@@ -35,6 +35,7 @@ use komrade_workspaces_client::{
     TabPlace, ToGiveUp, Tree, TreeSearch, UnfinishedEnd, UnfinishedWork, Way, WorkToLose,
     Workspace, WorkspacesClient, WorktreeFilesStream, WorktreeKind,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -595,26 +596,15 @@ fn in_0_19(tree: &Tree) -> &[Workspace] {
 
 /// `kp/0.19/authz` on the platform, whose worktree was being made when its daemon ended.
 fn cut_off() -> core::Workspace {
-    core::Workspace {
-        metadata: core::Workspace::with_worktrees(),
-        address: "kp/0.19/authz".parse().expect("an address"),
-        machine: laptop(),
-        directory: WorkspaceDir::new(Path::new("0.19/authz")).expect("a directory"),
-        layout: core::Layout::IsWorktree,
-        title: "authz".into(),
-        prompt: Some("authz".into()),
-        placement: core::Placement::Anywhere,
-        parent: None,
-        first_session: None,
-        repositories: vec![core::WorkspaceRepository {
+    a_workspace("kp/0.19/authz", |it| {
+        it.prompt = Some("authz".into());
+        it.repositories = vec![core::WorkspaceRepository {
             repository: PLATFORM.parse().expect("a repository"),
             branches: vec!["feat/authz".parse().expect("a branch")],
             base: None,
-        }],
-        placed_at: None,
-        archived_at: None,
-        unfinished: Some(core::Unfinished::Making),
-    }
+        }];
+        it.unfinished = Some(core::Unfinished::Making);
+    })
 }
 
 #[tokio::test]
@@ -756,16 +746,14 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
 
 /// `kp/0.19/authz` on the platform and the docs, which nothing was begun of.
 fn on_two_repositories() -> core::Workspace {
-    let mut workspace = core::Workspace {
-        layout: core::Layout::HoldsWorktrees,
-        unfinished: None,
-        ..cut_off()
-    };
-    workspace.repositories.push(core::WorkspaceRepository {
-        repository: DOCS.parse().expect("a repository"),
-        ..workspace.repositories[0].clone()
-    });
-    workspace
+    changed(cut_off(), |it| {
+        it.layout = core::Layout::HoldsWorktrees;
+        it.unfinished = None;
+        it.repositories.push(core::WorkspaceRepository {
+            repository: DOCS.parse().expect("a repository"),
+            ..it.repositories[0].clone()
+        });
+    })
 }
 
 fn to_forget(places: &[PathBuf]) -> Consent {
@@ -1139,10 +1127,7 @@ async fn every_worktree_that_is_not_found_is_said() {
 #[tokio::test]
 async fn work_that_is_there_again_survives_the_consent_to_forget_it() {
     let path = PathBuf::from("/git/kp/0.19/authz");
-    let workspace = core::Workspace {
-        unfinished: None,
-        ..cut_off()
-    };
+    let workspace = changed(cut_off(), |it| it.unfinished = None);
     let machine = Machine::default();
     let kept = machine.stores.workspaces().save(&workspace).await;
     machine.disk.checkouts.put(of_the_platform(
@@ -2097,12 +2082,11 @@ async fn the_layout_of_no_workspace_and_layouts_that_were_not_read_are_not_chang
 #[tokio::test]
 async fn layouts_that_were_not_read_are_read_again_with_the_next_change() {
     let machine = Machine::default();
-    let kept = core::Workspace {
-        address: "kp/main".parse().expect("an address"),
-        directory: WorkspaceDir::new(Path::new("main")).expect("a directory"),
-        unfinished: None,
-        ..cut_off()
-    };
+    let kept = changed(cut_off(), |it| {
+        it.address = "kp/main".parse().expect("an address");
+        it.directory = WorkspaceDir::new(Path::new("main")).expect("a directory");
+        it.unfinished = None;
+    });
     let store = machine.stores.workspaces();
     WorkspaceStore::save(store, &kept).await.expect("saved");
     let layout = core::PaneLayout::new(kept.address.clone());

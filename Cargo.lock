@@ -6359,6 +6359,7 @@ dependencies = [
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
+ "komrade_workspaces_conformance",
  "komrade_workspaces_git",
  "komrade_workspaces_server",
  "rand 0.10.3",
@@ -7242,6 +7243,7 @@ dependencies = [
  "kibernetika_apimachinery",
  "komrade_ddd",
  "komrade_kernel",
+ "komrade_workspaces_conformance",
  "thiserror 2.0.17",
  "tracing",
 ]
@@ -7304,6 +7306,7 @@ dependencies = [
  "komrade_workspaces",
  "komrade_workspaces_api",
  "komrade_workspaces_client",
+ "komrade_workspaces_conformance",
  "komrade_workspaces_git",
  "tempfile",
  "tokio",
