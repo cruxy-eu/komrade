@@ -13,16 +13,16 @@ use komrade_control_server::{
 };
 use komrade_kernel::MailMark;
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, Agents, Holder, KnownProject, KnownWorkspace,
-    KnownWorkspaces, MailStore, MailStores, MemoryMailStore, Placed, Speaks, Stands,
-    WalkieTalkieEvent,
+    AddressBook, Addresses, AddressesError, AgentRuns, Agents, DeliveryLimits, Holder,
+    KnownProject, KnownWorkspace, KnownWorkspaces, MailConfig, MailStore, MailStores,
+    MemoryMailStore, Placed, Resting, Rests, Speaks, Stands, WalkieTalkieEvent,
 };
 use komrade_walkie_talkie_client::{
     self as wire, AgentProcess, Check, Delivery, DeliveryError, DeliveryPrinted, Field, HandedMail,
     LastMessage, ListError, ListMessages, ListSafehouses, MailText, Mark, MarkAs, MarkError,
     MessageReference, MessagesError, MessagesOf, Moment, MyMailChange, NewestChange, Reaches, Read,
     ReadError, Reply, Scope, Send, SendError, SendKind, Since, TakeDelivery, Takes, Then, ToMark,
-    Turn, WaitForMail, Waited, WalkieTalkieClient, Writer,
+    Turn, WaitForMail, WaitToWake, Waited, Wake, WalkieTalkieClient, Writer,
 };
 use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieServer};
 use tempfile::TempDir;
@@ -51,6 +51,18 @@ impl WalkieTalkieContext for InMemory {
         self
     }
 
+    fn config(&self) -> MailConfig {
+        // No test waits to see that nobody asks for an agent.
+        let delivery = DeliveryLimits {
+            asks_within: chrono::TimeDelta::zero(),
+            ..DeliveryLimits::default()
+        };
+        MailConfig {
+            delivery,
+            ..MailConfig::default()
+        }
+    }
+
     fn waits_within(&self) -> Duration {
         self.1
     }
@@ -66,6 +78,10 @@ struct Told {
     asked: Arc<watch::Sender<usize>>,
     /// Somebody asked for an agent that nobody ever says anything of.
     stuck: Arc<Notify>,
+    /// Whether each agent works.
+    works: Arc<Mutex<bool>>,
+    /// The sessions whose agent exited, and whose shell is still open.
+    exited: Arc<Mutex<BTreeSet<komrade_kernel::SessionId>>>,
 }
 
 impl Addresses for Told {
@@ -93,6 +109,26 @@ impl Agents for Told {
                 std::future::pending().await
             }
             _ => Speaks::ForAnother,
+        }
+    }
+
+    async fn rests(
+        &self,
+        _: &komrade_kernel::SessionId,
+        agent: &komrade_walkie_talkie::AgentProcess,
+        _conversation: &str,
+    ) -> Rests {
+        match (agent.process, *self.works.lock().unwrap()) {
+            (1, false) => Rests::Yes,
+            (1, true) => Rests::No,
+            _ => Rests::ForAnother,
+        }
+    }
+
+    async fn runs(&self, session: &komrade_kernel::SessionId) -> AgentRuns {
+        match self.exited.lock().unwrap().contains(session) {
+            true => AgentRuns::No,
+            false => AgentRuns::Yes,
         }
     }
 }
@@ -162,6 +198,8 @@ impl Served {
             held: Arc::default(),
             asked: Arc::default(),
             stuck: Arc::default(),
+            works: Arc::default(),
+            exited: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
             InMemory(store.clone(), within),
@@ -719,6 +757,49 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
     assert_eq!(checked.left, 3);
 }
 
+/// Each look asks once for the addresses, and so does each message that is sent.
+#[tokio::test]
+async fn only_those_look_again_for_whom_the_message_is() {
+    let served = Served::start();
+    let (me, main) = (served.me(), served.agent(MAIN));
+    let api = served.waiting(&served.agent(API), ANYTHING).await;
+    let reviewer = "reviewer@kp/api";
+    let other = served.waiting(&served.agent(reviewer), ANYTHING).await;
+    let waits = served.waiting(&main, ANYTHING).await;
+    let wakes = {
+        let mut asked = served.addresses.asked.subscribe();
+        asked.mark_unchanged();
+        let wakes = served.wakes(1, 1);
+        soon(asked.changed()).await.unwrap();
+        wakes
+    };
+    // Each has looked once a request after theirs is answered.
+    soon(me.check(&check("a"))).await.unwrap().unwrap();
+    let asked = || *served.addresses.asked.borrow();
+    let before = asked();
+
+    let to_workspace = Send {
+        kind: SendKind::Escalation,
+        ..message("1", "kp/main", SendKind::Note)
+    };
+    soon(me.send(&to_workspace)).await.unwrap().unwrap();
+    assert_eq!(soon(waits).await.unwrap(), ARRIVED);
+    assert!(matches!(soon(wakes).await.unwrap(), Ok(Wake::Now { .. })));
+    served.mail.agent_changed(MAIN.into());
+    soon(me.check(&check("b"))).await.unwrap().unwrap();
+    assert_eq!(asked(), before + 4, "the message, two looks and my check");
+    assert!(!api.is_finished() && !other.is_finished());
+
+    soon(me.send(&message("2", API, SendKind::Note)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(soon(api).await.unwrap(), ARRIVED);
+    soon(me.check(&check("c"))).await.unwrap().unwrap();
+    assert_eq!(asked(), before + 7, "the message, one look and my check");
+    assert!(!other.is_finished());
+}
+
 #[tokio::test]
 async fn whoever_becomes_the_main_session_while_it_waits_hears_of_the_mail_of_its_workspace() {
     let served = Served::start();
@@ -776,6 +857,41 @@ async fn mail_to_a_workspace_goes_to_its_main_session() {
     assert_eq!(waits.unwrap().unwrap().reaches, Reaches::NobodyYet);
     assert_eq!(checked.messages.len(), 1);
     assert_eq!(checked.messages[0].to.to_string(), "kp/main");
+}
+
+/// `kp/main` goes to its main session, which is the same one.
+#[tokio::test]
+async fn mail_to_a_session_whose_agent_exited_says_so_and_waits_there() {
+    let served = Served::start();
+    let (api, main) = (served.agent(API), served.agent(MAIN));
+    served.addresses.exited.lock().unwrap().insert(MAIN.into());
+
+    for (request, to) in [("1", MAIN), ("2", "kp/main")] {
+        let sent = soon(api.send(&message(request, to, SendKind::Note))).await;
+        let session = MAIN.parse().unwrap();
+        let reaches = sent.unwrap().unwrap().reaches;
+        assert_eq!(reaches, Reaches::NoAgent { session }, "{to}");
+    }
+    let from_the_host = komrade_walkie_talkie::SendMessage {
+        request: komrade_walkie_talkie::RequestId::new("request-4").unwrap(),
+        to: MAIN.to_owned(),
+        near: None,
+        kind: komrade_walkie_talkie::Kind::Note,
+        subject: komrade_walkie_talkie::Subject::new("Your answer").unwrap(),
+        body: komrade_walkie_talkie::Body::default(),
+        within: None,
+    };
+    let sent = soon(served.mail.send(from_the_host)).await;
+    let reaches = sent.unwrap().unwrap().reaches;
+    let no_agent = komrade_walkie_talkie::Reaches::NoAgent(MAIN.parse().unwrap());
+    assert_eq!(reaches, no_agent, "whoever hosts the mail hears it too");
+    served.addresses.exited.lock().unwrap().clear();
+    let sent = soon(api.send(&message("3", MAIN, SendKind::Note))).await;
+    let session = MAIN.parse().unwrap();
+    assert_eq!(sent.unwrap().unwrap().reaches, Reaches::Session { session });
+
+    let checked = soon(main.check(&check("a"))).await.unwrap().unwrap();
+    assert_eq!(checked.messages.len(), 4, "it waits there");
 }
 
 #[tokio::test]
@@ -881,6 +997,95 @@ async fn an_agent_without_mail_is_answered_from_memory_until_some_arrives() {
     assert_eq!(from_memory, once, "it asks nobody");
     assert_eq!(after_a_change, once + 1);
     assert_eq!(arrived.messages.len(), 1);
+}
+
+impl Served {
+    /// The answer to `process`, which began at `since` and waits to wake the agent of `kp/main`.
+    fn wakes(&self, process: u32, since: u64) -> JoinHandle<Result<Wake, DeliveryError>> {
+        let client = self.agent(MAIN);
+        let wait = WaitToWake {
+            agent: first(process),
+            conversation: "conversation-1".to_owned(),
+            since,
+        };
+        tokio::spawn(async move { client.wait_to_wake(&wait).await.unwrap() })
+    }
+
+    /// Something for the agent of `kp/main` that is worth a turn.
+    async fn escalate(&self) {
+        let escalation = message("1", "kp/main", SendKind::Escalation);
+        let sent = soon(self.agent(API).send(&escalation)).await;
+        sent.unwrap().unwrap();
+    }
+}
+
+#[tokio::test]
+async fn an_agent_is_woken_once_its_turn_is_over_and_not_while_it_works() {
+    let served = Served::start();
+    *served.addresses.works.lock().unwrap() = true;
+    served.escalate().await;
+    let mut waits = served.wakes(1, 1);
+    let while_it_works = tokio::time::timeout(Duration::from_millis(100), &mut waits).await;
+    assert!(while_it_works.is_err(), "{while_it_works:?}");
+
+    *served.addresses.works.lock().unwrap() = false;
+    served.mail.agent_changed(MAIN.into());
+
+    let address = MAIN.parse().unwrap();
+    assert_eq!(soon(waits).await.unwrap(), Ok(Wake::Now { address }));
+}
+
+#[tokio::test]
+async fn an_agent_that_rests_is_woken_as_the_message_arrives() {
+    let served = Served::start();
+    let waits = served.wakes(1, 1);
+
+    served.escalate().await;
+
+    let address = MAIN.parse().unwrap();
+    assert_eq!(soon(waits).await.unwrap(), Ok(Wake::Now { address }));
+}
+
+#[tokio::test]
+async fn an_agent_that_was_told_and_does_nothing_is_said_to_be_not_woken() {
+    let served = Served::start();
+    let agent = first(1);
+    let resting = Resting {
+        session: MAIN.into(),
+        address: MAIN.parse().unwrap(),
+        agent: komrade_walkie_talkie::AgentProcess {
+            run: agent.run,
+            process: agent.process,
+        },
+        conversation: "conversation-1".to_owned(),
+        since: chrono::DateTime::UNIX_EPOCH,
+    };
+    let not_woken = async || {
+        let seen = soon(served.mail.not_woken(vec![resting.clone()]));
+        seen.await.unwrap().len()
+    };
+    let waits = served.wakes(1, 1);
+    assert_eq!(not_woken().await, 0, "nothing waits for it");
+    served.escalate().await;
+    soon(waits).await.unwrap().unwrap();
+
+    assert_eq!(not_woken().await, 1);
+
+    let checked = soon(served.agent(MAIN).check(&check("c"))).await;
+    checked.unwrap().unwrap();
+    assert_eq!(not_woken().await, 0, "it read its mail");
+}
+
+#[tokio::test]
+async fn what_an_agent_runs_does_not_wait_in_its_place() {
+    let served = Served::start();
+    served.escalate().await;
+
+    let refused = soon(served.wakes(2, 9)).await.unwrap();
+    let woken = soon(served.wakes(1, 1)).await.unwrap();
+
+    assert_eq!(refused, Err(DeliveryError::NotItsAgent));
+    assert!(matches!(woken, Ok(Wake::Now { .. })), "{woken:?}");
 }
 
 #[tokio::test]

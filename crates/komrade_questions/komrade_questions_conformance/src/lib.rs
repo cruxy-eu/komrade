@@ -41,6 +41,7 @@ pub async fn check<T: StoreUnderTest>() {
     what_is_loaded_is_every_question_that_is_not_over_and_the_last_ones_that_are::<T>().await;
     pages_follow_one_another_the_last_first::<T>().await;
     a_page_after_a_question_that_is_not_in_the_log_is_none::<T>().await;
+    one_question_is_read_once_it_is_over::<T>().await;
     a_question_that_is_damaged_holds_up_no_other::<T>().await;
 }
 
@@ -256,6 +257,29 @@ async fn a_page_after_a_question_that_is_not_in_the_log_is_none<T: StoreUnderTes
         let page: Result<_, QuestionStoreError> = store.page(Some(&named(before)), 10).await;
         assert_eq!(page, Ok(None));
     }
+}
+
+async fn one_question_is_read_once_it_is_over<T: StoreUnderTest>() {
+    let under_test = T::new().await;
+    let store = under_test.store();
+    let over = over_at('b', later(1));
+    save(
+        store,
+        &[answered('a'), over.clone(), over_at('c', later(2))],
+    )
+    .await;
+
+    let row = rows([over]).pop();
+    assert_eq!(store.over(&named('b')).await, Ok(row));
+    for not_in_it in [named('a'), named('d'), namesake('b')] {
+        assert_eq!(store.over(&not_in_it).await, Ok(None));
+    }
+    under_test.damage(&named('b')).await;
+    let row = store.over(&named('b')).await;
+    assert!(
+        matches!(&row, Ok(Some(LogRow::Unreadable { id, .. })) if *id == named('b')),
+        "{row:?}"
+    );
 }
 
 async fn a_question_that_is_damaged_holds_up_no_other<T: StoreUnderTest>() {

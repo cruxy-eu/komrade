@@ -10,9 +10,9 @@ mod examples;
 
 use komrade_review::{
     ChangeMarksStore, DiffStore, FeedError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog,
-    KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, LoadedChangeMarks,
-    PullRequestId, PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore, ReviewStores,
-    SourceStatus,
+    KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, ListedReviewLog,
+    LoadedChangeMarks, PullRequestId, PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore,
+    ReviewStores, SourceStatus,
 };
 
 use examples::{
@@ -39,7 +39,7 @@ pub async fn check<T: StoresUnderTest>() {
     what_a_forge_said_in_full_is_kept_until_it_is_removed::<T>().await;
     what_a_forge_says_again_moves_only_the_moment_that_is_kept::<T>().await;
     the_marks_of_each_change_are_kept_until_they_are_removed::<T>().await;
-    the_log_of_each_change_is_kept_until_it_is_removed::<T>().await;
+    the_log_of_each_change_is_kept_until_it_is_emptied::<T>().await;
     since_when_a_change_is_gone_stands_next_to_its_log::<T>().await;
     a_diff_is_kept_once_under_its_state_until_it_is_removed::<T>().await;
 }
@@ -212,10 +212,10 @@ fn log(branch: &str, last: u32) -> ReviewLog {
     ReviewLog::from_parts(parts).expect("a log")
 }
 
-async fn the_log_of_each_change_is_kept_until_it_is_removed<T: StoresUnderTest>() {
+async fn the_log_of_each_change_is_kept_until_it_is_emptied<T: StoresUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.stores().review_logs();
-    let (first, last, other) = (log("one", 2), log("one", 3), log("two", 2));
+    let (first, last, other) = (log("one", 4), log("one", 5), log("two", 4));
     assert_eq!(store.list().await, Ok(Vec::new()));
     assert_eq!(store.load(first.change()).await, Ok(None));
 
@@ -226,11 +226,16 @@ async fn the_log_of_each_change_is_kept_until_it_is_removed<T: StoresUnderTest>(
     assert_eq!(store.load(other.change()).await, Ok(Some(other.clone())));
 
     for _ in 0..2 {
-        let removed = store.remove(other.change()).await;
-        removed.expect("removing it again changes nothing");
+        let emptied = store.empty(other.change()).await;
+        emptied.expect("emptying it again changes nothing");
     }
-    assert_eq!(store.load(other.change()).await, Ok(None));
+    let emptied = Ok(Some(other.clone().emptied()));
+    assert_eq!(store.load(other.change()).await, emptied);
     assert_eq!(store.load(last.change()).await, Ok(Some(last)));
+
+    let never_kept = change("three");
+    store.empty(&never_kept).await.expect("there is nothing");
+    assert_eq!(store.load(&never_kept).await, Ok(None));
 }
 
 async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>() {
@@ -241,17 +246,26 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
         gone_since,
     };
     let gone = of(Some(moment(0)));
+    let listed = |log, answered| Ok(vec![ListedReviewLog { log, answered }]);
 
     store.note_gone(&gone).await.expect("noted");
     assert_eq!(store.list().await, Ok(Vec::new()), "no log is kept of it");
 
-    store.save(&log("one", 2)).await.expect("saved");
-    assert_eq!(store.list().await, Ok(vec![of(None)]));
+    store.save(&log("one", 4)).await.expect("saved");
+    assert_eq!(store.list().await, listed(of(None), 1));
     store.note_gone(&gone).await.expect("noted");
-    store.save(&log("one", 3)).await.expect("saved");
-    assert_eq!(store.list().await, Ok(vec![gone]), "saving leaves it");
+    store.save(&log("one", 5)).await.expect("saved");
+    assert_eq!(
+        store.list().await,
+        listed(gone.clone(), 1),
+        "saving leaves it"
+    );
     store.note_gone(&of(None)).await.expect("noted");
-    assert_eq!(store.list().await, Ok(vec![of(None)]));
+    assert_eq!(store.list().await, listed(of(None), 1));
+
+    store.note_gone(&gone).await.expect("noted");
+    store.empty(&gone.change).await.expect("emptied");
+    assert_eq!(store.list().await, listed(of(None), 0), "nothing is gone");
 }
 
 async fn a_diff_is_kept_once_under_its_state_until_it_is_removed<T: StoresUnderTest>() {

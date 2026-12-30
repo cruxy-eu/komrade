@@ -141,6 +141,8 @@ impl fmt::Display for LetterId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mailed {
     Sent,
+    /// Its session has it, and no agent runs there that would read it.
+    NobodyReads,
     /// The session has no address, or takes no mail.
     NoMailbox,
     /// The session is no more, so nobody is left to have it.

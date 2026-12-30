@@ -108,6 +108,16 @@ mod mac {
         #[arg(long, value_name = "SCENE", requires = "screenshot", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = questions)]
         questions: Option<komrade_hq::hq::fixtures::QuestionsScene>,
 
+        /// With `--fixtures`, what comes of sending the stamps: `refused` by the mail, or `not-read`, as the file of one could not be read. They are sent otherwise
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = sending)]
+        sending: Option<komrade_hq_change::fixtures::SendingScene>,
+
+        /// With `--three-sessions`, pick the one called `codex` to send the stamps to, after the keys, before the window is drawn
+        #[cfg(feature = "screenshot")]
+        #[arg(long, requires = "screenshot", requires = "three_sessions")]
+        send_to_codex: bool,
+
         /// Open the menu of the first session before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot", requires = "fixtures")]
@@ -119,7 +129,8 @@ mod mac {
         sideways: Option<i32>,
 
         /// Select the code from one row and column to another, as a drag of the mouse would, after the keys:
-        /// `3:4..12:10`, on the old or the new side of two columns with `old:3:4..12:10`
+        /// `3:4..12:10`, or on the old or the new side of two columns `old:3:4..12:10`. `3:0..3:0` is a click, which marks
+        /// the line
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = selection)]
         select: Option<(komrade_hq_change::CodePoint, komrade_hq_change::CodePoint)>,
@@ -134,6 +145,11 @@ mod mac {
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
         keys: Vec<gpui::Keystroke>,
+
+        /// The keys to press after `--select`, as the letters of the stamps
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
+        then_keys: Vec<gpui::Keystroke>,
     }
 
     #[cfg(feature = "screenshot")]
@@ -227,6 +243,18 @@ mod mac {
             "lost" => Ok(TerminalScene::Lost),
             "ended" => Ok(TerminalScene::Ended),
             _ => Err(format!("`{written}` is no terminal, as `agent` is")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn sending(written: &str) -> Result<komrade_hq_change::fixtures::SendingScene, String> {
+        use komrade_hq_change::fixtures::SendingScene;
+        match written {
+            "refused" => Ok(SendingScene::Refused),
+            "not-read" => Ok(SendingScene::NotRead),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `refused` and `not-read` are"
+            )),
         }
     }
 
@@ -350,6 +378,11 @@ mod mac {
             None => source,
         };
         #[cfg(feature = "screenshot")]
+        let source = match args.sending {
+            Some(scene) => Source::FixturesSending(scene),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
             use komrade_hq::hq::Command;
             use komrade_hq_change::ChangeCommand;
@@ -408,15 +441,27 @@ mod mac {
                 ]
                 .map(Command::Change)
             });
+            let picked = args.send_to_codex.then(|| {
+                let session = Some(komrade_hq::hq::fixtures::codex());
+                Command::Change(ChangeCommand::InTheList(
+                    komrade_hq_change::ListCommand::SendTo(session),
+                ))
+            });
             let then = args
                 .sideways
                 .map(|by| Command::Change(ChangeCommand::Sideways { by }))
                 .into_iter()
                 .chain(selected)
+                .chain(picked)
                 .collect();
-            return match komrade_hq::draw(
-                source, args.size, commands, args.keys, then, args.drag, into,
-            ) {
+            let before = komrade_hq::Before {
+                commands,
+                keys: args.keys,
+                then,
+                then_keys: args.then_keys,
+                drag: args.drag,
+            };
+            return match komrade_hq::draw(source, args.size, before, into) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
                     eprintln!("komrade_hq: {error:?}");

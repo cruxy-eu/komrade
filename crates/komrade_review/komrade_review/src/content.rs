@@ -7,7 +7,7 @@ use crate::files::ChangeFiles;
 use crate::forge_content::{ContentNow, LastSaid};
 use crate::marks::{FileMarks, ReadState};
 use crate::pull_request::PullRequestSummary;
-use crate::review_log::{Sits, Stands, Thread};
+use crate::review_log::{ReplyWaits, Sits, Stands, Thread};
 use crate::source::Source;
 use crate::vocabulary::{BranchName, CommitId, Timestamp};
 
@@ -48,6 +48,8 @@ pub enum ChangeThreads {
 pub struct ThreadNow {
     pub thread: Thread,
     pub stands: Stands,
+    /// None without a reply of mine that was not sent.
+    pub reply_waits: Option<ReplyWaits>,
     /// None while its file is not read.
     pub sits: Option<Sits>,
 }

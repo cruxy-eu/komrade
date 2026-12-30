@@ -25,7 +25,8 @@ use komrade_hq_mail::{MailCommand, MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
 use komrade_hq_replies::{RepliesInput, ReplyCommand};
 use komrade_hq_shell::{
-    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast, ToastTone,
+    Connection, Focus, NewSession, Refusal, Screen, ShellCommand, Tab, TabCommand, Toast,
+    ToastButton, ToastTone,
 };
 use komrade_hq_start::{ButtonView, Field, FormView, StartCommand, StartView};
 use komrade_hq_terminal::{End, Stand, TerminalCommand, TerminalInput};
@@ -66,6 +67,9 @@ use komrade_workspaces_api::{
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
+
+#[path = "follow/stamps.rs"]
+mod stamps;
 
 /// No agent runs the app.
 struct NoAgentAsks;
@@ -1560,7 +1564,13 @@ async fn a_refused_adoption_says_why_in_the_words_of_the_daemon_and_an_unkept_se
 
         let toast = said_of_an_adoption(plane).await;
         assert_eq!((toast.tone, toast.reason), (tone, says));
-        assert_eq!(toast.button.map(|button| button.copies), copies);
+        assert_eq!(
+            toast.button.map(|button| match button {
+                ToastButton::Copies(button) => button.copies,
+                ToastButton::Shows { label } => panic!("it copies, and is not {label}"),
+            }),
+            copies
+        );
         let path = DIRECTORY.into();
         assert_eq!(
             adoptions.recv().await,
@@ -2669,7 +2679,7 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
     };
     app.take(Input::Replies(RepliesInput::Command(send)), nine());
 
-    let first = next_of(&mut app, &mut replies).await;
+    let first = next_of(&mut replies).await;
     assert_eq!(first.message, MessageReference::Id(message));
     assert_eq!(first.body.as_str(), "Yes");
     let id = first.request.as_str();
@@ -2684,28 +2694,15 @@ async fn a_reply_that_may_be_sent_goes_out_again_with_the_same_id() {
         chrono::Utc::now() + chrono::TimeDelta::hours(1),
     );
 
-    let second = next_of(&mut app, &mut replies).await;
+    let second = next_of(&mut replies).await;
     assert_eq!(second, first);
 }
 
-/// The next reply that reaches the daemon.
-async fn next_of(
-    app: &mut App,
-    replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>,
-) -> ReplyToMail {
-    let next = async {
-        loop {
-            tokio::select! {
-                reply = replies.recv() => return reply.expect("the daemon runs"),
-                arrived = app.inputs.next() => {
-                    let arrived = arrived.expect("the tasks run");
-                    app.take(arrived.input, arrived.at);
-                }
-            }
-        }
-    };
-    let next = tokio::time::timeout(PATIENCE, next).await;
-    next.expect("a reply")
+/// The next reply that reaches the daemon. What the tasks bring meanwhile stays where it is: the answer may be there
+/// already, and [`comes_back`] waits for it.
+async fn next_of(replies: &mut tokio::sync::mpsc::UnboundedReceiver<ReplyToMail>) -> ReplyToMail {
+    let next = tokio::time::timeout(PATIENCE, replies.recv()).await;
+    next.expect("a reply").expect("the daemon runs")
 }
 
 /// Takes what the tasks bring until something came of a reply.

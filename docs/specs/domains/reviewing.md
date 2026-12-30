@@ -269,6 +269,49 @@ A thread is a conversation on one place of a change: a part of a line, a line or
 It holds comments, and it is open or resolved.
 A comment can carry a **suggestion**: the lines it would put in place of the ones it is on.
 
+The first comment is mine, and what comes after it is a **reply**: words of mine, or of a session.
+
+- *Assumed*: **an agent's answer is in the thread, under its line, and not also in the mail.**
+  One answer is in one place, and each line has its own.
+  Until HQ shows threads it is [in the mail](#what-an-agent-does-with-stamps).
+  The mail is for what is about no single comment.
+- *Assumed*: **an answer resolves nothing.**
+  I resolve the thread, or write back, and then it waits for the agent again.
+- *Assumed*: **my reply goes with `⇧T`**, [as every comment of mine](#sending-stamps), and not at once.
+  I have one reply in a thread at most that was not sent, and another one changes it.
+- *Assumed*: **a thread that is resolved takes no reply of mine.**
+  I ask for it again instead.
+  When an agent resolves it while my reply waits, the reply is sent all the same, and the thread is open again: my words are never lost.
+  An agent that resolves it by the number of my reply has read that, and then it stays resolved.
+  I do not resolve a thread myself while a reply of mine waits there: I send it or take it off first.
+- *Assumed*: **a thread with a reply does not resolve itself.**
+  It is a conversation, so only an agent or I end it.
+- *Assumed*: **only I write suggestions.**
+  An agent changes the code itself.
+- *Assumed*: **a suggestion is on whole lines of the file as the change has it**, and not on old lines or on a part of a line.
+  It has at least one line and 4,000 characters at most: the stamp Delete takes code out.
+- *Assumed*: **a suggestion has no stamp**, and my words beside it when I have some.
+  On one place, the last of the two that I give takes the place of the other, and my words stay.
+- *Assumed*: **a suggestion never resolves itself**, also when its lines are in the file: the agent resolves it, or I do.
+- **A reply is words alone**: no stamp, and no place of its own.
+  It has a number as every comment does, and any number of a thread names it.
+- **What was never sent takes no reply.**
+  I change its words instead.
+- **A session replies only where it may [resolve](#what-an-agent-does-with-stamps).**
+  What it says twice in a row is there once, so a command whose answer was lost can run again.
+- **My reply stands after the answers that came before it was sent.**
+  When it goes out or I write it again, and answers came since, it moves below them and has a new number.
+- **A thread takes 100 replies at most**, and one has 4,000 characters, as my own words have.
+  The answers of sessions on one change have 200,000 characters together, and then a session is told to say the rest in the mail.
+  My replies do not count for that, so agents never use up what I can write.
+- **On a change that is gone, a session still replies, and I do not**: mine would not be sent.
+  One that I wrote before and did not send can be taken off there.
+- **The row of a change says how many of its threads wait for me**: a session had the last word there, and they are not resolved.
+  The number goes down when I reply or resolve, and not when I look, and it makes nothing unread.
+  It is there after a restart too, before anybody looks at the change.
+- **Where an agent reads what another one answered, it says that these are no words of mine.**
+  It reads the first comment, the last reply before mine and how many are left out.
+
 ### Stamps
 
 A stamp is a comment whose words are ready: I press one key, and the agent reads a whole sentence.
@@ -287,7 +330,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
 | **Overdone** | A change | This is more than the task needs. Do the same with less: fewer lines, no extra layer, no case that cannot happen. |
 | **Rename** | A change | The name here is wrong or unclear. Choose one that says what it is, and use it everywhere. |
 | **Test** | A change | Is this tested? If it is, name the test. If not, write one that fails without it. |
-| **Why?** | Words | Why is this here, and why in this way? Answer in a few sentences. Do not change it. |
+| **Why?** | Words | Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it. |
 | **Prove it** | Words | Show that this works. Run it, and say what you ran and what came out. Change nothing. |
 | **Keep** | Nothing | This is right. Leave it as it is while you change the rest. |
 
@@ -424,6 +467,7 @@ The comments of the draft that have no stamp go along.
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
 - *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent for [no report](#what-an-agent-does-with-stamps).
+  It [wakes an agent that is idle](walkie-talkie.md#who-is-woken), because I wrote it.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
@@ -439,6 +483,7 @@ Read all of them before you begin. When a check shows only the start of this mes
 Do what each of them says, and change nothing else. Skip what is resolved already.
 Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
 Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
+Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
     | let data = self.feed.snapshot();
@@ -451,7 +496,7 @@ Reply only when there is something to say, once and at the end: what they ask yo
     | if self.waiting.len() == self.limit {
     |     return Err(BacklogFull);
     | }
-    Why is this here, and why in this way? Answer in a few sentences. Do not change it.
+    Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it.
     I said: does anyone ever reach this
 ```
 
@@ -459,6 +504,7 @@ Reply only when there is something to say, once and at the end: what they ask yo
   Finishing the review later hands over only what was not sent yet.
 - **Review keeps what is on its way**: the [request](walkie-talkie.md#requests-that-can-be-sent-twice), the text and the address, before anything goes.
   None of the three changes any more, whatever happens to the code or to the draft.
+- **The first line of the text is the subject of the message**, and the rest its body.
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
   A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
@@ -467,9 +513,13 @@ Reply only when there is something to say, once and at the end: what they ask yo
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
   That needs neither the files nor the pull request, so it can end after that was closed.
+  It needs no workspace either: it goes to the address that it was taken for, because only the mail knows whether it went before.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
+- **One comment whose file cannot be read holds up the message of its change**, because nobody knows where it is now.
+  The app shows it in [the list](hq.md#the-list-of-stamps), where I can take it off.
+  The other changes of the workspace go all the same.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
   The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
@@ -478,10 +528,11 @@ Reply only when there is something to say, once and at the end: what they ask yo
 
 ### What an agent does with stamps
 
-**It does what a stamp asks, and marks it resolved**, as any review comment.
+**It does what a stamp asks, and marks it resolved**, as any review comment, unless the stamp asks for an answer.
 I see that in the code, so a stamp has no answer of its own.
 
-- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and resolves the stamp.
+- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and leaves the stamp open.
+  I resolve it when I have read the answer.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
 - *Assumed*: **all of that is one text**, the reply to that message.
@@ -490,6 +541,8 @@ I see that in the code, so a stamp has no answer of its own.
   It names the change by its repository and its branch, so it needs no pull request.
   When the name of the branch has a character that does not show, the message says so in place of the command, and I resolve what it did: what stood there would name another branch.
   The number is the one that the comment has in the [review log](#review-log), so it stays the same in every message about that change.
+  No other comment ever has it, also when the branch went and came back.
+  An agent that names one that is not there any more hears that nothing is left to do for it.
 - *Assumed*: **a session resolves only what was sent to it or to its workspace**, and what is [on its way](#stamps) there too.
   Any session of the workspace may, so another one can go on with the work.
   The log keeps the address that each comment was sent to.
@@ -690,7 +743,7 @@ Everything I wrote about one change.
 |---|---|
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
-| **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
+| **Entities** | `Review`, `Thread`, `Comment` and `Reply`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
 | **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
 | **Store** | `ReviewStore`: list which logs are kept, load one root, save one root, note since when its change is gone, remove one root. |
 
@@ -703,7 +756,8 @@ Invariants:
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
 - A review, a thread and a comment keep their numbers, and a number is not used again.
-- A comment has a stamp, a text or both.
+- A comment has a stamp, a text or both, and a reply has a text.
+  A thread that was not sent has none, and one reply of mine at most waits to be sent.
 - One place has one stamp at most that was not sent.
   There are two when the mail refused one and its place has another one by then, because neither may be lost.
 - One request is on its way at most, and it does not change until it ended.
@@ -724,7 +778,9 @@ A log is small, so loading and saving it whole costs nothing that matters.
 - **It is saved at the speed I type.**
   One comment is one save of one small root.
 - **A log ends with its change.**
-  It is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  What I wrote is dropped when the change has been gone for `review.keep_marks`, so no log grows for years.
+  Only its last numbers stay, for good: when the branch comes back, an old message to an agent names no new comment.
+  Of a log that cannot be read they are lost too.
   Whether it is gone goes by [the rule of the marks](#where-marks-are-kept): only once review can tell.
   It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
 - **What I do is said to be there once it is kept**, and not before.
@@ -732,7 +788,8 @@ A log is small, so loading and saving it whole costs nothing that matters.
   Only what resolves by itself stays without that, as it does so again after a restart.
 
 It stops being fine when something writes into a log faster than a person does, or when a branch lives for years and collects reviews all that time.
-Agents that answer in threads, or orchestration that writes its own notes there, would be the first.
+Orchestration that writes its own notes there would be the first.
+Agents that answer in threads are held by the [most that their answers on a change have together](#threads), which bounds what a log grows by without me.
 The thread then becomes a root of its own, and the log keeps what must stay together: the reviews, and which of them is the draft.
 Nothing outside review would notice, because the store is the only thing that changes shape.
 

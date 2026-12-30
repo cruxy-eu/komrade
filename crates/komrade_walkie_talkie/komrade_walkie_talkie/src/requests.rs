@@ -11,10 +11,11 @@ use komrade_kernel::{
 
 use crate::addresses::FindAddressError;
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
-use crate::delivery::{Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
+use crate::delivery::{AgentRuns, Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
 use crate::message::{Kind, Message};
 use crate::scope::Scope;
 use crate::text::{Body, ReplyBody, Subject};
+use crate::waking::{WaitToWake, Wake};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Who asks, as it was proven.
@@ -44,6 +45,14 @@ pub enum Request {
         addresses: AddressesAsOf,
     },
     Printed(DeliveryPrinted),
+    /// Whether an agent that rests begins a turn for its mail. It takes none.
+    Wake {
+        wait: WaitToWake,
+        /// What [`waits_to_wake`](crate::WalkieTalkie::waits_to_wake) said before the addresses were asked for.
+        addresses: AddressesAsOf,
+    },
+    /// Whether mail that is worth a turn waits for a session. It takes none, and wakes nobody.
+    IsWorthATurn,
     List(ListSafehouses),
     Read(Reference),
     /// The messages of a scope one after the other, for me alone. It marks nothing.
@@ -62,6 +71,8 @@ pub enum Answer {
     Delivered(Result<Delivery, DeliveryError>),
     /// To [`Request::Printed`], also when nothing is known of that delivery any more.
     PrintedNoted,
+    Woken(Result<Wake, DeliveryError>),
+    IsWorthATurn(Result<bool, CheckError>),
     Listed(Result<ListedSafehouses, ListError>),
     Read(Result<ReadSafehouse, ReadError>),
     Heard(Result<HeardMail, HearError>),
@@ -135,6 +146,19 @@ pub struct Sent {
     /// Whom it is for, in full.
     pub to: Address,
     pub reaches: Reaches,
+    /// The session that reads it, when it [reaches](Reaches::Session) one.
+    pub reader: Option<SessionId>,
+}
+
+impl Sent {
+    /// The same, once it is known whether an agent runs in the session of its [`reader`](Self::reader).
+    pub fn where_agent(mut self, runs: &AgentRuns) -> Self {
+        self.reaches = match (self.reaches, runs) {
+            (Reaches::Session(session), AgentRuns::No) => Reaches::NoAgent(session),
+            (reaches, AgentRuns::Yes | AgentRuns::No | AgentRuns::NotKnown { .. }) => reaches,
+        };
+        self
+    }
 }
 
 /// Who reads a message that was sent.
@@ -142,6 +166,8 @@ pub struct Sent {
 pub enum Reaches {
     Me,
     Session(SessionAddress),
+    /// The session is there and no agent runs in it, so it waits for one that starts there.
+    NoAgent(SessionAddress),
     /// The session that it is for ended, so I alone can read it.
     SessionEnded(SessionAddress),
     /// The session that it is for has no address now, and reads its mail once it has one again.

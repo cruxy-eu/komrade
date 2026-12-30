@@ -16,12 +16,14 @@ pub fn description(waiting: Waiting, terminals: Terminals) -> String {
         questions,
         permissions,
         logins,
+        not_woken,
         others,
     } = waiting;
     let counted = [
         (questions, "question", "questions"),
         (permissions, "permission", "permissions"),
         (logins, "login", "logins"),
+        (not_woken, "agent not woken", "agents not woken"),
         (others, "agent waits", "agents wait"),
     ];
     let parts = counted.into_iter().filter(|(count, ..)| *count > 0);
@@ -70,13 +72,14 @@ mod tests {
             questions: 2,
             permissions: 1,
             logins: 0,
+            not_woken: 1,
             others: 1,
         };
 
-        assert_eq!(number(waiting), "4");
+        assert_eq!(number(waiting), "5");
         assert_eq!(
             description(waiting, Terminals::Known),
-            "2 questions, 1 permission, 1 agent waits"
+            "2 questions, 1 permission, 1 agent not woken, 1 agent waits"
         );
     }
 }

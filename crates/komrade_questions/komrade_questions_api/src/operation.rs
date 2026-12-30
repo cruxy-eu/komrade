@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AnsweredWhere, Asked, Facts, How, OpenQuestion, Over, Part, PartGiven, Question, Questions,
-    ReadLog, Sent, Standing, Timestamp,
+    ReadLog, ReadQuestion, Sent, Standing, Timestamp,
 };
 
 /// Any operation of the questions, as one value: what a server reads.
@@ -19,6 +19,7 @@ pub enum QuestionsOperation {
     DialogEnded(DialogEnded),
     Answer(Answer),
     ReadLog(ReadLog),
+    ReadQuestion(ReadQuestion),
 }
 
 impl AnyOperation for QuestionsOperation {
@@ -31,6 +32,7 @@ impl AnyOperation for QuestionsOperation {
         DialogEnded::NAME,
         Answer::NAME,
         ReadLog::NAME,
+        ReadQuestion::NAME,
     ];
 }
 

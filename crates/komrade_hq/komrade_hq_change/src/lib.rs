@@ -23,7 +23,10 @@
 //! | [`HIGHLIGHTED_UP_TO_LINES`] | How long a diff may be and still get the colours of its syntax. |
 //! | [`Selection`], [`CodePoint`], [`Side`], [`Press`], [`Gesture`] | What I selected of the code: from one row and column to another, on one side, and the text it holds, which [`ChangeEvent::Copied`] carries. [`bytes`] and [`column`] go between the columns of a line and its bytes. |
 //! | [`UnseenLines`], [`DiffStyle`] | The lines of a file that are new since my last look, and how I want a diff laid out. |
-//! | [`COMMANDS`] | The commands of the change by their names, with their keys and when each can be done. |
+//! | [`StampView`], [`OnLine`], [`on_line`], [`at_the_numbers`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
+//! | [`Write`], [`Wrote`], [`NotWritten`] | What review is asked to do with that, one thing after the other, and what came of it. |
+//! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
+//! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
 //! | [`overview`] | What a forge says of a pull request in full, and where I am in it: its state, its commands and its words. |
 //! | [`prose`] | What somebody wrote in Markdown, as blocks to draw. |
@@ -61,15 +64,20 @@
 
 mod all_files;
 mod commands;
+mod drafting;
 mod every;
 mod files;
 pub mod fixtures;
 mod generated;
+mod list;
 mod options;
 pub mod overview;
 pub mod prose;
 mod selection;
+mod sending;
 mod side;
+mod stamping;
+mod stamps;
 mod state;
 mod tree;
 mod view;
@@ -79,20 +87,28 @@ pub mod words;
 pub mod ui;
 
 pub use all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Jump, Part, Place, StuckHead};
-pub use commands::COMMANDS;
+pub use commands::{COMMANDS, STAMPS};
+pub use drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
+pub use list::{
+    Agents, ListAt, ListCommand, ListRow, ListWords, Picked, RowPlace, RowStands, StampList,
+    StampRow, StampedFile, StampsView,
+};
 pub use options::{ChangeOptions, DiffScope, FileTree};
-pub use selection::{CodePoint, Gesture, Press, Selection, Side, bytes, column};
+pub use selection::{
+    CodePoint, DRAGS_FROM, Gesture, Press, Selection, Side, bytes, column, is_a_drag,
+};
 pub use side::{ChangedView, FilesMessage, Listing, SideNote, SideView};
+pub use stamps::{Asks, Covers, NoPlace, OnLine, StampView, Strength, at_the_numbers, on_line};
 pub use state::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, Subject,
 };
 pub use tree::{FolderPath, FolderView, Holds, TreeRow, TreeView, UnchangedFile};
 pub use view::{
-    About, ChangeHead, ChangePart, ChangeView, ChecksMark, ClickedLine, Code, CodeCell, CodeRow,
-    DEFAULT_BRANCHES, DiffKey, DiffView, Extent, FileHead, FileView, FilesView, Fold, Gutter,
-    HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, Syntax,
+    About, Acted, ChangeHead, ChangePart, ChangeView, ChecksMark, ClickedLine, Code, CodeCell,
+    CodeRow, DEFAULT_BRANCHES, DiffKey, DiffView, Extent, FileHead, FileView, FilesView, Fold,
+    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, Syntax, WordsField,
 };
 
 /// The words of a diff that the view is made of: they are `komrade_review_diff`'s.

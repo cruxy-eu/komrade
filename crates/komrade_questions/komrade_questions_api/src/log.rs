@@ -56,6 +56,38 @@ pub enum Keeping {
     Unknown,
 }
 
+/// `read-question`: one question of the decision log. It is refused to a session.
+///
+/// `{ "operation": "read-question", "id": "q-4k2m9x7a…" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadQuestion {
+    pub id: QuestionId,
+}
+
+impl Operation for ReadQuestion {
+    type Feature = Questions;
+    const NAME: &'static str = "read-question";
+    type Answer = Over;
+    type Error = ReadQuestionError;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum ReadQuestionError {
+    #[error("the decision log is for the user alone")]
+    NotYours,
+    #[error("`{id}` is not in the decision log")]
+    NotInIt { id: QuestionId },
+    /// It is over, and what is kept of it is nothing that the daemon reads.
+    #[error("`{id}` is in the decision log, and cannot be read: {reason}")]
+    Unreadable { id: QuestionId, reason: String },
+    #[error("the decision log could not be read: {reason}")]
+    NotRead { reason: String },
+    #[error("the daemon refused to read it, for a reason that this komrade does not know")]
+    #[serde(other)]
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "error", rename_all = "kebab-case")]
 pub enum ReadLogError {

@@ -25,9 +25,9 @@ use komrade_control_server::{
 };
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
-    Asker, Askers, Couriers, Input, InsteadOf, Keeping, KeptQuestion, Letter, LetterId, Mailed,
-    Now, Output, QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent, Reaches,
-    Replied, StillAsks, Waited, Watched,
+    Asker, Askers, Couriers, Input, InsteadOf, Keeping, KeptQuestion, Letter, LetterId, LogRow,
+    Mailed, Now, Output, QuestionRef, QuestionStoreError, QuestionStores, Questions,
+    QuestionsConfig, QuestionsEvent, Reaches, Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -376,6 +376,21 @@ impl QuestionsServer {
             (None, None) => Err(api::ReadLogError::Unknown),
         }
     }
+
+    async fn read_question(
+        &self,
+        read: api::ReadQuestion,
+    ) -> Result<api::Over, api::ReadQuestionError> {
+        let api::ReadQuestion { id } = read;
+        match self.log.one(id.clone()).await {
+            Ok(Some(LogRow::Over(over))) => Ok(wire::over(&over)),
+            Ok(Some(LogRow::Unreadable { id, reason })) => {
+                Err(api::ReadQuestionError::Unreadable { id, reason })
+            }
+            Ok(None) => Err(api::ReadQuestionError::NotInIt { id }),
+            Err(QuestionStoreError { reason }) => Err(api::ReadQuestionError::NotRead { reason }),
+        }
+    }
 }
 
 type Referred = Pin<Box<dyn Future<Output = Vec<QuestionRef>> + Send>>;
@@ -621,6 +636,7 @@ impl FeatureServer for QuestionsServer {
             | QuestionsOperation::DialogEnded(_)
             | QuestionsOperation::Answer(_)
             | QuestionsOperation::ReadLog(_)
+            | QuestionsOperation::ReadQuestion(_)
             | QuestionsOperation::TookAnswer(_)
             | QuestionsOperation::FindQuestion(_) => WhenStopped::Finishes,
         }
@@ -685,6 +701,12 @@ impl FeatureServer for QuestionsServer {
             // It has what every agent asked, as the list has.
             (QuestionsOperation::ReadLog(_), Actor::Session { .. }) => {
                 Reply::of::<api::ReadLog>(Err(api::ReadLogError::NotYours))
+            }
+            (QuestionsOperation::ReadQuestion(read), Actor::Me) => {
+                Reply::of::<api::ReadQuestion>(self.read_question(read).await)
+            }
+            (QuestionsOperation::ReadQuestion(_), Actor::Session { .. }) => {
+                Reply::of::<api::ReadQuestion>(Err(api::ReadQuestionError::NotYours))
             }
         }
     }

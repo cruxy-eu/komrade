@@ -129,6 +129,9 @@ pub enum ReviewEvent {
     ChangeSeen { change: ChangeId, seen: CommitRange },
     /// I took the seen mark of the change away, which was at `seen`: everything in it is new again.
     ChangeMarkedUnseen { change: ChangeId, seen: CommitRange },
+    /// So many threads of the change wait for me now, `answered` by a session and not resolved. It says so once each time
+    /// the number is another one, also for what was kept in a run before.
+    ThreadsAnswered { change: ChangeId, answered: usize },
     /// I viewed the file at `path` as the change has it now.
     FileViewed { change: ChangeId, path: String },
     /// I took the viewed mark of the file at `path` away.

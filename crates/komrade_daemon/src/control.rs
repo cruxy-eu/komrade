@@ -606,6 +606,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeSeen { .. }
             | ReviewEvent::ChangeMarkedUnseen { .. }
             | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::ThreadsAnswered { .. }
             | ReviewEvent::FileMarkedUnviewed { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
@@ -644,8 +645,12 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 }
             }
             // For whoever tells me of it: a window follows the sessions themselves.
-            SessionsEvent::SessionStarted { .. } | SessionsEvent::SessionStatusChanged { .. } => {}
-            // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.
+            SessionsEvent::SessionStarted { .. } => {}
+            SessionsEvent::SessionStatusChanged { session, .. } => {
+                if let Some(mail) = mounted.mail.get() {
+                    mail.agent_changed(session.id);
+                }
+            }
             // The tree tells of a workspace before the sessions are in it.
             SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => {
                 if let Some(mail) = mounted.mail.get() {
@@ -658,6 +663,12 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             WalkieTalkieEvent::MessageSent(_)
             | WalkieTalkieEvent::MessageArrived(_)
             | WalkieTalkieEvent::MessageHandedOver { .. } => {}
+            // When it is lost, the list names the agent until it looks again, within 30 seconds.
+            WalkieTalkieEvent::AgentWentOn { .. } => {
+                if let Some(questions) = mounted.questions.get() {
+                    questions.agents_changed();
+                }
+            }
         },
         // For whoever comes: a notification. The decision log hangs on no event, which may be lost: the questions keep it.
         FeatureEvent::Questions(
@@ -826,6 +837,10 @@ async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
                 ReceiveError::Missed { events } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
                     mounted.record(Some(entries.missed(*events)));
+                    // Any of them may have changed who reads whose mail, or may have ended the turn of an agent.
+                    if let Some(mail) = mounted.mail.get() {
+                        mail.addresses_changed();
+                    }
                 }
                 ReceiveError::Ended => return,
             },
@@ -1926,6 +1941,18 @@ pub(crate) mod tests {
         fn stores(&self) -> &Self {
             self
         }
+
+        fn config(&self) -> komrade_walkie_talkie::MailConfig {
+            // No test waits to see that nobody asks for an agent.
+            let delivery = komrade_walkie_talkie::DeliveryLimits {
+                asks_within: chrono::TimeDelta::zero(),
+                ..komrade_walkie_talkie::DeliveryLimits::default()
+            };
+            komrade_walkie_talkie::MailConfig {
+                delivery,
+                ..komrade_walkie_talkie::MailConfig::default()
+            }
+        }
     }
 
     /// The project `widgets` in `dir`, with a clone and a worktree that a session was started for before, which is
@@ -2166,6 +2193,303 @@ pub(crate) mod tests {
         assert!(served.kept_once(|_| true).await.is_empty());
     }
 
+    /// Those who ask on this daemon, each look at them told with how many could not be woken.
+    struct Looks(AskersHere, mpsc::UnboundedSender<usize>);
+
+    impl komrade_questions::Askers for Looks {
+        async fn still_asks(
+            &self,
+            asker: &komrade_questions::Asker,
+        ) -> komrade_questions::StillAsks {
+            self.0.still_asks(asker).await
+        }
+
+        async fn refs(
+            &self,
+            address: Option<&komrade_kernel::SessionAddress>,
+        ) -> Vec<komrade_questions::QuestionRef> {
+            self.0.refs(address).await
+        }
+
+        async fn in_terminals(
+            &self,
+        ) -> Result<komrade_questions::SeenInTerminals, komrade_questions::AskersError> {
+            let seen = self.0.in_terminals().await?;
+            let not_woken = seen.all.iter();
+            let not_woken = not_woken.filter(|it| it.on == komrade_questions::StandsStillOn::Mail);
+            self.1.send(not_woken.count()).unwrap();
+            Ok(seen)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_agent_that_could_not_be_woken_is_on_the_list_until_it_goes_on_and_no_longer() {
+        use komrade_control_server::FeatureServer as _;
+        use komrade_sessions_client::{AgentCli, AgentEvent, AgentState, ReportAgent, Speaker};
+        use komrade_walkie_talkie::{
+            AgentProcess, Kind, Moment, SendMessage, TakeDelivery, Takes, Turn,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        served.adopt_by_hand().await;
+        let id = komrade_session::SessionId::from("a1b2c3d4");
+        let report = |order, event| ReportAgent {
+            session: id.clone(),
+            cli: AgentCli::Claude,
+            run: "run-1".to_owned(),
+            process: Some(100),
+            at: nine(),
+            order,
+            conversation: Some("7c41e0b2".to_owned()),
+            event,
+        };
+        let became = |status| AgentEvent::Became {
+            status,
+            who: Speaker::Agent,
+        };
+        // This daemon hears of no one who waits for the agent, as after a restart.
+        for report in [
+            report(1, AgentEvent::Started),
+            report(2, became(AgentState::Working)),
+            report(3, became(AgentState::Done)),
+        ] {
+            served.sessions.report_agent(report).await.unwrap().unwrap();
+        }
+        let token = served.sessions.take_session_token(id.clone()).await;
+        let address = token.unwrap().unwrap().address;
+        let mail = served.mounted.mail.get().unwrap();
+        let message = SendMessage {
+            request: komrade_walkie_talkie::RequestId::new("request-1").unwrap(),
+            to: address.clone().unwrap().to_string(),
+            near: None,
+            kind: Kind::Note,
+            subject: komrade_walkie_talkie::Subject::new("The build is green").unwrap(),
+            body: komrade_walkie_talkie::Body::default(),
+            within: None,
+        };
+        mail.send(message).await.unwrap().unwrap();
+
+        let (looks, mut looked) = mpsc::unbounded_channel();
+        let askers = AskersHere {
+            mounted: Arc::clone(&served.mounted),
+        };
+        let config = komrade_questions::QuestionsConfig {
+            look_every: std::time::Duration::from_secs(3_600),
+            ..komrade_questions::QuestionsConfig::default()
+        };
+        let started = QuestionsServer::start(
+            Looks(askers, looks),
+            komrade_questions_server::NoMail,
+            komrade_questions::MemoryQuestionStore::new(),
+            config,
+            RunId::from_random_bits(7),
+        );
+        let (questions, _events) = started.await.unwrap();
+        served.mounted.questions.get_or_init(|| questions.clone());
+        questions.followers_changed(1);
+        let mut looks_until = async |expected| {
+            let looks = async { while looked.recv().await.unwrap() != expected {} };
+            let in_time = tokio::time::timeout(LONG_ENOUGH, looks).await;
+            in_time.expect("the list looks again at once");
+        };
+        looks_until(1).await;
+
+        let take = TakeDelivery {
+            agent: AgentProcess {
+                run: "run-1".to_owned(),
+                process: 100,
+            },
+            turn: Turn {
+                conversation: "7c41e0b2".to_owned(),
+                prompt: "mine".to_owned(),
+            },
+            moment: Moment::Prompt,
+            takes: Takes::Mail,
+            order: 4,
+            characters: 9_000,
+        };
+        let asks = komrade_walkie_talkie_server::SessionAsks {
+            id: id.clone(),
+            address,
+        };
+        served
+            .sessions
+            .report_agent(report(4, became(AgentState::Working)))
+            .await
+            .unwrap()
+            .unwrap();
+        mail.take_delivery(asks, take).await.unwrap().unwrap();
+
+        looks_until(0).await;
+    }
+
+    /// No command of the agent waits, so each answer goes as mail, and nothing else tells the agent that it is there.
+    #[tokio::test]
+    async fn an_answer_that_goes_as_mail_wakes_its_agent_and_so_does_one_that_i_changed() {
+        use komrade_control_api::Actor;
+        use komrade_control_server::FeatureServer as _;
+        use komrade_questions_api::{
+            Answer, AnsweredWhere, Ask, Asked, Choice, Facts, Part, PartGiven, Pick, QuestionText,
+            QuestionsOperation, Standing,
+        };
+        use komrade_sessions_client::{AgentCli, AgentEvent, AgentState, ReportAgent, Speaker};
+        use komrade_walkie_talkie_client::{
+            AgentProcess, Delivery, DeliveryPrinted, Moment, TakeDelivery, Takes, Turn, WaitToWake,
+            Wake, WalkieTalkieClient,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        served.adopt_by_hand().await;
+        let id = komrade_session::SessionId::from("a1b2c3d4");
+        let conversation = || "7c41e0b2".to_owned();
+        let report = async |order, event| {
+            let report = ReportAgent {
+                session: id.clone(),
+                cli: AgentCli::Claude,
+                run: "run-1".to_owned(),
+                process: Some(100),
+                at: nine(),
+                order,
+                conversation: Some(conversation()),
+                event,
+            };
+            served.sessions.report_agent(report).await.unwrap().unwrap();
+        };
+        let became = |status| AgentEvent::Became {
+            status,
+            who: Speaker::Agent,
+        };
+        report(1, AgentEvent::Started).await;
+        let taken = served.sessions.take_session_token(id.clone()).await;
+        let taken = taken.unwrap().unwrap();
+        let configuration = ControlClientConfiguration {
+            token: Some(taken.token),
+            ..ControlClientConfiguration::new(served.socket.clone())
+        };
+        let mail = WalkieTalkieClient::new(ControlClient::new(configuration).unwrap());
+        let agent = || AgentProcess {
+            run: "run-1".to_owned(),
+            process: 100,
+        };
+
+        let config = QuestionsConfig {
+            mailed_after: std::time::Duration::from_millis(1),
+            ..QuestionsConfig::default()
+        };
+        let started = QuestionsServer::start(
+            AskersHere {
+                mounted: Arc::clone(&served.mounted),
+            },
+            CouriersHere {
+                mounted: Arc::clone(&served.mounted),
+            },
+            komrade_questions::MemoryQuestionStore::new(),
+            config,
+            RunId::from_random_bits(7),
+        );
+        let (questions, _events) = started.await.unwrap();
+        let question: komrade_kernel::QuestionId =
+            "q-4k2m9x7ab8c1d5e0f3g6h2j9k4m7n1p8".parse().unwrap();
+        let choice = |answer: &str| Choice {
+            answer: QuestionText::new(answer),
+            leads_to: None,
+        };
+        let ask = Ask {
+            id: question.clone(),
+            speaker: komrade_questions_api::Speaker {
+                run: "run-1".to_owned(),
+                process: Some(100),
+                helper: None,
+                prompt: None,
+                order: 2,
+            },
+            standing: Standing::WorksOn,
+            asked: Asked::Choice {
+                parts: vec![Part {
+                    text: QuestionText::new("Which colour?"),
+                    title: None,
+                    background: None,
+                    choices: vec![choice("Red"), choice("Blue")],
+                    advice: None,
+                    pick: Pick::One,
+                    is_cut: false,
+                }],
+            },
+            facts: Facts::default(),
+            asked_at: nine(),
+            answered: AnsweredWhere::Here,
+            ticket: None,
+        };
+        let its = Actor::Session {
+            id: id.clone(),
+            address: taken.address,
+        };
+        questions.carry_out(its, QuestionsOperation::Ask(ask)).await;
+
+        let mut told = Vec::new();
+        let mut instead_of = None;
+        for (turn, number) in [(1, 2), (2, 1)] {
+            report(turn * 10, became(AgentState::Working)).await;
+            report(turn * 10 + 1, became(AgentState::Done)).await;
+            let wait = WaitToWake {
+                agent: agent(),
+                conversation: conversation(),
+                since: turn * 10 + 1,
+            };
+            let answer = Answer {
+                id: question.clone(),
+                given: vec![PartGiven {
+                    answers: [number].into(),
+                    words: None,
+                }],
+                instead_of,
+            };
+            let answers = questions.carry_out(Actor::Me, QuestionsOperation::Answer(answer));
+            let (woken, _) = tokio::join!(mail.wait_to_wake(&wait), answers);
+            assert!(matches!(woken, Ok(Ok(Wake::Now { .. }))), "{woken:?}");
+
+            report(turn * 10 + 2, became(AgentState::Working)).await;
+            let take = |moment, order| TakeDelivery {
+                agent: agent(),
+                turn: Turn {
+                    conversation: conversation(),
+                    prompt: format!("prompt-{turn}"),
+                },
+                moment,
+                takes: Takes::Mail,
+                order,
+                characters: 9_000,
+            };
+            let first_hook = take(Moment::Prompt, turn * 10 + 3);
+            let handed = mail.take_delivery(&first_hook).await;
+            let Delivery::Mail(handed) = handed.unwrap().unwrap() else {
+                panic!("only the end of a turn is answered so")
+            };
+            told.extend(handed.messages.into_iter().map(|it| it.body));
+            let printed = DeliveryPrinted {
+                agent: agent(),
+                taken: turn * 10 + 3,
+                order: turn * 10 + 4,
+            };
+            mail.delivery_printed(&printed).await.unwrap().unwrap();
+            // It goes on, so it read that one, which wakes it no more.
+            let next = take(Moment::ToolBoundary, turn * 10 + 5);
+            mail.take_delivery(&next).await.unwrap().unwrap();
+
+            let list = questions.snapshot().await.unwrap().state;
+            let over = list.over(&question).expect("it went as mail");
+            instead_of = over.last_answer().map(|it| it.at);
+        }
+
+        let [first, changed] = told.as_slice() else {
+            panic!("each is handed over once: {}", told.len())
+        };
+        assert!(first.as_str().ends_with("2. Blue"));
+        assert!(changed.as_str().contains("does not count any more"));
+    }
+
     /// While it is remembered that nothing is unread, it is not even looked who asks.
     #[tokio::test]
     async fn the_mail_looks_again_when_a_session_may_read_that_of_another_workspace() {
@@ -2229,11 +2553,17 @@ pub(crate) mod tests {
             in_time.expect("the mail hears of it");
         };
 
-        for event in [
-            SessionsEvent::ConversationKept { id: id.clone() },
-            SessionsEvent::SessionsPlaced {
+        enum Told {
+            Event(Box<SessionsEvent>),
+            /// More than one listener keeps up with, and nothing of what the mail hears.
+            TooMany,
+        }
+        for told in [
+            Told::Event(Box::new(SessionsEvent::ConversationKept { id: id.clone() })),
+            Told::Event(Box::new(SessionsEvent::SessionsPlaced {
                 ids: vec![id.clone()],
-            },
+            })),
+            Told::TooMany,
         ] {
             // The adoption may be told of still.
             in_time(Box::pin(async {
@@ -2246,7 +2576,18 @@ pub(crate) mod tests {
             }))
             .await;
 
-            served.machine.context().tell(event);
+            match told {
+                Told::Event(event) => served.machine.context().tell(*event),
+                Told::TooMany => {
+                    let bus = MemoryBus::new(std::num::NonZeroUsize::MIN);
+                    let subscription = bus.subscribe().await.unwrap();
+                    for _ in 0..3 {
+                        let left = ReviewEvent::ChangeLeft { change: change() };
+                        bus.publish(FeatureEvent::Review(left)).await.unwrap();
+                    }
+                    tokio::spawn(follow_bus(subscription, Arc::clone(&served.mounted)));
+                }
+            }
 
             in_time(Box::pin(async {
                 while take(another).await != Err(DeliveryError::NotItsAgent) {

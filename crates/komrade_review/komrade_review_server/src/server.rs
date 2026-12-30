@@ -461,8 +461,12 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::RestoreComment(restore) => {
                 self.draft(&actor, Draft::Restore(restore)).await
             }
+            ReviewOperation::ReplyToThread(reply) => {
+                self.on_draft(Draft::Reply(reply, drafts::caller(actor)))
+                    .await
+            }
             ReviewOperation::ResolveThread(resolve) => {
-                self.on_draft(Draft::Resolve(resolve, drafts::resolver(actor)))
+                self.on_draft(Draft::Resolve(resolve, drafts::caller(actor)))
                     .await
             }
             ReviewOperation::ReopenThread(reopen) => {
@@ -940,16 +944,22 @@ impl<C: ReviewContext> Task<C> {
                 self.handle(Input::ChangeMarksNotLoaded).await;
             }
         }
-        match self.context.stores().review_logs().list().await {
-            Ok(logs) => self.handle(Input::ReviewLogsListed { logs }).await,
-            Err(error) => {
-                tracing::warn!(%error, "it could not be read which changes something was written about");
-            }
-        }
+        let logs = self.list_review_logs().await;
+        self.handle(logs).await;
         match self.context.stores().known_content().list().await {
             Ok(kept) => self.handle(Input::KnownContentListed { kept }).await,
             Err(error) => {
                 tracing::warn!(%error, "it could not be read of which pull requests something is kept");
+            }
+        }
+    }
+
+    async fn list_review_logs(&self) -> Input {
+        match self.context.stores().review_logs().list().await {
+            Ok(logs) => Input::ReviewLogsListed { logs },
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read which changes something was written about");
+                Input::ReviewLogsNotListed
             }
         }
     }
@@ -1227,13 +1237,17 @@ impl<C: ReviewContext> Task<C> {
                 let change = log.change().clone();
                 self.next.push_back(Input::ReviewLogSaved { change, saved });
             }
+            Output::ListReviewLogs => {
+                let logs = self.list_review_logs().await;
+                self.next.push_back(logs);
+            }
             Output::NoteReviewLogGone(log) => {
                 if let Err(error) = context.stores().review_logs().note_gone(&log).await {
                     tracing::warn!(change = %log.change, %error, "it could not be kept that a change is gone or back");
                 }
             }
-            Output::RemoveReviewLog(change) => {
-                if let Err(error) = context.stores().review_logs().remove(&change).await {
+            Output::EmptyReviewLog(change) => {
+                if let Err(error) = context.stores().review_logs().empty(&change).await {
                     tracing::warn!(%change, %error, "what was written about a change could not be removed");
                 }
             }
@@ -1261,9 +1275,9 @@ impl<C: ReviewContext> Task<C> {
                     let changes = self.review.changes();
                     let log = changes.review_log(&change).map(|(log, _)| log);
                     let stands = |thread: &Thread| match log {
-                        Some(log) => log.stands(thread),
+                        Some(log) => (log.stands(thread), log.reply_waits(thread)),
                         // It went with its change just now.
-                        None => Stands::NotSent,
+                        None => (Stands::NotSent, None),
                     };
                     let answer = drafts::answer(answer, stands);
                     // A client that went away takes no answer.

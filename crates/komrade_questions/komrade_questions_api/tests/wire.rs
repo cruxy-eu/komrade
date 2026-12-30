@@ -7,8 +7,8 @@ use komrade_questions_api::{
     Choice, DialogEnded, DialogOpened, EndedWith, Facts, FindQuestion, How, InTerminal, Keeping,
     LogPage, OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question,
     QuestionRef, QuestionText, QuestionsChange, QuestionsOperation, Reached, ReadLog, ReadLogError,
-    Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer, Undoing,
-    UnreadableQuestion, WaitForAnswer, Waited,
+    ReadQuestion, ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp,
+    TookAnswer, Undoing, UnreadableQuestion, WaitForAnswer, Waited,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -339,6 +339,7 @@ fn an_answer_names_the_one_that_it_takes_the_place_of_and_both_are_told() {
         changes: vec![
             change(Reached::Nobody),
             change(Reached::ItsSession),
+            change(Reached::ItsMailbox),
             change(Reached::NotYet),
         ],
     };
@@ -349,7 +350,7 @@ fn an_answer_names_the_one_that_it_takes_the_place_of_and_both_are_told() {
         "sent": sent_as_json,
         "how": { "is": "answered" },
         "at": AT,
-        "changes": [changed_to("nobody"), changed_to("its-session"), changed_to("not-yet")],
+        "changes": [changed_to("nobody"), changed_to("its-session"), changed_to("its-mailbox"), changed_to("not-yet")],
     }));
     let over = Box::new(over);
     is_written_as(
@@ -404,6 +405,7 @@ fn every_operation_is_one_that_a_server_reads() {
         "dialog-ended",
         "answer",
         "read-log",
+        "read-question",
     ];
     assert_eq!(QuestionsOperation::NAMES, names);
 }
@@ -596,6 +598,26 @@ fn the_log_is_read_in_parts_and_each_row_has_all_that_is_shown_of_it() {
 }
 
 #[test]
+fn one_question_of_the_log_is_read_by_its_id() {
+    let read = ReadQuestion { id: id() };
+    let json = json!({ "operation": "read-question", "id": ID });
+    is_asked_as(
+        &read,
+        &QuestionsOperation::ReadQuestion(read.clone()),
+        &json,
+    );
+
+    let error = ReadQuestionError::NotInIt { id: id() };
+    is_written_as(&error, &json!({ "error": "not-in-it", "id": ID }));
+    let error = ReadQuestionError::Unreadable {
+        id: id(),
+        reason: "it is kept as no text".to_owned(),
+    };
+    let json = json!({ "error": "unreadable", "id": ID, "reason": "it is kept as no text" });
+    is_written_as(&error, &json);
+}
+
+#[test]
 fn a_question_says_what_it_refers_to_and_a_kind_that_is_not_known_costs_nothing() {
     let asked = Question {
         refs: vec![
@@ -642,6 +664,13 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
         &json!({
             "change": "question-left",
             "over": with(&json!({ "how": { "is": "went-on" }, "at": AT })),
+        }),
+    );
+    is_written_as(
+        &left(How::InItsMailbox),
+        &json!({
+            "change": "question-left",
+            "over": with(&json!({ "how": { "is": "in-its-mailbox" }, "at": AT })),
         }),
     );
     let mut list = OpenQuestions::default();
@@ -698,6 +727,8 @@ fn what_a_later_version_says_is_read_all_the_same() {
     assert_eq!(read, Asked::Unknown);
     let read: How = serde_json::from_value(json!({ "is": "taken-back", "why": "…" })).unwrap();
     assert_eq!(read, How::Unknown);
+    let mail = serde_json::to_value(StandsStillOn::Mail).unwrap();
+    assert_eq!(mail, json!("mail"));
     let read: StandsStillOn = serde_json::from_value(json!("plan")).unwrap();
     assert_eq!(read, StandsStillOn::Unknown);
     let read: Waited = serde_json::from_value(json!({ "is": "later" })).unwrap();

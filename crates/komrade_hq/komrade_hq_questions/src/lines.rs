@@ -131,7 +131,7 @@ mod tests {
         let groups = |first| {
             [
                 Line::Group(Section::HoldsSomethingUp, first),
-                Line::Group(Section::StandsStill, 7),
+                Line::Group(Section::StandsStill, 8),
                 Line::Group(Section::CanWait, 1),
             ]
         };

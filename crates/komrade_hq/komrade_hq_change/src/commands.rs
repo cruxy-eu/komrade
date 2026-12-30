@@ -1,7 +1,9 @@
 //! The commands of a change by their names, with their keys, and what the palette offers of them.
 
-use komrade_hq_shell::{Group, Kind, Named, Offer, Page, Symbol, Then, Zoom};
+use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
+use komrade_review_api::StampKind;
 
+use crate::list::ListCommand;
 use crate::options::FileTree;
 use crate::state::{ChangeCommand, ChangeState};
 use crate::tree::TreeRow;
@@ -119,7 +121,120 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         },
     )
     .with_keys("⌘A", &["cmd-a"]),
+    Named::new(
+        "Send the stamps",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::Send,
+        |change: &ChangeState| code_in_front(change).is_some(),
+    )
+    .with_keys("⇧T", &["shift-t"]),
+    Named::new(
+        "The list of the stamps",
+        Group::Changes,
+        Kind::Often,
+        ChangeCommand::InTheList(ListCommand::Toggle),
+        |change: &ChangeState| code_in_front(change).is_some() && change.stamps().are_there,
+    ),
 ];
+
+/// The commands of the stamps. Their letters are theirs while a line is marked or code is selected, and do what they do
+/// anywhere else at any other time, so they are a table of their own.
+pub const STAMPS: &[Named<ChangeCommand, ChangeState>] = &[
+    stamp("Stamp: why?", StampKind::Why, "W", &["w"]),
+    stamp("Stamp: test", StampKind::Test, "T", &["t"]),
+    stamp("Stamp: keep", StampKind::Keep, "K", &["k"]),
+    stamp("Stamp: rename", StampKind::Rename, "R", &["r"]),
+    stamp("Stamp: bad", StampKind::Bad, "B", &["b"]),
+    stamp("Stamp: overdone", StampKind::Overdone, "O", &["o"]),
+    stamp("Stamp: delete", StampKind::Delete, "D", &["d"]),
+    stamp("Stamp: move", StampKind::Move, "M", &["m"]),
+    stamp("Stamp: prove it", StampKind::ProveIt, "P", &["p"]),
+    Named::new(
+        "Take the stamp off",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::TakeOff,
+        ChangeState::has_the_letters,
+    )
+    .with_keys("U ⌫", &["u", "backspace"]),
+    Named::new(
+        "Write my own words on the code",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::WriteWords,
+        ChangeState::has_the_letters,
+    )
+    .with_keys("C", &["c"]),
+];
+
+const fn stamp(
+    name: &'static str,
+    kind: StampKind,
+    caps: &'static str,
+    keys: &'static [&'static str],
+) -> Named<ChangeCommand, ChangeState> {
+    let command = ChangeCommand::Stamp { kind };
+    Named::new(
+        name,
+        Group::Changes,
+        Kind::Acts,
+        command,
+        ChangeState::has_the_letters,
+    )
+    .with_keys(caps, keys)
+}
+
+/// The command that `key` runs while the letters are those of the stamps.
+pub(crate) fn of_the_stamps(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "escape" => Some(ChangeCommand::EndSelection),
+        key => command_for(STAMPS, key, Focus::Tab),
+    }
+}
+
+/// The command that `key` runs in the list of the stamps. No letter does there what it does elsewhere.
+pub(crate) fn in_the_list(key: &str) -> Option<ChangeCommand> {
+    let command = match key {
+        "down" => ListCommand::Next,
+        "up" => ListCommand::Previous,
+        "enter" => ListCommand::Choose,
+        "backspace" | "u" => ListCommand::TakeOff,
+        "c" => ListCommand::WriteWords,
+        "escape" => ListCommand::Close,
+        "shift-t" => return Some(ChangeCommand::Send),
+        key if key.trim_start_matches("shift-").chars().count() == 1 => ListCommand::Nothing,
+        _ => return None,
+    };
+    Some(ChangeCommand::InTheList(command))
+}
+
+/// The same while I may go on typing words whose field closed by itself: only a key that is no text does something.
+pub(crate) fn in_the_list_while_i_type(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "down" | "up" | "escape" => in_the_list(key),
+        key if key.starts_with("cmd-") || key.starts_with("ctrl-") => in_the_list(key),
+        _ => Some(ChangeCommand::InTheList(ListCommand::Nothing)),
+    }
+}
+
+/// The same on the code: a key that is no text says first that I saw it, and does what it does from then on.
+pub(crate) fn on_the_code_while_i_type(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "down" | "up" | "left" | "right" | "escape" => Some(ChangeCommand::SeeTheFieldClosed),
+        key if key.starts_with("cmd-") || key.starts_with("ctrl-") => None,
+        _ => Some(ChangeCommand::InTheList(ListCommand::Nothing)),
+    }
+}
+
+/// The command that `key` runs in the field for my own words.
+pub(crate) fn in_the_field(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "enter" => Some(ChangeCommand::KeepWords),
+        "escape" => Some(ChangeCommand::LeaveWords),
+        _ => None,
+    }
+}
 
 /// What the window shows of the files of the change, while it shows some.
 fn files(change: &ChangeState) -> Option<&FilesView> {

@@ -208,6 +208,7 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::ChangeSeen { .. }
         | ReviewEvent::ChangeMarkedUnseen { .. }
         | ReviewEvent::FileViewed { .. }
+        | ReviewEvent::ThreadsAnswered { .. }
         | ReviewEvent::FileMarkedUnviewed { .. } => None,
     }
 }
@@ -358,7 +359,7 @@ fn of_mail(event: &WalkieTalkieEvent) -> Option<Happened> {
             })
         }
         // Both sides are this daemon, which said that it was sent.
-        WalkieTalkieEvent::MessageArrived(_) => None,
+        WalkieTalkieEvent::MessageArrived(_) | WalkieTalkieEvent::AgentWentOn { .. } => None,
         WalkieTalkieEvent::MessageHandedOver {
             message,
             to,

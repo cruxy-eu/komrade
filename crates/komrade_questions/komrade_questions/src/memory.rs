@@ -74,6 +74,16 @@ impl Held {
     fn is_readable(&self, id: &QuestionId) -> bool {
         !self.unreadable.contains(id)
     }
+
+    fn row(&self, over: &Over) -> LogRow {
+        match &over.question.id {
+            id if self.is_readable(id) => LogRow::Over(Box::new(over.clone())),
+            id => LogRow::Unreadable {
+                id: id.clone(),
+                reason: "a test made it so".to_owned(),
+            },
+        }
+    }
 }
 
 /// It is every store of the questions by itself.
@@ -124,14 +134,15 @@ impl QuestionStore for MemoryQuestionStore {
                 Some(position) => position + 1,
             },
         };
-        let row = |over: &&Over| match &over.question.id {
-            id if held.is_readable(id) => LogRow::Over(Box::new((*over).clone())),
-            id => LogRow::Unreadable {
-                id: id.clone(),
-                reason: "a test made it so".to_owned(),
-            },
-        };
-        let rows = log[from..].iter().take(most.saturating_add(1)).map(row);
-        Ok(Some(LogPage::first(most, rows.collect())))
+        let rows = log[from..].iter().take(most.saturating_add(1));
+        let rows = rows.map(|over| held.row(over)).collect();
+        Ok(Some(LogPage::first(most, rows)))
+    }
+
+    async fn over(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        let held = self.working()?;
+        let log = held.log();
+        let found = log.iter().find(|it| it.question.id == *id);
+        Ok(found.map(|over| held.row(over)))
     }
 }

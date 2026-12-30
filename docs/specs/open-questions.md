@@ -178,12 +178,16 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | When the letters are the stamps': with a marked line, a selection or the ring, and `V` only with the last two. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | How the marked line looks and what ends it. No key moves it, and a click on a stamp chooses that stamp. | [The marked line](domains/hq.md#the-marked-line) |
 | A selection ends when a push changes its lines, where it went to the nearest ones. | [Files](domains/hq.md#files) |
+| `⏎` keeps my words on the code and `esc` leaves them as they were. Going elsewhere keeps them. | [The marked line](domains/hq.md#the-marked-line) |
+| The colours of the stamps, and the letter `C` for words alone. | [Stamps on the code](domains/hq.md#stamps-on-the-code) |
 | The right button on the selection is about that, and elsewhere it is a click first. | [The ring](domains/hq.md#the-ring) |
 | The selection or the mark stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | A stamp is on one piece of one file, and not over several hunks. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | `U` and `⌫` resolve a stamp that was sent. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
+| Going to the code of a row closes the list. The words of a stamp that was sent do not change. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
+| Stamps go to the workspace unless I pick a session next to "Send", and that counts until the session is gone. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
 | Resolved stamps stay in the list under a folded line, with who did it. Opening one again makes a new stamp that names it. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |

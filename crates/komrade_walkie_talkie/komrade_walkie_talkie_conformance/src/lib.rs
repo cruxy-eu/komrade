@@ -13,7 +13,7 @@ use komrade_walkie_talkie::{
     Among, Body, Entry, Follows, Handed, Holder, InList, KeptSafehouse, Kind, LastMessage, LastOf,
     ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message,
     MessageSummary, NewMessage, Reader, RepliedTo, RequestId, Scope, ScopePage, Since, Subject,
-    Writer,
+    Wakes, Writer,
 };
 
 /// The store to check, made empty for each part of the check.
@@ -150,6 +150,11 @@ fn entry(of: &Message) -> Entry {
         safehouse: of.safehouse.clone(),
         from: of.from.clone(),
         by: of.by.clone(),
+        // Both, so that a store has to keep which it is.
+        wakes: match of.id.number().get() % 2 {
+            0 => Wakes::Nobody,
+            _ => Wakes::AnIdleAgent,
+        },
         position: of.id.number().get(),
     }
 }

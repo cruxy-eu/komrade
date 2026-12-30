@@ -248,19 +248,20 @@ fn chip(theme: &Theme) -> Div {
         .text_color(theme.text_2)
 }
 
-/// The type of a message.
-fn kind(kind: Kind, theme: &Theme) -> Div {
+/// The type of a message, when it is worth a tag.
+fn kind(kind: Kind, theme: &Theme) -> Option<Div> {
+    let word = words::kind(kind)?;
     let (soft, colour) = match kind {
         Kind::Note | Kind::Unknown => (theme.raised, theme.text_2),
         Kind::Escalation => (theme.orange_soft, theme.orange),
     };
-    div()
+    let tag = div()
         .flex_none()
         .px(px(6.))
         .rounded(px(4.))
         .bg(soft)
         .text_size(px(10.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(colour)
-        .child(words::kind(kind))
+        .text_color(colour);
+    Some(tag.child(word))
 }

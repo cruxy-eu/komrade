@@ -13,8 +13,9 @@ use std::time::Duration;
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
-    FileTree, FilesMessage, NotRead, SideView, Subject, UnseenLines,
+    Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
+    ChangeView, FileTree, FilesMessage, NotRead, NotWritten, SideView, StampsView, Subject,
+    UnseenLines, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -60,6 +61,7 @@ use crate::factories::{
 use crate::fronts::{Fronts, LeftInFront};
 use crate::recent::{Opening, RecentlyOpened};
 use crate::settings::Settings;
+use crate::unread;
 
 /// What reaches the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +146,8 @@ pub enum Input {
         path: FilePath,
         read: Result<FileAtHead, NotRead>,
     },
+    /// What came of [`Effect::Draft`]: what review did, or why it did nothing.
+    Drafted(Result<Wrote, NotWritten>),
     /// The lines of `change` that are new since my last look were said. Only the fixtures say them yet.
     Unseen {
         change: ChangeRef,
@@ -310,6 +314,10 @@ pub enum Effect {
     FollowQuestions,
     /// Read this of the decision log. What comes of it comes back as [`QuestionsInput::LogRead`], always.
     ReadLog(ReadLog),
+    /// Ask whether the decision log has this question. What comes of it comes back as [`QuestionsInput::LookedUp`], always.
+    LookUp {
+        question: komrade_kernel::QuestionId,
+    },
     /// Send this answer to a question of an agent. What comes of it comes back as [`QuestionsInput::Came`], always. The same
     /// answer may come again, and has to count once.
     Answer {
@@ -347,6 +355,8 @@ pub enum Effect {
         head: String,
         path: FilePath,
     },
+    /// Ask review to do this with what I write on the code. It comes back as [`Input::Drafted`].
+    Draft(Write),
     /// Keep these settings in `hq.toml`, in the place of the ones that are kept.
     Keep(Settings),
     /// Keep the workspaces that I opened last, in the place of the ones that are kept.
@@ -460,6 +470,10 @@ pub enum Event {
         front: Screen,
         questions: Shown,
     },
+    /// I pressed the button of a toast about this, which goes to what it says.
+    ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -726,6 +740,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::LogAsked(read)) => {
             vec![Routed::Task(Effect::ReadLog(read))]
         }
+        Event::Questions(QuestionsEvent::LooksUp { question }) => {
+            vec![Routed::Task(Effect::LookUp { question })]
+        }
         Event::Questions(QuestionsEvent::FieldEntered) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
         }
@@ -750,6 +767,16 @@ pub fn route(event: Event) -> Vec<Routed> {
                 button: None,
             }))]
         }
+        Event::Questions(QuestionsEvent::NobodyReads { question, address }) => {
+            let reason = unread::no_agent_runs_in(address.as_ref());
+            vec![Routed::Shell(ShellInput::Say(Toast {
+                about: ToastSubject::new(format!("question:{}", question.as_str())),
+                tone: ToastTone::Warning,
+                title: unread::NOBODY_READS.to_owned(),
+                reason,
+                button: None,
+            }))]
+        }
         Event::Questions(QuestionsEvent::Done) => {
             vec![Routed::Shell(ShellInput::Command(ShellCommand::LeavePlace))]
         }
@@ -766,7 +793,19 @@ pub fn route(event: Event) -> Vec<Routed> {
             body,
         })],
         Event::Replies(RepliesEvent::Sent { message, came }) => match came {
-            Came::AsSent => Vec::new(),
+            Came::AsSent { reaches } => {
+                let nobody = unread::nobody_reads(&reaches);
+                let says = nobody.map(|reason| {
+                    Routed::Shell(ShellInput::Say(Toast {
+                        about: ToastSubject::new(format!("answer:{message}")),
+                        tone: ToastTone::Warning,
+                        title: unread::NOBODY_READS.to_owned(),
+                        reason,
+                        button: None,
+                    }))
+                });
+                says.into_iter().collect()
+            }
             Came::AfterILetGo => vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("answer:{message}")),
                 tone: ToastTone::Warning,
@@ -917,6 +956,27 @@ pub fn route(event: Event) -> Vec<Routed> {
         }
         Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
         Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
+        Event::Change(ChangeEvent::WriteAsked(write)) => vec![Routed::Task(Effect::Draft(write))],
+        Event::Change(ChangeEvent::FieldOpened) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
+        }
+        Event::Change(ChangeEvent::ListOpened) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
+        Event::Change(ChangeEvent::GoesToChangesOf { row }) => {
+            let select = InboxInput::Command(InboxCommand::GoTo { row });
+            vec![
+                Routed::Shell(ShellInput::Command(ShellCommand::Show(Screen::Workspace))),
+                Routed::Inbox(select),
+                in_the_tabs(TabCommand::GoTo(Tab::Changes)),
+            ]
+        }
+        // No other feature says a toast with such a button.
+        Event::ShowWhatIsSaid(about) => {
+            vec![Routed::Change(ChangeInput::ShowWhatIsSaid(about))]
+        }
+        Event::Dismissed(about) => vec![Routed::Change(ChangeInput::Dismissed(about))],
     }
 }
 
@@ -956,6 +1016,8 @@ pub struct View<'a> {
     pub terminals: &'a TerminalsView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
+    /// What I wrote on the code of the selected row, next to that code.
+    pub stamps: &'a StampsView,
     /// What heads the change that I am at.
     pub change_head: Option<ChangeHead>,
     /// How the stream of each change of the selected row stands.
@@ -1314,6 +1376,7 @@ impl Hq {
                 path,
                 read,
             })],
+            Input::Drafted(answer) => vec![Routed::Change(ChangeInput::Written(answer))],
             Input::Unseen { change, lines } => {
                 vec![Routed::Change(ChangeInput::Unseen { change, lines })]
             }
@@ -1532,6 +1595,14 @@ impl Hq {
                         ShellEffect::Refresh(_) => Effect::Refresh,
                         ShellEffect::LookAt(changes) => Effect::LookAt { changes, unread },
                         ShellEffect::Copy { text } => Effect::Copy { text },
+                        ShellEffect::ShowWhatIsSaid(about) => {
+                            events.push(Event::ShowWhatIsSaid(about));
+                            return None;
+                        }
+                        ShellEffect::Dismissed(about) => {
+                            events.push(Event::Dismissed(about));
+                            return None;
+                        }
                     })
                 }));
                 events
@@ -1622,7 +1693,17 @@ impl Hq {
             open: view.main.clone(),
             sessions_at: view.sessions_at.clone(),
         };
-        self.take(Routed::Shell(opened), now, effects)
+        let agents = view.main.as_ref().map(|main| Agents {
+            row: main.row.clone(),
+            workspace: main.address.clone(),
+            sessions: main.sessions.clone(),
+        });
+        let mut events = self.take(Routed::Shell(opened), now, effects);
+        if let Some(agents) = agents {
+            let known = Routed::Change(ChangeInput::Agents(agents));
+            events.extend(self.take(known, now, effects));
+        }
+        events
     }
 
     /// Tells the terminals who has the keys, when that is another than they were last told, and the mail when they left it.
@@ -1662,6 +1743,7 @@ impl Hq {
             terminals: self.terminal.view(),
             change: self.change.view(),
             change_head: self.change.head(),
+            stamps: self.change.stamps(),
             streams: self
                 .shell
                 .looking()
@@ -1689,8 +1771,26 @@ impl Hq {
 
     /// The command that `key` runs now. A key is written as gpui writes a keystroke: `j`, `/`, `escape`.
     /// The shell and then the features are asked in turn, so a key that two of them bind runs the command of the
-    /// first. The questions alone come before the shell while I am there. A toast is dismissed by a key that nobody else wants.
+    /// first. The questions alone come before the shell while I am there, and so do the stamps while the change says that the
+    /// letters are theirs. A toast is dismissed by a key that nobody else wants.
     pub fn command_for(&self, key: &str) -> Option<Command> {
+        self.of_a_stamp(key).or_else(|| self.of_the_table(key))
+    }
+
+    /// What `key` does to the stamps on the code that is in front of me, while its letters are theirs.
+    fn of_a_stamp(&self, key: &str) -> Option<Command> {
+        let is_at_the_code = self.shell.front() == Screen::Workspace
+            && self.palette.is_none()
+            && !matches!(self.shell.over(), Over::Dialog);
+        let command = is_at_the_code.then(|| {
+            let focus = self.shell.focus();
+            self.change.first_command_for(key, focus)
+        });
+        command.flatten().map(Command::Change)
+    }
+
+    /// What `key` does in the table of keys.
+    fn of_the_table(&self, key: &str) -> Option<Command> {
         let focus = self.shell.focus();
         if self.palette.is_some() {
             // The shell has keys of its own in the menu of the "+".
@@ -1808,11 +1908,14 @@ impl Hq {
         if key == "enter" && self.enter_rests_until.is_some_and(|it| now < it) {
             return Pressed::Done;
         }
-        let both = self
-            .shell
-            .first_key(now)
-            .and_then(|first| self.command_for(&format!("{first} {key}")));
-        if let Some(command) = both.or_else(|| self.command_for(key)) {
+        // A letter right after `G` belongs to `G`, so it sets no stamp.
+        let command = match self.shell.first_key(now) {
+            Some(first) => self
+                .of_the_table(&format!("{first} {key}"))
+                .or_else(|| self.of_the_table(key)),
+            None => self.command_for(key),
+        };
+        if let Some(command) = command {
             return Pressed::Runs(command);
         }
         let focus = self.shell.focus();
@@ -1894,6 +1997,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
         Command::Questions(command) => repeats(komrade_hq_questions::COMMANDS, command),
+        Command::Change(ChangeCommand::InTheList(command)) => command.repeats(),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
@@ -1909,6 +2013,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain([TABS_BY_PLACE])
         .chain(PANES_BY_ARROW)
         .chain(key_lines(komrade_hq_change::COMMANDS))
+        .chain(key_lines(komrade_hq_change::STAMPS))
         .chain(key_lines(komrade_hq_questions::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
         .collect();
@@ -1930,6 +2035,7 @@ pub mod fixtures {
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
     use komrade_hq_change::NotRead;
+    use komrade_hq_change::fixtures::Desk;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
     use komrade_hq_questions::AnswerOutcome;
@@ -1943,7 +2049,7 @@ pub mod fixtures {
         StreamSaid, TerminalInput, WhenDown,
     };
 
-    use komrade_hq_questions::{LogSaid, QuestionsInput};
+    use komrade_hq_questions::{LogSaid, LookedUp, QuestionsInput};
     use komrade_kernel::SessionId;
     use komrade_review_client::{Attachment, ReadFileError};
     use komrade_walkie_talkie_client::{Newest, Scope};
@@ -2096,6 +2202,8 @@ pub mod fixtures {
         pub questions: QuestionsScene,
         /// The sessions that the window attached to.
         pub attached: BTreeMap<AttachId, SessionId>,
+        /// What I write on the code.
+        pub desk: Desk,
     }
 
     /// What the terminal of each session shows. Its program says again what I type, as one that waits for a line does.
@@ -2207,6 +2315,7 @@ pub mod fixtures {
                     self.attached.insert(attach, session);
                     said.map(|said| says(attach, said)).chain(selects).collect()
                 }
+                Effect::Draft(write) => vec![Input::Drafted(self.desk.write(write, now))],
                 Effect::Resize { attach, size, .. } => {
                     let session = self.attached.get(&attach);
                     let scene = session.map_or(self.terminal, |it| self.terminal.of(it));
@@ -2274,6 +2383,11 @@ pub mod fixtures {
                     let said = self.questions.reads(&read, now);
                     let read = QuestionsInput::LogRead { read, said };
                     Some(Input::Questions(read))
+                }
+                Effect::LookUp { question } => {
+                    let said = LookedUp::IsNotInIt;
+                    let came = QuestionsInput::LookedUp { question, said };
+                    Some(Input::Questions(came))
                 }
                 Effect::AskPlaces { question, .. } => Some(Input::Places {
                     question,
@@ -2399,6 +2513,11 @@ pub mod fixtures {
         SessionId::from("a1b2c3d4")
     }
 
+    /// The second session of [`snapshot_of_three_sessions_at`], which is called `codex`.
+    pub fn codex() -> SessionId {
+        SessionId::from("b2c3d4e5")
+    }
+
     /// The third session of [`snapshot_of_three_sessions_at`]: a shell with no agent in it.
     fn plain_shell() -> SessionId {
         SessionId::from("0a1b2c3d")
@@ -2413,10 +2532,7 @@ pub mod fixtures {
         let rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
         let is_the_first = |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
         for row in rows.filter(|row| row.attachments.iter().any(is_the_first)) {
-            let more = [
-                (SessionId::from("b2c3d4e5"), "codex"),
-                (plain_shell(), "shell"),
-            ];
+            let more = [(codex(), "codex"), (plain_shell(), "shell")];
             let more = more.map(|(id, name)| Attachment::Session {
                 id,
                 name: Some(name.to_owned()),

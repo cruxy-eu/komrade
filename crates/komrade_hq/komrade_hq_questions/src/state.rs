@@ -6,7 +6,7 @@ use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_shell::{Names, SessionName, Timestamp};
 use komrade_kernel::QuestionId;
-use komrade_kernel::{Address, SessionId, WorkspaceAddress};
+use komrade_kernel::{Address, SessionAddress, SessionId, WorkspaceAddress};
 use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
 use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
@@ -49,6 +49,11 @@ pub enum QuestionsInput {
     LogRead {
         read: ReadLog,
         said: LogSaid,
+    },
+    /// What came of a [`QuestionsEvent::LooksUp`].
+    LookedUp {
+        question: QuestionId,
+        said: LookedUp,
     },
     /// The stream of the sessions brought a message. They say where the one is that asks.
     Sessions(SessionsMessage),
@@ -183,12 +188,21 @@ pub enum QuestionsEvent {
     },
     /// Read this of the decision log.
     LogAsked(ReadLog),
+    /// Ask whether the decision log has this question.
+    LooksUp {
+        question: QuestionId,
+    },
     FieldEntered,
     FieldLeft,
     /// An answer of mine was not sent: say this.
     NotAnswered {
         question: QuestionId,
         reason: String,
+    },
+    /// My answer to it went to the session at `address`, in which no agent runs that would read it: say this.
+    NobodyReads {
+        question: QuestionId,
+        address: Option<SessionAddress>,
     },
     /// I am done here, and want to go back to where I came from.
     Done,
@@ -533,6 +547,7 @@ impl QuestionsState {
         };
         match input {
             QuestionsInput::Said(message) => {
+                events.extend(self.nobody_reads(&message));
                 self.follow(message);
                 events.extend(self.hears_what_waits(now));
             }
@@ -546,17 +561,11 @@ impl QuestionsState {
                 events.extend(self.tells(AnswersInput::Away, now));
             }
             QuestionsInput::LogRead { read, said } => {
-                // Those before a question are refused when it is not in the log itself.
-                if let Some(question) = read.before.clone() {
-                    let said = match &said {
-                        LogSaid::Page(_) => LookedUp::IsInIt,
-                        LogSaid::NotInIt => LookedUp::IsNotInIt,
-                        LogSaid::NotServed | LogSaid::NotRead { .. } => LookedUp::NotSaid,
-                    };
-                    events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
-                }
                 let next = self.log.said(&read, said);
                 events.extend(next.map(QuestionsEvent::LogAsked));
+            }
+            QuestionsInput::LookedUp { question, said } => {
+                events.extend(self.tells(AnswersInput::LookedUp { question, said }, now));
             }
             QuestionsInput::Sessions(message) => self.take_sessions(message),
             QuestionsInput::SessionsNotServed => self.sessions = None,
@@ -710,6 +719,25 @@ impl QuestionsState {
         }
     }
 
+    /// That nobody reads my last answer, when `message` is the first that says so. What ended while nobody was heard is in
+    /// the log alone.
+    fn nobody_reads(&self, message: &QuestionsMessage) -> Option<QuestionsEvent> {
+        let StreamMessage::Change(change) = message else {
+            return None;
+        };
+        let QuestionsChange::QuestionLeft { over } = &change.change else {
+            return None;
+        };
+        let id = &over.question.id;
+        let known = self.followed.as_ref().and_then(|it| it.over(id));
+        let is_said =
+            known.is_some_and(|it| it.nobody_reads() && it.last_answer() == over.last_answer());
+        (over.nobody_reads() && !is_said).then(|| QuestionsEvent::NobodyReads {
+            question: id.clone(),
+            address: over.question.asker.address.clone(),
+        })
+    }
+
     fn hears_what_waits(&mut self, now: Timestamp) -> Vec<QuestionsEvent> {
         let Said::Open(open) = &self.said else {
             return Vec::new();
@@ -778,9 +806,7 @@ impl QuestionsState {
                 given,
                 instead_of,
             }),
-            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LogAsked(ReadLog {
-                before: Some(question),
-            })),
+            AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LooksUp { question }),
             AnswersEvent::NotSent {
                 question,
                 reason,

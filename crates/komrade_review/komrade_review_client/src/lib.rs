@@ -37,11 +37,12 @@ pub use komrade_review_api::{
     LastSaid, LineRange, LongText, MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread,
     MarkViewed, MarkViewedError, MergedDetails, NamedThread, Place, PullRequest,
     PullRequestContent, Pushed, ReadContent, ReadFile, ReadFileError, ReadItemText,
-    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread, ResolvedBy,
-    RestoreComment, Review, Row, Says, SeenMark, Sending, SendingEnded, Shown, SinceSeen, Sits,
-    Source, SourceStatus, Span, StackPlace, Stamp, StampKind, Stands, TakeCommentsToSend, Thread,
-    ThreadNow, Threads, Timeline, TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed,
-    UnmergedState, Unread, ViewState, WhyNotRead, Words, Written, WrittenLines, WrittenText,
+    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, Reply, ReplyBy, ReplyStands,
+    ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, Row, Says, SeenMark, Sending,
+    SendingEnded, Shown, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, Stamp, StampKind,
+    Stands, TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline, TimelineEntry, Timestamp,
+    UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WhyNotRead, Words, Written,
+    WrittenLines, WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -229,6 +230,18 @@ impl ReviewClient {
         restore: RestoreComment,
     ) -> exn::Result<Result<Changed, DraftError>, SendError> {
         self.control.send(restore).await
+    }
+
+    /// Replies in the thread of a comment that was sent.
+    ///
+    /// # Errors
+    ///
+    /// The outer error when the daemon gave no answer of its own, as [`ControlClient::send`] says.
+    pub async fn reply(
+        &self,
+        reply: ReplyToThread,
+    ) -> exn::Result<Result<Changed, DraftError>, SendError> {
+        self.control.send(reply).await
     }
 
     /// Closes the thread of a comment that was sent.

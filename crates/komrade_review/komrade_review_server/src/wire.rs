@@ -506,6 +506,7 @@ fn row(row: &Row) -> api::Row {
         full_title: row.full_title.clone(),
         folders: row.folders.clone(),
         state: row.state.map(read_state),
+        answered: u32::try_from(row.answered).unwrap_or(u32::MAX),
         adoption: row.adoption.map(|adoption| match adoption {
             Adoption::NotAdopted => api::Adoption::NotAdopted,
         }),
