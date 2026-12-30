@@ -229,6 +229,17 @@ impl FilePatch {
         &self.status
     }
 
+    /// The path that the base has the file at, or none when the change made it. A copy is a file of its own.
+    ///
+    /// Two diffs of one change have the same file where this is the same, also when it has another name in each.
+    pub fn path_at_base(&self) -> Option<&str> {
+        match &self.status {
+            FileStatus::Added | FileStatus::Copied { .. } => None,
+            FileStatus::Deleted | FileStatus::Modified => Some(&self.path),
+            FileStatus::Renamed { from } => Some(from),
+        }
+    }
+
     /// Whether the patch says that the file is no text. Such a file has no hunks.
     pub fn is_binary(&self) -> bool {
         self.binary
@@ -392,7 +403,7 @@ pub(crate) fn without_return(line: &str) -> &str {
 const GIT_HEADER: &str = "diff --git ";
 const OLD_SIDE: &str = "--- ";
 const NEW_SIDE: &str = "+++ ";
-const HUNK: &str = "@@";
+pub(crate) const HUNK: &str = "@@";
 const NO_NEWLINE: char = '\\';
 /// The line before the signature of a patch that was written as a mail.
 const SIGNATURE: &str = "-- ";

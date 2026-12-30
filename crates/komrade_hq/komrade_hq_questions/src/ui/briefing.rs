@@ -74,7 +74,13 @@ pub(super) fn screen(
                 .pr(px(16.))
                 .child(way_back(around.back_to.clone(), theme, leave))
                 .children(of.map(|of| div().text_color(theme.faint).child(of)))
-                .child(div().flex_1())
+                .child(super::leaves::between(
+                    view.leaves.as_ref(),
+                    around.now,
+                    around.zone,
+                    theme,
+                    run,
+                ))
                 .children(answered_last(view, around, theme, run)),
         )
         .child(bars(view, theme, run))

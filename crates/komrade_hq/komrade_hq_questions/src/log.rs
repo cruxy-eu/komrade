@@ -36,6 +36,10 @@ pub(crate) struct Log {
     unreadable: BTreeSet<QuestionId>,
     not_read: Option<String>,
     on_the_way: Option<ReadLog>,
+    /// Whether what I read before may have changed since without anybody telling it.
+    was_not_told: bool,
+    /// Those before this one were read, and are to be read again.
+    again: Option<QuestionId>,
     /// Whether something ended since the last ones were asked for.
     is_behind: bool,
 }
@@ -71,8 +75,20 @@ impl Log {
         self.joins();
     }
 
+    /// The stream begins anew, and says only what ended a moment ago: an answer to an older one may have changed meanwhile.
+    pub(crate) fn was_not_told(&mut self) {
+        self.was_not_told = !self.read.is_empty();
+    }
+
     /// Puts what was told among what was read. It is as new as the log or newer.
     fn joins(&mut self) {
+        // The daemon tells it for a while alone, and what was read stays.
+        for told in &self.told {
+            let mut read = self.read.iter_mut();
+            if let Some(same) = read.find(|it| it.question.id == told.question.id) {
+                *same = RowView::from(told.clone());
+            }
+        }
         self.rows = self.read.clone();
         if self.kept == Kept::Kept {
             for told in &self.told {
@@ -168,12 +184,19 @@ impl Log {
             }
             LogSaid::NotRead { reason } => {
                 self.not_read = Some(reason);
+                // The next time it is tried from the first ones.
+                self.was_not_told |= read.before.is_some() && read.before != self.older;
                 // What ended meanwhile is read all the same.
                 return self.is_behind.then(|| self.read_the_last()).flatten();
             }
         }
         if self.is_behind {
             return self.read_the_last();
+        }
+        if let Some(before) = self.again.take() {
+            return self.asks(ReadLog {
+                before: Some(before),
+            });
         }
         // A part of which nothing can be read has no row that leads further.
         match self.read.is_empty() {
@@ -189,6 +212,11 @@ impl Log {
             .iter()
             .map(|it| RowView::from(DecidedQuestion::from(it)))
             .collect();
+        if read.before.is_some() && read.before != self.older {
+            self.unreadable.extend(unreadable);
+            self.take_again(rows, page.older);
+            return;
+        }
         let is_new = |row: &RowView| rows.iter().any(|it| it.question.id == row.question.id);
         if read.before.is_some() {
             self.read.retain(|it| !is_new(it));
@@ -207,8 +235,10 @@ impl Log {
             Some(joins) => {
                 let mut older = self.read.split_off(joins + 1);
                 older.retain(|it| !is_new(it));
-                if older.is_empty() {
-                    self.older = page.older;
+                match older.is_empty() {
+                    true => self.older = page.older,
+                    false if self.was_not_told => self.again = page.older,
+                    false => {}
                 }
                 self.read = rows;
                 self.read.extend(older);
@@ -220,6 +250,29 @@ impl Log {
                 self.older = page.older;
             }
         }
+        self.was_not_told = false;
+    }
+
+    /// These were read before. Each stays in its place, as it is now, up to the last one that I read.
+    fn take_again(&mut self, rows: Vec<RowView>, older: Option<QuestionId>) {
+        for row in rows {
+            let mut read = self.read.iter_mut();
+            match read.find(|it| it.question.id == row.question.id) {
+                Some(same) => *same = row,
+                // The parts begin elsewhere now, so this one goes further than the last did.
+                None => {
+                    self.read.push(row);
+                    self.older.clone_from(&older);
+                }
+            }
+        }
+        let last = self.read.last().map(|it| &it.question.id);
+        let is_at_the_end = older.is_none()
+            || self.older == older
+            || older
+                .as_ref()
+                .is_some_and(|it| last == Some(&ItemId::Question(it.clone())));
+        self.again = older.filter(|_| !is_at_the_end);
     }
 
     fn stays_at_a_row(&mut self) {
