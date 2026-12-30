@@ -156,12 +156,12 @@ Delivers:
 
 - A release workflow, after the one of `tomverelst/jot`: a tag `v<version>` on `main` starts it.
   A gate checks that the tag is the version of the Cargo workspace, that the commit is on `main`, and that CI passed on it.
-  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` for macOS, [the checks of komrade HQ](guidelines/checks.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
+  Then `cargo-deny` runs again, `komrade` is built for each target on a runner of its own, with `komrade_hq` and `komrade-menubar` for macOS, [the checks of komrade HQ](guidelines/checks.md#the-macos-job) run on macOS, the archives get their checksums and a build provenance, and a GitHub Release is made with notes generated from what changed.
   A manual run is a dry run: it checks the gate without stopping, runs `cargo-deny`, builds and checks komrade HQ, and publishes nothing.
 - `just version` and `just release-gate`, which the workflow runs, and the workflow declared in `xtask` as one that is no check.
 - `v0.1.0`: komrade as it is today, as the first release.
 
-`komrade_hq` joined the release in [step A6](#a6-the-clients), and the menu bar item is in no archive yet.
+`komrade_hq` joined the release in [step A6](#a6-the-clients), and the menu bar item, `komrade-menubar`, after it.
 
 Depends on: nothing.
 
