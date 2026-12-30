@@ -144,7 +144,7 @@ See [HQ](../domains/hq.md).
 | Window state | Made | The window. There is one. |
 | Setting | Defined | Its key in `hq.toml`. |
 | Command | Part of the app | Its name, such as `mark-seen`. A key and an entry of the palette name a command by it. |
-| Step of the undo history | Part of the window state | Its place in the history. |
+| Step of the undo history | Part of the window state | Its number, in the order in which I did them. An answer of mine is named by its question. |
 
 ### Control plane
 

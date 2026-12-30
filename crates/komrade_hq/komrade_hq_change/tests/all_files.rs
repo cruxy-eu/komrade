@@ -620,7 +620,7 @@ fn the_code_scrolls_sideways_up_to_the_end_of_its_longest_line_and_a_file_alone_
     command(&mut change, ChangeCommand::Sideways { by: 1_000 });
 
     // The room next to two columns of one digit, a sign and the padding around them.
-    let room = CODE_COLUMNS - 2 - 4;
+    let room = CODE_COLUMNS - 2 - 5;
     let furthest = LONG_LINE as u32 - room;
     assert_eq!(files(&change).sideways, furthest);
 

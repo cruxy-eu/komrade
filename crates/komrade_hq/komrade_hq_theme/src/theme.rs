@@ -28,6 +28,8 @@ pub struct Theme {
     pub select: Hsla,
     /// What floats over the window: the command palette.
     pub overlay: Hsla,
+    /// What floats over the code and over what floats there: the ring of the stamps, also over their list.
+    pub on_top: Hsla,
     /// The overview, which slides over the code.
     pub slide_over: Hsla,
     /// What dims the window under an overlay.
@@ -109,6 +111,7 @@ impl Theme {
             hover: solid(0x1f2024),
             select: solid(0x24252b),
             overlay: solid(0x19191d),
+            on_top: solid(0x222328),
             slide_over: solid(0x151518),
             scrim: see_through(0x05050759),
             line: solid(0x232428),

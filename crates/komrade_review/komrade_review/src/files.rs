@@ -1,4 +1,4 @@
-//! The commits and the files of a change: what git holds of it at the head of its pull request.
+//! The commits and the files of a change: what git holds of it at one of its heads.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -11,13 +11,16 @@ use crate::vocabulary::CommitId;
 
 /// How the commits and the files of a change stand.
 ///
-/// They are read in review's own clone, at the head that the forge of the change names, while someone follows
-/// the change. Until they are there, this says why they are not.
+/// They are read in review's own clone, at the head that is shown to who follows the change: the one that its forge names,
+/// or the one that a checkout has. Until they are there, this says why they are not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ChangeFiles {
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has
+    /// its branch at.
     #[default]
     NoPullRequest,
+    /// The change is at this head on this machine alone, and no checkout says which branch to compare it with.
+    NoBase { head: CommitId },
     /// The commits of this head are on their way: review's clones were asked, and have not answered.
     Fetching { head: CommitId },
     /// The commits and the files of the change at its head.
@@ -32,7 +35,9 @@ impl ChangeFiles {
     pub fn head(&self) -> Option<&CommitId> {
         match self {
             Self::NoPullRequest => None,
-            Self::Fetching { head } | Self::Unavailable { head, .. } => Some(head),
+            Self::NoBase { head } | Self::Fetching { head } | Self::Unavailable { head, .. } => {
+                Some(head)
+            }
             Self::Ready(files) => Some(&files.range.head),
         }
     }
@@ -40,7 +45,10 @@ impl ChangeFiles {
     pub(crate) fn ready(&self) -> Option<&Arc<FilesAtHead>> {
         match self {
             Self::Ready(files) => Some(files),
-            Self::NoPullRequest | Self::Fetching { .. } | Self::Unavailable { .. } => None,
+            Self::NoPullRequest
+            | Self::NoBase { .. }
+            | Self::Fetching { .. }
+            | Self::Unavailable { .. } => None,
         }
     }
 }

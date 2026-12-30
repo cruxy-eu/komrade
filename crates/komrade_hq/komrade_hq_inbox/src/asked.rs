@@ -1,6 +1,6 @@
 //! What a refresh asks, by what the sources of the inbox say of themselves.
 
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Timestamp, Toast, ToastSubject, ToastTone};
 use komrade_review_api::{ForgeError, Source, SourceStatus};
 
 /// What names GitHub among the sources.
@@ -22,6 +22,38 @@ pub(crate) fn asked(sources: &[Source], now: Timestamp) -> Option<Asked> {
         return Some(Asked::GitHub);
     }
     asked.next().map(|_| Asked::Others)
+}
+
+/// What tells me why a refresh at `now` asks GitHub nothing, or nothing when it asks.
+pub(crate) fn why_github_is_not_asked(sources: &[Source], now: Timestamp) -> Option<Toast> {
+    let github = sources.iter().find(|it| it.id == GITHUB);
+    if github.is_some_and(|it| is_asked(it, now)) {
+        return None;
+    }
+    let (title, reason) = match github.map(|it| &it.status) {
+        Some(SourceStatus::Old {
+            error: ForgeError::SwitchedOff,
+            ..
+        }) => (
+            "GitHub is switched off",
+            "It is not asked until you switch it on in the menu bar.",
+        ),
+        Some(_) => (
+            "GitHub asks to wait",
+            "It is asked again by itself after that.",
+        ),
+        None => (
+            "GitHub is not asked",
+            "The daemon does not say that it reads GitHub.",
+        ),
+    };
+    Some(Toast {
+        about: ToastSubject::new("github:not-asked"),
+        tone: ToastTone::Warning,
+        title: title.to_owned(),
+        reason: reason.to_owned(),
+        button: None,
+    })
 }
 
 /// Whether `after` answers a refresh that was asked of `before`: GitHub said something when that was asked, and any
