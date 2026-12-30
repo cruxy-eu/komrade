@@ -750,9 +750,14 @@ impl Stamping {
         }
     }
 
-    /// Whether I am on my way to something on the code.
-    pub(crate) fn wants_to_show(&self) -> bool {
-        self.shows.is_some()
+    /// Whether what I want to see is on one of `changes`.
+    pub(crate) fn wants_to_see_one_of(&self, changes: &[ChangeRef]) -> bool {
+        self.shows.as_ref().is_some_and(|it| changes.contains(it))
+    }
+
+    /// `change` is not listed, so what I wanted to see on it stays closed, also when it is listed again.
+    pub(crate) fn cannot_see(&mut self, change: &ChangeRef) {
+        self.shows.take_if(|it| it == change);
     }
 
     /// I did something else.
