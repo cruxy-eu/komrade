@@ -418,7 +418,9 @@ async fn serve(
                 };
                 tokio::spawn(async move {
                     let outcome = match mail.reply(&reply).await {
-                        Ok(Ok(_)) => Outcome::Sent,
+                        Ok(Ok(sent)) => Outcome::Sent {
+                            reaches: sent.reaches,
+                        },
                         Ok(Err(error)) => not_replied(&error),
                         Err(unsent) => reply_unsent(&unsent),
                     };

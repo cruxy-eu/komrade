@@ -766,7 +766,19 @@ pub fn route(event: Event) -> Vec<Routed> {
             body,
         })],
         Event::Replies(RepliesEvent::Sent { message, came }) => match came {
-            Came::AsSent => Vec::new(),
+            Came::AsSent { reaches } => {
+                let nobody = komrade_hq_replies::words::nobody_reads(&reaches);
+                let says = nobody.map(|reason| {
+                    Routed::Shell(ShellInput::Say(Toast {
+                        about: ToastSubject::new(format!("answer:{message}")),
+                        tone: ToastTone::Warning,
+                        title: komrade_hq_replies::words::NOBODY_READS.to_owned(),
+                        reason,
+                        button: None,
+                    }))
+                });
+                says.into_iter().collect()
+            }
             Came::AfterILetGo => vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("answer:{message}")),
                 tone: ToastTone::Warning,

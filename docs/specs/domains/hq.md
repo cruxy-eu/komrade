@@ -721,6 +721,9 @@ Under the messages is one field with its button, and it is always there.
   It goes only when its message is not among those.
 - **Messages that come while I write do not move the ones on the screen.**
 - **What I did not send stays for as long as the window is open**, for each message.
+- **HQ says so when no agent reads what I sent**, in a [toast](#toasts): none runs in that session, though its shell is open, or the session ended.
+  It was sent all the same, and an agent that starts there reads it.
+  An agent that I started by hand in a shell is unknown to komrade, so the toast speaks of an agent of komrade.
 - **What was not sent keeps its words and says why**, in the words of the daemon.
   When no daemon answers it is not sent, and HQ does not send it later by itself.
 - **What may have been sent goes out again by itself**, with the same request ID, so it is never there twice.

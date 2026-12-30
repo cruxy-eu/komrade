@@ -58,6 +58,10 @@ use tokio::time::Instant;
 /// How long the other features have to say which addresses there are, and who is an agent.
 const ADDRESSES_WITHIN: Duration = Duration::from_secs(5);
 
+/// How long the other features have to say whether an agent runs where a message went, which is kept by then. Whoever sent it
+/// waits for the answer.
+const AGENT_RUNS_WITHIN: Duration = Duration::from_secs(2);
+
 /// How much news waits for one who waits. Whoever misses some looks again.
 const NEWS: usize = 64;
 
@@ -344,6 +348,18 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         }
     }
 
+    /// `sent`, with whether an agent runs where it went.
+    async fn who_reads(&self, sent: Sent) -> Sent {
+        let Some(reader) = &sent.reader else {
+            return sent;
+        };
+        let runs = tokio::time::timeout(AGENT_RUNS_WITHIN, self.addresses.runs(reader)).await;
+        match runs {
+            Ok(runs) => sent.where_agent(&runs),
+            Err(_) => sent,
+        }
+    }
+
     /// The hook that took a delivery printed it for its agent.
     async fn delivery_printed(
         &self,
@@ -509,6 +525,10 @@ impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
                 let printed = self.delivery_printed(SessionAsks { id, address }, printed);
                 printed.await
             }
+        };
+        let answer = match answer {
+            Some(Answer::Sent(Ok(sent))) => Some(Answer::Sent(Ok(self.who_reads(sent).await))),
+            answer => answer,
         };
         let reply = answer.and_then(wire::answered);
         reply.unwrap_or_else(Reply::unavailable)

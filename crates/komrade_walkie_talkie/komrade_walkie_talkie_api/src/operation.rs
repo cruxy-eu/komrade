@@ -144,6 +144,10 @@ pub enum Reaches {
     Session {
         session: SessionAddress,
     },
+    /// The session is there and no agent that komrade started runs in it, so it waits for one that starts there.
+    NoAgent {
+        session: SessionAddress,
+    },
     /// The session that it is for ended, so the user alone can read it.
     SessionEnded {
         session: SessionAddress,

@@ -447,8 +447,16 @@ fn sent(message: &Message, addresses: &AddressBook) -> Sent {
         (holder @ Holder::Workspace { address, .. }, _) => addresses.reaches_in(holder, address),
         _ => return sent_to_whoever_was_there(message),
     };
+    let reader = match (&reaches, &message.holder) {
+        (Reaches::Session(_), Holder::Session { id }) => Some(id.clone()),
+        (Reaches::Session(_), Holder::Workspace { address, .. }) => {
+            addresses.mains.get(address).cloned()
+        }
+        _ => None,
+    };
     Sent {
         reaches,
+        reader,
         ..sent_to_whoever_was_there(message)
     }
 }
@@ -469,6 +477,10 @@ fn sent_to_whoever_was_there(message: &Message) -> Sent {
             }
             // Which session reads the mail of a workspace changes.
             _ => Reaches::NotKnown,
+        },
+        reader: match &message.holder {
+            Holder::Session { id } => Some(id.clone()),
+            Holder::Me | Holder::Workspace { .. } => None,
         },
     }
 }

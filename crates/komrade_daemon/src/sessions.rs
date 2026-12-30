@@ -25,9 +25,9 @@ use komrade_session::{
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
-    AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError, ListSessionsError,
-    Rests, SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen, Speaks,
-    TerminalsSeen, Waiting, WaitsSince, WhileWorking,
+    AgentRuns, AskedAt, AttachedTerminal, EndAllError, EndShellsError, KeepPlacesError,
+    ListSessionsError, Rests, SessionAddresses, SessionOfWorkspace, SessionsContext, SessionsSeen,
+    Speaks, TerminalsSeen, Waiting, WaitsSince, WhileWorking,
 };
 use komrade_workspaces::Checkouts;
 use tokio::sync::{Mutex, Semaphore};
@@ -595,6 +595,13 @@ where
         rests
             .await
             .unwrap_or_else(|reason| Rests::NotKnown { reason })
+    }
+
+    async fn agent_runs(&self, id: SessionId) -> AgentRuns {
+        let agents = Arc::clone(&self.agents);
+        let runs = self.carry_out(move |_| async move { agents.runs(&id) });
+        runs.await
+            .unwrap_or_else(|reason| AgentRuns::NotKnown { reason })
     }
 
     async fn waits_since(&self, asked: AskedAt) -> WaitsSince {

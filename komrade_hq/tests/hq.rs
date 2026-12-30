@@ -36,7 +36,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
 use komrade_review_client::{Attachment, Row, SourceStatus};
-use komrade_walkie_talkie_client::MailText;
+use komrade_walkie_talkie_client::{MailText, Reaches};
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
@@ -2961,6 +2961,26 @@ fn sends_a_reply(hq: &mut Hq) -> Vec<Effect> {
     hq.handle(Input::Replies(RepliesInput::Command(write)), morning());
     let send = ReplyCommand::Send { message };
     hq.handle(Input::Replies(RepliesInput::Command(send)), morning())
+}
+
+#[test]
+fn a_reply_that_no_agent_reads_now_says_so_and_one_that_is_read_says_nothing() {
+    let session = || "claude@kp/0.19/api".parse().unwrap();
+    for (reaches, title) in [
+        (Reaches::Session { session: session() }, None),
+        (
+            Reaches::NoAgent { session: session() },
+            Some("No agent reads it now"),
+        ),
+    ] {
+        let mut hq = at_my_mail();
+        let effects = sends_a_reply(&mut hq);
+        let request = reply_of(&effects).0;
+        comes_of(&mut hq, request, AnswerOutcome::Sent { reaches });
+
+        let titles: Vec<_> = hq.view().toasts.iter().map(|it| &it.toast.title).collect();
+        assert_eq!(titles, Vec::from_iter(title));
+    }
 }
 
 #[test]

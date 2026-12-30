@@ -27,8 +27,8 @@ pub use contracts::{
     MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage, ScopePage, Since,
 };
 pub use delivery::{
-    AgentProcess, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted, HandedMail,
-    Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
+    AgentProcess, AgentRuns, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted,
+    HandedMail, Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
 };
 pub use events::{Moved, WalkieTalkieEvent};
 /// What a sender calls one request. It is the kernel's, because review keeps the request of what it hands out.

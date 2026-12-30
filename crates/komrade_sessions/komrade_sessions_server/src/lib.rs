@@ -195,6 +195,14 @@ pub enum Rests {
     },
 }
 
+/// Whether an agent that komrade started runs in a session. One that I started by hand is unknown to komrade.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentRuns {
+    Yes,
+    No,
+    NotKnown { reason: String },
+}
+
 /// The sessions of a machine, as the feature reaches them.
 pub trait SessionsContext: Send + Sync + 'static {
     /// What one follower of a terminal is attached to.
@@ -388,6 +396,13 @@ pub trait SessionsContext: Send + Sync + 'static {
         _conversation: String,
     ) -> impl Future<Output = Rests> + Send {
         std::future::ready(Rests::ForAnother)
+    }
+
+    /// Whether an agent runs in the session `id`. A context whose sessions run nowhere does not know.
+    fn agent_runs(&self, _id: SessionId) -> impl Future<Output = AgentRuns> + Send {
+        std::future::ready(AgentRuns::NotKnown {
+            reason: "these sessions run nowhere".to_owned(),
+        })
     }
 
     /// Whether whoever asked something then still waits. A context whose sessions run nowhere does not know.
@@ -701,6 +716,11 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     ) -> Rests {
         let context = &self.shared.context;
         context.rests(id, run, process, conversation).await
+    }
+
+    /// Whether an agent runs in a session, for the host itself: see [`SessionsContext::agent_runs`].
+    pub async fn agent_runs(&self, id: SessionId) -> AgentRuns {
+        self.shared.context.agent_runs(id).await
     }
 
     /// Whether somebody still waits for me, for the host itself: see [`SessionsContext::waits_since`].

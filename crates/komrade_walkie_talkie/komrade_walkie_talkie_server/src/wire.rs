@@ -245,6 +245,7 @@ fn sent_to(sent: mail::Sent) -> wire::Sent {
         reaches: match sent.reaches {
             mail::Reaches::Me => wire::Reaches::Me,
             mail::Reaches::Session(session) => wire::Reaches::Session { session },
+            mail::Reaches::NoAgent(session) => wire::Reaches::NoAgent { session },
             mail::Reaches::SessionEnded(session) => wire::Reaches::SessionEnded { session },
             mail::Reaches::SessionWithoutAddress(session) => {
                 wire::Reaches::SessionWithoutAddress { session }

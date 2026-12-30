@@ -794,7 +794,7 @@ Delivers:
   Built.
 - An agent is [told at the start](architecture/agents.md#what-an-agent-is-told-at-the-start) what session it is in and what mail is.
   Built.
-- A session with no agent keeps its mail.
+- A session with no agent keeps its mail, and whoever sends it is told that no agent of komrade runs there.
   Built.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
   Built.

@@ -8,7 +8,7 @@ use komrade_control_server::FeatureServer;
 use komrade_fleet_server::FleetServer;
 use komrade_kernel::{ProjectName, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 use komrade_walkie_talkie::{
-    AddressBook, Addresses, AddressesError, AgentProcess, Agents, Ended, KnownProject,
+    AddressBook, Addresses, AddressesError, AgentProcess, AgentRuns, Agents, Ended, KnownProject,
     KnownWorkspace, KnownWorkspaces, Placed, Rests, Speaks, Stands,
 };
 use komrade_workspaces_api::{
@@ -96,6 +96,21 @@ impl Agents for AddressesHere {
             komrade_sessions_server::Rests::No => Rests::No,
             komrade_sessions_server::Rests::ForAnother => Rests::ForAnother,
             komrade_sessions_server::Rests::NotKnown { reason } => Rests::NotKnown { reason },
+        }
+    }
+
+    async fn runs(&self, session: &SessionId) -> AgentRuns {
+        let Some(sessions) = self.mounted.served_sessions.get() else {
+            return AgentRuns::NotKnown {
+                reason: "the feature `sessions` of this daemon does not run".to_owned(),
+            };
+        };
+        match sessions.agent_runs(session.clone()).await {
+            komrade_sessions_server::AgentRuns::Yes => AgentRuns::Yes,
+            komrade_sessions_server::AgentRuns::No => AgentRuns::No,
+            komrade_sessions_server::AgentRuns::NotKnown { reason } => {
+                AgentRuns::NotKnown { reason }
+            }
         }
     }
 }
