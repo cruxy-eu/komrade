@@ -432,7 +432,7 @@ pub(super) fn tiles(
     };
     let drawing = Drawing {
         keys,
-        now: around.now,
+        now: around.clock.now,
         theme,
         run,
     };
@@ -1052,30 +1052,69 @@ fn session_line(session: &TileSession, now: Timestamp, theme: &Theme) -> Div {
     let says = session.stands.and_then(|it| Some((it.says?, it.tone)));
     let since = session.stands.and_then(|it| it.since);
     let icon = Icon::Session.in_colour(theme.muted).into_any_element();
+    let has_a_long_name = session.name.chars().count() > NEVER_CUT;
+    let name = div()
+        .text_color(theme.text_2)
+        .debug_selector(|| format!("name:{}", session.id))
+        .child(session.name.clone());
+    let name = match has_a_long_name {
+        true => name.max_w(px(LONGEST_SESSION)).min_w(px(ABOUT)).truncate(),
+        false => name.flex_none(),
+    };
+    let about = session.about.clone().map(|about| {
+        div()
+            .flex_1()
+            .min_w(px(ABOUT))
+            .truncate()
+            .debug_selector(|| format!("about:{}", session.id))
+            .child(about)
+    });
+    let says = says.map(|(word, tone)| {
+        let word = div()
+            .text_color(colour(tone))
+            .debug_selector(|| format!("says:{}", session.id))
+            .child(word);
+        // A long name gives way before it, and a short one has nothing to give.
+        match has_a_long_name {
+            true => word.flex_none(),
+            false => word.min_w_0().truncate(),
+        }
+    });
     line(Some(icon), theme)
+        .child(name)
         .child(
-            div()
-                .max_w(px(LONGEST_SESSION))
-                .min_w_0()
-                .truncate()
-                .text_color(theme.text_2)
-                .child(session.name.clone()),
-        )
-        .child(
+            // With no room for a few letters, what it is about goes to a line below the empty one, which nobody sees.
             div()
                 .flex_1()
-                .min_w(px(if session.about.is_some() { ABOUT } else { 0. }))
-                .truncate()
-                .children(session.about.clone()),
+                .min_w(px(if has_a_long_name && about.is_some() {
+                    ABOUT
+                } else {
+                    0.
+                }))
+                .h(px(LINE))
+                .line_height(px(LINE))
+                .flex()
+                .flex_wrap()
+                .content_start()
+                .overflow_hidden()
+                .child(div().flex_none().w(px(0.)).h(px(LINE)))
+                .children(about),
         )
-        .children(says.map(|(word, tone)| quiet(word.to_owned()).text_color(colour(tone))))
-        .children(since.map(|since| quiet(words::age(since, now))))
+        .children(says)
+        .children(since.map(|since| {
+            quiet(words::age(since, now)).debug_selector(|| format!("age:{}", session.id))
+        }))
+        .debug_selector(|| format!("session:{}", session.id))
 }
 
 /// How wide the name of a session may be, so that a long one leaves room for what is said of it.
 const LONGEST_SESSION: f32 = 170.;
 
-/// The room that what a session is about keeps next to a long name: a few letters say more than a dot.
+/// A name of up to so many letters is never cut: in a narrow list what the session is about gives way to it, and then the
+/// word for how it stands.
+const NEVER_CUT: usize = 12;
+
+/// The least room that a long name and what a session is about have next to each other: a few letters say more than a dot.
 const ABOUT: f32 = 48.;
 
 #[cfg(test)]
