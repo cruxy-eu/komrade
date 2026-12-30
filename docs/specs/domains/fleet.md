@@ -268,6 +268,18 @@ Invariants:
 - Of two copies of one entry, the later write is kept.
 - An entry that was removed stays removed when an older copy of it arrives.
 
+### What the daemon polls
+
+| | |
+|---|---|
+| **Root** | `PollingChoice`, in `komrade_fleet`. |
+| **Identifier** | None: a daemon has one. |
+| **Entities** | None. |
+| **Value objects** | Whether I told it to stop, and whether it asks GitHub. |
+| **Store** | `PollingStore`, in the archive of each daemon: [one row](../architecture/fleet.md#where-that-is-kept), read and written whole. |
+
+Without one, the daemon polls everything.
+
 ### What is no aggregate
 
 | Thing | Why |
