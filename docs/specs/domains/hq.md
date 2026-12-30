@@ -230,7 +230,8 @@ What goes wrong with something I did is said in a toast: a small card at the bot
 It takes no room, so nothing moves when it comes or goes, and it takes no keys.
 While a question or [the dialog that starts work](#starting-a-workspace-and-a-session) is open the toasts are at the top right, as the answers and the button are at the bottom of those.
 
-- **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button that copies a text.
+- **It says what happened in its title, and why below it**, wrapped at the width of the card, and may have one button.
+  That copies a text, and the toast stays, or it goes to what the toast is about, which ends it.
 - **A failure stays until I dismiss it**, with its cross or with `esc`, which closes the palette or the list of every key first, and then does what comes before a toast in [the table of keys](#the-keys).
 - **A warning goes by itself after ten seconds**, but not while the mouse is on it, and the ten seconds start again when the mouse leaves.
 - **Three are in sight at most, the newest at the bottom.**
@@ -1404,8 +1405,10 @@ It is one thin band with eight icons and their keys, and the word is there only 
 - **A stamp on a part of a line has a mark under that part**, in its colour, and its line has none.
 - **A stamp on lines has a bar at the numbers**, with its letter in a square at the first line.
   The square is where that line has no number, or in the place of its number.
+  Of several stamps on the same lines, one that was not sent has both.
 - *Assumed*: **the colour says what it asks for**: orange for a change, blue for an answer, green for Keep, and the accent for words alone, whose letter is `C`.
 - **The word of each stamp is at the end of its line**, with the part it is on and my words.
+  Where there is no room for all of my words, they end with "…".
   In a long line that can be out of sight; the mark is not, and the list has them all.
 - **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
 - **A stamp that was sent is fainter**, and one that is resolved is in [the list](#the-list-of-stamps) alone.
@@ -1416,18 +1419,38 @@ It is one thin band with eight icons and their keys, and the word is there only 
 ### The list of stamps
 
 A button in the head of Changes has the number of stamps that were not sent, and opens the list.
+It says how many are on their way, too.
+It is there once something is in the list, and the palette opens that too.
 It holds those that were not sent, and those that are on their way or with the agent, each under its change and in the order of the code.
 *Assumed*: those that are resolved are under one folded line at its end, "Resolved", each with who did it, until the next review is finished.
-`⌫` or a click on "Open again" makes [a new stamp of one](reviewing.md#what-an-agent-does-with-stamps), which takes the place of one that was not sent there, and `⌘Z` takes that back.
+`⌫` or a click on "Open again" there makes [a new stamp of one](reviewing.md#what-an-agent-does-with-stamps), which takes the place of one that was not sent there, and `⌘Z` takes that back.
 On a pull request the code on my screen changes with the push, so a stamp can be resolved before I see what was done.
 
-- **A row names the stamp, the part it is on, my words and the place.**
+- **A row names the stamp, the part it is on, my words and the place**, and how it stands.
+  Of several lines it has the first one.
+  When the text is another one now, or gone, the old one is crossed out.
+  The number of the stamp is at the end of the line with the place, as `#4`.
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
-- *Assumed*: **the letters of the stamps do nothing in it.**
+  A click next to it closes it too, and so does going to another row of the inbox.
+  A key with `⌘` does what it does elsewhere.
+- **`⌫`, `C` and `⏎` are about the row that I saw.**
+  When it goes just then, or an agent resolves it, the first of them does nothing.
+- **My words are never lost with their row**: when it goes while I write them, or can no longer change, the field closes and a toast has "Copy my words".
+- *Assumed*: **going to the code closes the list.**
+  When the diff does not have that code, the whole file opens.
+- *Assumed*: **my words of a stamp that was sent do not change**, and a toast says so.
+- *Assumed*: **the letters of the stamps do nothing in it**, but for `U`, which does what `⌫` does, and `C`.
   The right button opens the ring on a row, and that changes its stamp.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why.
+- *Assumed*: **they go to the workspace unless I pick a session of it in the list**, next to "Send".
+  That counts for its workspace, also while I look at another one, until the session is gone or the app quits.
+- **One whose file cannot be read [holds up its change](reviewing.md#sending-stamps)**, and a toast says so.
+  Its button "Show it" goes to that change and opens the list at the stamp, where `⌫` takes it off.
+  The list never opens by itself, as I may be typing somewhere else by then.
+- **When it is not known whether they went, the toast says that**, and that `⇧T` goes on with it.
+  It names the branch when that is not the only change I see.
 - *Assumed*: **a file in the tree says how many of its stamps were not sent.**
 - **Sending is [not undone](#undo-and-redo).**
 

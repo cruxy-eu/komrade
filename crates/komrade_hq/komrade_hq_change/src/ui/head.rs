@@ -7,8 +7,9 @@ use komrade_hq_theme::bits::icon_button;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::Layout;
 
-use super::Run;
+use super::{Run, list};
 use crate::files::DiffStyle;
+use crate::list::StampsView;
 use crate::options::FileTree;
 use crate::state::ChangeCommand;
 use crate::view::{About, ChangeHead, ChangeView, ChecksMark, Code};
@@ -18,6 +19,7 @@ use crate::words;
 pub(super) fn head(
     head: Option<&ChangeHead>,
     view: &ChangeView,
+    stamps: &StampsView,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
@@ -43,7 +45,15 @@ pub(super) fn head(
                 .min_w_0()
                 .children(head.map(|head| named(head, theme))),
         )
-        .children(layout.map(|layout| other_layout(layout, theme, run)))
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(16.))
+                .children(list::button(stamps, theme, run))
+                .children(layout.map(|layout| other_layout(layout, theme, run))),
+        )
 }
 
 /// What names a change: the number, the title and the checks of its pull request, with who opened it when I did not and

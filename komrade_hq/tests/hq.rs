@@ -24,10 +24,10 @@ use komrade_hq_replies::{
     Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
-    PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
-    RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand, TabsEvent,
-    Timestamp, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
+    Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
+    Named, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER,
+    Refusal, RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand,
+    TabsEvent, Timestamp, ToastButton, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -2069,9 +2069,11 @@ fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_pla
     let shown = hq.view().toasts[0].clone();
     let copy = Command::Shell(ShellCommand::Toast {
         id: shown.id,
-        command: ToastCommand::Copy,
+        command: ToastCommand::Press,
     });
-    let text = shown.toast.button.expect("a button").copies;
+    let Some(ToastButton::Copies(CopyButton { copies: text, .. })) = shown.toast.button else {
+        panic!("it copies the command");
+    };
     assert_eq!(
         hq.handle(Input::Command(copy), morning()),
         [Effect::Copy { text }]

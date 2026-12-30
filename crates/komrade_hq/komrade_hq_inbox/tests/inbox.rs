@@ -13,7 +13,7 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_shell::{
     ChangeRef, Failure, Focus, Mark, Offer, OpenWorkspace, Page, RESTS_AFTER, RowId, SelectedBy,
-    SessionName, ShownWorktree, Symbol, Then, Toast, ToastTone, UnreadCounts, Within,
+    SessionName, ShownWorktree, Symbol, Then, Toast, ToastButton, ToastTone, UnreadCounts, Within,
     WorkspaceKind, WorkspaceLayout, bound_to, command_for,
 };
 use komrade_kernel::SessionId;
@@ -189,6 +189,14 @@ fn selected(view: &InboxView) -> Option<&str> {
         .flat_map(|group| group.tiles())
         .find(|row| row.selected)
         .map(|row| row.id.as_str())
+}
+
+/// What the button of `toast` copies.
+fn copies(toast: Toast) -> Option<String> {
+    match toast.button? {
+        ToastButton::Copies(button) => Some(button.copies),
+        ToastButton::Shows { .. } => None,
+    }
 }
 
 #[test]
@@ -3405,7 +3413,7 @@ fn a_taken_name_offers_the_command_to_adopt_it_under_another_one() {
         },
     ));
     assert_eq!(toast.reason, reason);
-    let copies = toast.button.map(|button| button.copies);
+    let copies = copies(toast);
     assert_eq!(
         copies.as_deref(),
         Some("komrade workspace adopt /work/0.19/fix_retry --name ")
@@ -3428,7 +3436,7 @@ fn the_copied_command_quotes_a_path_with_a_space() {
     let reason = "the name is taken".to_owned();
     let outcome = AdoptionOutcome::NameTaken { reason };
     let toast = said(inbox.handle(InboxInput::Adoption { row, outcome }, morning()));
-    let copies = toast.button.map(|button| button.copies);
+    let copies = copies(toast);
     assert_eq!(
         copies.as_deref(),
         Some("komrade workspace adopt '/work/my notes' --name ")

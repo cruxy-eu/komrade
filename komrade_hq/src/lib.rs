@@ -71,6 +71,8 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
+    use komrade_hq_change::fixtures::SendingScene;
+
     use crate::hq::fixtures::{Adopting, Creating, Ending, QuestionsScene, TerminalScene};
     use crate::menu_bar;
     use crate::native_motion;
@@ -101,6 +103,8 @@ mod app {
         FixturesOfThreeSessions,
         /// The inbox that the state holds itself, with this as what agents ask me.
         FixturesQuestions(QuestionsScene),
+        /// The inbox that the state holds itself, where this comes of sending what I wrote on the code.
+        FixturesSending(SendingScene),
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -146,6 +150,7 @@ mod app {
             Source::FixturesTerminal(scene) => Ok(Feed::FixturesTerminal(scene)),
             Source::FixturesOfThreeSessions => Ok(Feed::FixturesOfThreeSessions),
             Source::FixturesQuestions(scene) => Ok(Feed::FixturesQuestions(scene)),
+            Source::FixturesSending(scene) => Ok(Feed::FixturesSending(scene)),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

@@ -13,8 +13,9 @@ use std::time::Duration;
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState, ChangeView,
-    FileTree, FilesMessage, NotRead, NotWritten, SideView, Subject, UnseenLines, Write, Wrote,
+    Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
+    ChangeView, FileTree, FilesMessage, NotRead, NotWritten, SideView, StampsView, Subject,
+    UnseenLines, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -464,6 +465,8 @@ pub enum Event {
         front: Screen,
         questions: Shown,
     },
+    /// I pressed the button of a toast about this, which goes to what it says.
+    ShowWhatIsSaid(ToastSubject),
 }
 
 /// An input of the shell or of one feature, or what the tasks of the app do.
@@ -925,7 +928,22 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::FieldOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
         }
+        Event::Change(ChangeEvent::ListOpened) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
         Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
+        Event::Change(ChangeEvent::GoesToChangesOf { row }) => {
+            let select = InboxInput::Command(InboxCommand::GoTo { row });
+            vec![
+                Routed::Shell(ShellInput::Command(ShellCommand::Show(Screen::Workspace))),
+                Routed::Inbox(select),
+                in_the_tabs(TabCommand::GoTo(Tab::Changes)),
+            ]
+        }
+        // No other feature says a toast with such a button.
+        Event::ShowWhatIsSaid(about) => {
+            vec![Routed::Change(ChangeInput::ShowWhatIsSaid(about))]
+        }
     }
 }
 
@@ -965,6 +983,8 @@ pub struct View<'a> {
     pub terminals: &'a TerminalsView,
     /// What the selected row changes.
     pub change: &'a ChangeView,
+    /// What I wrote on the code of the selected row, next to that code.
+    pub stamps: &'a StampsView,
     /// What heads the change that I am at.
     pub change_head: Option<ChangeHead>,
     /// How the stream of each change of the selected row stands.
@@ -1542,6 +1562,10 @@ impl Hq {
                         ShellEffect::Refresh(_) => Effect::Refresh,
                         ShellEffect::LookAt(changes) => Effect::LookAt { changes, unread },
                         ShellEffect::Copy { text } => Effect::Copy { text },
+                        ShellEffect::ShowWhatIsSaid(about) => {
+                            events.push(Event::ShowWhatIsSaid(about));
+                            return None;
+                        }
                     })
                 }));
                 events
@@ -1632,7 +1656,17 @@ impl Hq {
             open: view.main.clone(),
             sessions_at: view.sessions_at.clone(),
         };
-        self.take(Routed::Shell(opened), now, effects)
+        let agents = view.main.as_ref().map(|main| Agents {
+            row: main.row.clone(),
+            workspace: main.address.clone(),
+            sessions: main.sessions.clone(),
+        });
+        let mut events = self.take(Routed::Shell(opened), now, effects);
+        if let Some(agents) = agents {
+            let known = Routed::Change(ChangeInput::Agents(agents));
+            events.extend(self.take(known, now, effects));
+        }
+        events
     }
 
     /// Tells the terminals who has the keys, when that is another than they were last told, and the mail when they left it.
@@ -1672,6 +1706,7 @@ impl Hq {
             terminals: self.terminal.view(),
             change: self.change.view(),
             change_head: self.change.head(),
+            stamps: self.change.stamps(),
             streams: self
                 .shell
                 .looking()
@@ -1925,6 +1960,7 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Inbox(command) => repeats(komrade_hq_inbox::COMMANDS, command),
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
         Command::Questions(command) => repeats(komrade_hq_questions::COMMANDS, command),
+        Command::Change(ChangeCommand::InTheList(command)) => command.repeats(),
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
@@ -2435,6 +2471,11 @@ pub mod fixtures {
         SessionId::from("a1b2c3d4")
     }
 
+    /// The second session of [`snapshot_of_three_sessions_at`], which is called `codex`.
+    pub fn codex() -> SessionId {
+        SessionId::from("b2c3d4e5")
+    }
+
     /// The third session of [`snapshot_of_three_sessions_at`]: a shell with no agent in it.
     fn plain_shell() -> SessionId {
         SessionId::from("0a1b2c3d")
@@ -2449,10 +2490,7 @@ pub mod fixtures {
         let rows = snapshot.state.groups.iter_mut().flat_map(|it| &mut it.rows);
         let is_the_first = |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
         for row in rows.filter(|row| row.attachments.iter().any(is_the_first)) {
-            let more = [
-                (SessionId::from("b2c3d4e5"), "codex"),
-                (plain_shell(), "shell"),
-            ];
+            let more = [(codex(), "codex"), (plain_shell(), "shell")];
             let more = more.map(|(id, name)| Attachment::Session {
                 id,
                 name: Some(name.to_owned()),

@@ -7,20 +7,22 @@
 
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
-use komrade_kernel::Repository;
+use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    AddComment, AtBase, Changed, Columns, Comment, DraftError, Given, NamedThread, Place,
-    ResolvedBy, Says, Sits, Span, Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp,
-    Words, Written, WrittenText,
+    AddComment, AtBase, Changed, CodeLines, Columns, Comment, DraftError, EndSending, Given,
+    NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp, StampKind,
+    Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines, WrittenText,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, FileAtHead, FileMarks,
     FileStatus as WireStatus, FileText, FilesAtHead,
 };
-use komrade_review_diff::{FileStatus, LineKind, Patch};
+use komrade_review_diff::{FileStatus, Layout, LineKind, Patch};
 use komrade_workspaces_api::FileList;
 
-use crate::{ChangeMessage, FilesMessage, NotWritten, UnseenLines, Write, Wrote};
+use crate::{
+    ChangeMessage, FilesMessage, Mailed, NotWritten, Side, Since, Take, UnseenLines, Write, Wrote,
+};
 
 const GADGETS: &str = "example.com/acme/gadgets";
 const GIZMOS: &str = "example.com/acme/gizmos";
@@ -247,7 +249,7 @@ pub fn changes() -> Vec<FixtureChange> {
 }
 
 /// What I wrote on the code of `change` before: on the first one stamps of each colour, on parts and on lines, and words
-/// alone. One of them was sent.
+/// alone. Two of them were sent, and two are resolved.
 fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
     if (
         change.repository.to_string().as_str(),
@@ -299,6 +301,13 @@ fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
         // A long line, and lines that have one that was sent.
         (revision, new(lines(10, 1)), Some(StampKind::ProveIt), None),
         (revision, new(lines(22, 5)), Some(StampKind::Why), None),
+        ("docs/api.md", new(lines(1, 1)), Some(StampKind::Move), None),
+        (
+            revision,
+            new(lines(12, 1)),
+            Some(StampKind::Bad),
+            Some("A name says more than a number."),
+        ),
     ];
     let threads = written.into_iter().zip(1..);
     let threads = threads.map(|((path, place, stamp, words), number)| {
@@ -306,9 +315,25 @@ fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
             stamp,
             words: words.map(typed),
         };
-        let mut thread = thread(number, path, says, Timestamp::UNIX_EPOCH);
-        if stamp == Some(StampKind::Test) {
-            thread.stands = Stands::Sent { message: None };
+        let at = Timestamp::UNIX_EPOCH;
+        let mut thread = thread(number, path, says, at);
+        thread.written.old = place.old.map(|span| written_on(path, Side::Old, span));
+        thread.written.new = place.new.map(|span| written_on(path, Side::New, span));
+        let resolved = |by| Stands::Resolved {
+            by,
+            at,
+            message: None,
+        };
+        match stamp {
+            Some(StampKind::Test | StampKind::Keep) => {
+                thread.stands = Stands::Sent { message: None }
+            }
+            Some(StampKind::Move) => thread.stands = resolved(ResolvedBy::Me),
+            Some(StampKind::Bad) => {
+                let session = SessionId::from("gone");
+                thread.stands = resolved(ResolvedBy::Session(session));
+            }
+            _ => {}
         }
         ThreadNow {
             thread,
@@ -319,6 +344,31 @@ fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
         }
     });
     threads.collect()
+}
+
+/// The lines `span` of the file at `path` on `side` of the first change, as far as its diff has them.
+fn written_on(path: &str, side: Side, span: Span) -> WrittenLines {
+    let (_, _, patch) = PATCHES[0];
+    let patch = Patch::parse(patch).expect("a patch");
+    let file = patch.files().iter().find(|it| it.path() == path);
+    let hunks = file.into_iter().flat_map(|file| file.hunks());
+    let rows = hunks.flat_map(|hunk| hunk.laid_out(Layout::Split));
+    let cells = rows.filter_map(|row| match side {
+        Side::Old => row.old,
+        Side::New | Side::Unified => row.new,
+    });
+    let is_in_it = |number| (span.start..span.start + span.count).contains(&number);
+    let lines = cells.filter(|cell| is_in_it(cell.number));
+    WrittenLines {
+        span,
+        text: CodeLines(lines.map(|cell| cell.text.to_owned()).collect()),
+        before: CodeLines(Vec::new()),
+        after: CodeLines(Vec::new()),
+        clues: Vec::new(),
+        before_stood: 0,
+        after_stood: 0,
+        file: String::new(),
+    }
 }
 
 fn typed(text: &str) -> Words {
@@ -354,14 +404,38 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
     }
 }
 
+/// What comes of sending what I wrote on the code.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SendingScene {
+    /// The mail takes it.
+    #[default]
+    Sent,
+    /// The mail refuses it.
+    Refused,
+    /// The file of a comment cannot be read, so nothing is handed over.
+    NotRead,
+}
+
 /// The review of a daemon that is not there: it does what I write on the code, and forgets it when the app quits.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Desk {
     /// What is written on each change that was asked for, with where it is.
     threads: Vec<(ChangeRef, Vec<ThreadNow>)>,
+    /// What was taken of a change, and did not end yet.
+    on_its_way: Vec<(ChangeRef, Sending)>,
+    messages: u32,
+    sending: SendingScene,
 }
 
 impl Desk {
+    /// One where `sending` comes of sending.
+    pub fn that_sends(sending: SendingScene) -> Self {
+        Self {
+            sending,
+            ..Self::default()
+        }
+    }
+
     /// Does `write` at `at`, and says what a daemon would.
     pub fn write(&mut self, write: Write, at: Timestamp) -> Result<Wrote, NotWritten> {
         let (repository, branch) = match &write {
@@ -369,10 +443,29 @@ impl Desk {
             Write::Change(it) => (&it.repository, &it.branch),
             Write::Delete(it) => (&it.repository, &it.branch),
             Write::Resolve(it) => (&it.repository, &it.branch),
+            Write::Reopen(it) => (&it.repository, &it.branch),
+            Write::Take(it) => (&it.change.repository, &it.change.branch),
+            Write::Mail(it) => (&it.change.repository, &it.change.branch),
+            Write::End(it) => (&it.repository, &it.branch),
         };
         let change = ChangeRef {
             repository: repository.clone(),
             branch: branch.clone(),
+        };
+        let write = match write {
+            Write::Take(take) => return self.take(take),
+            Write::Mail(_) if self.sending == SendingScene::Refused => {
+                let reason = "The workspace has no room for more mail.".to_owned();
+                return Ok(Wrote::Mailed(Mailed::Refused { reason }));
+            }
+            Write::Mail(_) => {
+                self.messages += 1;
+                let message = format!("msg-0fface-{}", self.messages);
+                let message = message.parse().expect("the ID of a message");
+                return Ok(Wrote::Mailed(Mailed::Sent(message)));
+            }
+            Write::End(end) => return self.end(change, end),
+            write => write,
         };
         let threads = self.of(change);
         let no_comment = |comment| NotWritten::Refused(DraftError::NoSuchComment { comment });
@@ -418,7 +511,88 @@ impl Desk {
                 };
                 Ok(Wrote::Resolved(Box::new(thread.clone())))
             }
+            Write::Reopen(reopen) => {
+                let id = reopen.thread;
+                let there = threads.iter().find(|it| it.thread.id == id);
+                let there =
+                    there.ok_or(NotWritten::Refused(DraftError::NoSuchThread { thread: id }))?;
+                let numbers = threads.iter().map(|it| it.thread.comment.number);
+                let number = numbers.max().unwrap_or(0) + 1;
+                let mut again = there.clone();
+                again.thread.id = number;
+                again.thread.again = Some(again.thread.comment.number);
+                again.thread.comment.number = number;
+                again.thread.comment.at = at;
+                again.thread.stands = Stands::NotSent;
+                let thread = again.thread.clone();
+                threads.push(again);
+                Ok(Wrote::Changed(Box::new(Changed {
+                    thread,
+                    before: None,
+                })))
+            }
+            Write::Take(_) | Write::Mail(_) | Write::End(_) => unreachable!("they are done above"),
         }
+    }
+
+    fn take(&mut self, take: Take) -> Result<Wrote, NotWritten> {
+        let mut on_its_way = self.on_its_way.iter();
+        if let Some((_, sending)) = on_its_way.find(|(it, _)| *it == take.change) {
+            return Ok(Wrote::Taken {
+                sending: Box::new(sending.clone()),
+                since: Since::Before,
+            });
+        }
+        let Some(address) = take.to else {
+            return Err(NotWritten::Refused(DraftError::NothingToSend));
+        };
+        if self.sending == SendingScene::NotRead {
+            let mut threads = self.of(take.change).iter();
+            let unread = threads.find(|it| it.thread.stands == Stands::NotSent);
+            return Err(NotWritten::Refused(match unread {
+                Some(it) => DraftError::NotPlaced {
+                    comment: it.thread.comment.number,
+                },
+                None => DraftError::NothingToSend,
+            }));
+        }
+        let mut comments = Vec::new();
+        for it in self.of(take.change.clone()) {
+            if it.thread.stands == Stands::NotSent {
+                it.thread.stands = Stands::OnItsWay;
+                comments.push(it.thread.comment.number);
+            }
+        }
+        if comments.is_empty() {
+            return Err(NotWritten::Refused(DraftError::NothingToSend));
+        }
+        let sending = Sending {
+            request: format!("made-up-{}", take.request),
+            address,
+            text: WrittenText::new(format!("{} stamps", comments.len())),
+            comments,
+        };
+        self.on_its_way.push((take.change, sending.clone()));
+        Ok(Wrote::Taken {
+            sending: Box::new(sending),
+            since: Since::Now,
+        })
+    }
+
+    fn end(&mut self, change: ChangeRef, end: EndSending) -> Result<Wrote, NotWritten> {
+        self.on_its_way.retain(|(it, _)| *it != change);
+        let stands = match end.ended {
+            SendingEnded::Sent { message } => Stands::Sent { message },
+            SendingEnded::Refused => Stands::NotSent,
+        };
+        let mut ended = Vec::new();
+        for it in self.of(change) {
+            if it.thread.stands == Stands::OnItsWay {
+                it.thread.stands = stands.clone();
+                ended.push(it.thread.clone());
+            }
+        }
+        Ok(Wrote::Ended(ended))
     }
 
     fn of(&mut self, change: ChangeRef) -> &mut Vec<ThreadNow> {

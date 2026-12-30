@@ -3,6 +3,7 @@
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
 use komrade_review_api::StampKind;
 
+use crate::list::ListCommand;
 use crate::options::FileTree;
 use crate::state::{ChangeCommand, ChangeState};
 use crate::tree::TreeRow;
@@ -120,6 +121,21 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         },
     )
     .with_keys("⌘A", &["cmd-a"]),
+    Named::new(
+        "Send the stamps",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::Send,
+        |change: &ChangeState| code_in_front(change).is_some(),
+    )
+    .with_keys("⇧T", &["shift-t"]),
+    Named::new(
+        "The list of the stamps",
+        Group::Changes,
+        Kind::Often,
+        ChangeCommand::InTheList(ListCommand::Toggle),
+        |change: &ChangeState| code_in_front(change).is_some() && change.stamps().are_there,
+    ),
 ];
 
 /// The commands of the stamps. Their letters are theirs while a line is marked or code is selected, and do what they do
@@ -175,6 +191,22 @@ pub(crate) fn of_the_stamps(key: &str) -> Option<ChangeCommand> {
         "escape" => Some(ChangeCommand::EndSelection),
         key => command_for(STAMPS, key, Focus::Tab),
     }
+}
+
+/// The command that `key` runs in the list of the stamps. No letter does there what it does elsewhere.
+pub(crate) fn in_the_list(key: &str) -> Option<ChangeCommand> {
+    let command = match key {
+        "down" => ListCommand::Next,
+        "up" => ListCommand::Previous,
+        "enter" => ListCommand::Choose,
+        "backspace" | "u" => ListCommand::TakeOff,
+        "c" => ListCommand::WriteWords,
+        "escape" => ListCommand::Close,
+        "shift-t" => return Some(ChangeCommand::Send),
+        key if key.trim_start_matches("shift-").chars().count() == 1 => ListCommand::Nothing,
+        _ => return None,
+    };
+    Some(ChangeCommand::InTheList(command))
 }
 
 /// The command that `key` runs in the field for my own words.
