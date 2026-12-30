@@ -1248,10 +1248,13 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    This is built.
 2. **The draft with stamps**, in `komrade_review`: `ReviewLog` with one draft, its threads and comments, the nine stamps, what is on its way and how that ends, resolving, what resolves itself, `restore-comment`, and the text for the agent.
    It asks `Clones` for the files that have threads, at each new head and its base, and decides nothing about a file until it is read.
-   A stamp that the mail refused and whose place got another one goes, and its words go to that one when it has none.
+   What the mail refused becomes one with the comment that its place got meanwhile, and both stay when a stamp or words would be lost by that.
+   Nothing that needs the place of a thread is done until every thread is placed at the head of now.
    Also `ReviewStore`, in memory.
    `RequestId` moves from `komrade_walkie_talkie` to `komrade_kernel` here.
    `komrade_review` has a type of that name already, the number of what a client asks, which is called `Ticket` from then on, as in `komrade_session`.
+   This is built.
+   A change that nobody looks at has its threads placed when somebody does again, because review reads no head before that.
 3. **Kept**: the table and its migration in `komrade_archive_sqlite`.
 4. **Served**: the operations, `end-sending` also for a message that was sent and is damaged, `threads-changed` in the live state of a change, the client, and seeded stamps in `komrade-dev`.
 5. **The letters**, in `komrade_hq_change`: the [marked line](domains/hq.md#the-marked-line) with what ends it, a stamp on that or on the selection, `U`, `⌫`, `C`, `esc`, and the marks in one column and in two.

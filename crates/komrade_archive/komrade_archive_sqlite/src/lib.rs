@@ -64,6 +64,7 @@ mod migration;
 mod polling;
 mod private;
 mod questions;
+mod review_logs;
 mod schema;
 mod sessions;
 mod token_key;

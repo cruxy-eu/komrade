@@ -8,8 +8,10 @@ rust-version.workspace = true
 description = "Review as a state machine: the changes it knows, each with the pull request and the stack of its branch"
 
 [dependencies]
+blake3.workspace = true
 chrono.workspace = true
 exn.workspace = true
 komrade_kernel.workspace = true
 komrade_review_diff.workspace = true
+komrade_text.workspace = true
 thiserror.workspace = true

@@ -13,11 +13,12 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, FeedError,
-    FeedNews, FetchError, FetchFrom, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, RequestId, Review, ReviewConfig, ReviewEvent,
-    ReviewStores, SinceMark, SourceId, TitleWords, TitlesKnown,
+    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
+    FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesRead, ForgeHost, ForgeSwitch,
+    FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError, MergedAt,
+    MergedBranch, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review,
+    ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewStore, ReviewStores, SinceMark, SourceId,
+    Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -513,13 +514,13 @@ struct Task<C> {
     shown: InboxProjection,
     live: Arc<Live>,
     emitted: mpsc::UnboundedSender<ReviewEvent>,
-    pending: BTreeMap<RequestId, oneshot::Sender<Reply>>,
+    pending: BTreeMap<Ticket, oneshot::Sender<Reply>>,
     /// Who waits to hear whether a commit was merged.
-    merged_at_pending: BTreeMap<RequestId, oneshot::Sender<MergedAt>>,
+    merged_at_pending: BTreeMap<Ticket, oneshot::Sender<MergedAt>>,
     /// Who waits to hear what has a number.
-    look_ups_pending: BTreeMap<RequestId, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
+    look_ups_pending: BTreeMap<Ticket, oneshot::Sender<BTreeMap<Repository, LookedUp>>>,
     /// Who waits to hear which titles have some words.
-    titles_pending: BTreeMap<RequestId, oneshot::Sender<TitlesKnown>>,
+    titles_pending: BTreeMap<Ticket, oneshot::Sender<TitlesKnown>>,
     next_request: u64,
     run: RunId,
     /// The revision of each change that was ever published, for each head that counts: how often its followers were
@@ -588,7 +589,7 @@ impl<C: ReviewContext> Task<C> {
                         }
                         self.looked_at_again().await;
                     }
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.pending.insert(id, answer);
                     Input::Requested { id, request }
                 }
@@ -638,12 +639,12 @@ impl<C: ReviewContext> Task<C> {
                     continue;
                 }
                 Message::MergedAt(change, commit, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.merged_at_pending.insert(id, answer);
                     Input::MergedAtAsked { id, change, commit }
                 }
                 Message::LookUp(number, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.look_ups_pending.insert(id, answer);
                     Input::LookUpAsked {
                         id,
@@ -653,7 +654,7 @@ impl<C: ReviewContext> Task<C> {
                     }
                 }
                 Message::Titles(words, repositories, ask, answer) => {
-                    let id = self.next_request_id();
+                    let id = self.next_ticket();
                     self.titles_pending.insert(id, answer);
                     Input::TitlesAsked {
                         id,
@@ -673,8 +674,8 @@ impl<C: ReviewContext> Task<C> {
         }
     }
 
-    fn next_request_id(&mut self) -> RequestId {
-        let id = RequestId::new(self.next_request);
+    fn next_ticket(&mut self) -> Ticket {
+        let id = Ticket::new(self.next_request);
         self.next_request += 1;
         id
     }
@@ -979,6 +980,46 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(%change, error = ?error, "the marks of a change could not be removed");
                 }
             }
+            Output::LoadReviewLog { change } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let log = context.stores().review_logs().load(&change).await;
+                    let log = log.map_err(|error| {
+                        tracing::warn!(%change, %error, "what was written about a change could not be loaded");
+                        ReviewLogNotLoaded
+                    });
+                    let log = log.map(|log| log.map(Box::new));
+                    send(&messages, Input::ReviewLogLoaded { change, log });
+                });
+            }
+            Output::SaveReviewLog(log) => {
+                // Saved here, as a root of a forge is: in the order in which review said so.
+                if let Err(error) = context.stores().review_logs().save(&log).await {
+                    tracing::warn!(change = %log.change(), %error, "what was written about a change could not be kept");
+                }
+            }
+            Output::ReadFiles {
+                change,
+                range,
+                files,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let files = read_files(&*context, &change, &range, files).await;
+                    send(
+                        &messages,
+                        Input::FilesRead {
+                            change,
+                            range,
+                            files,
+                        },
+                    );
+                });
+            }
+            // No operation does anything with a draft yet, so nobody waits for it.
+            Output::AnswerDraft { .. } => {}
             Output::PublishChange {
                 change,
                 unread,
@@ -1134,9 +1175,39 @@ async fn fetch<C: ReviewContext>(
     let _ = messages.send(Message::Input(input));
 }
 
+/// Hands `input` to review. It may be gone by now, and then nobody waits for it.
+fn send(messages: &mpsc::WeakUnboundedSender<Message>, input: Input) {
+    if let Some(messages) = messages.upgrade() {
+        let _ = messages.send(Message::Input(input));
+    }
+}
+
+/// Reads `files` of `change` one after the other, each at the base or at the head of `range`.
+async fn read_files<C: ReviewContext>(
+    context: &C,
+    change: &ChangeId,
+    range: &CommitRange,
+    files: BTreeSet<FileOf>,
+) -> FilesRead {
+    let (clones, repository) = (context.clones(), &change.repository);
+    let mut read = FilesRead::new();
+    for file in files {
+        let text = match &file {
+            FileOf::Base { path } => clones.file_at_base(repository, range, path).await,
+            FileOf::Head { path } => clones.file(repository, &range.head, path).await,
+        };
+        let text = text.map_err(|error| {
+            tracing::warn!(%change, head = %range.head, ?error, "a file with threads could not be read");
+            (*error).clone()
+        });
+        read.insert(file, text);
+    }
+    read
+}
+
 /// What a forge is asked while someone waits: the branches, and the number of the one who waits.
 struct Asked {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     branches: Vec<ChangeId>,
 }
@@ -1187,7 +1258,7 @@ async fn ask_merged_from<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: what has `number`, and the number of the one who waits.
 struct LookUp {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     number: ItemNumber,
     repositories: Vec<Repository>,
@@ -1261,7 +1332,7 @@ async fn ask_titles<C: ReviewContext>(
 
 /// What a forge is asked while someone waits: the text of `number`, and the number of the one who waits.
 struct ReadText {
-    id: RequestId,
+    id: Ticket,
     host: ForgeHost,
     repository: Repository,
     number: ItemNumber,

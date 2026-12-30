@@ -1,0 +1,225 @@
+//! The comments of a draft as the text that an agent reads. It needs nothing next to it.
+
+use std::fmt::{self, Write as _};
+
+use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sided, Span};
+use komrade_text::several_lines;
+
+use super::{Sits, Thread, ToSend};
+use crate::stamp::{Given, StampKind, Words};
+
+/// How many lines of a range are shown.
+const LINES_SHOWN: usize = 10;
+
+/// How many characters of a line are shown.
+const CHARACTERS_SHOWN: usize = 200;
+
+/// `threads` with where each is now.
+pub(super) fn text(send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
+    let mut text = Text(String::new());
+    let is_stamp = |(it, _): &(&Thread, &Sits)| it.comment.says.stamp().is_some();
+    let what = match (threads.iter().all(is_stamp), threads.len()) {
+        (true, 1) => "stamp",
+        (true, _) => "stamps",
+        (false, 1) => "comment",
+        (false, _) => "comments",
+    };
+    let head: String = send.head.as_str().chars().take(7).collect();
+    let is_one = threads.len() == 1;
+    text.line(format_args!(
+        "{} {what} on {}, at {head}.",
+        threads.len(),
+        in_one_line(&send.title)
+    ));
+    if !is_one {
+        text.line("Read all of them before you begin. When a check shows only the start of this message, `read` has all of it.");
+    }
+    text.line(match is_one {
+        true => "Do what it says, and change nothing else.",
+        false => "Do what each of them says, and change nothing else.",
+    });
+    text.line("Commit what you change.");
+    text.line("Reply once when you are through: what they ask you to say, and which ones you did not do and why.");
+    let mut words = threads.iter().filter_map(|(it, _)| it.comment.says.words());
+    if words.any(|words| words.given() == Given::Spoken) {
+        text.line("What follows \"I said\" was spoken, so a name in it may be spelled wrong.");
+    }
+    for (thread, sits) in threads {
+        text.line("");
+        text.thread(thread, sits);
+    }
+    text.0
+}
+
+/// `code`, or a path, so that nothing in it begins a line of its own: that would read as a stamp of mine. Its blanks
+/// stay.
+fn in_one_line(code: &str) -> String {
+    several_lines(code).replace('\n', " ")
+}
+
+struct Text(String);
+
+impl Text {
+    fn line(&mut self, line: impl fmt::Display) {
+        // Writing into a `String` does not fail.
+        let _ = writeln!(self.0, "{line}");
+    }
+
+    fn indented(&mut self, line: impl fmt::Display) {
+        self.line(format_args!("    {line}"));
+    }
+
+    fn thread(&mut self, thread: &Thread, sits: &Sits) {
+        let says = &thread.comment.says;
+        let name = says.kind().map_or("COMMENT", StampKind::name);
+        let again = match thread.again {
+            Some(again) => format!(", again: {} was resolved, and this is not done", again.0),
+            None => String::new(),
+        };
+        let (place, is_there) = match sits.placed {
+            Placed::At(place) => (place, true),
+            Placed::Outdated | Placed::Gone => (thread.anchor.place(), false),
+        };
+        let number = thread.comment.id.0;
+        self.line(format_args!(
+            "{number}. {name}{again}  {}, {}",
+            in_one_line(&sits.path),
+            Where(place)
+        ));
+        if !is_there {
+            let commit: String = thread.written_on.head.as_str().chars().take(7).collect();
+            self.indented(format_args!(
+                "This is not there any more. The lines and the code are those of {commit}, where I wrote this."
+            ));
+        }
+        self.code(&thread.anchor, place, sits.line.as_deref());
+        if let Some(stamp) = says.stamp() {
+            self.indented(&stamp.sentence);
+        }
+        if let Some(words) = says.words() {
+            self.words(words, says.kind());
+        }
+    }
+
+    fn words(&mut self, words: &Words, kind: Option<StampKind>) {
+        if let (Some(StampKind::Rename), Some(name)) = (kind, words.as_a_name()) {
+            self.indented(format_args!("Call it: {name}"));
+            return;
+        }
+        let said = match words.given() {
+            Given::Typed => "I wrote",
+            Given::Spoken => "I said",
+        };
+        let mut lines = words.as_str().lines();
+        self.indented(format_args!("{said}: {}", lines.next().unwrap_or_default()));
+        for line in lines {
+            self.indented(line);
+        }
+    }
+
+    fn code(&mut self, anchor: &Anchor, place: Sided<Span>, line_now: Option<&str>) {
+        match (&anchor.parts().on, place) {
+            // The old lines are gone from the base.
+            (Sided::Both { new, .. }, Sided::New(_)) => self.lines("|", new),
+            (Sided::Both { old, new }, _) => {
+                self.lines("-", old);
+                self.lines("+", new);
+            }
+            (Sided::Old(on) | Sided::New(on), Sided::Old(span) | Sided::New(span)) => {
+                match (span.columns, on.text.as_slice()) {
+                    (Some(columns), [line]) => self.part(line_now.unwrap_or(line), columns),
+                    _ => self.lines("|", on),
+                }
+            }
+            (Sided::Old(on) | Sided::New(on), Sided::Both { .. }) => self.lines("|", on),
+        }
+    }
+
+    fn lines(&mut self, sign: &str, on: &AnchoredLines) {
+        for line in on.text.iter().take(LINES_SHOWN) {
+            let characters = line.chars().count();
+            let shown: String = line.chars().take(CHARACTERS_SHOWN).collect();
+            let shown = in_one_line(&shown);
+            match characters.saturating_sub(CHARACTERS_SHOWN) {
+                0 => self.indented(format_args!("{sign} {shown}")),
+                more => self.indented(format_args!("{sign} {shown} … and {more} more characters")),
+            }
+        }
+        let more = on.text.len().saturating_sub(LINES_SHOWN);
+        if more > 0 {
+            self.indented(format_args!("… and {more} more lines"));
+        }
+    }
+
+    /// A line with `^` under the part of it.
+    fn part(&mut self, line: &str, columns: Columns) {
+        let line: Vec<char> = line.chars().collect();
+        let end = line.len().min(columns.last as usize);
+        let start = (columns.first as usize).saturating_sub(1).min(end);
+        let part = (end - start).min(CHARACTERS_SHOWN);
+        // What fits around the part, as much before it as after it.
+        let from = start.saturating_sub((CHARACTERS_SHOWN - part) / 2);
+        let to = line.len().min(from + CHARACTERS_SHOWN);
+        let from = to.saturating_sub(CHARACTERS_SHOWN).min(start);
+        // Each is cleaned by itself, so the marks stay under the part.
+        let text = |of: &[char]| in_one_line(&of.iter().collect::<String>());
+        let before = text(&line[from..start]);
+        let on = text(&line[start..start + part]);
+        let after = text(&line[start + part..to]);
+        self.indented(format_args!("| {before}{on}{after}"));
+        // The tabs of the line keep the marks under the part.
+        let under = before.chars();
+        let under: String = under.map(|c| if c == '\t' { '\t' } else { ' ' }).collect();
+        self.indented(format_args!("| {under}{}", "^".repeat(on.chars().count())));
+        if to - from < line.len() {
+            let left_out = line.len() - (to - from);
+            self.indented(format_args!(
+                "… {left_out} characters of this line are left out"
+            ));
+        }
+        self.indented(format_args!("On: {on}"));
+    }
+}
+
+/// A place as somebody reads it.
+struct Where(Sided<Span>);
+
+impl fmt::Display for Where {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Sided::New(new) => write!(f, "{}", Lines(new)),
+            Sided::Old(old) => write!(f, "{} of the file before the change", Lines(old)),
+            Sided::Both { old, new } => {
+                let (new, old) = (Lines(new), Lines(old));
+                write!(f, "{new}, and {old} of the file before the change")
+            }
+        }
+    }
+}
+
+struct Lines(Span);
+
+impl fmt::Display for Lines {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Span {
+            lines: LineRange { start, count },
+            columns,
+        } = self.0;
+        let last = start.saturating_add(count.saturating_sub(1));
+        match (columns, count) {
+            (None, 1) => write!(f, "line {start}"),
+            (None, _) => write!(f, "lines {start} to {last}"),
+            (Some(Columns { first, last }), 1) if first == last => {
+                write!(f, "line {start}, column {first}")
+            }
+            (Some(Columns { first, last }), 1) => {
+                write!(f, "line {start}, columns {first} to {last}")
+            }
+            (Some(columns), _) => write!(
+                f,
+                "line {start}, column {}, to line {last}, column {}",
+                columns.first, columns.last
+            ),
+        }
+    }
+}

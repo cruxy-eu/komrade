@@ -250,6 +250,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
   It is the same comment, so my words stay.
   When the text there is another one than the comment was written on, it is a new comment, and the old one goes.
   The same place is the same file, the same lines and the same columns, so a word and its line can each have one.
+  Which one is there goes by the head of now: a stamp that I set right after a push waits until every thread is placed on it.
 - **A stamp keeps the sentence it had when I set it**, so a sentence that komrade words anew changes none that is there.
 - *Assumed*: **on lines that the change took out, Delete is Put back**, and says "Put this back as it was. The change should not have taken it out."
   That is when every line it is on was taken out.
@@ -287,7 +288,7 @@ A thread is anchored to what I saw when I wrote it.
 | The text of those lines, and of the three before and after them | `Err(RecvError::Lagged(_)) => {` … |
 | What told this place apart in the file, and how often the lines before it and after it stood there | The text stood once |
 
-The thread holds the commit, and the state of the diff, that it was written on, and the anchor does not.
+The thread holds the head and the base that it was written on, and a hash of its file on each side that it is on, and the anchor does not.
 An anchor has a greatest size: 1,000 lines, and 128 KiB of text on each side.
 The columns count code points from 1, and a tab is one.
 An unchanged line is on both sides, and its anchor names the new one.
@@ -324,7 +325,8 @@ A thread that is outdated costs me a look, and one that jumps, or a Delete that 
 - **A file that the change made, and that is not there now, is outdated and never gone.**
   The diff shows a new file, and cannot say that it had another name before.
 - **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
-  Every thread in it stays as it was.
+  Every thread in it stays, and it is not known where it is now: nothing takes it out, it resolves nothing, and it is not sent.
+  What I do that needs its place is refused, and says why.
 - **A pull request shows what was pushed**, so its threads move once the agent pushed, and not when it commits.
 
 An outdated thread is how I see that something was done about a comment.
@@ -412,15 +414,17 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
   None of the three changes any more, whatever happens to the code or to the draft.
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
+  A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
 - **When the app does not learn how it ended, nothing ended.**
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.
+  That needs neither the files nor the pull request, so it can end after that was closed.
 - **What I add meanwhile is not sent yet.**
   `⇧T` first ends what is on its way, and then sends the rest in a message of its own.
 - *Assumed*: **Keep by itself is not sent**, because it asks for nothing: it goes along with the others.
 - **When it is too long for [one message](walkie-talkie.md#limits)**, nothing is sent, every stamp stays as it is, and the app says so.
 - **[The control plane](../architecture/control-plane.md#the-operations-of-review) has the two operations.**
-  The ID of a request is a `RequestId`, which moves from the Walkie Talkie to `komrade_kernel`, so review names no other feature.
+  The ID of a request is the `RequestId` of `komrade_kernel`, so review names no other feature.
 - **A change whose workspace is not there has nobody to send to.**
   Its stamps are kept, and the app says why it cannot send them.
 
@@ -626,7 +630,7 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread` and `Comment`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), and when each was written. |
+| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
 | **Store** | `ReviewStore`: load one root, save one root, remove one root. |
 
 Invariants:
@@ -640,7 +644,9 @@ Invariants:
 - A review, a thread and a comment keep their numbers, and a number is not used again.
 - A comment has a stamp, a text or both.
 - One place has one stamp at most that was not sent.
+  There are two when the mail refused one and its place has another one by then, because neither may be lost.
 - One request is on its way at most, and it does not change until it ended.
+  The one that ended last is not used again.
 - A comment that is on its way or was sent does not change.
 - A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.

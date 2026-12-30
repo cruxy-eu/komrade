@@ -137,7 +137,21 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
     ) -> exn::Result<Option<FileAtHead>, ReadError> {
         let shared = Arc::clone(&self.shared);
         let (repository, head, path) = (repository.clone(), head.clone(), path.to_owned());
-        tokio::task::spawn_blocking(move || shared.file(&repository, &head, &path))
+        tokio::task::spawn_blocking(move || shared.file(&repository, &head, &head, &path))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
+
+    async fn file_at_base(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        path: &str,
+    ) -> exn::Result<Option<FileAtHead>, ReadError> {
+        let shared = Arc::clone(&self.shared);
+        let (repository, range, path) = (repository.clone(), range.clone(), path.to_owned());
+        let read = move || shared.file(&repository, &range.head, &range.base, &path);
+        tokio::task::spawn_blocking(read)
             .await
             .or_raise(|| ReadError::Failed)?
     }
@@ -265,16 +279,18 @@ impl<G: GitBackend> Shared<G> {
         ))
     }
 
+    /// What `commit` has at `path`: `head`, which was fetched, or the base of it.
     fn file(
         &self,
         repository: &Repository,
         head: &CommitId,
+        commit: &CommitId,
         path: &str,
     ) -> exn::Result<Option<FileAtHead>, ReadError> {
         let kept = layout::head_ref(head);
         let clone = self.holding(repository, [kept.as_str()])?;
         let file = clone
-            .file(head.as_str(), path, FileAtHead::MOST_BYTES)
+            .file(commit.as_str(), path, FileAtHead::MOST_BYTES)
             .or_raise(|| ReadError::Failed)?;
         Ok(file.map(|file| match file {
             GitFile::Content(content) => FileAtHead::of(content),
@@ -541,6 +557,27 @@ mod tests {
         assert_eq!(file(HEAD, "gone.txt").await, Ok(None));
         // The clone holds the commit of the base branch, which is the head of no change.
         assert_eq!(file(MAIN, "one.txt").await, Err(ReadError::NotFetched));
+    }
+
+    #[tokio::test]
+    async fn a_file_is_read_at_the_base_of_a_head_that_was_fetched() {
+        let text = GitFile::Content(b"old\n".to_vec());
+        let clones = clones(git().with_file(MAIN, "one.txt", text));
+        let range = CommitRange {
+            base: commit_id(MAIN),
+            head: commit_id(HEAD),
+        };
+        let file = async |path: &str| {
+            let read = clones.file_at_base(&repository(), &range, path).await;
+            read.map_err(|error| (*error).clone())
+        };
+        assert_eq!(file("one.txt").await, Err(ReadError::NotFetched));
+
+        let fetched = clones.fetch(&wanted(ADDRESS, 7, HEAD)).await;
+        fetched.expect("fetched");
+        let text = FileAtHead::Text("old\n".to_owned());
+        assert_eq!(file("one.txt").await, Ok(Some(text)));
+        assert_eq!(file("gone.txt").await, Ok(None));
     }
 
     #[tokio::test]

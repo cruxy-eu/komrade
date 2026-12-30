@@ -12,6 +12,10 @@ use crate::checkout::{BranchesStated, Looked, StatedBranches};
 use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
 use crate::contracts::{FeedError, FetchError};
+use crate::drafts::{
+    About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, ReviewLogNotLoaded,
+    WithoutFiles,
+};
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
@@ -24,7 +28,8 @@ use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
 };
-use crate::request::{Answer, MarkError, RefreshError, Request, RequestId};
+use crate::request::{Answer, MarkError, RefreshError, Request, Ticket};
+use crate::review_log::{Places, ReviewLog};
 use crate::source::{Source, SourceStatus};
 use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
@@ -34,6 +39,7 @@ pub struct ReviewConfig {
     forges: BTreeMap<ForgeHost, String>,
     kept_changes: usize,
     keep_marks: chrono::TimeDelta,
+    longest_message: usize,
 }
 
 impl ReviewConfig {
@@ -52,12 +58,16 @@ impl ReviewConfig {
     /// has a time of its own.
     pub const CHECKED_AT_ONCE: usize = 50;
 
+    /// How many bytes a message to an agent has at most, until someone sets it: as many as the mail takes.
+    pub const LONGEST_MESSAGE: usize = 64 * 1024;
+
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
             forges: forges.into_iter().collect(),
             kept_changes: Self::KEPT_CHANGES,
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
+            longest_message: Self::LONGEST_MESSAGE,
         }
     }
 
@@ -66,6 +76,13 @@ impl ReviewConfig {
     #[must_use]
     pub fn keeping(mut self, changes: usize) -> Self {
         self.kept_changes = changes;
+        self
+    }
+
+    /// The same, with `bytes` as the most that one message to an agent has.
+    #[must_use]
+    pub fn with_messages_up_to(mut self, bytes: usize) -> Self {
+        self.longest_message = bytes;
         self
     }
 
@@ -144,14 +161,14 @@ pub enum Input {
     /// Someone is about to remove `commit`, the head of `change` that is checked out, and asks whether it was merged,
     /// under a number that the [answer](Output::AnswerMergedAt) names.
     MergedAtAsked {
-        id: RequestId,
+        id: Ticket,
         change: ChangeId,
         commit: CommitId,
     },
     /// The forge answered the [question](Output::AskMergedFrom) about `branches` that was asked for the request `id`, or
     /// gave no answer in time. An answer that arrives after that is taken too: review keeps what it says.
     MergedFromAnswered {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         branches: Vec<ChangeId>,
         answer: Result<Vec<MergedBranch>, FeedError>,
@@ -159,7 +176,7 @@ pub enum Input {
     /// Someone asks what has `number` in each of `repositories`, under a number that the
     /// [answer](Output::AnswerLookUp) names.
     LookUpAsked {
-        id: RequestId,
+        id: Ticket,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -167,7 +184,7 @@ pub enum Input {
     /// The forge of `host` answered the [question](Output::AskItems) that was asked for the request `id`, or gave no
     /// answer in time.
     ItemsAnswered {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         repositories: Vec<Repository>,
         answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
@@ -175,7 +192,7 @@ pub enum Input {
     /// Someone asks which open pull requests and issues of `repositories` have every one of `words` in their titles,
     /// under a number that the [answer](Output::AnswerTitles) names.
     TitlesAsked {
-        id: RequestId,
+        id: Ticket,
         words: TitleWords,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -183,20 +200,37 @@ pub enum Input {
     /// The forge of `host` answered the [question](Output::AskTitles) that was asked for the request `id`, or gave no
     /// answer in time.
     TitlesAnswered {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         answer: Result<FoundTitles, FeedError>,
     },
     /// The forge answered the [question](Output::AskItemText) that was asked for the request `id`, or gave no answer in
     /// time.
     ItemTextAnswered {
-        id: RequestId,
+        id: Ticket,
         repository: Repository,
         number: ItemNumber,
         answer: Result<Option<ItemText>, FeedError>,
     },
+    /// Someone does something with my draft on `change`, under a number that the [answer](Output::AnswerDraft) names.
+    DraftAsked {
+        id: Ticket,
+        change: ChangeId,
+        request: DraftRequest,
+    },
+    /// The store answered what it keeps of `change`, as it was [asked](Output::LoadReviewLog): none when I wrote nothing.
+    ReviewLogLoaded {
+        change: ChangeId,
+        log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
+    },
+    /// The clones read the files that they were [asked](Output::ReadFiles) for: every one, or why it was not read.
+    FilesRead {
+        change: ChangeId,
+        range: CommitRange,
+        files: FilesRead,
+    },
     /// A client asks something, under a number that its answer names.
-    Requested { id: RequestId, request: Request },
+    Requested { id: Ticket, request: Request },
 }
 
 /// Whether review asks a forge anything.
@@ -241,17 +275,17 @@ pub enum Output {
     /// rests, for the one who asked under the number `id`, and hand the answer back as [`Input::MergedFromAnswered`].
     /// Someone waits, so the edge gives the forge a short time.
     AskMergedFrom {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         branches: Vec<ChangeId>,
     },
     /// Answer the one who asked whether a commit was merged, under that number.
-    AnswerMergedAt { id: RequestId, answer: MergedAt },
+    AnswerMergedAt { id: Ticket, answer: MergedAt },
     /// Ask the feed of the forge of `host` at once what has `number` in `repositories`, all of that forge, also while it
     /// rests, for the one who asked under the number `id`, and hand the answer back as [`Input::ItemsAnswered`].
     /// Someone waits, so the edge gives the forge a short time.
     AskItems {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         number: ItemNumber,
         repositories: Vec<Repository>,
@@ -260,25 +294,25 @@ pub enum Output {
     /// forge, have `words` in their titles, also while it rests, for the one who asked under the number `id`, and hand
     /// the answer back as [`Input::TitlesAnswered`]. Someone waits, so the edge gives the forge a short time.
     AskTitles {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         words: TitleWords,
         repositories: Vec<Repository>,
     },
     /// Answer the one who asked which titles have some words, under their number.
-    AnswerTitles { id: RequestId, answer: TitlesKnown },
+    AnswerTitles { id: Ticket, answer: TitlesKnown },
     /// Ask the feed of the forge of `host` at once for the text of what has `number` in `repository`, also while it rests,
     /// for the request `id`, and hand the answer back as [`Input::ItemTextAnswered`]. Someone waits, so the edge gives
     /// the forge a short time.
     AskItemText {
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         repository: Repository,
         number: ItemNumber,
     },
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
     AnswerLookUp {
-        id: RequestId,
+        id: Ticket,
         answer: BTreeMap<Repository, LookedUp>,
     },
     /// Ask review's clones for the commits and the diff of one head of `change`, fetching it when it is not there,
@@ -297,6 +331,22 @@ pub enum Output {
     SaveChangeMarks(ChangeMarks),
     /// The change has no marks any more: remove the ones that are kept of it.
     RemoveChangeMarks(ChangeId),
+    /// Load what is kept of what I wrote about `change`, and hand it back as [`Input::ReviewLogLoaded`].
+    LoadReviewLog { change: ChangeId },
+    /// Keep this review log in place of the one that is kept of its change.
+    SaveReviewLog(Box<ReviewLog>),
+    /// Ask review's clones for the text of `files` at the commits of `range`, which they hold, and hand them back as
+    /// [`Input::FilesRead`].
+    ReadFiles {
+        change: ChangeId,
+        range: CommitRange,
+        files: BTreeSet<FileOf>,
+    },
+    /// Answer the one who did something with a draft, under their number.
+    AnswerDraft {
+        id: Ticket,
+        answer: Result<DraftAnswer, DraftError>,
+    },
     /// Send what became of one change to the ones that follow it with `unread` as the head that counts.
     PublishChange {
         change: ChangeId,
@@ -306,7 +356,7 @@ pub enum Output {
     /// Hand on an event, to whoever hears review.
     Emit(ReviewEvent),
     /// Answer the request of that number.
-    Answer { id: RequestId, answer: Answer },
+    Answer { id: Ticket, answer: Answer },
 }
 
 /// Review: the changes it knows, with what its forges deliver of each, and how they are stacked.
@@ -370,13 +420,13 @@ pub struct Review {
     /// Every merge that this run said. One is said again when its branch comes back after its merges were let go.
     said_merged: BTreeSet<PullRequestId>,
     /// Who waits for their forge to say whether a commit was merged: the change and the commit that they asked about.
-    ask_merged: BTreeMap<RequestId, (ChangeId, CommitId)>,
+    ask_merged: BTreeMap<Ticket, (ChangeId, CommitId)>,
     /// Who waits for the forges to say how the pull requests of some branches stand.
-    checks: BTreeMap<RequestId, Check>,
+    checks: BTreeMap<Ticket, Check>,
     /// Who waits for the forges to say what has a number.
-    look_ups: BTreeMap<RequestId, LookUp>,
+    look_ups: BTreeMap<Ticket, LookUp>,
     /// Those who wait to hear which titles have some words.
-    title_searches: BTreeMap<RequestId, TitleSearch>,
+    title_searches: BTreeMap<Ticket, TitleSearch>,
     /// The changes review knows: what its events are about.
     changes: KnownChanges,
     /// What each known change is now, with no head that counts, so with no read state.
@@ -386,6 +436,8 @@ pub struct Review {
     files: BTreeMap<ChangeId, ChangeFiles>,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
     let_go: VecDeque<ChangeId>,
+    /// What I wrote about each change.
+    drafts: Drafts,
 }
 
 /// A request that asks the forges how the pull requests of some branches stand, until each of them answered.
@@ -482,6 +534,12 @@ impl<'a> Changes<'a> {
             .filter(|branch| !branch.pull_requests.is_empty())
     }
 
+    /// What I wrote about `change`, with where its threads sit now, as far as their files were read.
+    /// `None` while it is not loaded.
+    pub fn review_log(self, change: &ChangeId) -> Option<(&'a ReviewLog, &'a Places)> {
+        self.review.drafts.get(change)
+    }
+
     /// Each forge, by its host, with how current what it said is.
     pub fn forges(self) -> impl Iterator<Item = Source> + 'a {
         let review = self.review;
@@ -531,6 +589,7 @@ impl Review {
             contents: BTreeMap::new(),
             files: BTreeMap::new(),
             let_go: VecDeque::new(),
+            drafts: Drafts::default(),
         }
     }
 
@@ -713,6 +772,40 @@ impl Review {
                 };
                 self.fetched(&change, &head, files);
             }
+            Input::DraftAsked {
+                id,
+                change,
+                request,
+            } => {
+                // What is on its way can end, and an agent that is through is heard, also once the change is merged.
+                let is_about_what_was_sent = matches!(
+                    request,
+                    DraftRequest::TakeCommentsToSend { .. }
+                        | DraftRequest::EndSending { .. }
+                        | DraftRequest::ResolveComment { .. }
+                );
+                if self.changes.get(&change).is_some() || is_about_what_was_sent {
+                    let about = about(&self.config, &self.contents, &self.files, &change);
+                    self.drafts
+                        .asked(id, &change, request, &about, now, &mut outputs);
+                } else {
+                    let answer = Err(DraftError::UnknownChange { change });
+                    outputs.push(Output::AnswerDraft { id, answer });
+                }
+            }
+            Input::ReviewLogLoaded { change, log } => {
+                let about = about(&self.config, &self.contents, &self.files, &change);
+                self.drafts.loaded(&change, log, &about, now, &mut outputs);
+            }
+            Input::FilesRead {
+                change,
+                range,
+                files,
+            } => {
+                let about = about(&self.config, &self.contents, &self.files, &change);
+                self.drafts
+                    .files_read(&change, &range, &files, &about, now, &mut outputs);
+            }
             Input::Requested { id, request } => {
                 let answer =
                     match request {
@@ -882,6 +975,7 @@ impl Review {
         if followers > 0 {
             if !was_followed {
                 self.let_go.retain(|held| *held != change);
+                self.drafts.try_again(&change);
                 if matches!(
                     self.files.get(&change),
                     Some(ChangeFiles::Unavailable { .. })
@@ -1043,6 +1137,16 @@ impl Review {
         );
         let before = std::mem::replace(&mut self.changes, changes);
         self.follow_up_changes(outputs);
+        let ready = self
+            .files
+            .iter()
+            .filter(|(_, files)| files.ready().is_some());
+        let mut with_drafts: BTreeSet<ChangeId> = self.drafts.changes().cloned().collect();
+        with_drafts.extend(ready.map(|(change, _)| change.clone()));
+        for change in with_drafts {
+            let about = about(&self.config, &self.contents, &self.files, &change);
+            self.drafts.follow(&change, &about, now, outputs);
+        }
         self.follow_up_looks(outputs);
         self.follow_up_merges(now, outputs);
         self.follow_up_marks(now, outputs);
@@ -1385,7 +1489,7 @@ impl Review {
     /// ask about, and has used up a part of its time.
     fn asked_whether_merged(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         change: ChangeId,
         commit: CommitId,
         outputs: &mut Vec<Output>,
@@ -1405,12 +1509,7 @@ impl Review {
 
     /// Asks each forge of `branches` once about the ones that it has, for the one who asked under the number `id`: some
     /// of them in each question, so that one with no answer is one for its own branches alone.
-    fn asked_to_check(
-        &mut self,
-        id: RequestId,
-        branches: Vec<ChangeId>,
-        outputs: &mut Vec<Output>,
-    ) {
+    fn asked_to_check(&mut self, id: Ticket, branches: Vec<ChangeId>, outputs: &mut Vec<Output>) {
         let mut by_forge: BTreeMap<ForgeHost, BTreeSet<ChangeId>> = BTreeMap::new();
         for change in &branches {
             let host = ForgeHost::of(&change.repository);
@@ -1439,7 +1538,7 @@ impl Review {
     /// One that is switched off gives no answer.
     fn ask_merged_from(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: ForgeHost,
         branches: Vec<ChangeId>,
         outputs: &mut Vec<Output>,
@@ -1470,7 +1569,7 @@ impl Review {
     /// One that is switched off is not asked.
     fn asked_to_look_up(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         number: ItemNumber,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -1512,7 +1611,7 @@ impl Review {
     /// What the forge of `host` answered, or what is known of the number when it gave no answer.
     fn items_answered(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: &ForgeHost,
         repositories: Vec<Repository>,
         answer: Result<BTreeMap<Repository, Option<ForgeItem>>, FeedError>,
@@ -1559,7 +1658,7 @@ impl Review {
     }
 
     /// Answers the look up of the number `id` once no forge is waited for any more.
-    fn answer_look_up(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+    fn answer_look_up(&mut self, id: Ticket, outputs: &mut Vec<Output>) {
         let is_done = |look_up: &LookUp| look_up.waits_for.is_empty();
         if self.look_ups.get(&id).is_some_and(is_done)
             && let Some(LookUp { found: answer, .. }) = self.look_ups.remove(&id)
@@ -1572,7 +1671,7 @@ impl Review {
     /// under `id`. One that is switched off is not asked.
     fn asked_for_titles(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         words: TitleWords,
         repositories: BTreeSet<Repository>,
         ask: AskForge,
@@ -1614,7 +1713,7 @@ impl Review {
     /// What the forge of `host` found, or that it gave no answer.
     fn titles_answered(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: &ForgeHost,
         answer: Result<FoundTitles, FeedError>,
     ) {
@@ -1645,7 +1744,7 @@ impl Review {
 
     /// Answers the search of the number `id` once no forge is waited for any more: what the forges found, and then the
     /// open pull requests that are known and that they did not name.
-    fn answer_titles(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+    fn answer_titles(&mut self, id: Ticket, outputs: &mut Vec<Output>) {
         let is_done = |search: &TitleSearch| search.waits_for.is_empty();
         if !self.title_searches.get(&id).is_some_and(is_done) {
             return;
@@ -1681,7 +1780,7 @@ impl Review {
     }
 
     /// Answers the check of the number `id` once no branch is waited for any more.
-    fn answer_check(&mut self, id: RequestId, outputs: &mut Vec<Output>) {
+    fn answer_check(&mut self, id: Ticket, outputs: &mut Vec<Output>) {
         if !self
             .checks
             .get(&id)
@@ -1716,7 +1815,7 @@ impl Review {
     /// merged now: a merge is never taken back. What is kept is saved before anyone is answered.
     fn merged_from_answered(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         host: &ForgeHost,
         branches: Vec<ChangeId>,
         answer: Result<Vec<MergedBranch>, FeedError>,
@@ -1779,12 +1878,12 @@ impl Review {
     /// question `id` was, whatever is known.
     fn answer_whether_merged(
         &mut self,
-        id: RequestId,
+        id: Ticket,
         branches: &[ChangeId],
         not_answered: &BTreeMap<ChangeId, FeedError>,
         outputs: &mut Vec<Output>,
     ) {
-        let answers: Vec<(RequestId, MergedAt)> = self
+        let answers: Vec<(Ticket, MergedAt)> = self
             .ask_merged
             .iter()
             .filter(|(_, (asked, _))| branches.contains(asked))
@@ -2025,5 +2124,34 @@ fn became(
                 PullRequestNews::Edited { number }
             })
         }
+    }
+}
+
+/// What a draft on `change` needs to know of it.
+fn about<'a>(
+    config: &ReviewConfig,
+    contents: &'a BTreeMap<ChangeId, ChangeContent>,
+    files: &'a BTreeMap<ChangeId, ChangeFiles>,
+    change: &ChangeId,
+) -> About<'a> {
+    let content = contents.get(change);
+    let pull_request = content.and_then(|it| it.summary.pull_request.as_ref());
+    let name = change.repository.name();
+    About {
+        files: files.get(change).and_then(ChangeFiles::ready),
+        without_files: match files.get(change) {
+            Some(ChangeFiles::Fetching { .. }) => WithoutFiles::Waits,
+            Some(
+                ChangeFiles::NoPullRequest
+                | ChangeFiles::Ready(_)
+                | ChangeFiles::Unavailable { .. },
+            )
+            | None => WithoutFiles::Refused,
+        },
+        title: match pull_request {
+            Some(pull_request) => format!("{name}{}", pull_request.number),
+            None => format!("{name}, branch {}", change.branch),
+        },
+        longest_message: config.longest_message,
     }
 }

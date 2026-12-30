@@ -11,8 +11,8 @@ use chrono::TimeDelta;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId, CommitRange,
-    CommitsSince, Input, MarkError, Output, PullRequestSummary, ReadState, Request, RequestId,
-    Review, ReviewEvent, SinceMark,
+    CommitsSince, Input, MarkError, Output, PullRequestSummary, ReadState, Request, Review,
+    ReviewEvent, SinceMark, Ticket,
 };
 
 /// The commit that every head is compared with.
@@ -109,7 +109,7 @@ impl Stage {
     }
 
     fn ask(&mut self, minutes: i64, request: Request) -> Vec<Output> {
-        let id = RequestId::new(self.next_request);
+        let id = Ticket::new(self.next_request);
         self.next_request += 1;
         self.handle(minutes, Input::Requested { id, request })
     }

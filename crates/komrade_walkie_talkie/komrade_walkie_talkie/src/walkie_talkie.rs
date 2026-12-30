@@ -11,7 +11,7 @@ mod sending;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{Address, MailMark, MessageId, SafehouseId, SessionId};
+use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId, SessionId};
 
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
@@ -26,7 +26,6 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
-use crate::text::RequestId;
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};

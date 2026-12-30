@@ -2,10 +2,9 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use komrade_kernel::{Address, MessageId, SafehouseId};
+use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::message::{Holder, Writer};
-use crate::text::RequestId;
 
 /// A message in a mailbox, which its recipient did not read yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
