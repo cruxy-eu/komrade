@@ -2069,6 +2069,7 @@ mod changes {
             repository,
             branch,
             thread: thread.id,
+            saw: wire::OnThePlace::Nothing,
         };
         let again = client.reopen_thread(reopen).await.unwrap().unwrap().thread;
         assert_eq!(again.again, Some(number));

@@ -402,7 +402,10 @@ fn draft_json(name: &str) -> Value {
             json!({ "comment": 5, "words": { "text": "It is not.", "given": "typed" } })
         }
         ResolveThread::NAME => json!({ "comment": 5 }),
-        ReopenThread::NAME => json!({ "thread": 4 }),
+        ReopenThread::NAME => json!({
+            "thread": 4,
+            "saw": { "there": "comment", "comment": 6, "says": { "stamp": "bad" } },
+        }),
         TakeCommentsToSend::NAME => {
             json!({ "request": "r-00000001", "address": "claude@widgets/one" })
         }
@@ -1736,6 +1739,7 @@ fn whoever_writes_on_a_comment_has_to_name_what_it_saw() {
     is_refused_without::<ChangeComment>();
     is_refused_without::<DeleteComment>();
     is_refused_without::<RestoreComment>();
+    is_refused_without::<ReopenThread>();
 }
 
 #[test]

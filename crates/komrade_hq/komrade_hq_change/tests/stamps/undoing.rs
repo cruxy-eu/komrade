@@ -2,12 +2,13 @@
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, Mailed, NotWritten, Since, Write, Wrote,
+    ChangeCommand, ChangeEvent, ChangeInput, ListAt, ListCommand, Mailed, NotWritten, Since, Write,
+    Wrote,
 };
 use komrade_hq_shell::{ChangeRef, Toast, ToastButton, Undo};
 use komrade_review_api::{
-    AddComment, ChangeComment, ContentChange, DraftError, Given, OnThePlace, Place, Says,
-    StampKind, Stands, Threads, Timestamp, Words, WrittenText,
+    AddComment, ChangeComment, ContentChange, DraftError, Given, NamedThread, OnThePlace, Place,
+    ResolveThread, Says, StampKind, Stands, Threads, Timestamp, Words, WrittenText,
 };
 
 use super::list::taken;
@@ -341,6 +342,43 @@ fn a_key_on_a_stamp_leaves_the_words_that_i_did_not_see_there() {
         assert_eq!(reason(&events), NOT_MINE, "{key}");
         hears(&mut hq);
         assert_eq!(stamps(&hq), theirs, "{key}");
+    }
+}
+
+#[test]
+fn open_again_takes_the_place_of_what_i_saw_there_and_leaves_what_i_did_not() {
+    for i_heard in [true, false] {
+        let mut hq = Desktop::in_one_column();
+        hq.clicks(unified(2, 0));
+        hq.key("d");
+        let ChangeRef { repository, branch } = change_of();
+        let resolve = Write::Resolve(ResolveThread {
+            repository,
+            branch,
+            named: NamedThread::Thread(1),
+        });
+        hq.desk.write(resolve, Timestamp::UNIX_EPOCH).unwrap();
+        hears(&mut hq);
+        another_window(&mut hq, None, with_words(None, "Theirs"));
+        if i_heard {
+            hears(&mut hq);
+        }
+        hq.run(ChangeCommand::InTheList(ListCommand::Toggle));
+
+        let (change, thread) = (change_of(), 1);
+        let at = ListAt::Thread { change, thread };
+        let events = hq.run(ChangeCommand::InTheList(ListCommand::AskAgain(at)));
+        let events = hq.answered(events);
+        hears(&mut hq);
+        if i_heard {
+            assert_eq!(said(&events), None);
+            assert_eq!(stamps(&hq), [(3, Some(StampKind::PutBack), None)]);
+            undo(&mut hq);
+        } else {
+            assert_eq!(reason(&events), NOT_MINE);
+            assert_eq!(said(&events).unwrap().title, "It was not asked again");
+        }
+        assert_eq!(stamps(&hq), [(2, None, Some("Theirs".to_owned()))]);
     }
 }
 

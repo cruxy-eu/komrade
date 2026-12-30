@@ -1028,9 +1028,12 @@ fn what_was_resolved_and_not_done_is_asked_for_again() {
     let mut draft = Draft::new();
     let old = draft.stamp(data(), StampKind::Rename);
     let open = CommentError::NotResolved { comment: old };
-    let again = draft
-        .log
-        .ask_again(draft.thread(old), &mut draft.places, now());
+    let again = draft.log.ask_again(
+        draft.thread(old),
+        &OnThePlace::Nothing,
+        &mut draft.places,
+        now(),
+    );
     assert_eq!(again, Err(open));
     draft.sent(1);
     draft
@@ -1039,9 +1042,24 @@ fn what_was_resolved_and_not_done_is_asked_for_again() {
         .unwrap();
     let meanwhile = draft.stamp(data(), StampKind::Bad);
 
+    let before = draft.log.clone();
+    let unseen = draft.log.ask_again(
+        draft.thread(old),
+        &OnThePlace::Nothing,
+        &mut draft.places,
+        now(),
+    );
+    let refused = CommentError::SaysAnother { comment: meanwhile };
+    assert_eq!(unseen, Err(refused));
+    assert_eq!(draft.log, before);
+
+    let saw = OnThePlace::Comment {
+        comment: meanwhile,
+        says: stamp(StampKind::Bad),
+    };
     let again = draft
         .log
-        .ask_again(draft.thread(old), &mut draft.places, now())
+        .ask_again(draft.thread(old), &saw, &mut draft.places, now())
         .unwrap();
     assert_eq!(again.before.unwrap().comment.id, meanwhile);
     assert_eq!(draft.stands(old), Some(Stands::Resolved));
@@ -1050,7 +1068,12 @@ fn what_was_resolved_and_not_done_is_asked_for_again() {
     // It is asked for once.
     let twice = draft
         .log
-        .ask_again(draft.thread(old), &mut draft.places, now())
+        .ask_again(
+            draft.thread(old),
+            &OnThePlace::Nothing,
+            &mut draft.places,
+            now(),
+        )
         .unwrap();
     assert_eq!(twice.thread.comment.id, CommentId(3));
     assert!(
@@ -1455,7 +1478,9 @@ fn my_reply_goes_out_also_when_the_thread_was_resolved_meanwhile_and_opens_it_ag
     draft.resolve(bad, &agent()).unwrap();
     assert_eq!(draft.stands(bad), Some(Stands::Resolved));
     let thread = draft.thread(bad);
-    let again = draft.log.ask_again(thread, &mut draft.places, now());
+    let again = draft
+        .log
+        .ask_again(thread, &OnThePlace::Nothing, &mut draft.places, now());
     assert_eq!(again, Err(CommentError::ReplyWaits { comment: reply }));
     draft.sent(2);
     assert_eq!(draft.stands(bad), Some(Stands::Sent), "it is open again");

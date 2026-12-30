@@ -785,11 +785,19 @@ impl Desk {
                 again.thread.comment.at = at;
                 again.thread.stands = Stands::NotSent;
                 let thread = again.thread.clone();
+                let is_there =
+                    |it: &ThreadNow| it.sits == again.sits && it.thread.stands == Stands::NotSent;
+                let there = threads.iter().position(is_there);
+                if let Some(stands) = there.map(|there| &threads[there].thread)
+                    && reopen.saw != undoing::there(stands)
+                {
+                    return Err(says_another(stands.comment.number));
+                }
+                let there = there.map(|there| threads.remove(there));
                 threads.push(again);
-                Ok(Wrote::Changed(Box::new(Changed {
-                    thread,
-                    before: None,
-                })))
+                let before = there.as_ref().map(|it| it.thread.clone());
+                self.went.extend(there);
+                Ok(Wrote::Changed(Box::new(Changed { thread, before })))
             }
             Write::Take(_) | Write::Mail(_) | Write::End(_) => unreachable!("they are done above"),
         }

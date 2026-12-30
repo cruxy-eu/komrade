@@ -67,6 +67,7 @@ pub enum DraftRequest {
     /// Ask again for what the comment of a resolved thread asked for.
     AskAgain {
         thread: ThreadId,
+        saw: OnThePlace,
     },
     /// Put what was not sent on its way to `to`, under `request`. Without one, only say what is on its way already.
     TakeCommentsToSend {
@@ -1420,8 +1421,8 @@ impl Draft {
                 let resolved = log.resolve(thread, &by, now).map_err(not_done)?;
                 Ok(DraftAnswer::Resolved(Box::new(resolved)))
             }
-            DraftRequest::AskAgain { thread } => {
-                let again = log.ask_again(thread, places, now);
+            DraftRequest::AskAgain { thread, saw } => {
+                let again = log.ask_again(thread, &saw, places, now);
                 again.map(changed).map_err(not_done)
             }
             DraftRequest::TakeCommentsToSend { request, to } => {
