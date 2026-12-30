@@ -12,6 +12,7 @@ memory = []
 
 [dependencies]
 chrono.workspace = true
+ddd.workspace = true
 komrade_kernel.workspace = true
 komrade_text.workspace = true
 strsim.workspace = true

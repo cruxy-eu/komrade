@@ -16,6 +16,7 @@ use crate::vocabulary::{CommitId, Timestamp};
 /// It is an aggregate root, named by the change it is about, and [`ChangeMarksStore`](crate::ChangeMarksStore)
 /// keeps it whole from one run to the next. It holds no head and no unread: both are worked out from the mark and
 /// the heads that the sources and the forges state. It holds no diff either: a seen mark names commits.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeMarks {
     change: ChangeId,

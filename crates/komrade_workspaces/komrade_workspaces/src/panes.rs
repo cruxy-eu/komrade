@@ -21,6 +21,7 @@ pub const LONGEST_SESSION_ID: usize = 64;
 /// A session of the workspace that it neither names nor has closed is shown behind the tabs of the pane that
 /// [`settle`](Self::settle) says. A session that it names and that is not there keeps its tab, until the sessions say
 /// that it ended.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneLayout {
     workspace: WorkspaceAddress,

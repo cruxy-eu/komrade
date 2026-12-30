@@ -42,6 +42,7 @@ pub enum NamedThread {
 /// Everything I wrote about one change. It is an aggregate root, named by its change.
 ///
 /// Where a thread [sits](Sits) now is worked out from the files, and is no part of what is kept.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewLog {
     change: ChangeId,

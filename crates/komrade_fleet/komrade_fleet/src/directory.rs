@@ -203,6 +203,7 @@ pub struct ProjectChange {
 /// - a name or an alias belongs to one factory at most, and to one project at most, so a name finds one of each;
 /// - a code names one repository, and a repository has its code from one project, so `kp#13` is one pull request;
 /// - a machine has directories of declared projects alone, and no two of them are one directory.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetDirectory {
     this_machine: MachineName,

@@ -6452,6 +6452,7 @@ dependencies = [
 name = "komrade_fleet"
 version = "0.1.0"
 dependencies = [
+ "komrade_ddd",
  "komrade_kernel",
  "thiserror 2.0.17",
 ]
@@ -7166,6 +7167,7 @@ name = "komrade_walkie_talkie"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_ddd",
  "komrade_kernel",
  "komrade_text",
  "komrade_walkie_talkie",
@@ -7237,6 +7239,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "kibernetika_apimachinery",
+ "komrade_ddd",
  "komrade_kernel",
  "thiserror 2.0.17",
  "tracing",
