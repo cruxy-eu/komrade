@@ -59,7 +59,7 @@ pub struct DaemonArgs {
 
 impl DaemonArgs {
     /// The command line that runs the daemon with these arguments.
-    fn to_args(&self) -> Vec<String> {
+    fn to_args(&self) -> std::io::Result<Vec<String>> {
         let mut args = vec![
             "daemon".to_string(),
             "--listen".to_string(),
@@ -67,22 +67,27 @@ impl DaemonArgs {
         ];
         if let Some(socket) = &self.socket {
             args.push("--socket".to_string());
+            // The service runs somewhere else than I am.
+            let socket = std::path::absolute(socket)?;
             args.push(socket.to_string_lossy().into_owned());
         }
         if self.orchestrator {
             args.push("--orchestrator".to_string());
         }
-        args
+        Ok(args)
     }
 
     /// The service running this binary as the daemon with these arguments.
     fn service(&self, dirs: &KomradeDirs) -> Result<Service, CmdError> {
         let program = std::env::current_exe()
             .or_raise(|| CmdError::failed("Failed to locate the komrade binary"))?;
+        let args = self
+            .to_args()
+            .or_raise(|| CmdError::failed("The path of the socket is not known"))?;
         Ok(Service {
             kind: ServiceKind::Daemon,
             program,
-            args: self.to_args(),
+            args,
             env: UserServices::env(),
             log: dirs.log("daemon"),
         })
@@ -588,9 +593,23 @@ mod tests {
     #[test]
     fn a_plain_daemon_only_passes_its_listen_address() {
         assert_eq!(
-            args().to_args(),
+            args().to_args().unwrap(),
             vec!["daemon", "--listen", "127.0.0.1:5667"]
         );
+    }
+
+    #[test]
+    fn a_socket_below_where_i_am_is_carried_with_its_whole_path() {
+        let args = DaemonArgs {
+            socket: Some(PathBuf::from("run/k.sock")),
+            ..args()
+        };
+        let here = std::env::current_dir().unwrap();
+
+        let carried = args.to_args().unwrap();
+
+        let whole = here.join("run/k.sock").display().to_string();
+        assert_eq!(carried.last(), Some(&whole));
     }
 
     #[test]
@@ -602,7 +621,7 @@ mod tests {
         };
 
         assert_eq!(
-            args.to_args(),
+            args.to_args().unwrap(),
             vec![
                 "daemon",
                 "--listen",
