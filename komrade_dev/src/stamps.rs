@@ -3,8 +3,8 @@
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
     Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, KeptDiff,
-    NamedThread, NewComment, PlacedAt, Places, ReviewLog, ReviewedDiff, Says, SendingEnded, Sits,
-    Stamp, StampKind, Thread, Timestamp, ToSend, Verdict, Words,
+    NamedThread, NewComment, OnThePlace, PlacedAt, Places, ReviewLog, ReviewedDiff, Says,
+    SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -31,7 +31,8 @@ impl Stamped<'_> {
 
         let add = |log: &mut ReviewLog, places: &mut Places, path, text: &str, line, says| {
             let new = self.comment(path, text, line, says);
-            log.add(new, places, self.at).thread
+            let added = log.add(new, &OnThePlace::Nothing, places, self.at);
+            added.expect("nothing is there yet").thread
         };
         let why = add(
             &mut log,

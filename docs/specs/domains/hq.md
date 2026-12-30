@@ -1930,6 +1930,8 @@ Undo reverses what I set, and never what happened.
   When a step that has some goes because it was refused, its toast has their first line over "Copy my words", and nothing that is said later takes its place.
 - **An undo takes nothing away that another window wrote.**
   When my stamp has other words since, or another one stands where mine would come back, the undo or the redo is refused and changes nothing.
+  It is the same for a stamp that I set or take off, and for my words: they are refused when I did not see what stands there.
+  The words of a field are measured by what was there when I opened it, and the toast has mine to copy.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
 - **Whatever new I set ends what could be redone**, also while a redo waits for its answer: without one it cannot be tried again then.
