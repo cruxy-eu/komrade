@@ -117,6 +117,7 @@ fn heads_json() -> Value {
 /// The commits and the files of the change at [`HEAD`]: one commit, which moved one file.
 fn files() -> ChangeFiles {
     ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.into(),
         base: MERGE_BASE.into(),
         commits: vec![Commit {
@@ -344,6 +345,10 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
         files_changed(ChangeFiles::NoPullRequest),
         json!({ "change": "files-changed", "state": "no-pull-request" })
     );
+    assert_eq!(
+        files_changed(ChangeFiles::NoBase { head: HEAD.into() }),
+        json!({ "change": "files-changed", "state": "no-base", "head": HEAD })
+    );
     let reasons = [
         (FetchFailure::Unreachable, "unreachable"),
         (FetchFailure::RefNotFound, "ref-not-found"),
@@ -382,6 +387,7 @@ fn how_i_stand_with_the_files_of_a_head_comes_without_them_and_replaces_what_was
     };
     let marked = |head: &str, base: &str| {
         ContentChange::FilesMarked(FilesMarked {
+            fetched_at: None,
             head: head.into(),
             base: base.into(),
             marks: marks.clone(),
@@ -417,12 +423,20 @@ fn how_i_stand_with_the_files_of_a_head_comes_without_them_and_replaces_what_was
             "viewed": [],
         })
     );
+    let at_a_moment = said(ContentChange::FilesMarked(FilesMarked {
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+        fetched_at: Some("2026-11-28T09:14:02Z".parse().unwrap()),
+        marks: FileMarks::default(),
+    }));
+    assert_eq!(at_a_moment["fetched_at"], "2026-11-28T09:14:02Z");
     let all_new = [
         (SinceSeen::NeverSeen, "never-seen"),
         (SinceSeen::Lost, "lost"),
     ];
     for (since, word) in all_new {
         let marked = FilesMarked {
+            fetched_at: None,
             head: HEAD.into(),
             base: MERGE_BASE.into(),
             marks: FileMarks {

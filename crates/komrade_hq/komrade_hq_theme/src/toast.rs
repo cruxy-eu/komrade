@@ -22,14 +22,16 @@ pub enum Tone {
     Done,
 }
 
-/// One toast.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// One toast. It has no `Debug`, since it may show what I wrote.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Card {
     /// What names it among the others.
     pub id: u64,
     pub tone: Tone,
     pub title: SharedString,
     pub reason: SharedString,
+    /// The line over its button, which is cut where the card ends.
+    pub over_the_button: Option<SharedString>,
     /// What its button says, when it has one.
     pub button: Option<SharedString>,
 }
@@ -141,6 +143,17 @@ fn card(card: Card, theme: &Theme, on: &OnCardInput) -> Stateful<Div> {
                 .text_color(theme.text_2)
                 .child(card.reason),
         )
+        .children(card.over_the_button.map(|line| {
+            div()
+                .mt(px(4.))
+                .pl(px(8.))
+                .border_l_2()
+                .border_color(theme.line_2)
+                .text_size(theme.small_size)
+                .text_color(theme.text)
+                .truncate()
+                .child(line)
+        }))
         .children(card.button.map(|label| {
             div().mt(px(4.)).flex().child(
                 div()

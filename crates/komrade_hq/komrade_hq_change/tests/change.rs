@@ -7,16 +7,16 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
     About, AllFiles, AllFilesRow, COMMANDS, ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage,
     ChangeOptions, ChangeState, ChangeView, Code, CodeCell, CodePoint, CodeRow, DiffScope,
-    DiffStyle, DiffView, FetchFailure, FileStatus, FileView, FilesView, Fold, FolderPath,
-    HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, Part, Place, Press,
-    SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, UnseenLines, fixtures,
+    DiffStyle, DiffView, FetchFailure, FileStands, FileStatus, FileView, FilesView, Fold,
+    FolderPath, HEAD_ROWS, HIGHLIGHTED_UP_TO_LINES, Layout, LineKind, LineRange, Missing, NoFiles,
+    Part, Place, Press, SPLIT_FROM_COLUMNS, Side, Subject, Syntax, TreeRow, fixtures,
 };
 use komrade_hq_shell::{
     Attention, ChangeRef, FilePath, Focus, Page, RowId, SelectedBy, Then, Zoom, command_for,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, Checks, Concern, ContentChange,
-    FileMarks, FilesAtHead, HeadAt, Heads, PullRequest, ReadState,
+    FileMarks, FilesAtHead, FilesMarked, HeadAt, Heads, PullRequest, ReadState,
 };
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -94,10 +94,9 @@ fn naming_a_change(row: &str) -> Subject {
     Subject::one(RowId::new(row), change_of(row))
 }
 
-/// What a test says a change does to its files: its diff, and its lines that are new since my last look.
+/// What a test says a change does to its files: its diff.
 struct ChangedFiles {
     patch: String,
-    unseen: Vec<UnseenLines>,
 }
 
 /// The run of the daemon of every message.
@@ -111,6 +110,7 @@ fn ready(patch: &str) -> ChangeFiles {
     let mut hasher = DefaultHasher::new();
     patch.hash(&mut hasher);
     ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: format!("{:040x}", hasher.finish()),
         base: "0".repeat(40),
         commits: Vec::new(),
@@ -172,7 +172,6 @@ fn show(change: &mut ChangeState, subject: Subject) -> Vec<ChangeEvent> {
 fn changed(patch: &str) -> ChangedFiles {
     ChangedFiles {
         patch: patch.to_owned(),
-        unseen: Vec::new(),
     }
 }
 
@@ -186,10 +185,12 @@ fn showing_the_fixture(fixture: fixtures::FixtureChange) -> ChangeState {
         change: fixture.change.clone(),
         message: Box::new(fixture.message),
     });
-    change.handle(ChangeInput::Unseen {
-        change: fixture.change,
-        lines: fixture.unseen,
-    });
+    if let Some(marked) = fixture.marked {
+        change.handle(ChangeInput::Content {
+            change: fixture.change,
+            message: Box::new(marked),
+        });
+    }
     change
 }
 
@@ -203,14 +204,7 @@ fn at_the_greeting() -> ChangeState {
 
 /// Review said what the change of `row` does to its files, in the first message of its stream.
 fn said(change: &mut ChangeState, row: &str, files: ChangedFiles) -> Vec<ChangeEvent> {
-    let mut events = heard(change, row, snapshot(ready(&files.patch)));
-    if !files.unseen.is_empty() {
-        events.extend(change.handle(ChangeInput::Unseen {
-            change: change_of(row),
-            lines: files.unseen,
-        }));
-    }
-    events
+    heard(change, row, snapshot(ready(&files.patch)))
 }
 
 fn command(change: &mut ChangeState, command: ChangeCommand) -> Vec<ChangeEvent> {
@@ -322,6 +316,100 @@ fn a_change_says_how_its_files_stand_until_they_are_there() {
     let there = ContentChange::FilesChanged(ready(GREETING_PATCH));
     heard(&mut change, GREETING_ROW, changed_at(4, there));
     assert_eq!(files(&change).count, 4);
+}
+
+#[test]
+fn a_branch_that_nobody_says_the_base_of_has_nothing_to_be_compared_with_until_one_is_said() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    let without_base = || ChangeFiles::NoBase {
+        head: "1".repeat(40),
+    };
+
+    heard(&mut change, GREETING_ROW, snapshot(without_base()));
+    assert_eq!(*change.view(), ChangeView::NoBase);
+    let head = change.head().expect("a change I am at");
+    assert_eq!(head.about, About::NoPullRequest { base: None });
+    assert_eq!(head.fetched_at, None);
+
+    let there = ContentChange::FilesChanged(ready(GREETING_PATCH));
+    heard(&mut change, GREETING_ROW, changed_at(2, there));
+    assert_eq!(files(&change).count, 4);
+
+    let no_more = ContentChange::FilesChanged(without_base());
+    heard(&mut change, GREETING_ROW, changed_at(3, no_more));
+    assert_eq!(*change.view(), ChangeView::NoBase);
+}
+
+/// The files of `patch` as they were fetched from the checkout of the change at `at`, or as they were pushed.
+fn fetched(patch: &str, at: Option<&str>) -> FilesAtHead {
+    match ready(patch) {
+        ChangeFiles::Ready(files) => FilesAtHead {
+            fetched_at: at.map(|at| at.parse().unwrap()),
+            ..files
+        },
+        other => panic!("files, and not {other:?}"),
+    }
+}
+
+/// How I stand with `files` now, which says too when they were fetched.
+fn marks_of(files: FilesAtHead) -> ContentChange {
+    ContentChange::FilesMarked(FilesMarked {
+        head: files.head,
+        base: files.base,
+        fetched_at: files.fetched_at,
+        marks: files.marks,
+    })
+}
+
+#[test]
+fn the_head_says_when_the_files_were_fetched_from_here_and_a_refresh_moves_that_alone() {
+    const TWO: Option<&str> = Some("2026-01-01T14:02:00Z");
+    const THREE: Option<&str> = Some("2026-01-01T15:10:00Z");
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    let as_of = |change: &ChangeState| change.head().and_then(|head| head.fetched_at);
+    let moment = |at: Option<&str>| at.map(|at| at.parse().unwrap());
+
+    let first = ChangeFiles::Ready(fetched(GREETING_PATCH, TWO));
+    heard(&mut change, GREETING_ROW, snapshot(first));
+    assert_eq!(as_of(&change), moment(TWO));
+    let before = files(&change);
+
+    // It finds the same files, and says so without them or with them.
+    let marked = marks_of(fetched(GREETING_PATCH, THREE));
+    heard(&mut change, GREETING_ROW, changed_at(2, marked));
+    assert_eq!(as_of(&change), moment(THREE));
+    let again = ChangeFiles::Ready(fetched(GREETING_PATCH, TWO));
+    let again = ContentChange::FilesChanged(again);
+    heard(&mut change, GREETING_ROW, changed_at(3, again));
+    assert_eq!(as_of(&change), moment(TWO));
+    assert_eq!(files(&change), before);
+
+    // What is said of other files is no moment of these.
+    let of_another = marks_of(fetched(FAREWELL_PATCH, THREE));
+    heard(&mut change, GREETING_ROW, changed_at(4, of_another));
+    assert_eq!(as_of(&change), moment(TWO));
+
+    // The files that were pushed are as old as what the forge said, which the list says.
+    let pushed = ChangeFiles::Ready(fetched(FAREWELL_PATCH, None));
+    let pushed = ContentChange::FilesChanged(pushed);
+    heard(&mut change, GREETING_ROW, changed_at(5, pushed));
+    assert_eq!(as_of(&change), None);
+}
+
+#[test]
+fn each_repository_of_a_workspace_says_the_moment_of_its_own_files() {
+    const TWO: &str = "2026-01-01T14:02:00Z";
+    let mut change = showing_the_workspace(every_file(), "gizmos");
+
+    let moment = marks_of(fetched(FAREWELL_PATCH, Some(TWO)));
+    change.handle(ChangeInput::Content {
+        change: change_in("widgets"),
+        message: Box::new(changed_at(2, moment)),
+    });
+
+    let files = files(&change);
+    let moments: Vec<_> = files.parts.iter().map(|it| it.head.fetched_at).collect();
+    assert_eq!(moments, [None, None, Some(TWO.parse().unwrap())]);
 }
 
 #[test]
@@ -465,7 +553,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,
-                unseen: false,
+                stands: FileStands::default(),
                 generated: false,
             },
             &FileView {
@@ -476,7 +564,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Modified,
                 added: 2,
                 removed: 1,
-                unseen: false,
+                stands: FileStands::default(),
                 generated: false,
             },
             &FileView {
@@ -487,7 +575,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Added,
                 added: 2,
                 removed: 0,
-                unseen: false,
+                stands: FileStands::default(),
                 generated: false,
             },
             &FileView {
@@ -498,7 +586,7 @@ fn a_file_is_listed_with_its_name_its_status_and_the_lines_it_gains_and_loses() 
                 status: FileStatus::Modified,
                 added: 1,
                 removed: 1,
-                unseen: false,
+                stands: FileStands::default(),
                 generated: false,
             },
         ]
@@ -533,7 +621,7 @@ fn caps(change: &ChangeState) -> Vec<String> {
 }
 
 /// What can be done with a file at the root whose code is at its size and has nothing selected.
-const AT_THE_ROOT: [&str; 8] = ["⌥F", "X", "W", "⌥A", "", "⌘+", "⌘−", "⌘A"];
+const AT_THE_ROOT: [&str; 11] = ["⌥F", "X", "W", "⌥A", "", "R", "V", "⌘+", "⌘−", "⌘A", "⇧T"];
 
 #[test]
 fn the_commands_are_offered_while_the_shown_row_has_files() {
@@ -875,47 +963,6 @@ fn the_diff_of_a_file_in_two_columns_has_a_removed_line_next_to_the_line_that_re
 }
 
 #[test]
-fn the_lines_that_are_new_since_my_last_look_are_marked_and_so_is_their_file() {
-    let mut change = showing(naming_a_change(GREETING_ROW));
-    said(
-        &mut change,
-        GREETING_ROW,
-        ChangedFiles {
-            patch: GREETING_PATCH.to_owned(),
-            unseen: vec![UnseenLines {
-                path: FilePath::new(GREETING),
-                first: 6,
-                last: 6,
-            }],
-        },
-    );
-    go_to(&mut change, GREETING);
-
-    let files = files(&change);
-
-    let unseen_files: Vec<&str> = file_rows(&files)
-        .into_iter()
-        .filter(|file| file.unseen)
-        .map(|file| file.path.as_str())
-        .collect();
-    assert_eq!(unseen_files, [GREETING]);
-    let diff = files.code.file().expect("a file I am at");
-    let unseen_lines: Vec<&str> = diff.hunks[0]
-        .rows
-        .iter()
-        .flat_map(|row| [&row.old, &row.new])
-        .flatten()
-        .filter(|cell| cell.unseen)
-        .map(|cell| &*cell.text)
-        .collect();
-    assert_eq!(
-        unseen_lines,
-        [FORMAT_LINE],
-        "line 6 of the old file ends the function, and was there before"
-    );
-}
-
-#[test]
 fn every_change_of_the_fixtures_has_files_that_read() {
     for fixture in fixtures::changes() {
         let name = fixture.change.to_string();
@@ -923,41 +970,6 @@ fn every_change_of_the_fixtures_has_files_that_read() {
         let change = showing_the_fixture(fixture);
 
         assert!(files(&change).count > 0, "`{name}` changes a file");
-    }
-}
-
-#[test]
-fn every_line_that_the_fixtures_call_new_is_a_line_that_its_change_adds() {
-    for fixture in fixtures::changes() {
-        let row = fixture.change.to_string();
-        let told: u32 = fixture
-            .unseen
-            .iter()
-            .map(|lines| lines.last - lines.first + 1)
-            .sum();
-        let mut change = showing_the_fixture(fixture);
-
-        let mut marked = 0;
-        let paths: Vec<FilePath> = file_rows(&files(&change))
-            .into_iter()
-            .map(|file| file.path.clone())
-            .collect();
-        for path in paths {
-            command(&mut change, ChangeCommand::SelectFile { path });
-            let diff = files(&change).code.file().cloned().expect("a file I am at");
-            let cells = diff
-                .hunks
-                .iter()
-                .flat_map(|hunk| &hunk.rows)
-                .flat_map(|row| [&row.old, &row.new])
-                .flatten();
-            for cell in cells.filter(|cell| cell.unseen) {
-                assert_eq!(cell.kind, LineKind::Added);
-                marked += 1;
-            }
-        }
-
-        assert_eq!(marked, told, "the new lines of `{row}`");
     }
 }
 
@@ -1216,7 +1228,11 @@ fn a_collapsed_folder_hides_what_it_holds_and_shows_it_again_when_it_is_expanded
 #[test]
 fn a_folder_that_the_change_does_not_have_is_not_collapsed() {
     let mut change = at_the_greeting();
-    let before = files(&change);
+    // That I pressed something is all there is to it.
+    let before = FilesView {
+        i_did_nothing: false,
+        ..files(&change)
+    };
 
     toggle_folder(&mut change, "docs");
 
@@ -1300,7 +1316,11 @@ fn shift_x_collapses_the_folder_of_the_file_i_am_at_and_expands_it_again() {
 #[test]
 fn shift_x_does_nothing_to_a_file_at_the_root() {
     let mut change = at_the_greeting();
-    let before = files(&change);
+    // That I pressed something is all there is to it.
+    let before = FilesView {
+        i_did_nothing: false,
+        ..files(&change)
+    };
 
     command(&mut change, ChangeCommand::ToggleFolderOfFile);
 
@@ -1481,8 +1501,9 @@ fn every_file_of_a_workspace_has_a_head_before_each_repository_and_says_which_ha
             AllFilesRow::Change { change: 2 },
         ]
     );
-    let missing: Vec<Option<Missing>> = files.parts.iter().map(|part| part.missing).collect();
-    assert_eq!(missing, [None, Some(Missing::NoPullRequest), None]);
+    let no_files: Vec<Option<NoFiles>> = files.parts.iter().map(|part| part.no_files).collect();
+    let no_pull_request = NoFiles::Missing(Missing::NoPullRequest);
+    assert_eq!(no_files, [None, Some(no_pull_request), None]);
 }
 
 #[test]

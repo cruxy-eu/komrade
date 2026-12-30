@@ -44,6 +44,12 @@ pub trait ReviewContext: Send + Sync + 'static {
     fn keep_marks(&self) -> chrono::TimeDelta {
         chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS)
     }
+
+    /// Of how many unread changes review has the pushed head fetched before anyone opens them: `review.fetch_ahead` of the
+    /// user's configuration, and [`ReviewConfig::FETCH_AHEAD`] when nobody set it.
+    fn fetch_ahead(&self) -> usize {
+        ReviewConfig::FETCH_AHEAD
+    }
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.
