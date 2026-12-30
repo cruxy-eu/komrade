@@ -15,8 +15,8 @@ use crate::files::{ChangedFile, FilesAtHead};
 use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
-    Changed, CommentError, CommentId, EndError, FileHash, NewComment, Places, ResolvedBy,
-    ReviewLog, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
+    Changed, CommentError, CommentId, EndError, FileHash, NewComment, Places, Resolver, ReviewLog,
+    Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
 };
 use crate::stamp::Says;
 use crate::vocabulary::{CommitId, Timestamp};
@@ -44,8 +44,8 @@ pub enum DraftRequest {
         thread: Box<Thread>,
     },
     ResolveThread {
-        thread: ThreadId,
-        by: ResolvedBy,
+        thread: NamedThread,
+        by: Resolver,
     },
     /// Ask again for what the comment of a resolved thread asked for.
     AskAgain {
@@ -60,6 +60,14 @@ pub enum DraftRequest {
         request: RequestId,
         how: SendingEnded,
     },
+}
+
+/// What names a thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamedThread {
+    Thread(ThreadId),
+    /// The thread of a comment, whose number is the one that an agent reads.
+    OfComment(CommentId),
 }
 
 /// What became of a [`DraftRequest`].
@@ -848,7 +856,15 @@ impl Draft {
                 Ok(DraftAnswer::Deleted(Box::new(gone)))
             }
             DraftRequest::ResolveThread { thread, by } => {
-                let resolved = log.resolve(thread, by, now).map_err(not_done)?;
+                let thread = match thread {
+                    NamedThread::Thread(thread) => Ok(thread),
+                    NamedThread::OfComment(comment) => {
+                        let thread = log.thread_of(comment).map(|it| it.id);
+                        thread.ok_or(CommentError::NoSuchComment { comment })
+                    }
+                };
+                let resolved = thread.and_then(|it| log.resolve(it, &by, now));
+                let resolved = resolved.map_err(not_done)?;
                 Ok(DraftAnswer::Resolved(Box::new(resolved)))
             }
             DraftRequest::AskAgain { thread } => {

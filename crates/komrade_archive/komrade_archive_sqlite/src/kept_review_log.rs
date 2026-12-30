@@ -57,6 +57,7 @@ pub(crate) fn write(log: &ReviewLog) -> Result<String, KeptReviewLogError> {
         }),
         ended: ended.map(|it| KeptEnded {
             request: it.request.as_str().to_owned(),
+            to: it.to,
             comments: numbers(&it.comments),
         }),
     };
@@ -81,6 +82,7 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
     let ended = document.ended.map(|it| {
         Ok(Ended {
             request: request(&it.request)?,
+            to: it.to,
             comments: comments(&it.comments),
         })
     });
@@ -132,6 +134,7 @@ struct KeptSending {
 #[serde(deny_unknown_fields)]
 struct KeptEnded {
     request: String,
+    to: Address,
     comments: Vec<u32>,
 }
 
@@ -243,6 +246,7 @@ enum KeptWords {
 #[serde(deny_unknown_fields)]
 struct KeptSent {
     request: String,
+    to: Address,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     message: Option<MessageId>,
 }
@@ -379,6 +383,7 @@ impl KeptComment {
             written_at: comment.written_at,
             sent: comment.sent.map(|sent| KeptSent {
                 request: sent.request.as_str().to_owned(),
+                to: sent.to,
                 message: sent.message,
             }),
         }
@@ -396,6 +401,7 @@ impl KeptComment {
         let sent = self.sent.map(|sent| {
             Ok(Sent {
                 request: request(&sent.request)?,
+                to: sent.to,
                 message: sent.message,
             })
         });
@@ -499,7 +505,7 @@ mod tests {
 
     /// A log with everything that one can hold: a thread on a part of a line that was sent and is resolved, one on both
     /// sides that is on its way, and one on an old line that was not sent.
-    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","comments":[1]}}"#;
+    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","to":"komrade/one","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","to":"komrade/one","comments":[1]}}"#;
 
     fn document() -> String {
         LOG.replace("HASH", &"ab".repeat(32))

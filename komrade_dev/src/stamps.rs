@@ -2,8 +2,8 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    ChangeId, CommentError, CommitRange, FileHash, Given, NewComment, Places, ResolvedBy,
-    ReviewLog, Says, SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend, Words,
+    ChangeId, CommentError, CommitRange, FileHash, Given, NewComment, Places, Resolver, ReviewLog,
+    Says, SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -121,7 +121,10 @@ impl Stamped<'_> {
     }
 
     fn resolved(&self, log: &mut ReviewLog, thread: &Thread) -> Result<Thread, CommentError> {
-        let by = ResolvedBy::Session(SessionId::from("c3d4e5f6"));
-        log.resolve(thread.id, by, self.at)
+        let by = Resolver::Session {
+            id: SessionId::from("c3d4e5f6"),
+            address: "claude@widgets/auth".parse().ok(),
+        };
+        log.resolve(thread.id, &by, self.at)
     }
 }

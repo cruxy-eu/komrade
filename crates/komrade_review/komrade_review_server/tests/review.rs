@@ -1553,7 +1553,7 @@ mod changes {
         let resolve = wire::ResolveThread {
             repository: repository.clone(),
             branch: branch.clone(),
-            thread: thread.id,
+            named: wire::NamedThread::Thread(thread.id),
         };
         let resolved = client.resolve_thread(resolve).await.unwrap().unwrap();
         let is_mine = |stands: &wire::Stands| {
@@ -1640,6 +1640,49 @@ mod changes {
         };
         let refused = served.client.restore_comment(restore).await.unwrap();
         assert!(is_invalid(&refused.unwrap_err()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_session_resolves_a_comment_by_its_number_when_it_was_sent_to_its_workspace() {
+        let (served, mut follower) = served_with_files(&MemoryStores::new()).await;
+        let client = &served.client;
+        let added = client.add_comment(add_comment(wire::StampKind::Bad)).await;
+        let number = added.unwrap().unwrap().thread.comment.number;
+        let resolve = async |address: &str| {
+            let session = komrade_control_api::Actor::Session {
+                id: SessionId::from(SESSION),
+                address: Some(address.parse().unwrap()),
+            };
+            let resolve = komrade_review_api::ReviewOperation::ResolveThread(wire::ResolveThread {
+                repository: widgets(),
+                branch: BRANCH.to_owned(),
+                named: wire::NamedThread::Comment(number),
+            });
+            format!("{:?}", served.review.carry_out(session, resolve).await)
+        };
+        let refused = |error| format!("{:?}", Reply::of::<wire::ResolveThread>(Err(error)));
+        let not_sent = wire::DraftError::NotSent { comment: number };
+        assert_eq!(resolve("claude@widgets/one").await, refused(not_sent));
+
+        let take = wire::TakeCommentsToSend {
+            repository: widgets(),
+            branch: BRANCH.to_owned(),
+            request: "r-00000001".into(),
+            address: "widgets/one".parse().unwrap(),
+        };
+        client.take_comments_to_send(take).await.unwrap().unwrap();
+        let another = wire::DraftError::SentToAnother { comment: number };
+        assert_eq!(resolve("claude@widgets/two").await, refused(another));
+
+        resolve("claude@widgets/one").await;
+        let by_the_session = |stands: &wire::Stands| {
+            let by = wire::ResolvedBy::Session(SessionId::from(SESSION));
+            matches!(stands, wire::Stands::Resolved { by: it, .. } if *it == by)
+        };
+        follower
+            .until(|it| stand(it).is_some_and(|it| it.iter().all(by_the_session)))
+            .await;
         served.server.stop().await;
     }
 

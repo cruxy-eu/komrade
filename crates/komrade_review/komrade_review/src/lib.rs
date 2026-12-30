@@ -49,8 +49,8 @@ pub use content::{
 };
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
 pub use drafts::{
-    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, ReviewLogNotLoaded,
-    ReviewLogNotSaved,
+    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, NamedThread,
+    ReviewLogNotLoaded, ReviewLogNotSaved,
 };
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
@@ -71,8 +71,8 @@ pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    NewComment, OldLines, Places, Resolved, ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts,
-    Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
+    NewComment, OldLines, Places, Resolved, ResolvedBy, Resolver, ReviewLog, ReviewLogError,
+    ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
 };
 pub use source::{Source, SourceStatus};
 pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};

@@ -33,11 +33,12 @@ pub use komrade_review_api::{
     Columns, Comment, Commit, Concern, ContentChange, CountedInbox, DeleteComment, DraftError,
     EndSending, FetchFailure, FileAtHead, FileStatus, FileText, FilesAtHead, ForgeError, Given,
     Group, HeadAt, Heads, HeadsNow, Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead,
-    MarkUnread, MergedDetails, Place, PullRequest, ReadFile, ReadFileError, ReadItemText,
-    ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread, ResolvedBy,
-    RestoreComment, Review, Row, Says, Sending, SendingEnded, Sits, Source, SourceStatus, Span,
-    StackPlace, Stamp, StampKind, Stands, TakeCommentsToSend, Thread, ThreadNow, Threads,
-    Timestamp, UnmergedState, Unread, Words, Written, WrittenLines, WrittenText,
+    MarkUnread, MergedDetails, NamedThread, Place, PullRequest, ReadFile, ReadFileError,
+    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
+    ResolvedBy, RestoreComment, Review, Row, Says, Sending, SendingEnded, Sits, Source,
+    SourceStatus, Span, StackPlace, Stamp, StampKind, Stands, TakeCommentsToSend, Thread,
+    ThreadNow, Threads, Timestamp, UnmergedState, Unread, Words, Written, WrittenLines,
+    WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.

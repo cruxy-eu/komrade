@@ -14,7 +14,7 @@ use komrade_kernel::RequestId;
 use komrade_review::{
     ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError, CommitId,
     CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Input, KeptReviewLog,
-    Looked, Output, ReadError, Request, ResolvedBy, Review, ReviewConfig, ReviewLog,
+    Looked, NamedThread, Output, ReadError, Request, Resolver, Review, ReviewConfig, ReviewLog,
     ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind, TakeError, Thread,
     ThreadId, Ticket,
 };
@@ -842,8 +842,8 @@ fn a_change_that_nobody_knows_and_nothing_is_kept_of_leaves_no_log() {
         how: SendingEnded::Refused,
     };
     let resolve = DraftRequest::ResolveThread {
-        thread: ThreadId(1),
-        by: ResolvedBy::Me,
+        thread: NamedThread::Thread(ThreadId(1)),
+        by: Resolver::Me,
     };
     for request in [end, resolve, send()] {
         let unknown = DraftError::UnknownChange {

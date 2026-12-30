@@ -2,13 +2,14 @@
 
 use std::collections::BTreeSet;
 
+use komrade_control_api::Actor;
 use komrade_control_server::Reply;
 use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
     BranchName, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId, CommitId,
-    CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given, ResolvedBy,
-    Says, Sending, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId,
-    ThreadNow, Words,
+    CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given, NamedThread,
+    ResolvedBy, Resolver, Says, Sending, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError,
+    Thread, ThreadId, ThreadNow, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -22,7 +23,7 @@ pub(crate) enum Operation {
     Change(api::ChangeComment),
     Delete(api::DeleteComment),
     Restore(api::RestoreComment),
-    Resolve(api::ResolveThread),
+    Resolve(api::ResolveThread, Resolver),
     Reopen(api::ReopenThread),
     Take(api::TakeCommentsToSend),
     End(api::EndSending),
@@ -87,11 +88,12 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
             let restore = DraftRequest::RestoreComment { thread };
             (on(it.repository, it.branch)?, restore)
         }
-        Op::Resolve(it) => {
-            let resolve = DraftRequest::ResolveThread {
-                thread: ThreadId(it.thread),
-                by: ResolvedBy::Me,
+        Op::Resolve(it, by) => {
+            let thread = match it.named {
+                api::NamedThread::Thread(thread) => NamedThread::Thread(ThreadId(thread)),
+                api::NamedThread::Comment(comment) => NamedThread::OfComment(CommentId(comment)),
             };
+            let resolve = DraftRequest::ResolveThread { thread, by };
             (on(it.repository, it.branch)?, resolve)
         }
         Op::Reopen(it) => {
@@ -117,6 +119,13 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
             (on(it.repository, it.branch)?, end)
         }
     })
+}
+
+pub(crate) fn resolver(actor: Actor) -> Resolver {
+    match actor {
+        Actor::Me => Resolver::Me,
+        Actor::Session { id, address } => Resolver::Session { id, address },
+    }
 }
 
 fn request(id: &str) -> Result<RequestId, api::DraftError> {
@@ -205,6 +214,9 @@ fn comment_error(error: CommentError) -> api::DraftError {
         CommentError::OnItsWay { comment } => api::DraftError::OnItsWay { comment: comment.0 },
         CommentError::WasSent { comment } => api::DraftError::WasSent { comment: comment.0 },
         CommentError::NotSent { comment } => api::DraftError::NotSent { comment: comment.0 },
+        CommentError::SentToAnother { comment } => {
+            api::DraftError::SentToAnother { comment: comment.0 }
+        }
         CommentError::NotResolved { comment } => {
             api::DraftError::NotResolved { comment: comment.0 }
         }
