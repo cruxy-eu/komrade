@@ -872,11 +872,13 @@ What a forge last said about one pull request, in full.
 | **Identifier** | The `Repository` and the `PullRequestNumber`. |
 | **Entities** | None. |
 | **Value objects** | The description, each check, the timeline, the head commit it was read at, and the instant it was read. |
-| **Store** | `KnownContentStore`: load one root, save one root, remove one root. |
+| **Store** | `KnownContentStore`: list which roots are kept and when each was read, load one root, save one root, remove one root. |
 
 Invariants:
 
 - It belongs to one head commit: content of a newer head replaces it whole.
+- Review keeps those of the last `review.keep_content` pull requests, 50 until someone sets it, by when each was read, and those that somebody looks at besides.
+  A root that is not kept, or cannot be read, is no loss: the forge says it again.
 - It holds no commit and no patch: both are git's.
   The ID and the title of a commit may be in it, as an entry of the timeline, which is what the forge says of the pull request.
 - The checks are those of the head commit it was read at.

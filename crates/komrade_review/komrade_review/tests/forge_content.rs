@@ -9,8 +9,9 @@ mod common;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     ChangeHead, ChangeId, ChangeUpdate, CommitId, ContentError, ContentNow, FeedError, ForgeChecks,
-    ForgeContent, ForgeSwitch, Happened, Input, LastSaid, LongText, Output, PullRequestSummary,
-    Request, Review, Shown, TextLimits, Ticket, Timeline, TimelineEntry, Timestamp,
+    ForgeContent, ForgeSwitch, Happened, Input, KeptContent, KnownContent, LastSaid, LongText,
+    Output, PullRequestId, PullRequestSummary, Request, Review, Shown, TextLimits, Ticket,
+    Timeline, TimelineEntry, Timestamp,
 };
 
 /// Review whose forge has pull request 1 of `feature/one` and 2 of `feature/two`.
@@ -381,4 +382,113 @@ fn what_was_read_is_there_at_once_for_the_ones_that_were_followed_last() {
     // An answer about one that was let go is of no use to anybody.
     assert_eq!(told(&stage.answer(1, Ok(says("Late.")))), []);
     assert_eq!(last(stage.content(1).as_ref()), None);
+}
+
+/// What the store is told, one after the other: `load 1`, `save 1`, `remove 1`.
+fn stored(outputs: &[Output]) -> Vec<String> {
+    let stored = outputs.iter().filter_map(|output| match output {
+        Output::LoadKnownContent { pull_request } => {
+            Some(format!("load {}", pull_request.number.get()))
+        }
+        Output::SaveKnownContent(known) => {
+            Some(format!("save {}", known.pull_request.number.get()))
+        }
+        Output::RemoveKnownContent(pull_request) => {
+            Some(format!("remove {}", pull_request.number.get()))
+        }
+        _ => None,
+    });
+    stored.collect()
+}
+
+#[test]
+fn what_was_kept_is_shown_until_the_forge_says_more_and_never_over_that() {
+    let mut stage = Stage::new(Scene::config());
+    let id = stage.pull_request(1).id();
+    let at = stage.now();
+    let kept = KnownContent {
+        pull_request: id.clone(),
+        at,
+        content: says("It stops."),
+    };
+    let listed = KeptContent {
+        pull_request: id.clone(),
+        at,
+    };
+    stage.handle(Input::KnownContentListed { kept: vec![listed] });
+    let loaded = |id: &PullRequestId, content: Option<&KnownContent>| Input::KnownContentLoaded {
+        pull_request: id.clone(),
+        content: content.cloned().map(Box::new),
+    };
+
+    let followed = stage.follow(1, 1);
+    assert_eq!(stored(&followed), ["load 1"]);
+    assert_eq!(asked(&followed), [1], "the forge is asked at the same time");
+    let told = told(&stage.handle(loaded(&id, Some(&kept))));
+    let [Some(ContentNow::Reading { known })] = told.as_slice() else {
+        panic!("it is told once, and still on its way");
+    };
+    assert_eq!(known.as_deref(), Some(&kept));
+
+    assert_eq!(
+        stored(&stage.answer(1, Ok(says("It goes on.")))),
+        ["save 1"]
+    );
+    stage.handle(loaded(&id, Some(&kept)));
+    let (text, _) = last(stage.content(1).as_ref()).expect("it is known");
+    assert_eq!(text, "It goes on.");
+    assert_eq!(stored(&stage.follow(1, 0)), [] as [&str; 0]);
+    assert_eq!(stored(&stage.follow(1, 1)), [] as [&str; 0], "it is held");
+}
+
+#[test]
+fn what_was_kept_is_shown_while_its_forge_is_off() {
+    let mut stage = Stage::new(Scene::config());
+    let kept = KnownContent {
+        pull_request: stage.pull_request(1).id(),
+        at: stage.now(),
+        content: says("It stops."),
+    };
+    stage.handle(Input::ForgeSwitched {
+        host: Scene::host(),
+        switch: ForgeSwitch::Off,
+    });
+    stage.handle(Input::KnownContentListed {
+        kept: vec![KeptContent {
+            pull_request: kept.pull_request.clone(),
+            at: kept.at,
+        }],
+    });
+
+    assert_eq!(stored(&stage.follow(1, 1)), ["load 1"]);
+    stage.handle(Input::KnownContentLoaded {
+        pull_request: kept.pull_request.clone(),
+        content: Some(Box::new(kept)),
+    });
+
+    let now = stage.content(1);
+    assert!(matches!(now, Some(ContentNow::NotRead { .. })));
+    assert!(last(now.as_ref()).is_some());
+}
+
+#[test]
+fn the_store_keeps_the_ones_that_were_read_last_and_each_that_somebody_looks_at() {
+    let mut stage = Stage::new(Scene::config().keeping_contents(1));
+    stage.follow(1, 1);
+    assert_eq!(stored(&stage.answer(1, Ok(says("One.")))), ["save 1"]);
+    stage.follow(2, 1);
+    assert_eq!(stored(&stage.answer(2, Ok(says("Two.")))), ["save 2"]);
+    assert_eq!(stored(&stage.follow(2, 0)), ["remove 2"], "1 is open");
+    assert_eq!(stored(&stage.follow(1, 0)), [] as [&str; 0]);
+
+    // A smaller number than in the run before.
+    let mut stage = Stage::new(Scene::config().keeping_contents(1));
+    let kept = [(1, 5), (2, 4)].map(|(number, minute)| KeptContent {
+        pull_request: stage.pull_request(number).id(),
+        at: stage.scene.at(minute),
+    });
+    let listed = stage.handle(Input::KnownContentListed {
+        kept: kept.to_vec(),
+    });
+    assert_eq!(stored(&listed), ["remove 2"], "it was read first");
 }

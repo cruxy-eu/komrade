@@ -21,6 +21,7 @@
 {"kind":{"forge-asked":{"question":{"number":{"number":13,"repositories":2}},"because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}
 {"kind":{"forge-asked":{"question":{"titles":{"repositories":3}},"because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}
 {"kind":{"forge-asked":{"question":{"text":{"number":14,"repository":"github.com/acme/widgets"}},"because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}
+{"kind":{"forge-asked":{"question":{"content":{"number":15,"repository":"github.com/acme/widgets"}},"because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}
 {"kind":{"forge-asked":{"question":"pull-requests","because":"began-to-work","took_ms":0,"outcome":"not-signed-in"}}}
 {"kind":{"forge-asked":{"question":"pull-requests","because":"pull-request-looked-at","took_ms":0,"outcome":"not-signed-in"}}}
 {"kind":{"forge-asked":{"question":"pull-requests","because":"told-to-ask","took_ms":0,"outcome":"not-signed-in"}}}

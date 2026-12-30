@@ -7,7 +7,7 @@ use super::{Output, Review};
 use crate::change::ChangeId;
 use crate::content::ChangeSummary;
 use crate::contracts::{ContentError, FeedError};
-use crate::forge_content::{ContentNow, ForgeContent, KnownContent};
+use crate::forge_content::{ContentNow, ForgeContent, KeptContent, KnownContent};
 use crate::pull_request::{Checks, PullRequestId, PullRequestSummary};
 use crate::vocabulary::{CommitId, ForgeHost, Timestamp};
 
@@ -17,6 +17,8 @@ pub(super) struct Contents {
     of: BTreeMap<PullRequestId, Reading>,
     /// The ones that nobody follows, the one that was let go last at the end.
     let_go: VecDeque<PullRequestId>,
+    /// The ones that the store keeps, with when each was read.
+    kept: BTreeMap<PullRequestId, Timestamp>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -56,6 +58,25 @@ impl Seen {
 }
 
 impl Contents {
+    /// The store keeps these from the runs before.
+    pub(super) fn are_kept(&mut self, kept: Vec<KeptContent>) {
+        let kept = kept.into_iter().map(|it| (it.pull_request, it.at));
+        self.kept.extend(kept);
+    }
+
+    /// The store said what it keeps of `pull_request`. What the forge said since is newer.
+    pub(super) fn loaded(
+        &mut self,
+        pull_request: &PullRequestId,
+        content: Option<Box<KnownContent>>,
+    ) {
+        if let Some(reading) = self.of.get_mut(pull_request)
+            && reading.known.is_none()
+        {
+            reading.known = content.map(|content| Arc::from(*content));
+        }
+    }
+
     /// The forge is asked again for `pull_request`. A question that is with it already is as good.
     fn read_again(&mut self, pull_request: &PullRequestId) {
         if let Some(reading) = self.of.get_mut(pull_request)
@@ -87,8 +108,9 @@ impl Review {
         })
     }
 
-    /// Asks the forge of the followed `pull_request` for its content, when nobody did since it was another
-    /// one. While a question is with the forge the next one waits for the answer.
+    /// Has what the store keeps of the followed `pull_request` loaded, when nothing is held of it, and asks its forge for its
+    /// content, when nobody did since it was another one. While a question is with the forge the next one waits for the
+    /// answer.
     pub(super) fn ask_for_the_content(
         &mut self,
         pull_request: &PullRequestSummary,
@@ -96,6 +118,12 @@ impl Review {
     ) {
         let id = pull_request.id();
         let host = ForgeHost::of(&id.repository);
+        if self.on_forge.kept.contains_key(&id) && !self.on_forge.of.contains_key(&id) {
+            self.on_forge.of.insert(id.clone(), Reading::default());
+            outputs.push(Output::LoadKnownContent {
+                pull_request: id.clone(),
+            });
+        }
         if self.is_off(&host) || !self.known.contains_key(&host) {
             return;
         }
@@ -118,6 +146,7 @@ impl Review {
         pull_request: &PullRequestId,
         answer: Result<ForgeContent, ContentError>,
         now: Timestamp,
+        outputs: &mut Vec<Output>,
     ) {
         let Some(reading) = self.on_forge.of.get_mut(pull_request) else {
             return;
@@ -125,11 +154,14 @@ impl Review {
         reading.question = Question::None;
         reading.failed = match answer {
             Ok(content) => {
-                reading.known = Some(Arc::new(KnownContent {
+                let known = Arc::new(KnownContent {
                     pull_request: pull_request.clone(),
                     at: now,
                     content: content.up_to(self.config.texts),
-                }));
+                });
+                reading.known = Some(Arc::clone(&known));
+                self.on_forge.kept.insert(pull_request.clone(), now);
+                outputs.push(Output::SaveKnownContent(known));
                 None
             }
             Err(error) => Some(error),
@@ -159,9 +191,14 @@ impl Review {
         }
     }
 
-    /// Lets go of what was read of pull requests that nobody follows, but for the last ones: `followed` are the others.
-    pub(super) fn let_go_of_contents(&mut self, followed: &BTreeSet<PullRequestId>) {
-        let Contents { of, let_go } = &mut self.on_forge;
+    /// Lets go of what was read of pull requests that nobody follows, but for the last ones, here and in the store:
+    /// `followed` are the others.
+    pub(super) fn let_go_of_contents(
+        &mut self,
+        followed: &BTreeSet<PullRequestId>,
+        outputs: &mut Vec<Output>,
+    ) {
+        let Contents { of, let_go, kept } = &mut self.on_forge;
         let_go.retain(|it| !followed.contains(it));
         let left = of
             .keys()
@@ -172,6 +209,15 @@ impl Review {
             if let Some(oldest) = let_go.pop_front() {
                 of.remove(&oldest);
             }
+        }
+        while kept.len() > self.config.kept_contents {
+            let nobody_looks = kept.iter().filter(|(it, _)| !followed.contains(it));
+            let Some((oldest, _)) = nobody_looks.min_by_key(|(_, at)| **at) else {
+                break;
+            };
+            let oldest = oldest.clone();
+            kept.remove(&oldest);
+            outputs.push(Output::RemoveKnownContent(oldest));
         }
     }
 }

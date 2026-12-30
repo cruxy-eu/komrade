@@ -35,6 +35,7 @@ struct Sources {
     clones: GitClones<GitoxideBackend>,
     archive: Archive,
     keep_marks: chrono::TimeDelta,
+    keep_content: usize,
 }
 
 impl ReviewContext for Sources {
@@ -63,6 +64,10 @@ impl ReviewContext for Sources {
     fn keep_marks(&self) -> chrono::TimeDelta {
         self.keep_marks
     }
+
+    fn keep_content(&self) -> usize {
+        self.keep_content
+    }
 }
 
 /// `[review]` in the user's `config.toml`. No repository's `.komrade.toml` is read for it.
@@ -74,6 +79,8 @@ struct ReviewSettings {
     /// For how long the marks of a change are kept once it is gone, as `"30d"`.
     #[serde(with = "humantime_serde")]
     keep_marks: Duration,
+    /// Of how many pull requests what their forge says in full is kept, the ones that were read last.
+    keep_content: usize,
 }
 
 impl Default for ReviewSettings {
@@ -83,6 +90,7 @@ impl Default for ReviewSettings {
             keep_marks: Duration::from_secs(
                 ReviewConfig::KEEP_MARKS_DAYS.unsigned_abs() * SECONDS_A_DAY,
             ),
+            keep_content: ReviewConfig::KEPT_CONTENTS,
         }
     }
 }
@@ -152,6 +160,7 @@ pub async fn mounted_on(
         clones,
         archive,
         keep_marks,
+        keep_content: settings.keep_content,
     };
     control
         .with_review(sources, bus)
@@ -217,6 +226,18 @@ mod tests {
             ReviewSettings::load(&config_file).unwrap().keep_marks,
             a_week
         );
+    }
+
+    #[test]
+    fn review_reads_of_how_many_pull_requests_it_keeps_the_content_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nkeep_content = 7\n").unwrap();
+
+        let settings = ReviewSettings::load(&config_file).unwrap();
+
+        assert_eq!(settings.keep_content, 7);
+        assert_eq!(ReviewSettings::default().keep_content, 50);
     }
 
     #[test]

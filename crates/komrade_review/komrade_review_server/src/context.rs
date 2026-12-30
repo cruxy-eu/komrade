@@ -44,6 +44,12 @@ pub trait ReviewContext: Send + Sync + 'static {
     fn keep_marks(&self) -> chrono::TimeDelta {
         chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS)
     }
+
+    /// Of how many pull requests review keeps what their forge says in full: `review.keep_content` of the user's
+    /// configuration, and [`ReviewConfig::KEPT_CONTENTS`] when nobody set it.
+    fn keep_content(&self) -> usize {
+        ReviewConfig::KEPT_CONTENTS
+    }
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.

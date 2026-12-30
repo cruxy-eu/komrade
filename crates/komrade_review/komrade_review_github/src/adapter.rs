@@ -576,7 +576,7 @@ async fn ask_content<G: GitHubApi>(
     let answer = asker.github.whole_pull_request(number.get(), &name);
     let answer = match ItemNumber::new(number.get()) {
         Ok(number) => {
-            let question = ForgeQuestion::Text { number, repository };
+            let question = ForgeQuestion::Content { number, repository };
             let because = AskedBecause::PullRequestLookedAt;
             asker.answer_to(question, because, answer).await
         }
@@ -1100,7 +1100,9 @@ mod tests {
         );
         let (question, because, _) = asked_next(&feed).await;
         assert_eq!(because, AskedBecause::PullRequestLookedAt);
-        assert!(matches!(question, ForgeQuestion::Text { number, .. } if number.get() == NUMBER));
+        assert!(
+            matches!(question, ForgeQuestion::Content { number, .. } if number.get() == NUMBER)
+        );
 
         let none = feed.content(pull_request(NUMBER + 1)).await.unwrap_err();
         assert_eq!(*none, ContentError::NoPullRequest);

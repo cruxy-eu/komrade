@@ -5,8 +5,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use exn::Exn;
 use komrade_review::{
-    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptReviewLog,
-    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks,
+    ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptContent,
+    KeptReviewLog, KnownContent, KnownContentStore, KnownContentStoreError, KnownPullRequests,
+    KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks, PullRequestId,
     ReviewLog, ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
 };
 
@@ -17,6 +18,7 @@ use komrade_review::{
 #[derive(Clone, Default)]
 pub struct MemoryStores {
     known_pull_requests: MemoryKnownPullRequestsStore,
+    known_content: MemoryKnownContentStore,
     change_marks: MemoryChangeMarksStore,
     review_logs: MemoryReviewStore,
 }
@@ -31,6 +33,7 @@ impl MemoryStores {
     pub fn unavailable() -> Self {
         Self {
             known_pull_requests: MemoryKnownPullRequestsStore::unavailable(),
+            known_content: MemoryKnownContentStore::unavailable(),
             change_marks: MemoryChangeMarksStore::unavailable(),
             review_logs: MemoryReviewStore::unavailable(),
         }
@@ -39,11 +42,16 @@ impl MemoryStores {
 
 impl ReviewStores for MemoryStores {
     type KnownPullRequestsStore = MemoryKnownPullRequestsStore;
+    type KnownContentStore = MemoryKnownContentStore;
     type ChangeMarksStore = MemoryChangeMarksStore;
     type ReviewStore = MemoryReviewStore;
 
     fn known_pull_requests(&self) -> &MemoryKnownPullRequestsStore {
         &self.known_pull_requests
+    }
+
+    fn known_content(&self) -> &MemoryKnownContentStore {
+        &self.known_content
     }
 
     fn change_marks(&self) -> &MemoryChangeMarksStore {
@@ -139,6 +147,66 @@ impl KnownPullRequestsStore for MemoryKnownPullRequestsStore {
         self.roots
             .available(KnownPullRequestsStoreError::Failed)?
             .remove(host);
+        Ok(())
+    }
+}
+
+/// What a forge last said of each pull request in full, in memory. A clone is the same store.
+#[derive(Clone, Default)]
+pub struct MemoryKnownContentStore {
+    roots: Arc<Roots<PullRequestId, KnownContent>>,
+}
+
+impl MemoryKnownContentStore {
+    /// A store that holds nothing.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A store that fails whatever it is asked, as a database that is gone.
+    pub fn unavailable() -> Self {
+        Self {
+            roots: Arc::new(Roots::unavailable()),
+        }
+    }
+
+    fn held(
+        &self,
+    ) -> Result<MutexGuard<'_, BTreeMap<PullRequestId, KnownContent>>, KnownContentStoreError> {
+        if self.roots.unavailable {
+            return Err(KnownContentStoreError::Failed {
+                reason: "the store is unavailable".to_owned(),
+            });
+        }
+        Ok(self.roots.held())
+    }
+}
+
+impl KnownContentStore for MemoryKnownContentStore {
+    async fn list(&self) -> Result<Vec<KeptContent>, KnownContentStoreError> {
+        let held = self.held()?;
+        let kept = held.values().map(|content| KeptContent {
+            pull_request: content.pull_request.clone(),
+            at: content.at,
+        });
+        Ok(kept.collect())
+    }
+
+    async fn load(
+        &self,
+        pull_request: &PullRequestId,
+    ) -> Result<Option<KnownContent>, KnownContentStoreError> {
+        Ok(self.held()?.get(pull_request).cloned())
+    }
+
+    async fn save(&self, content: &KnownContent) -> Result<(), KnownContentStoreError> {
+        self.held()?
+            .insert(content.pull_request.clone(), content.clone());
+        Ok(())
+    }
+
+    async fn remove(&self, pull_request: &PullRequestId) -> Result<(), KnownContentStoreError> {
+        self.held()?.remove(pull_request);
         Ok(())
     }
 }

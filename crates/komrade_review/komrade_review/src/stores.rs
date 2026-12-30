@@ -10,7 +10,9 @@ use exn::Exn;
 use crate::change::ChangeId;
 use crate::drafts::KeptReviewLog;
 use crate::forge::KnownPullRequests;
+use crate::forge_content::{KeptContent, KnownContent};
 use crate::marks::ChangeMarks;
+use crate::pull_request::PullRequestId;
 use crate::review_log::ReviewLog;
 use crate::vocabulary::ForgeHost;
 
@@ -22,6 +24,9 @@ pub trait ReviewStores: Send + Sync {
     /// What keeps what each forge last said.
     type KnownPullRequestsStore: KnownPullRequestsStore;
 
+    /// What keeps what a forge last said of a pull request in full.
+    type KnownContentStore: KnownContentStore;
+
     /// What keeps the marks of each change.
     type ChangeMarksStore: ChangeMarksStore;
 
@@ -30,6 +35,9 @@ pub trait ReviewStores: Send + Sync {
 
     /// The store of what each forge last said.
     fn known_pull_requests(&self) -> &Self::KnownPullRequestsStore;
+
+    /// The store of what a forge last said of each pull request in full.
+    fn known_content(&self) -> &Self::KnownContentStore;
 
     /// The store of the marks of each change.
     fn change_marks(&self) -> &Self::ChangeMarksStore;
@@ -69,6 +77,44 @@ pub enum KnownPullRequestsStoreError {
     /// What keeps the roots could not be read or written.
     #[error("what the forges last said could not be read or written where it is kept")]
     Failed,
+}
+
+/// What a forge last said of each pull request that I opened, in full, kept from one run to the next: a store of
+/// [`KnownContent`], one root for each pull request.
+///
+/// The forge says all of it again, so a root that cannot be read is no loss: the next one takes its place.
+pub trait KnownContentStore: Send + Sync {
+    /// Which roots are kept, in no order.
+    fn list(&self)
+    -> impl Future<Output = Result<Vec<KeptContent>, KnownContentStoreError>> + Send;
+
+    /// The root of `pull_request`, or none when none is kept.
+    fn load(
+        &self,
+        pull_request: &PullRequestId,
+    ) -> impl Future<Output = Result<Option<KnownContent>, KnownContentStoreError>> + Send;
+
+    /// Keeps `content` as the root of its pull request, in place of the one that was kept of that.
+    fn save(
+        &self,
+        content: &KnownContent,
+    ) -> impl Future<Output = Result<(), KnownContentStoreError>> + Send;
+
+    /// Removes the root of `pull_request`. Removing one that is not kept changes nothing.
+    fn remove(
+        &self,
+        pull_request: &PullRequestId,
+    ) -> impl Future<Output = Result<(), KnownContentStoreError>> + Send;
+}
+
+/// Why what a forge said of a pull request was not loaded, saved or removed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum KnownContentStoreError {
+    /// What keeps the roots could not be read or written.
+    #[error(
+        "what a forge said of a pull request could not be read or written where it is kept: {reason}"
+    )]
+    Failed { reason: String },
 }
 
 /// The marks of each change, kept from one run to the next: a store of [`ChangeMarks`], one root for each change

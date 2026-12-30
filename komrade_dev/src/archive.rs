@@ -10,7 +10,8 @@ use komrade_journal::{JournalStores, MemoryJournalStore};
 use komrade_questions::{MemoryQuestionStore, QuestionStores};
 use komrade_review::ReviewStores;
 use komrade_review_memory::{
-    MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryReviewStore, MemoryStores,
+    MemoryChangeMarksStore, MemoryKnownContentStore, MemoryKnownPullRequestsStore,
+    MemoryReviewStore, MemoryStores,
 };
 use komrade_session::{MemorySessionStore, MemoryTokenKeyStore, SessionStores};
 use komrade_walkie_talkie::{MailStores, MemoryMailStore};
@@ -52,11 +53,16 @@ impl DevArchive {
 
 impl ReviewStores for DevArchive {
     type KnownPullRequestsStore = MemoryKnownPullRequestsStore;
+    type KnownContentStore = MemoryKnownContentStore;
     type ChangeMarksStore = MemoryChangeMarksStore;
     type ReviewStore = MemoryReviewStore;
 
     fn known_pull_requests(&self) -> &MemoryKnownPullRequestsStore {
         self.review.known_pull_requests()
+    }
+
+    fn known_content(&self) -> &MemoryKnownContentStore {
+        self.review.known_content()
     }
 
     fn change_marks(&self) -> &MemoryChangeMarksStore {

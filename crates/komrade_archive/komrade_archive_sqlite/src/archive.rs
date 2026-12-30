@@ -18,6 +18,7 @@ use crate::fleet_directory::SqliteDirectoryStore;
 use crate::former;
 use crate::former_files::{FormerFiles, NoFormerFiles};
 use crate::journal::SqliteJournalStore;
+use crate::known_content::SqliteKnownContentStore;
 use crate::known_pull_requests::SqliteKnownPullRequestsStore;
 use crate::layouts::SqliteLayoutStore;
 use crate::mail::SqliteMailStore;
@@ -42,6 +43,7 @@ use crate::workspaces::SqliteWorkspaceStore;
 #[derive(Clone)]
 pub struct SqliteArchive {
     known_pull_requests: SqliteKnownPullRequestsStore,
+    known_content: SqliteKnownContentStore,
     change_marks: SqliteChangeMarksStore,
     review_logs: SqliteReviewStore,
     directory: SqliteDirectoryStore,
@@ -188,6 +190,7 @@ impl SqliteArchive {
         let opened = SharedDatabase::new(opened);
         Self {
             known_pull_requests: SqliteKnownPullRequestsStore::new(opened.clone()),
+            known_content: SqliteKnownContentStore::new(opened.clone()),
             change_marks: SqliteChangeMarksStore::new(opened.clone()),
             review_logs: SqliteReviewStore::new(opened.clone()),
             directory: SqliteDirectoryStore::new(opened.clone()),
@@ -215,11 +218,16 @@ fn make_directory(database: &Path) -> Result<(), OpenArchiveError> {
 
 impl ReviewStores for SqliteArchive {
     type KnownPullRequestsStore = SqliteKnownPullRequestsStore;
+    type KnownContentStore = SqliteKnownContentStore;
     type ChangeMarksStore = SqliteChangeMarksStore;
     type ReviewStore = SqliteReviewStore;
 
     fn known_pull_requests(&self) -> &SqliteKnownPullRequestsStore {
         &self.known_pull_requests
+    }
+
+    fn known_content(&self) -> &SqliteKnownContentStore {
+        &self.known_content
     }
 
     fn change_marks(&self) -> &SqliteChangeMarksStore {

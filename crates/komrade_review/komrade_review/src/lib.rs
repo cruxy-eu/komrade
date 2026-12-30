@@ -62,7 +62,8 @@ pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
 pub use forge_content::{
     CheckState, ContentNow, ForgeCheck, ForgeChecks, ForgeContent, ForgeVerdict, Happened,
-    KnownContent, LastSaid, LongText, Pushed, Shown, TextLimits, Timeline, TimelineEntry,
+    KeptContent, KnownContent, LastSaid, LongText, Pushed, Shown, TextLimits, Timeline,
+    TimelineEntry,
 };
 pub use item::{
     AskForge, Extent, ForgeItem, FoundTitles, IssueState, ItemKind, ItemText, ItemTextError,
@@ -92,8 +93,9 @@ pub use review_log::{
 pub use source::{Source, SourceStatus};
 pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
 pub use stores::{
-    ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
-    LoadedChangeMarks, ReviewStore, ReviewStoreError, ReviewStores,
+    ChangeMarksStore, ChangeMarksStoreError, KnownContentStore, KnownContentStoreError,
+    KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks, ReviewStore,
+    ReviewStoreError, ReviewStores,
 };
 pub use vocabulary::{
     BranchName, BranchNameError, CommitId, CommitIdError, DiffState, DiffStateError, ForgeHost,

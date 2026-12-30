@@ -221,12 +221,21 @@ pub enum ForgeVerdict {
 }
 
 /// What a forge last said of one pull request in full, with when it did.
+///
+/// It is an aggregate root, named by the pull request, and [`KnownContentStore`](crate::KnownContentStore) keeps it whole.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownContent {
     pub pull_request: PullRequestId,
     /// When it was read.
     pub at: Timestamp,
     pub content: ForgeContent,
+}
+
+/// That a store keeps what a forge said of a pull request, and when that was read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeptContent {
+    pub pull_request: PullRequestId,
+    pub at: Timestamp,
 }
 
 /// How the forge's part of the content of a pull request stands. What the forge last said stays until it says more.

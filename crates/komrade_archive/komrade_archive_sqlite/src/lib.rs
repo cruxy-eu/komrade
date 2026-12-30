@@ -6,6 +6,7 @@
 //! | Store | Fills | Keeps | In the table |
 //! |---|---|---|---|
 //! | [`SqliteKnownPullRequestsStore`] | `komrade_review::KnownPullRequestsStore` | What each forge last said: one root for each forge, by its host. | `review_known_pull_requests` |
+//! | [`SqliteKnownContentStore`] | `komrade_review::KnownContentStore` | What a forge last said of each pull request in full: one root for each, by its repository and its number, with when it was read. | `review_known_content` |
 //! | [`SqliteChangeMarksStore`] | `komrade_review::ChangeMarksStore` | The marks of each change: one root for each change, by its repository and its branch. | `review_change_marks` |
 //! | [`SqliteReviewStore`] | `komrade_review::ReviewStore` | What I wrote about each change: one root for each, with since when the change is gone. | `review_logs` |
 //! | [`SqliteDirectoryStore`] | `komrade_fleet::DirectoryStore` | This daemon's copy of the fleet directory: one root, in one row. | `fleet_directory` |
@@ -35,7 +36,7 @@
 //! # IO
 //!
 //! This crate is part of the IO edge: it reads and writes one database file, and the copies of it.
-//! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_marks`,
+//! What a root is as a document, and how one is read back, is sans-IO code, in `kept`, `kept_content`, `kept_marks`,
 //! `kept_directory`, `kept_polling`, `kept_workspace`, `kept_layout`, `kept_session`, `kept_message`, `kept_mailbox`, `kept_entry` and `kept_question`, and
 //! which tables each version has is in `schema`.
 
@@ -48,6 +49,7 @@ mod former;
 mod former_files;
 mod journal;
 mod kept;
+mod kept_content;
 mod kept_directory;
 mod kept_entry;
 mod kept_layout;
@@ -59,6 +61,7 @@ mod kept_question;
 mod kept_review_log;
 mod kept_session;
 mod kept_workspace;
+mod known_content;
 mod known_pull_requests;
 mod layouts;
 mod mail;
@@ -77,6 +80,7 @@ pub use change_marks::SqliteChangeMarksStore;
 pub use fleet_directory::SqliteDirectoryStore;
 pub use former_files::{FormerFiles, NoFormerFiles};
 pub use journal::SqliteJournalStore;
+pub use known_content::SqliteKnownContentStore;
 pub use known_pull_requests::SqliteKnownPullRequestsStore;
 pub use layouts::SqliteLayoutStore;
 pub use mail::SqliteMailStore;

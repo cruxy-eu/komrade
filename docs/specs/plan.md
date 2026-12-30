@@ -1194,7 +1194,8 @@ Delivers:
 - `komrade_review_github` fills `PullRequestContent`.
   *Built.* The app shows none of it yet.
 - The aggregate `KnownContent` and its contract `KnownContentStore`, filled by `komrade_archive_sqlite` and `komrade_review_memory`.
-  The content of the pull requests I opened last is kept, as many as a setting of `[review]` says.
+  The content of the pull requests that were read last is kept, as many as a setting of `[review]` says.
+  *Built*, as `keep_content`.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.
 
 A change with no pull request has an overview with its stack, and says that no forge knows it.

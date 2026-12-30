@@ -1289,6 +1289,38 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn a_run_that_starts_again_shows_what_was_read_before_while_its_forge_says_nothing() {
+        let stores = MemoryStores::new();
+        let id = pull_request(HEAD).id();
+        let says = |follower: &ChangeFollower, state: &wire::ContentState| {
+            let content = &follower.content.content;
+            let last = content.last.as_ref();
+            content.state == *state
+                && last.is_some_and(|it| it.description.text == wire::ItemText::new("It stops."))
+        };
+        for run in ["the first", "the next"] {
+            let rows = MemoryRows::new(stated(0, vec![worktree()]));
+            let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+            let state = match run {
+                "the first" => {
+                    feed.hold_content(id.clone(), in_full("It stops."));
+                    wire::ContentState::Read
+                }
+                _ => wire::ContentState::NotRead {
+                    why: wire::WhyNotRead::NoPullRequest,
+                },
+            };
+            let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+            let mut inbox = Follower::follow(&served.client).await;
+            inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+            let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+            follower.until(|it| says(it, &state)).await;
+            served.server.stop().await;
+        }
+    }
+
+    #[tokio::test]
     async fn a_change_with_no_pull_request_is_followed_too() {
         let rows = MemoryRows::new(stated(0, vec![worktree()]));
         let served = Served::start(Memory::of(&rows, &MemoryFeed::silent(forge()))).await;
