@@ -619,7 +619,7 @@ fn marks_that_could_not_be_read_are_not_written_over() {
     let (was, is) = (None, commit(HEAD));
     assert_eq!(
         answer(&read),
-        Answer::MarkedRead(Ok(MarkedRead { was, is }))
+        Answer::MarkedRead(Ok(MarkedRead { was, is: Some(is) }))
     );
     assert!(!keeps(&read));
     assert!(!keeps(&stage.mark_seen(HEAD)));

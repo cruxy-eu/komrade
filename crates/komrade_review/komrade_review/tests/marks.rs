@@ -50,7 +50,7 @@ fn asks_the_clone(outputs: &[Output]) -> Vec<CommitRange> {
 
 /// The answer when the read mark went from `was` to `is`.
 fn went(was: Option<&str>, is: &str) -> Answer {
-    let (was, is) = (was.map(commit), commit(is));
+    let (was, is) = (was.map(commit), Some(commit(is)));
     Answer::MarkedRead(Ok(MarkedRead { was, is }))
 }
 
@@ -175,7 +175,7 @@ impl Stage {
 
     fn mark_unread(&mut self, minutes: i64) -> Vec<Output> {
         let change = self.one.clone();
-        self.ask(minutes, Request::MarkUnread { change })
+        self.ask(minutes, Request::MarkUnread { change, from: None })
     }
 
     fn follow(&mut self, minutes: i64) -> Vec<Output> {
@@ -278,6 +278,51 @@ fn a_mark_that_only_moves_forward_stays_when_the_head_has_nothing_past_it() {
 }
 
 #[test]
+fn a_mark_that_moves_from_one_head_alone_stays_when_it_is_at_another_one() {
+    let mut stage = Stage::new();
+    let from = |head: &str| MarkMoves::From(commit(head));
+
+    // I read more since.
+    stage.mark_read(1, LOCAL_HEAD);
+    let stays = stage.mark_read_moving(2, HEAD, from(NEXT_HEAD));
+    assert_eq!(answer(&stays), went(Some(LOCAL_HEAD), LOCAL_HEAD));
+    assert_eq!(about_marks(&stays), []);
+    let change = stage.one.clone();
+    let not_removed = Request::MarkUnread {
+        change: change.clone(),
+        from: Some(commit(NEXT_HEAD)),
+    };
+    let stays = stage.ask(3, not_removed);
+    assert_eq!(answer(&stays), Answer::MarkedUnread(Ok(None)));
+    assert_eq!(about_marks(&stays), []);
+
+    // It is there still, so it goes back, and no clone is asked.
+    let goes = stage.mark_read_moving(4, HEAD, from(LOCAL_HEAD));
+    assert_eq!(asks_the_clone(&goes), []);
+    assert_eq!(answer(&goes), went(Some(LOCAL_HEAD), HEAD));
+    let removed = Request::MarkUnread {
+        change,
+        from: Some(commit(HEAD)),
+    };
+    let removed = stage.ask(5, removed);
+    assert_eq!(
+        answer(&removed),
+        Answer::MarkedUnread(Ok(Some(commit(HEAD))))
+    );
+
+    // There is none any more, and none is set.
+    let none = stage.mark_read_moving(6, NEXT_HEAD, from(HEAD));
+    assert_eq!(
+        answer(&none),
+        Answer::MarkedRead(Ok(MarkedRead {
+            was: None,
+            is: None
+        }))
+    );
+    assert_eq!(about_marks(&none), []);
+}
+
+#[test]
 fn a_mark_that_only_moves_forward_goes_at_once_when_there_is_none_or_it_is_there_already() {
     let mut stage = Stage::new();
 
@@ -355,7 +400,13 @@ fn a_change_that_review_does_not_know_is_not_marked() {
             moves: MarkMoves::Anywhere,
         },
     );
-    let unread = stage.ask(1, Request::MarkUnread { change: unknown });
+    let unread = stage.ask(
+        1,
+        Request::MarkUnread {
+            change: unknown,
+            from: None,
+        },
+    );
 
     assert_eq!(answer(&read), Answer::MarkedRead(Err(refused.clone())));
     assert_eq!(answer(&unread), Answer::MarkedUnread(Err(refused)));

@@ -843,8 +843,8 @@ fn r_marks_as_read_what_i_have_seen_right_after_review_has_the_seen_mark() {
     // Pressed again it sets, and takes nothing back.
     window.counts_as(ReadState::Read);
     assert_eq!(asked(&window.presses("r")), [&seen(HEAD)]);
-    let nothing_more = window.is_done();
-    assert_eq!(asked(&nothing_more), Vec::<&ChangeMark>::new());
+    // The stream may have said that before I took the read mark back.
+    assert_eq!(asked(&window.is_done()), [&read(HEAD)]);
 }
 
 #[test]
@@ -1022,21 +1022,19 @@ fn every_line_that_the_fixtures_call_new_is_one_that_its_change_adds_or_removes(
 #[test]
 fn an_undo_of_a_mark_that_can_be_tried_again_says_so() {
     let mut window = Window::opened_at(compared(&FILES, &["b.rs"]));
-    let [step, other] = [not_viewed("b.rs"), viewed("b.rs")]
+    let [operation, other] = [not_viewed("b.rs"), viewed("b.rs")]
         .map(|mark| Operation::Mark(Box::new(Marks { mark, then: None })));
-    for (why, tries_again) in [
-        (MarkViewedError::NoFiles, true),
-        (
-            MarkViewedError::NoSuchFile {
-                path: "b.rs".to_owned(),
-            },
-            false,
-        ),
+    let path = "b.rs".to_owned();
+    for (nth, why, tries_again) in [
+        (1, MarkViewedError::NoFiles, true),
+        (1, MarkViewedError::NoFiles, false),
+        (2, MarkViewedError::NoFiles, true),
+        (3, MarkViewedError::NoSuchFile { path }, false),
     ] {
         window.state.handle(ChangeInput::Sets(Sends {
-            step: StepId::new("marks", 1),
+            step: StepId::new("marks", nth),
             goes: Goes::Back,
-            operation: step.clone(),
+            operation: operation.clone(),
             other: other.clone(),
         }));
         let refused = NotMarked::NotViewed(why);

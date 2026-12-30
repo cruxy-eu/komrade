@@ -1027,8 +1027,9 @@ impl Review {
                         self.asked_about_a_mark(id, change, asked, &mut outputs);
                         None
                     }
-                    Request::MarkUnread { change } => {
-                        self.asked_about_a_mark(id, change, AboutMark::NotRead, &mut outputs);
+                    Request::MarkUnread { change, from } => {
+                        let asked = AboutMark::NotRead { from };
+                        self.asked_about_a_mark(id, change, asked, &mut outputs);
                         None
                     }
                     Request::MarkSeen { change, seen } => {

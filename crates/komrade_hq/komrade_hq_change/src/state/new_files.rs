@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, Toast, ToastSubject, ToastTone};
-use komrade_review_api::{MarkMoves, MarkRead, MarkSeen, MarkViewed, ReadState, UnmarkViewed};
+use komrade_review_api::{MarkMoves, MarkRead, MarkSeen, MarkViewed, UnmarkViewed};
 
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
@@ -12,7 +12,7 @@ use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
 use crate::tree::TreeRow;
-use crate::undoing::{GoneChanges, InTheWay, MarkWas};
+use crate::undoing::{InTheWay, MarkWas};
 use crate::view::ChangeView;
 use crate::words;
 
@@ -186,17 +186,15 @@ impl ChangeState {
             head: head.clone(),
             base: base.clone(),
         });
-        // I have read as much. A read mark that is past what I saw stays: a change that counts as read has one, and of any
-        // other one review looks.
+        // I have read as much. Review is asked also when the change counts as read: what the stream said last may be from
+        // before an undo of mine. It leaves a mark that is past what I saw.
         let read = ChangeMark::Read(MarkRead {
             repository,
             branch,
             head: head.clone(),
             moves: MarkMoves::Forward,
         });
-        let state = self.held.get(on).and_then(|held| held.heads.state);
-        let read = (state != Some(ReadState::Read)).then_some(read);
-        self.marking.push(seen, read, None);
+        self.marking.push(seen, Some(read), None);
         Some(())
     }
 
@@ -247,10 +245,16 @@ impl ChangeState {
 
     /// What the window says of the mark that review did or did not set.
     pub(super) fn was_marked(
+        &mut self,
         asked: Option<&Answered>,
         answer: Result<MarkWas, NotMarked>,
-        gone: &GoneChanges,
     ) -> ChangeEvent {
+        let history = asked.and_then(|it| it.history);
+        let stands = history.zip(answer.as_ref().err());
+        let stands = stands.map(|(history, why)| self.refusals.of_marking(history, why));
+        if let Some(history) = history {
+            self.refusals.marked(history, answer.as_ref().map(|_| ()));
+        }
         let about = ToastSubject::new("marks");
         match answer {
             Ok(_) => ChangeEvent::Unsay(about),
@@ -260,10 +264,11 @@ impl ChangeState {
                 title: words::nothing_marked(asked).to_owned(),
                 reason: {
                     let reason = words::not_marked(&why);
-                    let history = asked.and_then(|it| it.history);
-                    match (history, InTheWay::of_marking(&why, gone)) {
-                        (Some(history), InTheWay::ForNow) => words::not_now(history.goes, &reason),
-                        (Some(_), InTheWay::ForGood) | (None, _) => reason,
+                    match (history, stands) {
+                        (Some(history), Some(InTheWay::ForNow)) => {
+                            words::not_now(history.goes, &reason)
+                        }
+                        (Some(_), Some(InTheWay::ForGood) | None) | (None, _) => reason,
                     }
                 },
                 button: None,

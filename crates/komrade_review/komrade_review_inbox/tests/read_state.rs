@@ -102,7 +102,16 @@ fn marking_a_change_unread_again_makes_its_rows_unread() {
         scene.at(2),
     );
 
-    desk.handle(mark(2, Request::MarkUnread { change: one }), scene.at(3));
+    desk.handle(
+        mark(
+            2,
+            Request::MarkUnread {
+                change: one,
+                from: None,
+            },
+        ),
+        scene.at(3),
+    );
 
     let outline = Outline(desk.counted(ChangeHead::Pushed)).to_string();
     assert!(

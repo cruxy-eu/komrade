@@ -523,7 +523,7 @@ impl FeatureServer for ReviewServer {
                 answered.await.unwrap_or_else(|_| Reply::unavailable())
             }
             ReviewOperation::MarkUnread(mark) => match wire::marked_unread(&mark) {
-                Some(change) => self.ask(Request::MarkUnread { change }).await,
+                Some(request) => self.ask(request).await,
                 None => Reply::of::<MarkUnread>(Err(api::MarkError::UnknownChange {
                     repository: mark.repository,
                     branch: mark.branch,
@@ -1339,7 +1339,7 @@ fn reply(answer: Answer) -> Reply {
             marked
                 .map(|MarkedRead { was, is }| api::MarkedRead {
                     was: was.map(|commit| commit.to_string()),
-                    is: is.to_string(),
+                    is: is.map(|commit| commit.to_string()),
                 })
                 .map_err(wire::mark_error),
         ),

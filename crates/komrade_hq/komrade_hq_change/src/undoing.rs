@@ -127,6 +127,14 @@ impl Operation {
         }
     }
 
+    /// The thread that it puts back.
+    pub(crate) fn thread(&self) -> Option<&Thread> {
+        match self {
+            Self::Restore(it) => Some(&it.thread),
+            Self::Mark(_) | Self::Change(_) | Self::Delete(_) => None,
+        }
+    }
+
     /// What I wrote that it holds.
     pub fn words(&self) -> Option<&WrittenText> {
         let words = match self {
@@ -150,7 +158,7 @@ pub(crate) fn step_of_mark(
             seen_before(mark, was.as_ref())?
         }
         (ChangeMark::Read(_) | ChangeMark::NotRead(_), MarkWas::Read { was, is }) if was != is => {
-            read_before(mark, was.clone())
+            read_before(mark, was.clone(), is.clone())
         }
         (ChangeMark::Viewed(it), MarkWas::Viewed(ViewState::NotViewed)) => {
             ChangeMark::NotViewed(UnmarkViewed {
@@ -203,31 +211,41 @@ impl Marks {
     }
 }
 
-/// What puts the read mark `was` back that `mark` moved. An undo goes back to it from wherever the mark is, and a redo only
-/// forward, as the press did: I may have read more since.
-fn read_before(mark: &ChangeMark, was: Option<String>) -> ChangeMark {
+/// What puts the read mark `was` back that `mark` moved to `is`. An undo goes back to it only while the mark is still there,
+/// and a redo only forward, as the press did: I may have read more since.
+fn read_before(mark: &ChangeMark, was: Option<String>, is: Option<String>) -> ChangeMark {
     let ChangeRef { repository, branch } = mark.change();
-    let moves = match mark {
-        ChangeMark::Read(MarkRead {
-            moves: MarkMoves::Forward,
-            ..
-        }) => MarkMoves::Anywhere,
-        ChangeMark::Read(_)
-        | ChangeMark::NotRead(_)
-        | ChangeMark::Seen(_)
-        | ChangeMark::NotSeen(_)
-        | ChangeMark::Viewed(_)
-        | ChangeMark::NotViewed(_) => MarkMoves::Forward,
-    };
-    match was {
-        Some(head) => ChangeMark::Read(MarkRead {
+    let Some(head) = was else {
+        return ChangeMark::NotRead(MarkUnread {
             repository,
             branch,
-            head,
-            moves,
-        }),
-        None => ChangeMark::NotRead(MarkUnread { repository, branch }),
-    }
+            from: is,
+        });
+    };
+    let moves = match (mark, is) {
+        (
+            ChangeMark::Read(MarkRead {
+                moves: MarkMoves::Forward,
+                ..
+            }),
+            Some(is),
+        ) => MarkMoves::From(is),
+        (
+            ChangeMark::Read(_)
+            | ChangeMark::NotRead(_)
+            | ChangeMark::Seen(_)
+            | ChangeMark::NotSeen(_)
+            | ChangeMark::Viewed(_)
+            | ChangeMark::NotViewed(_),
+            _,
+        ) => MarkMoves::Forward,
+    };
+    ChangeMark::Read(MarkRead {
+        repository,
+        branch,
+        head,
+        moves,
+    })
 }
 
 /// What puts the seen mark `was` back that `mark` replaced. None when it is the same.
@@ -306,14 +324,15 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
 /// What came of an undo or a redo on `change` that review answered with `answer`.
 pub(crate) fn came_of_writing(
     change: &ChangeRef,
+    history: ForHistory,
     answer: &Result<Wrote, NotWritten>,
-    gone: &GoneChanges,
+    refusals: &Refusals,
 ) -> StepOutcome<Operation> {
     match answer {
         Ok(wrote) => StepOutcome::Done {
             before: step_of(change, wrote).map(|step| step.puts_back),
         },
-        Err(why) => InTheWay::of_writing(why, gone).outcome(),
+        Err(why) => refusals.of_writing(history, why).outcome(),
     }
 }
 
@@ -325,23 +344,95 @@ pub(crate) enum InTheWay {
     ForGood,
 }
 
-/// The changes that left the inbox. Review may not know one that is not among them yet, as right after its start.
+/// What decides whether a refusal passes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct GoneChanges(BTreeSet<ChangeRef>);
+pub(crate) struct Refusals {
+    /// The changes that left the inbox. Review may not know one that is not among them yet, as right after its start.
+    gone: BTreeSet<ChangeRef>,
+    /// The undo or the redo that was refused last, and why, while no other one was asked for since.
+    last: Option<(ForHistory, Refusal)>,
+}
 
-impl GoneChanges {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Refusal {
+    Writing(NotWritten),
+    Marking(NotMarked),
+}
+
+impl Refusals {
     pub(crate) fn left(&mut self, changes: Vec<ChangeRef>) {
-        self.0.extend(changes);
+        self.gone.extend(changes);
     }
 
     pub(crate) fn is_there(&mut self, change: &ChangeRef) {
-        self.0.remove(change);
+        self.gone.remove(change);
+    }
+
+    pub(crate) fn of_writing(&self, history: ForHistory, why: &NotWritten) -> InTheWay {
+        let refusal = || Refusal::Writing(why.clone());
+        self.unless_said_before(InTheWay::of_writing(why, self), history, refusal)
+    }
+
+    pub(crate) fn of_marking(&self, history: ForHistory, why: &NotMarked) -> InTheWay {
+        let refusal = || Refusal::Marking(why.clone());
+        self.unless_said_before(InTheWay::of_marking(why, self), history, refusal)
+    }
+
+    /// What should pass and is said twice in a row may never do so, and would hold up every step before this one.
+    fn unless_said_before(
+        &self,
+        stands: InTheWay,
+        history: ForHistory,
+        refusal: impl FnOnce() -> Refusal,
+    ) -> InTheWay {
+        match (stands, &self.last) {
+            (InTheWay::ForNow, Some((of, why))) if *of == history && *why == refusal() => {
+                InTheWay::ForGood
+            }
+            (stands, _) => stands,
+        }
+    }
+
+    /// Review answered what `history` asked it to write. [`of_writing`](Self::of_writing) is asked before this is told.
+    pub(crate) fn wrote(&mut self, history: ForHistory, answer: Result<(), &NotWritten>) {
+        self.answered(
+            history,
+            answer.map_err(|why| match why {
+                // One that is on its way comes back or is sent, both soon.
+                NotWritten::Refused(DraftError::OnItsWay { .. })
+                | NotWritten::NotAnswered { .. } => None,
+                NotWritten::Refused(_) => Some(Refusal::Writing(why.clone())),
+            }),
+        );
+    }
+
+    /// The same of a mark, with [`of_marking`](Self::of_marking).
+    pub(crate) fn marked(&mut self, history: ForHistory, answer: Result<(), &NotMarked>) {
+        self.answered(
+            history,
+            answer.map_err(|why| match why {
+                NotMarked::NotAnswered { .. } => None,
+                NotMarked::NotSeen(_)
+                | NotMarked::NotUnseen(_)
+                | NotMarked::NotRead(_)
+                | NotMarked::NotUnread(_)
+                | NotMarked::NotViewed(_) => Some(Refusal::Marking(why.clone())),
+            }),
+        );
+    }
+
+    fn answered(&mut self, history: ForHistory, answer: Result<(), Option<Refusal>>) {
+        match answer {
+            Err(refusal) => self.last = refusal.map(|refusal| (history, refusal)),
+            // One of its two marks may be set each time, and the other one refused.
+            Ok(()) => self.last = self.last.take().filter(|(of, _)| *of == history),
+        }
     }
 
     /// Review says that it knows no such change.
     fn unknown(&self, repository: &Repository, branch: &str) -> InTheWay {
         let is_it = |it: &ChangeRef| it.repository == *repository && it.branch == branch;
-        match self.0.iter().any(is_it) {
+        match self.gone.iter().any(is_it) {
             true => InTheWay::ForGood,
             false => InTheWay::ForNow,
         }
@@ -349,12 +440,14 @@ impl GoneChanges {
 }
 
 impl InTheWay {
-    pub(crate) fn of_writing(why: &NotWritten, gone: &GoneChanges) -> Self {
+    fn of_writing(why: &NotWritten, refusals: &Refusals) -> Self {
         let NotWritten::Refused(error) = why else {
             return InTheWay::ForNow;
         };
         match error {
-            DraftError::UnknownChange { repository, branch } => gone.unknown(repository, branch),
+            DraftError::UnknownChange { repository, branch } => {
+                refusals.unknown(repository, branch)
+            }
             DraftError::NotRead
             | DraftError::NotSaved
             | DraftError::NoFiles
@@ -384,14 +477,14 @@ impl InTheWay {
         }
     }
 
-    pub(crate) fn of_marking(why: &NotMarked, gone: &GoneChanges) -> Self {
+    fn of_marking(why: &NotMarked, refusals: &Refusals) -> Self {
         match why {
             NotMarked::NotUnseen(MarkError::UnknownChange { repository, branch })
             | NotMarked::NotRead(MarkError::UnknownChange { repository, branch })
             | NotMarked::NotUnread(MarkError::UnknownChange { repository, branch })
             | NotMarked::NotSeen(MarkSeenError::UnknownChange { repository, branch })
             | NotMarked::NotViewed(MarkViewedError::UnknownChange { repository, branch }) => {
-                gone.unknown(repository, branch)
+                refusals.unknown(repository, branch)
             }
             NotMarked::NotAnswered { .. }
             | NotMarked::NotSeen(MarkSeenError::NotRead { .. })
@@ -405,7 +498,7 @@ impl InTheWay {
         }
     }
 
-    fn outcome(self) -> StepOutcome<Operation> {
+    pub(crate) fn outcome(self) -> StepOutcome<Operation> {
         match self {
             Self::ForNow => StepOutcome::NotNow,
             Self::ForGood => StepOutcome::Refused,
@@ -443,11 +536,6 @@ pub(crate) fn came_of_marking(back: [Option<ChangeMark>; 2]) -> StepOutcome<Oper
         },
         None => StepOutcome::Refused,
     }
-}
-
-/// What came of one with a mark that was not set.
-pub(crate) fn not_marked(why: &NotMarked, gone: &GoneChanges) -> StepOutcome<Operation> {
-    InTheWay::of_marking(why, gone).outcome()
 }
 
 /// The undo or the redo that something is asked for.

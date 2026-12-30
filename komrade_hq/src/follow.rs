@@ -1002,7 +1002,7 @@ async fn marked(
         }
         ChangeMark::Read(mark) => {
             let read = review.mark_read(mark).await;
-            let went = |MarkedRead { was, is }| MarkWas::Read { was, is: Some(is) };
+            let went = |MarkedRead { was, is }| MarkWas::Read { was, is };
             read.map(|it| it.map(went).map_err(NotMarked::NotRead))
         }
         ChangeMark::NotRead(mark) => {

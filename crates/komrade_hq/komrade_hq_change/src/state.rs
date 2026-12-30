@@ -33,7 +33,7 @@ use crate::since::{Marks, Narrowing, Shows};
 use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
-use crate::undoing::{ForHistory, GoneChanges, MarkWas, Operation, StepNews};
+use crate::undoing::{ForHistory, MarkWas, Operation, Refusals, StepNews};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
     Fold, Missing, NoFiles,
@@ -726,7 +726,7 @@ pub struct ChangeState {
     /// Whether the new files alone are listed.
     narrowing: Narrowing,
     marking: Marking,
-    gone: GoneChanges,
+    refusals: Refusals,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -827,7 +827,7 @@ impl ChangeState {
             all: None,
             narrowing: Narrowing::default(),
             marking: Marking::default(),
-            gone: GoneChanges::default(),
+            refusals: Refusals::default(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -917,7 +917,7 @@ impl ChangeState {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
                 let seen = self.subject.changes();
-                events.extend(self.stamping.was_written(answer, seen, &self.gone));
+                events.extend(self.stamping.was_written(answer, seen, &mut self.refusals));
                 let before = self.before();
                 if self.list_what_was_not_sent() && before.shows == Shows::New {
                     self.renew_the_list(&before, Jumping::Stays);
@@ -931,7 +931,7 @@ impl ChangeState {
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 for change in subject.changes() {
-                    self.gone.is_there(change);
+                    self.refusals.is_there(change);
                 }
                 self.stamping.goes_to(subject.row());
                 self.show(subject, by);
@@ -965,8 +965,8 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                let asked = self.marking.answered(&answer, &self.gone);
-                events.push(Self::was_marked(asked.as_ref(), answer, &self.gone));
+                let asked = self.marking.answered(&answer, &self.refusals);
+                events.push(self.was_marked(asked.as_ref(), answer));
             }
             ChangeInput::Sets(Sends {
                 step,
@@ -982,7 +982,7 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
-            ChangeInput::Gone(changes) => self.gone.left(changes),
+            ChangeInput::Gone(changes) => self.refusals.left(changes),
             // It is one of either.
             ChangeInput::TakeBack(step) => {
                 self.marking.push_back_of(step);

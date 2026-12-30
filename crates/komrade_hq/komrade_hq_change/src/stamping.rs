@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use komrade_hq_shell::{
-    ChangeRef, CopyButton, FilePath, Goes, RowId, StepId, Toast, ToastButton, ToastSubject,
+    ChangeRef, Copied, CopyButton, FilePath, Goes, RowId, StepId, Toast, ToastButton, ToastSubject,
     ToastTone,
 };
 use komrade_kernel::SessionId;
@@ -24,7 +24,7 @@ use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::{ChangeCommand, ChangeEvent};
-use crate::undoing::{ForHistory, GoneChanges, InTheWay, Operation, StepNews};
+use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -514,8 +514,13 @@ impl Stamping {
                 reason: words::IS_ELSEWHERE.to_owned(),
                 button: None,
             }),
-            Step::StaysOnItsWay { history, asks } => {
-                let reason = words::GOES_TO_AN_AGENT.to_owned();
+            Step::StaysOnItsWay {
+                history,
+                asks,
+                other,
+            } => {
+                let which = named(&self.heard, &asks, &other);
+                let reason = words::of_the_stamp(which, words::GOES_TO_AN_AGENT);
                 self.not_gone(history.goes, reason, asks.words())
             }
             Step::CannotSend { change, why } => {
@@ -592,9 +597,9 @@ impl Stamping {
         &mut self,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
-        gone: &GoneChanges,
+        refusals: &mut Refusals,
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered(&answer, gone) else {
+        let Some(asked) = self.drafting.answered(&answer, refusals) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -612,10 +617,15 @@ impl Stamping {
                 ..
             } => {
                 let Err(why) = answer else {
+                    refusals.wrote(history, Ok(()));
                     return vec![ChangeEvent::Unsay(about_the_stamps())];
                 };
                 let goes = history.goes;
-                return vec![match InTheWay::of_writing(&why, gone) {
+                let which = named(&self.heard, &asks, &other);
+                let reason = words::of_the_stamp(which, &words::not_written(&why));
+                let stands = refusals.of_writing(history, &why);
+                refusals.wrote(history, Err(&why));
+                return vec![match stands {
                     InTheWay::ForNow => {
                         let mine = match goes {
                             // The step has my words still.
@@ -623,7 +633,7 @@ impl Stamping {
                             // It may be gone by now: whatever I set meanwhile ended the redo.
                             Goes::Again => asks.words(),
                         };
-                        self.not_gone(goes, words::not_now(goes, &words::not_written(&why)), mine)
+                        self.not_gone(goes, words::not_now(goes, &reason), mine)
                     }
                     InTheWay::ForGood => {
                         // Those of the other one went with what is not there any more.
@@ -634,7 +644,7 @@ impl Stamping {
                             NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
                         };
                         let mine = asks.words().or(not_there);
-                        self.not_gone(goes, words::not_written(&why), mine)
+                        self.not_gone(goes, reason, mine)
                     }
                 }];
             }
@@ -1181,9 +1191,31 @@ fn copies_my_words(does: &Does) -> Option<ToastButton> {
     }
 }
 
+/// What a step is about, of which `asks` is the one operation and `other` the other one: as I see it, and as it was when it
+/// is not there.
+fn named(
+    heard: &BTreeMap<ChangeRef, Heard>,
+    asks: &Operation,
+    other: &Operation,
+) -> Option<String> {
+    let number = asks.comment()?;
+    let there = match heard.get(&asks.change()).map(Heard::latest) {
+        Some(Threads::Ready { threads }) => {
+            threads.iter().find(|it| it.thread.comment.number == number)
+        }
+        Some(Threads::Loading | Threads::NotRead) | None => None,
+    };
+    if let Some(there) = there {
+        return Some(words::stamp_and_place(&there.thread, Some(&there.sits)));
+    }
+    let thread = asks.thread().or(other.thread())?;
+    Some(words::stamp_and_place(thread, None))
+}
+
 fn copies(words: &WrittenText) -> ToastButton {
     ToastButton::Copies(CopyButton {
         label: words::COPY_MY_WORDS,
         copies: words.as_str().to_owned(),
+        what: Copied::MyWords,
     })
 }
