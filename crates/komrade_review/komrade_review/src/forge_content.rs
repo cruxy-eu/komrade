@@ -14,9 +14,18 @@ use crate::vocabulary::{CommitId, Timestamp};
 pub struct ForgeContent {
     /// The head that the forge had then, which the checks are of. The change may be at another one by now.
     pub head_commit: CommitId,
+    pub opened: Opened,
     pub description: LongText,
     pub checks: ForgeChecks,
     pub timeline: Timeline,
+}
+
+/// That a pull request was opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Opened {
+    /// Who did it, as the forge calls them. None when it does not say.
+    pub by: Option<String>,
+    pub at: Timestamp,
 }
 
 /// Something that somebody wrote on a forge, as much of it as review holds.

@@ -24,9 +24,9 @@ use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, CheckState, Checks, Commit, CommitId, CommitRange, Concern,
     FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent, ForgeHost, Happened, LocalHead,
-    LongText, Looked, MergedDetails, MergedPullRequest, PullRequestNumber, PullRequestSummary,
-    ReviewStore, ReviewStoreError, SourceId, Timeline, TimelineEntry, Timestamp, Unmerged,
-    UnmergedState,
+    LongText, Looked, MergedDetails, MergedPullRequest, Opened, PullRequestNumber,
+    PullRequestSummary, ReviewStore, ReviewStoreError, SourceId, Timeline, TimelineEntry,
+    Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -627,6 +627,10 @@ fn in_full(seed: &Seed) -> ForgeContent {
     });
     ForgeContent {
         head_commit: commit(seed.head_commit),
+        opened: Opened {
+            by: Some(seed.author.to_owned()),
+            at: seeded_at() - chrono::TimeDelta::days(3),
+        },
         description: LongText::whole(format!(
             "{}.\n\n- It comes from `{}`\n- It goes into `{}`",
             seed.title, seed.head, seed.base

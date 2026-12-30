@@ -1,17 +1,18 @@
 //! The overview of a change, with plain calls: what it shows of what the stream says, and where I am in it.
 
+use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::overview::{
     Age, ChecksAre, ChecksSaid, Did, Notice, OverviewCommand, OverviewEvent, OverviewView, Passed,
-    Place, words,
+    Place, StackLine, words,
 };
 use komrade_hq_change::{ChangeInput, ChangeMessage, ChangeState, Subject, fixtures};
 use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     ChangeContent, ChangeSummary, Check, CheckState, Checks, Concern, ContentChange, ContentNow,
     ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks, HeadsNow, ItemText, LastSaid,
-    LongText, PullRequest, PullRequestContent, ReadContent, Shown, StackPlace, Timeline,
-    TimelineEntry, Timestamp, WhyNotRead,
+    LongText, Opened, PullRequest, PullRequestContent, ReadContent, Shown, StackPlace,
+    StackedChange, StackedPullRequest, Timeline, TimelineEntry, Timestamp, WhyNotRead,
 };
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -58,6 +59,17 @@ fn summary(head: &str) -> ChangeSummary {
             size: 4,
             id: None,
         }),
+        stack_changes: ["operations", "orders", "poll", "mount"]
+            .map(|branch| StackedChange {
+                branch: branch.into(),
+                pull_request: (branch != "mount").then(|| StackedPullRequest {
+                    number: 105,
+                    title: format!("feat: {branch}"),
+                    draft: false,
+                    checks: Checks::default(),
+                }),
+            })
+            .into(),
         forge: None,
     }
 }
@@ -96,6 +108,10 @@ fn said() -> ReadContent {
     ReadContent {
         at: nine(),
         head_commit: HEAD.into(),
+        opened: Opened {
+            by: Some("mira".into()),
+            at: nine() - TimeDelta::days(3),
+        },
         description: text("It **stops**."),
         checks: HeadChecks::Known {
             checks: vec![
@@ -203,8 +219,7 @@ impl Stage {
             Place::Description => "description".into(),
             Place::Entry(id) => {
                 let said = &view.said.as_ref().expect("said").said;
-                let entry = said.entries.iter().find(|it| it.id == *id);
-                words::did(&entry.expect("an entry").what)
+                words::did(&said.entry(id).expect("an entry").what)
             }
         }
     }
@@ -356,7 +371,7 @@ fn the_arrows_go_through_it_and_stop_at_its_ends() {
     let mut stage = Stage::read();
     assert_eq!(stage.view().place, None);
 
-    let down: Vec<_> = (0..8).map(|_| stage.goes("down")).collect();
+    let down: Vec<_> = (0..9).map(|_| stage.goes("down")).collect();
     assert_eq!(
         down,
         [
@@ -368,10 +383,11 @@ fn the_arrows_go_through_it_and_stop_at_its_ends() {
             "added 1 commit ccccccc",
             "commented",
             "added 2 commits bbbbbbb",
+            "opened it",
         ]
     );
-    assert_eq!(stage.goes("down"), "added 2 commits bbbbbbb");
-    assert_eq!(stage.goes("up"), "commented");
+    assert_eq!(stage.goes("down"), "opened it");
+    assert_eq!(stage.goes("up"), "added 2 commits bbbbbbb");
     assert_eq!(stage.goes("s"), "stack");
     assert_eq!(stage.goes("up"), "stack");
 }
@@ -449,6 +465,51 @@ fn i_stay_where_i_am_when_the_forge_says_more_and_next_to_it_when_that_is_gone()
     };
     stage.now(ContentState::Read, LastSaid::Another(mended));
     assert_eq!(stage.at(), "lint");
+}
+
+#[test]
+fn its_stack_says_every_change_of_it_and_where_i_am() {
+    let mut stage = Stage::silent();
+    let mut summary = summary(HEAD);
+    summary.stack_changes[1].branch = change().branch;
+    stage.hear(fixtures::about(
+        fixtures::without_base(),
+        summary,
+        HeadsNow::default(),
+    ));
+
+    let stack = stage.view().stack.expect("it is in one");
+
+    assert_eq!(words::stack(&stack.place), "2 of 4");
+    let is = |it: &StackLine| words::in_stack(it.is);
+    let marked: Vec<_> = stack.changes.iter().map(is).collect();
+    assert_eq!(marked, [None, Some("you are here"), None, None]);
+    let known = |it: &StackLine| it.change.pull_request.is_some();
+    let known: Vec<_> = stack.changes.iter().map(known).collect();
+    assert_eq!(known, [true, true, true, false]);
+}
+
+#[test]
+fn who_opened_it_and_when_is_in_the_head_and_under_all_that_happened() {
+    let mut stage = Stage::read();
+    let view = stage.view();
+    let line = view.pull_request.as_ref().expect("a pull request");
+    let opened = &view.said.as_ref().expect("said").said.opened;
+    assert_eq!(
+        words::by_whom(line, Some(opened), nine()),
+        "mira opened it 3 days ago, into operations"
+    );
+    assert_eq!(
+        words::by_whom(line, None, nine()),
+        "by mira, into operations"
+    );
+
+    (0..20).for_each(|_| drop(stage.press("down")));
+    assert_eq!(stage.at(), "opened it");
+    let page = stage
+        .press("enter")
+        .map(|OverviewEvent::PageOpened { page }| page);
+    assert_eq!(page.expect("a page").as_str(), PAGE);
 }
 
 #[test]

@@ -2264,10 +2264,12 @@ impl Review {
                         at: pull_request.updated_at,
                     }),
                 };
+                let (stack, stack_changes) = self.changes.stack(change).unzip();
                 let summary = ChangeSummary {
                     base: known.base.clone(),
                     pull_request: known.pull_request.clone(),
-                    stack: self.changes.place(change),
+                    stack,
+                    stack_changes: stack_changes.unwrap_or_default(),
                     forge,
                 };
                 let content = ChangeContent {

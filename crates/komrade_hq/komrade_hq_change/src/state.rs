@@ -1365,17 +1365,18 @@ impl ChangeState {
 
     /// The overview of the change I am at, when I am at one.
     pub fn overview(&self) -> Option<OverviewView> {
-        let held = self.held.get(self.on.as_ref()?);
-        Some(held.map_or_else(
-            || Overview::default().view(&ChangeSummary::default()),
-            |held| held.overview.view(&held.summary),
+        let on = self.on.as_ref()?;
+        Some(self.held.get(on).map_or_else(
+            || Overview::default().view(&on.branch, &ChangeSummary::default()),
+            |held| held.overview.view(&on.branch, &held.summary),
         ))
     }
 
     /// Does something in the overview of the change I am at.
     pub fn run_in_the_overview(&mut self, command: OverviewCommand) -> Option<OverviewEvent> {
-        let held = self.held.get_mut(self.on.as_ref()?)?;
-        held.overview.run(command, &held.summary)
+        let on = self.on.as_ref()?;
+        let held = self.held.get_mut(on)?;
+        held.overview.run(command, &on.branch, &held.summary)
     }
 
     /// What heads the change I am at, when I am at one.

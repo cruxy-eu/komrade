@@ -6,8 +6,8 @@ use komrade_review_api::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
     Commit, Concern, ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead,
     FilesMarked, HeadAt, Heads, HeadsNow, LineRange, Place, PullRequest, PullRequestContent,
-    ReadState, Review, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, Stands, ThreadNow,
-    Threads, Timestamp, Unread,
+    ReadState, Review, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, StackedChange,
+    StackedPullRequest, Stands, ThreadNow, Threads, Timestamp, Unread,
 };
 use serde_json::{Value, json};
 
@@ -68,6 +68,25 @@ fn summary() -> ChangeSummary {
             size: 2,
             id: None,
         }),
+        stack_changes: vec![
+            StackedChange {
+                branch: "feature/one".into(),
+                pull_request: Some(StackedPullRequest {
+                    number: 1,
+                    title: "the change of feature/one".into(),
+                    draft: true,
+                    checks: Checks {
+                        passed: 3,
+                        failed: 0,
+                        running: 1,
+                    },
+                }),
+            },
+            StackedChange {
+                branch: "feature/two".into(),
+                pull_request: None,
+            },
+        ],
         forge: Some(Source {
             id: "example.com".into(),
             title: "Example".into(),
@@ -91,6 +110,15 @@ fn summary_json() -> Value {
             "concern": "opened-by-me",
         },
         "stack": { "position": 1, "size": 2, "id": null },
+        "stack_changes": [
+            { "branch": "feature/one", "pull_request": {
+                "number": 1,
+                "title": "the change of feature/one",
+                "draft": true,
+                "checks": { "passed": 3, "failed": 0, "running": 1 },
+            } },
+            { "branch": "feature/two", "pull_request": null },
+        ],
         "forge": {
             "id": "example.com",
             "title": "Example",
@@ -314,6 +342,7 @@ fn a_change_with_no_pull_request_and_no_forge_says_so_with_nulls() {
             "base": null,
             "pull_request": null,
             "stack": null,
+            "stack_changes": [],
             "forge": null,
             "content": { "state": "no-pull-request", "last": null },
             "heads": { "local": null, "pushed": null },

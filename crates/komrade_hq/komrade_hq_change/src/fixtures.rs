@@ -22,7 +22,7 @@ use komrade_review_api::{
 };
 use komrade_review_api::{
     Check, CheckState, Checks, ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks,
-    ItemText, LongText, PullRequestContent, ReadContent, Shown, Timeline, TimelineEntry,
+    ItemText, LongText, Opened, PullRequestContent, ReadContent, Shown, Timeline, TimelineEntry,
     WhyNotRead,
 };
 use komrade_review_diff::{FileStatus, Layout, LineKind, Patch};
@@ -1000,6 +1000,10 @@ fn in_full(summary: &ChangeSummary) -> PullRequestContent {
         last: Some(ReadContent {
             at: before(1 + hours * 60),
             head_commit: pull_request.head_commit.clone(),
+            opened: Opened {
+                by: Some(pull_request.author.clone()),
+                at: before(3 * day + 5),
+            },
             description: text(include_str!("../fixtures/description.md")),
             checks: HeadChecks::Known {
                 checks: checks(pull_request.checks, &pull_request.url),
