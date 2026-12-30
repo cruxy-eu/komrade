@@ -468,6 +468,15 @@ mod tests {
     }
 
     #[test]
+    fn a_domain_that_is_no_text_is_unreadable() {
+        let json = METADATA.replace(r#""domain": "review""#, r#""domain": ["review"]"#);
+
+        let error = Workspace::from_metadata(&json).err().unwrap();
+
+        assert!(matches!(error, WorkspaceError::Unreadable { .. }));
+    }
+
+    #[test]
     fn json_without_packages_is_unreadable() {
         let error = Workspace::from_metadata(r#"{ "workspace_root": "/repo" }"#)
             .err()
