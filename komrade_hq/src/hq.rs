@@ -1009,14 +1009,6 @@ pub fn route(event: Event) -> Vec<Routed> {
             ]
         }
         Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
-        Event::Change(ChangeEvent::GoesToChangesOf { row }) => {
-            let select = InboxInput::Command(InboxCommand::GoTo { row });
-            vec![
-                Routed::Shell(ShellInput::Command(ShellCommand::Show(Screen::Workspace))),
-                Routed::Inbox(select),
-                in_the_tabs(TabCommand::GoTo(Tab::Changes)),
-            ]
-        }
         Event::Change(ChangeEvent::GoesToChange { change }) => {
             let goes = InboxCommand::GoToChange { change };
             vec![Routed::Inbox(InboxInput::Command(goes))]
