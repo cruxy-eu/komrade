@@ -225,9 +225,9 @@ The crates that do IO are async, and run on Tokio.
 - **Git is asked on the blocking pool.**
   `komrade_git` is a blocking crate and stays so.
   An adapter that calls it does so on Tokio's blocking pool, and never on the task that owns a core.
-- **The archive reads and saves on the blocking pool.**
-  A read of the database blocks its thread, and a disk can be slow.
-  So a store does each read and each whole save as one job there, and whoever waits for it knows nothing of that.
+- **Whoever waits for a store holds up no thread.**
+  That is a duty of every store, whichever its contract: one that blocks does so on threads of its own, and nobody who waits for it has to know.
+  A read of the archive blocks its thread, and a disk can be slow, so its stores do each read and each whole save as one job on the blocking pool.
   A daemon that stops waits for a job that has begun.
 - **The edge exists once.**
   A sans-IO crate has no blocking or async side, so it needs no second variant.

@@ -35,18 +35,19 @@ impl SharedDatabase {
     pub(crate) async fn read<T, W>(&self, work: W) -> turso::Result<T>
     where
         T: Send + 'static,
-        W: AsyncFnOnce(&Connection) -> T + Send + 'static,
+        W: AsyncFnOnce(&mut Connection) -> T + Send + 'static,
     {
         let database = self.clone();
         on_the_pool(move |runtime| {
-            let connection = database.connect()?;
-            Ok(runtime.block_on(work(&connection)))
+            let mut connection = database.connect()?;
+            Ok(runtime.block_on(work(&mut connection)))
         })
         .await
     }
 
     /// Does the whole `work` with the one connection that writes, once every writer that asked before is done. Whoever
-    /// waits for it holds up no thread. What has begun is done to its end, also when nobody waits for it any more.
+    /// waits for it holds up no thread. What has begun is done to its end, also when nobody waits for it any more. A `work`
+    /// that asks for another connection to write with waits for ever.
     ///
     /// It is one job, and not one for each statement: a daemon that stops waits for a job, and would not begin the next.
     pub(crate) async fn write<T, W>(&self, work: W) -> turso::Result<T>
@@ -190,6 +191,17 @@ pub(crate) mod tests {
             let _ = self.goes_on.send(());
             self.was_told.join().expect("the disk")
         }
+    }
+
+    /// What `asks` comes to, over a disk that stands still until what else its thread has to do is done.
+    pub(crate) async fn while_the_disk_stands_still<T>(
+        database: &SharedDatabase,
+        asks: impl Future<Output = T>,
+    ) -> T {
+        let disk = database.disk.stands_still();
+        let (answer, goes_on) = tokio::join!(biased; asks, async { disk.goes_on() });
+        assert!(goes_on, "it held up the thread that waits for it");
+        answer
     }
 
     async fn database(directory: &tempfile::TempDir) -> SharedDatabase {
