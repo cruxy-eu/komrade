@@ -16,7 +16,7 @@ use komrade_hq_shell::{
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, Checks, Concern, ContentChange,
-    FileMarks, FilesAtHead, HeadAt, Heads, PullRequest, ReadState,
+    FileMarks, FilesAtHead, FilesMarked, HeadAt, Heads, PullRequest, ReadState,
 };
 
 const GREETING_ROW: &str = "worktree:/work/acme/widgets/greeting";
@@ -316,6 +316,100 @@ fn a_change_says_how_its_files_stand_until_they_are_there() {
     let there = ContentChange::FilesChanged(ready(GREETING_PATCH));
     heard(&mut change, GREETING_ROW, changed_at(4, there));
     assert_eq!(files(&change).count, 4);
+}
+
+#[test]
+fn a_branch_that_nobody_says_the_base_of_has_nothing_to_be_compared_with_until_one_is_said() {
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    let without_base = || ChangeFiles::NoBase {
+        head: "1".repeat(40),
+    };
+
+    heard(&mut change, GREETING_ROW, snapshot(without_base()));
+    assert_eq!(*change.view(), ChangeView::NoBase);
+    let head = change.head().expect("a change I am at");
+    assert_eq!(head.about, About::NoPullRequest { base: None });
+    assert_eq!(head.fetched_at, None);
+
+    let there = ContentChange::FilesChanged(ready(GREETING_PATCH));
+    heard(&mut change, GREETING_ROW, changed_at(2, there));
+    assert_eq!(files(&change).count, 4);
+
+    let no_more = ContentChange::FilesChanged(without_base());
+    heard(&mut change, GREETING_ROW, changed_at(3, no_more));
+    assert_eq!(*change.view(), ChangeView::NoBase);
+}
+
+/// The files of `patch` as they were fetched from the checkout of the change at `at`, or as they were pushed.
+fn fetched(patch: &str, at: Option<&str>) -> FilesAtHead {
+    match ready(patch) {
+        ChangeFiles::Ready(files) => FilesAtHead {
+            fetched_at: at.map(|at| at.parse().unwrap()),
+            ..files
+        },
+        other => panic!("files, and not {other:?}"),
+    }
+}
+
+/// How I stand with `files` now, which says too when they were fetched.
+fn marks_of(files: FilesAtHead) -> ContentChange {
+    ContentChange::FilesMarked(FilesMarked {
+        head: files.head,
+        base: files.base,
+        fetched_at: files.fetched_at,
+        marks: files.marks,
+    })
+}
+
+#[test]
+fn the_head_says_when_the_files_were_fetched_from_here_and_a_refresh_moves_that_alone() {
+    const TWO: Option<&str> = Some("2026-01-01T14:02:00Z");
+    const THREE: Option<&str> = Some("2026-01-01T15:10:00Z");
+    let mut change = showing(naming_a_change(GREETING_ROW));
+    let as_of = |change: &ChangeState| change.head().and_then(|head| head.fetched_at);
+    let moment = |at: Option<&str>| at.map(|at| at.parse().unwrap());
+
+    let first = ChangeFiles::Ready(fetched(GREETING_PATCH, TWO));
+    heard(&mut change, GREETING_ROW, snapshot(first));
+    assert_eq!(as_of(&change), moment(TWO));
+    let before = files(&change);
+
+    // It finds the same files, and says so without them or with them.
+    let marked = marks_of(fetched(GREETING_PATCH, THREE));
+    heard(&mut change, GREETING_ROW, changed_at(2, marked));
+    assert_eq!(as_of(&change), moment(THREE));
+    let again = ChangeFiles::Ready(fetched(GREETING_PATCH, TWO));
+    let again = ContentChange::FilesChanged(again);
+    heard(&mut change, GREETING_ROW, changed_at(3, again));
+    assert_eq!(as_of(&change), moment(TWO));
+    assert_eq!(files(&change), before);
+
+    // What is said of other files is no moment of these.
+    let of_another = marks_of(fetched(FAREWELL_PATCH, THREE));
+    heard(&mut change, GREETING_ROW, changed_at(4, of_another));
+    assert_eq!(as_of(&change), moment(TWO));
+
+    // The files that were pushed are as old as what the forge said, which the list says.
+    let pushed = ChangeFiles::Ready(fetched(FAREWELL_PATCH, None));
+    let pushed = ContentChange::FilesChanged(pushed);
+    heard(&mut change, GREETING_ROW, changed_at(5, pushed));
+    assert_eq!(as_of(&change), None);
+}
+
+#[test]
+fn each_repository_of_a_workspace_says_the_moment_of_its_own_files() {
+    const TWO: &str = "2026-01-01T14:02:00Z";
+    let mut change = showing_the_workspace(every_file(), "gizmos");
+
+    let moment = marks_of(fetched(FAREWELL_PATCH, Some(TWO)));
+    change.handle(ChangeInput::Content {
+        change: change_in("widgets"),
+        message: Box::new(changed_at(2, moment)),
+    });
+
+    let files = files(&change);
+    let moments: Vec<_> = files.parts.iter().map(|it| it.head.fetched_at).collect();
+    assert_eq!(moments, [None, None, Some(TWO.parse().unwrap())]);
 }
 
 #[test]

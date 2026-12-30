@@ -169,7 +169,10 @@ impl ChangeState {
     /// last may be an earlier head all the same.
     pub(super) fn mark_seen(&mut self) -> Option<()> {
         let on = self.on.as_ref()?;
-        let HeldFiles::At { head, base, files } = &self.held.get(on)?.files else {
+        let HeldFiles::At {
+            head, base, files, ..
+        } = &self.held.get(on)?.files
+        else {
             return None;
         };
         if matches!(files, Files::Unreadable) {
