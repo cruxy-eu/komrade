@@ -489,7 +489,8 @@ impl<'n> Reader<'n> {
         if name.eq_ignore_ascii_case("br") {
             self.break_the_line();
         } else if name.eq_ignore_ascii_case("img") {
-            let page = attribute(tag, "src").and_then(WebPage::new);
+            let page = attribute(tag, "src").map(|it| it.replace("&amp;", "&"));
+            let page = page.as_deref().and_then(WebPage::new);
             self.push(PICTURE, self.style(), page.or_else(|| self.link()));
         }
     }
@@ -760,6 +761,10 @@ mod tests {
             let shown = lines(&pasted).concat();
             assert!(shown.ends_with(&format!("[picture]({page})")), "{shown}");
         }
+        assert_eq!(
+            lines("<img src=\"https://example.com/p?a=1&amp;b=2\">"),
+            ["[picture](https://example.com/p?a=1&b=2)"]
+        );
         assert_eq!(lines("<img src=\"file:///etc/passwd\">"), ["picture"]);
         assert_eq!(lines("<div>\n<img alt=\"unfinished>"), ["picture"]);
         assert_eq!(

@@ -765,6 +765,9 @@ pub const NOT_ANSWERED: u64 = 104;
 /// The pull request that its forge says nothing of yet.
 pub const ON_ITS_WAY: u64 = 101;
 
+/// The pull request that says much of itself.
+pub const SAYS_MUCH: u64 = 107;
+
 /// What a forge says in full of the pull request of `summary`, whose checks are as many as the row counts.
 fn in_full(summary: &ChangeSummary) -> PullRequestContent {
     let Some(pull_request) = &summary.pull_request else {
@@ -861,7 +864,10 @@ fn in_full(summary: &ChangeSummary) -> PullRequestContent {
                 by: Some(pull_request.author.clone()),
                 at: before(3 * day + 5),
             },
-            description: text(include_str!("../fixtures/description.md")),
+            description: text(match pull_request.number {
+                SAYS_MUCH => include_str!("../fixtures/long-description.md"),
+                _ => include_str!("../fixtures/description.md"),
+            }),
             checks: HeadChecks::Known {
                 checks: checks(pull_request.checks, &pull_request.url),
                 left_out: 0,

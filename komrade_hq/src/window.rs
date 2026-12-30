@@ -3165,6 +3165,22 @@ mod tests {
         assert!(asking.is_some(), "it waits for the forge");
     }
 
+    #[gpui::test]
+    fn a_check_that_failed_opens_its_page_and_a_long_description_is_drawn_to_its_end(
+        cx: &mut TestAppContext,
+    ) {
+        let (_, mut cx) = with_the_code(cx);
+        // The one that says much of itself, two further up the stack.
+        cx.simulate_keystrokes("cmd-] cmd-] cmd-shift-d i");
+        assert!(is_drawn(&mut cx, "overview-check-0"));
+        let failed = cx.debug_bounds("overview-check-0").expect("it is drawn");
+        click(&mut cx, failed.center(), 1);
+        let page = cx.opened_url().expect("its page");
+        assert!(page.ends_with("/pull/107/checks"), "{page}");
+        goes_down_to(&mut cx, "overview-opened");
+        assert!(!is_drawn(&mut cx, "overview-check-0"), "it is out of sight");
+    }
+
     /// The list of the stamps in the window, opened by its button.
     fn with_the_list(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
         let (hq, mut cx) = with_the_code(cx);
