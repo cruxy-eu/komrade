@@ -199,9 +199,11 @@ pub type FilesRead = BTreeMap<FileOf, Result<Option<FileAtHead>, ReadError>>;
 
 /// What becomes of a request that needs the files of a change while review holds none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum WithoutFiles {
-    /// They were asked for: it waits.
-    Waits,
+pub(crate) enum WithoutFiles<'a> {
+    /// Those of this head were asked for: it waits.
+    Waits {
+        head: &'a CommitId,
+    },
     Refused,
 }
 
@@ -223,7 +225,7 @@ pub(crate) struct About<'a> {
     /// The files that review holds at that head.
     pub(crate) files: Option<&'a Arc<FilesAtHead>>,
     /// Whether they come, while it holds none.
-    pub(crate) without_files: WithoutFiles,
+    pub(crate) without_files: WithoutFiles<'a>,
     /// What the change is called where an agent reads it.
     pub(crate) title: String,
     pub(crate) longest_message: usize,
@@ -231,6 +233,15 @@ pub(crate) struct About<'a> {
 }
 
 impl About<'_> {
+    /// The commit that the change is at, whose files review holds or waits for.
+    fn now_at(&self) -> Option<&CommitId> {
+        match (self.files, self.without_files) {
+            (Some(files), _) => Some(&files.range.head),
+            (None, WithoutFiles::Waits { head }) => Some(head),
+            (None, WithoutFiles::Refused) => None,
+        }
+    }
+
     /// Which head the threads are placed at.
     fn placed_at(&self) -> PlacedAt {
         let commit = self.files.map(|files| &files.range.head);
@@ -1259,8 +1270,10 @@ impl Draft {
             return Ok(Next::Now);
         }
         let wanted = match (self.files_for(request, about), about.without_files) {
-            (Err(DraftError::NoFiles { .. }), WithoutFiles::Waits) => return Ok(Next::Later),
-            (wanted, WithoutFiles::Waits | WithoutFiles::Refused) => wanted?,
+            (Err(DraftError::NoFiles { .. }), WithoutFiles::Waits { .. }) => {
+                return Ok(Next::Later);
+            }
+            (wanted, WithoutFiles::Waits { .. } | WithoutFiles::Refused) => wanted?,
         };
         let Some(files) = about.files else {
             return Ok(Next::Now);
@@ -1296,16 +1309,17 @@ impl Draft {
             DraftRequest::AddComment {
                 path, place, head, ..
             } => {
-                let files = files?;
-                let now = &files.range.head;
-                if head != now {
+                // Also while the files of now are on their way: no wait makes the head that I saw the one of now.
+                if let Some(now) = about.now_at()
+                    && head != now
+                {
                     let (head, now) = (head.clone(), now.clone());
                     return Err(match about.other_head == Some(&head) {
                         true => DraftError::OtherHead { head, now },
                         false => DraftError::AnotherHead { head, now },
                     });
                 }
-                Ok(files_at(sides_for(place, file_of(files, path)?)).collect())
+                Ok(files_at(sides_for(place, file_of(files?, path)?)).collect())
             }
             DraftRequest::RestoreComment { thread } => {
                 Ok(files_at(paths_of(&thread.anchor, &patch_of(files?))).collect())

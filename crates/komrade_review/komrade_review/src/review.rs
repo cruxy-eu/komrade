@@ -2955,7 +2955,7 @@ fn about<'a>(
         other_head: other_head.map(|head| &head.commit),
         files: files.and_then(ChangeFiles::ready),
         without_files: match files {
-            Some(ChangeFiles::Fetching { .. }) => WithoutFiles::Waits,
+            Some(ChangeFiles::Fetching { head }) => WithoutFiles::Waits { head },
             Some(
                 ChangeFiles::NoPullRequest
                 | ChangeFiles::NoBase { .. }
