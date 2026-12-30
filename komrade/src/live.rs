@@ -89,6 +89,7 @@ impl Lost {
             StreamError::NotServed { .. }
             | StreamError::NotProven
             | StreamError::NotAllowed
+            | StreamError::TooLarge
             | StreamError::Unreadable => None,
         }
     }
@@ -105,6 +106,7 @@ impl Lost {
             | SubjectStreamError::NotProven
             | SubjectStreamError::NotAllowed
             | SubjectStreamError::NotKnown
+            | SubjectStreamError::TooLarge
             | SubjectStreamError::Unreadable => None,
         }
     }

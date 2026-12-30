@@ -177,7 +177,14 @@ pub(crate) async fn next_frame<E: StreamEnd>(
         let Some(frame) = frame else {
             exn::bail!(E::unanswered());
         };
-        match frame.or_raise(E::unanswered)? {
+        let frame = frame.map_err(|error| {
+            let end = match &error {
+                tungstenite::Error::Capacity(_) => E::too_large(),
+                _ => E::unanswered(),
+            };
+            Exn::new(error).raise(end)
+        });
+        match frame? {
             Message::Text(text) => return Ok(Frame::Text(text.as_str().to_owned())),
             Message::Binary(bytes) => return Ok(Frame::Bytes(bytes.into())),
             Message::Close(frame) => {

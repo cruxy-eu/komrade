@@ -276,6 +276,9 @@ The terminal of a session needs no count: it travels to each follower for as lon
   A client that sets a silence limit has its stream end when nothing came for that long, that of a feature as unanswered and that of a subject as unreachable; without one it waits.
   The menu bar item sets two ping intervals, and then shows the daemon as not running until it answers again.
   HQ sets as many for each of its streams, and then opens the stream again.
+- **A client takes no message above its limit**, 64 MiB until it sets another one.
+  The stream then ends as too large, and not as one of a daemon that is away: opened again, it would bring the same.
+  A feature keeps what it sends far below that itself.
 
 ## Over the network
 
@@ -785,11 +788,13 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   | `no-base` | The change has a local head alone, and no checkout says which branch to compare it with. | The head. |
   | `fetching` | The commits of the head are on their way. | The head. |
   | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. For a local head also `fetched_at`, when review fetched it from the checkout: a pushed one is as old as what its forge said. |
+  | `too-large` | They are there, and the diff has more than 16 MiB, so it is not sent. Everything else of the change is. | The head. |
   | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
   Review asks its clones when someone starts to follow the change, when the head that it shows moves while it is followed, when that head is compared with another branch, and when I refresh, since the branch that it is compared with can have moved.
   Such a refresh leaves the files on the screen until the answer is there, and when it fails too.
+  Review reads a diff that is `too-large` again when the head moves or is compared with another branch, and not on a refresh.
   While one is on its way, another refresh does not ask again.
 - **How I stand with the files is `since` and `viewed`**: what is new [since my last look](../domains/reviewing.md#new-since-my-last-look), and the path of each file that I [viewed](../domains/reviewing.md#viewed-mark) as it is now.
 

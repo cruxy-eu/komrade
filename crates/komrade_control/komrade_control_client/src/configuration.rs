@@ -38,6 +38,12 @@ pub struct ControlClientConfiguration {
     /// as [unreachable](crate::SubjectStreamError::Unreachable): the daemon hangs with its socket open.
     /// The daemon pings every 15 seconds by default, so a limit is longer than that.
     pub silence_limit: Option<Duration>,
+    /// Default: 64 MiB.
+    ///
+    /// The most bytes of one message of a live stream. What a feature sends stays far below it, so this is a guard. A
+    /// stream that brings a longer one ends as [too large](crate::SubjectStreamError::TooLarge): opened again, it would
+    /// bring the same.
+    pub largest_message: usize,
     /// Default: `None`, which asks as the user of the machine.
     ///
     /// What proves who asks, sent with every operation and every stream. A session asks with its own.
@@ -51,6 +57,7 @@ impl ControlClientConfiguration {
             socket: socket.into(),
             request_timeout: Duration::from_secs(30),
             silence_limit: None,
+            largest_message: 64 * 1024 * 1024,
             token: None,
         }
     }
