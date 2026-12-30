@@ -1596,6 +1596,35 @@ Each one toggles with a key.
 - **The overview is a part of Changes, and remembers where I was.**
   `I` slides it over the code, and `I` again drops back into the diff at the same line.
 
+## The overview
+
+What the forge says of a pull request in full, and where the change stands in its stack.
+Where it opens, over the code or in place of it, is a [setting](#settings), and what is in it is the same.
+
+- **It is there at once when it was read before**, and says when that was: "read 5 minutes ago".
+- **What the forge said last stays while it does not answer**, with why over it, and the signs of the checks are faded.
+  When there is nothing of it, the overview says why: no forge knows a pull request, the forge is asked, or it does not show it.
+- **What failed comes first**, then what still runs, each on a line that opens its page.
+  What passed is one line that counts it, and `⏎` or a click on that lists it.
+- **The numbers are those of the checks that it lists.**
+  The mark on a card is the forge's own count, in which [an older run](changes.md#known-content) may be.
+- **Checks of another commit say so**: when the forge read them at another head than the pull request has now.
+- **The timeline has the newest first**, in the order of the forge the other way round.
+  Commits of one person with nothing between them are one line, with their number and the last of them.
+- **A text of the forge is only text.**
+  It is Markdown with its lists, code, tables, quotes and links.
+  Nothing in it is loaded: an image is a link to it, also one that was pasted as HTML.
+  HTML leaves the text that it stands around, and its comments are not shown.
+  A table with more than 32 columns has the words of the others in its last one.
+- **No text holds up the window**, whoever wrote it: it is read when it is first drawn, and that takes longer with its length alone.
+- **A link goes to a page of the web alone**, and the mouse on it says to which.
+  A number, such as `#107`, is a link to that number on the forge.
+- **`↑` and `↓` go through it** and stop at its ends: the stack, the checks, the description and what happened.
+  `⏎` opens the page of what I am at, and `S` goes to the stack.
+- **Each change remembers where I was in it.**
+  When the forge says more I stay at what I was at, and when that is gone, at what stands in its place.
+  After a push I stay at the check of the same name, and when that passed, at the line that counts what passed.
+
 ## Focus mode
 
 Focus mode gives the main area the whole width.

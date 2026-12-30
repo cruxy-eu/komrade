@@ -9,6 +9,7 @@ mod diff;
 mod files;
 mod head;
 mod list;
+pub mod overview;
 mod ring;
 mod stamps;
 

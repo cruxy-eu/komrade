@@ -66,6 +66,12 @@ pub enum Icon {
     StandsStill,
     /// Nothing waits for it.
     CanWait,
+    /// Somebody wrote something.
+    Comment,
+    /// Commits came to it.
+    Pushed,
+    /// It opens in the browser.
+    LeadsOut,
     /// A test for it is missing.
     Test,
     /// It stays as it is.
@@ -91,7 +97,7 @@ pub enum Icon {
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 48] = [
+const ICONS: [(Icon, &str, &[u8]); 51] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -276,6 +282,21 @@ const ICONS: [(Icon, &str, &[u8]); 48] = [
         Icon::CanWait,
         "icons/can-wait.svg",
         include_bytes!("../assets/icons/can-wait.svg"),
+    ),
+    (
+        Icon::Comment,
+        "icons/comment.svg",
+        include_bytes!("../assets/icons/comment.svg"),
+    ),
+    (
+        Icon::Pushed,
+        "icons/pushed.svg",
+        include_bytes!("../assets/icons/pushed.svg"),
+    ),
+    (
+        Icon::LeadsOut,
+        "icons/leads-out.svg",
+        include_bytes!("../assets/icons/leads-out.svg"),
     ),
     (
         Icon::Test,

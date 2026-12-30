@@ -32,6 +32,8 @@
 //! | [`ring`], [`RingOn`] | The ring of the stamps: where its parts are, what a move of the mouse on it means, and what I open it on. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
+//! | [`overview`] | What a forge says of a pull request in full, and where I am in it: its state, its commands and its words. |
+//! | [`prose`] | What somebody wrote in Markdown, as blocks to draw. |
 //! | [`fixtures`] | What changes hold, to show without a daemon. |
 //! | `ui` | The view, drawn with gpui, behind the feature `ui`. |
 //!
@@ -75,6 +77,8 @@ mod generated;
 mod list;
 mod marking;
 mod options;
+pub mod overview;
+pub mod prose;
 pub mod ring;
 mod selection;
 mod sending;
