@@ -1,8 +1,7 @@
 //! What the list has from top to bottom, in the table and next to a question: its headings with how many are under them, its
 //! rows and its last lines.
 
-use chrono::FixedOffset;
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Timestamp, Zone};
 
 use crate::state::{Filter, QuestionsView, RowIs, RowView, Section};
 use crate::words;
@@ -20,7 +19,7 @@ pub enum Line<'a> {
     Later(usize),
 }
 
-pub fn lines(view: &QuestionsView, now: Timestamp, zone: FixedOffset) -> Vec<Line<'_>> {
+pub fn lines(view: &QuestionsView, now: Timestamp, zone: Zone) -> Vec<Line<'_>> {
     let mut lines = Vec::new();
     // The heading that the rows are under, which waits for how many they are.
     let mut under: Option<(Heading, usize)> = None;
@@ -70,7 +69,7 @@ enum Heading {
     Day(String),
 }
 
-fn heading_of(row: &RowView, now: Timestamp, zone: FixedOffset) -> Option<Heading> {
+fn heading_of(row: &RowView, now: Timestamp, zone: Zone) -> Option<Heading> {
     match &row.is {
         RowIs::Decided(ended) => Some(Heading::Day(words::day(ended.at, now, zone))),
         RowIs::Open { .. } | RowIs::Left => row.section.map(Heading::Group),
@@ -107,8 +106,8 @@ mod tests {
         Timestamp::UNIX_EPOCH + TimeDelta::days(10)
     }
 
-    fn utc() -> FixedOffset {
-        FixedOffset::east_opt(0).expect("it is a zone")
+    fn utc() -> Zone {
+        Zone::new(|_| chrono::FixedOffset::east_opt(0).expect("it is a zone"))
     }
 
     fn does(state: &mut QuestionsState, command: QuestionsCommand) {

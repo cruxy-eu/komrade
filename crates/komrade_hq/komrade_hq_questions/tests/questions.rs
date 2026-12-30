@@ -1,13 +1,13 @@
 //! What the screen lists, and where I am on it.
 
-use chrono::{FixedOffset, TimeDelta};
+use chrono::TimeDelta;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
     ANSWERS_REST_FOR, AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown,
     OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section,
     Shown, Standing, Stands, fixtures, words,
 };
-use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_shell::{Connection, Focus, Timestamp, Zone};
 use komrade_kernel::SessionId;
 use komrade_questions_api::{QuestionText, ReadLog};
 use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
@@ -391,7 +391,7 @@ fn what_a_question_is_about_is_said_when_somebody_knew_it() {
 
 #[test]
 fn a_day_is_said_as_i_would() {
-    let zone = FixedOffset::east_opt(3600).unwrap();
+    let zone = Zone::new(|_| chrono::FixedOffset::east_opt(3600).unwrap());
     let now = "2026-12-29T14:00:00Z".parse().unwrap();
     let day = |at: &str| words::day(at.parse().unwrap(), now, zone);
     assert_eq!(
@@ -407,8 +407,21 @@ fn a_day_is_said_as_i_would() {
 }
 
 #[test]
+fn a_decision_from_before_the_clocks_changed_has_the_time_and_the_day_of_then() {
+    let brussels = Zone::new(|moment| {
+        let is_summer = moment < "2026-10-25T01:00:00Z".parse::<Timestamp>().unwrap();
+        chrono::FixedOffset::east_opt(if is_summer { 7200 } else { 3600 }).unwrap()
+    });
+    let now = "2026-10-26T09:00:00Z".parse().unwrap();
+    let answered = "2026-10-24T12:05:00Z".parse().unwrap();
+    assert_eq!(words::time(answered, brussels), "14:05");
+    let after_midnight = "2026-10-24T22:30:00Z".parse().unwrap();
+    assert_eq!(words::day(after_midnight, now, brussels), "Yesterday");
+}
+
+#[test]
 fn a_daemon_that_is_away_since_yesterday_is_said_with_the_day() {
-    let zone = FixedOffset::east_opt(3600).unwrap();
+    let zone = Zone::new(|_| chrono::FixedOffset::east_opt(3600).unwrap());
     let now = "2026-12-29T14:00:00Z".parse().unwrap();
     let since = |at: &str| at.parse().ok();
     let no_daemon = |as_of| words::may_be_old(NotKnown::NoDaemon { as_of }, now, zone);
