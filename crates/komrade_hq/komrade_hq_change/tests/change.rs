@@ -1952,6 +1952,26 @@ fn whole_in_sight(changes: &[&str]) -> ChangeCommand {
     }
 }
 
+#[test]
+fn what_the_overview_covered_is_not_read_when_i_choose_a_file_somewhere_else() {
+    let mut change = ChangeState::with_options(every_file());
+    said_in(&mut change, "gears", unread_at(HEAD, LOCKED_PATCH));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    let three = workspace_of(&["gears", "gizmos", "widgets"], Some("gears"));
+    let events = show(&mut change, three);
+    assert_eq!(read_in(&events), [change_in("gears")]);
+    command(&mut change, ChangeCommand::ToggleOverview);
+    let covered = command(&mut change, whole_in_sight(&["gears", "gizmos"]));
+    assert_eq!(read_in(&covered), []);
+
+    let path = FilePath::new(GOODBYE);
+    let events = command(&mut change, ChangeCommand::SelectFile { path });
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+    let there = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    assert_eq!(read_in(&there), [change_in("gizmos")]);
+}
+
 /// `gizmos` alone, which I selected and read, and then the window goes behind another one and `widgets` joins.
 fn with_one_that_joined_behind() -> ChangeState {
     let mut change = ChangeState::with_options(every_file());

@@ -1501,8 +1501,14 @@ fn a_selected_row_says_that_it_has_no_pull_request_once_its_forge_spoke() {
     let current = || Some(SourceStatus::Current { at: morning() });
     assert_eq!(without_pull_request(current(), Vec::new()), 1);
     assert_eq!(without_pull_request(None, Vec::new()), 1, "it has no forge");
-    let waiting = Some(SourceStatus::Waiting);
-    assert_eq!(without_pull_request(waiting, Vec::new()), 0, "not known");
+    let old = SourceStatus::Old {
+        since: morning(),
+        error: ForgeError::NotSignedIn,
+    };
+    for silent in [SourceStatus::Waiting, old] {
+        let not_known = without_pull_request(Some(silent), Vec::new());
+        assert_eq!(not_known, 0, "it may never have said anything");
+    }
     let one = Attachment::PullRequest(pull_request(7, "Scratch", "robin"));
     assert_eq!(without_pull_request(current(), vec![one]), 0);
 }

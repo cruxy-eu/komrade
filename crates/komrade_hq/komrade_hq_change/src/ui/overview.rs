@@ -678,6 +678,11 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
             .child(div().min_w_0().child(words(text, FontWeight::NORMAL))),
         // Its lines are never broken: what is wider than its room is scrolled to.
         What::Code(code) => {
+            // It stands out from what is behind it: the sheet over the code, or the page.
+            let ground = match look.layout {
+                OverviewLayout::OverTheCode => theme.raised,
+                OverviewLayout::InPlaceOfTheCode => theme.panel_2,
+            };
             let (box_of, lines_of) = (id.to_owned(), id.to_owned());
             let lines = div()
                 .relative()
@@ -685,7 +690,7 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
                 .whitespace_nowrap()
                 .debug_selector(move || format!("{lines_of}-lines"))
                 .child(code.as_str().to_owned())
-                .child(fades_where_it_goes_on(theme.panel_2));
+                .child(fades_where_it_goes_on(ground));
             let scrolls = div()
                 .id(SharedString::from(format!("{id}-code")))
                 .debug_selector(move || format!("{box_of}-code"))
@@ -695,7 +700,7 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
                 .restrict_scroll_to_axis()
                 .p(px(10.))
                 .rounded(px(7.))
-                .bg(theme.panel_2)
+                .bg(ground)
                 .font_family(theme.mono.clone())
                 .text_size(theme.code_size)
                 .text_color(theme.text_2)

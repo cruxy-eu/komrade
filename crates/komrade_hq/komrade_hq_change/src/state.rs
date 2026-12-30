@@ -1042,13 +1042,13 @@ impl ChangeState {
                     self.narrowing.did_something();
                 }
                 events.extend(self.run(command));
-                if was_covered {
-                    self.come_in_sight();
-                }
                 if goes {
                     events.extend(self.came_to_another());
                 }
             }
+        }
+        if was_covered {
+            self.come_in_sight();
         }
         events.extend(self.read_again());
         self.let_go_of_whole_files();
@@ -2718,6 +2718,8 @@ impl ChangeState {
         if jumping == Jumping::ToTheFile {
             all.jump_to_at(jumps);
             self.jumps = jumps;
+            // The view says what is in sight there.
+            self.in_sight.clear();
         }
     }
 
