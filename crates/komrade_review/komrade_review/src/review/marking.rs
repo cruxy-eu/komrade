@@ -5,12 +5,13 @@ use std::collections::BTreeSet;
 
 use komrade_kernel::Repository;
 
+use super::shown::{Held, written_on};
 use super::{Output, Review};
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::contracts::ReadError;
 use crate::event::ReviewEvent;
-use crate::files::{ChangeFiles, FilesAtHead};
+use crate::files::FilesAtHead;
 use crate::gone::Keeping;
 use crate::marks::{ChangeMarks, ViewState};
 use crate::request::{Answer, MarkError, MarkSeenError, MarkViewedError, Ticket};
@@ -168,8 +169,7 @@ impl Review {
             let change = change.clone();
             return Some(Err(MarkSeenError::UnknownChange { change }));
         }
-        let files = self.files.get(change).and_then(ChangeFiles::ready);
-        if files.is_some_and(|files| files.range == *seen) {
+        if self.files_at(change, seen).is_some() {
             return Some(Ok(()));
         }
         let looked = looked.filter(|looked| looked.range == seen)?;
@@ -226,7 +226,10 @@ impl Review {
         path: String,
         outputs: &mut Vec<Output>,
     ) -> Result<ViewState, MarkViewedError> {
-        let files = self.files_to_view(&change)?;
+        let files = match self.files_at(&change, at) {
+            Some(files) if self.changes.get(&change).is_some() => files,
+            Some(_) | None => self.files_to_view(&change)?,
+        };
         let now = &files.range;
         if at.head != now.head {
             return Err(MarkViewedError::AnotherHead {
@@ -285,13 +288,15 @@ impl Review {
         Ok(before)
     }
 
-    /// The files of `change` that can be viewed: the ones that review holds.
+    /// The files of `change` that can be viewed: the ones that whoever began to follow it last is shown.
     fn files_to_view(&self, change: &ChangeId) -> Result<&FilesAtHead, MarkViewedError> {
         let change = change.clone();
-        if self.changes.get(&change).is_none() {
+        let Some(content) = self.contents.get(&change) else {
             return Err(MarkViewedError::UnknownChange { change });
-        }
-        let files = self.files.get(&change).and_then(ChangeFiles::ready);
+        };
+        let head = written_on(content, self.followed_last.get(&change));
+        let files = self.files.get(&(change.clone(), head));
+        let files = files.and_then(Held::ready);
         Ok(files.ok_or(MarkViewedError::NoFiles { change })?)
     }
 

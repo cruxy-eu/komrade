@@ -542,7 +542,7 @@ impl Held {
     /// a head and the commit it is compared with have one diff.
     fn take_files(&mut self, files: ChangeFiles) -> Took {
         let next = match files {
-            ChangeFiles::NoPullRequest => HeldFiles::NoPullRequest,
+            ChangeFiles::NoPullRequest | ChangeFiles::NoBase { .. } => HeldFiles::NoPullRequest,
             // Its head moved: the files at the one before it stay until the new ones are there.
             ChangeFiles::Fetching { .. } if matches!(self.files, HeldFiles::At { .. }) => {
                 return Took::NothingOfItsFiles;

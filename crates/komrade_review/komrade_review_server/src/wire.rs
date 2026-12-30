@@ -7,7 +7,7 @@ use komrade_review::{
     Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
     HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError, MarkViewedError,
     PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen, Source,
-    SourceStatus, StackPlace, UnmergedState, ViewState,
+    SourceStatus, StackPlace, Timestamp, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -296,7 +296,7 @@ pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
         summary: summary(&content.summary),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
-        files: files(&content.files, &content.marks),
+        files: files(&content.files, content.fetched_at, &content.marks),
         threads: crate::drafts::threads(&content.threads),
     }
 }
@@ -324,16 +324,21 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
         ChangeUpdate::Summary(now) => {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
         }
-        ChangeUpdate::Files { files, marks } => {
-            api::ContentChange::FilesChanged(self::files(files, marks))
-        }
-        ChangeUpdate::FilesMarked { at, marks } => {
-            api::ContentChange::FilesMarked(api::FilesMarked {
-                head: at.head.to_string(),
-                base: at.base.to_string(),
-                marks: file_marks(marks),
-            })
-        }
+        ChangeUpdate::Files {
+            files,
+            fetched_at,
+            marks,
+        } => api::ContentChange::FilesChanged(self::files(files, *fetched_at, marks)),
+        ChangeUpdate::FilesMarked {
+            at,
+            fetched_at,
+            marks,
+        } => api::ContentChange::FilesMarked(api::FilesMarked {
+            head: at.head.to_string(),
+            base: at.base.to_string(),
+            fetched_at: *fetched_at,
+            marks: file_marks(marks),
+        }),
         ChangeUpdate::Heads { heads, state } => api::ContentChange::HeadsChanged(api::HeadsNow {
             heads: self::heads(heads),
             state: state.map(read_state),
@@ -345,13 +350,22 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
     }
 }
 
-fn files(files: &ChangeFiles, marks: &FileMarks) -> api::ChangeFiles {
+fn files(
+    files: &ChangeFiles,
+    fetched_at: Option<Timestamp>,
+    marks: &FileMarks,
+) -> api::ChangeFiles {
     match files {
         ChangeFiles::NoPullRequest => api::ChangeFiles::NoPullRequest,
+        ChangeFiles::NoBase { head } => api::ChangeFiles::NoBase {
+            head: head.to_string(),
+        },
         ChangeFiles::Fetching { head } => api::ChangeFiles::Fetching {
             head: head.to_string(),
         },
-        ChangeFiles::Ready(at_head) => api::ChangeFiles::Ready(files_at_head(at_head, marks)),
+        ChangeFiles::Ready(at_head) => {
+            api::ChangeFiles::Ready(files_at_head(at_head, fetched_at, marks))
+        }
         ChangeFiles::Unavailable { head, error } => api::ChangeFiles::Unavailable {
             head: head.to_string(),
             reason: match error {
@@ -367,12 +381,17 @@ fn files(files: &ChangeFiles, marks: &FileMarks) -> api::ChangeFiles {
     }
 }
 
-fn files_at_head(at_head: &FilesAtHead, marks: &FileMarks) -> api::FilesAtHead {
+fn files_at_head(
+    at_head: &FilesAtHead,
+    fetched_at: Option<Timestamp>,
+    marks: &FileMarks,
+) -> api::FilesAtHead {
     api::FilesAtHead {
         head: at_head.range.head.to_string(),
         base: at_head.range.base.to_string(),
         commits: at_head.commits.iter().map(commit).collect(),
         files: at_head.files.iter().map(changed_file).collect(),
+        fetched_at,
         marks: file_marks(marks),
     }
 }

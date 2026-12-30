@@ -1342,6 +1342,13 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
             json!({ "error": "another-head", "head": "1", "now": "2" }),
         ),
         (
+            DraftError::OtherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "other-head", "head": "1", "now": "2" }),
+        ),
+        (
             DraftError::NoSuchThread { thread: 4 },
             json!({ "error": "no-such-thread", "thread": 4 }),
         ),

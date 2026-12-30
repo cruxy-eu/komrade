@@ -9,9 +9,10 @@ use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
-    AddComment, AtBase, Changed, CodeLines, Columns, Comment, DraftError, EndSending, Given,
-    NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp, StampKind,
-    Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines, WrittenText,
+    AddComment, AtBase, ChangeHead, Changed, CodeLines, Columns, Comment, DraftError, EndSending,
+    Given, NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp,
+    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
+    WrittenText,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FileAtHead, FileMarks,
@@ -276,6 +277,7 @@ fn marks_of(of: (&str, &str), at: &FilesAtHead) -> Option<FilesMarked> {
     Some(FilesMarked {
         head: at.head.clone(),
         base: at.base.clone(),
+        fetched_at: at.fetched_at,
         marks: FileMarks {
             since: SinceSeen::Compared {
                 files: files.collect(),
@@ -437,6 +439,7 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
         stands: Stands::NotSent,
         written: Written {
             head: HEAD.to_owned(),
+            of_head: ChangeHead::Pushed,
             base: BASE.to_owned(),
             path: path.to_owned(),
             at_base: AtBase::SamePath,
@@ -512,6 +515,7 @@ impl Desk {
             change: ContentChange::FilesMarked(FilesMarked {
                 head: HEAD.to_owned(),
                 base: BASE.to_owned(),
+                fetched_at: None,
                 marks,
             }),
         });
@@ -774,6 +778,7 @@ pub(crate) fn snapshot(patch: &str) -> ChangeMessage {
         }
     });
     said(ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.to_owned(),
         base: BASE.to_owned(),
         commits: Vec::new(),
