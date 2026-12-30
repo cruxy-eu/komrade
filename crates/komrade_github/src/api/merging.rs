@@ -59,7 +59,7 @@ const QUERY: &str = "query ($owner: String!, $name: String!, $number: Int!) {
 /// GitHub as its login merges there. It is apart from [`GitHubApi`](super::GitHubApi), whose questions change nothing.
 pub trait GitHubMerges: Send + Sync {
     /// Whether the pull request `number` of `repository` can be merged now, and how. `None` when none that the login may
-    /// read has it.
+    /// read has it. A merge after it goes out as the same login.
     fn mergeable(
         &self,
         number: u64,
