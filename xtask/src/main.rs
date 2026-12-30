@@ -23,6 +23,7 @@ mod exhaustive_errors;
 mod hq_needed;
 mod let_off;
 mod manifest;
+mod marked_roots;
 mod release;
 mod sans_io;
 mod source;
@@ -58,6 +59,8 @@ enum Check {
     Dependencies,
     /// No feature depends on another one, and a domain crate only on what is below it.
     Boundaries,
+    /// What a store saves is marked as an aggregate root, and every mark is true.
+    MarkedRoots,
     /// One of the rules of `errors.md`.
     Errors(ErrorRule),
     /// No crate that ships builds with a test-support crate, and every test-support crate declares itself.
@@ -87,12 +90,13 @@ enum ErrorRule {
 }
 
 impl Check {
-    const ALL: [Check; 14] = [
+    const ALL: [Check; 15] = [
         Check::WorkspaceRules,
         Check::CrateNames,
         Check::SansIo,
         Check::Dependencies,
         Check::Boundaries,
+        Check::MarkedRoots,
         Check::Errors(ErrorRule::WrappedErrors),
         Check::Errors(ErrorRule::DynErrors),
         Check::Errors(ErrorRule::ExhaustiveErrors),
@@ -111,6 +115,7 @@ impl Check {
             Check::SansIo => "sans-io",
             Check::Dependencies => "dependencies",
             Check::Boundaries => "boundaries",
+            Check::MarkedRoots => "marked-roots",
             Check::Errors(ErrorRule::WrappedErrors) => "wrapped-errors",
             Check::Errors(ErrorRule::DynErrors) => "dyn-errors",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "exhaustive-errors",
@@ -131,6 +136,7 @@ impl Check {
             Check::SansIo => "sans-IO code does no IO",
             Check::Dependencies => "every new crate depends on what its row lists",
             Check::Boundaries => "features are apart, and a domain crate names what is below it",
+            Check::MarkedRoots => "what a store saves is a marked root",
             Check::Errors(ErrorRule::WrappedErrors) => "a held error is in a field error",
             Check::Errors(ErrorRule::DynErrors) => "no dyn Error",
             Check::Errors(ErrorRule::ExhaustiveErrors) => "no non_exhaustive error",
@@ -169,6 +175,11 @@ impl Check {
                 Ok(lines(&layout.violations(workspace)))
             }
             Check::Boundaries => Ok(lines(&boundaries::violations(workspace))),
+            Check::MarkedRoots => {
+                let violations =
+                    marked_roots::violations(workspace).map_err(|error| error.to_string())?;
+                Ok(lines(&violations))
+            }
             Check::Errors(rule) => {
                 let mut lines = Vec::new();
                 if rule == ErrorRule::WrappedErrors {

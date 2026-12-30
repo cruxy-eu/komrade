@@ -73,8 +73,8 @@
 /// What the mark does not see:
 ///
 /// - A method that hands out `&mut` of a field.
-/// - A derived `Default` or `Deserialize`, which makes a root past its constructor.
-/// - A type that nobody marked.
+/// - A derived `Default` or `Deserialize`, which makes a root past its constructor. `cargo xtask marked-roots` does.
+/// - A type that nobody marked. That check does when the `save` of a store takes it.
 pub use komrade_ddd_macros::aggregate;
 
 /// What holds its own rules, and what a store keeps: whole, as a review log, or in parts, as a journal by its entries.
