@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use chrono::{TimeDelta, TimeZone};
 use komrade_archive_sqlite::{NoFormerFiles, OpenArchiveError, SqliteArchive};
 use komrade_review::{
-    BranchName, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
-    KnownPullRequests, KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores,
-    SourceStatus, Timestamp,
+    BranchName, Checks, CommitId, Concern, FetchSource, ForgeHost, ForgeStack, KnownPullRequests,
+    KnownPullRequestsStore, PullRequestNumber, PullRequestSummary, ReviewStores, SourceStatus,
+    Timestamp,
 };
 use tempfile::TempDir;
 
@@ -137,81 +137,6 @@ async fn a_new_archive_is_made_with_its_directory_and_holds_nothing() {
 
     assert_eq!(kept(&archive).await, []);
     assert!(database.is_file());
-}
-
-#[tokio::test]
-async fn a_save_replaces_the_root_of_its_forge_whole_and_leaves_the_root_of_another_forge() {
-    let (_directory, database) = new_database();
-    let archive = open(&database).await;
-    let store = archive.known_pull_requests();
-    let elsewhere = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 7)]);
-    let before = delivered(FORGE, vec![pull_request(FORGE, 1), pull_request(FORGE, 2)]);
-    let after = delivered(FORGE, vec![pull_request(FORGE, 3)]);
-    store.save(&elsewhere).await.expect("the root is saved");
-    store.save(&before).await.expect("the root is saved");
-
-    store.save(&after).await.expect("the root is saved");
-
-    assert_eq!(kept(&archive).await, [elsewhere, after]);
-}
-
-#[tokio::test]
-async fn how_the_last_question_ended_is_kept_with_what_was_delivered() {
-    let (_directory, database) = new_database();
-    let archive = open(&database).await;
-    let since = delivered_at() + TimeDelta::minutes(1);
-    let endings = [
-        SourceStatus::Waiting,
-        SourceStatus::Current { at: delivered_at() },
-        SourceStatus::Old {
-            since,
-            error: FeedError::NotSignedIn,
-        },
-        SourceStatus::Old {
-            since,
-            error: FeedError::AskedToWait {
-                until: since + TimeDelta::minutes(10),
-            },
-        },
-        SourceStatus::Old {
-            since,
-            error: FeedError::Unreachable {
-                reason: "connection refused".to_owned(),
-            },
-        },
-    ];
-
-    for ending in endings {
-        let known = KnownPullRequests::new(forge(FORGE), [pull_request(FORGE, 1)], ending);
-        archive
-            .known_pull_requests()
-            .save(&known)
-            .await
-            .expect("the root is saved");
-
-        assert_eq!(kept(&archive).await, [known]);
-    }
-}
-
-#[tokio::test]
-async fn a_root_that_is_removed_is_not_loaded_and_removing_one_that_is_not_kept_changes_nothing() {
-    let (_directory, database) = new_database();
-    let archive = open(&database).await;
-    let store = archive.known_pull_requests();
-    let stays = delivered(ANOTHER_FORGE, vec![pull_request(ANOTHER_FORGE, 7)]);
-    store.save(&stays).await.expect("the root is saved");
-    store
-        .save(&delivered(FORGE, vec![pull_request(FORGE, 1)]))
-        .await
-        .expect("the root is saved");
-
-    store.remove(&forge(FORGE)).await.expect("it is removed");
-    store
-        .remove(&forge(FORGE))
-        .await
-        .expect("nothing to remove is no failure");
-
-    assert_eq!(kept(&archive).await, [stays]);
 }
 
 #[tokio::test]

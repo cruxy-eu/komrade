@@ -2,9 +2,14 @@
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
 use komrade_review_api::StampKind;
+use komrade_review_diff::FileStatus;
 
+use crate::finding::{Found, FoundFile};
 use crate::list::ListCommand;
 use crate::options::FileTree;
+use crate::overview::OverviewView;
+use crate::ring::RingInput;
+use crate::selection::Selection;
 use crate::state::{ChangeCommand, ChangeState};
 use crate::tree::TreeRow;
 use crate::view::{ChangeView, Code, FilesView};
@@ -68,6 +73,38 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     )
     .with_symbol(Symbol::Columns),
     Named::new(
+        "Only the new files or every one",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleNew,
+        |change: &ChangeState| {
+            let marks = change.side().marks.as_ref();
+            code_in_front(change).is_some() && marks.is_some_and(|marks| marks.new.is_some())
+        },
+    )
+    .with_symbol(Symbol::Filter),
+    Named::new(
+        "I have seen this change",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::MarkSeen,
+        |change: &ChangeState| code_in_front(change).is_some(),
+    )
+    .with_keys("R", &["r"]),
+    Named::new(
+        "File viewed or not",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::ToggleViewed,
+        |change: &ChangeState| {
+            // With a selection the letter is the one of the voice.
+            let is_free = |files: &FilesView| files.selection.is_none_or(|it| it.is_empty());
+            code_in_front(change).is_some_and(|files| files.at.is_some() && is_free(files))
+        },
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("V", &["v"]),
+    Named::new(
         "List only the changed files",
         Group::Changes,
         Kind::Acts,
@@ -121,6 +158,22 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
         },
     )
     .with_keys("⌘A", &["cmd-a"]),
+    Named::new(
+        "Hide or show the overview",
+        Group::Changes,
+        Kind::Often,
+        ChangeCommand::ToggleOverview,
+        |change: &ChangeState| change.has_an_overview(),
+    )
+    .with_keys("I", &["i"]),
+    Named::new(
+        "Go to the stack",
+        Group::Changes,
+        Kind::Moves,
+        ChangeCommand::GoToTheStack,
+        ChangeState::has_a_stack,
+    )
+    .with_keys("S", &["s"]),
     Named::new(
         "Send the stamps",
         Group::Changes,
@@ -185,10 +238,12 @@ const fn stamp(
     .with_keys(caps, keys)
 }
 
-/// The command that `key` runs while the letters are those of the stamps.
-pub(crate) fn of_the_stamps(key: &str) -> Option<ChangeCommand> {
+/// The command that `key` runs while the letters are those of the stamps, on `selection`: a marked line, which selects no
+/// code, or code that is selected.
+pub(crate) fn of_the_stamps(key: &str, selection: Selection) -> Option<ChangeCommand> {
     match key {
         "escape" => Some(ChangeCommand::EndSelection),
+        "v" if !selection.is_empty() => Some(ChangeCommand::Speak),
         key => command_for(STAMPS, key, Focus::Tab),
     }
 }
@@ -209,6 +264,16 @@ pub(crate) fn in_the_list(key: &str) -> Option<ChangeCommand> {
     Some(ChangeCommand::InTheList(command))
 }
 
+/// The command that `key` runs while the ring is there. One that is on it does what it does without the ring, and any other
+/// closes it.
+pub(crate) fn on_the_ring(key: &str) -> ChangeCommand {
+    let close = ChangeCommand::Ring(RingInput::Close);
+    match key {
+        "v" => ChangeCommand::Speak,
+        key => command_for(STAMPS, key, Focus::Tab).unwrap_or(close),
+    }
+}
+
 /// The same while I may go on typing words whose field closed by itself: only a key that is no text does something.
 pub(crate) fn in_the_list_while_i_type(key: &str) -> Option<ChangeCommand> {
     match key {
@@ -224,6 +289,17 @@ pub(crate) fn on_the_code_while_i_type(key: &str) -> Option<ChangeCommand> {
         "down" | "up" | "left" | "right" | "escape" => Some(ChangeCommand::SeeTheFieldClosed),
         key if key.starts_with("cmd-") || key.starts_with("ctrl-") => None,
         _ => Some(ChangeCommand::InTheList(ListCommand::Nothing)),
+    }
+}
+
+/// The command that `key` runs in the overview, which shows `overview`.
+pub(crate) fn in_the_overview(key: &str, overview: &OverviewView) -> Option<ChangeCommand> {
+    match key {
+        "escape" => Some(ChangeCommand::LeaveTheOverview),
+        key => {
+            let command = overview.command_for(key, Focus::Tab)?;
+            Some(ChangeCommand::InTheOverview(command))
+        }
     }
 }
 
@@ -246,7 +322,7 @@ fn files(change: &ChangeState) -> Option<&FilesView> {
 
 /// The same, while the code of them is what the main area shows.
 fn code_in_front(change: &ChangeState) -> Option<&FilesView> {
-    files(change).filter(|_| change.is_in_front())
+    files(change).filter(|_| change.code_is_in_front())
 }
 
 /// Whether the file I am at is in a folder of the file tree that is drawn.
@@ -272,12 +348,59 @@ fn can_zoom(change: &ChangeState, other: impl Fn(Zoom) -> Zoom) -> bool {
     code_in_front(change).is_some() && other(zoom) != zoom
 }
 
-/// What the palette offers of the change on `page`, next to its commands: its lines of Display options, each with the
-/// value it has. Choosing one goes to its next value.
+/// What the palette offers of the change on `page`, next to its commands.
 pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeCommand>> {
-    if *page != Page::DISPLAY_OPTIONS {
-        return Vec::new();
+    match page {
+        page if *page == Page::DISPLAY_OPTIONS => display_options(change),
+        page if *page == Page::FILES => found(change),
+        _ => Vec::new(),
     }
+}
+
+/// The files that I look for by name. Choosing one is a click on it at the side.
+fn found(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
+    let files = change.found().files.iter();
+    let line = |file: &FoundFile| Offer {
+        id: format!("file:{}", file.path),
+        under: words::caption_of_the_found(&file.is),
+        kind: None,
+        symbol: Some(symbol_of(&file.is)),
+        title: file.name().to_owned(),
+        beside: file.folder().to_owned(),
+        right: words::mark_of_the_found(&file.is).to_owned(),
+        mark: None,
+        words: file.path.to_string(),
+        command: match file.is {
+            Found::Changed { .. } => ChangeCommand::SelectFile {
+                path: file.path.clone(),
+            },
+            Found::Unchanged => ChangeCommand::SelectUnchanged {
+                path: file.path.clone(),
+            },
+        },
+        then: Then::Closes,
+    };
+    files.map(line).collect()
+}
+
+/// What a file that I found is drawn as, which is how it is drawn at the side.
+fn symbol_of(is: &Found) -> Symbol {
+    match is {
+        Found::Unchanged => Symbol::File,
+        Found::Changed { status, stands } => {
+            let is_gone = *status == FileStatus::Deleted;
+            match (is_gone, stands.is_viewed) {
+                (true, true) => Symbol::ViewedGoneFile,
+                (true, false) => Symbol::GoneFile,
+                (false, true) => Symbol::ViewedFile,
+                (false, false) => Symbol::File,
+            }
+        }
+    }
+}
+
+/// The lines of Display options, each with the value it has. Choosing one goes to its next value.
+fn display_options(change: &ChangeState) -> Vec<Offer<ChangeCommand>> {
     let options = change.options();
     let line = |id: &str, title: &str, value: String, command| Offer {
         id: format!("option:{id}"),
@@ -304,6 +427,22 @@ pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeComma
             "Files",
             words::scope(options.scope).to_owned(),
             ChangeCommand::ToggleScope,
+        ),
+        line(
+            "opens-on",
+            "Open a change on",
+            words::opens_on(options.opens_on).to_owned(),
+            ChangeCommand::OpenChangesOn {
+                opens_on: options.opens_on.next(),
+            },
+        ),
+        line(
+            "overview",
+            "Overview",
+            words::overview_layout(options.overview).to_owned(),
+            ChangeCommand::LayOutTheOverview {
+                layout: options.overview.toggled(),
+            },
         ),
         line(
             "code-size",
