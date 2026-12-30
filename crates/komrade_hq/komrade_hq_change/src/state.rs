@@ -525,12 +525,25 @@ struct Going {
 struct Held {
     /// The run and the revision of what is held, once the stream of the change brought a snapshot.
     said: Option<(RunId, Revision)>,
+    /// Whether that is how the change stands now.
+    is: HeldIs,
     /// Its pull request, or the branch it is compared with.
     summary: ChangeSummary,
     files: HeldFiles,
     /// Its heads, and how I stand with it for the head that counts, as its stream last said them.
     heads: HeadsNow,
     overview: Overview,
+}
+
+/// How old what is held of a change is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum HeldIs {
+    /// From before I came to the change, if anything is held at all. Its stream ended as I left it, so what happened to
+    /// the change since is not in it.
+    #[default]
+    FromBefore,
+    /// Said by the stream that opened as I came to it.
+    Current,
 }
 
 /// How the files of a change stand, with the ones that are there read once.
@@ -583,6 +596,7 @@ impl Held {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
+                self.is = HeldIs::Current;
                 self.summary = snapshot.state.summary;
                 self.overview.begin(snapshot.state.content, &self.summary);
                 self.heads = HeadsNow {
@@ -1301,6 +1315,13 @@ impl ChangeState {
         }
         self.opening.retain(|change| changes.contains(change));
         self.opened.retain(|change| changes.contains(change));
+        // The stream of a change goes on while the shown row names it, and opens anew when one names it again.
+        let followed = self.subject.changes();
+        for change in changes.iter().filter(|it| !followed.contains(it)) {
+            if let Some(held) = self.held.get_mut(change) {
+                held.is = HeldIs::FromBefore;
+            }
+        }
         if by == SelectedBy::Me {
             let is_new = !same_row || goes_to_another || self.went_by == SelectedBy::Itself;
             if let Some(change) = subject.at().filter(|_| is_new) {
@@ -1429,7 +1450,8 @@ impl ChangeState {
         self.opening.insert(change);
     }
 
-    /// The changes I opened, each read up to its head, once its stream says how I stand with it.
+    /// The changes I opened, each read up to its head, once its stream says how I stand with it: what is held from before
+    /// may name an older head, or say that I read a change that has new commits.
     /// A change that is read already, or has no head to read, is read by opening it too: nothing is said then.
     /// While I cannot see it, none is read.
     fn read_on_opening(&mut self) -> Vec<ChangeEvent> {
@@ -1439,7 +1461,7 @@ impl ChangeState {
         }
         let (held, counting) = (&self.held, self.counting);
         self.opening.retain(|change| {
-            let Some(held) = held.get(change).filter(|held| held.said.is_some()) else {
+            let Some(held) = held.get(change).filter(|held| held.is == HeldIs::Current) else {
                 return true;
             };
             if matches!(held.heads.state, Some(ReadState::Unread { .. }))
