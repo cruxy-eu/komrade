@@ -1453,7 +1453,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
   They [wake an agent that is idle](walkie-talkie.md#who-is-woken).
   Caps lock does not count as `⇧`.
-  When nothing can be sent, a toast says why.
+  When nothing can be sent, a toast says why, and when no agent reads them now, another one says that, as for [mail](#answering-in-a-safehouse).
 - *Assumed*: **they go to the workspace unless I pick a session of it in the list**, next to "Send".
   That counts for its workspace, also while I look at another one, until the session is gone or the app quits.
 - **One whose file cannot be read [holds up its change](reviewing.md#sending-stamps)**, and a toast says so.

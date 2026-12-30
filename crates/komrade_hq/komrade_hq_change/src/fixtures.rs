@@ -462,7 +462,10 @@ impl Desk {
                 self.messages += 1;
                 let message = format!("msg-0fface-{}", self.messages);
                 let message = message.parse().expect("the ID of a message");
-                return Ok(Wrote::Mailed(Mailed::Sent(message)));
+                return Ok(Wrote::Mailed(Mailed::Sent {
+                    message,
+                    nobody_reads: None,
+                }));
             }
             Write::End(end) => return self.end(change, end),
             write => write,

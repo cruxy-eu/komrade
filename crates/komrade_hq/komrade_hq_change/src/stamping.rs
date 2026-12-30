@@ -13,7 +13,9 @@ use komrade_hq_shell::{
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
-use crate::drafting::{Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Wrote, path_of};
+use crate::drafting::{
+    Does, Drafting, Heard, Intent, Mailed, NotWritten, Spot, Step, Wrote, path_of,
+};
 use crate::list::{
     self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
     StampsView, Toward,
@@ -481,6 +483,19 @@ impl Stamping {
             }
             Ok(_) | Err(_) => {}
         }
+        let nobody = match &answer {
+            Ok(Wrote::Mailed(Mailed::Sent { nobody_reads, .. })) => nobody_reads.clone(),
+            Ok(_) | Err(_) => None,
+        };
+        let nobody = nobody.map(|reason| {
+            ChangeEvent::Say(Toast {
+                about: ToastSubject::new(format!("stamps:unread:{change}")),
+                tone: ToastTone::Warning,
+                title: words::NOBODY_READS.to_owned(),
+                reason: words::of_change(&change, named(&change, seen), reason),
+                button: None,
+            })
+        });
         let was_not_sure = self.not_sure.remove(&change).is_some();
         let left = sends.leaves_behind();
         let ended = match &answer {
@@ -512,7 +527,7 @@ impl Stamping {
         // What takes its place is said after it.
         let ended = ended.then(|| ChangeEvent::Unsay(about_sending(&change)));
         let why = why.map(|why| self.cannot_send(&change, seen, &why, behind));
-        ended.into_iter().chain(why).collect()
+        ended.into_iter().chain(nobody).chain(why).collect()
     }
 
     /// Takes back that something may be on its way, once it was and another window said how it ended, or once nothing is
@@ -549,10 +564,7 @@ impl Stamping {
         why: &CannotSend,
         behind: Behind,
     ) -> ChangeEvent {
-        let named = match seen {
-            [only] if only == change => Named::IsClear,
-            _ => Named::ByItsBranch,
-        };
+        let named = named(change, seen);
         let (tone, title, reason) = words::cannot_send(change, named, why, behind);
         ChangeEvent::Say(Toast {
             about: match why {
@@ -936,6 +948,14 @@ pub(crate) fn about_the_field() -> ToastSubject {
 /// What names what the window says of the stamps.
 fn about_the_stamps() -> ToastSubject {
     ToastSubject::new("stamps")
+}
+
+/// How a toast about `change` names it while I see `seen`.
+fn named(change: &ChangeRef, seen: &[ChangeRef]) -> Named {
+    match seen {
+        [only] if only == change => Named::IsClear,
+        _ => Named::ByItsBranch,
+    }
 }
 
 /// What names what the window says of sending what I wrote on `change`.

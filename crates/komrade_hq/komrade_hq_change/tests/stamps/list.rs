@@ -207,7 +207,13 @@ fn what_was_on_its_way_ends_first_and_the_rest_goes_after_it() {
         "where it was taken for, and not where I send now"
     );
     let message = "msg-7f3a9c-1".parse().expect("the ID of a message");
-    let events = answer(&mut desktop, Ok(Wrote::Mailed(Mailed::Sent(message))));
+    let events = answer(
+        &mut desktop,
+        Ok(Wrote::Mailed(Mailed::Sent {
+            message,
+            nobody_reads: None,
+        })),
+    );
     assert!(matches!(asked(&events)[..], [Write::End(_)]));
     let mut ended = on_its_way.thread;
     ended.stands = Stands::Sent { message: None };
@@ -216,6 +222,30 @@ fn what_was_on_its_way_ends_first_and_the_rest_goes_after_it() {
         panic!("the rest is taken");
     };
     assert_eq!(take.request, 2, "with a request of its own");
+}
+
+#[test]
+fn stamps_that_no_agent_reads_now_are_sent_and_i_am_told_once() {
+    let mut desktop = with(&[not_sent(1, StampKind::Bad, 5)]);
+    desktop.run(ChangeCommand::Send);
+    answer(&mut desktop, taken(&[1], "first", Since::Now));
+    let sent = Mailed::Sent {
+        message: "msg-7f3a9c-1".parse().expect("the ID of a message"),
+        nobody_reads: Some("Nobody runs there.".to_owned()),
+    };
+    let events = answer(&mut desktop, Ok(Wrote::Mailed(sent)));
+    let [Write::End(end)] = asked(&events)[..] else {
+        panic!("review is told that it was sent");
+    };
+    assert!(matches!(end.ended, SendingEnded::Sent { .. }));
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "No agent reads them now");
+    assert_eq!(toast.reason, "Nobody runs there.");
+
+    let mut ended = not_sent(1, StampKind::Bad, 5).thread;
+    ended.stands = Stands::Sent { message: None };
+    let events = answer(&mut desktop, Ok(Wrote::Ended(vec![ended])));
+    assert_eq!(said(&events), None);
 }
 
 #[test]

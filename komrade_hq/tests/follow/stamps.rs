@@ -57,9 +57,9 @@ impl WalkieTalkieContext for Mail {
     }
 }
 
-/// One workspace, with one agent.
+/// One workspace, with one session of an agent, and whether that agent runs.
 #[derive(Clone)]
-struct OneAgent;
+struct OneAgent(AgentRuns);
 
 impl Addresses for OneAgent {
     async fn now(&self) -> Result<AddressBook, AddressesError> {
@@ -93,7 +93,7 @@ impl Agents for OneAgent {
     }
 
     async fn runs(&self, _: &SessionId) -> AgentRuns {
-        AgentRuns::Yes
+        self.0.clone()
     }
 }
 
@@ -161,6 +161,10 @@ struct Daemon {
 
 impl Daemon {
     fn start() -> Self {
+        Self::start_where_the_agent(AgentRuns::Yes)
+    }
+
+    fn start_where_the_agent(runs: AgentRuns) -> Self {
         let dir = TempDir::new().unwrap();
         let mut row = row_on_the_branch("one");
         row.full_title = Some(WORKSPACE.to_owned());
@@ -182,7 +186,7 @@ impl Daemon {
         let run = RunId::from_random_bits(FIRST_RUN);
         let (review, _events) = ReviewServer::start(memory, run, LONGEST_MESSAGE);
         let mark = MailMark::new("7f3a9c").unwrap();
-        let (mail, _events) = WalkieTalkieServer::start(Mail::default(), OneAgent, mark, run);
+        let (mail, _events) = WalkieTalkieServer::start(Mail::default(), OneAgent(runs), mark, run);
         let is = Arc::new(Mutex::new(Is::There));
         let asked = Arc::default();
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
@@ -339,6 +343,23 @@ async fn a_stamp_reaches_the_agent_of_the_workspace_and_the_list_says_who_resolv
 }
 
 /// The mail goes when it was asked to send, and the app is quit before it is back.
+#[tokio::test]
+async fn a_stamp_to_a_session_whose_agent_exited_is_sent_and_i_am_told() {
+    let daemon = Daemon::start_where_the_agent(AgentRuns::No);
+    let mut app = daemon.app().await;
+    app.stamps(1, "w", 1).await;
+
+    app.presses("shift-t");
+
+    let no_agent = |view: &View<'_>| {
+        let mut toasts = view.toasts.iter().map(|it| &it.toast);
+        toasts.any(|it| it.title == "No agent reads them now" && it.reason.contains(AGENT))
+    };
+    app.until(no_agent).await;
+    app.until(|view| view.stamps.not_sent == 0).await;
+    assert_eq!(daemon.the_agent_reads("check-000001").await.len(), 1);
+}
+
 async fn arrives_once_though_the_mail_is(is: Is) {
     let daemon = Daemon::start();
     let mut app = daemon.app().await;

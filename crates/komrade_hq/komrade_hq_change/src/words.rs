@@ -489,6 +489,17 @@ pub(crate) enum Named {
     ByItsBranch,
 }
 
+/// What a toast is called when no agent reads what I sent.
+pub(crate) const NOBODY_READS: &str = "No agent reads them now";
+
+/// `reason`, which is about `change`.
+pub(crate) fn of_change(change: &ChangeRef, named: Named, reason: String) -> String {
+    match named {
+        Named::IsClear => reason,
+        Named::ByItsBranch => format!("{}: {reason}", change.branch),
+    }
+}
+
 /// What the window says when nothing of `change` was sent, or when that is not known, and why. `behind` is what was to go
 /// after it.
 pub(crate) fn cannot_send(
@@ -498,10 +509,7 @@ pub(crate) fn cannot_send(
     behind: Behind,
 ) -> (ToastTone, &'static str, String) {
     let (tone, title, reason) = not_sent(why);
-    let reason = match named {
-        Named::IsClear => reason,
-        Named::ByItsBranch => format!("{}: {reason}", change.branch),
-    };
+    let reason = of_change(change, named, reason);
     let reason = match behind {
         Behind::Nothing => reason,
         Behind::OtherChanges => format!("{reason} The changes after it wait too."),
