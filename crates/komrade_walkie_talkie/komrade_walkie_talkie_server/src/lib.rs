@@ -398,7 +398,10 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             reply,
         };
         self.messages.send(asked).ok()?;
-        answered.await.ok()
+        Some(match answered.await.ok()? {
+            Answer::Sent(Ok(sent)) => Answer::Sent(Ok(self.who_reads(sent).await)),
+            answer => answer,
+        })
     }
 
     /// Waits until the agent that began `wait` rests and has mail that is worth a turn, or until the time is over. None when
@@ -525,10 +528,6 @@ impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
                 let printed = self.delivery_printed(SessionAsks { id, address }, printed);
                 printed.await
             }
-        };
-        let answer = match answer {
-            Some(Answer::Sent(Ok(sent))) => Some(Answer::Sent(Ok(self.who_reads(sent).await))),
-            answer => answer,
         };
         let reply = answer.and_then(wire::answered);
         reply.unwrap_or_else(Reply::unavailable)

@@ -29,8 +29,8 @@ use komrade_hq_inbox::{
 };
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, QuestionsInput};
-use komrade_hq_replies::words::nobody_reads;
 use komrade_hq_replies::{Outcome, RepliesInput};
+use komrade_hq_shell::words::nobody_reads;
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };

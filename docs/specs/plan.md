@@ -884,6 +884,7 @@ What agents ask of me becomes a feature of its own, [`questions`](domains/questi
    The Walkie Talkie only sends messages then.
 
 *Built today*: all four, and of [how I notice](domains/questions.md#how-i-notice) the number in the menu bar.
+That no agent runs where my answer went is said too, in HQ and in the log.
 
 Later: an operation that reads one question, so that HQ does not read 50 of the decision log to learn whether one is over.
 

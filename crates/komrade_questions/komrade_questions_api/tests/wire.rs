@@ -339,6 +339,7 @@ fn an_answer_names_the_one_that_it_takes_the_place_of_and_both_are_told() {
         changes: vec![
             change(Reached::Nobody),
             change(Reached::ItsSession),
+            change(Reached::ItsMailbox),
             change(Reached::NotYet),
         ],
     };
@@ -349,7 +350,7 @@ fn an_answer_names_the_one_that_it_takes_the_place_of_and_both_are_told() {
         "sent": sent_as_json,
         "how": { "is": "answered" },
         "at": AT,
-        "changes": [changed_to("nobody"), changed_to("its-session"), changed_to("not-yet")],
+        "changes": [changed_to("nobody"), changed_to("its-session"), changed_to("its-mailbox"), changed_to("not-yet")],
     }));
     let over = Box::new(over);
     is_written_as(
@@ -642,6 +643,13 @@ fn a_question_that_left_is_on_the_list_no_more_and_how_it_ended_is_known() {
         &json!({
             "change": "question-left",
             "over": with(&json!({ "how": { "is": "went-on" }, "at": AT })),
+        }),
+    );
+    is_written_as(
+        &left(How::InItsMailbox),
+        &json!({
+            "change": "question-left",
+            "over": with(&json!({ "how": { "is": "in-its-mailbox" }, "at": AT })),
         }),
     );
     let mut list = OpenQuestions::default();

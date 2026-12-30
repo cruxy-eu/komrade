@@ -69,6 +69,8 @@ pub struct Sent {
 pub enum How {
     /// Its agent has the answer from here.
     Answered,
+    /// Its session has the answer from here as mail, and no agent ran there then that would read it.
+    InItsMailbox,
     /// Its agent says that its dialog ended with this, or with an answer that is not known. That is what an agent says,
     /// and proves no decision of mine.
     InItsTerminal { given: Option<Given> },
@@ -1005,6 +1007,7 @@ impl Questions {
         };
         match mailed {
             Mailed::Sent => self.end(id, How::Answered, now.at, out),
+            Mailed::NobodyReads => self.end(id, How::InItsMailbox, now.at, out),
             Mailed::SessionEnded => self.end(id, How::AskerGone, now.at, out),
             Mailed::NoMailbox => {
                 held.mail = Mail::NoMailbox;
@@ -1410,7 +1413,9 @@ impl How {
             Self::NotKnown | Self::AskerGone => Says::ThatItIsOver,
             Self::WentOn => Says::ThatNothingWasAnswered,
             Self::InItsTerminal { given: None } => Says::ThatItWasAnswered,
-            Self::Answered | Self::InItsTerminal { given: Some(_) } => Says::WithWhatItWasAnswered,
+            Self::Answered | Self::InItsMailbox | Self::InItsTerminal { given: Some(_) } => {
+                Says::WithWhatItWasAnswered
+            }
         }
     }
 }
@@ -2244,8 +2249,8 @@ mod tests {
         assert!(out.contains(&Output::WakeIn(Duration::ZERO)), "{out:?}");
         let out = questions.handle(Input::TimePassed, at(2));
         assert!(letter(&out).is_some());
-        let out = questions.handle(mailed(Mailed::Sent), at(3));
-        assert_eq!(how(&out), Some(&How::Answered));
+        let out = questions.handle(mailed(Mailed::NobodyReads), at(3));
+        assert_eq!(how(&out), Some(&How::InItsMailbox));
     }
 
     #[test]

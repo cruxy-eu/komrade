@@ -12,5 +12,6 @@ chrono.workspace = true
 komrade_agents.workspace = true
 komrade_control_api.workspace = true
 komrade_kernel.workspace = true
+komrade_walkie_talkie_api.workspace = true
 komrade_workspaces_api.workspace = true
 thiserror.workspace = true

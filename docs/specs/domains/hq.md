@@ -965,7 +965,7 @@ Both screens are two views of one state: an answer on one is there on the other.
   `esc` leaves the first as it was, and the same answer again sends nothing, unless it did not reach its agent.
   A question that ended so long ago that the daemon does not have it any more is refused, which a [toast](#toasts) says.
   A question of several parts is answered anew as a whole.
-- **`Decided` shows the answer that counts**, and at the question the first one below it, with a word when its agent was not told of the new one.
+- **`Decided` shows the answer that counts**, and at the question the first one below it, with a word when its agent was not told of the new one, or when no agent ran in its session to read it.
 - **"Change" is there for as long as its agent can be told**: the session that asked runs, in a workspace, and I answered from here.
   What I am writing stays when that session ends, and the daemon refuses it then, which a [toast](#toasts) says with what I said.
   What I typed stays while I go elsewhere, until I send it or leave it with `esc`.

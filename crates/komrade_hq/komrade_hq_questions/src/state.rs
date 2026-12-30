@@ -6,7 +6,7 @@ use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
 use komrade_hq_shell::{Names, SessionName, Timestamp};
 use komrade_kernel::QuestionId;
-use komrade_kernel::{Address, SessionId, WorkspaceAddress};
+use komrade_kernel::{Address, SessionAddress, SessionId, WorkspaceAddress};
 use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
 use komrade_questions_api::{PartGiven, QuestionText};
 use komrade_sessions_api::{Place, SessionList, SessionListChange};
@@ -189,6 +189,11 @@ pub enum QuestionsEvent {
     NotAnswered {
         question: QuestionId,
         reason: String,
+    },
+    /// My answer to it went to the session at `address`, in which no agent runs that would read it: say this.
+    NobodyReads {
+        question: QuestionId,
+        address: Option<SessionAddress>,
     },
     /// I am done here, and want to go back to where I came from.
     Done,
@@ -533,6 +538,7 @@ impl QuestionsState {
         };
         match input {
             QuestionsInput::Said(message) => {
+                events.extend(self.nobody_reads(&message));
                 self.follow(message);
                 events.extend(self.hears_what_waits(now));
             }
@@ -708,6 +714,25 @@ impl QuestionsState {
             self.said = Said::Open(said::open(followed));
             self.log.hears(&followed.over);
         }
+    }
+
+    /// That nobody reads my last answer, when `message` is the first that says so. What ended while nobody was heard is in
+    /// the log alone.
+    fn nobody_reads(&self, message: &QuestionsMessage) -> Option<QuestionsEvent> {
+        let StreamMessage::Change(change) = message else {
+            return None;
+        };
+        let QuestionsChange::QuestionLeft { over } = &change.change else {
+            return None;
+        };
+        let id = &over.question.id;
+        let known = self.followed.as_ref().and_then(|it| it.over(id));
+        let is_said =
+            known.is_some_and(|it| it.nobody_reads() && it.last_answer() == over.last_answer());
+        (over.nobody_reads() && !is_said).then(|| QuestionsEvent::NobodyReads {
+            question: id.clone(),
+            address: over.question.asker.address.clone(),
+        })
     }
 
     fn hears_what_waits(&mut self, now: Timestamp) -> Vec<QuestionsEvent> {
