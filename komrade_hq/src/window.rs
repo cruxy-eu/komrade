@@ -379,10 +379,14 @@ impl HqWindow {
             code_width: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
-            _minutes: cx.spawn(async move |this, cx| {
+            _minutes: cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(MINUTE).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    let looks = this.update_in(cx, |this, window, cx| {
+                        cx.notify();
+                        this.wake_when_due(window, cx);
+                    });
+                    if looks.is_err() {
                         return;
                     }
                 }
@@ -598,6 +602,15 @@ impl HqWindow {
             });
             (at, task)
         });
+    }
+
+    /// Tells the state that time passed when that is due by the clock. A timer stands still while the machine sleeps, so the
+    /// one that waits for that moment may have long to go.
+    fn wake_when_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Utc::now();
+        if self.hq.wakes_at().is_some_and(|at| at <= now) {
+            self.arrive(Input::TimePassed, now, window, cx);
+        }
     }
 
     /// Does what the state asks.
@@ -1572,6 +1585,35 @@ mod tests {
         assert_eq!(written(&mut cx), mine);
         let in_the_field = cx.update(|_, cx| hq.read(cx).questions.field().read(cx).value());
         assert_eq!(in_the_field.as_ref(), "1 of them, j");
+    }
+
+    #[gpui::test]
+    fn a_question_for_later_is_back_a_minute_after_the_machine_woke_when_its_hour_is_over(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let later =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().questions.later);
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, _| {
+                let an_hour_ago =
+                    Utc::now() - komrade_hq_questions::LATER_IS - TimeDelta::seconds(1);
+                let command = komrade_hq_questions::QuestionsCommand::Later;
+                let command = Input::Command(Command::Questions(command));
+                hq.hq.handle(command, an_hour_ago);
+                // The timer stood still with the machine.
+                let at = hq.hq.wakes_at().expect("it comes back");
+                assert!(at <= Utc::now());
+                hq.wakes = Some((at, Task::ready(())));
+            });
+        });
+        assert_eq!(later(&mut cx), 1);
+        cx.executor().advance_clock(MINUTE);
+        cx.run_until_parked();
+        assert_eq!(later(&mut cx), 0);
     }
 
     /// Turns the wheel over the question to the next one.

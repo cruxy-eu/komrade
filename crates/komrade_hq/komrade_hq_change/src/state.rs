@@ -548,9 +548,7 @@ pub enum ChangeEvent {
     MarkAsked(ChangeMark),
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
     WriteAsked(Write),
-    /// I want to see the changes of this row, with Changes in front.
-    GoesToChangesOf { row: RowId },
-    /// I want to see `change`, another one of the stack of the one I am at, wherever its row is.
+    /// I want to see `change`, wherever its row is. I may be at it already.
     GoesToChange { change: ChangeRef },
     /// The list of the stamps is open, and has the keys.
     ListOpened,
@@ -1093,9 +1091,9 @@ impl ChangeState {
                 }
             }
             ChangeInput::ShowWhatIsSaid(about) => {
-                let row = self.stamping.shows(&about);
+                let change = self.stamping.shows(&about);
                 self.shows = InChanges::TheCode;
-                events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
+                events.extend(change.map(|change| ChangeEvent::GoesToChange { change }));
             }
             // It said that I look.
             ChangeInput::Dismissed(_) => {}
@@ -1103,7 +1101,7 @@ impl ChangeState {
                 for change in subject.changes() {
                     self.refusals.is_there(change);
                 }
-                self.stamping.goes_to(subject.row());
+                self.stamping.goes_to(subject.changes());
                 let going = self.going.take();
                 let arrives = going.filter(|it| subject.at() == Some(&it.to));
                 match arrives {
@@ -1257,7 +1255,10 @@ impl ChangeState {
         // What wants to come over the code waits until I am back at it.
         let seen = self.subject.row().filter(|_| self.code_is_in_front());
         self.stamping.stays_at(seen);
-        self.stamping.open_what_i_want_to_see(seen);
+        if let Some(row) = seen {
+            let changes = self.subject.changes();
+            self.stamping.open_what_i_want_to_see(row, changes);
+        }
         let there = self.there().ok().filter(|_| self.is_in_front());
         self.stamping.follow_the_words(there, moved_by, when_closed);
         // What I type goes somewhere else now.

@@ -5130,6 +5130,24 @@ fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_s
 }
 
 #[test]
+fn a_change_that_two_workspaces_have_is_the_one_of_mine() {
+    let has_it = |id: &str| Row {
+        attachments: vec![branch("fix/retry", Some("main"))],
+        ..row(id)
+    };
+    let rows = vec![has_it("one"), has_it("two"), row("three")];
+    let mut inbox = holding(vec![group(WIDGETS_GROUP, "widgets", rows)]);
+    let goes = || InboxCommand::GoToChange {
+        change: change_ref("fix/retry"),
+    };
+    for (from, to) in [("two", "two"), ("three", "one")] {
+        command(&mut inbox, select(from));
+        command(&mut inbox, goes());
+        assert_eq!(selected(inbox.view()), Some(to), "from {from}");
+    }
+}
+
+#[test]
 fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     let mut inbox = holding(Vec::new());
     let change = ChangeRef {

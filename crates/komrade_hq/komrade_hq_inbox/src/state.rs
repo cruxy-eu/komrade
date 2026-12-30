@@ -1327,8 +1327,11 @@ impl InboxState {
 
     /// The row that names `change`.
     fn row_with(&self, change: &ChangeRef) -> Option<String> {
-        let rows = self.inbox.groups.iter().flat_map(|group| &group.rows);
-        let mut rows = rows.flat_map(arrange::with_rows_under);
+        let every_row = || arrange::every_row(&self.inbox);
+        // Two workspaces may have it, and I stay at mine.
+        let mine = every_row().filter(|it| self.selected.as_ref() == Some(&it.id));
+        let mine = mine.flat_map(arrange::with_rows_under);
+        let mut rows = mine.chain(every_row());
         let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
         row.map(|it| it.id.clone())
     }
