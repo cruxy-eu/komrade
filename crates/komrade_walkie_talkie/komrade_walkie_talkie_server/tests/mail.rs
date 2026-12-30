@@ -1,6 +1,7 @@
 //! The mail on a control server of its own, spoken to through its client, as the CLI does.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -33,13 +34,30 @@ use tokio::task::JoinHandle;
 const API: &str = "claude@kp/api";
 const MAIN: &str = "claude@kp/main";
 
-/// With how long one request waits for mail.
-struct InMemory(MemoryMailStore, Duration);
+/// With how long one request waits for mail, and a disk that a test can have stand still.
+struct InMemory(MemoryMailStore, Duration, Disk);
+
+/// A read of the archive blocks its thread, so this one does too.
+#[derive(Clone, Default)]
+struct Disk {
+    stands_still: Arc<AtomicBool>,
+    is_read: Arc<AtomicBool>,
+}
+
+impl Disk {
+    fn read(&self) {
+        while self.stands_still.load(Ordering::SeqCst) {
+            self.is_read.store(true, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
 
 impl MailStores for InMemory {
     type MailStore = MemoryMailStore;
 
     fn mail(&self) -> &MemoryMailStore {
+        self.2.read();
         &self.0
     }
 }
@@ -178,6 +196,7 @@ impl Proofs for ByAddress {
 
 struct Served {
     store: MemoryMailStore,
+    disk: Disk,
     addresses: Told,
     mail: WalkieTalkieServer<Told>,
     events: WalkieTalkieEvents,
@@ -193,6 +212,7 @@ impl Served {
 
     fn start_waiting(within: Duration) -> Self {
         let store = MemoryMailStore::new();
+        let disk = Disk::default();
         let addresses = Told {
             book: Arc::new(Mutex::new(Ok(book()))),
             held: Arc::default(),
@@ -202,7 +222,7 @@ impl Served {
             exited: Arc::default(),
         };
         let (mail, events) = WalkieTalkieServer::start(
-            InMemory(store.clone(), within),
+            InMemory(store.clone(), within, disk.clone()),
             addresses.clone(),
             MailMark::new("7f3a9c").unwrap(),
             RunId::from_random_bits(1),
@@ -215,6 +235,7 @@ impl Served {
         let listener = UnixListener::bind(directory.path().join("daemon.sock")).unwrap();
         Self {
             store,
+            disk,
             addresses,
             mail,
             events,
@@ -974,6 +995,29 @@ impl Served {
             Delivery::Unread(_) => panic!("only the end of a turn is answered so"),
         })
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_agent_without_mail_does_not_wait_while_my_mailbox_is_read() {
+    let served = Served::start();
+    served.taken(1, 1).await.unwrap();
+    let me = served.me();
+    served.disk.stands_still.store(true, Ordering::SeqCst);
+    let follows = tokio::spawn(async move { me.follow().await.map(drop) });
+    let is_read = async {
+        while !served.disk.is_read.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    soon(is_read).await;
+
+    let taken = tokio::time::timeout(Duration::from_secs(3), served.taken(1, 2)).await;
+    // Or the test would not end.
+    served.disk.stands_still.store(false, Ordering::SeqCst);
+
+    let taken = taken.expect("it is answered from memory").unwrap();
+    assert!(taken.messages.is_empty());
+    assert!(soon(follows).await.unwrap().is_ok());
 }
 
 #[tokio::test]

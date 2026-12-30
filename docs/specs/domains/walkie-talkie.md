@@ -270,6 +270,8 @@ So a message that was handed over stays unread until the agent is seen to go on.
 - **Only the agent itself is handed its mail.**
   What an agent runs has the token of its session too, another agent among it.
   So whoever takes mail names the start of the agent and its process, and the [sessions](sessions.md) say whether that is the agent.
+- **A hook whose output goes to `/dev/null` takes no mail.**
+  The hooks of an older komrade may have it so, and an agent keeps its hooks until it exits.
 - **A wait passes over what was just printed for the agent.**
   A `check` prints it all the same, and marks it read.
 - **An agent with no mail costs next to nothing.**
