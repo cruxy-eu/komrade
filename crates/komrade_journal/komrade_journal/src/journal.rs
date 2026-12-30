@@ -152,6 +152,7 @@ const CUT_EVERY: usize = 100;
 /// An entry gets its number and its moment at once, and is shown once it is kept, so that nobody was shown one that a
 /// daemon which starts again does not have. While the store fails entries are shown all the same, and
 /// [`Keeping::NotKept`] says so. What waits for the store waits in what is held here, and nowhere else.
+#[ddd::aggregate]
 #[derive(Debug, Clone)]
 pub struct Journal {
     config: JournalConfig,

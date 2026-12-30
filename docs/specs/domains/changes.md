@@ -908,24 +908,8 @@ Invariants of what is worked out:
 
 The stack and the inbox are no aggregates.
 They are worked out from what the sources said, and nothing keeps or names them.
-
-### Stated rows
-
-What one source of rows last stated.
-It is the inbox's, in `komrade_review_inbox`: review has no type for a row.
-
-| | |
-|---|---|
-| **Root** | `StatedRows` |
-| **Identifier** | A `SourceId`: the name of the source. |
-| **Entities** | None. |
-| **Value objects** | Each `StatedRow`, with its `RowId`, its group, its parent, its title, its badges, its `Attachment`s, the head of its branch and its moments, and the moment the set is as of. |
-| **Store** | None. A source states its rows again when it is followed. |
-
-Invariants:
-
-- It holds one set, whole: a newer set replaces everything it held.
-- A set that is older than the one held changes nothing.
+Nor is what one source of rows last stated, `StatedRows` in `komrade_review_inbox`: nothing keeps it, because a source states its rows again when it is followed.
+It is one set, whole: a newer set replaces everything it held, and a set that is older than the one held changes nothing.
 
 ### Known pull requests
 

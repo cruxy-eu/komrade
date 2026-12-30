@@ -166,6 +166,7 @@ The daemon, the archive and the binaries but HQ may name any domain crate, and a
 An [aggregate root](../domains/changes.md#aggregates) is marked `#[ddd::aggregate]`, and does not compile with a field that is `pub`.
 So no other crate writes its fields, and none makes one by writing them down.
 [`komrade_ddd`](crates/shared.md) says what else the mark refuses, and what it does not see.
+The [`marked-roots` check](../guidelines/checks.md) holds that what a store saves is marked.
 
 ### Test-support crates
 

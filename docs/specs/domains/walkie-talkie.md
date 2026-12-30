@@ -554,8 +554,8 @@ sequenceDiagram
 
 ## Aggregates
 
-Mail is two aggregates on each side that keeps it.
-Both are kept in the [archive](reviewing.md#the-archive) of the daemon that keeps them, by one store, `MailStore`: one request changes a message and a mailbox, and both are kept or neither is.
+Mail is three aggregates on each side that keeps it.
+They are kept in the [archive](reviewing.md#the-archive) of the daemon that keeps them, by one store, `MailStore`: one request changes a message, the book and a mailbox, and all of it is kept or nothing.
 Nothing is ever removed.
 
 ### Mailbox
@@ -595,10 +595,22 @@ Invariants:
 - A request ID of a session, or of mine, gives one message, always the same one.
 - A `done` and an `escalation` about a dispatch name a dispatch of that factory.
 
+### Mail book
+
+| | |
+|---|---|
+| **Root** | `MailBook` |
+| **Identifier** | None: a daemon has one. |
+| **Entities** | None. |
+| **Value objects** | The mark of the daemon, drawn once, and the number of the last message that was kept: what each `MessageId` is made from. |
+
+Invariant: a number names one message, so the next one is after every other.
+
 ### What is no aggregate
 
 | Thing | Why |
 |---|---|
+| What one request changes, `MailChanges` | It is what the store is asked to write over several roots, all of it or nothing. |
 | What I did not read | It is worked out from every mailbox of `tom` when HQ asks. |
 | The delivery of a message | It is a decision over the status of the recipient, which is live state, and the received entry. |
 | Where an address lives | It is read from the [fleet directory](fleet.md#the-fleet-directory). |
