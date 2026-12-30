@@ -987,6 +987,7 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **It leaves only while the daemon is heard, and only when it is known that its question still waits.**
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
+  It asks for that word at once, since a daemon that slept as well has nothing new to say.
 - **When nobody knows whether its question waits, only I can say what becomes of it**, so the question counts as one that waits for me again.
   It has "Undo" and "Send all the same".
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.

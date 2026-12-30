@@ -199,6 +199,8 @@ pub enum QuestionsEvent {
     LooksUp {
         question: QuestionId,
     },
+    /// Ask the daemon anew what waits. What it says is taken in as [`QuestionsInput::Said`].
+    AsksWhatWaits,
     FieldEntered,
     FieldLeft,
     /// An answer of mine was not sent: say this.
@@ -856,6 +858,7 @@ impl QuestionsState {
                 instead_of,
             }),
             AnswersEvent::LooksUp { question } => Some(QuestionsEvent::LooksUp { question }),
+            AnswersEvent::AsksWhatWaits => Some(QuestionsEvent::AsksWhatWaits),
             AnswersEvent::NotSent {
                 question,
                 reason,

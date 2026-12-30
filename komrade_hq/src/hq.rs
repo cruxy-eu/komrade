@@ -780,6 +780,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::LooksUp { question }) => {
             vec![Routed::Task(Effect::LookUp(question))]
         }
+        // The stream begins with all that waits.
+        Event::Questions(QuestionsEvent::AsksWhatWaits) => {
+            vec![Routed::Task(Effect::FollowQuestions)]
+        }
         Event::Questions(QuestionsEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
         Event::Questions(QuestionsEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
