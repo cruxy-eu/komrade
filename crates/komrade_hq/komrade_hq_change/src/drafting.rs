@@ -10,13 +10,13 @@ use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId, StepOutcome};
 use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
-    Place, ReopenThread, ResolveThread, RestoreComment, Says, Sending, Sits, StampKind, Stands,
-    Thread, ThreadNow, Threads, Words, WrittenText,
+    OnThePlace, Place, ReopenThread, ResolveThread, RestoreComment, Says, Sending, Sits, StampKind,
+    Stands, Thread, ThreadNow, Threads, Words, WrittenText,
 };
 
 use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
-use crate::undoing::{ForHistory, Operation, Refusals, StepNews, came_of_writing, step_of};
+use crate::undoing::{ForHistory, Operation, Refusals, StepNews, came_of_writing, said, step_of};
 
 /// What somebody is asked to do with what I write on the code: review, or the mail that takes it to an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,10 +119,15 @@ pub(crate) struct Spot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Does {
     Stamp(StampKind),
-    /// Say this next to the stamp, or alone.
-    Say(WrittenText),
-    /// Say no words any more.
-    SayNothing,
+    /// Say `words` next to the stamp, or alone, where I saw the words `were`.
+    Say {
+        words: WrittenText,
+        were: WrittenText,
+    },
+    /// Say no words any more, where I saw the words `were`.
+    SayNothing {
+        were: WrittenText,
+    },
     TakeOff,
     /// Ask again for what is resolved.
     AskAgain,
@@ -347,10 +352,9 @@ impl Drafting {
                     let change = sends.change().clone();
                     let cannot = |why| Step::CannotSend { change, why };
                     match (*sends).comes(latest, &mut self.requests) {
-                        Comes::Asks(sends, write) => (
-                            Intent::Send(Box::new(sends)),
-                            Some(Step::Ask(Box::new(write))),
-                        ),
+                        Comes::Asks(sends, write) => {
+                            (Intent::Send(Box::new(sends)), Some(Step::Ask(write)))
+                        }
                         Comes::GoesOn(sends, why) => {
                             steps.extend(why.map(cannot));
                             self.resume(Intent::Send(Box::new(sends)));
@@ -499,8 +503,8 @@ impl Does {
     /// The words that are there after it, when it is about those.
     fn leaves_words(&self) -> Option<Option<&WrittenText>> {
         match self {
-            Self::Say(words) => Some(Some(words)),
-            Self::SayNothing | Self::TakeOff => Some(None),
+            Self::Say { words, .. } => Some(Some(words)),
+            Self::SayNothing { .. } | Self::TakeOff => Some(None),
             Self::Stamp(_) | Self::AskAgain => None,
         }
     }
@@ -524,8 +528,8 @@ impl Intent {
             return None;
         };
         let goes = match does {
-            Does::SayNothing | Does::TakeOff => true,
-            Does::Stamp(_) | Does::Say(_) | Does::AskAgain => false,
+            Does::SayNothing { .. } | Does::TakeOff => true,
+            Does::Stamp(_) | Does::Say { .. } | Does::AskAgain => false,
         };
         (goes && at.head != now).then(|| Step::Refused {
             does: does.clone(),
@@ -552,13 +556,14 @@ impl Intent {
                 match (it, does) {
                     (Some(it), _) => comes_with(change, it, does),
                     // My words are nowhere else.
-                    (None, Does::Say(_)) => Some(Step::Refused {
+                    (None, Does::Say { .. }) => Some(Step::Refused {
                         does: does.clone(),
                         error: DraftError::NoSuchThread { thread: *thread },
                     }),
-                    (None, Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain) => {
-                        None
-                    }
+                    (
+                        None,
+                        Does::Stamp(_) | Does::SayNothing { .. } | Does::TakeOff | Does::AskAgain,
+                    ) => None,
                 }
             }
             Self::ForHistory { asks, .. } => asks.clone().writes().and_then(ask),
@@ -574,6 +579,7 @@ fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
         path,
         place,
     } = at;
+    let standing = Standing::at(threads, path, place);
     // Review keeps what a comment on the same place says besides.
     let add = |says: Says| {
         ask(Write::Add(AddComment {
@@ -583,9 +589,20 @@ fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
             path: path.to_string(),
             place: place.clone(),
             says,
+            saw: match standing {
+                Standing::NotSent(it) => as_i_saw_it(it, does).map_or(
+                    // Words alone, which I did not see: to me nothing was there.
+                    OnThePlace::Nothing,
+                    |says| OnThePlace::Comment {
+                        comment: it.thread.comment.number,
+                        says,
+                    },
+                ),
+                Standing::Nothing | Standing::OnItsWay | Standing::Sent(_) => OnThePlace::Nothing,
+            },
         }))
     };
-    match (does, Standing::at(threads, path, place)) {
+    match (does, standing) {
         (_, Standing::OnItsWay) => Some(Step::IsOnItsWay {
             path: path.clone(),
             does: does.clone(),
@@ -596,17 +613,17 @@ fn comes_at(at: &Spot, does: &Does, threads: &Threads) -> Option<Step> {
             words: None,
             suggestion: None,
         }),
-        (Does::Say(words), _) => add(Says {
+        (Does::Say { words, .. }, _) => add(Says {
             stamp: None,
             words: Some(typed(words)),
             suggestion: None,
         }),
-        (Does::SayNothing | Does::TakeOff, Standing::NotSent(it))
+        (Does::SayNothing { .. } | Does::TakeOff, Standing::NotSent(it))
         | (Does::TakeOff, Standing::Sent(it)) => comes_with(change, it, does),
         (Does::TakeOff, Standing::Nothing) => {
             stamps::is_partly_on(threads, path, place).then_some(Step::IsElsewhere)
         }
-        (Does::SayNothing | Does::AskAgain, _) => None,
+        (Does::SayNothing { .. } | Does::AskAgain, _) => None,
     }
 }
 
@@ -621,6 +638,17 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
             error: DraftError::WasSent { comment: number },
         })
     };
+    let saw = match (as_i_saw_it(it, does), &it.thread.stands) {
+        (Some(saw), _) => saw,
+        (None, Stands::NotSent) => {
+            return Some(Step::Refused {
+                does: does.clone(),
+                error: DraftError::SaysAnother { comment: number },
+            });
+        }
+        // It is refused for how it stands.
+        (None, Stands::OnItsWay | Stands::Sent { .. } | Stands::Resolved { .. }) => Says::default(),
+    };
     let says = |stamp, words, suggestion| {
         ask(Write::Change(ChangeComment {
             repository: repository.clone(),
@@ -631,7 +659,7 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
                 words,
                 suggestion,
             },
-            saw: None,
+            saw: saw.clone(),
         }))
     };
     let kind = comment.stamp.as_ref().map(|stamp| stamp.kind);
@@ -653,25 +681,47 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
             branch,
             named: NamedThread::Thread(id),
         })),
-        (Does::Stamp(_) | Does::Say(_), Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
-        (Does::SayNothing, Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
+        (Does::Stamp(_) | Does::Say { .. }, Stands::Sent { .. } | Stands::Resolved { .. }) => {
+            is_sent()
+        }
+        (Does::SayNothing { .. }, Stands::Sent { .. } | Stands::Resolved { .. }) => is_sent(),
         (Does::Stamp(wanted), Stands::NotSent) if stamp_of(it) == Some(*wanted) => None,
         (Does::Stamp(wanted), Stands::NotSent) => {
             // A stamp takes the place of a suggestion.
             says(Some(*wanted), comment.words.clone(), None)
         }
-        (Does::Say(words), Stands::NotSent) => says(kind, Some(typed(words)), suggestion()),
-        (Does::SayNothing, Stands::NotSent) if comment.words.is_none() => None,
-        (Does::SayNothing, Stands::NotSent) if kind.is_some() || comment.suggestion.is_some() => {
+        (Does::Say { words, .. }, Stands::NotSent) => says(kind, Some(typed(words)), suggestion()),
+        (Does::SayNothing { .. }, Stands::NotSent) if comment.words.is_none() => None,
+        (Does::SayNothing { .. }, Stands::NotSent)
+            if kind.is_some() || comment.suggestion.is_some() =>
+        {
             says(kind, None, suggestion())
         }
-        (Does::TakeOff | Does::SayNothing, Stands::NotSent) => ask(Write::Delete(DeleteComment {
-            repository,
-            branch,
-            comment: number,
-            saw: None,
-        })),
+        (Does::TakeOff | Does::SayNothing { .. }, Stands::NotSent) => {
+            ask(Write::Delete(DeleteComment {
+                repository,
+                branch,
+                comment: number,
+                saw,
+            }))
+        }
     }
+}
+
+/// What `it` says, with the words that I saw there: those of a field are the ones from when I opened it. None when that
+/// is nothing.
+fn as_i_saw_it(it: &ThreadNow, does: &Does) -> Option<Says> {
+    let mut says = said(&it.thread);
+    let were = match does {
+        Does::Say { were, .. } | Does::SayNothing { were } => were.as_str().trim(),
+        Does::Stamp(_) | Does::TakeOff | Does::AskAgain => return Some(says),
+    };
+    let given = says.words.map_or(Given::Typed, |words| words.given);
+    says.words = (!were.is_empty()).then(|| Words {
+        text: WrittenText::new(were),
+        given,
+    });
+    (says != Says::default()).then_some(says)
 }
 
 fn ask(write: Write) -> Option<Step> {

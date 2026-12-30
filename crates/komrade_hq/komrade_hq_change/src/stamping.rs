@@ -283,9 +283,13 @@ impl Stamping {
         if words == writing.were.as_str().trim() {
             return;
         }
+        let were = writing.were.clone();
         let does = match words.is_empty() {
-            true => Does::SayNothing,
-            false => Does::Say(WrittenText::new(words)),
+            true => Does::SayNothing { were },
+            false => Does::Say {
+                words: WrittenText::new(words),
+                were,
+            },
         };
         self.drafting.push(match writing.about {
             About::Code { at, .. } => Intent::At { at, does },
@@ -463,10 +467,9 @@ impl Stamping {
     /// own, so nothing that is said later takes their place.
     fn about(&mut self, does: Option<&Does>) -> ToastSubject {
         match does {
-            Some(Does::Say(_)) => self.about_my_words(),
-            Some(Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain) | None => {
-                about_the_stamps()
-            }
+            Some(Does::Say { .. }) => self.about_my_words(),
+            Some(Does::Stamp(_) | Does::SayNothing { .. } | Does::TakeOff | Does::AskAgain)
+            | None => about_the_stamps(),
         }
     }
 
@@ -1006,8 +1009,8 @@ fn is_no_place(why: NoPlace) -> ChangeEvent {
 /// The button that copies the words that `does` was to keep.
 fn copies_my_words(does: &Does) -> Option<ToastButton> {
     match does {
-        Does::Say(words) => Some(copies(words)),
-        Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain => None,
+        Does::Say { words, .. } => Some(copies(words)),
+        Does::Stamp(_) | Does::SayNothing { .. } | Does::TakeOff | Does::AskAgain => None,
     }
 }
 

@@ -37,16 +37,17 @@ pub enum DraftRequest {
         place: Sided<Span>,
         head: CommitId,
         says: Says,
+        saw: OnThePlace,
     },
     ChangeComment {
         comment: CommentId,
         says: Says,
-        /// What it said when I saw it, when the client names that.
-        saw: Option<Says>,
+        /// What it said when I saw it.
+        saw: Says,
     },
     DeleteComment {
         comment: CommentId,
-        saw: Option<Says>,
+        saw: Says,
     },
     /// Put back a thread that went, as it was.
     RestoreComment {
@@ -1383,10 +1384,16 @@ impl Draft {
                 Ok(DraftAnswer::Finished(Box::new(review)))
             }
             DraftRequest::AddComment {
-                path, place, says, ..
+                path,
+                place,
+                says,
+                saw,
+                ..
             } => {
                 let new = new_comment((files?, about.head), &path, place, says, read)?;
-                Ok(changed(log.add(new, places, now)))
+                log.add(new, &saw, places, now)
+                    .map(changed)
+                    .map_err(not_done)
             }
             DraftRequest::RestoreComment { thread, saw } => {
                 let patch = patch_of(files?);
@@ -1397,11 +1404,11 @@ impl Draft {
                 restored.map(changed).map_err(not_done)
             }
             DraftRequest::ChangeComment { comment, says, saw } => {
-                let done = log.change_comment(comment, says, saw.as_ref(), places);
+                let done = log.change_comment(comment, says, &saw, places);
                 done.map(changed).map_err(not_done)
             }
             DraftRequest::DeleteComment { comment, saw } => {
-                let gone = log.delete(comment, saw.as_ref(), places);
+                let gone = log.delete(comment, &saw, places);
                 let gone = gone.map_err(not_done)?;
                 Ok(DraftAnswer::Deleted(Box::new(gone)))
             }
