@@ -20,7 +20,9 @@ use komrade_review::{
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
-use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
+use komrade_review_memory::{
+    AnotherFetch, MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores,
+};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled, Upkeep};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -201,6 +203,24 @@ fn forge() -> ForgeHost {
 /// The moment `minutes` after nine.
 fn at(minutes: i64) -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap() + TimeDelta::minutes(minutes)
+}
+
+/// The commit that the checkout has [`BRANCH`] at, which is not pushed.
+const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+
+/// The worktree of [`BRANCH`], at [`LOCAL_HEAD`].
+fn worktree_at_local_head() -> StatedRow {
+    StatedRow {
+        head: Some(komrade_review::LocalHead {
+            commit: CommitId::new(LOCAL_HEAD).unwrap(),
+            at: at(2),
+            source: FetchSource {
+                address: "/work/widgets/.git".into(),
+                head_ref: format!("refs/heads/{BRANCH}"),
+            },
+        }),
+        ..worktree()
+    }
 }
 
 /// The row [`ROW`] of the group [`PROJECT`]: the worktree of the session [`SESSION`],
@@ -947,6 +967,30 @@ async fn titles_are_looked_for_on_a_forge_that_rests_and_only_when_told_to() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_head_that_cannot_be_fetched_ahead_is_asked_for_ever_less_often_and_not_at_each_delivery()
+{
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let clones = MemoryClones::default();
+    let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+    let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+    FeatureServer::followers_changed(&review, 1);
+    let mut asked = tokio::time::Instant::now();
+
+    let mut waited = Vec::new();
+    for fetches in 1..=5 {
+        while clones.fetches().len() < fetches {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            feed.set([pull_request(HEAD)]);
+        }
+        waited.push(asked.elapsed().as_secs());
+        asked = tokio::time::Instant::now();
+    }
+
+    let minutes: Vec<u64> = waited.iter().map(|seconds| (seconds + 5) / 60).collect();
+    assert_eq!(minutes, [0, 1, 2, 4, 8], "{waited:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn whoever_looks_a_number_up_waits_no_longer_than_the_limit() {
     let feed = MemoryFeed::new(forge(), []);
     feed.hold_answers();
@@ -1493,6 +1537,39 @@ mod changes {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_waits_for_a_head_begin_anew_once_it_was_fetched_ahead() {
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::default();
+        let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+        let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+        FeatureServer::followers_changed(&review, 1);
+        let asked_for = async |fetches: usize| {
+            while clones.fetches().len() < fetches {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        // It fails twice, and is there after the wait of two minutes.
+        asked_for(2).await;
+        clones.hold(held(HEAD));
+        asked_for(3).await;
+
+        // The branch moves on, and is pushed back when the clone is gone.
+        clones.lose(&widgets(), &CommitId::new(HEAD).unwrap());
+        feed.set([pull_request(NEXT_HEAD)]);
+        asked_for(4).await;
+        feed.set([pull_request(HEAD)]);
+        asked_for(5).await;
+        let failed = tokio::time::Instant::now();
+        asked_for(6).await;
+
+        let waited = failed.elapsed().as_secs();
+        assert!((55..=65).contains(&waited), "{waited} seconds");
+        let heads = clones.fetches();
+        let heads: Vec<&str> = heads.iter().map(CommitId::as_str).collect();
+        assert_eq!(heads, [HEAD, HEAD, HEAD, NEXT_HEAD, HEAD, HEAD]);
+    }
+
     /// The files of the change at `head`, once they are there.
     fn ready_at<'a>(follower: &'a ChangeFollower, head: &str) -> Option<&'a wire::FilesAtHead> {
         match &follower.content.files {
@@ -1517,6 +1594,53 @@ mod changes {
         let is_ready = |it: &ChangeFollower| ready_at(it, HEAD).is_some();
         follower.until(is_ready).await;
         (served, follower)
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_no_forge_knows_shows_the_commits_of_its_clone() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|it| ready_at(it, LOCAL_HEAD).is_some())
+            .await;
+
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.base, MERGE_BASE);
+        assert_eq!(files.files[0].patch, patch(LOCAL_HEAD));
+        assert_eq!(follower.content.summary.pull_request, None);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_head_that_is_there_shows_its_files_while_another_fetch_is_on_its_way() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        clones.fetch_another(AnotherFetch::OnItsWay);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let there = |it: &ChangeFollower| ready_at(it, LOCAL_HEAD).is_some();
+        follower.until(there).await;
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.fetched_at, None, "its base was not read yet");
+
+        clones.fetch_another(AnotherFetch::None);
+        let read = |it: &ChangeFollower| {
+            ready_at(it, LOCAL_HEAD).is_some_and(|files| files.fetched_at.is_some())
+        };
+        follower.until(read).await;
+        served.server.stop().await;
     }
 
     fn add_comment(stamp: wire::StampKind) -> wire::AddComment {
@@ -1596,16 +1720,17 @@ mod changes {
         let restored = client.restore_comment(restore.clone()).await.unwrap();
         assert_eq!(restored.unwrap().thread, thread);
         let number = thread.comment.number;
+        let again = client.restore_comment(restore).await.unwrap().unwrap();
         assert_eq!(
-            client.restore_comment(restore).await.unwrap(),
-            Err(wire::DraftError::NeverWent { comment: number })
+            (again.thread, again.before),
+            (thread.clone(), Some(thread.clone()))
         );
 
         let take = wire::TakeCommentsToSend {
             repository: repository.clone(),
             branch: branch.clone(),
             request: "r-00000001".into(),
-            address: "claude@widgets/one".parse().unwrap(),
+            address: Some("claude@widgets/one".parse().unwrap()),
         };
         let taken = client.take_comments_to_send(take).await.unwrap().unwrap();
         assert_eq!(taken.comments, [number]);
@@ -1746,7 +1871,7 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.to_owned(),
             request: "r-00000001".into(),
-            address: "widgets/one".parse().unwrap(),
+            address: Some("widgets/one".parse().unwrap()),
         };
         client.take_comments_to_send(take).await.unwrap().unwrap();
         let another = wire::DraftError::SentToAnother { comment: number };
@@ -1785,7 +1910,7 @@ mod changes {
             repository: widgets(),
             branch: "never-was".into(),
             request: "r-00000001".into(),
-            address: "claude@widgets/one".parse().unwrap(),
+            address: Some("claude@widgets/one".parse().unwrap()),
         };
         let refused = served.client.take_comments_to_send(take.clone()).await;
         let unknown = wire::DraftError::UnknownChange {
@@ -1965,6 +2090,35 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn the_heads_of_unread_changes_are_fetched_with_nobody_looking_also_after_one_that_cannot_be()
+     {
+        let rows = MemoryRows::silent();
+        let not_there = PullRequestSummary {
+            number: PullRequestNumber::new(NUMBER + 1).unwrap(),
+            head: BranchName::new("feature/two").unwrap(),
+            updated_at: at(1),
+            ..pull_request(NEXT_HEAD)
+        };
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD), not_there]);
+        let clones = MemoryClones::new([held(HEAD)]);
+        let head = [CommitId::new(HEAD).unwrap()];
+        clones.let_go(&widgets(), &head).await.unwrap();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+
+        let _inbox = Follower::follow(&served.client).await;
+
+        let is_fetched = async {
+            while *clones.heads(&widgets()).await.unwrap() != head {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, is_fetched)
+            .await
+            .expect("the clones have the one that can be fetched");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn what_i_have_seen_and_viewed_is_marked_through_the_client_and_kept() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);
@@ -2136,7 +2290,7 @@ mod changes {
 /// that are kept from one run to the next.
 mod read {
     use komrade_review::ReviewStores;
-    use komrade_review_client::{CountedInboxStream, MarkRead, MarkUnread};
+    use komrade_review_client::{CountedInboxStream, MarkMoves, MarkRead, MarkUnread, MarkedRead};
 
     use super::*;
 
@@ -2179,12 +2333,61 @@ mod read {
         (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.state))
     }
 
+    fn went(was: Option<&str>, is: &str) -> Result<MarkedRead, wire::MarkError> {
+        let (was, is) = (was.map(str::to_owned), Some(is.to_owned()));
+        Ok(MarkedRead { was, is })
+    }
+
     fn mark_read(head: &str) -> MarkRead {
         MarkRead {
             repository: widgets(),
             branch: BRANCH.into(),
             head: head.into(),
+            moves: MarkMoves::Anywhere,
         }
+    }
+
+    #[tokio::test]
+    async fn a_mark_that_only_goes_forward_stays_when_the_clone_does_not_know_an_earlier_head() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut counted = CountedFollower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        counted
+            .until(|inbox| head_commit(inbox) == Some(HEAD))
+            .await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let earlier = MarkRead {
+            moves: MarkMoves::Forward,
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(earlier).await.unwrap();
+        let after = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        assert_eq!(after, went(Some(HEAD), HEAD));
+
+        let from_another = MarkRead {
+            moves: MarkMoves::From("8".repeat(40)),
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(from_another).await.unwrap();
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        let not_there = MarkUnread {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            from: Some("8".repeat(40)),
+        };
+        let stays = served.client.mark_unread(not_there).await.unwrap();
+        assert_eq!(stays, Ok(None));
+        served.server.stop().await;
     }
 
     #[tokio::test]
@@ -2206,8 +2409,8 @@ mod read {
         let again = served.client.mark_read(mark_read(HEAD)).await.unwrap();
         live.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
 
-        assert_eq!(first, Ok(None));
-        assert_eq!(again, Ok(Some(HEAD.to_owned())));
+        assert_eq!(first, went(None, HEAD));
+        assert_eq!(again, went(Some(HEAD), HEAD));
         assert_eq!(
             row(&live.inbox).expect("the row is there").state,
             None,
@@ -2234,6 +2437,7 @@ mod read {
             .mark_unread(MarkUnread {
                 repository: widgets(),
                 branch: BRANCH.into(),
+                from: None,
             })
             .await
             .unwrap();
@@ -2331,12 +2535,11 @@ mod read {
         served.server.stop().await;
     }
 
-    /// The commit that the checkout has [`BRANCH`] at, [`LOCAL_COMMITS`] past [`HEAD`], which is not pushed.
-    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    /// How many commits [`LOCAL_HEAD`] has past [`HEAD`].
     const LOCAL_COMMITS: u32 = 1;
 
     #[tokio::test]
-    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_once_its_change_is_followed()
+    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_with_nobody_looking_at_its_change()
      {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -2372,18 +2575,7 @@ mod read {
                 revision: snapshot.revision,
             }
         };
-        let at_local_head = StatedRow {
-            head: Some(komrade_review::LocalHead {
-                commit: CommitId::new(LOCAL_HEAD).unwrap(),
-                at: at(2),
-                source: FetchSource {
-                    address: "/work/widgets/.git".into(),
-                    head_ref: format!("refs/heads/{BRANCH}"),
-                },
-            }),
-            ..worktree()
-        };
-        rows.state(stated(2, vec![at_local_head]));
+        rows.state(stated(2, vec![worktree_at_local_head()]));
         local.until(|inbox| read_at_head(inbox).is_some()).await;
         served
             .client
@@ -2391,17 +2583,6 @@ mod read {
             .await
             .unwrap()
             .unwrap();
-        local
-            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
-            .await;
-
-        let name = wire::ChangeName {
-            repository: widgets(),
-            branch: BRANCH.into(),
-            unread: wire::Unread::Local,
-        };
-        let _looking = served.client.follow_change(&name).await.unwrap();
-
         local
             .until(|inbox| {
                 read_at_head(inbox)
