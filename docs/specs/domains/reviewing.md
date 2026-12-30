@@ -721,6 +721,24 @@ To put a copy back:
 For `v0.1.0`, which reads `workspace.db`, step 4 is another: move a `workspace.db` and a `workspace.db-wal` that are there away as in step 3, and copy `backups/archive-schema-0.db` to `workspace.db`.
 No `archive.db` may stay then: a later komrade that finds one never looks at `workspace.db`, and what `v0.1.0` wrote would be left out.
 
+### An archive that is damaged
+
+*Assumed*, all of this section.
+
+- **Komrade never empties, replaces or removes a damaged archive by itself.**
+  What is in it may still be saved, and only I know what it is worth.
+- **A file that is no database keeps the daemon from starting**, and it says which file that is.
+  So does damage where [the journal](journal.md#retention) is kept.
+- **Damage elsewhere is met by whoever reads there**, who hears that the file is damaged.
+  The rest of the archive goes on.
+- **What is damaged is not asked for again and again.**
+  A [wait for mail](walkie-talkie.md#waiting-for-mail) ends and says why, and the journal is not tried again.
+  When an archive is only not available now, each goes on trying.
+- **A message that is sent again while the file is damaged is not said to have been sent before.**
+  Nobody can know.
+
+The way out is a copy, put back as above, without what came after it.
+
 ## Aggregates
 
 The rule for all of them is in [changes](changes.md#aggregates): a store works on an aggregate root, and on nothing inside one.

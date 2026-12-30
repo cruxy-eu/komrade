@@ -41,6 +41,13 @@ impl SharedDatabase {
     }
 }
 
+/// Why nothing more comes of `error`, when the file itself is damaged: it says the same each time, until a copy is put
+/// back. Any other error may be over the next time.
+pub(crate) fn damage(error: &turso::Error) -> Option<String> {
+    let is_damage = matches!(error, turso::Error::Corrupt(_) | turso::Error::NotAdb(_));
+    is_damage.then(|| format!("the file of the archive is damaged: {error}"))
+}
+
 /// The first row that `query` selects, of a statement that is read to its end.
 ///
 /// Turso counts the first statement that reads in a transaction begun without a lock (`BEGIN DEFERRED`) as the one that
