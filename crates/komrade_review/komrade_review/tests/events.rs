@@ -840,7 +840,9 @@ fn a_head_that_a_change_has_for_the_first_time_moved_from_none() {
 fn a_question_to_a_forge_is_handed_on_as_it_was_said_and_nothing_follows_from_it() {
     const DAY: i64 = 24 * 60;
     let scene = Scene::new();
-    let gone = scene.change(&scene.widgets(), "feature/gone");
+    // No forge has pull requests of it, so the days alone count.
+    let without_a_forge = "elsewhere.example/acme/widgets".parse().unwrap();
+    let gone = scene.change(&without_a_forge, "feature/gone");
     let long_ago = scene.at(-DAY * (ReviewConfig::KEEP_MARKS_DAYS - 1));
     let read_at = CommitId::new(HEAD).unwrap();
     let mut review = Review::new(Scene::config());
