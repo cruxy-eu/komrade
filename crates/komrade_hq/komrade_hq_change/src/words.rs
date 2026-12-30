@@ -537,12 +537,12 @@ pub(crate) fn not_done(does: &Does) -> &'static str {
 }
 
 /// Why nothing was taken back or set again when what stands in the way passes.
-pub(crate) fn not_now(goes: Goes, why: &NotWritten) -> String {
+pub(crate) fn not_now(goes: Goes, why: &str) -> String {
     let key = match goes {
         Goes::Back => "⌘Z",
         Goes::Again => "⇧⌘Z",
     };
-    format!("{} {key} tries it once more.", not_written(why))
+    format!("{why} {key} tries it once more.")
 }
 
 /// Why nothing was taken back or set again when it is being sent.

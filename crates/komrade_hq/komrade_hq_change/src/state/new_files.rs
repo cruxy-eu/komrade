@@ -12,7 +12,7 @@ use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
 use crate::tree::TreeRow;
-use crate::undoing::MarkWas;
+use crate::undoing::{GoneChanges, InTheWay, MarkWas};
 use crate::view::ChangeView;
 use crate::words;
 
@@ -249,6 +249,7 @@ impl ChangeState {
     pub(super) fn was_marked(
         asked: Option<&Answered>,
         answer: Result<MarkWas, NotMarked>,
+        gone: &GoneChanges,
     ) -> ChangeEvent {
         let about = ToastSubject::new("marks");
         match answer {
@@ -257,7 +258,14 @@ impl ChangeState {
                 about,
                 tone: ToastTone::Failed,
                 title: words::nothing_marked(asked).to_owned(),
-                reason: words::not_marked(&why),
+                reason: {
+                    let reason = words::not_marked(&why);
+                    let history = asked.and_then(|it| it.history);
+                    match (history, InTheWay::of_marking(&why, gone)) {
+                        (Some(history), InTheWay::ForNow) => words::not_now(history.goes, &reason),
+                        (Some(_), InTheWay::ForGood) | (None, _) => reason,
+                    }
+                },
                 button: None,
             }),
         }

@@ -487,8 +487,8 @@ pub enum RestoringScene {
     Restored,
     /// Review holds no files of the change now, which passes.
     NoFiles,
-    /// The change is gone.
-    ChangeGone,
+    /// It is refused for good.
+    Refused,
 }
 
 /// The review of a daemon that is not there: it does what I write on the code, and forgets it when the app quits.
@@ -664,10 +664,9 @@ impl Desk {
                 RestoringScene::NoFiles => {
                     return Err(NotWritten::Refused(DraftError::NoFiles));
                 }
-                RestoringScene::ChangeGone => {
-                    let ChangeRef { repository, branch } = change;
-                    let gone = DraftError::UnknownChange { repository, branch };
-                    return Err(NotWritten::Refused(gone));
+                RestoringScene::Refused => {
+                    let comment = restore.thread.comment.number;
+                    return Err(NotWritten::Refused(DraftError::NeverWent { comment }));
                 }
             },
             write => write,

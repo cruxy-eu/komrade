@@ -32,7 +32,7 @@ use crate::since::{Marks, Narrowing, Shows};
 use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
-use crate::undoing::{ForHistory, MarkWas, Operation, StepNews};
+use crate::undoing::{ForHistory, GoneChanges, MarkWas, Operation, StepNews};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
     Fold, Missing, NoFiles,
@@ -163,6 +163,8 @@ pub enum ChangeInput {
     /// Take back this step, which review did not answer yet. What comes of it is told the same way, unless the step
     /// changed nothing.
     TakeBack(StepId),
+    /// These changes left the inbox. Until that is said, one that review does not know may only be new to its daemon.
+    Gone(Vec<ChangeRef>),
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
@@ -325,6 +327,7 @@ impl ChangeInput {
             | Self::FileRead { .. }
             | Self::Agents(_)
             | Self::Written(_)
+            | Self::Gone(_)
             | Self::CodeResized { .. }
             | Self::Counted(_) => SelectedBy::Itself,
         }
@@ -717,6 +720,7 @@ pub struct ChangeState {
     /// Whether the new files alone are listed.
     narrowing: Narrowing,
     marking: Marking,
+    gone: GoneChanges,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -813,6 +817,7 @@ impl ChangeState {
             all: None,
             narrowing: Narrowing::default(),
             marking: Marking::default(),
+            gone: GoneChanges::default(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -862,6 +867,7 @@ impl ChangeState {
             | ChangeInput::Coded(_)
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
+            | ChangeInput::Gone(_)
             | ChangeInput::Counted(_) => KeysAre::MyWords,
             // The row that I am at has other changes now, as when another branch of its stack was pushed.
             ChangeInput::Show {
@@ -898,7 +904,7 @@ impl ChangeState {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
                 let seen = self.subject.changes();
-                events.extend(self.stamping.was_written(answer, seen));
+                events.extend(self.stamping.was_written(answer, seen, &self.gone));
                 let before = self.before();
                 if self.list_what_was_not_sent() && before.shows == Shows::New {
                     self.renew_the_list(&before, Jumping::Stays);
@@ -911,6 +917,9 @@ impl ChangeState {
             // It said that I look.
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
+                for change in subject.changes() {
+                    self.gone.is_there(change);
+                }
                 self.stamping.goes_to(subject.row());
                 self.show(subject, by);
             }
@@ -943,8 +952,8 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                let asked = self.marking.answered(&answer);
-                events.push(Self::was_marked(asked.as_ref(), answer));
+                let asked = self.marking.answered(&answer, &self.gone);
+                events.push(Self::was_marked(asked.as_ref(), answer, &self.gone));
             }
             ChangeInput::Sets(Sends {
                 step,
@@ -960,6 +969,7 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
+            ChangeInput::Gone(changes) => self.gone.left(changes),
             // It is one of either.
             ChangeInput::TakeBack(step) => {
                 self.marking.push_back_of(step);

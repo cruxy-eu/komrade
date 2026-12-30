@@ -118,7 +118,7 @@ mod mac {
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = sending)]
         sending: Option<komrade_hq_change::fixtures::SendingScene>,
 
-        /// With `--fixtures`, what comes of putting back a stamp that I took off: `no-files`, which passes, or `change-gone`. It comes back otherwise
+        /// With `--fixtures`, what comes of putting back a stamp that I took off: `no-files`, which passes, or `refused` for good. It comes back otherwise
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project", "sending"], value_parser = restoring)]
         restoring: Option<komrade_hq_change::fixtures::RestoringScene>,
@@ -293,9 +293,9 @@ mod mac {
         use komrade_hq_change::fixtures::RestoringScene;
         match written {
             "no-files" => Ok(RestoringScene::NoFiles),
-            "change-gone" => Ok(RestoringScene::ChangeGone),
+            "refused" => Ok(RestoringScene::Refused),
             _ => Err(format!(
-                "`{written}` is no outcome, as `no-files` and `change-gone` are"
+                "`{written}` is no outcome, as `no-files` and `refused` are"
             )),
         }
     }

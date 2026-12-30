@@ -11,8 +11,8 @@ use komrade_review_api::{
 };
 
 use crate::undoing::{
-    ForHistory, MarkWas, Marks, Operation, StepNews, came_of_marking, not_marked, puts_back_again,
-    step_of_mark, step_of_marks,
+    ForHistory, GoneChanges, MarkWas, Marks, Operation, StepNews, came_of_marking, not_marked,
+    puts_back_again, step_of_mark, step_of_marks,
 };
 
 /// What review is asked to do with a mark of mine.
@@ -183,7 +183,11 @@ impl Marking {
     }
 
     /// Review answered what it was asked last, which this returns.
-    pub(crate) fn answered(&mut self, answer: &Result<MarkWas, NotMarked>) -> Option<Answered> {
+    pub(crate) fn answered(
+        &mut self,
+        answer: &Result<MarkWas, NotMarked>,
+        gone: &GoneChanges,
+    ) -> Option<Answered> {
         let Asks { mark, then, by } = self.asked.take()?;
         let half = |viewed| step_of_mark(&mark, answer.as_ref().ok()?, viewed);
         // The second one is asked for only when the first one was done.
@@ -203,7 +207,7 @@ impl Marking {
             }
             By::History { history, other } => {
                 match answer {
-                    Err(why) => self.came(history, not_marked(why)),
+                    Err(why) => self.came(history, not_marked(why, gone)),
                     Ok(was) => {
                         let first = puts_back_again(&mark, was, Some(other.mark));
                         let other = other.then;
@@ -228,7 +232,7 @@ impl Marking {
                 other,
             } => {
                 let outcome = match answer {
-                    Err(why) => not_marked(why),
+                    Err(why) => not_marked(why, gone),
                     Ok(was) => came_of_marking([first, puts_back_again(&mark, was, other)]),
                 };
                 self.came(history, outcome);
@@ -346,6 +350,7 @@ mod tests {
     use komrade_review_api::{MarkMoves, SeenMark, ViewState};
 
     use super::*;
+    use crate::undoing::InTheWay;
 
     fn change() -> ChangeRef {
         ChangeRef {
@@ -389,7 +394,7 @@ mod tests {
         let refused = NotMarked::NotAnswered {
             reason: "no daemon".to_owned(),
         };
-        marking.answered(&Err(refused));
+        marking.answered(&Err(refused), &GoneChanges::default());
         assert_eq!(
             marking.go_on(),
             Some(not_viewed("a.rs")),
@@ -403,7 +408,10 @@ mod tests {
         marking.push(viewed("a.rs"), None, None);
         marking.go_on();
         marking.push(viewed("a.rs"), None, None);
-        marking.answered(&Ok(MarkWas::Viewed(ViewState::NotViewed)));
+        marking.answered(
+            &Ok(MarkWas::Viewed(ViewState::NotViewed)),
+            &GoneChanges::default(),
+        );
         assert_eq!(marking.go_on(), None);
         marking.push(viewed("a.rs"), None, None);
         assert_eq!(marking.go_on(), Some(viewed("a.rs")));
@@ -422,7 +430,10 @@ mod tests {
         assert_eq!(marking.will_be_viewed(&change(), &other), Some(true));
 
         for _ in 0..3 {
-            marking.answered(&Ok(MarkWas::Viewed(ViewState::NotViewed)));
+            marking.answered(
+                &Ok(MarkWas::Viewed(ViewState::NotViewed)),
+                &GoneChanges::default(),
+            );
             marking.go_on();
         }
         assert_eq!(marking.will_be_viewed(&change(), &path), Some(false));
@@ -449,7 +460,7 @@ mod tests {
 
         let mut asked = Vec::new();
         for was in [WAS_NOT_VIEWED, WAS_VIEWED, WAS_NOT_VIEWED] {
-            marking.answered(&Ok(was));
+            marking.answered(&Ok(was), &GoneChanges::default());
             asked.extend(marking.go_on());
         }
         assert_eq!(asked, [not_viewed("a.rs"), viewed("a.rs")]);
@@ -484,7 +495,7 @@ mod tests {
             marking.push(viewed("a.rs"), None, None);
             marking.go_on();
             marking.push_back_of(step);
-            marking.answered(&answer);
+            marking.answered(&answer, &GoneChanges::default());
 
             let nothing = StepNews::Became { step, what: None };
             assert_eq!(marking.news(), [StepNews::Began(step), nothing]);
@@ -614,7 +625,7 @@ mod tests {
             let mut asked = Vec::new();
             for answer in answers {
                 asked.extend(self.marking.go_on());
-                self.marking.answered(&answer);
+                self.marking.answered(&answer, &GoneChanges::default());
                 self.hears();
             }
             assert_eq!(self.marking.go_on(), None, "nothing more is asked");
@@ -738,5 +749,46 @@ mod tests {
         window.redoes();
         window.answers(vec![Ok(read_went(Some("3"), Some("3")))]);
         assert!(!window.history.can_undo(), "it set nothing");
+    }
+
+    #[test]
+    fn an_undo_of_a_mark_stays_when_what_stands_in_its_way_passes() {
+        let ChangeRef { repository, branch } = change();
+        let not_known = MarkViewedError::UnknownChange { repository, branch };
+        let reason = "a file could not be read".to_owned();
+        let mut gone = GoneChanges::default();
+        let nowhere_yet = [
+            (
+                NotMarked::NotViewed(MarkViewedError::NoFiles),
+                InTheWay::ForNow,
+            ),
+            (
+                NotMarked::NotSeen(MarkSeenError::NotRead { reason }),
+                InTheWay::ForNow,
+            ),
+            (NotMarked::NotViewed(not_known.clone()), InTheWay::ForNow),
+            (
+                NotMarked::NotViewed(MarkViewedError::NoSuchFile {
+                    path: "a.rs".to_owned(),
+                }),
+                InTheWay::ForGood,
+            ),
+        ];
+        for (why, stands) in nowhere_yet {
+            assert_eq!(InTheWay::of_marking(&why, &gone), stands, "{why:?}");
+            let mut window = Window::default();
+            window.marking.push(viewed("a.rs"), None, None);
+            window.hears();
+            window.answers(vec![Ok(WAS_NOT_VIEWED)]);
+            window.undoes();
+            window.answers(vec![Err(why)]);
+            assert_eq!(window.history.can_undo(), stands == InTheWay::ForNow);
+        }
+
+        gone.left(vec![change()]);
+        let not_known = NotMarked::NotViewed(not_known);
+        assert_eq!(InTheWay::of_marking(&not_known, &gone), InTheWay::ForGood);
+        gone.is_there(&change());
+        assert_eq!(InTheWay::of_marking(&not_known, &gone), InTheWay::ForNow);
     }
 }

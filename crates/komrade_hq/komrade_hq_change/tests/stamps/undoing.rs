@@ -157,11 +157,13 @@ fn told(hq: &mut Desktop, why: NotWritten) -> (Toast, Option<String>) {
     (toast, copies)
 }
 
-fn what_passes() -> [NotWritten; 4] {
+fn what_passes() -> [NotWritten; 5] {
     let path = "src/lib.rs".to_owned();
     [
         NotWritten::Refused(DraftError::NotSaved),
         NotWritten::Refused(DraftError::NoFiles),
+        // The daemon may have started just now.
+        is_not_known(),
         NotWritten::Refused(DraftError::FileNotRead { path }),
         NotWritten::NotAnswered {
             reason: "No daemon answers.".to_owned(),
@@ -169,8 +171,8 @@ fn what_passes() -> [NotWritten; 4] {
     ]
 }
 
-/// No refusal that passes.
-fn is_gone() -> NotWritten {
+/// It passes, unless the change left the inbox.
+fn is_not_known() -> NotWritten {
     let ChangeRef { repository, branch } = change_of();
     NotWritten::Refused(DraftError::UnknownChange { repository, branch })
 }
@@ -222,13 +224,14 @@ fn a_step_that_is_refused_for_good_goes_and_hands_me_the_words_that_it_had() {
         if takes_off {
             hq.key("u");
         }
+        hq.takes(ChangeInput::Gone(vec![change_of()]));
         takes_back(&mut hq);
-        let (toast, copies) = told(&mut hq, is_gone());
+        let (toast, copies) = told(&mut hq, is_not_known());
         assert_eq!(toast.title, "It was not taken back");
         assert_eq!(copies.as_deref(), Some(MY_WORDS));
 
         takes_back(&mut hq);
-        let (other, _) = told(&mut hq, is_gone());
+        let (other, _) = told(&mut hq, is_not_known());
         assert_ne!(toast.about, other.about, "nothing takes the place of it");
     }
 }
@@ -238,8 +241,9 @@ fn a_step_without_words_that_is_refused_for_good_goes_with_a_word() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(2, 0));
     hq.key("d");
+    hq.takes(ChangeInput::Gone(vec![change_of()]));
     takes_back(&mut hq);
-    let (toast, copies) = told(&mut hq, is_gone());
+    let (toast, copies) = told(&mut hq, is_not_known());
     assert_eq!(
         (toast.title.as_str(), copies),
         ("It was not taken back", None)

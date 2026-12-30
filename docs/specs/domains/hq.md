@@ -1805,6 +1805,8 @@ Undo reverses what I set, and never what happened.
 - **A step that is refused goes**, and a [toast](#toasts) says "It was not taken back" or "It was not set again", with why.
 - **A step stays when what stands in its way passes**: review holds no files of the change now, could not read the file or what I wrote, or could not save.
   So does one that nobody answered, and one whose stamp is on its way from another window.
+  That review does not know the change passes too, until the change left the inbox: a daemon that just started has yet to find it.
+  It is the same for a mark and for a stamp.
   The toast says why, and that the same key tries it once more.
 - **An undo never loses my words.**
   When a step that has some goes because it was refused, its toast has them, with "Copy my words", and nothing that is said later takes its place.

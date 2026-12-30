@@ -576,7 +576,10 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Task(Effect::ScrollQuestion(toward))]
         }
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
-        Event::Inbox(InboxEvent::ChangesGone(changes)) => vec![Routed::ForgetSteps(changes)],
+        Event::Inbox(InboxEvent::ChangesGone(changes)) => vec![
+            Routed::ForgetSteps(changes.clone()),
+            Routed::Change(ChangeInput::Gone(changes)),
+        ],
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }

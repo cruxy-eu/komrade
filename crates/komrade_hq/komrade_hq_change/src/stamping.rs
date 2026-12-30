@@ -24,7 +24,7 @@ use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::{ChangeCommand, ChangeEvent};
-use crate::undoing::{ForHistory, InTheWay, Operation, StepNews, stands_in_the_way};
+use crate::undoing::{ForHistory, GoneChanges, InTheWay, Operation, StepNews};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -592,8 +592,9 @@ impl Stamping {
         &mut self,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
+        gone: &GoneChanges,
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered(&answer) else {
+        let Some(asked) = self.drafting.answered(&answer, gone) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -614,7 +615,7 @@ impl Stamping {
                     return vec![ChangeEvent::Unsay(about_the_stamps())];
                 };
                 let goes = history.goes;
-                return vec![match stands_in_the_way(&why) {
+                return vec![match InTheWay::of_writing(&why, gone) {
                     InTheWay::ForNow => {
                         let mine = match goes {
                             // The step has my words still.
@@ -622,17 +623,17 @@ impl Stamping {
                             // It may be gone by now: whatever I set meanwhile ended the redo.
                             Goes::Again => asks.words(),
                         };
-                        self.not_gone(goes, words::not_now(goes, &why), mine)
+                        self.not_gone(goes, words::not_now(goes, &words::not_written(&why)), mine)
                     }
                     InTheWay::ForGood => {
                         // Those of the other one went with what is not there any more.
-                        let gone = match &why {
+                        let not_there = match &why {
                             NotWritten::Refused(
                                 DraftError::UnknownChange { .. } | DraftError::NoSuchComment { .. },
                             ) => other.words(),
                             NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
                         };
-                        let mine = asks.words().or(gone);
+                        let mine = asks.words().or(not_there);
                         self.not_gone(goes, words::not_written(&why), mine)
                     }
                 }];

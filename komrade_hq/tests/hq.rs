@@ -1709,7 +1709,7 @@ fn the_made_up_review_refuses_to_put_a_stamp_back_in_both_ways() {
     use komrade_hq_change::fixtures::{Desk, RestoringScene};
     for (scene, has_copy) in [
         (RestoringScene::NoFiles, false),
-        (RestoringScene::ChangeGone, true),
+        (RestoringScene::Refused, true),
     ] {
         let made_up = &mut fixtures::MadeUp {
             desk: Desk::that_restores(scene),

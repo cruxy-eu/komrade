@@ -6,10 +6,11 @@
 use std::collections::BTreeSet;
 
 use komrade_hq_shell::{ChangeRef, Goes, History, Step, StepId, StepOutcome};
+use komrade_kernel::Repository;
 use komrade_review_api::{
-    ChangeComment, Changed, DeleteComment, DraftError, MarkMoves, MarkRead, MarkSeen, MarkUnread,
-    MarkViewed, RestoreComment, Says, SeenMark, Thread, UnmarkSeen, UnmarkViewed, ViewState,
-    WrittenText,
+    ChangeComment, Changed, DeleteComment, DraftError, MarkError, MarkMoves, MarkRead, MarkSeen,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, RestoreComment, Says, SeenMark, Thread,
+    UnmarkSeen, UnmarkViewed, ViewState, WrittenText,
 };
 
 use crate::drafting::{NotWritten, Write, Wrote};
@@ -306,15 +307,13 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
 pub(crate) fn came_of_writing(
     change: &ChangeRef,
     answer: &Result<Wrote, NotWritten>,
+    gone: &GoneChanges,
 ) -> StepOutcome<Operation> {
     match answer {
         Ok(wrote) => StepOutcome::Done {
             before: step_of(change, wrote).map(|step| step.puts_back),
         },
-        Err(why) => match stands_in_the_way(why) {
-            InTheWay::ForNow => StepOutcome::NotNow,
-            InTheWay::ForGood => StepOutcome::Refused,
-        },
+        Err(why) => InTheWay::of_writing(why, gone).outcome(),
     }
 }
 
@@ -326,38 +325,91 @@ pub(crate) enum InTheWay {
     ForGood,
 }
 
-pub(crate) fn stands_in_the_way(why: &NotWritten) -> InTheWay {
-    let NotWritten::Refused(error) = why else {
-        return InTheWay::ForNow;
-    };
-    match error {
-        DraftError::NotRead
-        | DraftError::NotSaved
-        | DraftError::NoFiles
-        | DraftError::FileNotRead { .. }
-        | DraftError::NotPlaced { .. }
-        | DraftError::OtherHead { .. }
-        | DraftError::OnItsWay { .. } => InTheWay::ForNow,
-        DraftError::NotYours
-        | DraftError::UnknownChange { .. }
-        | DraftError::AnotherHead { .. }
-        | DraftError::NoSuchFile { .. }
-        | DraftError::NoPlace { .. }
-        | DraftError::InvalidComment { .. }
-        | DraftError::NoSuchComment { .. }
-        | DraftError::NoSuchThread { .. }
-        | DraftError::WasSent { .. }
-        | DraftError::NotSent { .. }
-        | DraftError::SentToAnother { .. }
-        | DraftError::NotResolved { .. }
-        | DraftError::NeverWent { .. }
-        | DraftError::NothingToSend
-        | DraftError::OnlyKeep
-        | DraftError::TooLong { .. }
-        | DraftError::InvalidRequest
-        | DraftError::RequestUsed { .. }
-        | DraftError::NoSuchRequest { .. }
-        | DraftError::EndedOtherwise { .. } => InTheWay::ForGood,
+/// The changes that left the inbox. Review may not know one that is not among them yet, as right after its start.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct GoneChanges(BTreeSet<ChangeRef>);
+
+impl GoneChanges {
+    pub(crate) fn left(&mut self, changes: Vec<ChangeRef>) {
+        self.0.extend(changes);
+    }
+
+    pub(crate) fn is_there(&mut self, change: &ChangeRef) {
+        self.0.remove(change);
+    }
+
+    /// Review says that it knows no such change.
+    fn unknown(&self, repository: &Repository, branch: &str) -> InTheWay {
+        let is_it = |it: &ChangeRef| it.repository == *repository && it.branch == branch;
+        match self.0.iter().any(is_it) {
+            true => InTheWay::ForGood,
+            false => InTheWay::ForNow,
+        }
+    }
+}
+
+impl InTheWay {
+    pub(crate) fn of_writing(why: &NotWritten, gone: &GoneChanges) -> Self {
+        let NotWritten::Refused(error) = why else {
+            return InTheWay::ForNow;
+        };
+        match error {
+            DraftError::UnknownChange { repository, branch } => gone.unknown(repository, branch),
+            DraftError::NotRead
+            | DraftError::NotSaved
+            | DraftError::NoFiles
+            | DraftError::FileNotRead { .. }
+            | DraftError::NotPlaced { .. }
+            | DraftError::OtherHead { .. }
+            | DraftError::OnItsWay { .. } => InTheWay::ForNow,
+            DraftError::NotYours
+            | DraftError::AnotherHead { .. }
+            | DraftError::NoSuchFile { .. }
+            | DraftError::NoPlace { .. }
+            | DraftError::InvalidComment { .. }
+            | DraftError::NoSuchComment { .. }
+            | DraftError::NoSuchThread { .. }
+            | DraftError::WasSent { .. }
+            | DraftError::NotSent { .. }
+            | DraftError::SentToAnother { .. }
+            | DraftError::NotResolved { .. }
+            | DraftError::NeverWent { .. }
+            | DraftError::NothingToSend
+            | DraftError::OnlyKeep
+            | DraftError::TooLong { .. }
+            | DraftError::InvalidRequest
+            | DraftError::RequestUsed { .. }
+            | DraftError::NoSuchRequest { .. }
+            | DraftError::EndedOtherwise { .. } => InTheWay::ForGood,
+        }
+    }
+
+    pub(crate) fn of_marking(why: &NotMarked, gone: &GoneChanges) -> Self {
+        match why {
+            NotMarked::NotUnseen(MarkError::UnknownChange { repository, branch })
+            | NotMarked::NotRead(MarkError::UnknownChange { repository, branch })
+            | NotMarked::NotUnread(MarkError::UnknownChange { repository, branch })
+            | NotMarked::NotSeen(MarkSeenError::UnknownChange { repository, branch })
+            | NotMarked::NotViewed(MarkViewedError::UnknownChange { repository, branch }) => {
+                gone.unknown(repository, branch)
+            }
+            NotMarked::NotAnswered { .. }
+            | NotMarked::NotSeen(MarkSeenError::NotRead { .. })
+            | NotMarked::NotViewed(MarkViewedError::NoFiles) => Self::ForNow,
+            NotMarked::NotSeen(MarkSeenError::NotHeld { .. })
+            | NotMarked::NotViewed(
+                MarkViewedError::AnotherHead { .. }
+                | MarkViewedError::AnotherBase { .. }
+                | MarkViewedError::NoSuchFile { .. },
+            ) => Self::ForGood,
+        }
+    }
+
+    fn outcome(self) -> StepOutcome<Operation> {
+        match self {
+            Self::ForNow => StepOutcome::NotNow,
+            Self::ForGood => StepOutcome::Refused,
+        }
     }
 }
 
@@ -394,15 +446,8 @@ pub(crate) fn came_of_marking(back: [Option<ChangeMark>; 2]) -> StepOutcome<Oper
 }
 
 /// What came of one with a mark that was not set.
-pub(crate) fn not_marked(why: &NotMarked) -> StepOutcome<Operation> {
-    match why {
-        NotMarked::NotAnswered { .. } => StepOutcome::NotNow,
-        NotMarked::NotSeen(_)
-        | NotMarked::NotUnseen(_)
-        | NotMarked::NotRead(_)
-        | NotMarked::NotUnread(_)
-        | NotMarked::NotViewed(_) => StepOutcome::Refused,
-    }
+pub(crate) fn not_marked(why: &NotMarked, gone: &GoneChanges) -> StepOutcome<Operation> {
+    InTheWay::of_marking(why, gone).outcome()
 }
 
 /// The undo or the redo that something is asked for.
