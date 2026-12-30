@@ -19,7 +19,7 @@ use crate::tabs::{
     AllTabs, DragCommand, Failure, KeysGo, Loading, NewSession, OpenWorkspace, SessionName,
     SessionStart, StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
 };
-use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
+use crate::toasts::{Asks, ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
 
 /// A moment. Review writes its moments as the same type.
@@ -601,6 +601,8 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// The field in the main area that had the keys is gone. They go to what is there, unless they are elsewhere by now.
+    FieldLeft,
     /// I went to a line of the list, which takes the keys out of the main area.
     WentToTheList,
     /// The main area is this large now.
@@ -667,6 +669,10 @@ pub enum ShellEffect {
     LookAt(Vec<ChangeRef>),
     /// Put `text` on the clipboard.
     Copy { text: String },
+    /// Go to what a toast about this says. Whoever said it knows where that is.
+    ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
     /// Tell the features whose views the tabs show.
     Tell(TabsEvent),
     /// Another screen came to the front.
@@ -830,11 +836,13 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::Toast { id, command }) => {
-                let copied = self.toasts.run(id, command, now);
-                copied
-                    .map(|text| ShellEffect::Copy { text })
-                    .into_iter()
-                    .collect()
+                let asks = self.toasts.run(id, command, now);
+                let asked = asks.map(|asks| match asks {
+                    Asks::Seen(about) => ShellEffect::Dismissed(about),
+                    Asks::Copy(text) => ShellEffect::Copy { text },
+                    Asks::Show(about) => ShellEffect::ShowWhatIsSaid(about),
+                });
+                asked.into_iter().collect()
             }
             ShellInput::Command(ShellCommand::Show(screen)) => self.show(screen),
             ShellInput::Command(ShellCommand::GoToOrLeave(screen)) => {
@@ -1182,6 +1190,20 @@ impl Shell {
                     self.tabs.stay_here();
                 }
                 self.put_the_keys(focus);
+                Vec::new()
+            }
+            ShellInput::FieldLeft => {
+                let is_there = match self.over {
+                    Over::Nothing => self.focus,
+                    Over::Palette(_)
+                    | Over::SessionMenu(_)
+                    | Over::Keys
+                    | Over::Factories
+                    | Over::Dialog => self.beneath,
+                };
+                if is_there == Focus::TextInPlace {
+                    self.put_the_keys(self.focus_of_the_tab());
+                }
                 Vec::new()
             }
             ShellInput::Looked(changes) => {

@@ -11,6 +11,7 @@ use komrade_workspaces_api::{FileList, FileListChange};
 
 use crate::every::{EveryFile, Laying, by_name};
 use crate::files::{ReadFiles, below};
+use crate::since::MarksView;
 use crate::tree::{FolderPath, TreeView};
 use crate::view::Fold;
 
@@ -43,6 +44,8 @@ pub struct SideView {
     pub at: Option<usize>,
     /// What there is to say under them.
     pub note: Option<SideNote>,
+    /// How I stand with the files that changed, when some did.
+    pub marks: Option<MarksView>,
 }
 
 impl Default for SideView {
@@ -55,6 +58,7 @@ impl Default for SideView {
             tree: TreeView::default(),
             at: None,
             note: None,
+            marks: None,
         }
     }
 }

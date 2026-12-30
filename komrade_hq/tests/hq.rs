@@ -9,8 +9,8 @@ use komrade_hq::fronts::{KEPT_AFTER, LeftInFront};
 use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixtures, route};
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, DiffScope, FileTree,
-    Subject, TreeRow,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, CodePoint, DiffScope,
+    FileTree, MarksNote, MarksView, NotMarked, NotWritten, Press, Side, Subject, TreeRow, Write,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
@@ -24,10 +24,11 @@ use komrade_hq_replies::{
     Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
 use komrade_hq_shell::{
-    Area, ChangeRef, Connection, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN, Named, Page,
-    PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR, RESTS_AFTER, Refusal,
-    RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput, Tab, TabCommand, TabsEvent,
-    Timestamp, ToastCommand, UnreadCounts, Within, WorkspaceLayout, Zoom,
+    Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
+    Named, NewSession, Page, PaletteCommand, PaletteView, Panel, REFRESH_WITHOUT_FORGE_SHOWN_FOR,
+    RESTS_AFTER, Refusal, RowId, Screen, SelectedBy, SessionName, ShellCommand, ShellInput,
+    StartAnswer, Tab, TabCommand, TabsEvent, Timestamp, ToastButton, ToastCommand, UnreadCounts,
+    Within, WorkspaceLayout, Zoom,
 };
 use komrade_hq_start::{Field, FirstSession, MenuOf, NoAnswer, Outcome, StartCommand, StartView};
 use komrade_hq_terminal::{
@@ -35,7 +36,7 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
-use komrade_review_client::{Attachment, Row, SourceStatus};
+use komrade_review_client::{Attachment, Row, SourceStatus, StampKind};
 use komrade_walkie_talkie_client::MailText;
 use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
 
@@ -80,7 +81,8 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
     for effect in effects {
         match effect {
             Effect::LookAt { changes, .. } => looked = Some(changes),
-            Effect::FollowFiles { .. } => {}
+            // What I open is read, which has tests of its own.
+            Effect::FollowFiles { .. } | Effect::MarkRead { .. } => {}
             other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
         }
     }
@@ -88,11 +90,13 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
 }
 
 fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
-    let effects = hq.handle(Input::Command(Command::Change(command)), morning());
+    let mut effects = hq.handle(Input::Command(Command::Change(command)), morning());
+    // What I open is read, which has tests of its own.
+    effects.retain(|effect| !matches!(effect, Effect::MarkRead { .. }));
     assert_eq!(
         effects,
         [],
-        "a command of the change asks nothing of the tasks"
+        "a command of the change asks nothing else of the tasks"
     );
 }
 
@@ -1176,6 +1180,7 @@ fn no_key_is_bound_twice_and_no_two_commands_have_one_name() {
         .chain(of_the_terminal)
         .chain(of_the_mail)
         .chain(komrade_hq_questions::COMMANDS.iter().map(|it| it.name))
+        .chain(komrade_hq_change::STAMPS.iter().map(|it| it.name))
         .collect();
     for (at, name) in names.iter().enumerate() {
         assert!(!names[at + 1..].contains(name), "two are called `{name}`");
@@ -1263,7 +1268,8 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
     typed(&mut hq, "next in the list");
     assert_eq!(under(&hq, "Commands"), ["Next in the list"]);
     typed(&mut hq, "every file");
-    assert_eq!(under(&hq, "Commands"), ["One file or every file"]);
+    let of_changes = ["One file or every file", "Only the new files or every one"];
+    assert_eq!(under(&hq, "Commands"), of_changes);
     let effects = press(&mut hq, "enter");
     assert_eq!(effects, [Effect::Keep(hq.settings())]);
     assert_eq!(hq.settings().change.scope, DiffScope::AllFiles);
@@ -1402,7 +1408,9 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let of_the_mail = komrade_hq_mail::COMMANDS.iter().map(|it| it.keys);
     let commands = every_command().into_iter().map(|it| it.1);
     let of_the_questions = komrade_hq_questions::COMMANDS.iter().map(|it| it.keys);
+    let of_the_stamps = komrade_hq_change::STAMPS.iter().map(|it| it.keys);
     let with_a_key = commands.chain(of_the_mail).chain(of_the_questions);
+    let with_a_key = with_a_key.chain(of_the_stamps);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
@@ -1411,6 +1419,176 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     assert_eq!(hq.command_for("j"), None, "it has the keys");
     press(&mut hq, "escape");
     assert_eq!(hq.view().keys, None);
+}
+
+/// Clicks on the row `row` of the code, in one column.
+fn mark(hq: &mut Hq, row: usize) {
+    let at = CodePoint {
+        row,
+        side: Side::Unified,
+        column: 0,
+    };
+    let press = Press::Place;
+    in_the_change(hq, ChangeCommand::Press { at, press });
+    in_the_change(hq, ChangeCommand::Release);
+}
+
+#[test]
+fn a_letter_is_a_stamp_while_a_line_is_marked_and_what_the_table_says_at_any_other_time() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let of_the_table = |hq: &Hq| ["w", "t", "b", "u", "escape"].map(|key| hq.command_for(key));
+    let before = of_the_table(&hq);
+    let stamp = |kind| Some(Command::Change(ChangeCommand::Stamp { kind }));
+    assert_ne!(before[0], stamp(StampKind::Why));
+
+    mark(&mut hq, 3);
+    assert_eq!(hq.command_for("w"), stamp(StampKind::Why));
+    assert_eq!(hq.command_for("b"), stamp(StampKind::Bad));
+    let why = stamp(StampKind::Why).map(Pressed::Runs);
+    assert_eq!(Some(hq.key("w", morning())), why);
+    assert_eq!(hq.held("w", morning()), Pressed::Done, "one press sets one");
+    let j = hq.command_for("j");
+    assert!(
+        j.is_some() && j != stamp(StampKind::Keep),
+        "every other key"
+    );
+
+    // A letter after G is of G, whether that makes something of it or not.
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let of_g = hq.command_for("g b").map(Pressed::Runs);
+    assert!(of_g.is_some());
+    assert_eq!(Some(hq.key("b", morning())), of_g);
+    assert_eq!(hq.key("g", morning()), Pressed::Waits);
+    let after = hq.key("t", morning());
+    assert_ne!(Some(after), stamp(StampKind::Test).map(Pressed::Runs));
+
+    // The list has the keys, and its letters.
+    press(&mut hq, "cmd-l");
+    assert_ne!(hq.command_for("w"), stamp(StampKind::Why));
+    open_changes(&mut hq);
+    press(&mut hq, "escape");
+    assert_eq!(of_the_table(&hq), before);
+}
+
+/// A push would say that the code changed and that the keys wait.
+#[test]
+fn a_field_on_the_code_that_i_leave_for_another_tab_a_new_shell_or_a_place_says_nothing() {
+    for goes in [
+        ShellCommand::Tabs(TabCommand::Next),
+        ShellCommand::Tabs(TabCommand::Start(NewSession::Shell)),
+        ShellCommand::Show(Screen::WalkieTalkie),
+        ShellCommand::Show(Screen::Questions),
+    ] {
+        let mut hq = over_the_fixtures();
+        has_room(&mut hq);
+        open_changes(&mut hq);
+        mark(&mut hq, 3);
+        press(&mut hq, "c");
+        assert_eq!(hq.focus(), Focus::TextInPlace);
+
+        let effects = hq.handle(Input::Command(Command::Shell(goes.clone())), morning());
+        for effect in effects {
+            // A new session is in front once the daemon started it, and the list has it.
+            if let Effect::StartInTabs(start) = effect {
+                let started = StartAnswer::Started(another_session());
+                let answer = Input::StartAnswered {
+                    start,
+                    answer: started,
+                };
+                hq.handle(answer, morning());
+                hq.handle(
+                    Input::Review(with_another_session(&another_session())),
+                    morning(),
+                );
+            }
+        }
+
+        assert_eq!(hq.view().toasts.len(), 0, "{goes:?}");
+        assert_ne!(hq.focus(), Focus::TextInPlace, "{goes:?}");
+    }
+}
+
+#[test]
+fn r_and_v_are_asked_of_review_and_shown_once_it_says_so() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let mut review = fixtures::MadeUp::default();
+    let mut answered = |hq: &mut Hq, key: &str| {
+        let [effect @ Effect::MarkChange(_)] = &press(hq, key)[..] else {
+            panic!("{key} asks review for a mark");
+        };
+        let before = hq.view().side.marks.clone();
+        for input in review.answers(effect.clone(), morning()) {
+            hq.handle(input, morning());
+        }
+        let marks = |marks: &Option<MarksView>| marks.clone().expect("files that changed");
+        (marks(&before), marks(&hq.view().side.marks))
+    };
+
+    let (before, after) = answered(&mut hq, "v");
+    assert_eq!(after.viewed, before.viewed + 1);
+    let (before, after) = answered(&mut hq, "v");
+    assert_eq!(after.viewed, before.viewed - 1);
+
+    let (before, after) = answered(&mut hq, "r");
+    assert!(before.new.is_some(), "the fixtures have new files");
+    assert_eq!((after.new, after.note), (None, Some(MarksNote::NothingNew)));
+    assert_eq!(hq.view().toasts.len(), 0);
+
+    let not_there = NotMarked::NotAnswered {
+        reason: "no daemon answers".to_owned(),
+    };
+    hq.handle(Input::Marked(Err(not_there)), morning());
+    assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn a_marked_line_takes_r_for_its_stamp_and_leaves_v_to_the_file() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let in_changes = |command| Some(Command::Change(command));
+    assert_eq!(hq.command_for("r"), in_changes(ChangeCommand::MarkSeen));
+
+    mark(&mut hq, 3);
+
+    let kind = StampKind::Rename;
+    assert_eq!(
+        hq.command_for("r"),
+        in_changes(ChangeCommand::Stamp { kind })
+    );
+    assert_eq!(hq.command_for("v"), in_changes(ChangeCommand::ToggleViewed));
+}
+
+#[test]
+fn a_stamp_is_asked_of_review_and_my_words_have_the_keys_until_i_keep_them() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    mark(&mut hq, 3);
+    let effects = press(&mut hq, "r");
+    let [Effect::Draft(Write::Add(add))] = &effects[..] else {
+        panic!("review is asked for a comment, and not {effects:?}");
+    };
+    assert_eq!(add.says.stamp, Some(StampKind::Rename));
+    let not_there = NotWritten::NotAnswered {
+        reason: "no daemon answers".to_owned(),
+    };
+    hq.handle(Input::Drafted(Err(not_there)), morning());
+    assert_eq!(hq.view().toasts.len(), 1);
+
+    assert_eq!(press(&mut hq, "c"), []);
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    for letter in ["r", "g", "j", "backspace"] {
+        assert_eq!(hq.command_for(letter), None, "{letter} is text");
+    }
+    press(&mut hq, "cmd-k");
+    assert_eq!(hq.focus(), Focus::Menu);
+    press(&mut hq, "escape");
+    assert_eq!(hq.focus(), Focus::TextInPlace, "back where I was");
+    press(&mut hq, "escape");
+    assert_eq!(hq.focus(), Focus::Tab);
+    let mark = Some(Command::Change(ChangeCommand::EndSelection));
+    assert_eq!(hq.command_for("escape"), mark, "the mark is still there");
 }
 
 #[test]
@@ -1985,9 +2163,11 @@ fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_pla
     let shown = hq.view().toasts[0].clone();
     let copy = Command::Shell(ShellCommand::Toast {
         id: shown.id,
-        command: ToastCommand::Copy,
+        command: ToastCommand::Press,
     });
-    let text = shown.toast.button.expect("a button").copies;
+    let Some(ToastButton::Copies(CopyButton { copies: text, .. })) = shown.toast.button else {
+        panic!("it copies the command");
+    };
     assert_eq!(
         hq.handle(Input::Command(copy), morning()),
         [Effect::Copy { text }]

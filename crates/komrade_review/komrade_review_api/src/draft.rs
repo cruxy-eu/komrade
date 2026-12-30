@@ -139,12 +139,14 @@ impl Operation for ReopenThread {
 /// `take-comments-to-send`: put every comment that was not sent on its way to `address`, under `request`.
 ///
 /// While some are on their way it takes nothing, and answers with those: their request, address and text.
+/// Without an address it only does that, for when there is nobody to send more to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakeCommentsToSend {
     pub repository: Repository,
     pub branch: String,
     pub request: String,
-    pub address: Address,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<Address>,
 }
 
 /// What is on its way: what to send, to whom, and under which request.
