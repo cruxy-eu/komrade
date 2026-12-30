@@ -234,8 +234,9 @@ impl Review {
     /// Where the read mark of `change` goes when it is asked to `head`: there, or nowhere when it only `moves` forward and
     /// `head` holds nothing past it, or when it moves from another commit alone. None when there is none then.
     ///
-    /// When git cannot tell which of the two is later, as after a rebase, it goes to a head that the change has now, and not
-    /// to one from before.
+    /// When neither of the two is later, as after a rebase, it goes to a head that the change has now, and not to one from
+    /// before. So it does when the clone lacks one of them, unless the change has the commit of the mark now too: a head
+    /// with no base is never fetched, and would stay unread for ever. A clone that cannot be read moves no mark.
     fn goes_to(
         &self,
         change: &ChangeId,
@@ -265,11 +266,9 @@ impl Review {
         };
         let is_later = match looked.held {
             Ok(CommitsSince::Counted(past)) => *past > 0,
-            Ok(CommitsSince::NotAnAncestor) | Err(_) => {
-                let pushed = known.pull_request.as_ref().map(|it| &it.head_commit);
-                let local = known.local.as_ref().map(|local| &local.commit);
-                [pushed, local].contains(&Some(head))
-            }
+            Ok(CommitsSince::NotAnAncestor) => known.is_at(head),
+            Err(ReadError::NotFetched) => known.is_at(head) && !known.is_at(mark),
+            Err(ReadError::Failed) => false,
         };
         Known::Yes(Some(match is_later {
             true => range.head,

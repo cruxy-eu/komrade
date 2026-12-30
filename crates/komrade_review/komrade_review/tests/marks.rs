@@ -16,7 +16,7 @@ use komrade_review::{
     CommitId, CommitRange, CommitsSince, Input, KeptReviewLog, LastVerdict, ListedReviewLog,
     ListedReviewLogs, LoadedChangeMarks, Looked, MarkError, MarkMoves, MarkedRead, Output,
     PullRequestSummary, ReadError, ReadState, Request, Review, ReviewEvent, ReviewLogSummary,
-    SinceMark, SinceVerdict, Ticket, Verdict, VerdictNow,
+    SinceMark, SinceVerdict, StatedBranch, Ticket, Verdict, VerdictNow,
 };
 
 /// The commit that every head is compared with.
@@ -357,6 +357,64 @@ fn when_git_cannot_say_which_is_later_a_mark_that_moves_forward_goes_to_a_head_o
         let stays = stage.looked(NEXT_HEAD, HEAD, said.clone());
         assert_eq!(about_marks(&stays), [], "{said:?}");
     }
+}
+
+#[test]
+fn a_mark_that_moves_forward_stays_when_the_clone_cannot_be_read_and_is_asked_about_the_next_time()
+{
+    let mut stage = Stage::new();
+    stage.mark_read(1, NEXT_HEAD);
+    // The branch was set back: the head of now is one from before my mark.
+    let asked = stage.mark_read_forward(2, HEAD);
+    assert_eq!(asks_the_clone(&asked), [from_to(NEXT_HEAD, HEAD)]);
+    let stays = stage.looked(NEXT_HEAD, HEAD, Err(ReadError::Failed));
+    assert_eq!(answer(&stays), went(Some(NEXT_HEAD), NEXT_HEAD));
+    assert_eq!(about_marks(&stays), []);
+
+    let again = stage.mark_read_forward(3, HEAD);
+    assert_eq!(asks_the_clone(&again), [from_to(NEXT_HEAD, HEAD)]);
+}
+
+#[test]
+fn a_mark_at_one_head_of_now_does_not_go_to_the_other_one_while_the_clone_lacks_a_commit() {
+    let mut stage = Stage::new();
+    stage.checkout_at(1, LOCAL_HEAD);
+    stage.mark_read(2, LOCAL_HEAD);
+
+    stage.mark_read_forward(3, HEAD);
+    let stays = stage.looked(LOCAL_HEAD, HEAD, Err(ReadError::NotFetched));
+    assert_eq!(answer(&stays), went(Some(LOCAL_HEAD), LOCAL_HEAD));
+}
+
+/// A checkout on `main` of widgets at `head`, compared with no branch, so its head is never fetched.
+fn on_main_at(stage: &mut Stage, minutes: i64, head: &str) {
+    let widgets = stage.scene.widgets();
+    let checkout = StatedBranch {
+        base: None,
+        ..stage
+            .scene
+            .checkout_at(&widgets, "main", "main", head, minutes)
+    };
+    stage.one = checkout.change.clone();
+    let stated = stage.scene.stated(minutes, vec![checkout]);
+    stage.handle(minutes, stated);
+}
+
+fn local_state(stage: &Stage) -> Option<ReadState> {
+    let changes = stage.review.changes();
+    changes.read_state(&stage.one, ChangeHead::Local)
+}
+
+#[test]
+fn a_new_commit_without_a_base_is_read_once_i_opened_it_though_no_clone_has_it() {
+    let mut stage = Stage::new();
+    on_main_at(&mut stage, 1, HEAD);
+    stage.mark_read(2, HEAD);
+    on_main_at(&mut stage, 3, NEXT_HEAD);
+
+    stage.mark_read_forward(4, NEXT_HEAD);
+    stage.looked(HEAD, NEXT_HEAD, Err(ReadError::NotFetched));
+    assert_eq!(local_state(&stage), Some(ReadState::Read));
 }
 
 #[test]
