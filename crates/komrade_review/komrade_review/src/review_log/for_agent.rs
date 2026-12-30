@@ -7,7 +7,7 @@ use komrade_text::several_lines;
 
 use super::{Sits, Thread, ToSend};
 use crate::change::ChangeId;
-use crate::stamp::{Given, StampKind, Words};
+use crate::stamp::{AsksFor, Given, StampKind, Words};
 
 /// How many lines of a range are shown.
 const LINES_SHOWN: usize = 10;
@@ -23,10 +23,8 @@ const ANSWERS_STAY_OPEN: &str =
     "Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.";
 
 fn asks_for_an_answer(thread: &Thread) -> bool {
-    matches!(
-        thread.comment.says.kind(),
-        Some(StampKind::Why | StampKind::ProveIt)
-    )
+    let kind = thread.comment.says.kind();
+    kind.is_some_and(|kind| kind.asks_for() == AsksFor::AnAnswer)
 }
 
 /// `threads` of `change` with where each is now.

@@ -70,6 +70,29 @@ impl StampKind {
             Self::Keep => "This is right. Leave it as it is while you change the rest.",
         }
     }
+
+    /// Where I see that it was done.
+    pub(crate) fn asks_for(self) -> AsksFor {
+        match self {
+            Self::Why | Self::ProveIt => AsksFor::AnAnswer,
+            Self::Delete
+            | Self::PutBack
+            | Self::Move
+            | Self::Bad
+            | Self::Overdone
+            | Self::Rename
+            | Self::Test
+            | Self::Keep => AsksFor::TheCode,
+        }
+    }
+}
+
+/// What a stamp asks for: where I see that it was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsksFor {
+    /// In the reply alone, so I resolve it when I read that.
+    AnAnswer,
+    TheCode,
 }
 
 /// A stamp on a place, with the sentence that it had when I set it.
