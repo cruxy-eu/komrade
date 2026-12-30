@@ -162,6 +162,7 @@ impl Draft {
             to: "komrade/fix-inbox".parse().unwrap(),
             title: "komrade#104".to_owned(),
             head: commit('3'),
+            placed_at: PlacedAt::Head(self.at),
             most: 64 * 1024,
         }
     }
@@ -558,6 +559,26 @@ fn a_comment_is_resolved_once_it_was_sent() {
         .log
         .resolve(draft.thread(comment), &Resolver::Me, later);
     assert_eq!(again, Ok(resolved));
+}
+
+#[test]
+fn a_stamp_whose_line_was_not_pushed_says_so_and_not_that_it_went() {
+    let not_pushed = "This is not in what was pushed. The lines and the code are those of 2222222";
+    let gone = "This is not there any more. The lines and the code are those of 2222222";
+    for (written_at, sent_at, says) in [
+        (ChangeHead::Local, ChangeHead::Pushed, not_pushed),
+        (ChangeHead::Pushed, ChangeHead::Local, gone),
+    ] {
+        let mut draft = Draft::new();
+        draft.at = written_at;
+        draft.stamp(data(), StampKind::Bad);
+        draft.at = sent_at;
+        draft.moves_to("nothing of it\n");
+
+        let text = draft.take(1).unwrap();
+
+        assert!(text.contains(says), "{text}");
+    }
 }
 
 #[test]

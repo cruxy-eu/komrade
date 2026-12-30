@@ -334,6 +334,11 @@ impl PlacedAt {
             Self::BothHeads => true,
         }
     }
+
+    /// Whether these are the files that were pushed, and `thread` is on commits that may not be.
+    fn is_behind(self, thread: &Thread) -> bool {
+        self == Self::Head(ChangeHead::Pushed) && thread.of_head == ChangeHead::Local
+    }
 }
 
 /// A comment for a place.
@@ -416,6 +421,8 @@ pub struct ToSend {
     /// What the change is called: `komrade#104`, or its branch.
     pub title: String,
     pub head: CommitId,
+    /// Which head of the change `head` is.
+    pub placed_at: PlacedAt,
     /// How many bytes one message has at most.
     pub most: usize,
 }

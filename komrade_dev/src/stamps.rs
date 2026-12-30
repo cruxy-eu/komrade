@@ -113,6 +113,7 @@ impl Stamped<'_> {
             to: "claude@widgets/auth".parse().expect("an address"),
             title: "widgets#12".to_owned(),
             head: self.range.head.clone(),
+            placed_at: PlacedAt::BothHeads,
             most: usize::MAX,
         };
         log.take_to_send(send, places).expect("stamps to send");

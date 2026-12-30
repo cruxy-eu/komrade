@@ -920,6 +920,7 @@ impl Draft {
                     to,
                     title: about.title.clone(),
                     head: files?.range.head.clone(),
+                    placed_at: about.placed_at(),
                     most: about.longest_message,
                 };
                 let taken = log.take_to_send(send, places);

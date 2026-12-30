@@ -452,6 +452,7 @@ The comments of the draft that have no stamp go along.
   It says how much is left out.
 - **Words that I spoke are marked as spoken**, because a name in them may be spelled wrong.
 - **A stamp that is outdated before I send it** is sent all the same, with the text it was on, and says that this is not there any more.
+  One that I wrote on what is here, and that is not in what was pushed, says that while the pushed commits are shown.
 
 ```
 2 stamps on komrade#104, at 4be1c07.
