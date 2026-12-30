@@ -77,7 +77,7 @@ impl FileStatus {
 /// A run of lines of a file: where it starts, counted from 1, and how many lines it has.
 ///
 /// An empty run has no first line, and git writes its start as the line before it: 0 in a file that is not there.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LineRange {
     pub start: u32,
     pub count: u32,
@@ -85,7 +85,7 @@ pub struct LineRange {
 
 impl LineRange {
     /// How many lines of the file come before it.
-    fn lines_before(self) -> usize {
+    pub(crate) fn lines_before(self) -> usize {
         // An empty run starts at the line before it.
         let before = match self.count {
             0 => self.start,
@@ -292,6 +292,50 @@ impl FilePatch {
         })
     }
 
+    /// The number in the new file of line `old` of the old one, or none when the change took that line out.
+    ///
+    /// The patch does not say how long the file is, so a line past its end has a number too.
+    pub fn new_line_of(&self, old: u32) -> Option<u32> {
+        if old == 0 || self.status.only_side().is_some() {
+            return None;
+        }
+        // How many lines of each file were passed.
+        let (mut old_lines, mut new_lines) = (0, 0);
+        let old = old as usize;
+        for hunk in &self.hunks {
+            if old <= hunk.old.lines_before() {
+                break;
+            }
+            (old_lines, new_lines) = (hunk.old.lines_before(), hunk.new.lines_before());
+            for line in &hunk.lines {
+                old_lines += usize::from(line.kind != LineKind::Added);
+                new_lines += usize::from(line.kind != LineKind::Removed);
+                if old_lines == old && line.kind != LineKind::Added {
+                    let stayed = line.kind == LineKind::Context;
+                    return stayed.then(|| u32::try_from(new_lines).ok()).flatten();
+                }
+            }
+        }
+        u32::try_from(new_lines + (old - old_lines)).ok()
+    }
+
+    /// How many of the old `lines` the change took out.
+    pub fn removed_in(&self, lines: LineRange) -> u32 {
+        let first = lines.lines_before();
+        let range = first..first.saturating_add(lines.count as usize);
+        let mut removed = 0;
+        for hunk in &self.hunks {
+            let mut at = hunk.old.lines_before();
+            for line in &hunk.lines {
+                if line.kind == LineKind::Removed && range.contains(&at) {
+                    removed += 1;
+                }
+                at += usize::from(line.kind != LineKind::Added);
+            }
+        }
+        removed
+    }
+
     /// How many lines the change adds to the file.
     pub fn added(&self) -> u32 {
         self.hunks.iter().map(Hunk::added).sum()
@@ -341,7 +385,7 @@ impl Hunk {
 }
 
 /// `line` without the return that ends it in a file with the line ends of Windows: a line of a patch has none.
-fn without_return(line: &str) -> &str {
+pub(crate) fn without_return(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
 }
 

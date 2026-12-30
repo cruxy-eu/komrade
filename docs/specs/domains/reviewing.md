@@ -266,9 +266,10 @@ A stamp is in one of these states:
 
 - **I resolve a stamp at any moment once it was sent**, as every thread, also when its agent did not.
   So an agent that ended leaves nothing on the code for good.
-- *Assumed*: **Delete resolves itself** once nothing stands in its place any more: its file is gone, or it has no place any more and the lines around it stand together, with nothing but blank lines between.
+- *Assumed*: **Delete resolves itself** once it is [gone](#where-a-thread-sits): nothing stands in its place any more.
   On a part of a line that is when nothing is left between what stood before it and after it.
-  When its text was only changed it is [outdated](#where-a-thread-sits), and stays.
+  When its text was only changed, or its place is not clear, it is outdated, and stays.
+  So does one in a file that the change made and that is not there now, and I resolve it.
 - *Assumed*: **Put back resolves itself** once the change does not take its lines out any more.
 - **One that resolves before it was sent goes**, and is not sent.
   No other stamp does, as a new name can be a bad one too: it waits for its agent, or for me.
@@ -280,13 +281,14 @@ A thread is anchored to what I saw when I wrote it.
 
 | The anchor holds | Example |
 |---|---|
-| The commit, and the state of the diff, it was written on | `4be1c07…` |
-| The file, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
+| The file, with the name it has at the base, and the side of the diff | `komrade_control_server/src/stream.rs`, new |
 | The lines, of each side that it is on | 46 to 49 |
 | The columns, when it is on a part of a line | 9 to 12 |
 | The text of those lines, and of the three before and after them | `Err(RecvError::Lagged(_)) => {` … |
-| Whether that text stood in the file more than once | No |
+| What told this place apart in the file, and how often the lines before it and after it stood there | The text stood once |
 
+The thread holds the commit, and the state of the diff, that it was written on, and the anchor does not.
+An anchor has a greatest size: 1,000 lines, and 128 KiB of text on each side.
 The columns count code points from 1, and a tab is one.
 An unchanged line is on both sides, and its anchor names the new one.
 
@@ -296,12 +298,31 @@ It reads both in [its own clone](changes.md#reviews-own-clone), and the patch on
 
 1. The file was renamed: the thread follows it.
 2. The text stood in the file once, and does so now: the thread is there, also when that is elsewhere.
-3. It stood or stands there several times: the thread is at the one place that has the same three lines before it, or after it.
-4. Otherwise the thread is **outdated**, also when the place is not clear, so it never jumps to another copy.
+3. It stood or stands there several times: the thread is at the one place that has the same three lines before it **and** after it.
+   Nothing else stood between those lines when the thread was written, whatever its text was, and nothing else does now.
+   Where the file started or ended next to it, it has to start or end there.
+4. Otherwise the thread is **outdated**.
    The overview lists it with the text it was written on, and the diff does not show it.
+5. It is **gone**, and not only outdated, when nothing stands in its place.
+   Its text is nowhere in the file, with no other indentation either, and the lines around it stand together, with nothing but blank lines between.
+   They did so nowhere when the thread was written, and neither those before it nor those after it stand there more often than then: its own text may have become the same as they are.
+
+**When it is not certain, it is outdated**, so it never jumps to another copy.
+A thread that is outdated costs me a look, and one that jumps, or a Delete that resolves itself, costs me code.
 
 - **A line that the diff does not have is not gone.**
   Its thread is in the list, and on the code in [the whole file](changes.md#the-whole-of-one-file).
+- **A thread is not placed again while its file stays as it is.**
+  That is the file it was written on, and not the one of the last head, so it comes out the same after a restart.
+- **Two things cannot be told from the file.**
+  A text that stood once, and that went from there while another one like it was written elsewhere: the thread is on that one.
+  Code that was moved to another file, or moved and changed at once: it is gone from its place.
+- **On old and new lines, the new ones decide.**
+  Old lines that are not there any more are left out.
+- **A file that is not there any more is gone, unless the change makes another one.**
+  It may be split, or moved with so many changes that git calls it deleted and added.
+- **A file that the change made, and that is not there now, is outdated and never gone.**
+  The diff shows a new file, and cannot say that it had another name before.
 - **Nothing is decided while a file cannot be read**, because its commits are on their way or cannot be fetched.
   Every thread in it stays as it was.
 - **A pull request shows what was pushed**, so its threads move once the agent pushed, and not when it commits.
@@ -310,13 +331,15 @@ An outdated thread is how I see that something was done about a comment.
 It stays open until I or an agent resolve it, or until its [stamp](#stamps) does so itself.
 
 A thread on a part of a line needs one more answer when that line is another one now.
-The line that took its place is the one that stands between the same lines around it.
-*Assumed*: the first of these that fits decides.
+The line that took its place is the one that stands between the same lines around it, where no other one did when the thread was written.
+A part that was a whole word is found as a whole word alone, so `id` is not in `uuid`.
+The first of these that fits decides.
 
-1. What stands before the part and after it is the same: the thread is on what stands between them now.
+1. What stands before the part and after it is the same, with a letter, a digit or `_` in it: the thread is on what stands between them now.
+   Blanks and punctuation stand around anything, so with those alone this rule does not decide.
    When the old text is in there once, it is on that alone.
    So a stamp on a name goes along to the new name.
-   When nothing stands between them, the part is gone and the thread is outdated.
+   When nothing stands between them, the part is gone.
 2. The old text is in the line as often as before: the thread is on the same one of them, counted from the left.
    When it is in there once, it is on that one.
 3. Otherwise the thread is outdated.

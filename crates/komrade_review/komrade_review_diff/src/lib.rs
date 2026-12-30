@@ -3,6 +3,8 @@
 //! `docs/specs/domains/reviewing.md` describes the diff. A [`Patch`] is text in the unified format, as git writes it,
 //! read once into its [files](FilePatch), their [hunks](Hunk) and their [lines](Line).
 //! A hunk is [laid out](Hunk::laid_out) as one column or as two: the [rows](Row) a screen draws.
+//! An [`Anchor`] is the code that a thread was written on, and says [where that is](Anchor::placed_in) in the file as it
+//! is now.
 //!
 //! The crate holds no state, and does not know whether git or a forge wrote a patch.
 //!
@@ -32,10 +34,15 @@
 //! assert_eq!(replaced.new.map(|cell| cell.text), Some("    \"good morning\""));
 //! ```
 
+mod anchor;
 mod layout;
 mod patch;
 mod path;
 
+pub use anchor::{
+    Anchor, AnchorError, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Placed,
+    Sided, Span, Stood,
+};
 pub use layout::{Cell, Layout, Row};
 pub use patch::{
     FilePatch, FileStatus, Hunk, Line, LineKind, LineRange, NotTheFile, OnlySide, Patch, PatchError,
