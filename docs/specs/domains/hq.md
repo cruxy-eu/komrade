@@ -588,6 +588,7 @@ The tooltip has the whole line.
   Only a window that is in front reads: what arrived while it was behind another one stays unread, and is read when the window is in front again and I am at it, or see the whole of it.
   New commits of a change that I read are not read by themselves, in front or not.
   The app sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has.
+  It waits for the stream of the change: what HQ held from before says nothing of what is read.
 - **What is in the diff**, how it scrolls and how it is copied is in [files](#files).
 
 ## The files at the side

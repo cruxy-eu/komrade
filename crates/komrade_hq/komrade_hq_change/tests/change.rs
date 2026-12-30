@@ -2216,3 +2216,32 @@ fn a_change_that_i_had_read_is_read_again_when_i_come_back_to_new_commits_of_it(
     };
     assert!(said.contains(&read), "{said:?}");
 }
+
+#[test]
+fn a_repository_that_i_left_before_its_stream_spoke_stays_unread_until_i_am_there_again() {
+    let mut change = ChangeState::with_options(every_file());
+    let both = |at| workspace_of(&["gizmos", "widgets"], Some(at));
+    show(&mut change, both("gizmos"));
+    show(&mut change, both("widgets"));
+
+    let left = said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    assert_eq!(read_in(&left), []);
+    let here = said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    assert_eq!(read_in(&here), [change_in("widgets")]);
+
+    let back = show(&mut change, both("gizmos"));
+    assert_eq!(read_in(&back), [change_in("gizmos")]);
+}
+
+#[test]
+fn a_repository_that_i_left_is_read_once_the_whole_of_it_is_in_sight() {
+    let mut change = ChangeState::with_options(every_file());
+    let both = |at| workspace_of(&["gizmos", "widgets"], Some(at));
+    show(&mut change, both("gizmos"));
+    show(&mut change, both("widgets"));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+
+    let in_sight = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    assert_eq!(read_in(&in_sight), [change_in("gizmos")]);
+}

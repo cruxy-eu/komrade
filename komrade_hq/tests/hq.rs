@@ -2412,14 +2412,13 @@ fn a_workspace_of_two_repositories_marks_the_one_read_that_it_is_at_and_the_othe
         .collect();
     let row = workspace.id.clone();
     let select = || Command::Inbox(InboxCommand::SelectRow { row: row.clone() });
-    let selected = hq.handle(Input::Command(select()), now);
-    let is_read = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
-    assert!(!selected.iter().any(is_read), "no tab is open");
+    hq.handle(Input::Command(select()), now);
     for change in &changes {
         let message = unread_at(HEAD, HEAD);
         let change = change.clone();
         let said = hq.handle(Input::Change { change, message }, now);
-        assert_eq!(said, [], "nobody opened it");
+        let is_read = |effect: &Effect| matches!(effect, Effect::MarkRead { .. });
+        assert!(!said.iter().any(is_read), "no tab is open: {said:?}");
     }
 
     let mut read_by = |command: Command| -> Vec<ChangeRef> {
@@ -2842,6 +2841,70 @@ fn a_workspace_that_i_click_back_to_is_read_at_the_commits_that_came_while_i_was
     assert!(!reads(&clicks, &change), "its stream said nothing yet");
     let head = NEW_COMMIT.to_owned();
     assert!(!reads(&says_again, &change), "I opened it once");
+    let read = Effect::MarkRead { change, head };
+    assert!(says.contains(&read), "{says:?}");
+}
+
+/// The commit that [`unread_with_changes_behind`] says.
+const OLD_COMMIT: &str = "2222222222222222222222222222222222222222";
+
+/// The fixtures at a workspace whose session is in front, with its change unread at [`OLD_COMMIT`], pushed and here.
+fn unread_with_changes_behind() -> (Hq, ChangeRef) {
+    let mut hq = over_the_fixtures();
+    let selected = hq.view().streams.first().map(|(change, _)| change.clone());
+    let change = selected.expect("the selected row names a change");
+    let message = unread_at(OLD_COMMIT, OLD_COMMIT);
+    let said = Input::Change {
+        change: change.clone(),
+        message,
+    };
+    let said = hq.handle(said, morning());
+    assert!(!reads(&said, &change), "its session is in front");
+    (hq, change)
+}
+
+#[test]
+fn a_change_whose_stream_ended_is_read_once_that_says_again_how_it_stands() {
+    let ends: [fn(ChangeRef) -> Input; 3] = [
+        |change| Input::ChangeEnded { change },
+        |change| Input::ChangeRefused {
+            change,
+            refusal: Refusal::NotKnown,
+        },
+        |change| Input::ChangeRefused {
+            change,
+            refusal: Refusal::NotServed,
+        },
+    ];
+    for end in ends {
+        let (mut hq, change) = unread_with_changes_behind();
+        hq.handle(end(change.clone()), morning());
+
+        let opened = open_changes(&mut hq);
+        let says = its_stream_says_the_new_commits(&mut hq, &change, noon());
+
+        assert!(!reads(&opened, &change), "{opened:?}");
+        let head = NEW_COMMIT.to_owned();
+        let read = Effect::MarkRead { change, head };
+        assert!(says.contains(&read), "{says:?}");
+    }
+}
+
+#[test]
+fn a_change_is_read_at_no_head_of_the_other_kind_until_its_stream_says_how_i_stand_with_that() {
+    let (mut hq, change) = unread_with_changes_behind();
+    let counts = InboxCommand::CountUnread {
+        counts: UnreadCounts::Here,
+    };
+    let switched = pass(&mut hq, counts, morning());
+    let follows = |effect: &Effect| matches!(effect, Effect::LookAt { .. });
+    assert!(switched.iter().any(follows), "{switched:?}");
+
+    let opened = open_changes(&mut hq);
+    let says = its_stream_says_the_new_commits(&mut hq, &change, noon());
+
+    assert!(!reads(&opened, &change), "{opened:?}");
+    let head = NEW_COMMIT.to_owned();
     let read = Effect::MarkRead { change, head };
     assert!(says.contains(&read), "{says:?}");
 }
