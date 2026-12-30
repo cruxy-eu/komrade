@@ -1,7 +1,7 @@
 //! `komrade workspace list`, and how a workspace is written out.
 
 use clap::Args;
-use komrade_fleet_client::Directory;
+use komrade_fleet_client::{Directory, ProjectName};
 use komrade_machine::prelude::*;
 use komrade_sessions_client::{Place, Session, TerminalState};
 use komrade_workspaces_client::{
@@ -9,6 +9,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::factory::factory_name;
+use crate::cmd::workspace::named::project_called;
 use crate::error::CmdError;
 use crate::fmt::session::agent_word;
 use crate::local_daemon::SocketArgs;
@@ -21,7 +22,7 @@ pub struct WorkspaceListArgs {
     #[arg(long)]
     pub factory: Option<String>,
 
-    /// Only those of this project
+    /// Only those of this project, by its name or an alias
     #[arg(long)]
     pub project: Option<String>,
 
@@ -45,8 +46,7 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
         tree = of_factory(tree, &daemon.fleet_directory().await?, factory)?;
     }
     if let Some(project) = &args.project {
-        tree.projects.retain(|it| it.name.as_str() == project);
-        tree.outside.clear();
+        tree = of_project(tree, &daemon.fleet_directory().await?, project);
         if tree.projects.is_empty() {
             let within = args.factory.as_ref();
             let within = within.map_or(String::new(), |it| format!(" in the factory `{it}`"));
@@ -94,6 +94,15 @@ fn of_factory(mut tree: Tree, fleet: &Directory, factory: &str) -> Result<Tree, 
     });
     tree.outside.clear();
     Ok(tree)
+}
+
+/// What `tree` has of the project that `fleet` knows as `project`, by its name or an alias, which may be nothing.
+fn of_project(mut tree: Tree, fleet: &Directory, project: &str) -> Tree {
+    let called = ProjectName::new(project).ok();
+    let name = called.and_then(|called| project_called(&tree, fleet, &called));
+    tree.projects.retain(|it| Some(&it.name) == name.as_ref());
+    tree.outside.clear();
+    tree
 }
 
 /// The workspaces of `tree` with one of `sessions` that needs me, in the projects that have any, and what may hide

@@ -107,7 +107,8 @@ async fn start_named(
     here: &Path,
 ) -> Result<Session, CmdError> {
     if !words.is_empty() {
-        let workspace = workspace_meant(&daemon.tree().await?, &words.join(" "), here)?;
+        let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
+        let workspace = workspace_meant(&tree, &fleet, &words.join(" "), here)?;
         return started_in(daemon, workspace, name, agent).await;
     }
     let started = start_session(daemon, here.to_owned(), None, name, agent)

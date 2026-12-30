@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use komrade_fleet_client::Directory;
+use komrade_fleet_client::{Directory, ProjectName};
 use komrade_machine::prelude::*;
 use komrade_workspaces_client::{
     AddRepositoryError, Contents, ProjectStatus, Repository, Tree, Workspace, WorkspaceAddress,
@@ -48,25 +48,44 @@ pub enum Named {
     Loosely(WorkspaceAddress),
 }
 
-/// The workspace that `words` name, for a command that runs in `here`.
-pub fn named(tree: &Tree, words: &str, here: &Path) -> Result<Named, CmdError> {
+/// The name of the project that is called `called`, by that or by an alias. The daemon may still have workspaces of one
+/// that the fleet has no more.
+pub fn project_called(tree: &Tree, fleet: &Directory, called: &ProjectName) -> Option<ProjectName> {
+    let mut of_tree = tree.projects.iter().map(|it| &it.name);
+    of_tree
+        .find(|name| *name == called)
+        .or_else(|| fleet.project(called).map(|it| &it.name))
+        .cloned()
+}
+
+/// The workspace around `here`.
+pub fn workspace_around(tree: &Tree, here: &Path) -> Result<WorkspaceAddress, CmdError> {
+    // One whose end is unfinished may still have its worktrees, and asking again there goes on with it.
+    let around = workspaces_of(tree)
+        .filter(|it| it.archived_at.is_none() || it.unfinished.is_some())
+        .filter_map(|it| Some((it.directory.as_deref()?, it)))
+        .filter(|(directory, _)| here.starts_with(directory))
+        .max_by_key(|(directory, _)| directory.components().count());
+    let (_, workspace) = around.ok_or_raise(|| {
+        let here = here.display();
+        CmdError::failed(format!(
+            "`{here}` is in no workspace{}",
+            still_reading(tree)
+        ))
+    })?;
+    Ok(workspace.address.clone())
+}
+
+/// The workspace that `words` name, for a command that runs in `here`. An alias of a project in `fleet` works in an
+/// address.
+pub fn named(tree: &Tree, fleet: &Directory, words: &str, here: &Path) -> Result<Named, CmdError> {
     if words == "." {
-        // One whose end is unfinished may still have its worktrees, and asking again there goes on with it.
-        let around = workspaces_of(tree)
-            .filter(|it| it.archived_at.is_none() || it.unfinished.is_some())
-            .filter_map(|it| Some((it.directory.as_deref()?, it)))
-            .filter(|(directory, _)| here.starts_with(directory))
-            .max_by_key(|(directory, _)| directory.components().count());
-        let (_, workspace) = around.ok_or_raise(|| {
-            let here = here.display();
-            CmdError::failed(format!(
-                "`{here}` is in no workspace{}",
-                still_reading(tree)
-            ))
-        })?;
-        return Ok(Named::Exactly(workspace.address.clone()));
+        return workspace_around(tree, here).map(Named::Exactly);
     }
-    if let Ok(address) = words.parse() {
+    if let Ok(mut address) = words.parse::<WorkspaceAddress>() {
+        if let Some(project) = project_called(tree, fleet, &address.project) {
+            address.project = project;
+        }
         return Ok(Named::Exactly(address));
     }
     let wanted: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
@@ -186,6 +205,7 @@ mod tests {
 
     use super::*;
     use crate::cmd::workspace::list::tests::{tree_of, workspace};
+    use crate::local_daemon::fake::fleet_with;
 
     #[test]
     fn a_workspace_is_named_by_its_address_by_where_i_am_or_by_words_that_only_it_has() {
@@ -193,8 +213,9 @@ mod tests {
         inner.directory = Some("/git/kp/main/authz".into());
         inner.prompt = Some("Add the roles".into());
         let tree = tree_of(vec![workspace("kp/main"), inner]);
+        let fleet = fleet_with("kp", "platform");
         let named = |words: &str, here: &str| {
-            named(&tree, words, Path::new(here)).map_err(|error| error.to_string())
+            named(&tree, &fleet, words, Path::new(here)).map_err(|error| error.to_string())
         };
         let authz: WorkspaceAddress = "kp/authz".parse().unwrap();
 
@@ -207,6 +228,9 @@ mod tests {
             named("alias/gone", "/"),
             Ok(Named::Exactly("alias/gone".parse().unwrap()))
         );
+        for address in ["kp/authz", "platform/authz"] {
+            assert_eq!(named(address, "/"), Ok(Named::Exactly(authz.clone())));
+        }
         assert_eq!(named("ROLES add", "/"), Ok(Named::Loosely(authz)));
         assert_eq!(
             named("feat", "/"),
@@ -223,7 +247,7 @@ mod tests {
                 unfinished,
                 ..workspace("kp/old")
             };
-            named(&tree_of(vec![old]), ".", Path::new("/git/kp/old/src")).ok()
+            workspace_around(&tree_of(vec![old]), Path::new("/git/kp/old/src")).ok()
         };
         let not_ended = Unfinished {
             work: UnfinishedWork::Archiving,
@@ -231,10 +255,7 @@ mod tests {
         };
 
         assert_eq!(archived(None), None);
-        assert_eq!(
-            archived(Some(not_ended)),
-            Some(Named::Exactly("kp/old".parse().unwrap()))
-        );
+        assert_eq!(archived(Some(not_ended)), Some("kp/old".parse().unwrap()));
     }
 
     #[test]

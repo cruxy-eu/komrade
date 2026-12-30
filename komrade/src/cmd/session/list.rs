@@ -69,8 +69,8 @@ async fn sessions_of(
     words: &str,
     here: &Path,
 ) -> Result<SessionsOf, CmdError> {
-    let tree = daemon.tree().await?;
-    let workspace = named(&tree, words, here)?;
+    let (tree, fleet) = (daemon.tree().await?, daemon.fleet_directory().await?);
+    let workspace = named(&tree, &fleet, words, here)?;
     let (Named::Exactly(address) | Named::Loosely(address)) = &workspace;
     workspace_at(&tree, address)?;
     let mut sessions = daemon.session_list().await?.sessions;
