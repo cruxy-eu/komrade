@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, TimeDelta, Utc};
-use komrade_kernel::{MailMark, MessageId, SafehouseId};
+use komrade_kernel::{MailMark, MessageId, SafehouseId, SessionId};
 use komrade_walkie_talkie::{
     Actor, AddressBook, AddressesError, AgentProcess, Answer, Arrived, Body, CheckError, CheckMail,
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
@@ -321,6 +321,11 @@ impl Mail {
         }
     }
 
+    /// What is known for `wait` of the agent of `session` without reading any mail.
+    pub fn waits_to_wake(&mut self, session: &SessionId, wait: &WaitToWake) -> KnownWake {
+        self.walkie_talkie.waits_to_wake(session, wait, self.now)
+    }
+
     /// Asks for an agent that rests, as a daemon does.
     pub async fn wait_to_wake(
         &mut self,
@@ -330,7 +335,7 @@ impl Mail {
         let Actor::Session { id, .. } = &actor else {
             panic!("only a session has an agent");
         };
-        let addresses = match self.walkie_talkie.waits_to_wake(id, &wait, self.now) {
+        let addresses = match self.waits_to_wake(id, &wait) {
             KnownWake::LetGo => return Ok(Wake::LetGo),
             KnownWake::Nothing => return Ok(Wake::NotYet),
             KnownWake::NotKnown { addresses } => addresses,

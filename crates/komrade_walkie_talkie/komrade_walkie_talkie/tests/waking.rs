@@ -265,6 +265,24 @@ async fn a_daemon_that_starts_leaves_time_to_ask_and_then_knows_who_cannot_be_wo
 }
 
 #[tokio::test]
+async fn who_waits_and_who_cannot_be_woken_is_said_while_other_mail_is_read() {
+    let mut mail = Mail::new();
+    let rests = resting("conversation-1", mail.now);
+    let (ticket, reads) = mail.asked(agent(API), Request::Check(checking("a")));
+    assert!(matches!(reads.as_slice(), [Output::Load { .. }]));
+
+    let last = mail.waits_to_wake(&MAIN.into(), &waits(2));
+    assert!(matches!(last, KnownWake::NotKnown { .. }));
+    let before = mail.waits_to_wake(&MAIN.into(), &waits(1));
+    assert_eq!(before, KnownWake::LetGo);
+    mail.wait(1);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), Some(rests.since));
+
+    let answers = mail.carry_out(reads).await;
+    assert!(matches!(answers.as_slice(), [(of, _)] if *of == ticket));
+}
+
+#[tokio::test]
 async fn a_note_is_not_worth_a_turn() {
     let mut mail = Mail::new();
     wake(&mut mail, 1).await;
@@ -325,11 +343,7 @@ async fn the_one_that_began_last_waits_and_those_before_it_are_let_go() {
 #[tokio::test]
 async fn without_mail_nothing_is_read_until_some_arrives() {
     let mut mail = Mail::new();
-    let known = |mail: &mut Mail| {
-        let now = mail.now;
-        mail.walkie_talkie
-            .waits_to_wake(&MAIN.into(), &waits(1), now)
-    };
+    let known = |mail: &mut Mail| mail.waits_to_wake(&MAIN.into(), &waits(1));
     assert!(matches!(known(&mut mail), KnownWake::NotKnown { .. }));
 
     wake(&mut mail, 1).await;
