@@ -102,6 +102,7 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   The control server then takes the process at the other end of the socket, and asks `Proofs` whether an agent of a session is that process or one above it: such a request comes from that session.
   When that cannot be found out, the request is refused.
   The [questions](../domains/questions.md) say so, because an agent would otherwise answer itself.
+  Review says so too, because an agent would otherwise write [stamps](../domains/reviewing.md#stamps) for another one in my name.
   **It does not see everything**, so an answer without a token is likely to be mine, and is never proven to be:
   - An agent that types through tmux, into a shell of mine or into a session that it makes there.
     The parent of that is the tmux server, and no harm need be meant.
@@ -488,19 +489,29 @@ For looking at changes, in the first milestone:
 | `unmark-seen` | Removes the seen mark. | The seen mark it removed. | The change is not known. |
 | `mark-viewed`, `unmark-viewed` | Sets or removes the [viewed mark](../domains/reviewing.md#viewed-mark) of a file. | Whether the file was viewed before. | The change or the file is not known. |
 
-For reviews, in the second milestone:
+For reviews, in the second milestone.
+`add-comment`, `change-comment`, `delete-comment`, `restore-comment`, `resolve-thread`, `reopen-thread`, `take-comments-to-send` and `end-sending` are built, for comments on code, and the others are not:
+
+- **They are mine.** A session is refused, until [step 23](../plan.md#23-reviews) has it resolve a thread.
+  A session can read what I wrote through the live state of the change, as it can read all of review: no command shows that to an agent, and nothing in it is a secret.
+- **A stamp of a kind that a client does not know** reads as unknown, and the rest of the change stays.
+- **A comment and a thread each have a number of their own** within the change. What changes a comment names the comment, and resolving and opening again name the thread, however many comments it will have.
+- **They share one error**, with a word for each case, because most of the cases can come of each of them.
+  Beside what the table says: what I wrote could not be read, or could not be kept, and then nothing was done.
+- **A thread travels whole**, with the code that it was written on, so that `restore-comment` can hand it back after a restart of komrade.
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it [changes that one or takes its place](../domains/reviewing.md#stamps). | The thread, and the comment that was there as it was before. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp and no text. |
 | `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. |
 | `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
-| `reply`, `reopen-thread` | Answers a thread, or opens it again. | The thread. | The thread is not known. |
+| `reply` | Answers a thread. | The thread. | The thread is not known. |
+| `reopen-thread` | [Asks again](../domains/reviewing.md#stamps) for what a resolved thread asked for: with a new thread on the same place, while the old one stays resolved. Asked twice, the same. | The new thread, and the comment that was there as it was before. | The thread is not known, or is not resolved. Its file cannot be read. |
 | `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. For a session: it was not sent. One that is on its way was. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. It reads, and changes nothing. | The text. | The change or the review is not known. |
 | `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, its files are not there or one of them cannot be read, or its request was used by the last one that ended, and then nothing was taken. |
-| `end-sending` | Says how the sending of a request [ended](../domains/reviewing.md#sending-stamps): `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or without one when the mail says that it was sent and is damaged, or `refused`. | The comments, as they stand now. Asked twice, the same. | The change or the request is not known. |
+| `end-sending` | Says how the sending of a request [ended](../domains/reviewing.md#sending-stamps): `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or without one when the mail says that it was sent and is damaged, or `refused`. | The comments, as they stand now. Asked twice, the same. When one client says `refused` and another one `sent`, they were sent, and do not go again. | The change or the request is not known. Another client ended it in another way: it said `sent`, or the comments say something else or are on their way again since. |
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
 Every operation but `read-item-text` and `read-file` names a change by its repository and its branch.
@@ -668,7 +679,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and what is new in them. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
 | `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
-| `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). |
+| `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). Also when only a place is another one. Or that they are not read yet, or could not be read. Nothing is said of what is still being kept. |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
 
 - **Following a change is what makes review work on it.**

@@ -204,6 +204,10 @@ impl Proofs for FakeProofs {
             address: address_of(session),
         })
     }
+
+    async fn who_runs(&self, _: u32) -> Result<Option<Actor>, NotProven> {
+        Ok(None)
+    }
 }
 
 impl FeatureServer for FakeSessions {

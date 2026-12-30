@@ -77,6 +77,28 @@ pub struct Stamp {
     pub sentence: String,
 }
 
+/// Why a stamp cannot have a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StampError {
+    #[error("the sentence of a stamp has at most {most} characters, and this one has {given}")]
+    TooLong { most: usize, given: usize },
+}
+
+impl Stamp {
+    /// As many characters as its sentence has at most.
+    pub const LONGEST: usize = 500;
+
+    /// A stamp that was set before, with the sentence that it had then.
+    pub fn with_sentence(kind: StampKind, sentence: String) -> Result<Self, StampError> {
+        let given = sentence.chars().count();
+        if given > Self::LONGEST {
+            let most = Self::LONGEST;
+            return Err(StampError::TooLong { most, given });
+        }
+        Ok(Self { kind, sentence })
+    }
+}
+
 impl From<StampKind> for Stamp {
     fn from(kind: StampKind) -> Self {
         Self {
@@ -218,6 +240,15 @@ mod tests {
         let too_long = Words::new(&"x".repeat(given), Given::Spoken);
         let most = Words::LONGEST;
         assert_eq!(too_long, Err(WordsError::TooLong { most, given }));
+    }
+
+    #[test]
+    fn a_stamp_that_comes_back_has_no_sentence_without_an_end() {
+        let with = |length| Stamp::with_sentence(StampKind::Bad, "x".repeat(length));
+        let most = Stamp::LONGEST;
+        assert!(with(most).is_ok());
+        let given = most + 1;
+        assert_eq!(with(given), Err(StampError::TooLong { most, given }));
     }
 
     #[test]

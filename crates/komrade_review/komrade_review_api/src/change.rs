@@ -7,7 +7,7 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
-use crate::{PullRequest, ReadState, Review, Source, Timestamp, Unread};
+use crate::{PullRequest, ReadState, Review, Source, Threads, Timestamp, Unread};
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +49,9 @@ pub struct ChangeContent {
     pub state: Option<ReadState>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
+    /// What I wrote on its code.
+    #[serde(default)]
+    pub threads: Threads,
 }
 
 /// The heads of a change: each place that says which commit it is at.
@@ -215,6 +218,8 @@ pub enum ContentChange {
     FilesChanged(ChangeFiles),
     /// What the heads of the change are now, and how I stand with it, beside them and not among them.
     HeadsChanged(HeadsNow),
+    /// What I wrote on the code of the change, with where each thread is now.
+    ThreadsChanged { threads: Threads },
     /// The change is not known any more: no checkout has its branch, and no forge an open pull request of it.
     /// Nothing comes after it until it is known again, and then each part comes whole.
     Left,
@@ -230,6 +235,7 @@ impl ChangeContent {
                 self.heads = heads;
                 self.state = state;
             }
+            ContentChange::ThreadsChanged { threads } => self.threads = threads,
             ContentChange::Left => *self = Self::default(),
         }
     }

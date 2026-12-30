@@ -33,6 +33,7 @@
 //! The mapping to the wire is sans-IO code.
 
 mod context;
+mod drafts;
 mod server;
 mod wire;
 

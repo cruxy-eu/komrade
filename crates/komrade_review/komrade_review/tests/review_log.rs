@@ -3,9 +3,10 @@
 use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, FileHash, Given, NewComment,
-    OldLines, Places, ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts, Says, SendingEnded,
-    Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
+    ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError, FileHash, Given,
+    NewComment, OldLines, Places, ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts, Says,
+    SendingEnded, Sits, Stamp, StampKind, Stands, TakeError, Thread, ThreadId, Timestamp, ToSend,
+    Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -92,6 +93,10 @@ impl Draft {
             new: NEW.to_owned(),
             patch: PATCH.parse().unwrap(),
         }
+    }
+
+    fn thread(&self, comment: CommentId) -> ThreadId {
+        self.log.thread_of(comment).unwrap().id
     }
 
     fn sits(&self, anchor: &Anchor, written_in: FileSides<FileHash>) -> Sits {
@@ -300,7 +305,9 @@ fn what_was_sent_or_is_on_its_way_does_not_change() {
         draft.log.delete(comment, &mut draft.places),
         Err(on_its_way.clone())
     );
-    let resolved = draft.log.resolve(comment, ResolvedBy::Me, now());
+    let resolved = draft
+        .log
+        .resolve(draft.thread(comment), ResolvedBy::Me, now());
     assert_eq!(resolved, Err(on_its_way));
 
     draft.end(1, SendingEnded::Sent { message: None });
@@ -330,6 +337,49 @@ fn what_is_on_its_way_is_taken_again_until_it_ended() {
             .log
             .end_sending(&request(9), SendingEnded::Refused, &mut draft.places, now());
     assert!(unknown.is_err());
+}
+
+#[test]
+fn what_was_sent_by_one_window_and_refused_for_the_other_was_sent() {
+    let sent = || SendingEnded::Sent { message: None };
+    let otherwise = Err(EndError::EndedOtherwise {
+        request: request(1),
+    });
+    let end = |draft: &mut Draft, how| {
+        let places = &mut draft.places;
+        draft.log.end_sending(&request(1), how, places, now())
+    };
+
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    draft.take(1).unwrap();
+    draft.end(1, SendingEnded::Refused);
+    let threads = end(&mut draft, sent()).unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(draft.stands(comment), Some(Stands::Sent));
+    assert_eq!(draft.take(2), Err(TakeError::NothingToSend));
+    assert_eq!(end(&mut draft, SendingEnded::Refused), otherwise);
+    assert_eq!(end(&mut draft, sent()), Ok(threads));
+
+    // It says something else since, and that was not sent.
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    draft.take(1).unwrap();
+    draft.end(1, SendingEnded::Refused);
+    draft
+        .log
+        .change_comment(comment, words("x"), &draft.places)
+        .unwrap();
+    assert_eq!(end(&mut draft, sent()), otherwise);
+    assert_eq!(draft.stands(comment), Some(Stands::NotSent));
+
+    // It is on its way again.
+    let mut draft = Draft::new();
+    draft.stamp(data(), StampKind::Bad);
+    draft.take(1).unwrap();
+    draft.end(1, SendingEnded::Refused);
+    draft.take(2).unwrap();
+    assert_eq!(end(&mut draft, sent()), otherwise);
 }
 
 #[test]
@@ -464,14 +514,22 @@ fn a_comment_is_resolved_once_it_was_sent() {
     let mut draft = Draft::new();
     let comment = draft.stamp(data(), StampKind::Bad);
     let not_sent = Err(CommentError::NotSent { comment });
-    assert_eq!(draft.log.resolve(comment, agent(), now()), not_sent);
+    assert_eq!(
+        draft.log.resolve(draft.thread(comment), agent(), now()),
+        not_sent
+    );
     draft.sent(1);
 
-    let resolved = draft.log.resolve(comment, agent(), now()).unwrap();
+    let resolved = draft
+        .log
+        .resolve(draft.thread(comment), agent(), now())
+        .unwrap();
     assert_eq!(resolved.resolved.as_ref().unwrap().by, agent());
     // Who did it first stays.
     let later = now() + TimeDelta::hours(1);
-    let again = draft.log.resolve(comment, ResolvedBy::Me, later);
+    let again = draft
+        .log
+        .resolve(draft.thread(comment), ResolvedBy::Me, later);
     assert_eq!(again, Ok(resolved));
 }
 
@@ -481,7 +539,10 @@ fn a_session_that_resolves_what_is_on_its_way_says_that_it_arrived() {
     let one = draft.stamp(data(), StampKind::Bad);
     let other = draft.stamp(Sided::New(line(3)), StampKind::Bad);
     draft.take(1).unwrap();
-    draft.log.resolve(one, agent(), now()).unwrap();
+    draft
+        .log
+        .resolve(draft.thread(one), agent(), now())
+        .unwrap();
 
     assert_eq!(draft.stands(one), Some(Stands::Resolved));
     assert_eq!(draft.stands(other), Some(Stands::OnItsWay));
@@ -555,9 +616,15 @@ fn keep_is_resolved_once_all_that_it_was_sent_with_is() {
     let why = draft.stamp(Sided::New(line(1)), StampKind::Why);
     draft.sent(1);
 
-    draft.log.resolve(bad, agent(), now()).unwrap();
+    draft
+        .log
+        .resolve(draft.thread(bad), agent(), now())
+        .unwrap();
     assert_eq!(draft.stands(keep), Some(Stands::Sent));
-    draft.log.resolve(why, ResolvedBy::Me, now()).unwrap();
+    draft
+        .log
+        .resolve(draft.thread(why), ResolvedBy::Me, now())
+        .unwrap();
     assert_eq!(draft.stands(keep), Some(Stands::Resolved));
 }
 
@@ -566,19 +633,30 @@ fn what_was_resolved_and_not_done_is_asked_for_again() {
     let mut draft = Draft::new();
     let old = draft.stamp(data(), StampKind::Rename);
     let open = CommentError::NotResolved { comment: old };
-    let again = draft.log.ask_again(old, &mut draft.places, now());
+    let again = draft
+        .log
+        .ask_again(draft.thread(old), &mut draft.places, now());
     assert_eq!(again, Err(open));
     draft.sent(1);
-    draft.log.resolve(old, agent(), now()).unwrap();
+    draft
+        .log
+        .resolve(draft.thread(old), agent(), now())
+        .unwrap();
     let meanwhile = draft.stamp(data(), StampKind::Bad);
 
-    let again = draft.log.ask_again(old, &mut draft.places, now()).unwrap();
+    let again = draft
+        .log
+        .ask_again(draft.thread(old), &mut draft.places, now())
+        .unwrap();
     assert_eq!(again.before.unwrap().comment.id, meanwhile);
     assert_eq!(draft.stands(old), Some(Stands::Resolved));
     assert_eq!(draft.stands(CommentId(3)), Some(Stands::NotSent));
     let text = draft.take(2).unwrap();
     // It is asked for once.
-    let twice = draft.log.ask_again(old, &mut draft.places, now()).unwrap();
+    let twice = draft
+        .log
+        .ask_again(draft.thread(old), &mut draft.places, now())
+        .unwrap();
     assert_eq!(twice.thread.comment.id, CommentId(3));
     assert!(
         text.contains("3. RENAME, again: 1 was resolved, and this is not done  src/a.rs"),
@@ -740,7 +818,10 @@ fn a_log_is_made_again_from_its_parts_and_from_no_others() {
     let mut draft = Draft::new();
     let sent = draft.stamp(data(), StampKind::Bad);
     draft.sent(1);
-    draft.log.resolve(sent, agent(), now()).unwrap();
+    draft
+        .log
+        .resolve(draft.thread(sent), agent(), now())
+        .unwrap();
     draft.stamp(Sided::New(line(3)), StampKind::Why);
     draft.take(2).unwrap();
     let parts = draft.log.parts();

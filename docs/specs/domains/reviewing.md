@@ -415,6 +415,7 @@ Reply once when you are through: what the stamps ask you to say, and which ones 
 - **The app carries it in three steps**: it takes the comments from review (`take-comments-to-send`), sends their text to the address with the request, and tells review how that ended (`end-sending`).
   They were sent, in which message, or the mail refused them, and then they count as not sent again.
   A refused one becomes one comment with the one that its place got meanwhile when they are a stamp and words, and both stay when a stamp or words would be lost.
+  When one window learned that it was refused and another one sent it after that, it was sent, and does not go again.
 - **When the app does not learn how it ended, nothing ended.**
   It quit in between, or the mail says that it may have been sent.
   The comments stay on their way, and the next `⇧T` sends the same again, which makes no second message.

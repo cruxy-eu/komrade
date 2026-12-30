@@ -44,7 +44,9 @@ pub use change::ChangeId;
 pub use changes::StackPlace;
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
 pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
-pub use content::{ChangeContent, ChangeHeads, ChangeSummary, ChangeUpdate, HeadAt};
+pub use content::{
+    ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
+};
 pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
 pub use drafts::{
     DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, ReviewLogNotLoaded,
@@ -68,12 +70,12 @@ pub use pull_request::{
 pub use request::{Answer, MarkError, RefreshError, Request, Ticket};
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
-    Changed, Comment, CommentError, CommentId, Ended, FileHash, FileHashError, NewComment,
-    NoSuchRequest, OldLines, Places, Resolved, ResolvedBy, ReviewLog, ReviewLogError,
-    ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
+    Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
+    NewComment, OldLines, Places, Resolved, ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts,
+    Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
 };
 pub use source::{Source, SourceStatus};
-pub use stamp::{Given, Says, Stamp, StampKind, Words, WordsError};
+pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError,
     ReviewStore, ReviewStoreError, ReviewStores,
