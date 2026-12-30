@@ -21,8 +21,9 @@ use crate::content::{
 };
 use crate::contracts::{ContentError, FeedError, FetchError, ReadError};
 use crate::drafts::{
-    About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
-    KnownChange, ListedReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
+    About, DiffNotSaved, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead,
+    KeptReviewLog, KnownChange, ListedReviewLogs, ReviewLogNotLoaded, ReviewLogNotSaved,
+    WithoutFiles,
 };
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -33,6 +34,7 @@ use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
     TitleSearch, TitleWords, TitlesKnown,
 };
+use crate::kept_diff::KeptDiff;
 use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -42,7 +44,7 @@ use crate::request::{Answer, RefreshError, Request, Ticket};
 use crate::review_log::{Caller, Places, ReviewLog};
 use crate::source::{Source, SourceStatus};
 use crate::stores::LoadedChangeMarks;
-use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
+use crate::vocabulary::{CommitId, DiffState, ForgeHost, PullRequestNumber, SourceId, Timestamp};
 
 use self::comparing::Comparison;
 use self::marking::{AboutSeen, KeptMarks};
@@ -57,6 +59,7 @@ pub struct ReviewConfig {
     texts: TextLimits,
     keep_marks: chrono::TimeDelta,
     longest_message: usize,
+    largest_diff: usize,
 }
 
 impl ReviewConfig {
@@ -79,6 +82,9 @@ impl ReviewConfig {
     /// has a time of its own.
     pub const CHECKED_AT_ONCE: usize = 50;
 
+    /// The most bytes of a diff that review keeps for a finished review, until someone sets it.
+    pub const LARGEST_DIFF: usize = 16 * 1024 * 1024;
+
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
@@ -88,6 +94,7 @@ impl ReviewConfig {
             texts: TextLimits::default(),
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
             longest_message: usize::MAX,
+            largest_diff: Self::LARGEST_DIFF,
         }
     }
 
@@ -117,6 +124,13 @@ impl ReviewConfig {
     #[must_use]
     pub fn with_messages_up_to(mut self, bytes: usize) -> Self {
         self.longest_message = bytes;
+        self
+    }
+
+    /// The same, keeping no diff of more than `bytes` for a finished review. The review is finished all the same.
+    #[must_use]
+    pub fn with_diffs_up_to(mut self, bytes: usize) -> Self {
+        self.largest_diff = bytes;
         self
     }
 
@@ -293,7 +307,7 @@ pub enum Input {
         log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
     },
     /// Which review logs the store keeps, once, when review starts.
-    ReviewLogsListed { logs: Vec<ListedReviewLog> },
+    ReviewLogsListed(ListedReviewLogs),
     /// It could not be read which review logs are kept.
     ReviewLogsNotListed,
     /// The store kept what it was [handed](Output::SaveReviewLog) of `change`, or could not.
@@ -301,6 +315,26 @@ pub enum Input {
         change: ChangeId,
         saved: Result<(), ReviewLogNotSaved>,
     },
+    /// The marks of `change` are kept as they were [handed over](Output::SaveChangeMarks), with the seen mark at `seen`,
+    /// or [removed](Output::RemoveChangeMarks), and then it has none.
+    ChangeMarksKept {
+        change: ChangeId,
+        seen: Option<CommitRange>,
+    },
+    /// The clones read what `change` holds at `range`, as they were [asked](Output::ReadDiff).
+    DiffRead {
+        change: ChangeId,
+        range: CommitRange,
+        diff: Result<ChangeDiff, ReadError>,
+    },
+    /// The store kept the diff `state` that it was [handed](Output::SaveDiff) for `change`, or could not.
+    DiffSaved {
+        change: ChangeId,
+        state: DiffState,
+        saved: Result<(), DiffNotSaved>,
+    },
+    /// The diffs that are kept, as the store was [asked](Output::ListDiffs).
+    DiffsListed { diffs: Vec<DiffState> },
     /// The clones read the files that they were [asked](Output::ReadFiles) for: every one, or why it was not read.
     FilesRead {
         change: ChangeId,
@@ -450,6 +484,22 @@ pub enum Output {
     /// Keep this review log in place of the one that is kept of its change, and say how that went as
     /// [`Input::ReviewLogSaved`]: until then nobody is told that it is there.
     SaveReviewLog(Box<ReviewLog>),
+    /// Read what `change` holds at `range` in review's clone, for a review that is made on it, and hand it back as
+    /// [`Input::DiffRead`].
+    ReadDiff {
+        change: ChangeId,
+        range: CommitRange,
+    },
+    /// Keep this diff for a review of `change`, and say how that went as [`Input::DiffSaved`]: the review is not finished
+    /// before.
+    SaveDiff {
+        change: ChangeId,
+        diff: Box<KeptDiff>,
+    },
+    /// Say which diffs are kept, as [`Input::DiffsListed`]. When they cannot be listed, nothing is removed.
+    ListDiffs,
+    /// Remove this diff: no review names it.
+    RemoveDiff(DiffState),
     /// Keep with the review log of a change since when that is gone, or that it is back.
     NoteReviewLogGone(KeptReviewLog),
     /// The change is gone for good: remove what is kept of what I wrote about it, but for [its last
@@ -953,13 +1003,50 @@ impl Review {
             Input::ReviewLogLoaded { change, log } => {
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
+                self.set_owed_seen_mark(&change, &mut outputs);
             }
             Input::ReviewLogsNotListed => self.drafts.not_listed(),
-            Input::ReviewLogsListed { logs } => self.drafts.listed(logs, &mut outputs),
+            Input::ReviewLogsListed(logs) => self.drafts.listed(logs, &mut outputs),
             Input::ReviewLogSaved { change, saved } => {
+                // The seen mark and the event come after the log, and before I hear that it is finished.
+                if let (Ok(()), Some(review)) = (saved, self.drafts.finishing(&change)) {
+                    let reviewed = ReviewEvent::ChangeReviewed {
+                        change: change.clone(),
+                        head: review.on.head.clone(),
+                        verdict: review.verdict,
+                        at: review.finished_at,
+                    };
+                    let seen = review.on.clone();
+                    self.mark_reviewed(&change, seen, &mut outputs);
+                    outputs.push(Output::Emit(reviewed));
+                }
                 let about = about(&self.config, &self.contents, &self.files, &change);
                 self.drafts.saved(&change, saved, &about, now, &mut outputs);
             }
+            Input::ChangeMarksKept { change, seen } => {
+                self.marks_kept(&change, seen.as_ref());
+                let about = about(&self.config, &self.contents, &self.files, &change);
+                self.drafts.go_on(&change, &about, now, &mut outputs);
+            }
+            Input::DiffRead {
+                change,
+                range,
+                diff,
+            } => {
+                let about = about(&self.config, &self.contents, &self.files, &change);
+                self.drafts
+                    .diff_read(&change, &range, diff, &about, now, &mut outputs);
+            }
+            Input::DiffSaved {
+                change,
+                state,
+                saved,
+            } => {
+                let about = about(&self.config, &self.contents, &self.files, &change);
+                self.drafts
+                    .diff_saved(&change, &state, saved, &about, now, &mut outputs);
+            }
+            Input::DiffsListed { diffs } => self.drafts.diffs_listed(diffs, &mut outputs),
             Input::FilesRead {
                 change,
                 range,
@@ -2382,5 +2469,6 @@ fn about<'a>(
             None => format!("{name}, branch {}", change.branch),
         },
         longest_message: config.longest_message,
+        largest_diff: config.largest_diff,
     }
 }

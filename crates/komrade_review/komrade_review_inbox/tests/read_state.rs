@@ -9,7 +9,8 @@ mod common;
 
 use common::{HEAD, Outline, Scene};
 use komrade_review::{
-    ChangeHead, CommitId, Input, KeptReviewLog, ListedReviewLog, Request, Ticket,
+    ChangeHead, CommitId, Input, KeptReviewLog, ListedReviewLog, ListedReviewLogs, Request,
+    ReviewLogSummary, Ticket,
 };
 use komrade_review_inbox::{RowId, StatedRow};
 
@@ -130,8 +131,18 @@ fn a_row_says_how_many_threads_wait_for_me_and_is_not_unread_for_that() {
         change: one,
         gone_since: None,
     };
-    let logs = vec![ListedReviewLog { log, answered: 2 }];
-    desk.handle(Input::ReviewLogsListed { logs }, scene.at(3));
+    let says = ReviewLogSummary {
+        answered: 2,
+        ..ReviewLogSummary::default()
+    };
+    let logs = ListedReviewLogs {
+        logs: vec![ListedReviewLog {
+            log,
+            says: Some(says),
+        }],
+        nameless: 0,
+    };
+    desk.handle(Input::ReviewLogsListed(logs), scene.at(3));
 
     let outline = Outline(desk.counted(ChangeHead::Pushed)).to_string();
     assert!(

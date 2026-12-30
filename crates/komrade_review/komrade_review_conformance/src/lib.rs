@@ -11,12 +11,13 @@ mod examples;
 use komrade_review::{
     ChangeMarksStore, DiffStore, FeedError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog,
     KnownContent, KnownContentStore, KnownPullRequests, KnownPullRequestsStore, ListedReviewLog,
-    LoadedChangeMarks, PullRequestId, PullRequestNumber, ReviewLog, ReviewLogParts, ReviewStore,
-    ReviewStores, SourceStatus,
+    ListedReviewLogs, LoadedChangeMarks, MarkOfTheLast, PullRequestId, PullRequestNumber,
+    ReviewLog, ReviewLogParts, ReviewLogSummary, ReviewStore, ReviewStores, SourceStatus,
 };
 
 use examples::{
-    change, content, marks, moment, pull_request, sending, threads, whole_pull_request,
+    change, content, marks, moment, pull_request, reviews, sending, state, threads,
+    whole_pull_request,
 };
 
 const FORGE: &str = "example.com";
@@ -199,13 +200,17 @@ async fn the_marks_of_each_change_are_kept_until_they_are_removed<T: StoresUnder
     assert_eq!(store.load().await.expect("loaded"), of(vec![last]));
 }
 
-/// The log of the change of `branch`, with threads, whose last thread and last comment had the number `last`.
+/// The log of the change of `branch`, with threads, whose last thread had the number `last`. Its last comment had another
+/// one, so that no store takes one for the other.
 fn log(branch: &str, last: u32) -> ReviewLog {
     let parts = ReviewLogParts {
         change: change(branch),
         last_thread: last,
-        last_comment: last,
+        last_comment: last + 10,
+        last_review: 3,
         threads: threads(),
+        reviews: reviews(),
+        mark_of_the_last: MarkOfTheLast::Owed,
         sending: Some(sending()),
         ended: None,
     };
@@ -216,7 +221,7 @@ async fn the_log_of_each_change_is_kept_until_it_is_emptied<T: StoresUnderTest>(
     let under_test = T::new().await;
     let store = under_test.stores().review_logs();
     let (first, last, other) = (log("one", 4), log("one", 5), log("two", 4));
-    assert_eq!(store.list().await, Ok(Vec::new()));
+    assert_eq!(store.list().await, Ok(ListedReviewLogs::default()));
     assert_eq!(store.load(first.change()).await, Ok(None));
 
     for log in [&first, &other, &last] {
@@ -246,26 +251,45 @@ async fn since_when_a_change_is_gone_stands_next_to_its_log<T: StoresUnderTest>(
         gone_since,
     };
     let gone = of(Some(moment(0)));
-    let listed = |log, answered| Ok(vec![ListedReviewLog { log, answered }]);
+    let nothing = || Ok(ListedReviewLogs::default());
+    let listed = |log, says| {
+        Ok(ListedReviewLogs {
+            logs: vec![ListedReviewLog {
+                log,
+                says: Some(says),
+            }],
+            nameless: 0,
+        })
+    };
+    // One of two reviews names its diff, and the other one had too large a one.
+    let says = || ReviewLogSummary {
+        answered: 1,
+        diffs: [state()].into(),
+        mark_of_the_last: MarkOfTheLast::Owed,
+    };
 
     store.note_gone(&gone).await.expect("noted");
-    assert_eq!(store.list().await, Ok(Vec::new()), "no log is kept of it");
+    assert_eq!(store.list().await, nothing(), "no log is kept of it");
 
     store.save(&log("one", 4)).await.expect("saved");
-    assert_eq!(store.list().await, listed(of(None), 1));
+    assert_eq!(store.list().await, listed(of(None), says()));
     store.note_gone(&gone).await.expect("noted");
     store.save(&log("one", 5)).await.expect("saved");
     assert_eq!(
         store.list().await,
-        listed(gone.clone(), 1),
+        listed(gone.clone(), says()),
         "saving leaves it"
     );
     store.note_gone(&of(None)).await.expect("noted");
-    assert_eq!(store.list().await, listed(of(None), 1));
+    assert_eq!(store.list().await, listed(of(None), says()));
 
     store.note_gone(&gone).await.expect("noted");
     store.empty(&gone.change).await.expect("emptied");
-    assert_eq!(store.list().await, listed(of(None), 0), "nothing is gone");
+    assert_eq!(
+        store.list().await,
+        listed(of(None), ReviewLogSummary::default()),
+        "nothing is gone"
+    );
 }
 
 async fn a_diff_is_kept_once_under_its_state_until_it_is_removed<T: StoresUnderTest>() {
@@ -274,6 +298,7 @@ async fn a_diff_is_kept_once_under_its_state_until_it_is_removed<T: StoresUnderT
     let of = |patches: &[&str]| KeptDiff::new(patches.iter().map(ToString::to_string).collect());
     let one = of(&["+\"one\"\n", "-two\r\n\\ No newline at end of file\n"]);
     let (other, nothing) = (of(&["+one\n"]), of(&[]));
+    assert_eq!(store.list().await, Ok(Vec::new()));
     assert_eq!(store.load(one.state()).await, Ok(None));
 
     for diff in [&one, &other, &nothing, &one] {
@@ -282,6 +307,12 @@ async fn a_diff_is_kept_once_under_its_state_until_it_is_removed<T: StoresUnderT
     for diff in [&one, &other, &nothing] {
         assert_eq!(store.load(diff.state()).await, Ok(Some(diff.clone())));
     }
+
+    let mut listed = store.list().await.expect("listed");
+    listed.sort_by(|one, two| one.as_str().cmp(two.as_str()));
+    let mut kept = [&one, &other, &nothing].map(|it| it.state().clone());
+    kept.sort_by(|one, two| one.as_str().cmp(two.as_str()));
+    assert_eq!(listed, kept, "each once");
 
     for _ in 0..2 {
         let removed = store.remove(one.state()).await;

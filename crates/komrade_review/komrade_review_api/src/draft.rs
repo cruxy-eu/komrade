@@ -266,6 +266,13 @@ pub enum DraftError {
     OnItsWay { comment: u32 },
     #[error("comment {comment} was sent, so it does not change any more")]
     WasSent { comment: u32 },
+    #[error("comment {comment} is of a review that is finished, so it does not change any more")]
+    IsFinished { comment: u32 },
+    /// A review that asks for something has to say what.
+    #[error("only an approval says enough without a word. Write one, or put a stamp on the code")]
+    SaysNothing,
+    #[error("the code that the review is about, up to `{head}`, cannot be read any more")]
+    DiffNotRead { head: String },
     #[error("comment {comment} was not sent, so nobody resolves it or replies to it")]
     NotSent { comment: u32 },
     /// A session asked to resolve it, or to reply.

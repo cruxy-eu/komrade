@@ -8,8 +8,9 @@ use komrade_review::{
     ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, DiffState, DiffStore,
     DiffStoreError, ForgeHost, KeptContent, KeptDiff, KeptReviewLog, KnownContent,
     KnownContentStore, KnownContentStoreError, KnownPullRequests, KnownPullRequestsStore,
-    KnownPullRequestsStoreError, ListedReviewLog, LoadedChangeMarks, PullRequestId, ReviewLog,
-    ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
+    KnownPullRequestsStoreError, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks,
+    PullRequestId, ReviewLog, ReviewLogSummary, ReviewStore, ReviewStoreError, ReviewStores,
+    Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -311,6 +312,10 @@ impl MemoryDiffStore {
 }
 
 impl DiffStore for MemoryDiffStore {
+    async fn list(&self) -> Result<Vec<DiffState>, DiffStoreError> {
+        Ok(self.held()?.keys().cloned().collect())
+    }
+
     async fn load(&self, state: &DiffState) -> Result<Option<KeptDiff>, DiffStoreError> {
         Ok(self.held()?.get(state).cloned())
     }
@@ -363,16 +368,19 @@ impl MemoryReviewStore {
 }
 
 impl ReviewStore for MemoryReviewStore {
-    async fn list(&self) -> Result<Vec<ListedReviewLog>, ReviewStoreError> {
+    async fn list(&self) -> Result<ListedReviewLogs, ReviewStoreError> {
         let held = self.held()?;
         let logs = held.iter().map(|(change, kept)| ListedReviewLog {
             log: KeptReviewLog {
                 change: change.clone(),
                 gone_since: kept.gone_since,
             },
-            answered: kept.log.answered_threads(),
+            says: Some(ReviewLogSummary::of(&kept.log)),
         });
-        Ok(logs.collect())
+        Ok(ListedReviewLogs {
+            logs: logs.collect(),
+            nameless: 0,
+        })
     }
 
     async fn note_gone(&self, log: &KeptReviewLog) -> Result<(), ReviewStoreError> {

@@ -55,8 +55,8 @@ pub use contracts::{
     Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed, ReadError,
 };
 pub use drafts::{
-    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, ListedReviewLog,
-    ReviewLogNotLoaded, ReviewLogNotSaved,
+    DiffNotSaved, DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog,
+    ListedReviewLog, ListedReviewLogs, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary,
 };
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
@@ -89,9 +89,10 @@ pub use request::{
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Caller, Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    NamedThread, NewComment, OldLines, Places, Reply, ReplyBy, ReplyWaits, Resolved, ResolvedBy,
-    ReviewLog, ReviewLogError, ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands,
-    TakeError, Thread, ThreadId, ToSend,
+    FinishError, FinishedReview, MarkOfTheLast, NamedThread, NewComment, OldLines, Places, Reply,
+    ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
+    ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread, ThreadId, ToSend,
+    Verdict,
 };
 pub use source::{Source, SourceStatus};
 pub use stamp::{

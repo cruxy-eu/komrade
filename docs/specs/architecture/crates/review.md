@@ -60,6 +60,8 @@ The sketch shows the shape of the interface, not its final names.
 | `HeadsListed` | Review's clones: the heads that the clone of a repository keeps. |
 | `Compared` | The edge: what is new in the files of a change since its seen mark, or that its clone lost what I saw. |
 | `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. A log that could not be loaded is not taken for an empty one, so nothing is written over it, and neither over marks that could not be read. |
+| `DiffRead` | Review's clones: what a change holds between the two commits that a review is made on, or why it was not read. |
+| `DiffSaved`, `DiffsListed`, `ChangeMarksKept` | The stores: whether the diff of a review is kept, which are, and with which seen mark the marks of a change are kept. |
 | `ReviewLogsListed`, `ReviewLogSaved` | The store of the review logs: which are kept and since when their change is gone, once at the start, and whether a log that it was handed is kept. An answer about my draft waits for that. |
 | `KnownContentListed`, `KnownContentLoaded` | The store of what the forges said in full: of which pull requests it keeps something, once at the start, and one root when it is asked for. |
 | `DraftAsked` | Someone who does something with my [draft](../../domains/reviewing.md#draft-review): a comment, what is sent, what is resolved. |
@@ -88,6 +90,8 @@ The sketch shows the shape of the interface, not its final names.
 | `NoteSaidAgain` | Notes when a forge said again what is kept of a pull request, and writes none of it. |
 | `RemoveKnownContent` | Removes what a forge said of a pull request that is no more among the last ones. |
 | `ListReviewLogs` | Says which review logs are kept, once more, when that could not be read at the start: once the store answers again, or with a refresh. |
+| `ReadDiff` | Reads what a change holds between the two commits that a review is made on, when review does not hold it. |
+| `ListDiffs`, `RemoveDiff` | Says which diffs are kept, and removes one that no review names. |
 | `NoteReviewLogGone`, `EmptyReviewLog` | Notes since when the change of a log is gone, or that it is back, and empties the log of one that is gone for good, whose last numbers stay. |
 | `LoadDiff`, `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
 | `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |
@@ -110,7 +114,7 @@ The sketch shows the shape of the interface, not its final names.
 - **Review publishes no inbox.**
   It says what happened to a change as an event, and the inbox, which hears it, says what the inbox is now.
 - **A review produces no output for a forge.**
-  Finishing one returns a `SaveReviewLog`, a `PublishChange` and an `Emit`, and nothing else.
+  Finishing one has its diff read and kept, its log and the marks of the change saved, its followers told and its event said, and nothing else.
   No output and no contract carries a review to a forge, so nothing can send one there by mistake.
 - **A forge that says nothing changes nothing.**
   With no `Delivered` ever arriving, review holds what it loaded from disk, and every operation but `merge` and `read-item-text` works: `check-pull-requests` answers that the forge did not.
@@ -154,10 +158,10 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. How many commits this head holds that this commit does not. The whole of the file at this path, as this head has it, or as the base of a head that was fetched has it. Which heads it keeps, and let go of these. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
 | `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
 | `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
+| `DiffStore` | Which diffs are kept. Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `KnownContentStore` | Of which pull requests something is kept, and when each was read. Load what a forge last said of this one. Save it. Note that the forge said it again. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `ReviewStore` | Which review logs are kept, and since when the change of each is gone. Load the one of this change. Save it. Note that its change is gone, or back. Remove it. | `komrade_review_memory`, for as long as it lives, and `komrade_archive_sqlite`. |
+| `ReviewStore` | Which review logs are kept, since when the change of each is gone, how many of its threads wait for me, which diffs it names, and whether a seen mark is still to be set. How many are kept besides whose change cannot be read. Load the one of this change. Save it. Note that its change is gone, or back. Remove it. | `komrade_review_memory`, for as long as it lives, and `komrade_archive_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: step 10 of the first plan removed it.
 

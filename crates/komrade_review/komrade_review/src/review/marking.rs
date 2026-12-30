@@ -179,6 +179,42 @@ impl Review {
         }))
     }
 
+    /// I finished a review of `change` made on `seen`: I have seen it so.
+    pub(super) fn mark_reviewed(
+        &mut self,
+        change: &ChangeId,
+        seen: CommitRange,
+        outputs: &mut Vec<Output>,
+    ) {
+        let marks = self.marks.get(change);
+        match marks.and_then(ChangeMarks::seen) == Some(&seen) {
+            true => self.drafts.seen_mark_kept(change),
+            false => {
+                self.mark_seen(change.clone(), seen, outputs);
+            }
+        }
+    }
+
+    /// The last review of `change` was kept in a run before, and the daemon ended before its seen mark was.
+    pub(super) fn set_owed_seen_mark(&mut self, change: &ChangeId, outputs: &mut Vec<Output>) {
+        // Which one is kept has to be known: it is not set over one that cannot be read.
+        let is_known = match &self.kept_marks {
+            KeptMarks::Loaded { but } => !but.contains(change),
+            KeptMarks::NotLoaded | KeptMarks::NotRead => false,
+        };
+        if is_known && let Some(seen) = self.drafts.owed_seen_mark(change).cloned() {
+            self.mark_reviewed(change, seen, outputs);
+        }
+    }
+
+    /// The marks of `change` are kept with the seen mark at `seen`. They can have another one since.
+    pub(super) fn marks_kept(&mut self, change: &ChangeId, seen: Option<&CommitRange>) {
+        let now = self.marks.get(change).and_then(ChangeMarks::seen);
+        if now == seen {
+            self.drafts.seen_mark_kept(change);
+        }
+    }
+
     /// Sets the seen mark of the known `change` to `seen`, and returns the one it replaced.
     fn mark_seen(
         &mut self,

@@ -246,6 +246,13 @@ A review is what I say about a change at one moment: comments on lines, a text, 
 - **A review needs nothing but komrade.**
   It is written, kept and handed over with no forge and no internet.
 - **Finishing a review sets the [seen mark](#seen-mark).**
+- **I finish on the diff that I had on the screen**, also when the change moved on since.
+- **An approval needs no word and no comment.**
+  *Assumed*: the two others do, because whoever acts on them needs something to act on.
+  Everything counts that I wrote since the review before, also what was sent already.
+- *Assumed*: **the text of a review has 4,000 characters at most**, as a comment has.
+- **What was not sent goes along as with [`⇧T`](#sending-stamps)**, once the review is kept.
+  When the mail refuses it, the review stays finished.
 - **A change can have several**, one after the other, as I review it again.
   Its threads carry over from one to the next until they are resolved.
 - **My last verdict shows on the row**, with how many commits came after it.
@@ -652,6 +659,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 15 | [What I have seen of a change and which files I viewed](#marks-of-a-change), in the document of its marks. No table changed: a build from before would read such a document and write it back without them. |
 | 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
+| 18 | [Finished reviews](#review-log), in the document of a review log. No table changed: a build from before cannot read such a document. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -721,7 +729,7 @@ It comes with [reviews](../plan.md#23-reviews): a mark names commits, and keeps 
 | **Identifier** | Its `DiffState`: the hash of what it holds. |
 | **Entities** | None. |
 | **Value objects** | The patches of its files. |
-| **Store** | `DiffStore`: load one root, save one root, remove one root. |
+| **Store** | `DiffStore`: list which are kept, load one root, save one root, remove one root. |
 
 Invariants:
 
@@ -729,6 +737,11 @@ Invariants:
 - Its identifier is the hash of its patches, so the same diff is kept once, whoever names it.
 - It is dropped when no review names it.
   The review logs say which are named, and the diff itself does not.
+  The daemon looks for those as it starts, and one of a review that is being finished counts as named.
+  It removes nothing while the logs cannot be listed or one of them cannot be read, because that one may name any diff.
+- A diff of more than `review.largest_diff`, 16 MiB until someone sets it, is not kept.
+  The review is finished all the same, and says that its diff was too large to keep.
+- Two diffs that differ only in bytes that are no text are two, because each patch names the contents of its file on both sides.
 - What is kept is read back only when its patches still have that hash.
   Anything else was damaged, and saving the same diff again mends it.
 
@@ -744,14 +757,15 @@ Everything I wrote about one change.
 | **Root** | `ReviewLog` |
 | **Identifier** | The `ChangeId` it is about. |
 | **Entities** | `Review`, `Thread`, `Comment` and `Reply`, each identified by its number within the log: `ReviewId`, `ThreadId`, `CommentId`. |
-| **Value objects** | `Verdict`, the state a review was made on (a `CommitId` and a `DiffState`), `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
-| **Store** | `ReviewStore`: list which logs are kept, load one root, save one root, note since when its change is gone, remove one root. |
+| **Value objects** | `Verdict`, the text of a review and when it was finished, what a review was made on (its head and its base, and a `DiffState`, or how large the diff was that was not kept), whether the seen mark of the last review is still to be set, `Anchor` (file, the lines of each side, the columns of a part, and their text), `Stamp` (which of the nine, and its sentence), `Suggestion`, the text of a comment and whether I spoke it, the message a comment was sent in, the base and the head a thread was written on and a hash of its file, the resolved comment that one asks for again, whether a thread is resolved and by whom, what is on its way (the request, the text, the address and the comments), how the last sending ended (its request and its comments), and when each was written. |
+| **Store** | `ReviewStore`: list which logs are kept, with how many threads of each wait for me, which diffs it names and whether a seen mark is still to be set, load one root, save one root, note since when its change is gone, remove one root. |
 
 Invariants:
 
 - A log has one draft at most.
 - A finished review does not change: its text, its verdict and its comments stay as they were finished.
   That a comment is sent, and that its thread is resolved and by whom, are no part of that.
+  So what was not sent is neither changed nor taken off any more, and goes nowhere by itself either.
 - Every comment belongs to one thread and to one review of this log.
 - A thread has at least one comment, and its anchor does not change.
   Where it sits now is worked out, and not kept.
@@ -760,11 +774,13 @@ Invariants:
   A thread that was not sent has none, and one reply of mine at most waits to be sent.
 - One place has one stamp at most that was not sent.
   There are two when the mail refused one and its place has another one by then, because neither may be lost.
+  The one of a finished review and the one of the draft are two as well.
 - One request is on its way at most, and it does not change until it ended.
   The one that ended last is not used again.
 - A comment that is on its way or was sent does not change.
 - A comment that was taken off comes back under its own number, or not at all.
 - Every state that a finished review names is a kept diff.
+  A review whose diff was too large names none.
   A draft needs none: each anchor holds the text it was written on.
 
 The log is the root, and a single review is not, because the rules reach across reviews: one draft at a time, and threads that carry over from one review to the next.
@@ -783,6 +799,11 @@ A log is small, so loading and saving it whole costs nothing that matters.
   Of a log that cannot be read they are lost too.
   Whether it is gone goes by [the rule of the marks](#where-marks-are-kept): only once review can tell.
   It does not hang on them: marking a change unread leaves its log, and the log of a change without marks goes too.
+- **A review is finished in one order**: its diff is kept, then its log, then the seen mark, and then `ChangeReviewed` is said.
+  When the diff cannot be read or kept, or the log cannot be kept, nothing is finished, and I hear why.
+  The log says that the seen mark is still to be set, until that is kept.
+  So the next start sets it when the daemon ended in between, and says no event again.
+  One that I took back since does not come back.
 - **What I do is said to be there once it is kept**, and not before.
   When it cannot be kept, nothing is done or taken, and I hear so.
   Only what resolves by itself stays without that, as it does so again after a restart.

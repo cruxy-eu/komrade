@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use crate::files::FilesAtHead;
 use crate::vocabulary::DiffState;
 
 /// A diff that a review refers to: the patch of each file, in the order of the diff.
@@ -42,6 +43,11 @@ impl KeptDiff {
             true => Ok(diff),
             false => Err(KeptDiffError::AnotherDiff { state }),
         }
+    }
+
+    /// The diff of `files`.
+    pub(crate) fn of(files: &FilesAtHead) -> Self {
+        Self::new(files.files.iter().map(|it| it.patch.clone()).collect())
     }
 
     /// The hash of what it holds, which names it.
@@ -85,6 +91,18 @@ mod tests {
         ] {
             assert_ne!(one.state(), diff(other).state(), "{other:?}");
         }
+    }
+
+    /// A patch is text, so bytes that are no UTF-8 are lost in it. Its `index` line names both files all the same.
+    #[test]
+    fn two_diffs_that_differ_in_bytes_that_are_no_text_are_two() {
+        let with = |blob: &str| {
+            format!(
+                "diff --git a/a b/a\nindex 1111111..{blob} 100644\n@@ -1 +1 @@\n-a\n+\u{fffd}\n"
+            )
+        };
+        let (one, other) = (with("2222222"), with("3333333"));
+        assert_ne!(diff(&[&one]).state(), diff(&[&other]).state());
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //!
 //! `docs/specs/domains/reviewing.md` has the rules, under "Stamps" and "Review log".
 
+mod finished;
 mod for_agent;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +16,8 @@ use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::stamp::{Says, Stamp, StampKind, Words};
 use crate::vocabulary::{CommitId, Timestamp};
+
+pub use finished::{FinishError, FinishedReview, MarkOfTheLast, ReviewId, ReviewedDiff, Verdict};
 
 /// The number of a thread in the log of its change, from 1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -40,7 +43,10 @@ pub struct ReviewLog {
     change: ChangeId,
     last_thread: u32,
     last_comment: u32,
+    last_review: u32,
     threads: BTreeMap<ThreadId, Thread>,
+    reviews: BTreeMap<ReviewId, FinishedReview>,
+    mark_of_the_last: MarkOfTheLast,
     sending: Option<Sending>,
     /// How the last sending ended, so that whoever asks again hears the same.
     ended: Option<Ended>,
@@ -150,7 +156,10 @@ pub struct ReviewLogParts {
     /// The last numbers that were handed out. None is used again.
     pub last_thread: u32,
     pub last_comment: u32,
+    pub last_review: u32,
     pub threads: Vec<Thread>,
+    pub reviews: Vec<FinishedReview>,
+    pub mark_of_the_last: MarkOfTheLast,
     pub sending: Option<Sending>,
     pub ended: Option<Ended>,
 }
@@ -168,6 +177,13 @@ pub enum ReviewLogError {
     Suggestion { thread: ThreadId },
     #[error("comment {} is on its way, and was sent or is not there", comment.0)]
     NotOnItsWay { comment: CommentId },
+    #[error(
+        "the number of review {} was never handed out or is there twice, or it has a comment that is not its own",
+        review.0
+    )]
+    Review { review: ReviewId },
+    #[error("a seen mark is to be set for a review, and there is none")]
+    OwedByNone,
 }
 
 impl Reply {
@@ -428,6 +444,8 @@ pub enum CommentError {
     OnItsWay { comment: CommentId },
     #[error("comment {} was sent, so it does not change any more", comment.0)]
     WasSent { comment: CommentId },
+    #[error("comment {} is of a review that is finished, so it does not change any more", comment.0)]
+    IsFinished { comment: CommentId },
     #[error("comment {} was not sent, so nobody resolves it or replies to it", comment.0)]
     NotSent { comment: CommentId },
     #[error("comment {} was sent to somebody else", comment.0)]
@@ -506,7 +524,10 @@ impl ReviewLog {
             change,
             last_thread: 0,
             last_comment: 0,
+            last_review: 0,
             threads: BTreeMap::new(),
+            reviews: BTreeMap::new(),
+            mark_of_the_last: MarkOfTheLast::Kept,
             sending: None,
             ended: None,
         }
@@ -523,6 +544,7 @@ impl ReviewLog {
         Self {
             last_thread: self.last_thread,
             last_comment: self.last_comment,
+            last_review: self.last_review,
             ..Self::new(self.change)
         }
     }
@@ -537,7 +559,10 @@ impl ReviewLog {
             change,
             last_thread,
             last_comment,
+            last_review,
             threads: all,
+            reviews: finished,
+            mark_of_the_last,
             sending,
             ended,
         } = parts;
@@ -548,11 +573,21 @@ impl ReviewLog {
                 return Err(ReviewLogError::Number { thread });
             }
         }
+        let mut reviews = BTreeMap::new();
+        for it in finished {
+            let review = it.id;
+            if reviews.insert(review, it).is_some() {
+                return Err(ReviewLogError::Review { review });
+            }
+        }
         let log = Self {
             change,
             last_thread,
             last_comment,
+            last_review,
             threads,
+            reviews,
+            mark_of_the_last,
             sending,
             ended,
         };
@@ -596,7 +631,7 @@ impl ReviewLog {
                 return Err(ReviewLogError::NotOnItsWay { comment });
             }
         }
-        Ok(())
+        self.check_reviews()
     }
 
     pub fn parts(&self) -> ReviewLogParts {
@@ -604,7 +639,10 @@ impl ReviewLog {
             change: self.change.clone(),
             last_thread: self.last_thread,
             last_comment: self.last_comment,
+            last_review: self.last_review,
             threads: self.threads.values().cloned().collect(),
+            reviews: self.reviews.values().cloned().collect(),
+            mark_of_the_last: self.mark_of_the_last,
             sending: self.sending.clone(),
             ended: self.ended.clone(),
         }
@@ -830,9 +868,7 @@ impl ReviewLog {
             Caller::Me => {
                 if let Some(waits) = before.waiting_reply() {
                     let reply = waits.id;
-                    if self.is_on_its_way(reply) {
-                        return Err(CommentError::OnItsWay { comment: reply });
-                    }
+                    self.not_sent(reply)?;
                     return Ok(self.reply_says(before.clone(), reply, words));
                 }
                 if before.resolved.is_some() {
@@ -920,6 +956,7 @@ impl ReviewLog {
         let was = std::mem::replace(&mut reply.id, CommentId(self.last_comment));
         let now = reply.id;
         held.replies.push(reply);
+        self.is_numbered_anew(was, now);
         // Another window may still say that the request which was refused did go out.
         if let Some(ended) = &mut self.ended
             && ended.comments.remove(&was)
@@ -1168,7 +1205,7 @@ impl ReviewLog {
             .flat_map(Thread::sent)
             .any(|sent| sent.request == *request);
         let not_sent = ended.comments.iter().copied();
-        let not_sent = not_sent.filter(|it| self.not_sent(*it).is_ok());
+        let not_sent = not_sent.filter(|it| self.waits(*it));
         let not_sent: Vec<CommentId> = not_sent.collect();
         let to = ended.to.clone();
         let otherwise = || EndError::EndedOtherwise {
@@ -1222,6 +1259,7 @@ impl ReviewLog {
         let done: Vec<(ThreadId, Stands)> = done.map(|it| (it.id, self.stands(it))).collect();
         for (thread, stands) in done {
             match stands {
+                Stands::NotSent if self.is_of_a_review(thread) => {}
                 Stands::NotSent => self.take_out(thread, places),
                 Stands::Sent => self.mark_resolved(thread, ResolvedBy::Itself, now),
                 // It settles once it is known whether it was sent.
@@ -1260,7 +1298,8 @@ impl ReviewLog {
     fn give_way(&mut self, comment: CommentId, places: &mut Places) {
         let refused = self.thread_of(comment);
         // A reply has no place that another one could take.
-        let Some(refused) = refused.filter(|it| it.comment.id == comment) else {
+        let refused = refused.filter(|it| it.comment.id == comment && !self.is_of_a_review(it.id));
+        let Some(refused) = refused else {
             return;
         };
         let Some(sits) = places.get(&refused.id) else {
@@ -1348,17 +1387,34 @@ impl ReviewLog {
         }
     }
 
+    /// The thread of `comment`, which I may change: it was not sent, and is of the draft.
     fn not_sent(&self, comment: CommentId) -> Result<&Thread, CommentError> {
         let thread = self.thread_of(comment);
         let thread = thread.ok_or(CommentError::NoSuchComment { comment })?;
         match (thread.waits(comment), self.is_on_its_way(comment)) {
             (false, _) => Err(CommentError::WasSent { comment }),
             (true, true) => Err(CommentError::OnItsWay { comment }),
+            (true, false) if self.review_of(comment).is_some() => {
+                Err(CommentError::IsFinished { comment })
+            }
             (true, false) => Ok(thread),
         }
     }
 
-    /// The thread that was not sent on the place of `sits`, but `except`. One that has no place now is on none.
+    /// Whether `comment` was not sent, and is not on its way.
+    fn waits(&self, comment: CommentId) -> bool {
+        let thread = self.thread_of(comment);
+        thread.is_some_and(|it| it.waits(comment)) && !self.is_on_its_way(comment)
+    }
+
+    /// Whether the comment of `thread` is of a finished review.
+    fn is_of_a_review(&self, thread: ThreadId) -> bool {
+        let thread = self.threads.get(&thread);
+        thread.is_some_and(|it| self.review_of(it.comment.id).is_some())
+    }
+
+    /// The thread of the draft that was not sent on the place of `sits`, but `except`. One that has no place now is on
+    /// none.
     fn not_sent_at(
         &self,
         sits: &Sits,
@@ -1372,6 +1428,7 @@ impl ReviewLog {
         threads.find(|it| {
             Some(it.id) != except
                 && self.stands(it) == Stands::NotSent
+                && !self.is_of_a_review(it.id)
                 && places.get(&it.id).is_some_and(|there| {
                     there.placed == Placed::At(place) && there.path == sits.path
                 })

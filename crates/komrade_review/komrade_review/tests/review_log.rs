@@ -1,12 +1,15 @@
 //! What I wrote about a change: stamps and words on its code, what is sent of them, and what resolves.
 
+use std::collections::BTreeSet;
+
 use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    Caller, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError, FileHash,
-    Given, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy, ResolvedBy, ReviewLog,
-    ReviewLogError, ReviewLogParts, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion,
-    TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
+    Caller, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, DiffState, EndError,
+    FileHash, FinishError, Given, MarkOfTheLast, NamedThread, NewComment, OldLines, Places, Reply,
+    ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts, ReviewedDiff, Says,
+    SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
+    Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -1380,4 +1383,146 @@ fn a_log_with_replies_is_made_again_from_its_parts_and_from_no_others() {
     unsent.threads[0].comment.sent = None;
     let unsent = ReviewLog::from_parts(unsent).unwrap_err();
     assert_eq!(unsent, ReviewLogError::Replies { thread });
+}
+
+impl Draft {
+    fn finish(&mut self, verdict: Verdict) -> BTreeSet<CommentId> {
+        let on = CommitRange {
+            base: commit('1'),
+            head: commit('2'),
+        };
+        let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+        let review = self.log.finish(verdict, None, (on, diff), now());
+        // Whatever is done after that, somebody can read it after a restart.
+        ReviewLog::from_parts(self.log.parts()).unwrap();
+        review.unwrap().comments
+    }
+}
+
+#[test]
+fn a_finished_review_has_what_i_wrote_since_the_one_before() {
+    let mut draft = Draft::new();
+    let first = draft.stamp(data(), StampKind::Bad);
+    let second = draft.stamp(Sided::New(line(3)), StampKind::Why);
+    assert_eq!(draft.finish(Verdict::Comment), [first, second].into());
+
+    draft.sent(1);
+    let mine = NamedThread::OfComment(first);
+    for by in [agent(), Caller::Me] {
+        let said = Words::new("Done?", Given::Typed).unwrap();
+        draft.log.reply(mine, &by, said, now()).unwrap();
+    }
+    // What the session said has number 3, and is of no review.
+    assert_eq!(draft.finish(Verdict::RequestChanges), [CommentId(4)].into());
+    let nothing = draft.log.may_finish(Verdict::Comment, None);
+    assert_eq!(nothing, Err(FinishError::SaysNothing));
+    assert_eq!(draft.finish(Verdict::Approve), [].into());
+    assert_eq!(draft.log.last_review().unwrap().id, ReviewId(3));
+}
+
+#[test]
+fn a_comment_of_a_finished_review_does_not_change_and_is_sent_all_the_same() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(data(), StampKind::Bad);
+    draft.finish(Verdict::Comment);
+
+    let error = CommentError::IsFinished { comment: finished };
+    let changed = draft
+        .log
+        .change_comment(finished, words("No."), &draft.places);
+    assert_eq!(changed, Err(error.clone()));
+    let deleted = draft.log.delete(finished, &mut draft.places);
+    assert_eq!(deleted, Err(error));
+
+    // What I put on its place is of the next review, and both go.
+    let next = draft.add(data(), stamp(StampKind::Rename));
+    assert_eq!(next.before, None);
+    assert_eq!(draft.says(finished), stamp(StampKind::Bad));
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("BAD") && text.contains("RENAME"), "{text}");
+    draft.end(1, SendingEnded::Refused);
+    assert_eq!(draft.stands(finished), Some(Stands::NotSent));
+    assert_eq!(draft.says(finished), stamp(StampKind::Bad));
+    draft.sent(2);
+    assert_eq!(draft.stands(finished), Some(Stands::Sent));
+}
+
+#[test]
+fn a_comment_of_a_finished_review_stays_when_nothing_is_left_to_do_for_it() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(Sided::New(line(2)), StampKind::Delete);
+    draft.finish(Verdict::Comment);
+    draft.moves_to(&NEW.replace("    let data = feed.snapshot();\n", ""));
+    assert_eq!(draft.stands(finished), Some(Stands::NotSent));
+    ReviewLog::from_parts(draft.log.parts()).unwrap();
+}
+
+#[test]
+fn a_reply_of_a_finished_review_does_not_change_and_the_review_follows_its_number() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    draft.sent(1);
+    let thread = NamedThread::OfComment(comment);
+    let say = |draft: &mut Draft, by: &Caller, text: &str| {
+        let said = Words::new(text, Given::Typed).unwrap();
+        draft.log.reply(thread, by, said, now())
+    };
+    say(&mut draft, &Caller::Me, "And the other one?").unwrap();
+    assert_eq!(
+        draft.finish(Verdict::Comment),
+        [comment, CommentId(2)].into()
+    );
+    let error = CommentError::IsFinished {
+        comment: CommentId(2),
+    };
+    assert_eq!(say(&mut draft, &Caller::Me, "Or not."), Err(error));
+
+    // It goes after an answer that came since, under a new number.
+    say(&mut draft, &agent(), "Done.").unwrap();
+    draft.sent(2);
+    let review = draft.log.last_review().unwrap();
+    assert_eq!(review.comments, [comment, CommentId(4)].into());
+    ReviewLog::from_parts(draft.log.parts()).unwrap();
+}
+
+#[test]
+fn the_numbers_of_reviews_stay_when_a_log_is_emptied() {
+    let mut draft = Draft::new();
+    draft.finish(Verdict::Approve);
+    let emptied = draft.log.emptied();
+    assert_eq!(emptied.reviews().count(), 0);
+    assert_eq!(emptied.owed_seen_mark(), None);
+    assert_eq!(emptied.parts().last_review, 1);
+}
+
+#[test]
+fn a_log_whose_reviews_do_not_hold_together_is_none() {
+    let mut draft = Draft::new();
+    draft.stamp(data(), StampKind::Bad);
+    draft.finish(Verdict::Comment);
+    let parts = draft.log.parts();
+    let review = ReviewId(1);
+    let wrong = |change: &dyn Fn(&mut ReviewLogParts)| {
+        let mut parts = parts.clone();
+        change(&mut parts);
+        ReviewLog::from_parts(parts).err()
+    };
+
+    let broken = Some(ReviewLogError::Review { review });
+    assert_eq!(wrong(&|it| it.last_review = 0), broken);
+    assert_eq!(wrong(&|it| it.reviews.push(it.reviews[0].clone())), broken);
+    assert_eq!(wrong(&|it| it.threads.clear()), broken);
+    let in_two = wrong(&|it| {
+        let mut other = it.reviews[0].clone();
+        other.id = ReviewId(2);
+        it.last_review = 2;
+        it.reviews.push(other);
+    });
+    let other = ReviewId(2);
+    assert_eq!(in_two, Some(ReviewLogError::Review { review: other }));
+    assert_eq!(
+        wrong(&|it| it.reviews.clear()),
+        Some(ReviewLogError::OwedByNone)
+    );
+    assert_eq!(wrong(&|it| it.mark_of_the_last = MarkOfTheLast::Kept), None);
 }

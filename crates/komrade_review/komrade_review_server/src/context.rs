@@ -50,6 +50,12 @@ pub trait ReviewContext: Send + Sync + 'static {
     fn keep_content(&self) -> usize {
         ReviewConfig::KEPT_CONTENTS
     }
+
+    /// The most bytes of a diff that review keeps for a finished review: `review.largest_diff` of the user's
+    /// configuration, and [`ReviewConfig::LARGEST_DIFF`] when nobody set it.
+    fn largest_diff(&self) -> usize {
+        ReviewConfig::LARGEST_DIFF
+    }
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.
