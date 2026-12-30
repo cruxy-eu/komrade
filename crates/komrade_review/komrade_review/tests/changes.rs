@@ -182,7 +182,7 @@ fn a_followed_change_says_what_became_of_it_and_one_that_nobody_follows_says_not
     let delivered = review.handle(Input::Delivered(delivery.clone()), scene.at(2));
 
     let said = updates(&delivered);
-    let [(change, ChangeUpdate::Summary(summary))] = said.as_slice() else {
+    let [(change, ChangeUpdate::Summary { summary, .. })] = said.as_slice() else {
         panic!("one summary, of the followed change: {said:?}");
     };
     assert_eq!(*change, one);
@@ -225,7 +225,7 @@ fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failu
         scene.at(3),
     );
     let said = updates(&other);
-    let [(change, ChangeUpdate::Summary(summary))] = said.as_slice() else {
+    let [(change, ChangeUpdate::Summary { summary, .. })] = said.as_slice() else {
         panic!("one summary: {said:?}");
     };
     assert_eq!(
@@ -240,7 +240,7 @@ fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failu
         scene.at(3),
     );
     let said = updates(&push);
-    let [(_, ChangeUpdate::Summary(summary))] = said.as_slice() else {
+    let [(_, ChangeUpdate::Summary { summary, .. })] = said.as_slice() else {
         panic!("one summary: {said:?}");
     };
     assert_eq!(summary.pull_request, Some(pushed));
@@ -255,7 +255,7 @@ fn what_changes_nothing_of_a_followed_change_says_nothing_and_a_push_and_a_failu
     };
     let failed = review.handle(failure.clone(), scene.at(4));
     let said = updates(&failed);
-    let [(_, ChangeUpdate::Summary(summary))] = said.as_slice() else {
+    let [(_, ChangeUpdate::Summary { summary, .. })] = said.as_slice() else {
         panic!("one summary: {said:?}");
     };
     assert_eq!(
@@ -288,7 +288,7 @@ fn a_change_that_is_not_known_any_more_says_that_it_left_and_comes_back_whole() 
         scene.at(3),
     );
     let said = updates(&back);
-    let [(change, ChangeUpdate::Summary(summary))] = said.as_slice() else {
+    let [(change, ChangeUpdate::Summary { summary, .. })] = said.as_slice() else {
         panic!("one summary: {said:?}");
     };
     assert_eq!(*change, one);
@@ -414,7 +414,7 @@ fn a_followed_change_joins_the_set_when_its_pull_request_comes_and_leaves_it_whe
     let merged = review.handle(Input::Delivered(scene.delivery(vec![])), scene.at(3));
     assert_eq!(looks(&merged), [vec![]]);
     let said = updates(&merged);
-    let [(_, ChangeUpdate::Summary(summary))] = said.as_slice() else {
+    let [(_, ChangeUpdate::Summary { summary, .. })] = said.as_slice() else {
         panic!("one summary: {said:?}");
     };
     assert_eq!(summary.pull_request, None);

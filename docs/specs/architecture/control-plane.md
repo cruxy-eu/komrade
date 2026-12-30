@@ -717,6 +717,9 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
     "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
+    "content": { "state": "read", "last": { "at": "2026-11-28T09:14:05Z", "head_commit": "9f86d081…", "description": "It carries …",
+      "checks": { "state": "known", "checks": [{ "name": "CI / test", "state": "passed", "url": "https://…" }], "left_out": 0 },
+      "timeline": { "entries": [{ "by": "tom", "at": "2026-11-28T09:10:00Z", "what": "commit", "commit": "9f86d081…", "title": "feat(control): the live stream" }], "left_out": 0 } } },
     "files": { "state": "fetching", "head": "9f86d081…" } } }
 { "message": "change", "revision": 4, "change": { "change": "files-changed", "state": "ready", "head": "9f86d081…", "base": "4be1c07f…",
     "commits": [{ "id": "9f86d081…", "title": "feat(control): the live stream", "author": "Tom", "authored_at": "2026-11-28T09:10:00Z" }],
@@ -731,7 +734,21 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 
 - **Each message says one part, whole.**
   `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
+  And `content`, what the forge says of the pull request in full, which is left out when there is no pull request.
   The state holds the same keys, and one more for each part that a later step brings.
+- **`content` says how the forge's part stands**, by its `state`, and `last` is what the forge said last, or `null`.
+
+  | `state` | Means | Carries |
+  |---|---|---|
+  | `reading` | It is on its way. | `last`. |
+  | `read` | The forge said it. | `last`. |
+  | `not-read` | The forge did not say it when it was last to be read. | `last`, and `why`: `no-pull-request`, or `not-answered` with the error of the forge, as the inbox has it. |
+
+  `last` says `at`, when it was read, and `head_commit`, the head that the forge had then: the checks are of that one, also when the change is at another by now.
+  Its `checks` are `known`, or `not-said`, which is not that there are none.
+  `left_out` counts the checks and the entries that the forge did not name or that I may not read, and of the timeline the older ones too.
+  An entry of the timeline is a `push`, a `commit`, a `comment`, a `review` or a `merge`, by its `what`, in the order of the forge.
+  A client that does not know a `what` shows the others.
 - **`files-changed` says how the commits and the files stand**, by its `state`.
 
   | `state` | Means | Carries |

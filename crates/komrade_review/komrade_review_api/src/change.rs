@@ -7,7 +7,9 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
-use crate::{PullRequest, ReadState, Review, Source, Threads, Timestamp, Unread};
+use crate::{
+    PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp, Unread,
+};
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -259,6 +261,9 @@ pub struct ChangeSummary {
     /// The forge of its repository, as the source of the inbox it is, with how current what it said is.
     /// `null` when the host of the repository has no forge.
     pub forge: Option<Source>,
+    /// What its forge says of its pull request in full. No key when it has no pull request, or from an older daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<PullRequestContent>,
 }
 
 /// The place of a branch in its stack: `1` of `4` is the branch nearest to the trunk.

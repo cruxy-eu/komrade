@@ -73,6 +73,7 @@ fn summary() -> ChangeSummary {
             title: "Example".into(),
             status: SourceStatus::Current { at: nine_o_clock() },
         }),
+        content: None,
     }
 }
 

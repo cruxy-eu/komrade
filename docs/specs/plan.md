@@ -1187,10 +1187,12 @@ Depends on: 18.
 Delivers:
 
 - `komrade_github` reads the description, the checks one by one and the timeline of one pull request.
-  *Built.* Nothing asks for it yet.
+  *Built.*
 - In `komrade_review`: the contract `PullRequestContent`, with its errors, and the forge's part of the [content](domains/reviewing.md#content) in the live state of a change, with how old it is.
-  It is read when a change with a pull request gets its first follower, when its head moves while it is followed, and when I refresh while it is followed.
+  It is read when a change with a pull request gets its first follower, when its head moves or its forge counts other checks while it is followed, and when I refresh while it is followed.
+  *Built.*
 - `komrade_review_github` fills `PullRequestContent`.
+  *Built.* The app shows none of it yet.
 - The aggregate `KnownContent` and its contract `KnownContentStore`, filled by `komrade_archive_sqlite` and `komrade_review_memory`.
   The content of the pull requests I opened last is kept, as many as a setting of `[review]` says.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.

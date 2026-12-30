@@ -605,7 +605,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 | Contract | Review asks a forge |
 |---|---|
 | `PullRequestFeed` | For the open pull requests that concern me there. See [the feed](#the-feed). |
-| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. |
+| `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. Asked when a change gets its first follower, when its head moves or its forge counts other checks while it is followed, and on a refresh. |
 
 - **One adapter serves one kind of forge**, and fills both contracts for it.
   GitHub has one now, and Forgejo gets one later.
@@ -878,6 +878,11 @@ Invariants:
 
 - It belongs to one head commit: content of a newer head replaces it whole.
 - It holds no commit and no patch: both are git's.
+  The ID and the title of a commit may be in it, as an entry of the timeline, which is what the forge says of the pull request.
+- The checks are those of the head commit it was read at.
+  When the change is at another one by now, they are of an older commit, and whoever shows them says so.
+- The timeline is in the order that the forge gives, the oldest first, and never sorted by time: a commit may carry the time that it was made, and be pushed later.
+- What the forge did not name, or I may not read, is counted, and checks that it did not say are never no checks.
 
 ## Decided and open
 

@@ -35,7 +35,7 @@ pub enum ForgeQuestion {
     },
     /// Which open titles in some repositories have some words.
     Titles { repositories: usize },
-    /// The text of what has a number.
+    /// What something with a number says: its text, or everything that the forge says of a pull request.
     Text {
         number: ItemNumber,
         repository: Repository,

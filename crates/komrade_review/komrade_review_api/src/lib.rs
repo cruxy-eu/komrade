@@ -41,6 +41,7 @@
 //! ```
 
 mod change;
+mod content;
 mod draft;
 mod inbox;
 mod operation;
@@ -52,6 +53,10 @@ pub use change::{
     HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace,
 };
 
+pub use content::{
+    Check, CheckState, ForgeVerdict, Happened, HeadChecks, PullRequestContent, Pushed, ReadContent,
+    Timeline, TimelineEntry, WhyNotRead,
+};
 pub use draft::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,
     ReopenThread, ResolveThread, RestoreComment, Says, Sending, SendingEnded, TakeCommentsToSend,
