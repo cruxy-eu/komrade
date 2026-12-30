@@ -150,7 +150,7 @@ pub(crate) fn read(
             if_work_is_lost: IfWorkIsLost::LoseIt,
         }),
     };
-    Ok(Workspace::restore(WorkspaceParts {
+    let restored = Workspace::restore(WorkspaceParts {
         metadata: ObjectMeta {
             deletion_timestamp: document.deletion_requested_at,
             finalizers: document
@@ -188,7 +188,8 @@ pub(crate) fn read(
             KeptLayout::HoldsWorktrees => Layout::HoldsWorktrees,
         },
         repositories,
-    }))
+    });
+    restored.map_err(|failed| error(failed.to_string()))
 }
 
 /// The directory that `document` says, also when it is no workspace that this build reads.

@@ -1,5 +1,6 @@
 //! What the hub of a project keeps of a workspace.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
@@ -67,6 +68,13 @@ pub struct WorkspaceParts {
     pub unfinished: Option<Unfinished>,
 }
 
+/// Why a workspace was not made again from what was kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum WorkspaceError {
+    #[error("the repository `{repository}` is in it twice")]
+    RepositoryTwice { repository: Repository },
+}
+
 /// What the directory of a workspace is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
@@ -116,7 +124,11 @@ pub const WORKTREES: &str = "komrade.io/worktrees";
 
 impl Workspace {
     /// The workspace again, from what a store kept of it.
-    pub fn restore(parts: WorkspaceParts) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError`] when what was kept breaks an invariant of a workspace.
+    pub fn restore(parts: WorkspaceParts) -> Result<Self, WorkspaceError> {
         let WorkspaceParts {
             metadata,
             address,
@@ -133,7 +145,12 @@ impl Workspace {
             archived_at,
             unfinished,
         } = parts;
-        Self {
+        let mut seen = BTreeSet::new();
+        if let Some(twice) = repositories.iter().find(|it| !seen.insert(&it.repository)) {
+            let repository = twice.repository.clone();
+            return Err(WorkspaceError::RepositoryTwice { repository });
+        }
+        Ok(Self {
             metadata,
             address,
             placed_at,
@@ -148,7 +165,7 @@ impl Workspace {
             repositories,
             archived_at,
             unfinished,
-        }
+        })
     }
 
     /// The metadata of a workspace that has worktrees.

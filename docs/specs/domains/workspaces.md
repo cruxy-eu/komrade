@@ -756,6 +756,7 @@ What it began is kept before it touches the first one, and the daemon that start
 ### A record that cannot be read
 
 A later komrade may have kept a workspace in a form that this one does not know, or its record is damaged.
+One that names a repository twice is damaged too, and why it cannot be read names that repository.
 
 - **It holds up no other workspace.**
   The project is ready, and lists the record by its address, with its directory when that can still be read, and with why the rest cannot.
