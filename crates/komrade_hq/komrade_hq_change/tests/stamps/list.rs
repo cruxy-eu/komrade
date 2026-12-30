@@ -250,6 +250,45 @@ fn stamps_that_no_agent_reads_now_are_sent_and_i_am_told_once() {
 }
 
 #[test]
+fn i_am_told_how_many_had_no_room_until_the_rest_went() {
+    let mut desktop = with(&[
+        not_sent(1, StampKind::Bad, 5),
+        not_sent(2, StampKind::Why, 6),
+        not_sent(3, StampKind::Test, 7),
+    ]);
+    let mut sent = |comment: u32, left: u32| {
+        desktop.run(ChangeCommand::Send);
+        let mut sending = sending(&[comment], "one");
+        sending.left = left;
+        let taken = Wrote::Taken {
+            sending: Box::new(sending),
+            since: Since::Now,
+        };
+        answer(&mut desktop, Ok(taken));
+        let mailed = Mailed::Sent {
+            message: "msg-7f3a9c-1".parse().expect("the ID of a message"),
+            nobody_reads: None,
+        };
+        let events = answer(&mut desktop, Ok(Wrote::Mailed(mailed)));
+        let mut ended = not_sent(comment, StampKind::Bad, 5).thread;
+        ended.stands = Stands::Sent { message: None };
+        answer(&mut desktop, Ok(Wrote::Ended(vec![ended])));
+        events
+    };
+
+    let events = sent(1, 2);
+    let toast = said(&events).expect("I am told");
+    assert_eq!(toast.title, "Not all of them had room");
+    assert_eq!(toast.reason, "2 wait for the next ⇧T.");
+    let about = toast.about.clone();
+    let events = sent(2, 1);
+    let reason = said(&events).map(|it| it.reason.clone());
+    assert_eq!(reason.as_deref(), Some("1 waits for the next ⇧T."));
+    let events = sent(3, 0);
+    assert!(events.contains(&ChangeEvent::Unsay(about)), "{events:?}");
+}
+
+#[test]
 fn what_is_on_its_way_goes_again_also_when_its_workspace_is_gone() {
     let on_its_way = thread(1, StampKind::Bad, new(lines(5, 1)), Stands::OnItsWay);
     let mut desktop = Desktop::in_one_column();

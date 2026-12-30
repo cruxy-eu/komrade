@@ -496,6 +496,23 @@ impl Stamping {
                 button: None,
             })
         });
+        let no_room = match &answer {
+            Ok(Wrote::Mailed(Mailed::Sent { .. } | Mailed::Damaged)) => sends.had_no_room(),
+            Ok(_) | Err(_) => None,
+        };
+        let no_room = no_room.map(|left| {
+            let about = ToastSubject::new(format!("stamps:no-room:{change}"));
+            match left {
+                0 => ChangeEvent::Unsay(about),
+                left => ChangeEvent::Say(Toast {
+                    about,
+                    tone: ToastTone::Warning,
+                    title: words::NO_ROOM.to_owned(),
+                    reason: words::of_change(&change, named(&change, seen), words::wait(left)),
+                    button: None,
+                }),
+            }
+        });
         let was_not_sure = self.not_sure.remove(&change).is_some();
         let left = sends.leaves_behind();
         let ended = match &answer {
@@ -527,7 +544,8 @@ impl Stamping {
         // What takes its place is said after it.
         let ended = ended.then(|| ChangeEvent::Unsay(about_sending(&change)));
         let why = why.map(|why| self.cannot_send(&change, seen, &why, behind));
-        ended.into_iter().chain(nobody).chain(why).collect()
+        let said = ended.into_iter().chain(nobody).chain(no_room);
+        said.chain(why).collect()
     }
 
     /// Takes back that something may be on its way, once it was and another window said how it ended, or once nothing is

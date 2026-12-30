@@ -247,7 +247,8 @@ A review is what I say about a change at one moment: comments on lines, a text, 
   It is written, kept and handed over with no forge and no internet.
 - **Finishing a review sets the [seen mark](#seen-mark).**
 - **Asking twice finishes one review.**
-  A client finishes with a request ID, as it sends with one, and the same one is answered with the review that it made.
+  A client finishes with a request ID, as it sends with one, and the same one is answered with the review that it made, also after a restart.
+  With another verdict, text or commits it is refused.
   So a double click, or another try after a lost answer, makes no second one.
 - **I finish on the diff that I had on the screen**, also when the change moved on since.
 - **An approval needs no word and no comment.**
@@ -487,6 +488,7 @@ The comments of the draft that have no stamp go along.
 - **One message has as many as it has room for**, in their order.
   The others wait for the next `⇧T`, and I hear how many those are.
   Nothing goes only when the first one alone is too long.
+  A Keep goes along when there is room, takes none from one that asks for something, and is not counted.
 - **It tells the agent to read all of it**, because a [check](walkie-talkie.md#limits) prints only the beginning of a long message.
 - *Assumed*: **code is shown short**: the first ten lines of a range, and 200 characters of a line, those around the part it is on.
   It says how much is left out.
@@ -819,8 +821,9 @@ A log is small, so loading and saving it whole costs nothing that matters.
   So one is still to be set when that number is below the one of the last review in the log: the next start sets it, and says no event again.
   One that I took back does not come back, because its number stays.
   *Assumed*: when a log can be read only later in a run, what I did with the mark in that run counts, and only the number is noted.
+  That holds for that run alone: when it ends before the log was read, the next start sets the mark of that review over mine.
 - **While a review waits for its diff, what I do on the change waits too**, because it is of the next review.
-  What a session says or resolves there does not wait.
+  What a session says or resolves there does not wait, unless I sent, answered or resolved something before it, which it may be about.
 - **What I do is said to be there once it is kept**, and not before.
   When it cannot be kept, nothing is done or taken, and I hear so.
   Only what resolves by itself stays without that, as it does so again after a restart.

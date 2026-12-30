@@ -86,6 +86,37 @@ pub enum DraftRequest {
     },
 }
 
+/// How a request stands to one of a session that comes after it, while a review waits for its diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Passes {
+    /// It is of a session, and goes ahead.
+    AheadOfAReview,
+    /// It is about what no session was sent, or changes nothing.
+    NothingToWaitFor,
+    /// A session may answer to it, or it is about a thread that one has.
+    Never,
+}
+
+impl DraftRequest {
+    fn passes(&self) -> Passes {
+        match self {
+            Self::Reply { by, .. } | Self::ResolveThread { by, .. } => match by {
+                Caller::Session { .. } => Passes::AheadOfAReview,
+                Caller::Me => Passes::Never,
+            },
+            Self::AddComment { .. }
+            | Self::ChangeComment { .. }
+            | Self::DeleteComment { .. }
+            | Self::RestoreComment { .. }
+            | Self::ReadAsText { .. }
+            | Self::Finish { .. } => Passes::NothingToWaitFor,
+            Self::AskAgain { .. } | Self::TakeCommentsToSend { .. } | Self::EndSending { .. } => {
+                Passes::Never
+            }
+        }
+    }
+}
+
 /// What became of a [`DraftRequest`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DraftAnswer {
@@ -1016,8 +1047,9 @@ impl Draft {
         }
     }
 
-    /// While the first request finishes a review and waits for its diff, carries out the one after it when that is what a
-    /// session says or resolves: that is no part of my review, and a diff can take seconds. Returns whether it did.
+    /// While the first request finishes a review and waits for its diff, carries out the first one that a session made: what
+    /// it says or resolves is no part of my review, and a diff can take seconds. It passes nothing of mine that it may hang
+    /// on, and no other session. Returns whether it did.
     fn let_a_session_pass(
         &mut self,
         read: &FilesRead,
@@ -1025,29 +1057,21 @@ impl Draft {
         now: Timestamp,
         outputs: &mut Vec<Output>,
     ) -> bool {
-        let is_of_a_session = matches!(
-            self.queue.get(1),
-            Some((
-                _,
-                DraftRequest::Reply {
-                    by: Caller::Session { .. },
-                    ..
-                } | DraftRequest::ResolveThread {
-                    by: Caller::Session { .. },
-                    ..
-                }
-            ))
-        );
-        if !is_of_a_session {
+        let mut after = self.queue.iter().enumerate().skip(1);
+        let first = after.find(|(_, (_, request))| request.passes() != Passes::NothingToWaitFor);
+        let Some((at, (_, request))) = first else {
+            return false;
+        };
+        if request.passes() != Passes::AheadOfAReview {
             return false;
         }
-        let Some((id, request)) = self.queue.remove(1) else {
+        let Some((id, request)) = self.queue.remove(at) else {
             return false;
         };
         let before = (self.log.clone(), self.placing.places.clone());
         let answer = match self.wait_for_files(&request, read, about, outputs) {
             Ok(Next::Later) => {
-                self.queue.insert(1, (id, request));
+                self.queue.insert(at, (id, request));
                 return false;
             }
             Ok(Next::Now) => self.carry_out(request, read, about, now),
@@ -1149,11 +1173,20 @@ impl Draft {
             on,
         } = request
         {
-            if self.log.finished_with(request).is_some() {
+            let not_finished = |error| DraftError::NotFinished { error };
+            let finished = self
+                .log
+                .finished_with(request, (*verdict, words.as_ref(), on));
+            if finished.map_err(not_finished)?.is_some() {
                 return Ok(Next::Now);
             }
+            // One whose diff is being kept is finished, also when the change leaves meanwhile.
+            if about.change == KnownChange::Unknown && self.diff.is_none() {
+                let change = self.log.change().clone();
+                return Err(DraftError::UnknownChange { change });
+            }
             let may = self.log.may_finish(*verdict, words.as_ref());
-            may.map_err(|error| DraftError::NotFinished { error })?;
+            may.map_err(not_finished)?;
             return Ok(self.wait_for_diff(on, about, outputs));
         }
         if matches!(request, DraftRequest::ReadAsText { .. }) {
@@ -1260,7 +1293,9 @@ impl Draft {
                 words,
                 on,
             } => {
-                if let Some(finished) = log.finished_with(&request) {
+                let not_finished = |error| DraftError::NotFinished { error };
+                let finished = log.finished_with(&request, (verdict, words.as_ref(), &on));
+                if let Some(finished) = finished.map_err(not_finished)? {
                     return Ok(DraftAnswer::Finished(Box::new(finished.clone())));
                 }
                 let diff = match self.diff.take() {
@@ -1270,7 +1305,7 @@ impl Draft {
                     }
                 };
                 let finished = log.finish(request, verdict, words, (on, diff), now);
-                let review = finished.map_err(|error| DraftError::NotFinished { error })?;
+                let review = finished.map_err(not_finished)?;
                 Ok(DraftAnswer::Finished(Box::new(review)))
             }
             DraftRequest::AddComment {

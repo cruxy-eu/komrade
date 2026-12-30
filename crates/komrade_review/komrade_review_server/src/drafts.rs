@@ -238,6 +238,9 @@ fn error(error: DraftError) -> api::DraftError {
         DraftError::NotSaved { .. } | DraftError::DiffNotSaved => api::DraftError::NotSaved,
         DraftError::NotFinished { error } => match error {
             FinishError::SaysNothing => api::DraftError::SaysNothing,
+            FinishError::RequestUsed { request } => api::DraftError::RequestUsed {
+                request: request.to_string(),
+            },
         },
         DraftError::DiffNotRead { head, .. } => api::DraftError::DiffNotRead {
             head: head.to_string(),

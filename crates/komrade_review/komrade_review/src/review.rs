@@ -1001,12 +1001,14 @@ impl Review {
                 request,
             } => {
                 // What is on its way can end, and an agent that is through is heard, also once the change is merged. I
-                // take off what I did not send. A new reply of mine would be stuck: nothing is sent from there.
+                // take off what I did not send. A new reply of mine would be stuck: nothing is sent from there. A review that is
+                // finished already is said once more, and the draft refuses any other.
                 let goes_on_without_the_change = matches!(
                     request,
                     DraftRequest::TakeCommentsToSend { .. }
                         | DraftRequest::EndSending { .. }
                         | DraftRequest::DeleteComment { .. }
+                        | DraftRequest::Finish { .. }
                         | DraftRequest::ReadAsText { .. }
                         | DraftRequest::Reply {
                             by: Caller::Session { .. },

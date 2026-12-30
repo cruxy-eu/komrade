@@ -483,7 +483,7 @@ pub enum TakeError {
     /// It asks for nothing, and goes along with the others.
     #[error("only Keep was set, which asks for nothing by itself")]
     OnlyKeep,
-    /// The first comment alone is.
+    /// The first comment that asks for something is, by itself.
     #[error("one message has at most {most} bytes, and this one would have {given}")]
     TooLong { most: usize, given: usize },
     #[error(
@@ -515,6 +515,11 @@ pub struct ToSend {
     pub head: CommitId,
     /// How many bytes one message has at most.
     pub most: usize,
+}
+
+/// Whether what is to be sent of `thread` is a Keep, which asks for nothing by itself.
+fn only_keeps(thread: &Thread) -> bool {
+    thread.waiting_reply().is_none() && thread.comment.says.kind() == Some(StampKind::Keep)
 }
 
 impl ReviewLog {
@@ -1084,11 +1089,14 @@ impl ReviewLog {
         Ok(Changed { thread, before })
     }
 
-    /// How many comments wait to be sent and are not on their way.
+    /// How many comments wait to be sent and are not on their way. A Keep asks for nothing, so none waits for it.
     pub fn left_to_send(&self) -> usize {
         let sending = self.sending.as_ref();
         let taken = |comment| sending.is_some_and(|it| it.comments.contains(&comment));
-        self.not_sent_yet().filter(|(_, it)| !taken(*it)).count()
+        let waits = self.not_sent_yet();
+        waits
+            .filter(|(thread, it)| !taken(*it) && !only_keeps(thread))
+            .count()
     }
 
     /// Each thread with something to send, and the number of that. A reply goes out from a thread that is resolved too.
@@ -1121,10 +1129,7 @@ impl ReviewLog {
         if threads.is_empty() {
             return Err(TakeError::NothingToSend);
         }
-        let mut asks_nothing = threads.iter().map(|(it, _)| {
-            it.waiting_reply().is_none() && it.comment.says.kind() == Some(StampKind::Keep)
-        });
-        if asks_nothing.all(|it| it) {
+        if threads.iter().all(|(it, _)| only_keeps(it)) {
             return Err(TakeError::OnlyKeep);
         }
         let placed = threads.iter().map(|(it, comment)| {
@@ -1133,7 +1138,18 @@ impl ReviewLog {
             Ok((*it, sits.ok_or(TakeError::NotPlaced { comment })?))
         });
         let placed = placed.collect::<Result<Vec<_>, _>>()?;
-        let text_of = |count: usize| for_agent::text(&self.change, &send, &placed[..count]);
+        // A Keep goes along when there is room, and takes none from what asks for something.
+        let mut first: Vec<usize> = (0..placed.len()).collect();
+        first.sort_by_key(|at| only_keeps(threads[*at].0));
+        let chosen = |count: usize| {
+            let mut chosen = first[..count].to_vec();
+            chosen.sort_unstable();
+            chosen
+        };
+        let text_of = |count: usize| {
+            let chosen: Vec<_> = chosen(count).into_iter().map(|at| placed[at]).collect();
+            for_agent::text(&self.change, &send, &chosen)
+        };
         let mut text = text_of(placed.len());
         let mut count = placed.len();
         if text.len() > send.most {
@@ -1161,7 +1177,7 @@ impl ReviewLog {
             request: send.request,
             to: send.to,
             text,
-            comments: threads[..count].iter().map(|(_, it)| *it).collect(),
+            comments: chosen(count).into_iter().map(|at| threads[at].1).collect(),
         };
         next.sending = Some(sending.clone());
         *self = next;

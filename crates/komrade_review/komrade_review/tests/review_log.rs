@@ -586,6 +586,28 @@ fn what_has_no_room_in_one_message_goes_with_the_next_one_also_when_nobody_can_t
 }
 
 #[test]
+fn a_keep_takes_no_room_from_what_asks_for_something_and_is_not_said_to_wait() {
+    let mut draft = Draft::new();
+    let keep = draft.stamp(Sided::New(line(1)), StampKind::Keep);
+    let bad = draft.stamp(data(), StampKind::Bad);
+    let mut whole = draft.log.clone();
+    let whole = whole.take_to_send(draft.send(1), &draft.places).unwrap();
+    assert_eq!(whole.comments, [keep, bad].into());
+
+    let send = ToSend {
+        most: whole.text.len() - 1,
+        ..draft.send(1)
+    };
+    let taken = draft.log.take_to_send(send, &draft.places).unwrap();
+    assert_eq!(taken.comments, [bad].into());
+    assert_eq!(draft.log.left_to_send(), 0);
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.take(2), Err(TakeError::OnlyKeep));
+    draft.stamp(Sided::New(line(3)), StampKind::Why);
+    assert!(draft.take(2).unwrap().contains("KEEP"), "it goes along");
+}
+
+#[test]
 fn a_comment_is_resolved_once_it_was_sent() {
     let mut draft = Draft::new();
     let comment = draft.stamp(data(), StampKind::Bad);

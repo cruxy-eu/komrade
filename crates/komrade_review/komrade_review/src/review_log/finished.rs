@@ -78,6 +78,9 @@ pub enum FinishError {
     /// Whoever acts on it would have nothing to act on.
     #[error("only an approval says enough without a word. Write one, or put a stamp on the code")]
     SaysNothing,
+    /// It finished a review that says something else, or that was made on other commits.
+    #[error("the request `{request}` was used already")]
+    RequestUsed { request: RequestId },
 }
 
 /// A review as text. Its `Debug` says only how long it is.
@@ -106,9 +109,27 @@ impl ReviewLog {
         self.reviews.values().next_back()
     }
 
-    /// The review that was finished with `request`.
-    pub fn finished_with(&self, request: &RequestId) -> Option<&FinishedReview> {
-        self.reviews().find(|it| it.request == *request)
+    /// The review that was finished with `request`, or none.
+    ///
+    /// # Errors
+    ///
+    /// [`FinishError::RequestUsed`] when that one is not what is asked for now.
+    pub fn finished_with(
+        &self,
+        request: &RequestId,
+        (verdict, words, on): (Verdict, Option<&Words>, &CommitRange),
+    ) -> Result<Option<&FinishedReview>, FinishError> {
+        let Some(finished) = self.reviews().find(|it| it.request == *request) else {
+            return Ok(None);
+        };
+        let is_the_same =
+            finished.verdict == verdict && finished.words.as_ref() == words && finished.on == *on;
+        match is_the_same {
+            true => Ok(Some(finished)),
+            false => Err(FinishError::RequestUsed {
+                request: request.clone(),
+            }),
+        }
     }
 
     pub fn last_verdict(&self) -> Option<LastVerdict> {
@@ -191,7 +212,7 @@ impl ReviewLog {
         (on, diff): (CommitRange, ReviewedDiff),
         now: Timestamp,
     ) -> Result<FinishedReview, FinishError> {
-        if let Some(finished) = self.finished_with(&request) {
+        if let Some(finished) = self.finished_with(&request, (verdict, words.as_ref(), &on))? {
             return Ok(finished.clone());
         }
         self.may_finish(verdict, words.as_ref())?;
