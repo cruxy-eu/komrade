@@ -704,6 +704,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
   Review keeps what it read for a bounded number of changes, so the next snapshot is there at once.
 - **A patch travels once for each head**: what is new in the files that the client holds, and a mark that I set, come as `files-marked`, which repeats nothing of them but the head and the base.
   So does a refresh that finds the same files: `files-marked` has the new `fetched_at`.
+  And so does a [local head that did not wait](../domains/changes.md#reviews-own-clone): its files come without `fetched_at`, and with it once its base was read.
 
 A client names a change as the `branch` attachment of a row names it, with the same two keys, so it follows the change of a row without asking anything first.
 Every row that names a branch has a change to follow: a change is known without a row, and a row names a branch that a checkout has or that a pull request comes from.

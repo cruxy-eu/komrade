@@ -8,9 +8,9 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId,
-    CommitRange, FetchError, FetchFrom, HeadToFetch, Input, MarkViewedError, Output, Request,
-    Review, StatedBranch, Ticket, Timestamp, ViewState,
+    Answer, BaseRead, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate,
+    CommitId, CommitRange, FetchError, FetchFrom, HeadToFetch, Input, MarkViewedError, Output,
+    Request, Review, StatedBranch, Ticket, Timestamp, ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -63,6 +63,15 @@ fn fetches(outputs: &[Output]) -> Vec<(ChangeHead, String, CommitId)> {
              }| (which, source.address, head),
         )
         .collect()
+}
+
+/// From where review asked for each of them.
+fn from(outputs: &[Output]) -> Vec<FetchFrom> {
+    let asked = outputs.iter().filter_map(|output| match output {
+        Output::Fetch { from, .. } => Some(*from),
+        _ => None,
+    });
+    asked.collect()
 }
 
 /// The files that the followers with each head were told.
@@ -166,16 +175,43 @@ impl Stage {
     }
 
     fn fetched_at(&mut self, which: ChangeHead, range: CommitRange) -> Vec<Output> {
+        self.answered(which, range, BaseRead::Done, PATCH)
+    }
+
+    /// The clones have the local head at `range`, and its base waits for another fetch into them.
+    fn held_at(&mut self, range: CommitRange) -> Vec<Output> {
+        self.answered(ChangeHead::Local, range, BaseRead::Waits, PATCH)
+    }
+
+    fn answered(
+        &mut self,
+        which: ChangeHead,
+        range: CommitRange,
+        base: BaseRead,
+        patch: &str,
+    ) -> Vec<Output> {
         self.handle(Input::Fetched {
             change: self.one.clone(),
             which,
             against: BranchName::new("main").unwrap(),
             range,
+            base,
             diff: ChangeDiff {
                 commits: Vec::new(),
-                patch: PATCH.to_owned(),
+                patch: patch.to_owned(),
             },
             counted: None,
+        })
+    }
+
+    /// The clones do not have the head that `which` is at.
+    fn missed(&mut self, which: ChangeHead, head: &str, error: FetchError) -> Vec<Output> {
+        self.handle(Input::FetchFailed {
+            change: self.one.clone(),
+            which,
+            against: BranchName::new("main").unwrap(),
+            head: commit(head),
+            error,
         })
     }
 
@@ -544,13 +580,7 @@ fn a_refresh_that_finds_another_base_shows_the_files_against_it_and_one_that_fai
     let fetched = stage.as_of(ChangeHead::Local);
 
     stage.refresh();
-    let failed = stage.handle(Input::FetchFailed {
-        change: stage.one.clone(),
-        which: ChangeHead::Local,
-        against: BranchName::new("main").unwrap(),
-        head: commit(LOCAL_HEAD),
-        error: FetchError::Failed,
-    });
+    let failed = stage.missed(ChangeHead::Local, LOCAL_HEAD, FetchError::Failed);
     assert_eq!(told(&failed), []);
     assert_eq!(stage.shown(ChangeHead::Local), Some(on_another));
     assert_eq!(stage.as_of(ChangeHead::Local), fetched);
@@ -579,25 +609,12 @@ fn a_refresh_goes_to_where_the_head_is_and_does_not_ask_twice() {
             ChangeHead::Pushed => HEAD,
         };
         let mut stage = Stage::with_both_heads();
-        let from = |outputs: &[Output]| -> Vec<FetchFrom> {
-            let asked = outputs.iter().filter_map(|output| match output {
-                Output::Fetch { from, .. } => Some(*from),
-                _ => None,
-            });
-            asked.collect()
-        };
         assert_eq!(from(&stage.followed(which, 1)), [FetchFrom::Anywhere]);
         stage.fetched(which, head);
 
         assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
         assert_eq!(from(&stage.refresh()), []);
-        stage.handle(Input::FetchFailed {
-            change: stage.one.clone(),
-            which,
-            against: BranchName::new("main").unwrap(),
-            head: commit(head),
-            error: FetchError::Unreachable,
-        });
+        stage.missed(which, head, FetchError::Unreachable);
         assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
         stage.fetched(which, head);
         assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
@@ -616,6 +633,73 @@ fn a_refresh_does_not_ask_again_for_a_head_that_is_still_on_its_way() {
 
         assert_eq!(fetches(&stage.refresh()), []);
     }
+}
+
+#[test]
+fn a_local_head_that_is_there_is_shown_while_its_base_waits_and_is_then_compared_with_that() {
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+    let old = range(ChangeHead::Local, LOCAL_HEAD);
+    let new = range(ChangeHead::Pushed, LOCAL_HEAD);
+
+    let there = stage.held_at(old.clone());
+    assert_eq!(stage.shown(ChangeHead::Local), Some(old));
+    assert_eq!(stage.as_of(ChangeHead::Local), None, "nobody read its base");
+    assert_eq!(fetches(&there), [local(LOCAL_HEAD)]);
+    assert_eq!(from(&there), [FetchFrom::WhereItIs]);
+    // That one waits for the fetch that is in the way, and no refresh asks for another.
+    assert_eq!(fetches(&stage.refresh()), []);
+    assert_eq!(fetches(&stage.checkout_at(LOCAL_HEAD)), []);
+
+    let read = stage.fetched_at(ChangeHead::Local, new.clone());
+    assert_eq!(fetches(&read), []);
+    assert_eq!(stage.shown(ChangeHead::Local), Some(new));
+    let now = stage.scene.at(stage.minute);
+    assert_eq!(stage.as_of(ChangeHead::Local), Some(now));
+}
+
+#[test]
+fn a_base_that_cannot_be_read_in_the_end_leaves_the_files_there_until_a_refresh() {
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+    let old = range(ChangeHead::Local, LOCAL_HEAD);
+    stage.held_at(old.clone());
+
+    let failed = stage.missed(ChangeHead::Local, LOCAL_HEAD, FetchError::RefNotFound);
+
+    assert_eq!((told(&failed), fetches(&failed)), (vec![], vec![]));
+    assert_eq!(stage.shown(ChangeHead::Local), Some(old));
+    assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
+}
+
+#[test]
+fn what_the_clones_hold_with_an_old_base_takes_the_place_of_no_files_that_are_newer() {
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+    let new = range(ChangeHead::Pushed, LOCAL_HEAD);
+    stage.fetched_at(ChangeHead::Local, new.clone());
+    let fetched = stage.as_of(ChangeHead::Local);
+
+    // As when the commits past the read mark are counted once more.
+    let old = stage.held_at(range(ChangeHead::Local, LOCAL_HEAD));
+
+    assert_eq!((told(&old), fetches(&old)), (vec![], vec![]));
+    assert_eq!(stage.shown(ChangeHead::Local), Some(new));
+    assert_eq!(stage.as_of(ChangeHead::Local), fetched);
+}
+
+#[test]
+fn a_diff_against_an_old_base_that_does_not_read_is_waited_for_with_the_new_one() {
+    let mut stage = Stage::on_this_machine();
+    stage.followed(ChangeHead::Local, 1);
+    let local = range(ChangeHead::Local, LOCAL_HEAD);
+
+    let unreadable = stage.answered(ChangeHead::Local, local.clone(), BaseRead::Waits, "@@");
+
+    assert_eq!(stage.files(ChangeHead::Local), fetching(LOCAL_HEAD));
+    assert_eq!(from(&unreadable), [FetchFrom::WhereItIs]);
+    stage.fetched(ChangeHead::Local, LOCAL_HEAD);
+    assert_eq!(stage.shown(ChangeHead::Local), Some(local));
 }
 
 #[test]
@@ -661,6 +745,7 @@ fn a_head_that_stays_is_fetched_again_once_it_is_compared_with_another_branch() 
             which,
             against: next,
             range: range(which, head),
+            base: BaseRead::Done,
             diff: ChangeDiff {
                 commits: Vec::new(),
                 patch: PATCH.to_owned(),

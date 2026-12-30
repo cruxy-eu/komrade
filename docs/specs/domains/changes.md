@@ -179,6 +179,10 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   So a head counts as fetched from its forge once it came together with the base that it is compared with, and a pull request that gets another base has that one fetched.
 - **A pushed head that is there waits for no fetch**: it opens while another head of its repository is on its way, or a base that a refresh asked for.
 - **The base of a local head is read again each time that the head is asked for**, from my clone and with no network.
+- **A local head that is there waits for no fetch either.**
+  While another fetch into the clone is on its way, it opens compared with the base as that was last read, and says no moment that it is as of.
+  Its base is read once that fetch is over, and the files change when the base moved.
+  A new commit that the clone does not have yet waits for its turn.
 - **The clones are in komrade's data directory**, under `review/clones`, each at the host, the owner and the name of its repository: `review/clones/github.com/cruxy-eu/komrade.git`.
 - **A clone keeps what review looked at under refs of its own.**
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.

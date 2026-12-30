@@ -14,13 +14,13 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
-    Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
-    CommitsSince, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead,
-    FilesRead, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownPullRequestsStore,
-    LookedUp, MarkError, MergedAt, MergedBranch, NewSince, Output, PullRequestFeed,
-    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded,
-    ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket,
-    TitleWords, TitlesKnown,
+    Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
+    CommitRange, CommitsSince, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom,
+    FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch,
+    Input, KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch, NewSince, Output,
+    PullRequestFeed, PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent,
+    ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands,
+    Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -1395,13 +1395,17 @@ async fn fetch<C: ReviewContext>(
         head: head.head.clone(),
         error,
     };
-    let range = match from {
-        FetchFrom::Anywhere => clones.fetch(&head).await,
-        FetchFrom::WhereItIs => clones.fetch_again(&head).await,
-        FetchFrom::TheCloneAlone => clones.held(&head).await,
+    let with_its_base = |range| FetchedHead {
+        range,
+        base: BaseRead::Done,
     };
-    let input = match range {
-        Ok(range) => match clones.read(&head.repository, &range).await {
+    let fetched = match from {
+        FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::WhereItIs => clones.fetch_again(&head).await.map(with_its_base),
+        FetchFrom::TheCloneAlone => clones.held(&head).await.map(with_its_base),
+    };
+    let input = match fetched {
+        Ok(FetchedHead { range, base }) => match clones.read(&head.repository, &range).await {
             Ok(diff) => {
                 let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {
@@ -1409,6 +1413,7 @@ async fn fetch<C: ReviewContext>(
                     which: head.which,
                     against: head.base.clone(),
                     range,
+                    base,
                     diff,
                     counted,
                 }

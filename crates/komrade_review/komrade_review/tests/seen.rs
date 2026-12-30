@@ -9,10 +9,10 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange,
-    CommitsSince, Input, LoadedChangeMarks, MarkError, MarkMoves, MarkSeenError, MarkViewedError,
-    Output, PatchHash, PullRequestSummary, ReadError, Request, Review, ReviewEvent, Ticket,
-    ViewState,
+    Answer, BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId,
+    CommitRange, CommitsSince, Input, LoadedChangeMarks, MarkError, MarkMoves, MarkSeenError,
+    MarkViewedError, Output, PatchHash, PullRequestSummary, ReadError, Request, Review,
+    ReviewEvent, Ticket, ViewState,
 };
 
 /// The commit that every head is compared with.
@@ -139,6 +139,7 @@ impl Stage {
             which: ChangeHead::Pushed,
             against: BranchName::new("main").unwrap(),
             range: range(head),
+            base: BaseRead::Done,
             diff: diff(head),
             counted: None,
         });

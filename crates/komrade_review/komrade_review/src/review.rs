@@ -16,7 +16,7 @@ use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::changes::{Known, KnownChanges};
 use crate::checkout::{BranchesStated, Looked, StatedBranches};
-use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::commits::{BaseRead, ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
 };
@@ -47,7 +47,7 @@ use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Sour
 use self::comparing::Comparison;
 use self::fetching_ahead::{Became, FetchingAhead};
 use self::marking::{AboutMark, KeptMarks};
-use self::shown::{HeldFiles, written_on};
+use self::shown::{FilesAnswer, HeldFiles, written_on};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
 #[derive(Debug, Clone)]
@@ -181,6 +181,8 @@ pub enum Input {
         /// The branch that the head was compared with, as review asked for it.
         against: BranchName,
         range: CommitRange,
+        /// Whether that branch was read for this. When it waits, review asks for the head once more.
+        base: BaseRead,
         diff: ChangeDiff,
         counted: Option<SinceMark>,
     },
@@ -869,6 +871,7 @@ impl Review {
                 which,
                 against,
                 range,
+                base,
                 diff,
                 counted,
             } => {
@@ -882,7 +885,8 @@ impl Review {
                         error: FetchError::Failed,
                     },
                 };
-                self.fetched(change, which, &head, &against, files, now);
+                let answer = FilesAnswer { files, base };
+                self.fetched(change, which, &head, &against, answer, now);
             }
             Input::FetchFailed {
                 change,
@@ -902,7 +906,9 @@ impl Review {
                         error,
                     },
                 };
-                self.fetched(change, which, &head, &against, files, now);
+                let base = BaseRead::Done;
+                let answer = FilesAnswer { files, base };
+                self.fetched(change, which, &head, &against, answer, now);
             }
             Input::FetchedAhead {
                 change,
