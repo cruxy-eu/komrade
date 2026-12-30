@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use komrade_control_server::FeatureServer;
-use komrade_fleet::{FleetDirectory, ProjectWorkspaces, ProjectWorkspacesError};
+use komrade_fleet::{FleetDirectory, FoundClone, ProjectWorkspaces, ProjectWorkspacesError};
 use komrade_kernel::{AskedBy, ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
@@ -24,6 +24,7 @@ use komrade_workspaces::{
     TitleWords, Tree, VacateError, Workspace,
 };
 
+use crate::checkouts::every_checkout;
 use crate::control::Mounted;
 
 /// Every project of `directory` whose factory has its hub on this machine, with its directory here.
@@ -498,6 +499,17 @@ fn places_of(
     let own = directory.map(|it| (it.clone(), Place::Workspace { workspace }));
     let of_others = of_others.iter().map(|path| (path.clone(), Place::Free));
     own.into_iter().chain(of_others).collect()
+}
+
+/// Every clone and worktree in `tree` whose `origin` names a repository, as the fleet is told of them.
+pub(crate) fn clones_in(tree: &Tree) -> BTreeSet<FoundClone> {
+    let found = every_checkout(tree).filter_map(|found| {
+        Some(FoundClone {
+            path: found.path.clone(),
+            repository: found.repository()?.clone(),
+        })
+    });
+    found.collect()
 }
 
 /// Whose each directory in `tree` is on this machine: a workspace's, or nobody's where a worktree is no workspace yet,

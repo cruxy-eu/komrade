@@ -48,8 +48,8 @@ use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
 use crate::upkeep;
 use crate::workspaces::{
-    ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, first_session,
-    hub_projects, places,
+    ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, clones_in,
+    first_session, hub_projects, places,
 };
 
 /// Why the control plane was not made.
@@ -101,6 +101,8 @@ pub(crate) struct Mounted {
     /// ask what was merged.
     pub(crate) review: OnceLock<ReviewServer>,
     pub(crate) workspaces: OnceLock<WorkspacesServer>,
+    /// The fleet, which reads the repositories of a project from the clones that the workspaces find.
+    fleet: OnceLock<FleetServer>,
     /// The rows of the inbox, which are the workspaces' where there are any, and which show the sessions.
     rows: OnceLock<WorkspaceRows>,
     /// The projects configured in `[projects]`, whose worktrees are listed where they are in no project.
@@ -242,6 +244,7 @@ impl Control {
         if let Some(directory) = fleet.directory().await {
             self.mounted.state_codes(&directory);
         }
+        self.mounted.fleet.get_or_init(|| fleet.clone());
         tokio::spawn(put_fleet_on_bus(events, bus));
         self.fleet = Some(fleet);
         Ok(self)
@@ -682,6 +685,11 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | QuestionsEvent::QuestionOver { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
+            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(fleet)) =
+                (&*event, mounted.fleet.get())
+            {
+                fleet.clones_stated(clones_in(tree));
+            }
             // The rows are told also where no sessions are served.
             if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
                 (&*event, mounted.rows.get())
@@ -1741,6 +1749,78 @@ pub(crate) mod tests {
             };
             tree.apply(change.change);
         }
+    }
+
+    #[tokio::test]
+    async fn the_fleet_hears_of_a_clone_that_came_since_it_searched() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let bus = MemoryBus::default();
+        let memory = Memory::with_the_worktree([], MemoryStores::new());
+        let control = Control::default()
+            .with_review(memory, bus.clone())
+            .await
+            .unwrap()
+            .with_fleet(Fleet::default(), bus.clone())
+            .await
+            .unwrap();
+        let (client, _streams) = serve_to_me(control, &socket);
+        let fleet = komrade_fleet_client::FleetClient::new(client);
+        let widgets = komrade_kernel::ProjectName::new("widgets").unwrap();
+        declare_acme(&fleet).await;
+        let declared = fleet
+            .declare_project(komrade_fleet_client::DeclareProject {
+                name: widgets.clone(),
+                factory: None,
+                aliases: vec![],
+                repositories: vec![],
+                default_repositories: vec![],
+                codes: BTreeMap::new(),
+                directory: None,
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(declared.repositories, []);
+
+        let by_hand = komrade_workspaces::Discovered {
+            worktree: komrade_workspaces::FoundWorktree {
+                path: declared.directory.unwrap().join("by-hand"),
+                origin: Some(format!("https://{WIDGETS}.git").parse().unwrap()),
+                branch: None,
+                kind: komrade_workspaces::WorktreeKind::Clone,
+            },
+            project: widgets.clone(),
+            proposed: None,
+        };
+        let project = komrade_workspaces::ProjectTree {
+            name: widgets,
+            status: komrade_workspaces::ProjectStatus::Ready,
+            contents: komrade_workspaces::Contents {
+                discovered: vec![by_hand],
+                ..Default::default()
+            },
+        };
+        let stated = WorkspacesEvent::TreeStated {
+            tree: komrade_workspaces::Tree {
+                projects: vec![project],
+                ..Default::default()
+            },
+            as_of: nine(),
+        };
+        bus.publish(FeatureEvent::Workspaces(Box::new(stated)))
+            .await
+            .unwrap();
+
+        let is_known = async {
+            while fleet.directory().await.unwrap().projects[0].repositories
+                != [WIDGETS.parse().unwrap()]
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        let known = tokio::time::timeout(std::time::Duration::from_secs(10), is_known).await;
+        assert!(known.is_ok(), "the project does not have its repository");
     }
 
     /// The codes of the pull requests in `inbox`.

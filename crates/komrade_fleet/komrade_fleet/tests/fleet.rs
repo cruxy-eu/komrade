@@ -461,6 +461,32 @@ fn the_repositories_of_a_project_are_the_named_ones_and_those_of_the_clones_it_h
 }
 
 #[test]
+fn a_clone_that_is_stated_later_is_the_project_s_until_it_is_gone_again() {
+    let mut fleet = fleet();
+    let website = clone("/git/cruxy/website", "github.com/cruxy-eu/website");
+    let docs = clone("/git/cruxy/docs", "github.com/cruxy-eu/docs");
+    let elsewhere = clone("/elsewhere/notes", "github.com/cruxy-eu/notes");
+    fleet.handle(Input::Searched {
+        directory: dir("/git/cruxy"),
+        clones: BTreeSet::from([website]),
+    });
+
+    let stated = |clones: &[FoundClone]| Input::ClonesStated {
+        clones: clones.iter().cloned().collect(),
+    };
+    assert_eq!(fleet.handle(stated(&[docs, elsewhere])), []);
+    assert_eq!(
+        repositories_of(&fleet, "cruxy"),
+        ["github.com/cruxy-eu/docs", "github.com/cruxy-eu/website"]
+    );
+    fleet.handle(stated(&[]));
+    assert_eq!(
+        repositories_of(&fleet, "cruxy"),
+        ["github.com/cruxy-eu/website"]
+    );
+}
+
+#[test]
 fn a_directory_that_changes_is_searched_and_what_was_found_in_the_old_one_is_gone() {
     let mut fleet = fleet();
     let website = clone("/git/cruxy/website", "github.com/cruxy-eu/website");
