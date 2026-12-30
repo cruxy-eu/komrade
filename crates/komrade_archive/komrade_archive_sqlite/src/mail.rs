@@ -282,7 +282,7 @@ impl MailStore for SqliteMailStore {
         by: &Writer,
         request: &RequestId,
     ) -> Result<Option<Message>, MailStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
+        let connection = self.database.connect().map_err(unavailable)?;
         let writer = kept_message::write_holder(&Holder::from(by));
         let values = vec![writer, request.to_string()];
         let rows = rows(&connection, "writer = ?1 AND request = ?2", values).await;

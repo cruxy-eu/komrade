@@ -551,6 +551,8 @@ No `archive.db` may stay then: a later komrade that finds one never looks at `wo
 
 ### An archive that is damaged
 
+*Assumed*, all of this section.
+
 - **Komrade never empties, replaces or removes a damaged archive by itself.**
   What is in it may still be saved, and only I know what it is worth.
 - **A file that is no database keeps the daemon from starting**, and it says which file that is.
