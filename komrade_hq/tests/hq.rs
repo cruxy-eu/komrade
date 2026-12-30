@@ -2697,8 +2697,13 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
         effects.any(|it| matches!(it, Effect::Answer { .. }))
     };
     let later = noon() + LEAVES_AFTER;
+    keys(&mut hq, &["escape", "escape"], noon(), made_up);
     assert!(!is_sent(&hq.handle(Input::TimePassed, later)));
+    let leaves = hq.view().questions.leaves.as_ref();
+    let is = leaves.map(|it| it.mine.is.clone());
+    assert_eq!(is, Some(AnswerIs::Held(Holds::NotHeard)), "it is told");
     assert!(is_sent(&hq.handle(says_open(&["a"]), later)));
+    assert_eq!(hq.view().questions.leaves, None);
 }
 
 /// The same, of which `over` ended without an answer.
@@ -2713,6 +2718,7 @@ fn says_over(ids: &[&str], over: &str) -> Input {
         panic!("both are snapshots")
     };
     let ended = ended.state.questions.into_iter().map(|it| api::Over {
+        changes: Vec::new(),
         question: it.question,
         sent: None,
         how: api::How::WentOn,
@@ -2933,7 +2939,9 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
     keys(&mut hq, &["1", "escape", "escape"], noon(), made_up);
     assert_eq!(hq.view().front, Screen::Workspace);
     assert_eq!(hq.view().questions.waits, waits - 1);
+    assert!(hq.view().questions.leaves.is_some());
     keys(&mut hq, &["cmd-z"], noon(), made_up);
+    assert_eq!(hq.view().questions.leaves, None);
     assert_eq!(hq.view().questions.waits, waits);
     assert_eq!(
         hq.command_for("cmd-z"),

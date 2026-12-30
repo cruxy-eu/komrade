@@ -17,7 +17,7 @@
 //!
 //! | Ref | Holds |
 //! |---|---|
-//! | `refs/komrade/heads/<commit>` | Each head that was fetched, under its own commit, so a head that was pushed over stays readable. |
+//! | `refs/komrade/heads/<commit>` | Each head that was fetched, under its own commit, until review lets go of it: so a head that was pushed over stays readable. |
 //! | `refs/komrade/bases/<branch>` | Each base branch, as it was when it was last fetched. A `/` of its name is written `%2F`. |
 //!
 //! # IO

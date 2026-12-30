@@ -91,3 +91,5 @@ objc2-foundation = { workspace = true, features = ["std", "NSString"] }
 # The window is tested on the platform that gpui has for tests: in memory, with nothing on the screen.
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+# The fonts of the app, for a test that measures text. Its platform is made on the main thread alone, where no test runs.
+gpui_apple.workspace = true

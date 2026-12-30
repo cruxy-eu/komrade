@@ -57,7 +57,7 @@ fn files_said(outputs: &[Output]) -> Vec<(ChangeId, ChangeFiles)> {
         .filter_map(|output| match output {
             Output::PublishChange {
                 change,
-                update: ChangeUpdate::Files(files),
+                update: ChangeUpdate::Files { files, .. },
                 ..
             } => Some((change.clone(), files.clone())),
             _ => None,

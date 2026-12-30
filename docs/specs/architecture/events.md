@@ -88,7 +88,7 @@ What happened to a change:
 | `PullRequestMerged` | The change, the number, the commit its head was at, when, and [since when it is known](#what-was-there-before-the-start). | A pull request of it was merged. | The feed says what was merged from the branches that checkouts have, or from the one that someone asked about, and review did not know of this one. Once for each, for as long as review [keeps it](../domains/changes.md#known-pull-requests): a branch that is checked out again more than 30 days after its last checkout went says its merges again, each with the moment it had, as known before the start. "When" is the moment of the merge. | Nobody yet. Later the workspaces, over the bus: a branch that was merged at the commit it is at is [safe to archive](../domains/workspaces.md#the-life-of-a-workspace). Whoever starts, or lost an event, reads every known merge from review. |
 | `MergeDescribed` | The change and the number. | The title, the base and the address of a merged pull request are known now. | The feed says them of a merge that was kept without them. | The inbox. |
 | `UnmergedChanged` | The change. | The pull request of its branch that was not merged is another one, or was closed or opened again. | The feed says it of a branch that a checkout has. | The inbox: the row of the branch names that one, or the merged one. |
-| `ChangeLeft` | The change. | The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. | A statement or a delivery that no longer holds it, once every source that stated its checkouts looked everywhere: before that a checkout may be there that was not found yet. A pull request that it had went first, with its number. | The inbox takes its item, and takes it out of the stacks. Review does not wait for the event with the rest: once no source and no forge has the change, it tells its followers `left` and notes the moment, from which `review.keep_marks` counts. |
+| `ChangeLeft` | The change. | The change is not known any more: no checkout has its branch, and no forge has an open pull request of it. | A statement or a delivery that no longer holds it, once every source that stated its checkouts looked everywhere: before that a checkout may be there that was not found yet. A pull request that it had went first, with its number. | The inbox takes its item, and takes it out of the stacks. Review does not wait for the event with the rest: once no source and no forge has the change, it tells its followers `left`. The moment from which `review.keep_marks` counts is noted when review [can tell](../domains/reviewing.md#where-marks-are-kept) that the change is gone. |
 | `BaseChanged` | The change, and its base. | It is compared with another branch now, so a stack may have moved. | A forge points a pull request at another base, as it does when the one below merges. Or a source states another base. | The inbox hangs the stacks again. |
 | `ForgeStatusChanged` | The host, and its status. | How current a forge is changed: it delivered, or it could not be asked, and why. | A delivery, a failure of the feed, or what the archive kept. | The inbox writes its list of sources again: `GitHub · as of 14:02`. |
 | `ForgeAsked` | The host, what the question was about, why it was asked, how long it took, how it ended, and what it cost and what is left when the forge says so, also of an answer that is of no use. | A forge was asked something. A question that never left this machine is not said, as when nobody is signed in or there is no connection. It names no change, and holds no title, no word that I search with and nothing of what the forge said when it refused. | The feed says it of each question that it asked, also while it rests, and before what the answer brings. What somebody waits for is answered to them next to it. | The [journal](../domains/journal.md). |
@@ -118,7 +118,7 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  All of them are built but the events of the seen mark and the viewed mark, which come with step 18, and `ChangeReviewed`, which comes with step 23.
+  All of them are built but `ChangeReviewed`, which comes with step 23.
 
 ### What was there before the start
 
@@ -151,7 +151,7 @@ A worktree on it that is no workspace has no row from the next time that everyth
 So a branch of one that has nothing else, no pull request and no other checkout, has left, and appears as of this run once the disk is back.
 
 A change that is not known any more, while a source did not look everywhere yet, is held until it did:
-- When the directory of the fleet cannot be read, no project is ever searched, so `ChangeLeft` is never said in that run.
+- When the directory of the fleet cannot be read, no project is ever searched, so `ChangeLeft` is never said in that run, and no mark and no review log goes.
 - What is held is not kept: when the daemon stops before every source looked everywhere, nobody says that the change left.
 
 ### When checks ended

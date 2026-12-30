@@ -2,6 +2,7 @@
 
 use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
+use crate::commits::CommitRange;
 use crate::pull_request::Checks;
 use crate::source::SourceStatus;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
@@ -124,6 +125,14 @@ pub enum ReviewEvent {
     ChangeRead { change: ChangeId, head: CommitId },
     /// I took the read mark of the change away: every head of it is unread again.
     ChangeMarkedUnread { change: ChangeId },
+    /// I looked through the change as `seen` has it: the head I had on the screen, and the commit it was compared with.
+    ChangeSeen { change: ChangeId, seen: CommitRange },
+    /// I took the seen mark of the change away, which was at `seen`: everything in it is new again.
+    ChangeMarkedUnseen { change: ChangeId, seen: CommitRange },
+    /// I viewed the file at `path` as the change has it now.
+    FileViewed { change: ChangeId, path: String },
+    /// I took the viewed mark of the file at `path` away.
+    FileMarkedUnviewed { change: ChangeId, path: String },
 }
 
 impl ChangeHead {

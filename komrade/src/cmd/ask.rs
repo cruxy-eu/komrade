@@ -530,6 +530,7 @@ mod tests {
     async fn answer_it(socket: &Path, id: &QuestionId) {
         let me = ControlPlane::at(at(socket)).unwrap();
         let answer = Answer {
+            instead_of: None,
             id: id.clone(),
             given: vec![PartGiven {
                 answers: [2].into(),

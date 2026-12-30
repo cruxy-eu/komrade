@@ -184,20 +184,34 @@ impl MailPane {
         }
     }
 
-    /// The place, with `before` at the left of its head.
+    /// The place, with `before` at the left of its head, and `says` in the bar over the open safehouse: what the app says
+    /// wherever I am.
     pub fn place(
         &self,
         before: Option<AnyElement>,
+        says: Option<Div>,
         view: &MailView,
         around: Around,
         theme: &Theme,
         run: &Run,
     ) -> impl IntoElement + use<> {
         let open = match &view.open {
-            Some(open) => self.messages.open(open, self, around, theme, run),
+            Some(open) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(open::head(open, says, theme))
+                .child(self.messages.open(open, self, around, theme, run)),
             None => div()
                 .size_full()
-                .child(div().h(px(HEAD_HEIGHT)))
+                .child(
+                    div()
+                        .h(px(HEAD_HEIGHT))
+                        .flex()
+                        .items_center()
+                        .px(px(22.))
+                        .children(says),
+                )
                 .child(nothing("No safehouse is open", "", theme).size_full()),
         };
         div()

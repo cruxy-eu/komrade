@@ -23,9 +23,17 @@ pub(crate) fn clone_path(directory: &Path, repository: &Repository) -> Option<Pa
         .then(|| directory.join(below))
 }
 
+/// What the ref of each head starts with.
+pub(crate) const HEADS: &str = "refs/komrade/heads/";
+
 /// The ref that keeps the head `commit`.
 pub(crate) fn head_ref(commit: &CommitId) -> String {
-    format!("refs/komrade/heads/{commit}")
+    format!("{HEADS}{commit}")
+}
+
+/// The head that the ref `reference` keeps, when it is one of a head.
+pub(crate) fn head_of(reference: &str) -> Option<CommitId> {
+    CommitId::new(reference.strip_prefix(HEADS)?).ok()
 }
 
 /// The ref that holds the base branch `branch`, as it was last fetched.
@@ -81,6 +89,8 @@ mod tests {
         let branch = BranchName::new("feature/50%/one").expect("a branch");
 
         assert_eq!(head_ref(&commit), format!("refs/komrade/heads/{commit}"));
+        assert_eq!(head_of(&head_ref(&commit)), Some(commit));
+        assert_eq!(head_of(&base_ref(&branch)), None);
         assert_eq!(
             base_ref(&branch),
             "refs/komrade/bases/feature%2F50%25%2Fone"

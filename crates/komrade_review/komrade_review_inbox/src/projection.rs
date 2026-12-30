@@ -115,6 +115,11 @@ impl InboxProjection {
             | ReviewEvent::UnmergedChanged { .. } => {
                 self.stale = true;
             }
+            // A row says how far I read a change, and not what in it is new or which files I viewed.
+            ReviewEvent::ChangeSeen { .. }
+            | ReviewEvent::ChangeMarkedUnseen { .. }
+            | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::FileMarkedUnviewed { .. } => {}
             // The inbox says how current a forge is, and not what it was asked.
             ReviewEvent::ForgeAsked(_) => {}
         }
