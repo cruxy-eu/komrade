@@ -4,9 +4,10 @@ use chrono::TimeZone;
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
-    Commit, Concern, ContentChange, FetchFailure, FileStatus, FilesAtHead, HeadAt, Heads, HeadsNow,
-    Place, PullRequest, ReadState, Review, Sits, Source, SourceStatus, Span, StackPlace, Stands,
-    ThreadNow, Threads, Timestamp, Unread,
+    Commit, Concern, ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead,
+    FilesMarked, HeadAt, Heads, HeadsNow, LineRange, Place, PullRequest, ReadState, Review,
+    SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, Stands, ThreadNow, Threads, Timestamp,
+    Unread,
 };
 use serde_json::{Value, json};
 
@@ -133,6 +134,10 @@ fn files() -> ChangeFiles {
             removed: 1,
             patch: PATCH.into(),
         }],
+        marks: FileMarks {
+            since: SinceSeen::Comparing,
+            viewed: vec!["docs/new.md".into()],
+        },
     })
 }
 
@@ -156,6 +161,7 @@ fn files_json() -> Value {
             "removed": 1,
             "patch": PATCH,
         }],
+        "marks": { "since": { "state": "comparing" }, "viewed": ["docs/new.md"] },
     })
 }
 
@@ -353,6 +359,92 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
             json!({ "change": "files-changed", "state": "unavailable", "head": HEAD, "reason": word })
         );
     }
+}
+
+#[test]
+fn how_i_stand_with_the_files_of_a_head_comes_without_them_and_replaces_what_was_said_of_them() {
+    let run = |start, count| LineRange { start, count };
+    let marks = FileMarks {
+        since: SinceSeen::Compared {
+            files: vec![
+                FileSince::Same,
+                FileSince::New {
+                    added: vec![run(4, 1), run(9, 3)],
+                    removed: Vec::new(),
+                },
+            ],
+            left: vec!["docs/gone.md".into()],
+        },
+        viewed: Vec::new(),
+    };
+    let marked = |head: &str, base: &str| {
+        ContentChange::FilesMarked(FilesMarked {
+            head: head.into(),
+            base: base.into(),
+            marks: marks.clone(),
+        })
+    };
+
+    let said = |change: ContentChange| {
+        let message: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
+            revision: Revision::new(4),
+            change,
+        });
+        round_trip(&message)["change"].clone()
+    };
+
+    assert_eq!(
+        said(marked(HEAD, MERGE_BASE)),
+        json!({
+            "change": "files-marked",
+            "head": HEAD,
+            "base": MERGE_BASE,
+            "since": {
+                "state": "compared",
+                "files": [
+                    { "state": "same" },
+                    {
+                        "state": "new",
+                        "added": [{ "start": 4, "count": 1 }, { "start": 9, "count": 3 }],
+                        "removed": [],
+                    },
+                ],
+                "left": ["docs/gone.md"],
+            },
+            "viewed": [],
+        })
+    );
+    let all_new = [
+        (SinceSeen::NeverSeen, "never-seen"),
+        (SinceSeen::Lost, "lost"),
+    ];
+    for (since, word) in all_new {
+        let marked = FilesMarked {
+            head: HEAD.into(),
+            base: MERGE_BASE.into(),
+            marks: FileMarks {
+                since,
+                viewed: Vec::new(),
+            },
+        };
+        let since = &said(ContentChange::FilesMarked(marked))["since"];
+        assert_eq!(*since, json!({ "state": word }));
+    }
+
+    let mut content = ChangeContent {
+        files: files(),
+        ..ChangeContent::default()
+    };
+    for of_other_files in [marked(MERGE_BASE, MERGE_BASE), marked(HEAD, HEAD)] {
+        content.apply(of_other_files);
+        assert_eq!(content.files, files());
+    }
+    content.apply(marked(HEAD, MERGE_BASE));
+    let ChangeFiles::Ready(held) = content.files else {
+        panic!("they stay");
+    };
+    assert_eq!(held.marks, marks);
+    assert_eq!(held.files.len(), 1);
 }
 
 #[test]

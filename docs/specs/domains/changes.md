@@ -56,7 +56,7 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | A pull request in the stack under my item, with no workspace of its own. | A change like any other. It is listed in that stack, and not a second time. |
 | I remove the workspace of `feature/one`, and its pull request stays open. | The change stays, and loses its local head. No event says that it left. |
 | The pull request merges, and the workspace stays. | `PullRequestChanged`, which says that it went, and then `PullRequestMerged`, with the commit it was merged at. The change keeps its local head. |
-| The workspace and the pull request are both gone. | `ChangeLeft`, once every source of checkouts [looked everywhere](../architecture/events.md#what-was-there-before-the-start). The days of `review.keep_marks` count from the moment that both are gone, also when the event comes later. |
+| The workspace and the pull request are both gone. | `ChangeLeft`, once every source of checkouts [looked everywhere](../architecture/events.md#what-was-there-before-the-start). The days of `review.keep_marks` count from the moment that review [can tell](reviewing.md#where-marks-are-kept), which waits for the forge as well. |
 | A pull request from a fork. | No change: its head branch is in another repository. [Forks](../open-questions.md#pull-requests-from-forks) are open. |
 
 ### Heads
@@ -164,6 +164,7 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
 | Fetch this head: its repository, the address and the ref its forge names, its commit, and the branch it merges into. | The commit that the head is compared with: the merge base of the head and that branch. Or why the head is not there. |
 | Read this range, from that commit to the head. | Its commits, the oldest first, and its diff as one patch. |
 | Read the file at this path as that head has it. | [The whole of it](#the-whole-of-one-file), or that no file is there. |
+| Say which heads you keep, and let go of these. | The heads that it keeps. One that was let go is fetched again when somebody wants it. |
 | Count the commits from this commit to that head. | How many commits the head holds that the first one does not. Or that the first is no ancestor of the head: the branch was pushed again. |
 
 - **A head that the clone holds is not fetched again.**
@@ -173,6 +174,13 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   Each head that was fetched is kept under `refs/komrade/heads/<commit>`, so a head that was pushed over stays readable.
   Each base branch is kept as it was last fetched, under `refs/komrade/bases/<branch>`, with a `/` of its name written as `%2F`.
   A clone has no remote and no branch, and it never collects garbage by itself.
+- **A head goes when nothing needs it any more**: no [mark](reviewing.md#marks-of-a-change) names it, no change is at it, neither pushed nor local, and review holds no files of it.
+  A head that waits to be marked as seen stays too, until its mark is set or refused.
+  Review asks a clone once in each run of the daemon which heads it keeps, as soon as it can tell [which changes are gone](reviewing.md#where-marks-are-kept).
+  The clone of a repository of which review knows no change and no mark is never asked, so it keeps what it has.
+  It does not do that when I set a mark: undo sets the one from before again.
+  While a mark of the repository is there and cannot be read, all its heads stay.
+  What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
   As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh, and with nothing that komrade adds.
   That is what a forge gets when nothing else is said.
@@ -205,7 +213,7 @@ From a diff I open a whole file, and it is read in review's own clone when I do,
   When the branch is pushed again in between, the old head is still read, and still fits the old diff.
 - **Only a head that was fetched is read**, and no other commit of the clone.
 - **A head that the clone does not have is not held**: review never fetched it as the head of a change, or its clone was deleted since, also while its diff is still on a screen.
-  Review itself lets go of no head today, and [later](../plan.md#18-new-since-my-last-look) only of one that no mark names and no pull request has.
+  Review itself lets go only of [one that nothing needs](#reviews-own-clone).
   The answer says that the head is not held, and HQ then keeps the diff as it is and says why the file does not open.
   Nothing is fetched for it: the newest head comes with the stream of the change.
 - **It is the new side, whole**: what was removed is in the patch.

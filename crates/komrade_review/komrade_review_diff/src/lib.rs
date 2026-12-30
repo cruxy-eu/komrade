@@ -5,6 +5,8 @@
 //! A hunk is [laid out](Hunk::laid_out) as one column or as two: the [rows](Row) a screen draws.
 //! An [`Anchor`] is the code that a thread was written on, and says [where that is](Anchor::placed_in) in the file as it
 //! is now.
+//! [`NewSince`] is what is new in a diff since the one I looked at last, and a [`PatchHash`] says whether the patch of a
+//! file is still the one that I viewed.
 //!
 //! The crate holds no state, and does not know whether git or a forge wrote a patch.
 //!
@@ -36,8 +38,12 @@
 
 mod anchor;
 mod layout;
+mod matched;
 mod patch;
+mod patch_hash;
 mod path;
+mod place;
+mod since;
 
 pub use anchor::{
     Anchor, AnchorError, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Placed,
@@ -47,3 +53,5 @@ pub use layout::{Cell, Layout, Row};
 pub use patch::{
     FilePatch, FileStatus, Hunk, Line, LineKind, LineRange, NotTheFile, OnlySide, Patch, PatchError,
 };
+pub use patch_hash::{PatchHash, PatchHashError};
+pub use since::{FileSince, NewLines, NewSince};

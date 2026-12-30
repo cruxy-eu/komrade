@@ -298,6 +298,7 @@ Every piece of state has one writer, and lives on its writer's machine.
   It never names a path, a revision or a run.
 - **Live state is never the only copy of something I did.**
   A mark, a comment and a message are kept before the operation that made them is answered.
+  When one cannot be kept, a comment and a message are refused, and a mark holds until the daemon stops: without it I see something once more, and nobody can write my words again.
 - **What a machine finds is never kept.**
   A worktree, a tmux session and the status of a session are found again after a restart, and the hub holds only what each should be.
 

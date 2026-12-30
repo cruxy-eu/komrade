@@ -11,8 +11,8 @@ use std::path::PathBuf;
 /// [`GitBackend`](crate::GitBackend) opens.
 ///
 /// It has no remote and no branch of its own: each [fetch](Self::fetch) names the address it fetches from and the
-/// refs it wants, and what is to stay is [kept](Self::keep) under a ref.
-/// Nothing collects its garbage, so a commit that was fetched stays readable.
+/// refs it wants, and what is to stay is [kept](Self::keep) under a ref until it is [let go](Self::let_go).
+/// Nothing collects its garbage, so a commit that was fetched stays readable, also after that.
 /// Opening one writes nothing: the clone is made on disk when something is first fetched into it.
 pub trait GitClone: Debug {
     /// Fetches `refs` from the repository at `address`, with every commit they reach and no tag.
@@ -34,6 +34,22 @@ pub trait GitClone: Debug {
     ///
     /// [`GitCloneError::Failed`] when the clone lacks the commit, or the ref could not be written.
     fn keep(&self, commit: &str, reference: &str) -> exn::Result<(), GitCloneError>;
+
+    /// The name of each ref of the clone below `prefix`, which ends with a `/`, in full and in the order of their names.
+    /// None when nothing was ever fetched into the clone.
+    ///
+    /// # Errors
+    ///
+    /// [`GitCloneError::Failed`] when the clone could not be read.
+    fn refs_below(&self, prefix: &str) -> exn::Result<Vec<String>, GitCloneError>;
+
+    /// Removes `reference`, a ref of the clone in full, so nothing keeps its commit any more. It is no error when the clone
+    /// has none of that name.
+    ///
+    /// # Errors
+    ///
+    /// [`GitCloneError::Failed`] when the clone could not be read, or the ref could not be removed.
+    fn let_go(&self, reference: &str) -> exn::Result<(), GitCloneError>;
 
     /// The commit that `revision` names in the clone: a ref in full, or the hash of a commit. `None` when the clone
     /// has none of that name, and when nothing was ever fetched into it.
