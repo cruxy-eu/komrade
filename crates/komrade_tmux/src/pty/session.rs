@@ -417,10 +417,13 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         Ok(())
     }
 
-    fn rename(&self, to: &PtyName) -> exn::Result<(), RenameError> {
-        self.client()
-            .rename_session(to.as_str())
-            .target(&self.target)
+    fn rename(&self, to: &PtyName, whom: &str) -> exn::Result<(), RenameError> {
+        let client = self.client();
+        let says_whom = client.set_option(TmuxSession::RENAMED_FOR).value(whom);
+        // One call, so that a komrade that is killed leaves no session with a new name that does not say whose it is.
+        Sequence::new(self.ctx.backend())
+            .then(&says_whom.target(&self.target))
+            .then(&client.rename_session(to.as_str()).target(&self.target))
             .execute()
             .map_err(|_| RenameError::Failed(to.clone()))?;
         Ok(())
@@ -852,11 +855,17 @@ mod tests {
     #[test]
     fn rename_names_the_exact_session() {
         let pty = mock_pty();
-        pty.rename(&PtyName::new("komrade/fix/claude")).unwrap();
-        assert_eq!(
-            last_args(&pty),
-            vec!["rename-session", "-t", "=fix-login:", "komrade/fix/claude"]
-        );
+        pty.rename(&PtyName::new("komrade/fix/claude"), "a1b2")
+            .unwrap();
+        let mark = [
+            "set-option",
+            "-t",
+            "=fix-login:",
+            "@komrade_session",
+            "a1b2",
+        ];
+        let rename = ["rename-session", "-t", "=fix-login:", "komrade/fix/claude"];
+        assert_eq!(last_args(&pty), [&mark[..], &[";"], &rename].concat());
     }
 
     #[test]

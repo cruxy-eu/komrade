@@ -25,7 +25,7 @@ pub enum RenameWorkspaceError {
         reason: String,
     },
     #[error("{error}")]
-    NoTitle { error: WorkspaceTitleError },
+    InvalidTitle { error: WorkspaceTitleError },
     #[error("the title of the workspace `{workspace}` was not kept: {error}")]
     NotKept {
         workspace: WorkspaceAddress,
@@ -88,7 +88,7 @@ impl Workspaces {
         }
         let workspace = workspaces.get(address).ok_or_else(unknown)?;
         let title = WorkspaceTitle::new(title);
-        let title = title.map_err(|error| RenameWorkspaceError::NoTitle { error })?;
+        let title = title.map_err(|error| RenameWorkspaceError::InvalidTitle { error })?;
         let mut renamed = workspace.clone();
         renamed.rename(title);
         Ok(renamed)

@@ -291,7 +291,7 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             repository: repository.clone(),
             branch: branch.clone(),
             comment: thread.comment.number,
-            saw: Some(said(thread)),
+            saw: said(thread),
         })
     };
     let says = |thread: &Thread, saw: &Thread| {
@@ -300,7 +300,7 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             branch: branch.clone(),
             comment: thread.comment.number,
             says: said(thread),
-            saw: Some(said(saw)),
+            saw: said(saw),
         })
     };
     let (sets, puts_back) = match wrote {

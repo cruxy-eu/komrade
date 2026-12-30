@@ -1889,7 +1889,7 @@ impl Workspaces {
         };
         let otherwise = kept.clone().losing_no_more();
         let right = match self.to_put_right.get(workspace) {
-            Some(right) => kept.ending_as(right),
+            Some(right) => kept.with_end_of(right),
             None if kept.may_lose_work() => otherwise.clone(),
             None => return self.refused(id, error),
         };
@@ -1954,7 +1954,7 @@ impl Workspaces {
     ) -> Output {
         // The disk may still say of an earlier end what was to be taken back.
         if let Some(right) = self.to_put_right.get(&ending.workspace.parts().address) {
-            ending.workspace = ending.workspace.ending_as(right);
+            ending.workspace = ending.workspace.with_end_of(right);
         }
         let before = ending.workspace.clone();
         let if_work_is_lost = ending.if_work_is_lost();

@@ -388,9 +388,12 @@ fn draft_json(name: &str) -> Value {
             "path": "a.rs",
             "place": { "old": { "start": 2, "count": 3 }, "new": { "start": 4, "count": 1, "columns": { "first": 2, "last": 6 } } },
             "says": { "stamp": "prove-it", "words": { "text": "on a slow line", "given": "typed" } },
+            "saw": { "there": "comment", "comment": 6, "says": { "stamp": "bad" } },
         }),
-        ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
-        DeleteComment::NAME => json!({ "comment": 5 }),
+        ChangeComment::NAME => {
+            json!({ "comment": 5, "says": { "stamp": "overdone" }, "saw": { "stamp": "bad" } })
+        }
+        DeleteComment::NAME => json!({ "comment": 5, "saw": { "stamp": "bad" } }),
         RestoreComment::NAME => json!({
             "thread": thread_json(&json!({ "state": "not-sent" })),
             "saw": { "there": "nothing" },
@@ -1723,30 +1726,16 @@ fn nothing_that_i_wrote_and_no_code_is_in_what_is_logged() {
 }
 
 #[test]
-fn what_i_change_or_take_off_may_name_what_i_saw_and_what_i_put_back_always_does() {
-    let says = json!({ "stamp": "bad", "words": { "text": "why", "given": "typed" } });
-
-    let mut change = draft_json(ChangeComment::NAME);
-    let read: ChangeComment = serde_json::from_value(change.clone()).unwrap();
-    assert_eq!(read.saw, None);
-    change["saw"] = says.clone();
-    let read: ChangeComment = serde_json::from_value(change.clone()).unwrap();
-    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
-    assert_eq!(written, change);
-
-    let mut delete = draft_json(DeleteComment::NAME);
-    let read: DeleteComment = serde_json::from_value(delete.clone()).unwrap();
-    assert_eq!(read.saw, None);
-    delete["saw"] = says.clone();
-    let read: DeleteComment = serde_json::from_value(delete.clone()).unwrap();
-    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
-    assert_eq!(written, delete);
-
-    let mut restore = draft_json(RestoreComment::NAME);
-    restore["saw"] = json!({ "there": "comment", "comment": 6, "says": says });
-    let read: RestoreComment = serde_json::from_value(restore.clone()).unwrap();
-    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
-    assert_eq!(written, restore);
+fn whoever_writes_on_a_comment_has_to_name_what_it_saw() {
+    fn is_refused_without<O: serde::de::DeserializeOwned + Operation>() {
+        let mut json = draft_json(O::NAME);
+        json.as_object_mut().unwrap().remove("saw").unwrap();
+        assert!(serde_json::from_value::<O>(json).is_err(), "{}", O::NAME);
+    }
+    is_refused_without::<AddComment>();
+    is_refused_without::<ChangeComment>();
+    is_refused_without::<DeleteComment>();
+    is_refused_without::<RestoreComment>();
 }
 
 #[test]
