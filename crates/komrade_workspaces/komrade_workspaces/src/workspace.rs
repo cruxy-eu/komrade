@@ -8,6 +8,7 @@ use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 use komrade_kernel::{BranchName, MachineName, Repository, WorkspaceAddress};
 
 use crate::contracts::IfWorkIsLost;
+use crate::title::WorkspaceTitle;
 use crate::workspaces::End;
 
 /// One directory on one machine for one piece of work.
@@ -39,7 +40,7 @@ pub struct WorkspaceParts {
     /// What that directory is. It is decided when the workspace is made, and never changes.
     pub layout: Layout,
     /// What it is called in a list. It starts as its prompt, shortened, or as its name.
-    pub title: String,
+    pub title: WorkspaceTitle,
     /// What it was started with. None for an adopted one.
     pub prompt: Option<String>,
     /// What it asked for. [`machine`](Self::machine) is what it got.
@@ -65,7 +66,6 @@ pub(crate) struct ToStart {
     pub(crate) directory: WorkspaceDir,
     /// What its directory is when it touches one repository. That of several always holds their worktrees.
     pub(crate) layout: Layout,
-    pub(crate) title: String,
     pub(crate) prompt: String,
     pub(crate) placement: Placement,
     pub(crate) parent: Option<WorkspaceAddress>,
@@ -169,6 +169,8 @@ impl Workspace {
             [] | [_] => with.layout,
             [_, _, ..] => Layout::HoldsWorktrees,
         };
+        let title = WorkspaceTitle::of_prompt(&with.prompt)
+            .unwrap_or_else(|| WorkspaceTitle::of_name(&with.address.name));
         Self::from_parts(WorkspaceParts {
             metadata: Self::with_worktrees(),
             address: with.address,
@@ -176,7 +178,7 @@ impl Workspace {
             machine: with.machine,
             directory: with.directory,
             layout,
-            title: with.title,
+            title,
             prompt: Some(with.prompt),
             placement: with.placement,
             parent: with.parent,
@@ -191,7 +193,7 @@ impl Workspace {
     pub(crate) fn adopted(worktree: ToAdopt) -> Self {
         let parts = WorkspaceParts {
             metadata: Self::with_worktrees(),
-            title: worktree.address.name.to_string(),
+            title: WorkspaceTitle::of_name(&worktree.address.name),
             address: worktree.address,
             placed_at: worktree.placed_at,
             machine: worktree.machine.clone(),
@@ -318,7 +320,7 @@ impl Workspace {
         self.parts.unfinished = None;
     }
 
-    pub(crate) fn rename(&mut self, title: String) {
+    pub(crate) fn rename(&mut self, title: WorkspaceTitle) {
         self.parts.title = title;
     }
 
@@ -522,7 +524,6 @@ mod tests {
             machine: "laptop".parse().expect("a machine name"),
             directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
             layout,
-            title: "fix links".into(),
             prompt: "fix links".into(),
             placement: Placement::Anywhere,
             parent: None,

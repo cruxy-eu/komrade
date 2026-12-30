@@ -12,7 +12,7 @@ use komrade_workspaces::{
     FoundCheckouts, FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout,
     MakeCloneError, MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId,
     StartWorkspaceError, TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir,
-    WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+    WorkspaceRepository, WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
     WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
@@ -66,7 +66,7 @@ fn touched(of: &str, base: Option<&str>) -> WorkspaceRepository {
 fn links(repositories: Vec<WorkspaceRepository>) -> Workspace {
     a_workspace("kp/fix-links", |it| {
         it.layout = Layout::HoldsWorktrees;
-        it.title = "fix links".into();
+        it.title = WorkspaceTitle::new("fix links").expect("a title");
         it.prompt = Some("fix links".into());
         it.first_session = Some(FirstSession::Shell);
         it.repositories = repositories;
