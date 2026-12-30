@@ -195,6 +195,12 @@ impl HookUse {
             Self::Nothing(patience) => *patience,
         }
     }
+
+    /// What is left of it when nobody reads what the hook prints: mail that it was handed would count as read.
+    #[must_use]
+    pub fn for_nobody(self) -> Self {
+        Self::Nothing(self.patience())
+    }
 }
 
 /// A [`MailMoment`] in a turn of an agent.
