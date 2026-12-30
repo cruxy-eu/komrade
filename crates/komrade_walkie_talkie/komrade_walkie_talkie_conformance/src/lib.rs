@@ -461,6 +461,16 @@ async fn a_list_has_what_its_filter_lets_through<T: StoreUnderTest>() {
         "those that are named and that the address is in"
     );
     assert_eq!(listed(store, &among(&[], ME)).await, []);
+    let newest_but_the_third = ListFilter {
+        among: Among::Without(ids(&[&third]).into_iter().collect()),
+        most: 1,
+        ..all_of(API)
+    };
+    assert_eq!(
+        listed(store, &newest_but_the_third).await,
+        ids(&[&second]),
+        "what is left out does not count"
+    );
     let two = ListFilter {
         most: 2,
         ..all_of(API)

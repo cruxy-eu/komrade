@@ -648,7 +648,7 @@ impl WalkieTalkie {
                 self.mine_newest(mine, unread)
             }
             (Stage::MineNewest { mine, unread }, Loaded::Safehouses(newest)) => {
-                let mine = my_mail(mine, unread, newest, self.config.newest_of_mine);
+                let mine = my_mail(mine, unread, newest);
                 Step::done(Answer::Mine(Ok(mine)))
             }
             (stage, _) => Step::done(stage.failed(&MailStoreError::Unavailable {

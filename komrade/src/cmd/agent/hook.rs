@@ -2,7 +2,10 @@
 //! waits next to a dialog for my answer from elsewhere. `komrade hook <cli> --wakes` waits next to an agent whose turn is over,
 //! until there is mail that is worth another one.
 
+use std::fs::{File, Metadata};
 use std::io::{Read as _, Write as _};
+use std::os::fd::AsFd as _;
+use std::os::unix::fs::{FileTypeExt as _, MetadataExt as _};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -172,18 +175,44 @@ async fn say(cli: AgentCli, moment: Moment, since: Instant) -> Option<()> {
     let asks = Asks::from_env().ok();
     let reporter = asks.clone().unwrap_or(Asks::Me);
     let reports = Reports::to(&KomradeDirs::from_env().ok()?, socket, reporter);
+    let output = std::io::stdout().as_fd().try_clone_to_owned();
+    let prints = output.map_or(Prints::ForNobody, |it| Prints::into(&it.into()));
     let called = Called {
         cli,
         session,
         run,
         process,
         told,
+        prints,
         moment,
         since,
         answered_within: ANSWERED_WITHIN,
     };
     called.answer(&reports, asks, print_out).await;
     Some(())
+}
+
+/// What becomes of what a hook prints.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Prints {
+    ForTheAgent,
+    /// Its output is `/dev/null`, as the hooks of an older komrade have it, which an agent keeps until it exits.
+    ForNobody,
+}
+
+impl Prints {
+    fn into(output: &File) -> Self {
+        let device = |file: std::io::Result<Metadata>| {
+            let file = file.ok()?;
+            file.file_type().is_char_device().then(|| file.rdev())
+        };
+        let null = device(std::fs::metadata("/dev/null"));
+        if null.is_some() && device(output.metadata()) == null {
+            Self::ForNobody
+        } else {
+            Self::ForTheAgent
+        }
+    }
 }
 
 /// A hook that an agent CLI called.
@@ -194,6 +223,7 @@ struct Called {
     process: Option<u32>,
     /// What the agent CLI wrote on its input.
     told: String,
+    prints: Prints,
     moment: Moment,
     since: Instant,
     /// [`ANSWERED_WITHIN`], but for a test, which may run on a machine that is busy.
@@ -213,11 +243,15 @@ impl Called {
             run,
             process,
             told,
+            prints,
             moment,
             since,
             answered_within,
         } = self;
-        let hook_use = cli.read_hook_use(&told);
+        let hook_use = match prints {
+            Prints::ForTheAgent => cli.read_hook_use(&told),
+            Prints::ForNobody => cli.read_hook_use(&told).for_nobody(),
+        };
         let answered_by = since
             + match hook_use.patience() {
                 Patience::Short => answered_within,
@@ -404,7 +438,7 @@ mod tests {
     use tokio::sync::Barrier;
 
     use super::*;
-    use crate::cmd::agent::mail::tests::{nothing, one_waits};
+    use crate::cmd::agent::mail::tests::{delivery, nothing, one_waits};
     use crate::local_daemon::fake::{Answers, FakeDaemon, Mail, TOKEN_OF_THE_SESSION, session_in};
     use crate::local_daemon::tests::soon;
 
@@ -420,7 +454,7 @@ mod tests {
         let place = Place::Workspace {
             workspace: "kp/main".parse().unwrap(),
         };
-        answers(told, place, delivered).await
+        answers(told, place, delivered, Prints::ForTheAgent).await
     }
 
     /// What a whole hook that was `told` this prints and asks the daemon, in a session in `place`.
@@ -428,6 +462,7 @@ mod tests {
         told: String,
         place: Place,
         delivered: std::result::Result<Delivery, DeliveryError>,
+        prints: Prints,
     ) -> (Option<String>, Vec<String>) {
         let daemon = FakeDaemon::with(Answers {
             session: session_in(place),
@@ -447,6 +482,7 @@ mod tests {
             run: AgentRun::new("one"),
             process: Some(31),
             told,
+            prints,
             moment: now(),
             since: Instant::now(),
             answered_within: Duration::from_secs(20),
@@ -467,9 +503,9 @@ mod tests {
             let told = format!(
                 r#"{{ "hook_event_name": "SessionStart", "session_id": "7c41e0b2", "source": "{source}" }}"#
             );
-            answers(told, place, Err(DeliveryError::NotItsAgent))
-                .await
-                .0
+            let refused = Err(DeliveryError::NotItsAgent);
+            let answered = answers(told, place, refused, Prints::ForTheAgent);
+            answered.await.0
         };
         for source in ["startup", "resume", "clear", "compact"] {
             let place = Place::Workspace {
@@ -504,6 +540,47 @@ mod tests {
             report.contains(r#""status":{"state":"working"}"#),
             "{report}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_hook_whose_output_nobody_reads_takes_no_mail_and_says_what_its_agent_does() {
+        for (hook, is_reported) in [
+            (r#""Stop", "background_tasks": []"#, r#""state":"done""#),
+            (
+                r#""UserPromptSubmit", "prompt": "Go on""#,
+                r#""state":"working""#,
+            ),
+            (r#""PostToolBatch""#, r#""state":"working""#),
+        ] {
+            let told = format!(
+                r#"{{ "hook_event_name": {hook}, "session_id": "7c41e0b2", "prompt_id": "550e8400" }}"#
+            );
+            let place = Place::Workspace {
+                workspace: "kp/main".parse().unwrap(),
+            };
+            let mail = Ok(delivery("Hi"));
+            let (printed, asked) = answers(told, place, mail, Prints::ForNobody).await;
+
+            assert_eq!(printed, None, "{hook}");
+            let [report] = &asked[..] else {
+                panic!("{hook}: {asked:?}");
+            };
+            assert!(report.contains(is_reported), "{report}");
+        }
+    }
+
+    #[test]
+    fn nobody_reads_what_goes_to_dev_null() {
+        let null = File::options().write(true).open("/dev/null").unwrap();
+        assert_eq!(Prints::into(&null), Prints::ForNobody);
+
+        assert_eq!(
+            Prints::into(&tempfile::tempfile().unwrap()),
+            Prints::ForTheAgent
+        );
+        let (_reads, pipe) = std::io::pipe().unwrap();
+        let pipe = File::from(std::os::fd::OwnedFd::from(pipe));
+        assert_eq!(Prints::into(&pipe), Prints::ForTheAgent);
     }
 
     #[tokio::test]
