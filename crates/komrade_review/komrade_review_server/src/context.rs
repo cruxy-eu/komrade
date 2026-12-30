@@ -3,7 +3,8 @@
 use std::collections::BTreeMap;
 
 use komrade_review::{
-    Clones, ForgeHost, PullRequestContent, PullRequestFeed, ReviewConfig, ReviewStores, SourceId,
+    Clones, ForgeHost, PullRequestContent, PullRequestFeed, PullRequestMerge, ReviewConfig,
+    ReviewStores, SourceId,
 };
 use komrade_review_inbox::RowSource;
 
@@ -20,6 +21,9 @@ pub trait ReviewContext: Send + Sync + 'static {
     /// A forge: the closed set of the forges that the binary's build knows, which may be one type.
     type Forge: PullRequestFeed + PullRequestContent + 'static;
 
+    /// Merging on a forge: the closed set of the forges that can, which may be one type.
+    type Merging: PullRequestMerge + 'static;
+
     /// Review's own clones, in which the commits and the diff of every change are read.
     type Clones: Clones + 'static;
 
@@ -32,6 +36,9 @@ pub trait ReviewContext: Send + Sync + 'static {
 
     /// The forges of the machine, by the host each serves. There may be none.
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<Self::Forge>>;
+
+    /// Merging on the forge of `host`, or `None` when it cannot merge.
+    fn merging(&self, host: &ForgeHost) -> Option<&Self::Merging>;
 
     /// Review's own clones.
     fn clones(&self) -> &Self::Clones;

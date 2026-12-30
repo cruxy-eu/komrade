@@ -1,6 +1,7 @@
 //! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
 mod content;
+mod merging;
 
 use komrade_kernel::Repository;
 use komrade_review::{
@@ -13,6 +14,8 @@ use komrade_review::{
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
+
+pub(crate) use merging::{can_merge, merge, merge_error, mergeable};
 
 pub(crate) fn inbox(inbox: &Inbox) -> api::Inbox {
     api::Inbox {

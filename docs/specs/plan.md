@@ -1327,6 +1327,15 @@ Delivers:
 - `merge`, with the method that the forge offers me for the repository, offered when the change has a pull request and its forge can be asked.
   *Assumed*: on GitHub that is the one that I used last there, and only else the default of the repository.
 
+Built, without a screen: [merging](domains/changes.md#merging) as a whole, from the port of `komrade_github` to the operations `can-merge` and `merge` and the client of review.
+Nothing calls them yet.
+
+Not built:
+
+- The key and the button of HQ, and `m` of the picker.
+- The words of the [journal](domains/journal.md) for the two questions to the forge.
+  Until then it has the merge that the feed tells of, and not that I asked for it.
+
 It is the one thing review asks a forge to do, and nothing else needs it.
 
 Depends on: 21.

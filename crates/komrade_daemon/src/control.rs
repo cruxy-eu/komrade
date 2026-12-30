@@ -876,6 +876,7 @@ pub(crate) mod tests {
     impl<S: ReviewStores + 'static> ReviewContext for Memory<S> {
         type Rows = MemoryRows;
         type Forge = MemoryFeed;
+        type Merging = MemoryFeed;
         type Clones = MemoryClones;
         type Stores = S;
 
@@ -893,6 +894,10 @@ pub(crate) mod tests {
 
         fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
             &self.forges
+        }
+
+        fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+            self.forges.get(host).map(|forge| &forge.source)
         }
     }
 

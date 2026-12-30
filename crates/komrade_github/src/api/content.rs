@@ -156,7 +156,7 @@ struct Rollup {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Contexts {
+pub(super) struct Contexts {
     total_count: u32,
     /// One that the login may not read is `null`.
     nodes: Vec<Option<CheckNode>>,
@@ -338,7 +338,7 @@ fn left_out(all: u32, listed: usize) -> u32 {
 }
 
 /// The checks of `contexts` that can be read. When there are some and none can, GitHub did not say them.
-fn head_checks(contexts: Contexts) -> HeadChecks {
+pub(super) fn head_checks(contexts: Contexts) -> HeadChecks {
     let read: Vec<Run> = contexts
         .nodes
         .into_iter()

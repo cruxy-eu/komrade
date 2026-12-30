@@ -607,7 +607,7 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 | `PullRequestFeed` | For the open pull requests that concern me there. See [the feed](#the-feed). |
 | `PullRequestContent` | For the forge's part of the [content](reviewing.md#content) of one pull request: its description, its checks and its timeline. Never for a diff. Asked when a change gets its first follower, when its forge says that it is another one while it is followed, by its head, its checks or the moment that it changed, on the first delivery after a question that brought nothing, and on a refresh. |
 
-- **One adapter serves one kind of forge**, and fills both contracts for it.
+- **One adapter serves one kind of forge**, and fills the contracts for it.
   GitHub has one now, and Forgejo gets one later.
 - **Review routes by host.**
   The content of a pull request is asked at the forge its repository names, and review itself never knows which kind that is.
@@ -617,8 +617,8 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 - **Review writes no review to a forge.**
   What I say about a change is [komrade's own](reviewing.md#reviews), and stays there.
 - **Merging is the one thing review asks a forge to do**, and only because the forge is where a pull request merges.
-  It is a third contract, `PullRequestMerge`, that an adapter may leave out.
-  It comes [late](../plan.md#26-merging-through-a-forge), and nothing else needs it.
+  It is a third contract, `PullRequestMerge`, that an adapter may leave out, and nothing else needs it.
+  [Merging](#merging) says how.
 - **With no forge, no change has a pull request.**
   A forge that cannot be reached leaves what it last said, and every diff that was fetched.
 
@@ -626,6 +626,41 @@ Review speaks to a forge through two contracts, and knows nothing of what is beh
 |---|---|---|
 | GitHub | The crate `komrade_github`, and nothing else. | It is asked, when I look: GitHub cannot tell komrade anything. |
 | Forgejo | Its own adapter, over Forgejo's API. Later. | It tells: its webhooks reach the daemon on the home network. |
+
+## Merging
+
+I merge the open pull request of a change through its forge.
+
+- **Only I merge.**
+  A session is refused, with its token or without, and so is one that asks whether it can be merged.
+- **What is merged is what I saw**: the head, the base, the method, the checks and the reviews, which the operation names.
+  Review refuses when it knows another head or another base, or when the forge does.
+  The forge gets the head with the merge, so that a push in between stops it too.
+  GitHub takes no base with it: one that is moved to another base in the moment after the last question is merged there.
+- **The forge is asked right before each merge whether it can be merged**, and what stands in the way is a case each:
+  it is closed, I may not merge there, it is a draft, it has conflicts, it lacks commits of its base, its base takes merges from a queue alone, a review asks for changes or is missing, a check that has to pass failed or still runs, another rule stops it, or the forge still works that out.
+- **komrade merges past no rule.**
+  A forge may let me do that as an administrator, by the same request, so what it calls blocked is not sent.
+- **A check or a review that no rule asks for stops nothing, when I saw it.**
+  How they stand is in the answer to whether it can be merged: a check that failed, still runs or is not there, a review that asks for changes, or that the forge did not say it.
+  One that came up after I looked stops the merge all the same, and I may merge again having seen it.
+  A check counts by its name: when one failed that I saw and another one fails after it, that one came up.
+- **The method is the one the forge offers me for the repository**, which is in that answer.
+  *Assumed*: on GitHub that is the one that I used last there, and else the default of the repository.
+- **A merge is sent once, and never dropped halfway.**
+  When it takes longer than twenty seconds, it is not known whether it was merged, and komrade says so.
+  The merge goes on, also when whoever asked is gone.
+- **A pull request has one merge at a time.**
+  A second one is refused until the forge is done with the first, also when I was told that it is not known.
+- **A refusal does not say that it is not merged**: an earlier merge may still go through.
+  So a forge that refused or did not answer is asked once more whether it is merged by now.
+  When it still says that it is open, that proves nothing, and what came of the merge stays as it was.
+- **That it is merged is said by the feed**, as of every other merge: review sets nothing itself, and has the feed ask at once.
+- **komrade deletes no branch** and writes no message of its own for the commit.
+
+A stack is merged one pull request at a time, as far as its forge allows that.
+GitHub has a newer request that merges a whole stack.
+It takes every open pull request below the one it names, at heads that I may not have seen, so komrade does not use it.
 
 ## The feed
 

@@ -32,6 +32,7 @@ mod forge_content;
 mod gone;
 mod item;
 mod marks;
+mod merging;
 mod pull_request;
 mod request;
 mod review;
@@ -51,7 +52,8 @@ pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
 };
 pub use contracts::{
-    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed, ReadError,
+    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed,
+    PullRequestMerge, ReadError,
 };
 pub use drafts::{
     DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, NamedThread,
@@ -76,6 +78,10 @@ pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 /// What a viewed mark keeps of the patch of a file, which is `komrade_review_diff`'s too.
 pub use komrade_review_diff::{PatchHash, PatchHashError};
 pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
+pub use merging::{
+    ChecksAtMerge, MergeError, MergeMethod, MergeStands, MergeWhat, Mergeable, MergeableError,
+    NotMerged, ReviewsAtMerge, StopsMerge,
+};
 pub use pull_request::{
     CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
     ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,

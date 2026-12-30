@@ -52,6 +52,7 @@ struct Memory {
 impl ReviewContext for Memory {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Merging = MemoryFeed;
     type Clones = MemoryClones;
     type Stores = MemoryStores;
 
@@ -69,6 +70,10 @@ impl ReviewContext for Memory {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+        self.forges.get(host).map(|forge| &forge.source)
     }
 }
 
@@ -849,6 +854,190 @@ async fn a_client_reads_the_text_of_a_number_as_its_forge_has_it_and_hears_why_t
     };
     assert_eq!(read(other).await, Err(nothing));
 
+    served.server.stop().await;
+}
+
+/// Review over a forge whose open pull request is known to it, and whose merges it looks for, for whoever `runs`.
+async fn served_with_an_open_pull_request(feed: &MemoryFeed, runs: RunBy) -> Served {
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let mut served = Served::proven_by(runs, Memory::of(&rows, feed)).await;
+    served.review.carry_out(Actor::Me, refresh_all()).await;
+    while !matches!(
+        served.events.next().await.expect("review runs"),
+        ReviewEvent::ForgeStatusChanged { .. }
+    ) {}
+    while feed.looked_for().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    served
+}
+
+fn refresh_all() -> komrade_review_api::ReviewOperation {
+    komrade_review_api::ReviewOperation::Refresh(wire::Refresh::default())
+}
+
+fn merge_at(head: &str) -> wire::Merge {
+    wire::Merge {
+        repository: widgets(),
+        branch: BRANCH.to_owned(),
+        head: head.to_owned(),
+        base: BASE.to_owned(),
+        method: wire::MergeMethod::Squash,
+        checks: wire::ChecksAtMerge::Passed,
+        reviews: wire::ReviewsAtMerge::NoneAgainst,
+    }
+}
+
+fn can_merge() -> wire::CanMerge {
+    wire::CanMerge {
+        repository: widgets(),
+        branch: BRANCH.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn i_merge_what_i_saw_and_that_it_is_merged_comes_with_what_the_forge_says_next() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+
+    let can = served.client.can_merge(can_merge()).await.unwrap();
+    let mergeable = wire::Mergeable {
+        head: HEAD.to_owned(),
+        base: BASE.to_owned(),
+        method: wire::MergeMethod::Squash,
+        stands: wire::MergeStands::Ready {
+            checks: wire::ChecksAtMerge::Passed,
+            reviews: wire::ReviewsAtMerge::NoneAgainst,
+        },
+    };
+    assert_eq!(can, Ok(mergeable));
+    let another = served.client.merge(merge_at(NEXT_HEAD)).await.unwrap();
+    let error = wire::MergeError::AnotherHead {
+        head: NEXT_HEAD.to_owned(),
+        now: Some(HEAD.to_owned()),
+    };
+    assert_eq!(another, Err(error));
+    assert_eq!(feed.merges(), []);
+
+    let merged = served.client.merge(merge_at(HEAD)).await.unwrap();
+    assert_eq!(merged, Ok(()));
+    let head = CommitId::new(HEAD).unwrap();
+    assert_eq!(feed.merges(), [(pull_request(HEAD).id(), head)]);
+    while !matches!(
+        served.events.next().await.expect("review runs"),
+        ReviewEvent::PullRequestMerged { .. }
+    ) {}
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn what_stops_a_merge_is_told_and_nothing_is_sent() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    let by = komrade_review::StopsMerge::Conflicts;
+    feed.hold_stands(komrade_review::MergeStands::Stopped { by });
+
+    let stopped = served.client.merge(merge_at(HEAD)).await.unwrap();
+
+    let by = wire::StopsMerge::Conflicts;
+    assert_eq!(stopped, Err(wire::MergeError::Stopped { by }));
+    assert_eq!(feed.merges(), []);
+    let no_commit = served.client.merge(merge_at("main")).await.unwrap();
+    let error = wire::MergeError::AnotherHead {
+        head: "main".to_owned(),
+        now: None,
+    };
+    assert_eq!(no_commit, Err(error));
+    let unknown = wire::Merge {
+        method: wire::MergeMethod::Unknown,
+        ..merge_at(HEAD)
+    };
+    let refused = served.client.merge(unknown).await.unwrap();
+    assert_eq!(refused, Err(wire::MergeError::UnknownMethod));
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_merge_that_the_forge_does_not_answer_is_not_known_and_sent_once() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    let reason = "the connection ended".to_owned();
+    feed.refuse_merge(komrade_review::NotMerged::NotKnown {
+        reason: reason.clone(),
+    });
+
+    let merged = served.client.merge(merge_at(HEAD)).await.unwrap();
+
+    assert_eq!(merged, Err(wire::MergeError::NotKnown { reason }));
+    assert_eq!(feed.merges().len(), 1);
+    served.server.stop().await;
+}
+
+/// Waits until `feed` was sent a merge, and review was told by it that the pull request is merged.
+async fn is_merged(feed: &MemoryFeed, served: &mut Served) {
+    while !matches!(
+        served.events.next().await.expect("review runs"),
+        ReviewEvent::PullRequestMerged { .. }
+    ) {}
+    assert_eq!(feed.merges().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_merge_that_takes_longer_than_the_limit_is_not_known_and_goes_on_to_its_end() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    feed.hold_answers();
+    let merge = || komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
+    let answer = |error| format!("{:?}", Reply::of::<wire::Merge>(Err(error)));
+
+    let late = served.review.carry_out(Actor::Me, merge()).await;
+    let limit = ReviewServer::MERGE_LIMIT.as_secs();
+    let reason = format!("its forge did not answer within {limit} seconds");
+    let not_known = answer(wire::MergeError::NotKnown { reason });
+    assert_eq!(format!("{late:?}"), not_known);
+    let second = served.review.carry_out(Actor::Me, merge()).await;
+    let on_its_way = answer(wire::MergeError::OnItsWay);
+    assert_eq!(format!("{second:?}"), on_its_way);
+
+    feed.answer();
+    is_merged(&feed, &mut served).await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_merge_ends_when_whoever_asked_for_it_is_gone() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    feed.hold_answers();
+    let merge = komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
+
+    let asked = served.review.carry_out(Actor::Me, merge);
+    let gone = tokio::time::timeout(std::time::Duration::from_millis(50), asked).await;
+    assert!(gone.is_err(), "the forge has not answered");
+
+    feed.answer();
+    is_merged(&feed, &mut served).await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn no_session_merges_or_asks_whether_it_can_with_its_token_or_without() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let session = || Actor::Session {
+        id: SessionId::from(SESSION),
+        address: Some("claude@widgets/one".parse().unwrap()),
+    };
+    let served = served_with_an_open_pull_request(&feed, RunBy(Some(session()))).await;
+
+    let without_its_token = served.client.merge(merge_at(HEAD)).await.unwrap();
+    assert_eq!(without_its_token, Err(wire::MergeError::NotYours));
+    let asks = served.client.can_merge(can_merge()).await.unwrap();
+    assert_eq!(asks, Err(wire::MergeError::NotYours));
+    let merge = komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
+    let reply = served.review.carry_out(session(), merge).await;
+    let not_yours = Reply::of::<wire::Merge>(Err(wire::MergeError::NotYours));
+    assert_eq!(format!("{reply:?}"), format!("{not_yours:?}"));
+    assert_eq!(feed.merges(), []);
     served.server.stop().await;
 }
 
@@ -2449,6 +2638,7 @@ impl komrade_review_inbox::RowSource for BrokenRows {
 impl ReviewContext for Broken {
     type Rows = BrokenRows;
     type Forge = MemoryFeed;
+    type Merging = MemoryFeed;
     type Clones = MemoryClones;
     type Stores = MemoryStores;
 
@@ -2469,6 +2659,10 @@ impl ReviewContext for Broken {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.memory.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+        self.memory.forges.get(host).map(|forge| &forge.source)
     }
 }
 

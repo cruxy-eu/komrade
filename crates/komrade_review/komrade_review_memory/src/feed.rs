@@ -7,10 +7,12 @@ use chrono::TimeDelta;
 use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    AskOutcome, AskedBecause, ChangeId, ContentError, Delivery, Extent, FeedError, FeedNews,
-    ForgeAsked, ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, FoundTitles, ItemText,
-    MergedBranch, MergedPullRequest, MergesFound, PullRequestContent, PullRequestFeed,
-    PullRequestId, PullRequestSummary, TitleWords, Unmerged,
+    AskOutcome, AskedBecause, ChangeId, ChecksAtMerge, CommitId, ContentError, Delivery, Extent,
+    FeedError, FeedNews, ForgeAsked, ForgeContent, ForgeHost, ForgeItem, ForgeQuestion,
+    FoundTitles, ItemText, MergeMethod, MergeStands, MergeWhat, Mergeable, MergeableError,
+    MergedBranch, MergedDetails, MergedPullRequest, MergesFound, NotMerged, PullRequestContent,
+    PullRequestFeed, PullRequestId, PullRequestMerge, PullRequestSummary, ReviewsAtMerge,
+    TitleWords, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -70,6 +72,11 @@ struct Forge {
     searched: Vec<TitleWords>,
     /// How often it was asked for its open pull requests.
     rounds: u32,
+    stands: MergeStands,
+    /// What it says of the next merge in place of merging.
+    refuses: Option<NotMerged>,
+    /// The merges that were sent to it, in that order.
+    merges: Vec<(PullRequestId, CommitId)>,
 }
 
 impl Forge {
@@ -117,6 +124,12 @@ impl MemoryFeed {
                     looked_up: Vec::new(),
                     searched: Vec::new(),
                     rounds: 0,
+                    stands: MergeStands::Ready {
+                        checks: ChecksAtMerge::Passed,
+                        reviews: ReviewsAtMerge::NoneAgainst,
+                    },
+                    refuses: None,
+                    merges: Vec::new(),
                 }),
                 delivered: Queue::new(),
                 answers: watch::Sender::new(Answers::AtOnce),
@@ -136,6 +149,21 @@ impl MemoryFeed {
     /// The forge has merged this pull request from the branch of `change`. It is said when the feed next answers.
     pub fn merge(&self, change: ChangeId, merged: MergedPullRequest) {
         self.forge().merged.entry(change).or_default().push(merged);
+    }
+
+    /// Each of its open pull requests can be merged, or not, from now on.
+    pub fn hold_stands(&self, stands: MergeStands) {
+        self.forge().stands = stands;
+    }
+
+    /// The next merge that is sent to it ends so, and merges nothing.
+    pub fn refuse_merge(&self, error: NotMerged) {
+        self.forge().refuses = Some(error);
+    }
+
+    /// The merges that were sent to it, each with the head that it named, in that order.
+    pub fn merges(&self) -> Vec<(PullRequestId, CommitId)> {
+        self.forge().merges.clone()
     }
 
     /// The branches that review last said to look for merges of.
@@ -456,6 +484,85 @@ impl PullRequestContent for MemoryFeed {
         }
         let content = forge.contents.get(&pull_request).cloned();
         content.ok_or_else(|| Exn::new(ContentError::NoPullRequest))
+    }
+}
+
+impl PullRequestMerge for MemoryFeed {
+    async fn mergeable(&self, pull_request: PullRequestId) -> Result<Mergeable, MergeableError> {
+        self.answers().await;
+        let forge = self.forge();
+        if forge.silent {
+            return Err(MergeableError::NotAnswered { error: is_silent() });
+        }
+        let mut open = forge.pull_requests.iter();
+        let open = open.find(|it| it.id() == pull_request);
+        let open = open.ok_or(MergeableError::NoPullRequest)?;
+        Ok(Mergeable {
+            head: open.head_commit.clone(),
+            base: open.base.clone(),
+            method: MergeMethod::Squash,
+            stands: forge.stands.clone(),
+        })
+    }
+
+    async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> Result<(), NotMerged> {
+        let MergeWhat {
+            head,
+            base,
+            method: _,
+            checks: saw_checks,
+            reviews: saw_reviews,
+        } = what;
+        self.answers().await;
+        let mut forge = self.forge();
+        let mut open = forge.pull_requests.iter();
+        let at = open.position(|it| it.id() == pull_request);
+        let at = at.ok_or(NotMerged::NoPullRequest)?;
+        let open = &forge.pull_requests[at];
+        if open.head_commit != head {
+            return Err(NotMerged::AnotherHead);
+        }
+        if open.base != base {
+            let now = open.base.clone();
+            return Err(NotMerged::AnotherBase { now });
+        }
+        match forge.stands.clone() {
+            MergeStands::Ready { checks, .. }
+                if checks != saw_checks && checks != ChecksAtMerge::Passed =>
+            {
+                return Err(NotMerged::OtherChecks { now: checks });
+            }
+            MergeStands::Ready { reviews, .. }
+                if reviews != saw_reviews && reviews != ReviewsAtMerge::NoneAgainst =>
+            {
+                return Err(NotMerged::OtherReviews { now: reviews });
+            }
+            MergeStands::Ready { .. } => {}
+            MergeStands::Merged => return Err(NotMerged::MergedAlready { head }),
+            MergeStands::Stopped { by } => return Err(NotMerged::Stopped { by }),
+        }
+        forge.merges.push((pull_request, head.clone()));
+        if let Some(error) = forge.refuses.take() {
+            return Err(error);
+        }
+        let open = forge.pull_requests.remove(at);
+        let change = ChangeId {
+            repository: open.repository,
+            branch: open.head,
+        };
+        let merged = MergedPullRequest {
+            number: open.number,
+            head,
+            // A forge in memory has no clock.
+            at: open.updated_at,
+            details: Some(MergedDetails {
+                title: open.title,
+                base: open.base,
+                url: open.url,
+            }),
+        };
+        forge.merged.entry(change).or_default().push(merged);
+        Ok(())
     }
 }
 

@@ -9,15 +9,16 @@ use komrade_control_api::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
-    AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
-    CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
-    CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
-    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError,
-    MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile, ReadFileError,
+    AddComment, Adoption, Attachment, BranchToCheck, CanMerge, ChangeComment, Changed,
+    CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt,
+    Checks, ChecksAtMerge, Concern, CountedInbox, DeleteComment, DraftError, EndSending,
+    FileAtHead, FileText, ForgeError, Group, Inbox, InboxChange, InboxName, ItemText, MarkError,
+    MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, Merge, MergeError,
+    MergeMethod, MergeStands, Mergeable, MergedDetails, PullRequest, ReadFile, ReadFileError,
     ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ResolveThread,
-    ResolvedBy, RestoreComment, Review, ReviewOperation, Row, SeenMark, Sending, SendingEnded,
-    Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen,
-    UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    ResolvedBy, RestoreComment, Review, ReviewOperation, ReviewsAtMerge, Row, SeenMark, Sending,
+    SendingEnded, Source, SourceStatus, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread,
+    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -337,6 +338,8 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
         ReviewOperation::ReadItemText(_) => ReadItemText::NAME,
         ReviewOperation::ReadFile(_) => ReadFile::NAME,
+        ReviewOperation::CanMerge(_) => CanMerge::NAME,
+        ReviewOperation::Merge(_) => Merge::NAME,
         ReviewOperation::AddComment(_) => AddComment::NAME,
         ReviewOperation::ChangeComment(_) => ChangeComment::NAME,
         ReviewOperation::DeleteComment(_) => DeleteComment::NAME,
@@ -457,6 +460,30 @@ fn read_file() -> ReadFile {
     }
 }
 
+fn merge() -> Merge {
+    Merge {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+        head: HEAD.into(),
+        base: "main".into(),
+        method: MergeMethod::Squash,
+        checks: failed(),
+        reviews: ReviewsAtMerge::NoneAgainst,
+    }
+}
+
+fn failed() -> ChecksAtMerge {
+    let checks = ["CI / test".to_owned()].into();
+    ChecksAtMerge::Failed { checks }
+}
+
+fn can_merge() -> CanMerge {
+    CanMerge {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+    }
+}
+
 fn check_pull_requests() -> CheckPullRequests {
     CheckPullRequests {
         branches: vec![BranchToCheck {
@@ -509,6 +536,14 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             ReadFile::NAME,
             serde_json::to_string(&OperationRequest::new(&read_file())).unwrap(),
         ),
+        (
+            CanMerge::NAME,
+            serde_json::to_string(&OperationRequest::new(&can_merge())).unwrap(),
+        ),
+        (
+            Merge::NAME,
+            serde_json::to_string(&OperationRequest::new(&merge())).unwrap(),
+        ),
         (AddComment::NAME, draft_operation::<AddComment>()),
         (ChangeComment::NAME, draft_operation::<ChangeComment>()),
         (DeleteComment::NAME, draft_operation::<DeleteComment>()),
@@ -528,6 +563,178 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
     }
     let sent: BTreeSet<&str> = every_operation.iter().map(|(name, _)| *name).collect();
     assert_eq!(sent, ReviewOperation::NAMES.iter().copied().collect());
+}
+
+#[test]
+fn a_merge_names_what_was_on_the_screen() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&merge())).unwrap(),
+        json!({
+            "operation": "merge",
+            "repository": WIDGETS,
+            "branch": "feature/one",
+            "head": HEAD,
+            "base": "main",
+            "method": "squash",
+            "checks": { "is": "failed", "checks": ["CI / test"] },
+            "reviews": "none-against",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&can_merge())).unwrap(),
+        json!({ "operation": "can-merge", "repository": WIDGETS, "branch": "feature/one" })
+    );
+    let answer: <Merge as Operation>::Answer = ();
+    assert_eq!(serde_json::to_value(answer).unwrap(), Value::Null);
+}
+
+#[test]
+fn whether_it_can_be_merged_has_a_word_for_each_method_and_each_thing_in_the_way() {
+    let mergeable = |method, stands| Mergeable {
+        head: HEAD.into(),
+        base: "main".into(),
+        method,
+        stands,
+    };
+    for (method, name) in [
+        (MergeMethod::Merge, "merge"),
+        (MergeMethod::Squash, "squash"),
+        (MergeMethod::Rebase, "rebase"),
+    ] {
+        for (checks, says) in [
+            (ChecksAtMerge::NoChecks, json!({ "is": "no-checks" })),
+            (ChecksAtMerge::Passed, json!({ "is": "passed" })),
+            (failed(), json!({ "is": "failed", "checks": ["CI / test"] })),
+            (ChecksAtMerge::Running, json!({ "is": "running" })),
+            (ChecksAtMerge::NotSaid, json!({ "is": "not-said" })),
+        ] {
+            for (reviews, review) in [
+                (ReviewsAtMerge::NoneAgainst, "none-against"),
+                (ReviewsAtMerge::ChangesRequested, "changes-requested"),
+                (ReviewsAtMerge::NotSaid, "not-said"),
+            ] {
+                let stands = json!({ "is": "ready", "checks": says, "reviews": review });
+                assert_eq!(
+                    round_trip(&mergeable(
+                        method,
+                        MergeStands::Ready {
+                            checks: checks.clone(),
+                            reviews
+                        }
+                    )),
+                    json!({ "head": HEAD, "base": "main", "method": name, "stands": stands })
+                );
+            }
+        }
+    }
+    assert_eq!(round_trip(&MergeStands::Merged), json!({ "is": "merged" }));
+    for (by, name) in [
+        (StopsMerge::Closed, "closed"),
+        (StopsMerge::NoRight, "no-right"),
+        (StopsMerge::Draft, "draft"),
+        (StopsMerge::Conflicts, "conflicts"),
+        (StopsMerge::Behind, "behind"),
+        (StopsMerge::Queue, "queue"),
+        (StopsMerge::ChangesRequested, "changes-requested"),
+        (StopsMerge::ReviewMissing, "review-missing"),
+        (StopsMerge::ChecksFailed, "checks-failed"),
+        (StopsMerge::ChecksRunning, "checks-running"),
+        (StopsMerge::Rule, "rule"),
+        (StopsMerge::NotKnownYet, "not-known-yet"),
+    ] {
+        assert_eq!(
+            round_trip(&MergeStands::Stopped { by }),
+            json!({ "is": "stopped", "by": name })
+        );
+        assert_eq!(
+            round_trip(&MergeError::Stopped { by }),
+            json!({ "error": "stopped", "by": name })
+        );
+    }
+    let later: StopsMerge = serde_json::from_value(json!("moon")).unwrap();
+    assert_eq!(later, StopsMerge::Unknown);
+}
+
+#[test]
+fn a_merge_that_did_not_happen_says_why_and_one_that_may_have_says_so() {
+    let branch = || "feature/one".to_owned();
+    let reason = || "it did not answer".to_owned();
+    for (error, json) in [
+        (
+            MergeError::UnknownChange {
+                repository: repository(WIDGETS),
+                branch: branch(),
+            },
+            json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            MergeError::NoPullRequest {
+                repository: repository(WIDGETS),
+                branch: branch(),
+            },
+            json!({ "error": "no-pull-request", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            MergeError::ForgeCannotMerge,
+            json!({ "error": "forge-cannot-merge" }),
+        ),
+        (
+            MergeError::AnotherHead {
+                head: HEAD.into(),
+                now: Some(MERGE_BASE.into()),
+            },
+            json!({ "error": "another-head", "head": HEAD, "now": MERGE_BASE }),
+        ),
+        (
+            MergeError::AnotherHead {
+                head: HEAD.into(),
+                now: None,
+            },
+            json!({ "error": "another-head", "head": HEAD }),
+        ),
+        (
+            MergeError::AnotherBase {
+                base: "main".into(),
+                now: Some("release".into()),
+            },
+            json!({ "error": "another-base", "base": "main", "now": "release" }),
+        ),
+        (
+            MergeError::MergedAlready { head: HEAD.into() },
+            json!({ "error": "merged-already", "head": HEAD }),
+        ),
+        (
+            MergeError::OtherChecks { now: failed() },
+            json!({ "error": "other-checks", "now": { "is": "failed", "checks": ["CI / test"] } }),
+        ),
+        (
+            MergeError::OtherReviews {
+                now: ReviewsAtMerge::ChangesRequested,
+            },
+            json!({ "error": "other-reviews", "now": "changes-requested" }),
+        ),
+        (
+            MergeError::UnknownMethod,
+            json!({ "error": "unknown-method" }),
+        ),
+        (MergeError::OnItsWay, json!({ "error": "on-its-way" })),
+        (
+            MergeError::Refused { reason: reason() },
+            json!({ "error": "refused", "reason": reason() }),
+        ),
+        (MergeError::SwitchedOff, json!({ "error": "switched-off" })),
+        (
+            MergeError::NotAnswered { reason: reason() },
+            json!({ "error": "not-answered", "reason": reason() }),
+        ),
+        (
+            MergeError::NotKnown { reason: reason() },
+            json!({ "error": "not-known", "reason": reason() }),
+        ),
+        (MergeError::NotYours, json!({ "error": "not-yours" })),
+    ] {
+        assert_eq!(round_trip(&error), json);
+    }
 }
 
 #[test]

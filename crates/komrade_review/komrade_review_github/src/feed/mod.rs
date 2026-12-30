@@ -429,15 +429,11 @@ impl Feed {
 
     /// GitHub gave no answer: why, in review's words. When it asked to wait, the feed waits.
     pub(crate) fn failed(&mut self, error: AskError) -> FeedError {
-        match error {
-            AskError::NotSignedIn => FeedError::NotSignedIn,
-            AskError::AskedToWait { until } => {
-                // Two questions can be with GitHub at once, and the longest wait it asked for counts.
-                self.wait_until = self.wait_until.max(Some(until));
-                FeedError::AskedToWait { until }
-            }
-            AskError::Unreachable { reason } => FeedError::Unreachable { reason },
+        if let AskError::AskedToWait { until } = error {
+            // Two questions can be with GitHub at once, and the longest wait it asked for counts.
+            self.wait_until = self.wait_until.max(Some(until));
         }
+        asked::feed_error(error)
     }
 
     /// The forge this feed is of.

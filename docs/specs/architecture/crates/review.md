@@ -14,7 +14,7 @@ See [changes](../../domains/changes.md) and [reviewing](../../domains/reviewing.
 | `komrade_review_client` | A typed facade over `komrade_control_client` for review: one method for each operation, the live stream of the inbox, and the stream of one change. It re-exports the types of `komrade_review_api` that its methods name. Its only timer is the one of `read-item-text`. This crate does IO. | `komrade_review_api`, `komrade_control_client`, `komrade_control_api` |
 | `komrade_review_git` | [Review's own clones](../../domains/changes.md#reviews-own-clone), through `komrade_git`: one bare clone for each repository, at the directory it is handed. It fetches the head of a pull request and its base branch from the address and the ref it is given, keeps each fetched head under a ref, and reads the commits and the diff between a base and a head as patches. A [local head](../../domains/changes.md#heads) is fetched the same way, from the git directory of my clone that its source names, with no network, it counts the commits between two commits, and it reads [one file whole](../../domains/changes.md#the-whole-of-one-file) as a fetched head has it. It fills the contract `Clones`, over the `GitBackend` it is handed: it speaks to git through that contract and its `GitClone` alone. It reads no working tree, searches for no clone of mine and writes into none, and it knows no pull request and never asks a forge's API. It gets in to each forge as its configuration says, by host, and as the user when nothing is said. It works on the blocking pool, and one fetch at a time into one clone. Where a clone is and what its refs are called is sans-IO code. This crate does IO. | `komrade_review`, `komrade_git`, `komrade_kernel` |
 | `komrade_review_memory` | The [contracts of review](#the-contracts-of-review) and of the inbox in memory, for tests and for the steps that run over fake data: a source of rows that states what it is told, a forge that delivers the pull requests and the content it is handed, or stays silent, clones that hold the commits and patches of a list, and the stores of review in memory. An implementation of an async contract has an async body, so this code cannot sit in `komrade_review`: it is a crate of its own, and it is not sans-IO, although it touches nothing outside its process. This crate does IO. | `komrade_review`, `komrade_review_inbox`, `komrade_kernel` |
-| `komrade_review_github` | GitHub as a [forge](../../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../../domains/changes.md#githubs-feed), the forge's part of the [content](../../domains/reviewing.md#content) of a pull request, and later merging. GitHub cannot tell komrade anything without a webhook, so its feed asks, with one GraphQL query and a second one for what was merged, when review says that someone looks: when it starts to work, when a pull request is opened on a review screen, and when it is asked to. It has no timer. It asks in rounds, one at a time: the two lists of what concerns me, each pull request whole, page after page up to `review.pull_request_limit`, and it holds nothing between two rounds. For someone who waits it also asks what has a number, its text, and which titles have some words, and it does so while it rests too. It reaches GitHub through `komrade_github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. Which requests an event leads to, and what an answer changes in the set it holds, is sans-IO code. This crate does IO. | `komrade_review`, `komrade_github`, `komrade_kernel` |
+| `komrade_review_github` | GitHub as a [forge](../../domains/changes.md#forges) of review. It fills the contracts of a forge for `github.com`: the [feed](../../domains/changes.md#githubs-feed), the forge's part of the [content](../../domains/reviewing.md#content) of a pull request, and [merging](../../domains/changes.md#merging). GitHub cannot tell komrade anything without a webhook, so its feed asks, with one GraphQL query and a second one for what was merged, when review says that someone looks: when it starts to work, when a pull request is opened on a review screen, and when it is asked to. It has no timer. It asks in rounds, one at a time: the two lists of what concerns me, each pull request whole, page after page up to `review.pull_request_limit`, and it holds nothing between two rounds. For someone who waits it also asks what has a number, its text, and which titles have some words, and it does so while it rests too. It reaches GitHub through `komrade_github` alone: it runs no `gh` and opens no connection. It turns what GitHub says into review's words, and what GitHub refuses into the errors of the contracts. It takes no review: no contract hands it one. Which requests an event leads to, and what an answer changes in the set it holds, is sans-IO code. This crate does IO. | `komrade_review`, `komrade_github`, `komrade_kernel` |
 | `komrade_review_forgejo` | Later. Forgejo as a forge of review: the same contracts for each Forgejo host of `[review.forges]`, over Forgejo's API, with the token the configuration names. Its [feed](../../domains/changes.md#forgejos-feed) is told: it asks once when it starts to work, and applies the webhooks that the daemon hands it after that. It hands the daemon the route that takes them. This crate does IO. | `komrade_review`, `komrade_kernel` |
 | `komrade_review_conformance` | What every store of review does, as one check: the marks, what the forges last said, of each pull request in full too, and the review logs. The stores in memory and those of the archive pass it. This crate is test support. This crate does IO. | `komrade_review`, `komrade_review_diff`, `komrade_kernel` |
 
@@ -27,7 +27,7 @@ A source of rows, today the daemon's `CheckoutReporter` and the features `worksp
 
 | Adapter | Reads | Through | Fills | How it hears |
 |---|---|---|---|---|
-| `komrade_review_github` | GitHub, `github.com` | `komrade_github`, which is where GitHub lives in komrade. | `PullRequestFeed`, `PullRequestContent`, later `PullRequestMerge` | It asks, when someone looks. No timer. |
+| `komrade_review_github` | GitHub, `github.com` | `komrade_github`, which is where GitHub lives in komrade. | `PullRequestFeed`, `PullRequestContent`, `PullRequestMerge` | It asks, when someone looks. No timer. |
 | `komrade_review_forgejo`, later | A Forgejo, by its host | Forgejo's API, over HTTP, from the adapter itself. | `PullRequestFeed`, `PullRequestContent` | It is told, by webhooks. |
 | `komrade_review_git` | Review's own clones, and the git of each forge | `komrade_git` | `Clones` | It is asked: fetch this head, read this diff. |
 | `komrade_review_memory` | Nothing: it holds what a test hands it. | — | All of them | — |
@@ -54,6 +54,7 @@ The sketch shows the shape of the interface, not its final names.
 | `MergedFromAnswered` | The feed of a forge: what was merged from the branches that review asked after because someone waits, or that it gave no answer in time. |
 | `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. While the daemon keeps review current with nothing open, that counts as one. |
 | `BringUpToDate`, `ForgeSwitched` | The daemon: ask every forge now, or ask one nothing from now on, or again. |
+| `MergeableAnswered`, `MergeIsLate`, `MergeAnswered` | A forge that merges: whether a pull request can be merged, or that it gave no answer in time. That a merge takes longer than I can wait, and what came of it once it ended. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
 | `CommitsLookedFor` | Review's clones: whether they hold the head and the base that I want as the seen mark of a change. |
@@ -91,13 +92,15 @@ The sketch shows the shape of the interface, not its final names.
 | `LoadDiff`, `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
 | `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |
 | `AnswerDraft` | Answers the one who did something with my draft. A comment on a place waits for its file. |
-| `Merge`, later | Asks the forge of a pull request to merge it. |
+| `AskMergeable` | Asks the forge of a pull request whether it can be merged, and hands the answer back, or that there was none within a short time. |
+| `Merge` | Has the forge of a pull request merge it as I saw it, once, and hands back what came of it. |
 
 - **A call never waits.**
   `handle` returns at once, with everything that follows from the input.
 - **An operation is answered by an output.**
   Most are answered at once, and what arrives later comes on a stream.
-  `check-pull-requests` and `read-item-text` ask a forge, so `handle` returns without their answer, and the output comes once the forge answered or its five seconds are over.
+  `check-pull-requests`, `read-item-text` and `can-merge` ask a forge, so `handle` returns without their answer, and the output comes once the forge answered or its five seconds are over.
+  `merge` answers after twenty seconds at the latest, and the forge ends it in its own time.
   `mark-seen` for a head that review does not hold waits for its clone, and whatever is asked about the seen mark of the same change after it waits too: none goes before another.
   `read-file` is another exception: it is no input, and the server answers it from review's clones, because a commit never changes and review has nothing to decide about it.
 - **Review sets no timer.**
@@ -112,7 +115,7 @@ The sketch shows the shape of the interface, not its final names.
   Finishing one returns a `SaveReviewLog`, a `PublishChange` and an `Emit`, and nothing else.
   No output and no contract carries a review to a forge, so nothing can send one there by mistake.
 - **A forge that says nothing changes nothing.**
-  With no `Delivered` ever arriving, review holds what it loaded from disk, and every operation but `merge` and `read-item-text` works: `check-pull-requests` answers that the forge did not.
+  With no `Delivered` ever arriving, review holds what it loaded from disk, and every operation but `merge`, `can-merge` and `read-item-text` works: `check-pull-requests` answers that the forge did not.
 - **The same inputs give the same outputs.**
   A test hands in stated branches, deliveries and followers, and compares the changes and the events that come out.
 
@@ -151,7 +154,7 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `PullRequestFeed` | Rest, or work. These pull requests are open on a review screen. Look for what was merged from these branches. What was merged from this one, asked at once and answered. What has this number in these repositories, which open pull requests and issues have these words in their titles, and the text of what has this number, each asked at once and answered. Ask now. The next delivery, the next merges, what it asked its forge and what that cost, or a failure. | The adapter of each forge: `komrade_review_github`, later `komrade_review_forgejo`. |
 | `PullRequestContent` | The forge's part of the content of a pull request: its description, its checks and its timeline. | The adapter of each forge. |
 | `Clones` | Fetch this head, from this address and this ref, with the branch it merges into, and say which commit it is compared with. The commits and the diff between this base and this head. How many commits this head holds that this commit does not. The whole of the file at this path, as this head has it, or as the base of a head that was fetched has it. Which heads it keeps, and let go of these. | `komrade_review_git`. `komrade_review_memory`, from the heads it is told to hold. |
-| `PullRequestMerge`, later | Merge this pull request. | The adapter of a forge that can. An adapter may leave it out. |
+| `PullRequestMerge` | Whether this pull request can be merged, how, and what stands in the way. Merge it at this head, into this base, with this method, when nothing stands in the way right before, and no check or review came up that I did not see. | The adapter of a forge that can. An adapter may leave it out. |
 | `ChangeMarksStore` | Load the marks of every change. Save the marks of this change. Remove them. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `DiffStore` | Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. |
 | `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
@@ -180,6 +183,7 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
   A review has one way out of review's state: into its own store.
 - **A forge is one value that fills the contracts of a forge.**
   One adapter fills them for one kind of forge.
+  Merging is a value of its own next to it: a forge may have none, and whoever asks the other can change nothing.
   Whether its feed asks or is told is inside it.
 - **The forges of a machine are a closed set.**
   The binary writes it: one variant for each forge crate of its build, GitHub's always and one for each host of `[review.forges]`.

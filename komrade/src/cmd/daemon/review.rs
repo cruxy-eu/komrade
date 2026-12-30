@@ -11,7 +11,7 @@ use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
 use komrade_review::{ForgeHost, ReviewConfig, SourceId};
 use komrade_review_git::{GitClones, GitClonesConfiguration};
-use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
+use komrade_review_github::{GitHubFeed, GitHubFeedConfig, GitHubMerging};
 use komrade_review_server::{ReviewContext, Titled};
 use serde::Deserialize;
 
@@ -32,6 +32,7 @@ const GITHUB: &str = "GitHub";
 struct Sources {
     row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
+    merging: BTreeMap<ForgeHost, GitHubMerging<GitHubClient>>,
     clones: GitClones<GitoxideBackend>,
     archive: Archive,
     keep_marks: chrono::TimeDelta,
@@ -41,6 +42,7 @@ struct Sources {
 impl ReviewContext for Sources {
     type Rows = CheckoutReporter;
     type Forge = GitHubFeed;
+    type Merging = GitHubMerging<GitHubClient>;
     type Clones = GitClones<GitoxideBackend>;
     /// The archive context of the daemon, of which review sees its own stores.
     type Stores = Archive;
@@ -59,6 +61,10 @@ impl ReviewContext for Sources {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<GitHubFeed>> {
         &self.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&GitHubMerging<GitHubClient>> {
+        self.merging.get(host)
     }
 
     fn keep_marks(&self) -> chrono::TimeDelta {
@@ -140,6 +146,14 @@ pub async fn mounted_on(
         GitClonesConfiguration::new(clones),
     );
     let mut forges = BTreeMap::new();
+    let mut merging = BTreeMap::new();
+    // A client of its own, so that the one of the feed, which asks all day, can merge nothing.
+    match GitHubClient::new(github.clone()) {
+        Ok(github) => {
+            merging.insert(host.clone(), GitHubMerging::new(github));
+        }
+        Err(error) => tracing::warn!(?error, "review cannot merge on GitHub"),
+    }
     match GitHubClient::new(github) {
         Ok(github) => {
             let config = GitHubFeedConfig {
@@ -157,6 +171,7 @@ pub async fn mounted_on(
     let sources = Sources {
         row_sources: BTreeMap::from([(SourceId::new(id), Titled::new(title, checkouts))]),
         forges,
+        merging,
         clones,
         archive,
         keep_marks,

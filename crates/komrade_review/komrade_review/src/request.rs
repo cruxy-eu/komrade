@@ -7,6 +7,7 @@ use crate::commits::CommitRange;
 use crate::contracts::ReadError;
 use crate::item::{ItemText, ItemTextError};
 use crate::marks::ViewState;
+use crate::merging::{MergeError, MergeWhat, Mergeable};
 use crate::pull_request::CheckedBranch;
 use crate::vocabulary::CommitId;
 
@@ -55,6 +56,10 @@ pub enum Request {
         repository: Repository,
         number: ItemNumber,
     },
+    /// Ask the forge of `change` now whether its open pull request can be merged, and how.
+    CanMerge { change: ChangeId },
+    /// Have the forge of `change` merge its open pull request, as it was on the screen.
+    Merge { change: ChangeId, what: MergeWhat },
 }
 
 /// What review answers a [`Request`] with.
@@ -76,6 +81,8 @@ pub enum Answer {
     /// Each branch that was asked about, in the order it was asked in.
     PullRequestsChecked(Vec<CheckedBranch>),
     ItemTextRead(Result<ItemText, ItemTextError>),
+    CanMerge(Result<Mergeable, MergeError>),
+    Merged(Result<(), MergeError>),
 }
 
 /// Why review set no mark.

@@ -3,17 +3,20 @@
 //! GitHub also has a newer call, `merge-async`. For a pull request of a stack it merges every open one below it too, at
 //! heads that nobody named, so it is not used.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::answer::{CheckState, GraphError, check_state, nothing_there};
+use super::content::{self, Contexts, HeadChecks};
 use super::{Answer, AskError, RepositoryName};
 
 const QUERY: &str = "query ($owner: String!, $name: String!, $number: Int!) {
   rateLimit { cost limit remaining resetAt }
   repository(owner: $owner, name: $name) {
+    nameWithOwner
     viewerPermission
     viewerDefaultMergeMethod
     pullRequest(number: $number) {
@@ -25,8 +28,29 @@ const QUERY: &str = "query ($owner: String!, $name: String!, $number: Int!) {
       mergeStateStatus
       isMergeQueueEnabled
       reviewDecision
-      latestOpinionatedReviews(first: 100) { nodes { state } }
-      statusCheckRollup { state }
+      latestOpinionatedReviews(first: 100) { pageInfo { hasNextPage } nodes { state } }
+      statusCheckRollup {
+        state
+        contexts(first: 100) {
+          totalCount
+          nodes {
+            __typename
+            ... on CheckRun {
+              name
+              status
+              conclusion
+              detailsUrl
+              startedAt
+              checkSuite { id app { slug } workflowRun { event workflow { name resourcePath } } }
+            }
+            ... on StatusContext {
+              context
+              state
+              targetUrl
+            }
+          }
+        }
+      }
     }
   }
 }";
@@ -41,16 +65,19 @@ pub trait GitHubMerges: Send + Sync {
         repository: &RepositoryName,
     ) -> impl Future<Output = Answer<Option<Mergeable>>> + Send;
 
-    /// Merges it, when its head and its base are still the ones that `merge` names.
+    /// Merges it, when it is still as `merge` says that somebody saw it.
     ///
     /// GitHub takes a merge past a rule from an administrator, by the same call and without a word. So it is asked
     /// again right before, and the merge is sent only when nothing stands in the way then, once, and never again by
     /// itself. GitHub compares the head once more as it merges. It takes no base, so a pull request that is moved to
     /// another one in the moment between is merged there.
+    ///
+    /// Two merges of one pull request that overlap may have the second refused while the first goes through. So one that
+    /// was refused, or got no answer, is followed by the question whether it is merged by now.
     fn merge(&self, merge: &Merge) -> impl Future<Output = Result<(), MergeError>> + Send;
 }
 
-/// A merge of one pull request at one head.
+/// A merge of one pull request, as somebody saw it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Merge {
     pub repository: RepositoryName,
@@ -60,6 +87,10 @@ pub struct Merge {
     /// The branch that it has to merge into.
     pub base: String,
     pub method: MergeMethod,
+    /// How its checks were. One that came to something else since stops the merge, unless they passed.
+    pub checks: HeadChecksAre,
+    /// How its reviews were. One against it that came since stops the merge.
+    pub reviews: ReviewsAre,
 }
 
 /// The whole name of a commit. GitHub merges whatever is there when it is told none.
@@ -97,6 +128,8 @@ impl fmt::Display for FullCommitId {
 /// What GitHub says of a pull request that somebody wants to merge.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mergeable {
+    /// What its repository is called now, `acme/widgets`: GitHub answers to an older name too.
+    pub repository: String,
     /// The commit that its head is at, or was at when it was merged.
     pub head: String,
     /// The branch that it merges into.
@@ -126,7 +159,7 @@ impl MergeMethod {
 }
 
 /// Whether a pull request can be merged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MergeStands {
     /// Nothing does.
     Ready {
@@ -140,47 +173,58 @@ pub enum MergeStands {
 }
 
 /// What stands in the way of a merge first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopsMerge {
     /// It was closed, and not merged.
-    #[error("the pull request is closed")]
     Closed,
     /// The login may not write there.
-    #[error("the login may not merge there")]
     NoRight,
-    #[error("the pull request is a draft")]
     Draft,
-    #[error("it has conflicts with its base")]
     Conflicts,
     /// A rule wants the commits of its base in it first.
-    #[error("it lacks commits of its base that a rule wants in it")]
     Behind,
     /// Its base takes what is merged from a queue alone.
-    #[error("its base is merged into by a queue")]
     Queue,
-    #[error("a review asks for changes")]
     ChangesRequested,
-    #[error("a review is missing")]
     ReviewMissing,
-    #[error("a check failed that has to pass")]
     ChecksFailed,
-    #[error("a check still runs that has to pass")]
     ChecksRunning,
     /// A rule that GitHub does not name here.
-    #[error("a rule of the repository stops it")]
     Rule,
     /// GitHub still works it out.
-    #[error("GitHub still works out whether it can be merged")]
     NotKnownYet,
 }
 
+impl fmt::Display for StopsMerge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Closed => "the pull request is closed",
+            Self::NoRight => "the login may not merge there",
+            Self::Draft => "the pull request is a draft",
+            Self::Conflicts => "it has conflicts with its base",
+            Self::Behind => "it lacks commits of its base that a rule wants in it",
+            Self::Queue => "its base is merged into by a queue",
+            Self::ChangesRequested => "a review asks for changes",
+            Self::ReviewMissing => "a review is missing",
+            Self::ChecksFailed => "a check failed that has to pass",
+            Self::ChecksRunning => "a check still runs that has to pass",
+            Self::Rule => "a rule of the repository stops it",
+            Self::NotKnownYet => "GitHub still works out whether it can be merged",
+        })
+    }
+}
+
 /// How the checks of a head stand that can be merged: no rule asks for the ones that did not pass.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HeadChecksAre {
     /// It has none.
     NoChecks,
     Passed,
-    Failed,
+    /// The names of those that failed, each after its workflow: `CI / test`. Of the first 100 that the head has: GitHub
+    /// hands out no more at once, and says of the rest only that one failed.
+    Failed {
+        checks: BTreeSet<String>,
+    },
     Running,
     /// GitHub left them out, or says that some did not pass and not which.
     NotSaid,
@@ -193,7 +237,7 @@ pub enum ReviewsAre {
     NoneAgainst,
     /// The last word of somebody is that it needs changes.
     ChangesRequested,
-    /// GitHub left them out.
+    /// GitHub left them out, or has more than it was asked for.
     NotSaid,
 }
 
@@ -214,7 +258,11 @@ pub enum MergeError {
     AnotherBase { now: String },
     #[error("{by}")]
     Stopped { by: StopsMerge },
-    /// The reason is GitHub's own.
+    #[error("the checks of the pull request are not as they were seen")]
+    OtherChecks { now: HeadChecksAre },
+    #[error("the reviews of the pull request are not as they were seen")]
+    OtherReviews { now: ReviewsAre },
+    /// This merge did nothing. Another one that was sent before may go through all the same. The reason is GitHub's own.
     #[error("GitHub refused to merge: {reason}")]
     Refused { reason: String },
     /// It was sent, and GitHub did not say what came of it.
@@ -239,23 +287,101 @@ pub(super) fn request(merge: &Merge) -> (String, Value) {
 
 /// Whether `merge` may be sent, by what GitHub just said of its pull request.
 pub(super) fn may_be_sent(merge: &Merge, found: Mergeable) -> Result<(), MergeError> {
-    // What is over says so, whatever it is at now.
-    match found.stands {
-        MergeStands::Merged => return Err(MergeError::MergedAlready { head: found.head }),
+    match &found.stands {
+        // What is over says so, whatever it is at now.
+        MergeStands::Merged => Err(MergeError::MergedAlready { head: found.head }),
         MergeStands::Stopped {
             by: by @ StopsMerge::Closed,
-        } => return Err(MergeError::Stopped { by }),
-        MergeStands::Ready { .. } | MergeStands::Stopped { .. } => {}
+        } => Err(MergeError::Stopped { by: *by }),
+        MergeStands::Stopped { by } => {
+            is_where_it_was(merge, &found)?;
+            Err(MergeError::Stopped { by: *by })
+        }
+        MergeStands::Ready { checks, reviews } => {
+            is_where_it_was(merge, &found)?;
+            is_known(merge, checks, *reviews)
+        }
+    }
+}
+
+/// Whether the pull request has the head, the base and the repository that `merge` names.
+fn is_where_it_was(merge: &Merge, found: &Mergeable) -> Result<(), MergeError> {
+    if !found
+        .repository
+        .eq_ignore_ascii_case(&merge.repository.to_string())
+    {
+        return Err(MergeError::Refused {
+            reason: format!("the repository is called `{}` now", found.repository),
+        });
     }
     if found.head != merge.head.as_str() {
         return Err(MergeError::AnotherHead);
     }
     if found.base != merge.base {
-        return Err(MergeError::AnotherBase { now: found.base });
+        let now = found.base.clone();
+        return Err(MergeError::AnotherBase { now });
     }
+    Ok(())
+}
+
+/// Whether nothing speaks against it that whoever merges did not see. No rule asks for any of it, so nobody else says so.
+fn is_known(merge: &Merge, checks: &HeadChecksAre, reviews: ReviewsAre) -> Result<(), MergeError> {
+    let came_up = match checks {
+        HeadChecksAre::Passed => false,
+        HeadChecksAre::Failed { checks } => match &merge.checks {
+            HeadChecksAre::Failed { checks: seen } => !checks.is_subset(seen),
+            HeadChecksAre::NoChecks
+            | HeadChecksAre::Passed
+            | HeadChecksAre::Running
+            | HeadChecksAre::NotSaid => true,
+        },
+        HeadChecksAre::NoChecks | HeadChecksAre::Running | HeadChecksAre::NotSaid => {
+            *checks != merge.checks
+        }
+    };
+    if came_up {
+        let now = checks.clone();
+        return Err(MergeError::OtherChecks { now });
+    }
+    if reviews != merge.reviews && reviews != ReviewsAre::NoneAgainst {
+        return Err(MergeError::OtherReviews { now: reviews });
+    }
+    Ok(())
+}
+
+/// Whether what came of a merge leaves open that the pull request is merged by now, by this merge or by another one.
+pub(super) fn may_be_merged(error: &MergeError) -> bool {
+    match error {
+        MergeError::AnotherHead | MergeError::Refused { .. } | MergeError::NotKnown { .. } => true,
+        MergeError::NotAsked { .. }
+        | MergeError::NotThere
+        | MergeError::MergedAlready { .. }
+        | MergeError::AnotherBase { .. }
+        | MergeError::Stopped { .. }
+        | MergeError::OtherChecks { .. }
+        | MergeError::OtherReviews { .. } => false,
+    }
+}
+
+/// What came of `merge`, which ended with `error`, by what GitHub says of its pull request after it. One that is still
+/// open proves nothing: GitHub may be at it.
+pub(super) fn looked_at_again(
+    merge: &Merge,
+    error: MergeError,
+    found: Option<Mergeable>,
+) -> Result<(), MergeError> {
+    let Some(found) = found else {
+        return Err(error);
+    };
     match found.stands {
-        MergeStands::Ready { .. } | MergeStands::Merged => Ok(()),
-        MergeStands::Stopped { by } => Err(MergeError::Stopped { by }),
+        MergeStands::Ready { .. } | MergeStands::Stopped { .. } => Err(error),
+        MergeStands::Merged => {
+            let is_what_was_sent = found.head == merge.head.as_str() && found.base == merge.base;
+            match error {
+                MergeError::NotKnown { .. } if is_what_was_sent => Ok(()),
+                _ => Err(MergeError::MergedAlready { head: found.head }),
+            }
+        }
     }
 }
 
@@ -267,6 +393,7 @@ pub(super) struct Data {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct InRepository {
+    name_with_owner: String,
     viewer_permission: Option<Permission>,
     viewer_default_merge_method: MergeMethod,
     pull_request: Option<Node>,
@@ -341,9 +468,17 @@ enum Decision {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Reviews {
+    page_info: MoreReviews,
     /// One that the login may not read is `null`.
     nodes: Option<Vec<Option<ReviewNode>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoreReviews {
+    has_next_page: bool,
 }
 
 #[derive(Deserialize)]
@@ -362,6 +497,7 @@ enum ReviewState {
 #[derive(Deserialize)]
 struct Rollup {
     state: String,
+    contexts: Option<Contexts>,
 }
 
 /// What `data` says of the pull request, or `None` when none that the login may read has the number.
@@ -373,12 +509,13 @@ pub(super) fn found(data: Data, errors: &[GraphError]) -> Result<Option<Mergeabl
     let Some(repository) = data.repository else {
         return nothing_there(errors);
     };
-    let Some(node) = repository.pull_request else {
+    let Some(mut node) = repository.pull_request else {
         return nothing_there(errors);
     };
     let left_out = LeftOut::by(errors);
     Ok(Some(Mergeable {
-        stands: stands(&node, repository.viewer_permission.as_ref(), left_out),
+        stands: stands(&mut node, repository.viewer_permission.as_ref(), left_out),
+        repository: repository.name_with_owner,
         head: node.head_ref_oid,
         base: node.base_ref_name,
         method: repository.viewer_default_merge_method,
@@ -403,7 +540,7 @@ impl LeftOut {
 
 /// What stands in the way first. GitHub lets an administrator merge what a rule blocks, by the same call, so what is
 /// blocked has to be known before.
-fn stands(node: &Node, permission: Option<&Permission>, left_out: LeftOut) -> MergeStands {
+fn stands(node: &mut Node, permission: Option<&Permission>, left_out: LeftOut) -> MergeStands {
     let by = match node.state {
         State::Merged => return MergeStands::Merged,
         State::Open => match stops(node, permission) {
@@ -452,10 +589,12 @@ fn state_of_checks(node: &Node) -> Option<CheckState> {
     Some(check_state(&checks.state))
 }
 
-fn checks(node: &Node, left_out: LeftOut) -> HeadChecksAre {
+fn checks(node: &mut Node, left_out: LeftOut) -> HeadChecksAre {
     let is_unstable = matches!(node.merge_state_status, Status::Unstable);
     match state_of_checks(node) {
-        Some(CheckState::Failed) => HeadChecksAre::Failed,
+        Some(CheckState::Failed) => HeadChecksAre::Failed {
+            checks: failed(node),
+        },
         Some(CheckState::Running) => HeadChecksAre::Running,
         Some(CheckState::Passed) | None if is_unstable => HeadChecksAre::NotSaid,
         Some(CheckState::Passed) => HeadChecksAre::Passed,
@@ -466,19 +605,37 @@ fn checks(node: &Node, left_out: LeftOut) -> HeadChecksAre {
     }
 }
 
+/// The checks of the head that failed, as far as GitHub names them.
+fn failed(node: &mut Node) -> BTreeSet<String> {
+    let checks = node.status_check_rollup.as_mut();
+    let contexts = checks.and_then(|it| it.contexts.take());
+    let Some(HeadChecks::Known { checks, .. }) = contexts.map(content::head_checks) else {
+        return BTreeSet::new();
+    };
+    let failed = checks
+        .into_iter()
+        .filter(|it| it.state == CheckState::Failed);
+    let named = failed.map(|it| match it.workflow {
+        Some(workflow) => format!("{} / {}", workflow.name, it.name),
+        None => it.name,
+    });
+    named.collect()
+}
+
 fn reviews(node: &Node) -> ReviewsAre {
     if let Some(Decision::ChangesRequested) = node.review_decision {
         return ReviewsAre::ChangesRequested;
     }
     let reviews = node.latest_opinionated_reviews.as_ref();
-    let Some(reviews) = reviews.and_then(|it| it.nodes.as_ref()) else {
+    let Some((nodes, more)) = reviews.and_then(|it| Some((it.nodes.as_ref()?, &it.page_info)))
+    else {
         return ReviewsAre::NotSaid;
     };
-    let mut said = reviews.iter().flatten();
+    let mut said = nodes.iter().flatten();
     if said.any(|it| matches!(it.state, ReviewState::ChangesRequested)) {
         return ReviewsAre::ChangesRequested;
     }
-    match reviews.iter().any(Option::is_none) {
+    match more.has_next_page || nodes.iter().any(Option::is_none) {
         true => ReviewsAre::NotSaid,
         false => ReviewsAre::NoneAgainst,
     }
@@ -501,10 +658,9 @@ fn blocked(node: &Node) -> StopsMerge {
 mod tests {
     use super::*;
 
-    const READY: MergeStands = ready(HeadChecksAre::Passed);
     const HEAD: &str = "1111111111111111111111111111111111111111";
 
-    const fn ready(checks: HeadChecksAre) -> MergeStands {
+    fn ready(checks: HeadChecksAre) -> MergeStands {
         let reviews = ReviewsAre::NoneAgainst;
         MergeStands::Ready { checks, reviews }
     }
@@ -527,14 +683,14 @@ mod tests {
             "mergeStateStatus": "CLEAN",
             "isMergeQueueEnabled": false,
             "reviewDecision": null,
-            "latestOpinionatedReviews": { "nodes": [] },
+            "latestOpinionatedReviews": { "pageInfo": { "hasNextPage": false }, "nodes": [] },
             "statusCheckRollup": { "state": "SUCCESS" },
         });
         for (name, value) in changes.as_object().expect("an object") {
             pull_request[name] = value.clone();
         }
         json!({ "repository": {
-            "viewerPermission": permission,
+            "nameWithOwner": "acme/widgets", "viewerPermission": permission,
             "viewerDefaultMergeMethod": "SQUASH",
             "pullRequest": pull_request,
         } })
@@ -548,16 +704,17 @@ mod tests {
     #[test]
     fn a_pull_request_that_can_be_merged_says_its_head_and_the_method() {
         let expected = Mergeable {
+            repository: "acme/widgets".into(),
             head: HEAD.into(),
             base: "main".into(),
             method: MergeMethod::Squash,
-            stands: READY,
+            stands: ready(HeadChecksAre::Passed),
         };
         assert_eq!(read(answer("WRITE", &json!({}))), Some(expected));
         for nothing in [
             json!({ "repository": null }),
             json!({ "repository": {
-                "viewerPermission": "READ", "viewerDefaultMergeMethod": "MERGE", "pullRequest": null,
+                "nameWithOwner": "acme/widgets", "viewerPermission": "READ", "viewerDefaultMergeMethod": "MERGE", "pullRequest": null,
             } }),
         ] {
             assert_eq!(read(nothing), None);
@@ -631,9 +788,9 @@ mod tests {
     #[test]
     fn whoever_may_not_write_there_may_not_merge() {
         for (permission, expected) in [
-            ("ADMIN", READY),
-            ("MAINTAIN", READY),
-            ("WRITE", READY),
+            ("ADMIN", ready(HeadChecksAre::Passed)),
+            ("MAINTAIN", ready(HeadChecksAre::Passed)),
+            ("WRITE", ready(HeadChecksAre::Passed)),
             (
                 "TRIAGE",
                 MergeStands::Stopped {
@@ -656,6 +813,45 @@ mod tests {
         read(answer("WRITE", changes)).expect("it is there").stands
     }
 
+    fn failed_are(names: &[&str]) -> HeadChecksAre {
+        let checks = names.iter().map(|&it| it.to_owned()).collect();
+        HeadChecksAre::Failed { checks }
+    }
+
+    #[test]
+    fn the_checks_that_failed_are_named_after_their_workflow_and_not_one_that_ran_again() {
+        let run = |name: &str, suite: &str, conclusion: &str, started_at: &str| {
+            json!({
+                "__typename": "CheckRun", "name": name, "status": "COMPLETED",
+                "conclusion": conclusion, "detailsUrl": null, "startedAt": started_at,
+                "checkSuite": { "id": suite, "app": { "slug": "github-actions" }, "workflowRun": {
+                    "event": "push", "workflow": { "name": "CI", "resourcePath": "/ci.yml" },
+                } },
+            })
+        };
+        let status = |context: &str, state: &str| {
+            json!({
+                "__typename": "StatusContext", "context": context, "state": state, "targetUrl": null,
+            })
+        };
+        let nodes = json!([
+            run("test", "one", "FAILURE", "2026-01-01T00:00:00Z"),
+            run("lint", "one", "FAILURE", "2026-01-01T00:00:00Z"),
+            run("lint", "two", "SUCCESS", "2026-01-01T01:00:00Z"),
+            status("cla", "ERROR"),
+            status("preview", "SUCCESS"),
+            null,
+        ]);
+        let contexts = json!({ "totalCount": 6, "nodes": nodes });
+        let rollup = json!({ "state": "FAILURE", "contexts": contexts });
+        let changes = json!({ "mergeStateStatus": "UNSTABLE", "statusCheckRollup": rollup });
+
+        assert_eq!(
+            stands_with(&changes),
+            ready(failed_are(&["CI / test", "cla"]))
+        );
+    }
+
     #[test]
     fn checks_that_no_rule_asks_for_are_passed_only_when_github_says_so() {
         let state = |state: &str| json!({ "state": state });
@@ -663,7 +859,7 @@ mod tests {
             ("CLEAN", state("SUCCESS"), HeadChecksAre::Passed),
             ("CLEAN", Value::Null, HeadChecksAre::NoChecks),
             ("HAS_HOOKS", Value::Null, HeadChecksAre::NoChecks),
-            ("UNSTABLE", state("FAILURE"), HeadChecksAre::Failed),
+            ("UNSTABLE", state("FAILURE"), failed_are(&[])),
             ("UNSTABLE", state("PENDING"), HeadChecksAre::Running),
             ("UNSTABLE", state("SUCCESS"), HeadChecksAre::NotSaid),
             ("UNSTABLE", Value::Null, HeadChecksAre::NotSaid),
@@ -686,7 +882,11 @@ mod tests {
 
     #[test]
     fn a_review_that_asks_for_changes_is_told_where_no_rule_needs_one() {
-        let nodes = |nodes: Value| json!({ "latestOpinionatedReviews": { "nodes": nodes } });
+        let page = |more: bool, nodes: Value| {
+            let more = json!({ "hasNextPage": more });
+            json!({ "latestOpinionatedReviews": { "pageInfo": more, "nodes": nodes } })
+        };
+        let nodes = |nodes: Value| page(false, nodes);
         let against = json!({ "state": "CHANGES_REQUESTED" });
         let approved = json!({ "state": "APPROVED" });
         for (changes, reviews) in [
@@ -697,6 +897,8 @@ mod tests {
             ),
             (nodes(json!([null, against])), ReviewsAre::ChangesRequested),
             (nodes(json!([null])), ReviewsAre::NotSaid),
+            (page(true, json!([approved])), ReviewsAre::NotSaid),
+            (page(true, json!([against])), ReviewsAre::ChangesRequested),
             (
                 json!({ "latestOpinionatedReviews": null }),
                 ReviewsAre::NotSaid,
@@ -719,6 +921,8 @@ mod tests {
             head: FullCommitId::new(HEAD).expect("a whole name"),
             base: "main".into(),
             method: MergeMethod::Squash,
+            checks: HeadChecksAre::Passed,
+            reviews: ReviewsAre::NoneAgainst,
         }
     }
 
@@ -754,6 +958,108 @@ mod tests {
         ] {
             let found = read(answer("ADMIN", &changes)).expect("it is there");
             assert_eq!(may_be_sent(&merge(), found), expected, "{changes}");
+        }
+    }
+
+    fn is_ready(checks: HeadChecksAre, reviews: ReviewsAre) -> Mergeable {
+        Mergeable {
+            stands: MergeStands::Ready { checks, reviews },
+            ..read(answer("WRITE", &json!({}))).expect("it is there")
+        }
+    }
+
+    #[test]
+    fn what_came_up_against_it_after_it_was_seen_stops_a_merge_and_what_was_seen_does_not() {
+        use HeadChecksAre as Checks;
+        use ReviewsAre as Reviews;
+
+        let none = Reviews::NoneAgainst;
+        for (saw, now, stops) in [
+            (Checks::Passed, failed_are(&["lint"]), true),
+            (Checks::Passed, failed_are(&[]), true),
+            (Checks::Running, failed_are(&["lint"]), true),
+            (
+                failed_are(&["lint"]),
+                failed_are(&["CI / test", "lint"]),
+                true,
+            ),
+            (
+                failed_are(&["CI / test", "lint"]),
+                failed_are(&["lint"]),
+                false,
+            ),
+            (Checks::Passed, Checks::Running, true),
+            (Checks::NoChecks, Checks::NotSaid, true),
+            (failed_are(&["lint"]), failed_are(&["lint"]), false),
+            (Checks::Running, Checks::Passed, false),
+        ] {
+            let merge = Merge {
+                checks: saw,
+                ..merge()
+            };
+            let expected = match stops {
+                true => Err(MergeError::OtherChecks { now: now.clone() }),
+                false => Ok(()),
+            };
+            assert_eq!(may_be_sent(&merge, is_ready(now, none)), expected);
+        }
+        for (saw, now, stops) in [
+            (none, Reviews::ChangesRequested, true),
+            (none, Reviews::NotSaid, true),
+            (Reviews::ChangesRequested, Reviews::ChangesRequested, false),
+            (Reviews::ChangesRequested, none, false),
+        ] {
+            let merge = Merge {
+                reviews: saw,
+                ..merge()
+            };
+            let expected = match stops {
+                true => Err(MergeError::OtherReviews { now }),
+                false => Ok(()),
+            };
+            assert_eq!(may_be_sent(&merge, is_ready(Checks::Passed, now)), expected);
+        }
+    }
+
+    #[test]
+    fn a_repository_that_was_renamed_is_refused_with_its_new_name() {
+        let named = |repository: &str| Mergeable {
+            repository: repository.into(),
+            ..is_ready(HeadChecksAre::Passed, ReviewsAre::NoneAgainst)
+        };
+        let refused = MergeError::Refused {
+            reason: "the repository is called `acme/gadgets` now".into(),
+        };
+        assert_eq!(may_be_sent(&merge(), named("acme/gadgets")), Err(refused));
+        assert_eq!(may_be_sent(&merge(), named("Acme/Widgets")), Ok(()));
+    }
+
+    #[test]
+    fn a_merge_that_was_refused_or_not_answered_is_told_as_merged_when_it_is_by_now() {
+        let refused = || MergeError::Refused {
+            reason: "it said so".into(),
+        };
+        let not_known = || MergeError::NotKnown {
+            reason: "it said nothing".into(),
+        };
+        let merged = |head: &str, base: &str| Mergeable {
+            head: head.into(),
+            base: base.into(),
+            stands: MergeStands::Merged,
+            ..is_ready(HeadChecksAre::Passed, ReviewsAre::NoneAgainst)
+        };
+        let already = |head: &str| Err(MergeError::MergedAlready { head: head.into() });
+        let open = || is_ready(HeadChecksAre::Passed, ReviewsAre::NoneAgainst);
+        for (error, found, expected) in [
+            (not_known(), Some(merged(HEAD, "main")), Ok(())),
+            (not_known(), Some(merged("2222", "main")), already("2222")),
+            (not_known(), Some(merged(HEAD, "release")), already(HEAD)),
+            (not_known(), Some(open()), Err(not_known())),
+            (not_known(), None, Err(not_known())),
+            (refused(), Some(merged(HEAD, "main")), already(HEAD)),
+            (refused(), Some(open()), Err(refused())),
+        ] {
+            assert_eq!(looked_at_again(&merge(), error, found), expected);
         }
     }
 

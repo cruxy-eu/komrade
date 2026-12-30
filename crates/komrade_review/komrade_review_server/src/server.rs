@@ -2,6 +2,7 @@
 //! reach it.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::pin::pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -16,11 +17,11 @@ use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
     ContentError, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead,
     FilesRead, ForgeContent, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownContentStore, KnownPullRequestsStore, LookedUp, MarkError, MergedAt, MergedBranch,
-    NewSince, Output, PullRequestContent, PullRequestFeed, PullRequestId, PullRequestNumber,
-    ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved,
-    ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords,
-    TitlesKnown,
+    KnownContentStore, KnownPullRequestsStore, LookedUp, MarkError, MergeWhat, Mergeable,
+    MergeableError, MergedAt, MergedBranch, NewSince, NotMerged, Output, PullRequestContent,
+    PullRequestFeed, PullRequestId, PullRequestMerge, PullRequestNumber, ReadError, Request,
+    Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore,
+    ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -289,6 +290,10 @@ impl ReviewServer {
     /// branches stand, what has a number, or what its text is.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
 
+    /// For how long whoever merges waits for the forge, which is asked before the merge and may be after it too. A client
+    /// waits thirty seconds for an answer. The merge itself ends when it ends.
+    pub const MERGE_LIMIT: Duration = Duration::from_secs(20);
+
     /// For how long a forge is waited for when it is asked what a pull request says in full, which nobody waits for: what
     /// the forge said before is on the screen.
     pub const CONTENT_LIMIT: Duration = Duration::from_secs(60);
@@ -505,6 +510,20 @@ impl FeatureServer for ReviewServer {
             ReviewOperation::ReadItemText(ReadItemText { repository, number }) => {
                 self.ask(Request::ReadItemText { repository, number }).await
             }
+            ReviewOperation::CanMerge(ask) => match (&actor, wire::can_merge(ask)) {
+                (Actor::Session { .. }, _) => {
+                    Reply::of::<api::CanMerge>(Err(api::MergeError::NotYours))
+                }
+                (Actor::Me, Ok(request)) => self.ask(request).await,
+                (Actor::Me, Err(error)) => Reply::of::<api::CanMerge>(Err(error)),
+            },
+            ReviewOperation::Merge(merge) => match (&actor, wire::merge(merge)) {
+                (Actor::Session { .. }, _) => {
+                    Reply::of::<api::Merge>(Err(api::MergeError::NotYours))
+                }
+                (Actor::Me, Ok(request)) => self.ask(request).await,
+                (Actor::Me, Err(error)) => Reply::of::<api::Merge>(Err(error)),
+            },
             ReviewOperation::ReadFile(ReadFile {
                 repository,
                 head,
@@ -1051,6 +1070,54 @@ impl<C: ReviewContext> Task<C> {
                 let context = Arc::clone(&self.context);
                 tokio::spawn(ask_item_text(context, question, self.messages.clone()));
             }
+            Output::AskMergeable {
+                id,
+                host,
+                pull_request,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let answer = ask_mergeable(&*context, &host, pull_request).await;
+                    if let Some(messages) = messages.upgrade() {
+                        // Review may be gone by now, and then nobody waits for the answer.
+                        let answered = Input::MergeableAnswered { id, answer };
+                        let _ = messages.send(Message::Input(answered));
+                    }
+                });
+            }
+            Output::Merge {
+                id,
+                host,
+                pull_request,
+                what,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                // It is a task of its own, so whoever asked may go: the merge ends all the same.
+                tokio::spawn(async move {
+                    let say = |input| {
+                        // Review may be gone by now, and then nobody waits for the answer.
+                        if let Some(messages) = messages.upgrade() {
+                            let _ = messages.send(Message::Input(input));
+                        }
+                    };
+                    let mut merge = pin!(merge(&*context, &host, pull_request, what));
+                    let limit = ReviewServer::MERGE_LIMIT;
+                    let answer = match tokio::time::timeout(limit, &mut merge).await {
+                        Ok(answer) => answer,
+                        Err(_) => {
+                            let reason = format!(
+                                "its forge did not answer within {} seconds",
+                                limit.as_secs()
+                            );
+                            say(Input::MergeIsLate { id, reason });
+                            merge.await
+                        }
+                    };
+                    say(Input::MergeAnswered { id, answer });
+                });
+            }
             Output::ReadContent { host, pull_request } => {
                 let context = Arc::clone(&self.context);
                 let messages = self.messages.clone();
@@ -1375,6 +1442,10 @@ fn reply(answer: Answer) -> Reply {
             Reply::of::<CheckPullRequests>(Ok(checked.iter().map(wire::checked_branch).collect()))
         }
         Answer::ItemTextRead(read) => Reply::of::<ReadItemText>(wire::item_text(read)),
+        Answer::CanMerge(answer) => {
+            Reply::of::<api::CanMerge>(answer.map(wire::mergeable).map_err(wire::merge_error))
+        }
+        Answer::Merged(answer) => Reply::of::<api::Merge>(answer.map_err(wire::merge_error)),
     }
 }
 
@@ -1682,6 +1753,35 @@ async fn ask_item_text<C: ReviewContext>(
             answer,
         }));
     }
+}
+
+/// Whether the forge of `host` can merge `pull_request`. One that takes longer than the limit gave no answer.
+async fn ask_mergeable<C: ReviewContext>(
+    context: &C,
+    host: &ForgeHost,
+    pull_request: PullRequestId,
+) -> Result<Mergeable, MergeableError> {
+    let merging = context.merging(host).ok_or(MergeableError::CannotMerge)?;
+    let limit = ReviewServer::MERGED_AT_LIMIT;
+    let answer = tokio::time::timeout(limit, merging.mergeable(pull_request)).await;
+    answer.unwrap_or_else(|_| {
+        Err(MergeableError::NotAnswered {
+            error: FeedError::Unreachable {
+                reason: format!("it did not answer within {} seconds", limit.as_secs()),
+            },
+        })
+    })
+}
+
+/// Has the forge of `host` merge `pull_request`.
+async fn merge<C: ReviewContext>(
+    context: &C,
+    host: &ForgeHost,
+    pull_request: PullRequestId,
+    what: MergeWhat,
+) -> Result<(), NotMerged> {
+    let merging = context.merging(host).ok_or(NotMerged::CannotMerge)?;
+    merging.merge(pull_request, what).await
 }
 
 /// What the forge of `host` says of `pull_request` in full. One that takes longer than the limit gave no answer.
