@@ -10,7 +10,7 @@ mod common;
 use common::{NEXT_HEAD, Scene};
 use komrade_review::{
     ChangeHead, ChangeId, ChangeUpdate, CommitId, FeedError, Input, Output, PullRequestId,
-    PullRequestNumber, Review, SourceStatus, StackPlace,
+    PullRequestNumber, PullRequestSummary, Review, SourceStatus, StackPlace, StatedBranch,
 };
 
 /// What review said became of followed changes, among what it returned, in order: what the inbox says of each,
@@ -23,7 +23,8 @@ fn updates(outputs: &[Output]) -> Vec<(ChangeId, ChangeUpdate)> {
                 update:
                     ChangeUpdate::Files { .. }
                     | ChangeUpdate::FilesMarked { .. }
-                    | ChangeUpdate::Heads { .. },
+                    | ChangeUpdate::Heads { .. }
+                    | ChangeUpdate::OnForge { .. },
                 ..
             } => None,
             Output::PublishChange { change, update, .. } => Some((change.clone(), update.clone())),
@@ -145,6 +146,65 @@ fn a_change_is_known_while_a_checkout_has_its_branch_or_a_forge_has_its_pull_req
         review.content(&scene.change(&widgets, "main"), ChangeHead::Pushed),
         None
     );
+}
+
+/// The stack of the change of `branch`, each by its branch and with its number.
+fn stack_of(review: &Review, scene: &Scene, branch: &str) -> Vec<(String, Option<u64>)> {
+    let change = scene.change(&scene.widgets(), branch);
+    let content = review.content(&change, ChangeHead::Pushed).expect("known");
+    let changes = content.summary.stack_changes.into_iter();
+    let named = changes.map(|it| {
+        let number = it.pull_request.map(|it| it.number.get());
+        (it.branch.to_string(), number)
+    });
+    named.collect()
+}
+
+#[test]
+fn a_change_says_its_whole_stack_from_the_trunk_up_and_one_in_no_stack_says_none() {
+    let scene = Scene::new();
+    let widgets = scene.widgets();
+    let mut review = Review::new(Scene::config());
+    let stacked = StatedBranch {
+        base: Some("feature/two".parse().unwrap()),
+        ..scene.checkout(&widgets, "feature/top")
+    };
+    review.handle(scene.stated(0, vec![stacked]), scene.at(0));
+    let below = scene.pull_request(&widgets, 1, "feature/one", "main");
+    let delivery = |below: &PullRequestSummary| {
+        Input::Delivered(scene.delivery(vec![
+            below.clone(),
+            scene.pull_request(&widgets, 2, "feature/two", "feature/one"),
+            scene.pull_request(&widgets, 3, "feature/other", "feature/one"),
+            scene.pull_request(&widgets, 4, "feature/alone", "main"),
+        ]))
+    };
+    review.handle(delivery(&below), scene.at(1));
+
+    let whole = [
+        ("feature/one", Some(1)),
+        ("feature/two", Some(2)),
+        ("feature/top", None),
+        ("feature/other", Some(3)),
+    ];
+    let whole = whole.map(|(branch, number)| (branch.to_owned(), number));
+    for branch in ["feature/one", "feature/two", "feature/top", "feature/other"] {
+        assert_eq!(stack_of(&review, &scene, branch), whole, "{branch}");
+    }
+    assert_eq!(stack_of(&review, &scene, "feature/alone"), []);
+
+    // Who looks at one of them hears how another one stands now.
+    let two = scene.change(&widgets, "feature/two");
+    review.handle(follow(&two, 1), scene.at(2));
+    let mut failed = below;
+    failed.checks.failed = 1;
+    let said = review.handle(delivery(&failed), scene.at(2));
+    let updates = updates(&said);
+    let Some((_, ChangeUpdate::Summary(summary))) = updates.first() else {
+        panic!("a summary: {updates:?}");
+    };
+    let first = summary.stack_changes[0].pull_request.as_ref();
+    assert_eq!(first.map(|it| it.checks.failed), Some(1));
 }
 
 #[test]

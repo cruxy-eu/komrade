@@ -1,0 +1,910 @@
+//! What somebody wrote on a forge, in Markdown, as blocks that a view draws one under the other.
+//!
+//! Anybody may have written it, so it is only ever text: nothing in it is loaded or run, an image is a link to it, HTML
+//! leaves what it stands around, and a link goes to a page of the web or nowhere. The blocks hold no blocks: one says how
+//! far it is set in, so no text can nest deeper than whoever draws it can follow.
+//!
+//! It is read where the window is drawn, so what it costs has to grow with the length of the text and no faster, whatever
+//! that text is. The `work` of a reader counts it, and the tests hold it down for the worst texts.
+
+use std::fmt;
+use std::sync::Arc;
+
+use komrade_review_api::ItemText;
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd, TextMergeStream};
+
+/// How far a block is set in at most.
+pub const DEEPEST: usize = 6;
+
+/// How many columns a table has at most. The words of those past it stand in the last one.
+pub const MOST_COLUMNS: usize = 32;
+
+/// What stands for a picture that has no words of its own.
+const PICTURE: &str = "picture";
+
+/// What stands before the words of one that has some.
+const PICTURE_OF: &str = "picture: ";
+
+/// A page of the web, which a browser may open: `https://…` or `http://…`.
+///
+/// Its address may be what somebody wrote, so its `Debug` does not say it. A clone shares the address, which can be long
+/// and is that of every span of its link.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct WebPage(Arc<str>);
+
+impl WebPage {
+    /// None when `address` names no page of the web: a file, a program, or nothing.
+    pub fn new(address: &str) -> Option<Self> {
+        let rest = after_the_scheme(address)?;
+        let is_one =
+            !rest.is_empty() && !address.contains(|it: char| it.is_whitespace() || it.is_control());
+        is_one.then(|| Self(address.into()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// What follows `https://` or `http://` when `text` begins with that.
+fn after_the_scheme(text: &str) -> Option<&str> {
+    ["https://", "http://"].iter().find_map(|scheme| {
+        let start = text.get(..scheme.len())?;
+        let is_there = start.eq_ignore_ascii_case(scheme);
+        is_there.then(|| &text[scheme.len()..])
+    })
+}
+
+impl fmt::Debug for WebPage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "WebPage({} bytes)", self.0.len())
+    }
+}
+
+/// Where the numbers of a repository have their pages, so that `#107` in a text is a link.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Numbers {
+    /// The page of a number without that number.
+    before: Option<WebPage>,
+}
+
+impl Numbers {
+    /// Next to the pull request `number`, whose page is `page`. A forge leads from there to an issue of that number too.
+    pub fn next_to(number: u64, page: &str) -> Self {
+        let before = page.strip_suffix(&number.to_string());
+        let before = before.filter(|it| it.ends_with('/'));
+        Self {
+            before: before.and_then(WebPage::new),
+        }
+    }
+
+    fn page_of(&self, number: &str) -> Option<WebPage> {
+        let before = self.before.as_ref()?;
+        WebPage::new(&format!("{}{number}", before.as_str()))
+    }
+}
+
+/// A part of a text that is drawn under the one before it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// How many steps it is set in, [`DEEPEST`] at most.
+    pub indent: usize,
+    pub from: From,
+    pub what: What,
+}
+
+/// Whose words they are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum From {
+    TheWriter,
+    /// The writer quotes them.
+    Quoted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum What {
+    Text(Vec<Span>),
+    Heading(Vec<Span>),
+    /// The first block of a line of a list.
+    Item {
+        marker: Marker,
+        text: Vec<Span>,
+    },
+    /// Lines whose breaks and spaces mean something.
+    Code(ItemText),
+    /// The names of the columns of a table.
+    Columns(Vec<Vec<Span>>),
+    /// A row of a table.
+    Row(Vec<Vec<Span>>),
+    /// A line across.
+    Rule,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Marker {
+    Bullet,
+    Number(u64),
+    ToDo,
+    Done,
+}
+
+/// Words that are drawn alike.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub text: ItemText,
+    pub style: Style,
+    /// Where a click on it goes.
+    pub page: Option<WebPage>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Style {
+    pub strong: bool,
+    pub emphasis: bool,
+    pub struck: bool,
+    pub code: bool,
+}
+
+/// Reads `text`, in which a number is one of `numbers`.
+pub fn read(text: &ItemText, numbers: &Numbers) -> Vec<Block> {
+    read_and_count(text, numbers).0
+}
+
+/// The blocks of `text`, and how much work it was to read them.
+fn read_and_count(text: &ItemText, numbers: &Numbers) -> (Vec<Block>, usize) {
+    let options =
+        Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let mut reader = Reader::new(numbers);
+    for event in TextMergeStream::new(Parser::new_ext(text.as_str(), options)) {
+        reader.take(event);
+    }
+    reader.end_the_block(What::Text);
+    (reader.blocks, reader.work)
+}
+
+struct Reader<'n> {
+    numbers: &'n Numbers,
+    blocks: Vec<Block>,
+    /// The words of the block that is being read.
+    spans: Vec<Span>,
+    /// How many of each are open.
+    strong: usize,
+    emphasis: usize,
+    struck: usize,
+    quotes: usize,
+    /// Where each open link or image goes, and how many spans there were when it began.
+    links: Vec<(Option<WebPage>, usize)>,
+    /// The next number of each open list, or none for one with bullets.
+    lists: Vec<Option<u64>>,
+    /// The marker of a line of a list that has no block yet.
+    marker: Option<Marker>,
+    code: Option<String>,
+    html: Option<String>,
+    cells: Vec<Vec<Span>>,
+    /// How many events it took and how many bytes it looked at or copied.
+    work: usize,
+}
+
+impl<'n> Reader<'n> {
+    fn new(numbers: &'n Numbers) -> Self {
+        Self {
+            numbers,
+            blocks: Vec::new(),
+            spans: Vec::new(),
+            strong: 0,
+            emphasis: 0,
+            struck: 0,
+            quotes: 0,
+            links: Vec::new(),
+            lists: Vec::new(),
+            marker: None,
+            code: None,
+            html: None,
+            cells: Vec::new(),
+            work: 0,
+        }
+    }
+
+    fn take(&mut self, event: Event<'_>) {
+        self.work += 1;
+        match event {
+            Event::Start(tag) => self.start(tag),
+            Event::End(tag) => self.end(tag),
+            Event::Text(text) => match &mut self.code {
+                Some(code) => code.push_str(&text),
+                None => self.words(&text),
+            },
+            Event::Code(text) => {
+                let style = Style {
+                    code: true,
+                    ..self.style()
+                };
+                self.push(&text, style, self.link());
+            }
+            Event::Html(html) => match &mut self.html {
+                Some(block) => block.push_str(&html),
+                None => self.html(&html),
+            },
+            Event::InlineHtml(tag) => self.tag(&tag),
+            // A forge breaks a line where its writer did.
+            Event::SoftBreak | Event::HardBreak => self.break_the_line(),
+            Event::Rule => self.push_block(What::Rule),
+            Event::TaskListMarker(is_done) => {
+                self.marker = Some(if is_done { Marker::Done } else { Marker::ToDo });
+            }
+            // None of the options that bring these is on.
+            Event::InlineMath(text) | Event::DisplayMath(text) => self.words(&text),
+            Event::FootnoteReference(_) => {}
+        }
+    }
+
+    fn start(&mut self, tag: Tag<'_>) {
+        match tag {
+            Tag::BlockQuote(_) => {
+                self.end_the_block(What::Text);
+                self.quotes += 1;
+            }
+            Tag::CodeBlock(_) => {
+                self.end_the_block(What::Text);
+                self.code = Some(String::new());
+            }
+            Tag::HtmlBlock => {
+                self.end_the_block(What::Text);
+                self.html = Some(String::new());
+            }
+            Tag::List(first) => {
+                self.end_the_block(What::Text);
+                self.lists.push(first);
+            }
+            Tag::Item => {
+                self.end_the_block(What::Text);
+                self.marker = Some(match self.lists.last_mut() {
+                    Some(Some(next)) => {
+                        let number = *next;
+                        *next = next.saturating_add(1);
+                        Marker::Number(number)
+                    }
+                    Some(None) | None => Marker::Bullet,
+                });
+            }
+            Tag::Emphasis => self.emphasis += 1,
+            Tag::Strong => self.strong += 1,
+            Tag::Strikethrough => self.struck += 1,
+            Tag::Link { dest_url, .. } => {
+                self.work += dest_url.len();
+                self.links.push((WebPage::new(&dest_url), self.spans.len()));
+            }
+            Tag::Image { dest_url, .. } => {
+                self.work += dest_url.len();
+                self.links.push((WebPage::new(&dest_url), self.spans.len()));
+                // Before its words, and not once they are read: those of many pictures in each other would be moved again
+                // and again.
+                self.push(PICTURE_OF, self.style(), self.link());
+            }
+            Tag::Paragraph | Tag::Heading { .. } | Tag::Table(_) => {
+                self.end_the_block(What::Text);
+            }
+            Tag::TableHead
+            | Tag::TableRow
+            | Tag::TableCell
+            | Tag::FootnoteDefinition(_)
+            | Tag::DefinitionList
+            | Tag::DefinitionListTitle
+            | Tag::DefinitionListDefinition
+            | Tag::Superscript
+            | Tag::Subscript
+            | Tag::MetadataBlock(_) => {}
+        }
+    }
+
+    fn end(&mut self, tag: TagEnd) {
+        match tag {
+            TagEnd::Paragraph => self.end_the_block(What::Text),
+            TagEnd::Heading(_) => self.end_the_block(What::Heading),
+            TagEnd::BlockQuote(_) => {
+                self.end_the_block(What::Text);
+                self.quotes = self.quotes.saturating_sub(1);
+            }
+            TagEnd::CodeBlock => {
+                let code = self.code.take().unwrap_or_default();
+                self.push_block(What::Code(ItemText::new(code.trim_end_matches('\n'))));
+            }
+            TagEnd::HtmlBlock => {
+                let html = self.html.take().unwrap_or_default();
+                self.html(&html);
+                self.end_the_block(What::Text);
+            }
+            TagEnd::List(_) => {
+                self.end_the_block(What::Text);
+                self.lists.pop();
+            }
+            TagEnd::Item => {
+                self.end_the_block(What::Text);
+                if let Some(marker) = self.marker.take() {
+                    self.push_plain(What::Item {
+                        marker,
+                        text: Vec::new(),
+                    });
+                }
+            }
+            TagEnd::TableCell => {
+                let cell = trimmed(std::mem::take(&mut self.spans));
+                let columns = self.cells.len();
+                match self.cells.last_mut() {
+                    Some(last) if columns >= MOST_COLUMNS => {
+                        if !cell.is_empty() {
+                            last.push(plain(" "));
+                            last.extend(cell);
+                        }
+                    }
+                    _ => self.cells.push(cell),
+                }
+            }
+            TagEnd::TableHead => {
+                let cells = std::mem::take(&mut self.cells);
+                self.push_block(What::Columns(cells));
+            }
+            TagEnd::TableRow => {
+                let cells = std::mem::take(&mut self.cells);
+                self.push_block(What::Row(cells));
+            }
+            TagEnd::Emphasis => self.emphasis = self.emphasis.saturating_sub(1),
+            TagEnd::Strong => self.strong = self.strong.saturating_sub(1),
+            TagEnd::Strikethrough => self.struck = self.struck.saturating_sub(1),
+            TagEnd::Link => {
+                self.links.pop();
+            }
+            TagEnd::Image => {
+                if self
+                    .links
+                    .last()
+                    .is_some_and(|(_, spans)| spans + 1 == self.spans.len())
+                {
+                    self.spans.pop();
+                    self.push(PICTURE, self.style(), self.link());
+                }
+                self.links.pop();
+            }
+            TagEnd::Table
+            | TagEnd::FootnoteDefinition
+            | TagEnd::DefinitionList
+            | TagEnd::DefinitionListTitle
+            | TagEnd::DefinitionListDefinition
+            | TagEnd::Superscript
+            | TagEnd::Subscript
+            | TagEnd::MetadataBlock(_) => {}
+        }
+    }
+
+    fn style(&self) -> Style {
+        Style {
+            strong: self.strong > 0,
+            emphasis: self.emphasis > 0,
+            struck: self.struck > 0,
+            code: false,
+        }
+    }
+
+    /// Where the words that come now go.
+    fn link(&self) -> Option<WebPage> {
+        self.links.last()?.0.clone()
+    }
+
+    /// Takes in words, in which an address and a number are links unless they stand in one.
+    fn words(&mut self, text: &str) {
+        let style = self.style();
+        if !self.links.is_empty() {
+            self.push(text, style, self.link());
+            return;
+        }
+        let mut plain = 0;
+        let mut at = 0;
+        while let Some(found) = text[at..].find(['h', 'H', '#']) {
+            let start = at + found;
+            let is_apart =
+                !text[..start].ends_with(|it: char| it.is_alphanumeric() || "/&_".contains(it));
+            let link = is_apart.then(|| self.link_at(&text[start..])).flatten();
+            let Some((len, page)) = link else {
+                at = start + 1;
+                continue;
+            };
+            self.push(&text[plain..start], style, None);
+            self.push(&text[start..start + len], style, Some(page));
+            at = start + len;
+            plain = at;
+        }
+        self.push(&text[plain..], style, None);
+    }
+
+    /// The link that `text` begins with, and how long it is there.
+    fn link_at(&mut self, text: &str) -> Option<(usize, WebPage)> {
+        if let Some(number) = text.strip_prefix('#') {
+            let digits = number.bytes().take_while(u8::is_ascii_digit).count();
+            self.work += digits;
+            let ends = !number[digits..].starts_with(|it: char| it.is_alphanumeric() || it == '_');
+            let is_one = (1..=10).contains(&digits) && ends;
+            let page = is_one.then(|| self.numbers.page_of(&number[..digits]))?;
+            return Some((1 + digits, page?));
+        }
+        // Before its end is looked for: a word can begin like an address at every other letter.
+        after_the_scheme(text)?;
+        let ends = |it: char| it.is_whitespace() || it.is_control() || "<>\"`".contains(it);
+        let mut address = &text[..text.find(ends).unwrap_or(text.len())];
+        self.work += address.len();
+        // What ends a sentence is not of the address, and neither is a bracket that was opened before it.
+        let (opens_one, opens_a_square_one) = (address.contains('('), address.contains('['));
+        while let Some(last) = address.chars().next_back() {
+            let is_of_the_sentence = ".,:;!?'*_~".contains(last)
+                || (last == ')' && !opens_one)
+                || (last == ']' && !opens_a_square_one);
+            if !is_of_the_sentence {
+                break;
+            }
+            address = &address[..address.len() - last.len_utf8()];
+        }
+        Some((address.len(), WebPage::new(address)?))
+    }
+
+    fn push(&mut self, text: &str, style: Style, page: Option<WebPage>) {
+        if text.is_empty() {
+            return;
+        }
+        self.work += text.len();
+        self.spans.push(Span {
+            text: ItemText::new(text),
+            style,
+            page,
+        });
+    }
+
+    /// Takes in what stands between the tags of `html`, without its comments. A `<` that begins no tag is a word.
+    fn html(&mut self, html: &str) {
+        self.work += html.len();
+        let mut rest = html;
+        let mut looks_from = 0;
+        while let Some(found) = rest[looks_from..].find('<') {
+            let start = looks_from + found;
+            let after = &rest[start + 1..];
+            let is_a_comment = after.starts_with("!--");
+            if !is_a_comment
+                && !after.starts_with(|it: char| it.is_ascii_alphabetic() || "/!?".contains(it))
+            {
+                looks_from = start + 1;
+                continue;
+            }
+            let end = if is_a_comment { "-->" } else { ">" };
+            let Some(len) = after.find(end) else {
+                // Without an end here there is none for any that follows, so nothing looks for one again.
+                if !is_a_comment {
+                    break;
+                }
+                self.words(&rest[..start]);
+                return;
+            };
+            self.words(&rest[..start]);
+            let after_it = start + 1 + len + end.len();
+            if !is_a_comment {
+                self.tag(&rest[start..after_it]);
+            }
+            rest = &rest[after_it..];
+            looks_from = 0;
+        }
+        self.words(rest);
+    }
+
+    /// Takes in one tag of HTML, of which a break and a picture are all that is shown.
+    fn tag(&mut self, tag: &str) {
+        self.work += tag.len();
+        let name = tag.trim_start_matches('<');
+        let name = &name[..name.bytes().take_while(u8::is_ascii_alphanumeric).count()];
+        if name.eq_ignore_ascii_case("br") {
+            self.break_the_line();
+        } else if name.eq_ignore_ascii_case("img") {
+            let page = attribute(tag, "src").map(|it| it.replace("&amp;", "&"));
+            let page = page.as_deref().and_then(WebPage::new);
+            let page = page.or_else(|| self.link());
+            match attribute(tag, "alt").map(str::trim) {
+                Some(says) if !says.is_empty() => {
+                    self.push(PICTURE_OF, self.style(), page.clone());
+                    self.push(&says.replace("&amp;", "&"), self.style(), page);
+                }
+                Some(_) | None => self.push(PICTURE, self.style(), page),
+            }
+        }
+    }
+
+    fn break_the_line(&mut self) {
+        self.push("\n", Style::default(), None);
+    }
+
+    /// The words that were read are a block, `of` them. Without any there is none.
+    fn end_the_block(&mut self, of: fn(Vec<Span>) -> What) {
+        let text = trimmed(std::mem::take(&mut self.spans));
+        if text.is_empty() {
+            return;
+        }
+        match self.marker.take() {
+            Some(marker) => self.push_plain(What::Item { marker, text }),
+            None => self.push_plain(of(text)),
+        }
+    }
+
+    /// Pushes a block that is no words. The marker of its line of a list stands over it.
+    fn push_block(&mut self, what: What) {
+        self.end_the_block(What::Text);
+        if let Some(marker) = self.marker.take() {
+            self.push_plain(What::Item {
+                marker,
+                text: Vec::new(),
+            });
+        }
+        self.push_plain(what);
+    }
+
+    fn push_plain(&mut self, what: What) {
+        let lists = match what {
+            What::Item { .. } => self.lists.len().saturating_sub(1),
+            _ => self.lists.len(),
+        };
+        let from = match self.quotes {
+            0 => From::TheWriter,
+            _ => From::Quoted,
+        };
+        self.blocks.push(Block {
+            indent: (lists + self.quotes.saturating_sub(1)).min(DEEPEST),
+            from,
+            what,
+        });
+    }
+}
+
+/// `spans` without the empty room at both ends.
+fn trimmed(mut spans: Vec<Span>) -> Vec<Span> {
+    while let Some(last) = spans.last_mut() {
+        let text = last.text.as_str().trim_end();
+        if !text.is_empty() {
+            last.text = ItemText::new(text);
+            break;
+        }
+        spans.pop();
+    }
+    let empty = spans
+        .iter()
+        .take_while(|it| it.text.as_str().trim().is_empty())
+        .count();
+    spans.drain(..empty);
+    if let Some(first) = spans.first_mut() {
+        first.text = ItemText::new(first.text.as_str().trim_start());
+    }
+    spans
+}
+
+fn plain(text: &str) -> Span {
+    Span {
+        text: ItemText::new(text),
+        style: Style::default(),
+        page: None,
+    }
+}
+
+/// The value of the attribute `name` of a `tag` of HTML, as it is written there.
+fn attribute<'t>(tag: &'t str, name: &str) -> Option<&'t str> {
+    let (_, mut rest) = tag.split_once(|it: char| it.is_whitespace())?;
+    loop {
+        rest = rest.trim_start_matches(|it: char| it.is_whitespace() || it == '/');
+        let ends = |it: char| it.is_whitespace() || "=>/".contains(it);
+        let (is_it, after) = rest.split_at(rest.find(ends).unwrap_or(rest.len()));
+        let Some(value) = after.trim_start().strip_prefix('=') else {
+            if is_it.is_empty() {
+                return None;
+            }
+            rest = after;
+            continue;
+        };
+        let value = value.trim_start();
+        let quote = value.chars().next().filter(|it| "\"'".contains(*it));
+        let (value, after) = match quote {
+            Some(quote) => value[1..].split_once(quote)?,
+            None => value.split_at(
+                value
+                    .find(|it: char| it.is_whitespace() || it == '>')
+                    .unwrap_or(value.len()),
+            ),
+        };
+        if is_it.eq_ignore_ascii_case(name) {
+            return Some(value);
+        }
+        rest = after;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn numbers() -> Numbers {
+        Numbers::next_to(105, "https://example.com/acme/gadgets/pull/105")
+    }
+
+    /// The spans as Markdown would mark them, a link with where it goes.
+    fn marked(spans: &[Span]) -> String {
+        let mark = |span: &Span| {
+            let Style {
+                strong,
+                emphasis,
+                struck,
+                code,
+            } = span.style;
+            let marks = [(strong, "**"), (emphasis, "_"), (struck, "~"), (code, "`")];
+            let marks: String = marks.iter().filter(|it| it.0).map(|it| it.1).collect();
+            let text = format!("{marks}{}{marks}", span.text.as_str());
+            match &span.page {
+                Some(page) => format!("[{text}]({})", page.as_str()),
+                None => text,
+            }
+        };
+        spans.iter().map(mark).collect()
+    }
+
+    /// Each block of `text` on one line, set in as far as it is.
+    fn lines(text: &str) -> Vec<String> {
+        let cells = |cells: &[Vec<Span>]| {
+            cells
+                .iter()
+                .map(|it| marked(it))
+                .collect::<Vec<_>>()
+                .join(" | ")
+        };
+        let line = |block: Block| {
+            let says = match &block.what {
+                What::Text(text) => marked(text),
+                What::Heading(text) => format!("# {}", marked(text)),
+                What::Item { marker, text } => {
+                    let marker = match marker {
+                        Marker::Bullet => "•".to_owned(),
+                        Marker::Number(number) => format!("{number}."),
+                        Marker::ToDo => "[ ]".to_owned(),
+                        Marker::Done => "[x]".to_owned(),
+                    };
+                    format!("{marker} {}", marked(text))
+                }
+                What::Code(code) => format!("code: {}", code.as_str()),
+                What::Columns(names) => format!("columns: {}", cells(names)),
+                What::Row(row) => format!("row: {}", cells(row)),
+                What::Rule => "---".to_owned(),
+            };
+            let quoted = match block.from {
+                From::TheWriter => "",
+                From::Quoted => "> ",
+            };
+            format!("{}{quoted}{says}", "  ".repeat(block.indent))
+        };
+        read(&ItemText::new(text), &numbers())
+            .into_iter()
+            .map(line)
+            .collect()
+    }
+
+    #[test]
+    fn a_text_keeps_its_marks_and_the_breaks_of_its_writer() {
+        assert_eq!(
+            lines(
+                "# Why\n\nIt **stops** at _once_, ~~late~~ `now`.\nAnd again.\n\n---\n\n> Really?\n"
+            ),
+            [
+                "# Why",
+                "It **stops** at _once_, ~late~ `now`.\nAnd again.",
+                "---",
+                "> Really?",
+            ]
+        );
+        assert_eq!(lines(""), [] as [&str; 0]);
+    }
+
+    #[test]
+    fn a_list_says_how_far_each_line_is_set_in_and_what_marks_it() {
+        assert_eq!(
+            lines(
+                "- one\n  - two\n\n    more of two\n- [ ] open\n- [x] done\n\n3. three\n4. four\n\n-\n"
+            ),
+            [
+                "• one",
+                "  • two",
+                "    more of two",
+                "[ ] open",
+                "[x] done",
+                "3. three",
+                "4. four",
+                "• ",
+            ]
+        );
+    }
+
+    #[test]
+    fn code_keeps_its_lines_and_marks_nothing() {
+        assert_eq!(
+            lines("```rust\nlet a = *b;\n\n    #107\n```\n- ```\n  x\n  ```\n"),
+            ["code: let a = *b;\n\n    #107", "• ", "  code: x"]
+        );
+    }
+
+    #[test]
+    fn a_table_is_its_columns_and_its_rows() {
+        assert_eq!(
+            lines("| a | b |\n|---|---|\n| 1 | `2` |\n"),
+            ["columns: a | b", "row: 1 | `2`"]
+        );
+    }
+
+    #[test]
+    fn an_address_and_a_number_are_links_to_the_web_alone() {
+        let page = "https://example.com/acme/gadgets/pull";
+        assert_eq!(
+            lines("See #107, (https://example.com/a_b_c). Not a#1 or #1a."),
+            [format!(
+                "See [#107]({page}/107), ([https://example.com/a_b_c](https://example.com/a_b_c)). Not a#1 or #1a."
+            )]
+        );
+        assert_eq!(
+            lines(
+                "[here](https://example.com/x) [file](file:///etc/passwd) [run](javascript:alert) `#107`"
+            ),
+            ["[here](https://example.com/x) file run `#107`"]
+        );
+        let nowhere = read(&ItemText::new("#107"), &Numbers::default());
+        assert!(matches!(&nowhere[0].what, What::Text(text) if text[0].page.is_none()));
+    }
+
+    #[test]
+    fn html_leaves_its_text_and_an_image_is_a_link_to_it() {
+        assert_eq!(
+            lines(
+                "<!-- Say\nwhat it does -->\n\n<details>\n<summary>More</summary>\n\nOne<br>two <b>three</b>\n\n</details>\n"
+            ),
+            ["More", "One\ntwo three"]
+        );
+        assert_eq!(
+            lines("![a picture](https://example.com/p.png) ![](https://example.com/q.png)"),
+            [
+                "[picture: ](https://example.com/p.png)[a picture](https://example.com/p.png) [picture](https://example.com/q.png)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_picture_in_html_is_a_word_with_its_link_and_a_lone_sign_loses_nothing() {
+        let page = "https://example.com/p.png";
+        for pasted in [
+            format!("<img width=\"100\" alt=' ' src=\"{page}\" />"),
+            format!("Look: <IMG src={page}>"),
+        ] {
+            let shown = lines(&pasted).concat();
+            assert!(shown.ends_with(&format!("[picture]({page})")), "{shown}");
+        }
+        assert_eq!(
+            lines("<img src=\"https://example.com/p?a=1&amp;b=2\">"),
+            ["[picture](https://example.com/p?a=1&b=2)"]
+        );
+        assert_eq!(lines("<img src=\"file:///etc/passwd\">"), ["picture"]);
+        assert_eq!(lines("<div>\n<img alt=\"unfinished>"), ["picture"]);
+        assert_eq!(
+            lines("<div>\n1 < 2 and <b>bold</b>, a <- b, and <so on\n</div>"),
+            ["1 < 2 and bold, a <- b, and"]
+        );
+        assert_eq!(lines("<div>\nup to <here"), ["up to <here"]);
+        assert_eq!(lines("<div>\nseen <!-- not seen"), ["seen"]);
+    }
+
+    #[test]
+    fn a_table_has_no_more_columns_than_can_be_drawn_and_loses_no_word() {
+        let row = |cell: &str| format!("|{}\n", format!("{cell}|").repeat(MOST_COLUMNS + 2));
+        let table = [row("a"), row("-"), row("1")].concat();
+        let blocks = read(&ItemText::new(table), &numbers());
+        let What::Row(cells) = &blocks[1].what else {
+            panic!("a row");
+        };
+        assert_eq!(cells.len(), MOST_COLUMNS);
+        assert_eq!(marked(&cells[MOST_COLUMNS - 1]), "1 1 1");
+    }
+
+    /// The texts that cost a reader the most for their length, each as long as `size`.
+    fn worst(size: usize) -> Vec<String> {
+        let filled = |start: &str, again: &str, end: &str| {
+            let times = (size - start.len() - end.len()) / again.len();
+            format!("{start}{}{end}", again.repeat(times))
+        };
+        let address = format!("https://example.com/{}", "a".repeat(size / 2));
+        let columns = size / 8;
+        let table = format!("{}\n{}\n", "|a".repeat(columns), "|-".repeat(columns));
+        let nested = "- ".repeat(size / 4);
+        let mut texts = vec![
+            // A link of many spans, one address that many links name, and rows that are filled up to every column.
+            filled("[", "*a* ", &format!("](<{address}>)")),
+            filled(&format!("[a]: <{address}>\n\n"), "[a] ", ""),
+            filled(&table, "|\n", ""),
+            filled(&format!("{nested}a\n"), "\n", "b"),
+            filled("<div>\n", "<a", ""),
+            filled("<div>\n", "<a \">\"", ""),
+            filled("<div>\n", "<!--", ""),
+            filled("<div>\n<img ", "a=", ">"),
+            filled("https://a", ")", ""),
+        ];
+        let again = [
+            "http-",
+            "http://",
+            "http://.",
+            "http://a ",
+            "#1",
+            "#1 ",
+            "#",
+            ">",
+            "> ",
+            "- ",
+            "1. ",
+            "*",
+            "*a",
+            "**a* ",
+            "_a",
+            "[",
+            "[a](",
+            "![",
+            "![a](b)",
+            "]",
+            "<",
+            "<b>",
+            "<a ",
+            "<!--",
+            "<img>",
+            "`",
+            "`a",
+            "``a`",
+            "~~a",
+            "\\",
+            "&",
+            "&amp;",
+            "|",
+            "-\n",
+            "a\n",
+            "# a\n",
+            "\n",
+            "\t",
+            "[a]: b\n",
+            "> - ",
+            "<?",
+            "<![CDATA[",
+        ];
+        texts.extend(again.iter().map(|it| filled("", it, "")));
+        texts
+    }
+
+    #[test]
+    fn what_a_text_costs_grows_with_its_length_and_no_faster_whatever_it_is() {
+        let size = 64 * 1024;
+        for text in worst(size) {
+            let start: String = text.chars().take(24).collect();
+            let (blocks, work) = read_and_count(&ItemText::new(text), &numbers());
+            assert!(work <= 8 * size, "{start:?} took {work}");
+            assert!(blocks.iter().all(|it| it.indent <= DEEPEST), "{start:?}");
+            assert!(blocks.len() <= size, "{start:?}");
+        }
+    }
+
+    #[test]
+    fn every_span_of_a_link_shares_its_address() {
+        let blocks = read(&ItemText::new("[*a* b](https://example.com/x)"), &numbers());
+        let What::Text(spans) = &blocks[0].what else {
+            panic!("a text");
+        };
+        let [Some(one), Some(other)] = [&spans[0].page, &spans[1].page] else {
+            panic!("both are links");
+        };
+        assert!(Arc::ptr_eq(&one.0, &other.0));
+    }
+
+    #[test]
+    fn debug_repeats_nothing_that_somebody_wrote() {
+        let text = "secret [secret](https://example.com/secret)\n\n```\nsecret\n```";
+        let blocks = read(&ItemText::new(text), &numbers());
+        assert!(!format!("{blocks:?}").contains("secret"));
+    }
+}

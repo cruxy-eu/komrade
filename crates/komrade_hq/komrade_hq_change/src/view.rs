@@ -6,13 +6,14 @@ use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, RowId};
 use komrade_kernel::RepositoryCode;
-use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure, WrittenText};
+use komrade_review_api::{ChangeSummary, Checks, Concern, FetchFailure, Timestamp, WrittenText};
 use komrade_review_diff::{Cell, FileStatus, Hunk, Layout, LineKind, LineRange};
 
 use crate::all_files::{AllFiles, row_at};
-use crate::files::{ListedFile, UnseenLines};
+use crate::files::ListedFile;
 use crate::options::ChangeOptions;
 use crate::selection::{self, CodePoint, Selection, SharedLine, Side};
+use crate::since::{FileStands, NewLines, NthNew};
 use crate::stamps::StampView;
 use crate::tree::TreeView;
 
@@ -25,8 +26,10 @@ pub enum ChangeView {
     NoBranch,
     /// Review said nothing yet of the change that the shown row names.
     Waiting,
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// No forge knows a pull request of the change, and no checkout says the commit that it is at.
     NoPullRequest,
+    /// The change has no pull request, and nobody says which branch to compare it with.
+    NoBase,
     /// The commits of the change are on their way.
     Fetching,
     /// The commits of the change cannot be fetched, and why.
@@ -42,8 +45,10 @@ pub enum ChangeView {
 pub enum Missing {
     /// Review said nothing of the change yet.
     NotSaid,
-    /// No forge knows a pull request of it.
+    /// No forge knows a pull request of it, and no checkout says the commit that it is at.
     NoPullRequest,
+    /// It has no pull request, and nobody says which branch to compare it with.
+    NoBase,
     /// Its commits are on their way.
     Fetching,
     /// Its commits cannot be fetched, and why.
@@ -57,11 +62,23 @@ impl From<Missing> for ChangeView {
         match missing {
             Missing::NotSaid => Self::Waiting,
             Missing::NoPullRequest => Self::NoPullRequest,
+            Missing::NoBase => Self::NoBase,
             Missing::Fetching => Self::Fetching,
             Missing::Unavailable(why) => Self::Unavailable(why),
             Missing::Unreadable => Self::Unreadable,
         }
     }
+}
+
+/// Why one change of several shows no files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoFiles {
+    /// There are none to show.
+    Missing(Missing),
+    /// It has none.
+    HasNone,
+    /// Only the new files are listed, and none of its files is new.
+    NothingNew,
 }
 
 /// What heads a change in Changes.
@@ -73,6 +90,8 @@ pub struct ChangeHead {
     /// The code of its repository, when a project gives it one: `w`, which makes its pull request `w#12`.
     pub code: Option<RepositoryCode>,
     pub about: About,
+    /// When its files were fetched from its checkout. None when they are the ones that were pushed, or are not there.
+    pub fetched_at: Option<Timestamp>,
 }
 
 /// What review says of a change next to its files.
@@ -145,7 +164,7 @@ impl ChecksMark {
 pub struct ChangePart {
     pub head: ChangeHead,
     /// Why it shows no files, when it shows none.
-    pub missing: Option<Missing>,
+    pub no_files: Option<NoFiles>,
 }
 
 /// The files of the shown row.
@@ -183,6 +202,8 @@ pub struct FilesView {
     pub words: Option<WordsField>,
     /// What I did last somewhere in the code.
     pub acted: Option<Acted>,
+    /// Whether I did nothing among the files since they opened: what is listed may change by itself until I do.
+    pub i_did_nothing: bool,
 }
 
 /// The field for my own words on a place of the code.
@@ -417,8 +438,8 @@ pub struct FileView {
     pub status: FileStatus,
     pub added: u32,
     pub removed: u32,
-    /// Whether it has a line that is new since my last look.
-    pub unseen: bool,
+    /// How I stand with it.
+    pub stands: FileStands,
     /// Whether a tool wrote it, as its path tells. The diff of such a file starts collapsed.
     pub generated: bool,
 }
@@ -468,6 +489,10 @@ pub struct FileHead {
     pub syntax: Syntax,
     /// How wide the numbers of its lines are, on each side it has.
     pub gutter: Gutter,
+    /// How I stand with the file.
+    pub stands: FileStands,
+    /// Where it is among the files that are new, when it is told apart as one.
+    pub nth: Option<NthNew>,
 }
 
 /// How many digits the numbers of the lines of a file have, on each side: a file that a change made has no old
@@ -606,25 +631,26 @@ pub(crate) fn file_head(file: ListedFile<'_>, fold: Fold) -> FileHead {
         extent: file.extent,
         syntax: Syntax::of(file.lines),
         gutter: file.gutter,
+        stands: file.view.stands,
+        nth: file.nth,
     }
 }
 
 /// The diff of `file` in `layout`, under `key`, with its lines shown or not as `fold` says.
-pub(crate) fn diff_view<'a>(
+pub(crate) fn diff_view(
     file: ListedFile<'_>,
-    unseen: impl Iterator<Item = &'a UnseenLines>,
+    news: Option<&NewLines>,
     layout: Layout,
     fold: Fold,
     key: DiffKey,
 ) -> DiffView {
-    let unseen: Vec<&UnseenLines> = unseen.collect();
     let hunks = match fold {
         Fold::Collapsed => Vec::new(),
         Fold::Expanded => file
             .patch
             .hunks()
             .iter()
-            .map(|hunk| hunk_view(hunk, layout, &unseen))
+            .map(|hunk| hunk_view(hunk, layout, news))
             .collect(),
     };
     DiffView {
@@ -635,15 +661,12 @@ pub(crate) fn diff_view<'a>(
     }
 }
 
-fn hunk_view(hunk: &Hunk, layout: Layout, unseen: &[&UnseenLines]) -> HunkView {
-    let seen = |cell: Cell<'_>| code_cell(cell, false);
-    // What is new since my last look is told by the lines of the new file, so a line of the old one is never new.
-    let perhaps_unseen = |cell: Cell<'_>| {
-        let added = cell.kind == LineKind::Added;
-        let unseen = unseen
-            .iter()
-            .any(|lines| (lines.first..=lines.last).contains(&cell.number));
-        code_cell(cell, added && unseen)
+fn hunk_view(hunk: &Hunk, layout: Layout, news: Option<&NewLines>) -> HunkView {
+    let cell = |cell: Cell<'_>| CodeCell {
+        number: cell.number,
+        kind: cell.kind,
+        unseen: news.is_some_and(|lines| lines.have(cell.kind, cell.number)),
+        text: cell.text.into(),
     };
     HunkView {
         old: hunk.old_lines(),
@@ -653,18 +676,9 @@ fn hunk_view(hunk: &Hunk, layout: Layout, unseen: &[&UnseenLines]) -> HunkView {
             .laid_out(layout)
             .into_iter()
             .map(|row| CodeRow {
-                old: row.old.map(seen),
-                new: row.new.map(perhaps_unseen),
+                old: row.old.map(cell),
+                new: row.new.map(cell),
             })
             .collect(),
-    }
-}
-
-fn code_cell(cell: Cell<'_>, unseen: bool) -> CodeCell {
-    CodeCell {
-        number: cell.number,
-        kind: cell.kind,
-        unseen,
-        text: cell.text.into(),
     }
 }

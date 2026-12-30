@@ -9,9 +9,9 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, RequestId, SessionId};
 use komrade_review::{
-    ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply, ReplyBy,
-    Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind, Thread,
-    ThreadId, Words,
+    ChangeHead, ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply,
+    ReplyBy, Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp,
+    StampKind, Thread, ThreadId, Words,
 };
 use komrade_review_diff::{
     Anchor, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Sided, Stood,
@@ -149,6 +149,7 @@ struct KeptThread {
     on: KeptSides<KeptLines>,
     base: String,
     head: String,
+    of_head: KeptChangeHead,
     file: KeptSides<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     again: Option<u32>,
@@ -184,6 +185,13 @@ struct KeptSides<T> {
 
 fn none<T>() -> Option<T> {
     None
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptChangeHead {
+    Local,
+    Pushed,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -275,6 +283,7 @@ impl KeptThread {
             id,
             anchor,
             written_on,
+            of_head,
             written_in,
             comment,
             replies,
@@ -304,6 +313,10 @@ impl KeptThread {
             },
             base: written_on.base.to_string(),
             head: written_on.head.to_string(),
+            of_head: match of_head {
+                ChangeHead::Local => KeptChangeHead::Local,
+                ChangeHead::Pushed => KeptChangeHead::Pushed,
+            },
             file: KeptSides {
                 old: written_in.old.map(|hash| hash.to_string()),
                 new: written_in.new.map(|hash| hash.to_string()),
@@ -354,6 +367,10 @@ impl KeptThread {
             written_on: CommitRange {
                 base: commit(&self.base)?,
                 head: commit(&self.head)?,
+            },
+            of_head: match self.of_head {
+                KeptChangeHead::Local => ChangeHead::Local,
+                KeptChangeHead::Pushed => ChangeHead::Pushed,
             },
             written_in: FileSides {
                 old: hash(self.file.old)?,
@@ -566,7 +583,7 @@ mod tests {
 
     /// A log with everything that one can hold: a thread on a part of a line that was sent and is resolved, one on both
     /// sides that is on its way, and one on an old line that was not sent.
-    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","to":"komrade/one","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","to":"komrade/one","comments":[1]}}"#;
+    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","to":"komrade/one","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","of_head":"pushed","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","of_head":"pushed","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","of_head":"local","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","to":"komrade/one","comments":[1]}}"#;
 
     fn document() -> String {
         LOG.replace("HASH", &"ab".repeat(32))

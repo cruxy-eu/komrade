@@ -2,8 +2,8 @@
 
 use chrono::TimeZone;
 use komrade_review_api::{
-    AtBase, Clue, CodeLines, Comment, Given, Reply, ReplyBy, ReplyStands, Span, Stamp, StampKind,
-    Stands, Thread, Words, Written, WrittenLines, WrittenText,
+    AtBase, ChangeHead, Clue, CodeLines, Comment, Given, Reply, ReplyBy, ReplyStands, Span, Stamp,
+    StampKind, Stands, Thread, Words, Written, WrittenLines, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -55,6 +55,7 @@ pub fn thread(stands: Stands) -> Thread {
         stands,
         written: Written {
             head: "1".repeat(40),
+            of_head: ChangeHead::Local,
             base: "0".repeat(40),
             path: "docs/new.md".into(),
             at_base: AtBase::RenamedFrom("docs/old.md".into()),
@@ -104,6 +105,7 @@ pub fn thread_json(stands: &Value) -> Value {
         "stands": stands,
         "written": {
             "head": "1".repeat(40),
+            "of_head": "local",
             "base": "0".repeat(40),
             "path": "docs/new.md",
             "at_base": { "renamed-from": "docs/old.md" },
