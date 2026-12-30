@@ -500,8 +500,9 @@ impl Stamping {
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
         refusals: &mut Refusals,
+        gone: &BTreeSet<ChangeRef>,
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered(&answer, refusals) else {
+        let Some(asked) = self.drafting.answered(&answer, refusals, gone) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -525,7 +526,7 @@ impl Stamping {
                 let goes = history.goes;
                 let which = named_in_a_step(&self.heard, &asks, &other);
                 let reason = words::of_the_stamp(which, &words::not_written(&why));
-                let stands = refusals.of_writing(history, &why);
+                let stands = refusals.of_writing(history, &why, gone);
                 refusals.wrote(history, Err(&why));
                 return vec![match stands {
                     InTheWay::ForNow => {
