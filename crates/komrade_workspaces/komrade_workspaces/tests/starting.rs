@@ -15,8 +15,8 @@ use komrade_workspaces::{
     MakeCloneError, MakeWorktreeError, Output, Placed, Placement, Proposal, Proposals,
     ProposeWorkspace, Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError,
     TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -100,7 +100,7 @@ fn clone(path: &str, of: &str) -> FoundWorktree {
 fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
     a_workspace(address, |it| {
         it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
-        it.title = "kept".into();
+        it.title = WorkspaceTitle::new("kept").expect("a title");
         it.repositories = vec![WorkspaceRepository {
             repository: repository(PLATFORM),
             branches: carries.iter().copied().map(branch).collect(),
@@ -255,7 +255,7 @@ fn names(workspace: &Workspace) -> (String, String) {
 fn a_workspace_is_named_kept_and_then_made() {
     let mut hub = hub_with_a_clone();
     let expected = changed(kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"]), |it| {
-        it.title = "fix the inbox".into();
+        it.title = WorkspaceTitle::new("fix the inbox").expect("a title");
         it.prompt = Some("fix the inbox".into());
         it.first_session = Some(FirstSession::Shell);
     });
@@ -434,7 +434,7 @@ fn a_prompt_with_no_words_needs_a_name_which_is_the_branch_then() {
 
     assert_eq!(unnamed, StartWorkspaceError::NoName);
     assert_eq!(names(&named), ("kp/spike".into(), "spike".into()));
-    assert_eq!(named.parts().title, "spike");
+    assert_eq!(named.parts().title.as_str(), "spike");
 }
 
 #[test]
@@ -1795,7 +1795,7 @@ fn what_is_proposed_is_what_is_started_and_not_a_second_time() {
         made.parts().repositories[0].branches,
         [branch("partition-metrics")]
     );
-    assert_eq!(made.parts().title, "partition metrics");
+    assert_eq!(made.parts().title.as_str(), "partition metrics");
     hears(
         &mut hub,
         Input::Saved {

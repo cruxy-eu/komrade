@@ -14,8 +14,8 @@ use komrade_workspaces::{
     Occupant, Output, Placement, Premises, ProjectUnavailable, ReadWorktreeError,
     RemoveWorktreeError, Request, RequestId, StartWorkspace, StartWorkspaceError, Taken, ToGiveUp,
     Unfinished, Unknown, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -102,7 +102,7 @@ fn links(repositories: &[&str], unfinished: Option<Unfinished>) -> Workspace {
         } else {
             Layout::IsWorktree
         };
-        it.title = "fix links".into();
+        it.title = WorkspaceTitle::new("fix links").expect("a title");
         it.prompt = Some("fix links".into());
         it.first_session = Some(FirstSession::Shell);
         it.repositories = repositories

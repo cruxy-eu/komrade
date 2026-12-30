@@ -9,7 +9,7 @@ use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
     BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, Layout,
     MemoryCheckouts, OutsideProjects, OutsideWorktree, Placement, Workspace, WorkspaceDir,
-    WorkspaceParts, WorkspaceRepository, WorktreeKind,
+    WorkspaceParts, WorkspaceRepository, WorkspaceTitle, WorktreeKind,
 };
 use komrade_workspaces_server::WorkspacesContext;
 
@@ -136,7 +136,7 @@ impl Seed {
             machine: machine(),
             directory: WorkspaceDir::new(Path::new(self.directory)).expect("a directory"),
             layout: Layout::IsWorktree,
-            title: self.branch.to_owned(),
+            title: WorkspaceTitle::new(self.branch).expect("a title"),
             prompt,
             placement: Placement::Anywhere,
             parent: None,

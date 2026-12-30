@@ -1593,7 +1593,37 @@ async fn a_renamed_workspace_is_listed_and_kept_with_its_title() {
     let title = kept
         .iter()
         .find(|it| it.parts().address == expected.address);
-    assert_eq!(title.expect("kept").parts().title, "Roles for everyone");
+    assert_eq!(
+        title.expect("kept").parts().title.as_str(),
+        "Roles for everyone"
+    );
+}
+
+#[tokio::test]
+async fn a_title_that_is_refused_is_refused_in_the_words_that_i_read() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+    let too_long = "é".repeat(61);
+
+    for (title, words) in [
+        (" ", "a title says something"),
+        (
+            &too_long,
+            "a title has 60 characters at most, and this one has 61",
+        ),
+        (
+            "Roles\u{7}",
+            r#"a title has no control character: "Roles\u{7}""#,
+        ),
+    ] {
+        let rename = RenameWorkspace {
+            workspace: started.address.clone(),
+            title: title.into(),
+        };
+        let renamed = daemon.client.rename_workspace(rename).await;
+        let refused = renamed.expect("answered").expect_err("refused");
+        assert_eq!(refused.to_string(), words);
+    }
 }
 
 #[tokio::test]
