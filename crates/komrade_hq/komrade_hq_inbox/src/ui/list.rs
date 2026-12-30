@@ -7,7 +7,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_component::input::{Enter, Escape, Input, MoveDown};
-use komrade_hq_shell::{Connection, Focus, Timestamp};
+use komrade_hq_shell::{Clock, Connection, Focus, Timestamp};
 use komrade_hq_theme::bits::nothing;
 use komrade_hq_theme::{Icon, Theme};
 
@@ -48,8 +48,8 @@ pub(super) fn list(
         None => words::sessions_missing(
             around.sessions,
             around.sessions_as_of,
-            around.now,
-            around.zone,
+            around.clock.now,
+            around.clock.zone,
         ),
     };
     div()
@@ -251,7 +251,7 @@ fn search(
 /// Why the inbox is not live, and how old it is, or nothing while it is. It stands above the cards, or in the main area
 /// while the list is hidden.
 pub fn notice(around: Around<'_>, theme: &Theme) -> Option<AnyElement> {
-    let moment = |at: Timestamp| komrade_hq_shell::words::moment(at, around.now, around.zone);
+    let moment = |at: Timestamp| around.clock.moment(at);
     let notice = komrade_hq_shell::words::notice(
         around.connection,
         around.as_of.map(moment).as_deref(),
@@ -306,7 +306,7 @@ fn last_lines(
     around: Around<'_>,
     theme: &Theme,
 ) -> Option<impl IntoElement + use<>> {
-    let Around { now, zone, .. } = around;
+    let Clock { now, zone } = around.clock;
     let is_waiting = around.sessions == Connection::Connecting && around.sessions_as_of.is_none();
     let missing_colour = if is_waiting {
         theme.faint

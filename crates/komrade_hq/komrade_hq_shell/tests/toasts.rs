@@ -2,8 +2,8 @@
 
 use chrono::TimeDelta;
 use komrade_hq_shell::{
-    CopyButton, Shell, ShellCommand, ShellEffect, ShellInput, TOASTS_IN_SIGHT, Timestamp, Toast,
-    ToastButton, ToastCommand, ToastId, ToastSubject, ToastTone, WARNING_SHOWN_FOR,
+    Copied, CopyButton, Shell, ShellCommand, ShellEffect, ShellInput, TOASTS_IN_SIGHT, Timestamp,
+    Toast, ToastButton, ToastCommand, ToastId, ToastSubject, ToastTone, WARNING_SHOWN_FOR,
 };
 
 fn nine() -> Timestamp {
@@ -131,6 +131,7 @@ fn the_button_copies_its_text_and_the_toast_stays() {
     let button = CopyButton {
         label: "Copy command",
         copies: "a command".to_owned(),
+        what: Copied::Command,
     };
     let failed = Toast {
         button: Some(ToastButton::Copies(button)),
@@ -143,6 +144,19 @@ fn the_button_copies_its_text_and_the_toast_stays() {
         [ShellEffect::Copy { text }]
     );
     assert_eq!(titles(&shell), ["failed"]);
+}
+
+#[test]
+fn over_the_button_that_copies_my_words_is_their_first_line_and_no_debug_says_it() {
+    let button = |copies: &str, what| CopyButton {
+        label: "Copy",
+        copies: copies.to_owned(),
+        what,
+    };
+    let words = button("\n  Is this right?\nI doubt it.", Copied::MyWords);
+    assert_eq!(words.over_it(), Some("Is this right?"));
+    assert!(!format!("{words:?}").contains("right"));
+    assert_eq!(button("ls", Copied::Command).over_it(), None);
 }
 
 #[test]

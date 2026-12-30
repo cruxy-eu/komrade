@@ -34,6 +34,17 @@ impl DiffState {
         Ok(Self(state.to_ascii_lowercase()))
     }
 
+    /// The state that `patches` are, one for each file of the diff.
+    pub(crate) fn of(patches: &[String]) -> Self {
+        let mut hasher = blake3::Hasher::new();
+        for patch in patches {
+            // With its length, so that no two diffs run into the same text.
+            hasher.update(&(patch.len() as u64).to_le_bytes());
+            hasher.update(patch.as_bytes());
+        }
+        Self(hasher.finalize().to_hex().to_string())
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

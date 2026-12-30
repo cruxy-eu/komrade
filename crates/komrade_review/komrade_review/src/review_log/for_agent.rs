@@ -5,7 +5,7 @@ use std::fmt::{self, Write as _};
 use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sided, Span};
 use komrade_text::several_lines;
 
-use super::{Sits, Thread, ToSend};
+use super::{PlacedAt, Sits, Thread, ToSend};
 use crate::change::ChangeId;
 use crate::stamp::{AsksFor, Given, StampKind, Words};
 
@@ -91,7 +91,7 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
     }
     for (thread, sits) in threads {
         text.line("");
-        text.thread(thread, sits);
+        text.thread(thread, sits, send.placed_at);
     }
     text.0
 }
@@ -128,7 +128,7 @@ impl Text {
         self.line(format_args!("    {line}"));
     }
 
-    fn thread(&mut self, thread: &Thread, sits: &Sits) {
+    fn thread(&mut self, thread: &Thread, sits: &Sits, placed_at: PlacedAt) {
         let says = &thread.comment.says;
         let name = says.kind().map_or("COMMENT", StampKind::name);
         let again = match thread.again {
@@ -147,8 +147,12 @@ impl Text {
         ));
         if !is_there {
             let commit: String = thread.written_on.head.as_str().chars().take(7).collect();
+            let why = match placed_at.is_behind(thread) {
+                true => "This is not in what was pushed.",
+                false => "This is not there any more.",
+            };
             self.indented(format_args!(
-                "This is not there any more. The lines and the code are those of {commit}, where I wrote this."
+                "{why} The lines and the code are those of {commit}, where I wrote this."
             ));
         }
         self.code(&thread.anchor, place, sits.line.as_deref());

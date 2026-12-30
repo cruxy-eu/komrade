@@ -9,14 +9,13 @@ mod menu;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use chrono::FixedOffset;
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, EntityId, FontWeight, Pixels, ScrollHandle,
     SharedString, Window, div, point, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::Clock;
 use komrade_hq_theme::bits::once;
 use komrade_hq_theme::{Icon, Theme};
 
@@ -28,13 +27,6 @@ pub const WIDTH: f32 = 560.;
 
 /// What a click or a key of the view does: it runs a command of the dialog.
 pub type Run = Rc<dyn Fn(StartCommand, &mut Window, &mut App)>;
-
-/// When and where the dialog is drawn: a moment that it says is written as I would.
-#[derive(Debug, Clone, Copy)]
-pub struct Around {
-    pub now: Timestamp,
-    pub zone: FixedOffset,
-}
 
 /// What the view of the dialog holds between two frames: its fields, and how far the open list is scrolled.
 pub struct StartPane {
@@ -204,7 +196,7 @@ impl StartPane {
     pub fn dialog(
         &self,
         view: &StartView,
-        around: Around,
+        clock: Clock,
         width: Pixels,
         theme: &Theme,
         run: &Run,
@@ -215,7 +207,7 @@ impl StartPane {
                 said("It is not known which projects there are", theme).child(under(reason, theme))
             }
             StartView::NoProject(view) => no_project(view, theme, run),
-            StartView::Form(form) => form::form(self, form, around, theme, run),
+            StartView::Form(form) => form::form(self, form, clock, theme, run),
         };
         let bright = theme.text;
         div()

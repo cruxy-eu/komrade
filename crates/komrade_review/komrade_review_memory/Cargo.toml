@@ -16,4 +16,5 @@ komrade_review_inbox.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]
+komrade_review_conformance.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
