@@ -6703,6 +6703,7 @@ name = "komrade_journal"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "komrade_ddd",
  "komrade_kernel",
  "thiserror 2.0.17",
 ]

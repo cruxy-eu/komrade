@@ -77,7 +77,7 @@
 /// - A type that nobody marked.
 pub use komrade_ddd_macros::aggregate;
 
-/// What a store keeps whole, and what holds its own rules: a review log, the panes of a workspace.
+/// What holds its own rules, and what a store keeps: whole, as a review log, or in parts, as a journal by its entries.
 ///
 /// [`aggregate`] writes the `impl`. By hand it would say of a type that it is closed, and nothing would have looked.
 pub trait AggregateRoot {}
