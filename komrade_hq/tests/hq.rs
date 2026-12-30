@@ -1369,6 +1369,7 @@ fn display_options_open_in_the_palette_which_stays_open_while_i_change_them() {
             "Show",
             "Files at the side",
             "Files",
+            "Overview",
             "Code size"
         ]
     );
@@ -1410,7 +1411,10 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let of_the_questions = komrade_hq_questions::COMMANDS.iter().map(|it| it.keys);
     let of_the_stamps = komrade_hq_change::STAMPS.iter().map(|it| it.keys);
     let with_a_key = commands.chain(of_the_mail).chain(of_the_questions);
-    let with_a_key = with_a_key.chain(of_the_stamps);
+    let of_the_overview = komrade_hq_change::overview::COMMANDS
+        .iter()
+        .map(|it| it.keys);
+    let with_a_key = with_a_key.chain(of_the_stamps).chain(of_the_overview);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.

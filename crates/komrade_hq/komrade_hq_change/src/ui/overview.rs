@@ -1,15 +1,16 @@
 //! The parts of the overview of a change, each drawn by itself: what names the pull request, why it may be old, its
 //! stack, its checks, its description and what happened.
 //!
-//! No part knows where it stands: whoever lays the overview out puts them one under the other or side by side. A part of
-//! many rows is a list of them, so that only those in sight need to be drawn.
+//! [`row`] draws one row of a part, and [`frame`] says where the parts stand.
+
+pub(super) mod frame;
 
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, ElementId, Font, FontStyle, FontWeight, Hsla, InteractiveText,
-    SharedString, Stateful, StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, div,
-    font, prelude::*, px, relative,
+    AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, SharedString,
+    Stateful, StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, div, font,
+    prelude::*, px, relative,
 };
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::Connection;
@@ -17,9 +18,10 @@ use komrade_hq_theme::bits::kbd;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_api::{CheckState, Checks, ForgeVerdict, Timestamp};
 
+use crate::options::OverviewLayout;
 use crate::overview::{
     Age, CheckLine, ChecksSaid, Did, Entry, InStack, Notice, OverviewCommand, OverviewView, Passed,
-    Place, SaidView, StackLine, Writing, words,
+    Place, Row, words,
 };
 use crate::prose::{Block, From, Marker, Span, WebPage, What};
 
@@ -40,6 +42,8 @@ const FADED: f32 = 0.5;
 /// What every part is drawn with.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
+    pub branch: &'a str,
+    pub layout: OverviewLayout,
     pub view: &'a OverviewView,
     /// How the stream of the change stands.
     pub stream: Connection,
@@ -62,18 +66,14 @@ impl Look<'_> {
     }
 
     /// A row that I can be at, which a click goes to, and does `also`.
-    fn row(
-        &self,
-        id: impl Into<ElementId>,
-        place: Place,
-        also: Option<OverviewCommand>,
-    ) -> Stateful<Div> {
+    fn row(&self, id: String, place: Place, also: Option<OverviewCommand>) -> Stateful<Div> {
         let theme = self.theme;
         let is_at = self.is_at(&place);
         let run = Rc::clone(self.run);
         let hover = theme.hover;
         div()
-            .id(id)
+            .id(SharedString::from(id.clone()))
+            .debug_selector(move || id)
             .flex()
             .gap(px(12.))
             .px(px(12.))
@@ -96,8 +96,88 @@ impl Look<'_> {
     }
 }
 
-/// What names the pull request, and when its forge said the rest.
-pub fn head(look: &Look<'_>) -> Div {
+/// The row `row` of the overview.
+pub fn row(row: Row, look: &Look<'_>) -> AnyElement {
+    let theme = look.theme;
+    let quiet = |says: String| div().px(px(12.)).text_color(theme.faint).child(says);
+    let said = look.view.said.as_ref().map(|it| &it.said);
+    let drawn = match row {
+        Row::StackHead => stack(look).map(|it| band(it, look)),
+        Row::StackChange(nth) => stacked(nth, look),
+        Row::ChecksHead => checks_head(look).map(|it| band(it.px(px(12.)).py(px(7.)), look)),
+        Row::Check(nth) => look.view.open_check(nth).map(|it| {
+            let id = format!("overview-check-{nth}");
+            div().child(check(id, it, look))
+        }),
+        Row::PassedCheck(nth) => look.view.passed_check(nth).map(|it| {
+            let id = format!("overview-passed-check-{nth}");
+            div().child(check(id, it, look))
+        }),
+        Row::Passed => Some(div().children(passed(look))),
+        Row::WhyNothing => look.view.notice.as_ref().map(|it| {
+            let (line, under) = words::notice(it, look.stream);
+            div()
+                .px(px(12.))
+                .py(px(16.))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(line))
+                .child(div().text_color(theme.muted).child(under))
+        }),
+        Row::DescriptionHead => {
+            let id = "overview-description".to_owned();
+            let head = look.row(id, Place::Description, None);
+            Some(band(head.child(heading("Description")), look))
+        }
+        Row::Description(nth) => said
+            .and_then(|it| it.description.blocks().get(nth))
+            .map(|it| {
+                let id = format!("overview-description-{nth}");
+                let gap = px(5.);
+                div().px(px(12.)).py(gap).child(block(&id, it, look))
+            }),
+        Row::DescriptionGoesOn => said
+            .and_then(|it| words::cut(it.description.shown))
+            .map(|says| quiet(says.to_owned())),
+        Row::TimelineHead => {
+            let head = heading("Timeline").px(px(12.)).py(px(7.));
+            Some(band(head, look))
+        }
+        Row::Entry(nth) => said
+            .and_then(|it| it.entries.get(nth))
+            .map(|it| entry(format!("overview-entry-{nth}"), it, look)),
+        Row::LeftOut => said
+            .and_then(|it| words::left_out(it.entries_left_out))
+            .map(quiet),
+        Row::Opened => said.map(|it| entry("overview-opened".to_owned(), &it.opened, look)),
+    };
+    // A band goes from one side to the other, and has its own room.
+    let is_band = matches!(
+        row,
+        Row::StackHead | Row::ChecksHead | Row::DescriptionHead | Row::TimelineHead
+    );
+    let drawn = drawn.unwrap_or_else(div).w_full();
+    match is_band {
+        true => drawn.into_any_element(),
+        false => drawn.px(px(12.)).into_any_element(),
+    }
+}
+
+/// The head of a part over the whole width. On the page there is room around it instead.
+fn band(head: impl IntoElement, look: &Look<'_>) -> Div {
+    let theme = look.theme;
+    let band = div().px(px(12.)).py(px(3.)).child(head);
+    match look.layout {
+        OverviewLayout::OverTheCode => band
+            .my(px(6.))
+            .bg(theme.panel_2)
+            .border_t_1()
+            .border_b_1()
+            .border_color(theme.line),
+        OverviewLayout::InPlaceOfTheCode => band.pt(px(16.)),
+    }
+}
+
+/// What names the pull request, and when its forge said the rest. `hides` stands at its end.
+pub fn head(look: &Look<'_>, hides: impl IntoElement) -> Div {
     let theme = look.theme;
     let quiet = |says: String| div().text_color(theme.muted).child(says);
     let when = look.view.said.as_ref().map(|said| {
@@ -106,13 +186,36 @@ pub fn head(look: &Look<'_>) -> Div {
             Age::Old => theme.orange,
         };
         let says = words::read(said.at, look.now);
-        div().flex_none().text_color(colour).child(says)
+        let is_asked = look.view.notice == Some(Notice::Reading);
+        div()
+            .flex()
+            .flex_none()
+            .gap(px(8.))
+            .children(is_asked.then(|| quiet(words::ASKED_AGAIN.to_owned())))
+            .child(div().text_color(colour).child(says))
     });
+    let title = |says: String| {
+        div()
+            .text_size(px(20.))
+            .line_height(px(27.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(says)
+    };
     let opened = look.view.said.as_ref().map(|it| &it.said.opened);
     let Some(line) = &look.view.pull_request else {
-        return div().flex().justify_end().children(when);
+        return div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(title(look.branch.to_owned()).flex_1().min_w_0())
+            .children(when)
+            .child(hides);
     };
     let (icon, colour) = pull_request_sign(line.draft, theme);
+    let ground = match line.draft {
+        true => theme.raised,
+        false => theme.green_soft,
+    };
     div()
         .flex()
         .flex_col()
@@ -122,17 +225,25 @@ pub fn head(look: &Look<'_>) -> Div {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(icon.in_colour(colour))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .py(px(2.))
+                        .rounded_full()
+                        .bg(ground)
+                        .text_color(colour)
+                        .child(icon.in_colour(colour))
+                        .child(words::state(line.draft)),
+                )
                 .child(quiet(format!("#{}", line.number)).flex_1())
-                .children(when),
+                .children(when)
+                .child(hides),
         )
-        .child(
-            div()
-                .text_size(px(20.))
-                .line_height(px(27.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(line.title.clone()),
-        )
+        .child(title(line.title.clone()))
         .child(quiet(words::by_whom(line, opened, look.now)))
 }
 
@@ -143,33 +254,54 @@ fn pull_request_sign(draft: bool, theme: &Theme) -> (Icon, Hsla) {
     }
 }
 
-/// Why there is nothing, or nothing new, of its forge.
+/// Why there is nothing new of its forge, over everything, with what asks it again.
 pub fn notice(look: &Look<'_>) -> Option<Div> {
     let theme = look.theme;
-    let notice = look.view.notice.as_ref()?;
-    let (line, under) = words::notice(notice, look.stream);
-    let colour = match notice {
-        Notice::NotRead(_) => theme.orange,
-        Notice::NotSaid | Notice::NoPullRequest | Notice::NotTold | Notice::Reading => theme.muted,
+    let why = match look.view.notice.as_ref()? {
+        why @ Notice::NotRead(_) => why,
+        Notice::NotSaid | Notice::NoPullRequest | Notice::NotTold | Notice::Reading => return None,
     };
+    let (line, under) = words::notice(why, look.stream);
+    let run = Rc::clone(look.run);
+    let again = div()
+        .id("ask-the-forge-again")
+        .debug_selector(|| "ask-the-forge-again".to_owned())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.))
+        .cursor_pointer()
+        .text_color(theme.muted)
+        .hover(|it| it.text_color(theme.text))
+        .on_click(move |_, window, cx| run(OverviewCommand::AskAgain, window, cx))
+        .child(words::ASK_AGAIN)
+        .child(kbd("⌘R", theme));
     Some(
         div()
             .flex()
             .items_center()
             .gap(px(12.))
-            .px(px(12.))
+            .px(px(24.))
             .py(px(10.))
-            .when(matches!(notice, Notice::NotRead(_)), |it| {
-                it.bg(theme.orange_soft)
-            })
-            .child(div().flex_none().child(Icon::Alert.in_colour(colour)))
+            .bg(theme.orange_soft)
+            .border_b_1()
+            .border_color(theme.line)
+            .child(div().flex_none().child(Icon::Alert.in_colour(theme.orange)))
             .child(
                 div()
                     .flex_none()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(line),
             )
-            .child(div().min_w_0().text_color(theme.muted).child(under)),
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.muted)
+                    .child(under),
+            )
+            .child(again),
     )
 }
 
@@ -191,18 +323,16 @@ pub fn stack(look: &Look<'_>) -> Option<Stateful<Div>> {
         .text_color(theme.muted)
         .child(words::stack(place));
     let head = heading("Stack").flex_1().child(says).child(kbd("S", theme));
-    Some(look.row("overview-stack", Place::Stack, None).child(head))
+    Some(
+        look.row("overview-stack".to_owned(), Place::Stack, None)
+            .child(head),
+    )
 }
 
-/// The changes of its stack, from the trunk up, each on a row.
-pub fn stack_changes(look: &Look<'_>) -> Vec<AnyElement> {
-    let stack = look.view.stack.iter().flat_map(|it| &it.changes);
-    stack
-        .map(|line| stacked(line, look).into_any_element())
-        .collect()
-}
-
-fn stacked(line: &StackLine, look: &Look<'_>) -> Div {
+/// The change at `nth` of its stack, from the trunk up.
+fn stacked(nth: usize, look: &Look<'_>) -> Option<Div> {
+    let changes = &look.view.stack.as_ref()?.changes;
+    let line = changes.get(nth)?;
     let theme = look.theme;
     let pull_request = line.change.pull_request.as_ref();
     let (icon, colour) = pull_request.map_or((Icon::Branch, theme.muted), |it| {
@@ -212,7 +342,19 @@ fn stacked(line: &StackLine, look: &Look<'_>) -> Div {
     let checks = pull_request.map(|it| checks_sign(it.checks, theme));
     let number = pull_request.map(|it| format!("#{}", it.number));
     let is_here = line.is == InStack::Here;
-    div()
+    // Between two signs, at their middle.
+    let joins = || {
+        div()
+            .absolute()
+            .left(px(19.))
+            .w(px(1.))
+            .h(px(6.))
+            .bg(theme.line_2)
+    };
+    let row = div()
+        .relative()
+        .children((nth > 0).then(|| joins().top_0()))
+        .children((nth + 1 < changes.len()).then(|| joins().bottom_0()))
         .flex()
         .items_center()
         .gap(px(12.))
@@ -227,7 +369,8 @@ fn stacked(line: &StackLine, look: &Look<'_>) -> Div {
             words::in_stack(line.is)
                 .map(|says| div().flex_none().text_color(theme.accent_text).child(says)),
         )
-        .children(checks.map(|(icon, colour)| icon.in_colour(look.sign(colour))))
+        .children(checks.map(|(icon, colour)| icon.in_colour(look.sign(colour))));
+    Some(row)
 }
 
 /// How the checks of a pull request stand, by the worst of them.
@@ -303,44 +446,28 @@ fn bar(counts: Checks, look: &Look<'_>) -> Option<Div> {
     Some(bar.children(pieces))
 }
 
-/// The checks, one on each row: what failed, what still runs, and then what passed as one row or each.
-pub fn checks(look: &Look<'_>) -> Vec<AnyElement> {
-    let Some(SaidView {
-        said,
-        passed: shown,
-        ..
-    }) = &look.view.said
-    else {
-        return Vec::new();
+/// The line of the checks that passed.
+fn passed(look: &Look<'_>) -> Option<Stateful<Div>> {
+    let theme = look.theme;
+    let said = look.view.said.as_ref()?;
+    let ChecksSaid::Known { passed, .. } = &said.said.checks else {
+        return None;
     };
-    let ChecksSaid::Known { open, passed, .. } = &said.checks else {
-        return Vec::new();
+    let arrow = match said.passed {
+        Passed::Counted => Icon::Chevron,
+        Passed::Listed => Icon::ChevronDown,
     };
-    let row = |(at, line): (usize, &CheckLine)| check(at, line, look).into_any_element();
-    let mut rows: Vec<AnyElement> = open.iter().enumerate().map(row).collect();
-    if !passed.is_empty() {
-        let theme = look.theme;
-        let arrow = match shown {
-            Passed::Counted => Icon::Chevron,
-            Passed::Listed => Icon::ChevronDown,
-        };
-        let toggle = Some(OverviewCommand::TogglePassed);
-        let line = look
-            .row("overview-passed", Place::Passed, toggle)
+    let toggle = Some(OverviewCommand::TogglePassed);
+    Some(
+        look.row("overview-passed".to_owned(), Place::Passed, toggle)
             .cursor_pointer()
             .text_color(theme.muted)
             .child(arrow.in_colour(theme.muted))
-            .child(words::passed(passed.len()));
-        rows.push(line.into_any_element());
-    }
-    if *shown == Passed::Listed {
-        let after = passed.iter().enumerate();
-        rows.extend(after.map(|(at, line)| row((open.len() + at, line))));
-    }
-    rows
+            .child(words::passed(passed.len())),
+    )
 }
 
-fn check(at: usize, line: &CheckLine, look: &Look<'_>) -> Stateful<Div> {
+fn check(id: String, line: &CheckLine, look: &Look<'_>) -> Stateful<Div> {
     let theme = look.theme;
     let (icon, colour) = match line.state {
         CheckState::Passed => (Icon::Check, theme.green),
@@ -353,7 +480,7 @@ fn check(at: usize, line: &CheckLine, look: &Look<'_>) -> Stateful<Div> {
         .clone()
         .map(|page| OverviewCommand::OpenPage { page });
     let leads_out = opens.is_some();
-    look.row(("overview-check", at), line.place(), opens)
+    look.row(id, line.place(), opens)
         .items_center()
         .when(leads_out, |it| it.cursor_pointer())
         .child(icon.in_colour(colour))
@@ -367,33 +494,8 @@ fn check(at: usize, line: &CheckLine, look: &Look<'_>) -> Stateful<Div> {
         .children(leads_out.then(|| Icon::LeadsOut.in_colour(theme.faint)))
 }
 
-/// The description, one block on each row.
-pub fn description(look: &Look<'_>) -> Vec<AnyElement> {
-    let said = look.view.said.as_ref();
-    said.map_or_else(Vec::new, |it| {
-        writing("overview-description", &it.said.description, look)
-    })
-}
-
-/// What happened, the newest first: each on a row, with what somebody wrote under it.
-pub fn timeline(look: &Look<'_>) -> Vec<AnyElement> {
-    let Some(said) = &look.view.said else {
-        return Vec::new();
-    };
-    let rows = said.said.entries.iter().enumerate();
-    let mut rows: Vec<AnyElement> = rows
-        .map(|(at, it)| entry(at, it, look).into_any_element())
-        .collect();
-    rows.extend(words::left_out(said.said.entries_left_out).map(|says| {
-        let line = div().px(px(12.)).text_color(look.theme.faint).child(says);
-        line.into_any_element()
-    }));
-    let last = said.said.entries.len();
-    rows.push(entry(last, &said.said.opened, look).into_any_element());
-    rows
-}
-
-fn entry(at: usize, entry: &Entry, look: &Look<'_>) -> Stateful<Div> {
+/// Something that happened, with what somebody wrote under it.
+fn entry(id: String, entry: &Entry, look: &Look<'_>) -> Div {
     let theme = look.theme;
     let (icon, colour) = sign_of(&entry.what, theme);
     let line = div()
@@ -418,20 +520,60 @@ fn entry(at: usize, entry: &Entry, look: &Look<'_>) -> Stateful<Div> {
                 .text_color(theme.faint)
                 .child(words::age(entry.at, look.now)),
         );
-    let id = SharedString::from(format!("overview-entry-{at}"));
-    look.row(id.clone(), Place::Entry(entry.id.clone()), None)
-        .items_start()
-        .child(div().flex_none().pt(px(2.)).child(icon.in_colour(colour)))
-        .child(
-            div()
+    let wrote = writing(&id, entry, look);
+    let row = look
+        .row(id, Place::Entry(entry.id.clone()), None)
+        .items_start();
+    let within = || div().flex().flex_col().flex_1().min_w_0();
+    let row = match look.layout {
+        OverviewLayout::OverTheCode => row
+            .child(div().flex_none().pt(px(2.)).child(icon.in_colour(colour)))
+            .child(within().gap(px(4.)).child(line).children(wrote)),
+        // Signs on one line, and a box around what somebody wrote.
+        OverviewLayout::InPlaceOfTheCode => {
+            let joins = div()
+                .absolute()
+                .left(px(25.))
+                .top_0()
+                .bottom_0()
+                .w(px(1.))
+                .bg(theme.line_2);
+            let sign = div()
                 .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.))
-                .child(line)
-                .children(writing(&id, &entry.text, look)),
-        )
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .size(px(28.))
+                .rounded_full()
+                .bg(theme.panel_2)
+                .child(icon.in_colour(colour));
+            let says = match wrote.is_empty() {
+                true => within().pt(px(4.)).child(line),
+                false => within()
+                    .rounded(px(7.))
+                    .border_1()
+                    .border_color(theme.line_2)
+                    .bg(theme.panel)
+                    .child(
+                        line.px(px(12.))
+                            .py(px(7.))
+                            .border_b_1()
+                            .border_color(theme.line_2),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.))
+                            .px(px(12.))
+                            .py(px(10.))
+                            .children(wrote),
+                    ),
+            };
+            row.relative().child(joins).child(sign).child(says)
+        }
+    };
+    div().child(row)
 }
 
 fn sign_of(did: &Did, theme: &Theme) -> (Icon, Hsla) {
@@ -448,14 +590,15 @@ fn sign_of(did: &Did, theme: &Theme) -> (Icon, Hsla) {
     }
 }
 
-/// What somebody wrote, one block on each row, and that there is more of it when it was cut. `id` names it among the
-/// others in the window.
-fn writing(id: &str, writing: &Writing, look: &Look<'_>) -> Vec<AnyElement> {
-    let blocks = writing.blocks().iter().enumerate();
+/// What somebody wrote with `entry`, one block on each row, and that there is more of it when that is only its beginning.
+/// `id` names it among the others in the window.
+fn writing(id: &str, entry: &Entry, look: &Look<'_>) -> Vec<AnyElement> {
+    let (blocks, shown) = entry.text.beginning();
+    let blocks = blocks.iter().enumerate();
     let mut rows: Vec<AnyElement> = blocks
         .map(|(at, it)| block(&format!("{id}-{at}"), it, look).into_any_element())
         .collect();
-    rows.extend(words::cut(writing.shown).map(|says| {
+    rows.extend(words::cut(shown).map(|says| {
         let line = div().text_color(look.theme.faint).child(says);
         line.into_any_element()
     }));
@@ -493,8 +636,8 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
             .text_size(theme.code_size)
             .text_color(theme.text_2)
             .child(code.as_str().to_owned()),
-        What::Columns(cells) => row(id, cells, FontWeight::SEMIBOLD, colour, look),
-        What::Row(cells) => row(id, cells, FontWeight::NORMAL, colour, look),
+        What::Columns(cells) => cells_of(id, cells, FontWeight::SEMIBOLD, colour, look),
+        What::Row(cells) => cells_of(id, cells, FontWeight::NORMAL, colour, look),
         What::Rule => div().my(px(6.)).h(px(1.)).bg(theme.line),
     };
     let quoted = block.from == From::Quoted;
@@ -516,7 +659,13 @@ fn sign(marker: Marker) -> String {
 }
 
 /// A row of a table, whose cells are as wide as each other.
-fn row(id: &str, cells: &[Vec<Span>], weight: FontWeight, colour: Hsla, look: &Look<'_>) -> Div {
+fn cells_of(
+    id: &str,
+    cells: &[Vec<Span>],
+    weight: FontWeight,
+    colour: Hsla,
+    look: &Look<'_>,
+) -> Div {
     let cell = |(at, text): (usize, &Vec<Span>)| {
         let words = line(&format!("{id}-{at}"), text, colour, weight, look);
         div().flex_1().min_w_0().child(words)

@@ -594,6 +594,7 @@ impl HqWindow {
                 Effect::KeepRecentlyOpened(recently) => self.kept.keep_recently_opened(&recently),
                 Effect::KeepInFront(left) => self.kept.keep_in_front(left),
                 Effect::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+                Effect::OpenPage { page } => cx.open_url(page.as_str()),
                 Effect::Paste => {
                     let text = cx.read_from_clipboard().and_then(|it| it.text());
                     if let Some(text) = text {
@@ -1115,6 +1116,9 @@ impl Render for HqWindow {
                     stamps: view.stamps,
                     head: view.change_head.as_ref(),
                     streams: &Streams::new(view.streams.clone()),
+                    overview: view.overview.as_ref(),
+                    overview_layout: view.overview_layout,
+                    now: Utc::now(),
                 };
                 let run = &run_in_the_change;
                 self.change
@@ -3076,6 +3080,89 @@ mod tests {
         cx.run_until_parked();
         let field = cx.debug_bounds("my-words").expect("the field is drawn");
         assert!(field.bottom() <= line.top(), "{field:?} over {line:?}");
+    }
+
+    fn is_drawn(cx: &mut VisualTestContext, what: &'static str) -> bool {
+        cx.run_until_parked();
+        cx.debug_bounds(what).is_some()
+    }
+
+    /// Goes with `↓` until I am at `what`, which has to come in sight then.
+    fn goes_down_to(cx: &mut VisualTestContext, what: &'static str) -> gpui::Bounds<gpui::Pixels> {
+        for _ in 0..40 {
+            cx.simulate_keystrokes("down");
+        }
+        assert!(is_drawn(cx, what), "{what} is in sight");
+        let room = cx.debug_bounds("the-overview").expect("it is open");
+        let there = cx.debug_bounds(what).expect("it is drawn");
+        assert!(there.top() >= room.top() && there.bottom() <= room.bottom());
+        there
+    }
+
+    #[gpui::test]
+    fn the_overview_slides_over_the_code_and_a_click_next_to_it_goes_back(cx: &mut TestAppContext) {
+        let (_, mut cx) = with_the_code(cx);
+        assert!(!is_drawn(&mut cx, "the-overview"));
+        cx.simulate_keystrokes("i");
+        assert!(is_drawn(&mut cx, "the-overview"));
+        assert!(is_drawn(&mut cx, "numbers:1"), "the code is under it");
+        for part in ["overview-stack", "overview-passed", "overview-description"] {
+            assert!(is_drawn(&mut cx, part), "{part}");
+        }
+        goes_down_to(&mut cx, "overview-opened");
+        cx.simulate_keystrokes("s");
+        assert!(is_drawn(&mut cx, "overview-stack"), "it scrolls back up");
+
+        let code = cx.debug_bounds("the-code-under-the-overview");
+        click(&mut cx, code.expect("some of it").center(), 1);
+        assert!(!is_drawn(&mut cx, "the-overview"));
+        assert!(!is_drawn(&mut cx, "marked"), "the click marked no line");
+        cx.simulate_keystrokes("i i");
+        assert!(!is_drawn(&mut cx, "the-overview"));
+    }
+
+    #[gpui::test]
+    fn the_overview_takes_the_place_of_the_code_when_i_chose_that(cx: &mut TestAppContext) {
+        use komrade_hq_change::{ChangeCommand, OverviewLayout};
+
+        let (hq, mut cx) = with_the_code(cx);
+        let layout = OverviewLayout::InPlaceOfTheCode;
+        let command = Command::Change(ChangeCommand::LayOutTheOverview { layout });
+        cx.update(|window, cx| hq.update(cx, |hq, cx| hq.command(command, window, cx)));
+        cx.simulate_keystrokes("i");
+        assert!(is_drawn(&mut cx, "the-overview"));
+        assert!(!is_drawn(&mut cx, "numbers:1"));
+        let text = cx.debug_bounds("overview-description").expect("the text");
+        let stack = cx.debug_bounds("overview-stack").expect("the stack");
+        assert!(stack.left() > text.right(), "beside the text");
+        goes_down_to(&mut cx, "overview-opened");
+
+        let hides = cx.debug_bounds("hide-the-overview").expect("its key");
+        click(&mut cx, hides.center(), 1);
+        assert!(!is_drawn(&mut cx, "the-overview"));
+        assert!(is_drawn(&mut cx, "numbers:1"));
+    }
+
+    #[gpui::test]
+    fn a_page_of_the_overview_opens_in_the_browser_and_a_forge_that_is_silent_is_asked_again(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        cx.simulate_keystrokes("i");
+        goes_down_to(&mut cx, "overview-opened");
+        assert_eq!(cx.opened_url(), None);
+        cx.simulate_keystrokes("enter");
+        let page = cx.opened_url().expect("the page of the pull request");
+        assert!(page.ends_with("/pull/104"), "{page}");
+
+        let again = cx.debug_bounds("ask-the-forge-again");
+        click(
+            &mut cx,
+            again.expect("this one does not answer").center(),
+            1,
+        );
+        let asking = cx.update(|_, cx| hq.read(cx).hq.asking(Utc::now()));
+        assert!(asking.is_some(), "it waits for the forge");
     }
 
     /// The list of the stamps in the window, opened by its button.

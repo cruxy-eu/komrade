@@ -301,9 +301,10 @@ Each line is a [setting](#settings) of the app, kept in `hq.toml`, so it is the 
 | Show | Everything, only with a pull request | Everything | Whether an item with no pull request is listed. |
 | Files at the side | Shown, hidden | Shown | Whether the [files](#the-files-at-the-side) are drawn; `⌥F` too. |
 | Files | One at a time, all one after the other | One at a time | Whether the code shows [every file](#every-file); `⌥A` too. |
+| Overview | Slides over the code, replaces the code | Slides over the code | Where [the overview](#the-overview) opens. |
 | Code size | 70% to 200%, in nine steps | 100% | How large the code is drawn. After the largest size comes the smallest; `⌘+`, `⌘−` and `⌘0` too. |
 
-The first three lines are what the inbox offers, and the last three what the change offers: the app joins them, so neither feature names the other.
+The first three lines are what the inbox offers, and the last four what the change offers: the app joins them, so neither feature names the other.
 
 - **"Changed in" stays in the app.**
   The back end sends every item with its moment, and the app leaves out what is older than the window.
@@ -1143,7 +1144,7 @@ It is built with the cargo feature `screenshot`, which is no part of the app tha
   Two parts are the real ones: the text is shaped by the text system of the machine, and each frame is rendered through Metal, into a texture and never onto a display.
   The image has two pixels for each point, as on a Retina display.
 - **It shows the state it is asked for.**
-  `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, and `--diff unified` or `--diff split` lays the diff out.
+  `--fixtures` shows the inbox that the app holds itself, `--keys` presses keys before the window is drawn, `--size` sets its size in points, `--diff unified` or `--diff split` lays the diff out, and `--overview over` or `--overview place` opens the overview.
   Every other option is in `Args` of `komrade_hq/src/main.rs`, with its values: what the fixtures hold, what the terminals show, what is open, and what a daemon would have answered.
 - **Without `--fixtures` it is drawn over my own daemon**, and does there what a window does.
   It waits two seconds for the inbox first.
@@ -1558,7 +1559,7 @@ Each one toggles with a key.
 |---|---|
 | The list | `\` |
 | The files | `⌥F` |
-| Overview | `I`, with [step 21](../plan.md#21-the-overview-of-a-pull-request) |
+| [Overview](#the-overview) | `I` |
 
 - **A setting decides the default, a key overrides it on the spot.**
 - **The overview is a part of Changes, and remembers where I was.**
@@ -1569,6 +1570,22 @@ Each one toggles with a key.
 
 What the forge says of a pull request in full, and where the change stands in its stack.
 Where it opens, over the code or in place of it, is a [setting](#settings), and what is in it is the same.
+
+- **`I` opens it, and `I`, `esc` or a click next to it goes back to the code**, at the same line and with the same selection.
+  A file that I choose at the side comes in its place too, and so does what a toast shows me on the code.
+- **A row opens on its files**, so the overview closes when I go to another one.
+  It stays open while the row I am at has other changes by itself.
+- **It has the keys while it is open.**
+  What is about the code, such as `W`, `V` or the letter of a stamp, does nothing until I am back at it.
+  Words that I was writing on the code are kept as it opens.
+- **Over the code it is one column**: the stack, the checks, the description and what happened.
+  The left side of the code stays in sight, dimmed.
+- **In place of the code it is a page of two columns**: the description and what happened at the left, and the checks and the stack beside them.
+- **Only the rows in sight are drawn.**
+  An entry of the timeline shows the first 60 blocks of its text, and says that there is more on the forge.
+- **"Ask again" stands next to why the forge does not answer**, and does what `⌘R` does.
+  While the forge is asked and there is something of it already, the head says "asking again".
+- **`⏎` and a click on a check or a link open the browser**, and nothing else does.
 
 - **Its stack is listed from the trunk up**, each change with its number, its title and how its checks stand, and "you are here" at this one.
   A branch with no pull request has its name there.
@@ -1592,7 +1609,8 @@ Where it opens, over the code or in place of it, is a [setting](#settings), and 
 - **A link goes to a page of the web alone**, and the mouse on it says to which.
   A number, such as `#107`, is a link to that number on the forge.
 - **`↑` and `↓` go through it** and stop at its ends: the stack, the checks, the description and what happened.
-  `⏎` opens the page of what I am at, and `S` goes to the stack.
+  `⏎` opens the page of what I am at.
+  `S` goes to the stack, and opens the overview there when it is closed.
 - **Each change remembers where I was in it.**
   When the forge says more I stay at what I was at, and when that is gone, at what stands in its place.
   After a push I stay at the check of the same name, and when that passed, at the line that counts what passed.
@@ -1681,7 +1699,7 @@ The bindings are fixed in the first version.
 | `J` `↓` / `K` `↑` | Next and previous in the list, headings and cards alike |
 | `⌘]` / `⌘[` | Next and previous workspace, also from a session |
 | `⏎` | On a card, go into the open workspace. On a heading, collapse or expand it |
-| `esc` | While Changes has the keys: throw away what I say, close the ring, or end the selection of code or the mark of a line. Otherwise end the search. The first of these that is there, and without one, dismiss the newest toast |
+| `esc` | While Changes has the keys: go back from the overview to the code, throw away what I say, close the ring, or end the selection of code or the mark of a line. Otherwise end the search. The first of these that is there, and without one, dismiss the newest toast |
 | Space | On a heading, collapse or expand it |
 | `←` | On a heading, collapse it. On a card, go to its heading |
 | `→` | On a heading, expand it |
@@ -1706,6 +1724,8 @@ The bindings are fixed in the first version.
 | `W` | [The whole of the file](#the-whole-of-a-file) I am at, or its diff |
 | `⌥A` | One file or every file |
 | `⌥F` | Hide or show the files |
+| `I` | Hide or show [the overview](#the-overview) |
+| `S` | Go to the stack, in the overview |
 | `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
 | `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark. Later, finish the review |
 | `\` | Hide or show the list |
@@ -1738,8 +1758,6 @@ These come with what they are about, and are not on the main screen yet:
 |---|---|
 | `⌘P` | Go to a file |
 | `F` | [Focus mode](#focus-mode) |
-| `I` | Hide or show the overview |
-| `S` | Go to the stack, in the overview |
 | The right button on the code | [The ring](#the-ring) of the stamps |
 | `W` `T` `K` `R` `B` `O` `D` `M` `P` | [A stamp](#the-keys-of-the-stamps), with a marked line, a selection or the ring |
 | `U` or `⌫` | Take the stamp off this place, with a marked line, a selection or the ring |
@@ -1857,7 +1875,7 @@ A value in it that is none of its setting counts as the default, and the others 
 Settings are the app's own.
 Review knows none of them: the app turns "opening marks it read" into the operation that [sets a read mark](reviewing.md#read-mark).
 Changed in, Unread counts and Show are the lines of [Display options](#display-options).
-The files at the side, Files and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
+The files at the side, Files, Overview and the code size, which are lines of Display options too, are kept under `[change]` in `hq.toml`, as `file_tree = "shown" | "hidden"`, `files = "one-file" | "all-files"`, `overview = "over-the-code" | "in-place-of-the-code"` and `zoom = 110`, a percentage of the sizes `⌘+` and `⌘−` go through, each time a key or a click changes them.
 The size of the text of the terminals is kept in the same way, as `zoom` under `[terminal]`.
 What [the dialog](#starting-a-workspace-and-a-session) starts with is what I chose for the last workspace I made, under `[start]`: `first_session = "claude" | "shell" | "none"`, `model = "default" | "largest" | "fastest"`, `first_message = "what-it-starts-from" | "nothing"`, and the last `command`.
 The file says its `version`.

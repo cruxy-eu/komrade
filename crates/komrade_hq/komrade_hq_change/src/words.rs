@@ -13,7 +13,7 @@ use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 use crate::drafting::{Does, NotWritten};
 use crate::list::{RowPlace, RowStands, StampRow};
 use crate::marking::NotMarked;
-use crate::options::{DiffScope, FileTree};
+use crate::options::{DiffScope, FileTree, OverviewLayout};
 use crate::ring::InRow;
 use crate::sending::{Behind, CannotSend};
 use crate::side::{Listing, SideNote};
@@ -263,6 +263,14 @@ pub fn scope(scope: DiffScope) -> &'static str {
     match scope {
         DiffScope::OneFile => "One at a time",
         DiffScope::AllFiles => "All, one after the other",
+    }
+}
+
+/// A value of the line Overview of Display options.
+pub fn overview_layout(layout: OverviewLayout) -> &'static str {
+    match layout {
+        OverviewLayout::OverTheCode => "Slides over the code",
+        OverviewLayout::InPlaceOfTheCode => "Replaces the code",
     }
 }
 

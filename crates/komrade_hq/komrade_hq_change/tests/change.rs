@@ -526,12 +526,19 @@ fn caps(change: &ChangeState) -> Vec<String> {
 }
 
 /// What can be done with a file at the root whose code is at its size and has nothing selected.
-const AT_THE_ROOT: [&str; 11] = ["⌥F", "X", "W", "⌥A", "", "R", "V", "⌘+", "⌘−", "⌘A", "⇧T"];
+const AT_THE_ROOT: [&str; 12] = [
+    "⌥F", "X", "W", "⌥A", "", "R", "V", "⌘+", "⌘−", "⌘A", "I", "⇧T",
+];
 
 #[test]
 fn the_commands_are_offered_while_the_shown_row_has_files() {
     let mut change = showing(naming_a_change(GREETING_ROW));
-    assert_eq!(caps(&change), ["⌥F"], "the files hide while there are none");
+    let without_files = ["⌥F", "I"];
+    assert_eq!(
+        caps(&change),
+        without_files,
+        "the files hide, and the overview is there"
+    );
 
     said(&mut change, GREETING_ROW, changed(GREETING_PATCH));
     assert_eq!(caps(&change), AT_THE_ROOT);
@@ -559,6 +566,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
         [
             line("Files at the side", "Shown"),
             line("Files", "One at a time"),
+            line("Overview", "Slides over the code"),
             line("Code size", "100%"),
         ]
     );
@@ -573,6 +581,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
         [
             line("Files at the side", "Hidden"),
             line("Files", "All, one after the other"),
+            line("Overview", "Replaces the code"),
             line("Code size", "110%"),
         ]
     );

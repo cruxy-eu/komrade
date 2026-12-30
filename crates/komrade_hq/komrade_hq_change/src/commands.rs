@@ -5,6 +5,7 @@ use komrade_review_api::StampKind;
 
 use crate::list::ListCommand;
 use crate::options::FileTree;
+use crate::overview::OverviewView;
 use crate::ring::RingInput;
 use crate::selection::Selection;
 use crate::state::{ChangeCommand, ChangeState};
@@ -156,6 +157,22 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     )
     .with_keys("⌘A", &["cmd-a"]),
     Named::new(
+        "Hide or show the overview",
+        Group::Changes,
+        Kind::Often,
+        ChangeCommand::ToggleOverview,
+        |change: &ChangeState| change.has_an_overview(),
+    )
+    .with_keys("I", &["i"]),
+    Named::new(
+        "Go to the stack",
+        Group::Changes,
+        Kind::Moves,
+        ChangeCommand::GoToTheStack,
+        ChangeState::has_a_stack,
+    )
+    .with_keys("S", &["s"]),
+    Named::new(
         "Send the stamps",
         Group::Changes,
         Kind::Acts,
@@ -273,6 +290,17 @@ pub(crate) fn on_the_code_while_i_type(key: &str) -> Option<ChangeCommand> {
     }
 }
 
+/// The command that `key` runs in the overview, which shows `overview`.
+pub(crate) fn in_the_overview(key: &str, overview: &OverviewView) -> Option<ChangeCommand> {
+    match key {
+        "escape" => Some(ChangeCommand::ToggleOverview),
+        key => {
+            let command = overview.command_for(key, Focus::Tab)?;
+            Some(ChangeCommand::InTheOverview(command))
+        }
+    }
+}
+
 /// The command that `key` runs in the field for my own words.
 pub(crate) fn in_the_field(key: &str) -> Option<ChangeCommand> {
     match key {
@@ -292,7 +320,7 @@ fn files(change: &ChangeState) -> Option<&FilesView> {
 
 /// The same, while the code of them is what the main area shows.
 fn code_in_front(change: &ChangeState) -> Option<&FilesView> {
-    files(change).filter(|_| change.is_in_front())
+    files(change).filter(|_| change.code_is_in_front())
 }
 
 /// Whether the file I am at is in a folder of the file tree that is drawn.
@@ -350,6 +378,14 @@ pub(crate) fn offers(change: &ChangeState, page: &Page) -> Vec<Offer<ChangeComma
             "Files",
             words::scope(options.scope).to_owned(),
             ChangeCommand::ToggleScope,
+        ),
+        line(
+            "overview",
+            "Overview",
+            words::overview_layout(options.overview).to_owned(),
+            ChangeCommand::LayOutTheOverview {
+                layout: options.overview.toggled(),
+            },
         ),
         line(
             "code-size",

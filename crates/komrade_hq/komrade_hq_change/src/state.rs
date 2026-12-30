@@ -21,8 +21,9 @@ use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, Listings, ReadFiles};
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::marking::{ChangeMark, Marking, NotMarked};
-use crate::options::{ChangeOptions, DiffScope, FileTree};
+use crate::options::{ChangeOptions, DiffScope, FileTree, OverviewLayout};
 use crate::overview::{Overview, OverviewCommand, OverviewEvent, OverviewView};
+use crate::prose::WebPage;
 use crate::ring::{Opens, RingInput};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
@@ -272,6 +273,14 @@ pub enum ChangeCommand {
     OpenRing { on: RingOn, opens: Opens },
     /// Something happens to the ring while it is there.
     Ring(RingInput),
+    /// Open the overview of the change I am at, or go back to the code when it is open.
+    ToggleOverview,
+    /// Open the overview at the stack of the change. Without a stack it does nothing.
+    GoToTheStack,
+    /// Something in the overview.
+    InTheOverview(OverviewCommand),
+    /// Open the overview over the code from now on, or in the place of it.
+    LayOutTheOverview { layout: OverviewLayout },
 }
 
 /// Why no ring opens.
@@ -382,6 +391,10 @@ impl ChangeCommand {
             | Self::Speak
             | Self::OpenRing { .. }
             | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
             | Self::Send => true,
         }
     }
@@ -429,6 +442,20 @@ pub enum ChangeEvent {
     FieldOpened,
     /// It is gone.
     FieldLeft,
+    /// The overview is open, and has the keys.
+    OverviewOpened,
+    /// I want this page in the browser.
+    PageOpened { page: WebPage },
+    /// Review is to ask its forges again.
+    ForgeAsked,
+}
+
+/// What is in front of Changes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum InChanges {
+    #[default]
+    TheCode,
+    TheOverview,
 }
 
 /// What the state holds of one change: which state of it review said, and its files as they were read.
@@ -724,6 +751,7 @@ pub struct ChangeState {
     came_to_behind: Option<ChangeRef>,
     /// How I want the files shown.
     options: ChangeOptions,
+    shows: InChanges,
     /// How many columns the code is scrolled sideways.
     sideways: u32,
     /// What I write on the code.
@@ -795,6 +823,7 @@ impl ChangeState {
             in_sight: Vec::new(),
             came_to_behind: None,
             options,
+            shows: InChanges::default(),
             sideways: 0,
             stamping: Stamping::default(),
             stamps: StampsView::default(),
@@ -850,6 +879,7 @@ impl ChangeState {
         }
         let was_writing = self.stamping.field();
         let was_listed = self.stamping.is_listed();
+        let showed = self.shows;
         match input {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
@@ -862,12 +892,16 @@ impl ChangeState {
             }
             ChangeInput::ShowWhatIsSaid(about) => {
                 let row = self.stamping.shows(&about);
+                self.shows = InChanges::TheCode;
                 events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
             }
             // It said that I look.
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 self.stamping.goes_to(subject.row());
+                if subject.row() != self.subject.row() {
+                    self.shows = InChanges::TheCode;
+                }
                 self.show(subject, by);
             }
             ChangeInput::Window(attention) => {
@@ -962,7 +996,8 @@ impl ChangeState {
         self.keep_the_lines_in_sight();
         self.head_the_parts();
         self.go_on_to_the_stamp();
-        let seen = self.subject.row().filter(|_| self.is_in_front());
+        // What wants to come over the code waits until I am back at it.
+        let seen = self.subject.row().filter(|_| self.code_is_in_front());
         self.stamping.stays_at(seen);
         self.stamping.open_what_i_want_to_see(seen);
         let there = self.there().ok().filter(|_| self.is_in_front());
@@ -971,7 +1006,7 @@ impl ChangeState {
         if !self.is_in_front() {
             self.stamping.i_am_here();
         }
-        let selected = self.selected().filter(|_| self.is_in_front());
+        let selected = self.selected().filter(|_| self.code_is_in_front());
         self.stamping.follow_the_ring(selected, moved_by);
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
@@ -988,6 +1023,9 @@ impl ChangeState {
         }
         if !was_listed && self.stamping.is_listed() {
             events.push(ChangeEvent::ListOpened);
+        }
+        if (showed, self.shows) == (InChanges::TheCode, InChanges::TheOverview) {
+            events.push(ChangeEvent::OverviewOpened);
         }
         self.stamps = self.view_of_the_stamps();
         if let ChangeView::Files(files) = &mut self.view {
@@ -1133,6 +1171,11 @@ impl ChangeState {
         }
     }
 
+    /// Whether the code is what the main area shows, and not the overview.
+    pub fn code_is_in_front(&self) -> bool {
+        self.is_in_front() && self.shows == InChanges::TheCode
+    }
+
     /// Whether I can see it: its tab is in front, and so is the window.
     fn is_in_sight(&self) -> bool {
         self.attention == Attention::InFront && self.is_in_front()
@@ -1246,8 +1289,22 @@ impl ChangeState {
         self.on.as_ref()
     }
 
-    /// The overview of the change I am at, when I am at one.
+    /// Whether the change that is in front has an overview: I am at one.
+    pub fn has_an_overview(&self) -> bool {
+        self.is_in_front() && self.on.is_some()
+    }
+
+    /// Whether the change that is in front is in a stack.
+    pub fn has_a_stack(&self) -> bool {
+        let held = self.on.as_ref().and_then(|on| self.held.get(on));
+        self.is_in_front() && held.is_some_and(|it| it.summary.stack.is_some())
+    }
+
+    /// The overview of the change I am at, while it is open and in front.
     pub fn overview(&self) -> Option<OverviewView> {
+        if self.shows == InChanges::TheCode || !self.is_in_front() {
+            return None;
+        }
         let on = self.on.as_ref()?;
         Some(self.held.get(on).map_or_else(
             || Overview::default().view(&on.branch, &ChangeSummary::default()),
@@ -1256,10 +1313,26 @@ impl ChangeState {
     }
 
     /// Does something in the overview of the change I am at.
-    pub fn run_in_the_overview(&mut self, command: OverviewCommand) -> Option<OverviewEvent> {
+    fn run_in_the_overview(&mut self, command: OverviewCommand) -> Option<ChangeEvent> {
+        // Before the daemon said anything of the change, it can be asked all the same.
+        if command == OverviewCommand::AskAgain {
+            return Some(ChangeEvent::ForgeAsked);
+        }
         let on = self.on.as_ref()?;
         let held = self.held.get_mut(on)?;
-        held.overview.run(command, &on.branch, &held.summary)
+        let event = held.overview.run(command, &on.branch, &held.summary)?;
+        Some(match event {
+            OverviewEvent::PageOpened { page } => ChangeEvent::PageOpened { page },
+            OverviewEvent::AskedAgain => ChangeEvent::ForgeAsked,
+        })
+    }
+
+    /// Opens the overview. What was open over the code closes, and words that I write there are kept.
+    fn open_the_overview(&mut self) {
+        self.stamping.keep_the_words();
+        self.stamping.close_the_list();
+        self.stamping.close_the_ring();
+        self.shows = InChanges::TheOverview;
     }
 
     /// What heads the change I am at, when I am at one.
@@ -1335,7 +1408,7 @@ impl ChangeState {
         let ChangeView::Files(files) = &self.view else {
             return None;
         };
-        let has_them = self.is_in_front() && !self.stamping.is_listed();
+        let has_them = self.code_is_in_front() && !self.stamping.is_listed();
         files.selection.filter(|_| has_them)
     }
 
@@ -1344,6 +1417,9 @@ impl ChangeState {
     pub fn first_command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         match focus {
             Focus::Tab if self.stamping.has_a_ring() => Some(commands::on_the_ring(key)),
+            Focus::Tab if self.shows == InChanges::TheOverview => {
+                commands::in_the_overview(key, &self.overview()?)
+            }
             Focus::Tab if self.is_in_front() && self.stamping.is_listed() => {
                 match self.stamping.keys() {
                     KeysAre::Commands => commands::in_the_list(key),
@@ -1362,11 +1438,14 @@ impl ChangeState {
     /// The command that `key` runs while the keys are at `focus`. What is about the code runs while that is in front.
     pub fn command_for(&self, key: &str, focus: Focus) -> Option<ChangeCommand> {
         let command = command_for(COMMANDS, key, focus)?;
-        let is_of_the_files = matches!(
-            command,
-            ChangeCommand::ToggleFileTree | ChangeCommand::ToggleFolderOfFile
-        );
-        (is_of_the_files || self.is_in_front()).then_some(command)
+        let runs = match command {
+            ChangeCommand::ToggleFileTree | ChangeCommand::ToggleFolderOfFile => true,
+            ChangeCommand::ToggleOverview => self.has_an_overview(),
+            ChangeCommand::GoToTheStack => self.has_a_stack(),
+            // The rest is about the code.
+            _ => self.code_is_in_front(),
+        };
+        runs.then_some(command)
     }
 
     /// What the palette has of the change on `page` next to its commands.
@@ -1974,6 +2053,7 @@ impl ChangeState {
         match command {
             ChangeCommand::SelectFile { path } => {
                 self.beside.unmark();
+                self.shows = InChanges::TheCode;
                 self.chose_a_file = !self.is_in_front();
                 self.list_the_file(&path);
                 self.go_to(path, Jumping::ToTheFile);
@@ -2065,6 +2145,24 @@ impl ChangeState {
             ChangeCommand::WordsTyped { words } => self.stamping.words_typed(words),
             ChangeCommand::KeepWords => self.stamping.keep_the_words(),
             ChangeCommand::LeaveWords => self.stamping.leave_the_words(),
+            ChangeCommand::ToggleOverview => match self.shows {
+                InChanges::TheOverview => self.shows = InChanges::TheCode,
+                InChanges::TheCode if self.has_an_overview() => self.open_the_overview(),
+                InChanges::TheCode => {}
+            },
+            ChangeCommand::GoToTheStack => {
+                if self.has_a_stack() {
+                    self.open_the_overview();
+                    return self.run_in_the_overview(OverviewCommand::GoToStack);
+                }
+            }
+            ChangeCommand::InTheOverview(command) => return self.run_in_the_overview(command),
+            ChangeCommand::LayOutTheOverview { layout } => {
+                if self.options.overview != layout {
+                    self.options.overview = layout;
+                    return Some(ChangeEvent::OptionsChanged(self.options));
+                }
+            }
             ChangeCommand::ChooseStamp { change, number } => {
                 self.choose(&change, number);
             }

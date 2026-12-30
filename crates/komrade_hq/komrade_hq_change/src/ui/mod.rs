@@ -9,7 +9,7 @@ mod diff;
 mod files;
 mod head;
 mod list;
-pub mod overview;
+mod overview;
 mod ring;
 mod stamps;
 
@@ -25,10 +25,12 @@ use gpui_component::input::{InputEvent, TextareaState};
 use komrade_hq_shell::{ChangeRef, Connection, RowId};
 use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::nothing;
-use komrade_review_api::WrittenText;
+use komrade_review_api::{Timestamp, WrittenText};
 
 use crate::all_files::HEAD_ROWS;
 use crate::list::StampsView;
+use crate::options::OverviewLayout;
+use crate::overview::OverviewView;
 use crate::side::{Listing, SideNote, SideView};
 use crate::state::ChangeCommand;
 use crate::tree::TreeRow;
@@ -36,6 +38,7 @@ use crate::view::{ChangeHead, ChangePart, ChangeView, Code, DiffView, FilesView,
 use crate::words;
 use code::Painted;
 use diff::{Drawing, Mouse, ScrollTo, Sight};
+use overview::frame::{self, Frame};
 use stamps::NextToTheCode;
 
 pub use files::WIDTH as FILES_WIDTH;
@@ -70,6 +73,10 @@ pub struct Shown<'a> {
     /// What heads the change I am at.
     pub head: Option<&'a ChangeHead>,
     pub streams: &'a Streams,
+    /// The overview of that change while it is open, and where it stands.
+    pub overview: Option<&'a OverviewView>,
+    pub overview_layout: OverviewLayout,
+    pub now: Timestamp,
 }
 
 /// What the view of a change holds between two frames: how far its file tree and its code are scrolled, the diff
@@ -101,6 +108,7 @@ pub struct ChangePane {
     /// How far the list of the stamps is scrolled, and the row that it was scrolled to.
     list: ScrollHandle,
     listed: Option<usize>,
+    overview: Frame,
 }
 
 /// How many lines the field for my own words grows to.
@@ -175,6 +183,7 @@ impl ChangePane {
             acted: None,
             list: ScrollHandle::new(),
             listed: None,
+            overview: Frame::new(),
             files: UniformListScrollHandle::new(),
             code: UniformListScrollHandle::new(),
             painted: None,
@@ -329,10 +338,28 @@ impl ChangePane {
             stamps,
             head,
             streams,
+            overview,
+            overview_layout: layout,
+            now,
         } = shown;
         self.show(view);
         self.paint(view, theme);
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
+        let overview = overview.zip(head).map(|(view, head)| {
+            let shown = frame::Shown {
+                change: &head.change,
+                view,
+                layout,
+                stream,
+                now,
+            };
+            self.overview.draw(&shown, theme, run)
+        });
+        // The code stays as it was scrolled, and is not drawn under a page.
+        let over_the_code = match (overview, layout) {
+            (Some(page), OverviewLayout::InPlaceOfTheCode) => return page,
+            (overview, _) => overview,
+        };
         let ring = stamps.ring.map(|it| ring::over_the_window(it, theme, run));
         let body = match view {
             ChangeView::Files(changed) => {
@@ -399,6 +426,7 @@ impl ChangePane {
             .children(
                 list.map(|list| list::list(list, &self.field, &self.list, &self.mouse, theme, run)),
             )
+            .children(over_the_code)
             .children(ring)
     }
 

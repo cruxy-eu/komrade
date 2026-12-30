@@ -3,11 +3,15 @@
 use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::overview::{
-    Age, ChecksAre, ChecksSaid, Did, Notice, OverviewCommand, OverviewEvent, OverviewView, Passed,
-    Place, StackLine, words,
+    Age, ChecksAre, ChecksSaid, Did, Notice, OverviewCommand, OverviewView, Part, Passed, Place,
+    Row, StackLine, words,
 };
-use komrade_hq_change::{ChangeInput, ChangeMessage, ChangeState, Subject, fixtures};
-use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy};
+use komrade_hq_change::prose::WebPage;
+use komrade_hq_change::{
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState,
+    OverviewLayout, Subject, fixtures,
+};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     ChangeContent, ChangeSummary, Check, CheckState, Checks, Concern, ContentChange, ContentNow,
     ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks, HeadsNow, ItemText, LastSaid,
@@ -162,6 +166,7 @@ impl Stage {
             subject: Subject::one(RowId::new("worktree:orders"), change()),
             by: SelectedBy::Me,
         });
+        state.handle(ChangeInput::Command(ChangeCommand::ToggleOverview));
         Self {
             state,
             revision: Revision::INITIAL,
@@ -204,9 +209,21 @@ impl Stage {
         self.state.overview().expect("I am at a change")
     }
 
-    fn press(&mut self, key: &str) -> Option<OverviewEvent> {
-        let command = self.view().command_for(key, Focus::Tab)?;
-        self.state.run_in_the_overview(command)
+    /// What `key` does while the keys are in Changes: the overview is asked first.
+    fn press(&mut self, key: &str) -> Option<ChangeEvent> {
+        let first = self.state.first_command_for(key, Focus::Tab);
+        let command = first.or_else(|| self.state.command_for(key, Focus::Tab))?;
+        self.does(command)
+    }
+
+    fn runs(&mut self, command: OverviewCommand) -> Option<ChangeEvent> {
+        self.does(ChangeCommand::InTheOverview(command))
+    }
+
+    fn does(&mut self, command: ChangeCommand) -> Option<ChangeEvent> {
+        let mut events = self.state.handle(ChangeInput::Command(command));
+        assert!(events.len() <= 1, "{events:?}");
+        events.pop()
     }
 
     /// Where I am after `key`, by the name of a check or what somebody did.
@@ -227,6 +244,13 @@ impl Stage {
     fn goes(&mut self, key: &str) -> String {
         assert_eq!(self.press(key), None);
         self.at()
+    }
+}
+
+fn page_of(event: ChangeEvent) -> Option<WebPage> {
+    match event {
+        ChangeEvent::PageOpened { page } => Some(page),
+        _ => None,
     }
 }
 
@@ -426,7 +450,7 @@ fn enter_opens_the_page_of_where_i_am_and_lists_the_checks_that_passed() {
     assert_eq!(stage.view().command_for("enter", Focus::Tab), None);
 
     stage.goes("down");
-    let Some(OverviewEvent::PageOpened { page }) = stage.press("enter") else {
+    let Some(ChangeEvent::PageOpened { page }) = stage.press("enter") else {
         panic!("a check has a page");
     };
     assert_eq!(page.as_str(), "https://example.com/checks/test");
@@ -438,7 +462,7 @@ fn enter_opens_the_page_of_where_i_am_and_lists_the_checks_that_passed() {
     assert_eq!(stage.goes("down"), "docs");
 
     let toggle = OverviewCommand::TogglePassed;
-    assert_eq!(stage.state.run_in_the_overview(toggle), None);
+    assert_eq!(stage.runs(toggle), None);
     assert_eq!(stage.at(), "passed", "what I was at is not listed any more");
 }
 
@@ -506,9 +530,7 @@ fn who_opened_it_and_when_is_in_the_head_and_under_all_that_happened() {
 
     (0..20).for_each(|_| drop(stage.press("down")));
     assert_eq!(stage.at(), "opened it");
-    let page = stage
-        .press("enter")
-        .map(|OverviewEvent::PageOpened { page }| page);
+    let page = stage.press("enter").and_then(page_of);
     assert_eq!(page.expect("a page").as_str(), PAGE);
 }
 
@@ -541,9 +563,7 @@ fn after_a_push_i_stay_at_the_check_of_the_same_name_and_with_it_when_it_passed(
 
     stage.now(ContentState::Read, next(CheckState::Running));
     assert_eq!(stage.at(), "lint");
-    let page = stage
-        .press("enter")
-        .map(|OverviewEvent::PageOpened { page }| page);
+    let page = stage.press("enter").and_then(page_of);
     assert!(page.is_some_and(|it| it.as_str().ends_with("next/lint")));
 
     stage.now(ContentState::Read, next(CheckState::Passed));
@@ -563,11 +583,138 @@ fn a_place_is_remembered_for_each_change_until_it_leaves() {
     assert_eq!(stage.state.overview(), None);
     let row = RowId::new("worktree:orders");
     stage.state.handle(show(Subject::one(row, change())));
+    assert_eq!(stage.state.overview(), None, "a change opens on its files");
+    stage.press("i");
     assert_eq!(stage.at(), "test");
 
     stage.says(ContentChange::Left);
     let view = stage.view();
     assert_eq!((view.place, view.said), (None, None));
+}
+
+#[test]
+fn one_key_opens_it_and_goes_back_to_the_code_which_is_as_it_was() {
+    let mut stage = Stage::read();
+    assert_eq!(stage.press("escape"), None);
+    let code = stage.state.view().clone();
+    assert!(stage.state.code_is_in_front());
+
+    assert_eq!(stage.press("i"), Some(ChangeEvent::OverviewOpened));
+    assert!(!stage.state.code_is_in_front() && stage.state.is_in_front());
+    for key in ["w", "x", "r", "v", "alt-a", "shift-t", "cmd-a", "cmd-c"] {
+        let state = &stage.state;
+        let first = state.first_command_for(key, Focus::Tab);
+        let command = first.or_else(|| state.command_for(key, Focus::Tab));
+        assert_eq!(command, None, "{key} is about code that I do not see");
+    }
+    assert_eq!(stage.press("i"), None);
+    assert_eq!((stage.state.overview(), stage.state.view()), (None, &code));
+}
+
+#[test]
+fn another_row_opens_on_its_files_and_the_same_one_leaves_the_overview_open() {
+    let mut stage = Stage::read();
+    let show = |row, by| ChangeInput::Show {
+        subject: Subject::one(RowId::new(row), change()),
+        by,
+    };
+    stage
+        .state
+        .handle(show("worktree:orders", SelectedBy::Itself));
+    assert!(stage.state.overview().is_some());
+    stage
+        .state
+        .handle(show("worktree:poll", SelectedBy::Itself));
+    assert_eq!(stage.state.overview(), None);
+}
+
+#[test]
+fn a_file_that_i_choose_comes_in_the_place_of_the_overview() {
+    let mut stage = Stage::read();
+    let path = FilePath::new("Cargo.toml");
+    stage
+        .state
+        .handle(ChangeInput::Command(ChangeCommand::SelectFile { path }));
+    assert_eq!(stage.state.overview(), None);
+}
+
+#[test]
+fn the_key_of_the_stack_opens_the_overview_there_and_does_nothing_without_one() {
+    let mut stage = Stage::read();
+    stage.press("i");
+    assert_eq!(stage.press("s"), Some(ChangeEvent::OverviewOpened));
+    assert_eq!(stage.at(), "stack");
+
+    let alone = ChangeSummary {
+        stack: None,
+        ..summary(HEAD)
+    };
+    stage.press("i");
+    stage.says(ContentChange::PullRequestChanged(Box::new(alone)));
+    assert_eq!(stage.press("s"), None);
+    assert_eq!(stage.does(ChangeCommand::GoToTheStack), None);
+    assert_eq!(stage.state.overview(), None);
+}
+
+#[test]
+fn it_is_kept_where_the_overview_opens() {
+    let mut stage = Stage::read();
+    let layout = OverviewLayout::InPlaceOfTheCode;
+    let command = ChangeCommand::LayOutTheOverview { layout };
+    let options = ChangeOptions {
+        overview: layout,
+        ..ChangeOptions::default()
+    };
+    let changed = Some(ChangeEvent::OptionsChanged(options));
+    assert_eq!(stage.does(command.clone()), changed);
+    assert_eq!(stage.does(command), None);
+}
+
+#[test]
+fn the_forge_is_asked_again_also_before_anything_is_said() {
+    let asked = Some(ChangeEvent::ForgeAsked);
+    assert_eq!(Stage::read().runs(OverviewCommand::AskAgain), asked);
+    assert_eq!(Stage::silent().runs(OverviewCommand::AskAgain), asked);
+}
+
+#[test]
+fn every_place_has_one_row_and_a_part_with_nothing_to_say_has_none() {
+    let mut stage = Stage::read();
+    stage.runs(OverviewCommand::TogglePassed);
+    let view = stage.view();
+    let all = [Part::Stack, Part::Checks, Part::Description, Part::Timeline];
+    let rows = view.rows(&all);
+    let places: Vec<_> = rows.iter().filter_map(|it| view.place_of(*it)).collect();
+    assert_eq!(places, view.places());
+    let beside = view.rows(&[Part::Checks, Part::Stack]);
+    assert_eq!(beside.first(), Some(&Row::ChecksHead));
+    assert_eq!(beside.last(), Some(&Row::StackChange(3)));
+
+    let silent = Stage::new(ChangeSummary::default(), PullRequestContent::default());
+    assert_eq!(silent.view().rows(&all), [Row::WhyNothing]);
+}
+
+#[test]
+fn an_entry_shows_the_beginning_of_a_text_that_never_ends() {
+    let mut long = said();
+    long.timeline.entries = vec![entry(
+        "lin",
+        Happened::Comment {
+            text: text(&"- a\n".repeat(16_000)),
+            url: format!("{PAGE}#comment-1"),
+        },
+    )];
+    let content = PullRequestContent {
+        state: ContentState::Read,
+        last: Some(long),
+    };
+    let view = Stage::new(summary(HEAD), content).view();
+    let text = &view.said.as_ref().expect("said").said.entries[0].text;
+    let (blocks, shown) = text.beginning();
+    assert_eq!((blocks.len(), shown), (60, Shown::Cut));
+    let short = Stage::read().view().said.expect("said");
+    let (blocks, shown) = short.said.entries[1].text.beginning();
+    assert_eq!((blocks.len(), shown), (1, Shown::Whole));
 }
 
 #[test]

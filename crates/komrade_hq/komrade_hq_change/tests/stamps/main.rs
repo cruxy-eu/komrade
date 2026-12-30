@@ -642,6 +642,29 @@ fn an_open_field_stays_as_it_is_when_the_palette_opens_one() {
 }
 
 #[test]
+fn the_overview_keeps_the_words_and_no_letter_sets_a_stamp_under_it() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    hq.types("Too long.");
+    let selection = hq.files().selection;
+
+    let events = hq.run(ChangeCommand::ToggleOverview);
+    assert!(
+        events.contains(&ChangeEvent::FieldLeft) && events.contains(&ChangeEvent::OverviewOpened)
+    );
+    let asked = |it: &ChangeEvent| matches!(it, ChangeEvent::WriteAsked(_));
+    assert!(events.iter().any(asked), "my words are kept: {events:?}");
+    hq.answered(events);
+    assert!(!hq.change.has_the_letters());
+    assert_eq!(hq.change.first_command_for("b", Focus::Tab), None);
+
+    hq.run(ChangeCommand::ToggleOverview);
+    assert_eq!(hq.files().selection, selection);
+    assert!(hq.change.has_the_letters());
+}
+
+#[test]
 fn what_waits_to_go_from_a_place_does_not_take_another_stamp_there_after_a_push() {
     let mut hq = Desktop::in_one_column();
     hq.clicks(unified(3, 0));

@@ -3,7 +3,8 @@
 //! [`Overview`] is told what the stream of the change says, and holds it in the order that it is shown in: the checks with
 //! the ones that failed first, and what happened with the newest first. What somebody wrote is a [`Writing`], which is read as
 //! [`prose`](crate::prose) when it is first drawn: most of it never is, and it comes while something else is on the screen. What a
-//! window shows of it is its [`OverviewView`]. How that is laid out, and what opens and closes it, is not decided here.
+//! window shows of it is its [`OverviewView`]. What opens and
+//! closes it is a command of the change that it is of.
 
 use std::sync::{Arc, OnceLock};
 
@@ -16,10 +17,16 @@ use komrade_review_api::{
 
 use crate::prose::{self, Block, Numbers, WebPage};
 
+mod rows;
 pub mod words;
+
+pub use rows::{Part, Row};
 
 /// How many characters of a commit are shown.
 const SHORT_COMMIT: usize = 7;
+
+/// How many blocks of an entry of the timeline are shown: each is drawn whenever a part of the entry is in sight.
+const MOST_BLOCKS: usize = 60;
 
 /// What the overview shows of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +241,8 @@ pub enum OverviewCommand {
     OpenPage {
         page: WebPage,
     },
+    /// Have review ask the forge again.
+    AskAgain,
 }
 
 /// What happened in the overview that the rest of the app may care about.
@@ -241,9 +250,11 @@ pub enum OverviewCommand {
 pub enum OverviewEvent {
     /// I want this page in the browser.
     PageOpened { page: WebPage },
+    /// The forge is to be asked again.
+    AskedAgain,
 }
 
-/// The commands of the overview, with their keys. They run while it is open, and the app does not offer them yet.
+/// The commands of the overview, with their keys. They run while it is open and has the keys.
 pub const COMMANDS: &[Named<OverviewCommand, OverviewView>] = &[
     Named::new(
         "Next in the overview",
@@ -263,14 +274,6 @@ pub const COMMANDS: &[Named<OverviewCommand, OverviewView>] = &[
     )
     .with_keys("↑", &["up"])
     .repeating(),
-    Named::new(
-        "Go to the stack",
-        Group::Changes,
-        Kind::Moves,
-        OverviewCommand::GoToStack,
-        |overview: &OverviewView| overview.stack.is_some(),
-    )
-    .with_keys("S", &["s"]),
     Named::new(
         "Open on the forge",
         Group::Changes,
@@ -406,6 +409,7 @@ impl Overview {
             OverviewCommand::OpenPage { page } => {
                 return Some(OverviewEvent::PageOpened { page });
             }
+            OverviewCommand::AskAgain => return Some(OverviewEvent::AskedAgain),
         }
         None
     }
@@ -577,6 +581,15 @@ impl Writing {
             numbers: Numbers::default(),
             blocks: OnceLock::new(),
             shown: Shown::Whole,
+        }
+    }
+
+    /// The blocks that it begins with, where many texts are under each other, and whether that is the whole of it.
+    pub fn beginning(&self) -> (&[Block], Shown) {
+        let blocks = self.blocks();
+        match blocks.get(..MOST_BLOCKS) {
+            Some(first) if blocks.len() > MOST_BLOCKS => (first, Shown::Cut),
+            _ => (blocks, self.shown),
         }
     }
 

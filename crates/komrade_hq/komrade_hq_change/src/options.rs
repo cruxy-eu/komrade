@@ -42,10 +42,31 @@ impl DiffScope {
     }
 }
 
+/// Where the overview of a change opens.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OverviewLayout {
+    /// It slides over the code, whose left side stays in sight.
+    #[default]
+    OverTheCode,
+    /// It takes the place of the code, with its checks and its stack beside the text.
+    InPlaceOfTheCode,
+}
+
+impl OverviewLayout {
+    /// The other one.
+    pub(crate) fn toggled(self) -> Self {
+        match self {
+            Self::OverTheCode => Self::InPlaceOfTheCode,
+            Self::InPlaceOfTheCode => Self::OverTheCode,
+        }
+    }
+}
+
 /// How I want the files of every change shown. The app keeps it in `hq.toml`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ChangeOptions {
     pub file_tree: FileTree,
     pub scope: DiffScope,
+    pub overview: OverviewLayout,
     pub zoom: Zoom,
 }

@@ -12,11 +12,13 @@ use std::time::Duration;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
+use komrade_hq_change::overview::{self, OverviewView};
+use komrade_hq_change::prose::WebPage;
 use komrade_hq_change::ring::RingInput;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
-    ChangeState, ChangeView, FileTree, FilesMessage, NotMarked, NotRead, NotWritten, SideView,
-    StampsView, Subject, Write, Wrote,
+    ChangeState, ChangeView, FileTree, FilesMessage, NotMarked, NotRead, NotWritten,
+    OverviewLayout, SideView, StampsView, Subject, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -360,6 +362,8 @@ pub enum Effect {
     KeepInFront(LeftInFront),
     /// Put `text` on the clipboard, in the place of what is there.
     Copy { text: String },
+    /// Open `page` in the browser.
+    OpenPage { page: WebPage },
     /// Hand the state the text that is on the clipboard, as [`TerminalInput::Paste`].
     Paste,
     /// Show `session` in my terminal, and bring the terminal to the front. What comes of it comes back as
@@ -934,6 +938,15 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::ListOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
+        Event::Change(ChangeEvent::OverviewOpened) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
+        Event::Change(ChangeEvent::PageOpened { page }) => {
+            vec![Routed::Task(Effect::OpenPage { page })]
+        }
+        Event::Change(ChangeEvent::ForgeAsked) => {
+            vec![Routed::Shell(ShellInput::Command(ShellCommand::Refresh))]
+        }
         Event::Change(ChangeEvent::FieldLeft) => vec![Routed::Shell(ShellInput::FieldLeft)],
         Event::Change(ChangeEvent::GoesToChangesOf { row }) => {
             let select = InboxInput::Command(InboxCommand::GoTo { row });
@@ -991,6 +1004,9 @@ pub struct View<'a> {
     pub stamps: &'a StampsView,
     /// What heads the change that I am at.
     pub change_head: Option<ChangeHead>,
+    /// The overview of that change, while it is open, and where that is.
+    pub overview: Option<OverviewView>,
+    pub overview_layout: OverviewLayout,
     /// How the stream of each change of the selected row stands.
     pub streams: Vec<(ChangeRef, Connection)>,
     /// The files at the side, and whether they are drawn.
@@ -1719,6 +1735,8 @@ impl Hq {
             terminals: self.terminal.view(),
             change: self.change.view(),
             change_head: self.change.head(),
+            overview: self.change.overview(),
+            overview_layout: self.change.options().overview,
             stamps: self.change.stamps(),
             streams: self
                 .shell
@@ -1984,6 +2002,9 @@ pub(crate) fn repeats_when_held(command: &Command) -> bool {
         Command::Mail(command) => repeats(komrade_hq_mail::COMMANDS, command),
         Command::Questions(command) => repeats(komrade_hq_questions::COMMANDS, command),
         Command::Change(ChangeCommand::InTheList(command)) => command.repeats(),
+        Command::Change(ChangeCommand::InTheOverview(command)) => {
+            repeats(overview::COMMANDS, command)
+        }
         Command::Change(command) => repeats(komrade_hq_change::COMMANDS, command),
         Command::Terminal(command) => repeats(komrade_hq_terminal::COMMANDS, command),
         Command::Start(command) => komrade_hq_start::repeats(command),
@@ -2000,6 +2021,7 @@ fn every_key() -> Vec<KeyLine> {
         .chain(PANES_BY_ARROW)
         .chain(key_lines(komrade_hq_change::COMMANDS))
         .chain(key_lines(komrade_hq_change::STAMPS))
+        .chain(key_lines(overview::COMMANDS))
         .chain(key_lines(komrade_hq_questions::COMMANDS))
         .chain(key_lines(komrade_hq_mail::COMMANDS))
         .collect();

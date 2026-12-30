@@ -123,6 +123,20 @@ fn counted(count: impl Into<i64>, what: &str) -> String {
     }
 }
 
+/// What stands next to when the forge said it, while it is asked again.
+pub const ASKED_AGAIN: &str = "asking again";
+
+/// What has the forge asked again.
+pub const ASK_AGAIN: &str = "Ask again";
+
+/// How a pull request stands that is not closed.
+pub fn state(is_draft: bool) -> &'static str {
+    match is_draft {
+        true => "Draft",
+        false => "Open",
+    }
+}
+
 /// Who opened a pull request, when, and where it goes: `mira opened it 3 days ago, into main`. While its forge did not say
 /// when, `by mira, into main`.
 pub fn by_whom(line: &PullRequestLine, opened: Option<&Entry>, now: Timestamp) -> String {
