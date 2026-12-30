@@ -79,6 +79,18 @@ impl ServiceKind {
             Self::MenuBar => "on-failure",
         }
     }
+
+    /// What systemd does with the other processes of the service when it ends one or loses one.
+    ///
+    /// The first terminal of a machine starts the tmux server, and when the daemon opens it, the server is in the control
+    /// group of the daemon's service, with every terminal in it. By default systemd ends that whole group when the service
+    /// stops, also for a restart, and stops the service when the kernel ends one process of the group for its memory.
+    fn systemd_other_processes(self) -> &'static str {
+        match self {
+            Self::Daemon => "KillMode=process\nOOMPolicy=continue\n",
+            Self::MenuBar => "",
+        }
+    }
 }
 
 /// What a service runs.
@@ -169,12 +181,14 @@ impl Service {
              {environment}\
              Restart={restart}\n\
              RestartSec={RESTART_SECONDS}\n\
+             {other_processes}\
              \n\
              [Install]\n\
              WantedBy=default.target\n",
             command = command.join(" "),
             description = self.kind.description(),
             restart = self.kind.systemd_restart(),
+            other_processes = self.kind.systemd_other_processes(),
         )
     }
 
@@ -433,11 +447,26 @@ ExecStart="/home/me/.cargo/bin/komrade" "daemon" "--listen" "127.0.0.1:5667"
 Environment="PATH=/opt/bin:/usr/bin"
 Restart=always
 RestartSec=5
+KillMode=process
+OOMPolicy=continue
 
 [Install]
 WantedBy=default.target
 "#
         );
+    }
+
+    #[test]
+    fn a_daemon_that_stops_takes_no_terminal_with_it() {
+        let unit = service().systemd_unit();
+        let in_the_service: Vec<&str> = unit
+            .lines()
+            .skip_while(|line| *line != "[Service]")
+            .take_while(|line| *line != "[Install]")
+            .collect();
+
+        assert!(in_the_service.contains(&"KillMode=process"), "{unit}");
+        assert!(in_the_service.contains(&"OOMPolicy=continue"), "{unit}");
     }
 
     #[test]
@@ -481,6 +510,7 @@ WantedBy=default.target
 "#
         );
         assert!(service.systemd_unit().contains("Restart=on-failure\n"));
+        assert!(!service.systemd_unit().contains("KillMode"));
     }
 
     #[test]
