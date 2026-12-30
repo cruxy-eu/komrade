@@ -856,6 +856,7 @@ impl Review {
                     request,
                     DraftRequest::TakeCommentsToSend { .. }
                         | DraftRequest::EndSending { .. }
+                        | DraftRequest::Reply { .. }
                         | DraftRequest::ResolveThread { .. }
                 );
                 if self.changes.get(&change).is_some() || is_about_what_was_sent {

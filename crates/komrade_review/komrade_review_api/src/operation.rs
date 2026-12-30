@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AddComment, ChangeComment, DeleteComment, EndSending, ForgeError, Inbox, InboxChange,
-    ReopenThread, ResolveThread, RestoreComment, TakeCommentsToSend,
+    ReopenThread, ReplyToThread, ResolveThread, RestoreComment, TakeCommentsToSend,
 };
 
 /// Review, as a feature of the control plane: `/api/review/operations` and `/api/review/stream`.
@@ -40,6 +40,8 @@ pub enum ReviewOperation {
     ChangeComment(ChangeComment),
     DeleteComment(DeleteComment),
     RestoreComment(RestoreComment),
+    #[serde(rename = "reply")]
+    ReplyToThread(ReplyToThread),
     ResolveThread(ResolveThread),
     ReopenThread(ReopenThread),
     TakeCommentsToSend(TakeCommentsToSend),
@@ -62,6 +64,7 @@ impl AnyOperation for ReviewOperation {
         ChangeComment::NAME,
         DeleteComment::NAME,
         RestoreComment::NAME,
+        ReplyToThread::NAME,
         ResolveThread::NAME,
         ReopenThread::NAME,
         TakeCommentsToSend::NAME,

@@ -391,6 +391,7 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
             words: says.words,
             at,
         },
+        replies: Vec::new(),
         again: None,
         stands: Stands::NotSent,
         written: Written {
