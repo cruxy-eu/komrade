@@ -834,6 +834,36 @@ fn a_letter_on_the_ring_of_a_row_is_for_the_ring_and_not_for_the_list() {
 }
 
 #[test]
+fn what_i_take_off_on_the_ring_of_a_row_leaves_the_keys_to_the_next_one() {
+    let threads = [
+        not_sent(1, StampKind::Why, 5),
+        not_sent(2, StampKind::Bad, 6),
+    ];
+    let mut desktop = with(&threads);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    opens_on_the_row(&mut desktop, 1);
+    key(&mut desktop, "u");
+    let gone = Box::new(threads[0].thread.clone());
+    answer(&mut desktop, Ok(Wrote::Deleted(gone)));
+    assert_eq!(here(&desktop).number, 2);
+    let events = key(&mut desktop, "u");
+    assert!(
+        matches!(asked(&events)[..], [Write::Delete(_)]),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_ring_closes_with_the_code_and_that_is_nothing_that_i_did() {
+    let mut desktop = with(&[not_sent(1, StampKind::Why, 5)]);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    opens_on_the_row(&mut desktop, 1);
+    assert_eq!(desktop.change.handle(ChangeInput::CodeLeft), []);
+    assert_eq!(desktop.change.stamps().ring, None);
+    assert_eq!(here(&desktop).number, 1, "the list stays as it was");
+}
+
+#[test]
 fn no_ring_opens_on_a_row_whose_stamp_does_not_change() {
     let sent = Stands::Sent { message: None };
     for stands in [Stands::OnItsWay, sent] {

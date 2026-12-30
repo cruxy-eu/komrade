@@ -634,6 +634,10 @@ async fn serve(
                 // The window reads the clipboard itself.
                 tracing::error!("the tasks that reach review were asked for the clipboard");
             }
+            Effect::OpenPage { .. } => {
+                // The window opens it itself.
+                tracing::error!("the tasks that reach review were asked to open a page");
+            }
             Effect::Copy { .. } => {
                 // The window puts what I copy on the clipboard itself.
                 tracing::error!("the tasks that reach review were handed text to copy");

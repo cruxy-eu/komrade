@@ -5042,3 +5042,48 @@ fn a_change_of_the_fixtures_has_no_dot_from_when_i_read_it_until_i_take_that_bac
     assert_eq!(head, "1");
     assert_eq!(dot(&inbox), Some(Dot { new: Some(2) }));
 }
+
+#[test]
+fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_source() {
+    let later = morning() + chrono::TimeDelta::minutes(1);
+    let told = |sources: Vec<Source>| {
+        let mut inbox = holding(Vec::new());
+        inbox.handle(sources_changed(SECOND_REVISION, sources), morning());
+        let events = inbox.handle(InboxInput::GitHubWanted, morning());
+        let mut said = events.into_iter().map(|event| match event {
+            InboxEvent::Say(toast) => toast.title,
+            other => panic!("{other:?}"),
+        });
+        said.next()
+    };
+    let github = |error| {
+        let status = SourceStatus::Old {
+            since: morning(),
+            error,
+        };
+        vec![source("github.com", status)]
+    };
+    let title = |says: &str| Some(says.to_owned());
+    assert_eq!(told(github(ForgeError::NotSignedIn)), None);
+    assert_eq!(
+        told(github(ForgeError::SwitchedOff)),
+        title("GitHub is switched off")
+    );
+    let waits = ForgeError::AskedToWait { until: later };
+    assert_eq!(told(github(waits)), title("GitHub asks to wait"));
+    assert_eq!(told(Vec::new()), title("GitHub is not asked"));
+}
+
+#[test]
+fn a_change_without_a_row_says_so_and_leaves_the_selection() {
+    let mut inbox = holding(Vec::new());
+    let change = ChangeRef {
+        repository: "github.com/acme/gadgets".parse().expect("a repository"),
+        branch: "gone".into(),
+    };
+    let events = command(&mut inbox, InboxCommand::GoToChange { change });
+    let [InboxEvent::Say(toast)] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(toast.title, "`gone` is not in the list");
+}

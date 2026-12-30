@@ -66,6 +66,11 @@ mod mac {
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
         diff: Option<komrade_hq_change::DiffStyle>,
 
+        /// Open the overview of the change after the keys, `over` the code or in its `place`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "WHERE", requires = "screenshot", value_parser = overview)]
+        overview: Option<komrade_hq_change::OverviewLayout>,
+
         /// Which files of a change are listed before the window is drawn: `new`, or `all`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "FILES", requires = "screenshot", value_parser = shows)]
@@ -185,6 +190,15 @@ mod mac {
             "new" => Ok(komrade_hq_change::Shows::New),
             "all" => Ok(komrade_hq_change::Shows::All),
             _ => Err(format!("`{written}` is neither `new` nor `all`")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn overview(written: &str) -> Result<komrade_hq_change::OverviewLayout, String> {
+        match written {
+            "over" => Ok(komrade_hq_change::OverviewLayout::OverTheCode),
+            "place" => Ok(komrade_hq_change::OverviewLayout::InPlaceOfTheCode),
+            _ => Err(format!("`{written}` is neither `over` nor `place`")),
         }
     }
 
@@ -498,12 +512,20 @@ mod mac {
                     komrade_hq_change::ListCommand::SendTo(session),
                 ))
             });
+            let overview = args.overview.into_iter().flat_map(|layout| {
+                [
+                    ChangeCommand::LayOutTheOverview { layout },
+                    ChangeCommand::ToggleOverview,
+                ]
+                .map(Command::Change)
+            });
             let then = args
                 .sideways
                 .map(|by| Command::Change(ChangeCommand::Sideways { by }))
                 .into_iter()
                 .chain(selected)
                 .chain(picked)
+                .chain(overview)
                 .collect();
             let before = komrade_hq::Before {
                 commands,

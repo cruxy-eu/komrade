@@ -6,6 +6,8 @@ use komrade_review_api::{
     CheckState, Checks, ForgeError, ForgeVerdict, Pushed, Shown, StackPlace, Timestamp, WhyNotRead,
 };
 
+use crate::options::OverviewLayout;
+
 use super::{ChecksAre, ChecksSaid, Did, Entry, InStack, Notice, PullRequestLine};
 
 /// What is said in place of what the forge says, or over it when it is old: a line, and a quieter one after it.
@@ -123,6 +125,20 @@ fn counted(count: impl Into<i64>, what: &str) -> String {
     }
 }
 
+/// What stands next to when the forge said it, while it is asked again.
+pub const ASKED_AGAIN: &str = "asking again";
+
+/// What has the forge asked again.
+pub const ASK_AGAIN: &str = "Ask again";
+
+/// How a pull request stands that is not closed.
+pub fn state(is_draft: bool) -> &'static str {
+    match is_draft {
+        true => "Draft",
+        false => "Open",
+    }
+}
+
 /// Who opened a pull request, when, and where it goes: `mira opened it 3 days ago, into main`. While its forge did not say
 /// when, `by mira, into main`.
 pub fn by_whom(line: &PullRequestLine, opened: Option<&Entry>, now: Timestamp) -> String {
@@ -144,9 +160,13 @@ pub fn stack(place: &StackPlace) -> String {
 }
 
 /// What stands at the change of a stack that the overview is of.
-pub fn in_stack(is: InStack) -> Option<&'static str> {
+/// The page has little room beside its text.
+pub fn in_stack(is: InStack, layout: OverviewLayout) -> Option<&'static str> {
     match is {
-        InStack::Here => Some("you are here"),
+        InStack::Here => Some(match layout {
+            OverviewLayout::OverTheCode => "you are here",
+            OverviewLayout::InPlaceOfTheCode => "here",
+        }),
         InStack::Another => None,
     }
 }
@@ -210,9 +230,13 @@ pub fn checks_are(checks: &ChecksAre) -> Option<String> {
     }
 }
 
-/// Who did it, as the forge calls them.
-pub fn who(entry: &Entry) -> &str {
-    entry.by.as_deref().unwrap_or("Somebody")
+/// Who did it, as the forge calls them. `me` is what it calls me, while that is known.
+pub fn who<'e>(entry: &'e Entry, me: Option<&str>) -> &'e str {
+    match entry.by.as_deref() {
+        Some(by) if me.is_some_and(|me| me.eq_ignore_ascii_case(by)) => "you",
+        Some(by) => by,
+        None => "Somebody",
+    }
 }
 
 /// What somebody did, after who it was: `asked for changes, with 3 comments on lines`.
