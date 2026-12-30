@@ -82,11 +82,11 @@ pub fn named(tree: &Tree, fleet: &Directory, words: &str, here: &Path) -> Result
     if words == "." {
         return workspace_around(tree, here).map(Named::Exactly);
     }
-    if let Ok(mut address) = words.parse::<WorkspaceAddress>() {
-        if let Some(project) = project_called(tree, fleet, &address.project) {
-            address.project = project;
-        }
-        return Ok(Named::Exactly(address));
+    // A branch such as `fix/offset` reads like an address, and is one only where a project is called `fix`.
+    if let Ok(address) = words.parse::<WorkspaceAddress>()
+        && let Some(project) = project_called(tree, fleet, &address.project)
+    {
+        return Ok(Named::Exactly(WorkspaceAddress { project, ..address }));
     }
     let wanted: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
     let found: Vec<&Workspace> = workspaces_of(tree)
@@ -225,9 +225,14 @@ mod tests {
         );
         assert!(named(".", "/git/other").is_err());
         assert_eq!(
-            named("alias/gone", "/"),
-            Ok(Named::Exactly("alias/gone".parse().unwrap()))
+            named("platform/gone", "/"),
+            Ok(Named::Exactly("kp/gone".parse().unwrap()))
         );
+        assert_eq!(
+            named("web/gone", "/"),
+            Err("No workspace matches `web/gone`".to_owned())
+        );
+        assert_eq!(named("feat/authz", "/"), Ok(Named::Loosely(authz.clone())));
         for address in ["kp/authz", "platform/authz"] {
             assert_eq!(named(address, "/"), Ok(Named::Exactly(authz.clone())));
         }

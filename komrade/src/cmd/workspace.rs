@@ -799,6 +799,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_branch_with_a_slash_names_its_workspace_and_is_a_guess() {
+        let daemon = daemon_with_an_alias();
+
+        let [shown, renamed] = shown_and_renamed(&daemon, "feat/login").await;
+
+        assert_eq!(shown, Ok(()));
+        // The title is replaced, so I am asked first, and here nobody can be.
+        let asks = "`feat/login` means `kp/login`: name it so, as there is no terminal to ask in.";
+        assert_eq!(renamed, Err(asks.to_owned()));
+    }
+
+    #[tokio::test]
     async fn fails_clearly_when_no_daemon_is_running() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join(".git")).unwrap();
