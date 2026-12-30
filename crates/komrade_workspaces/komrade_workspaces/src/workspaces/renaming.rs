@@ -105,9 +105,9 @@ impl Workspaces {
     ) -> Output {
         let renamed = match saved {
             // It may have gone with its project meanwhile.
-            Ok(()) if self.kept(&workspace.address).is_none() => {
+            Ok(()) if self.kept(&workspace.parts().address).is_none() => {
                 Err(RenameWorkspaceError::NoWorkspace {
-                    workspace: workspace.address,
+                    workspace: workspace.into_parts().address,
                 })
             }
             Ok(()) => {
@@ -115,7 +115,7 @@ impl Workspaces {
                 Ok(workspace)
             }
             Err(error) => Err(RenameWorkspaceError::NotKept {
-                workspace: workspace.address,
+                workspace: workspace.into_parts().address,
                 error,
             }),
         };

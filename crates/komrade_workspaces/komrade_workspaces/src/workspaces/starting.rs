@@ -22,7 +22,7 @@ use crate::contracts::{
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
-    FirstSession, Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
+    FirstSession, Layout, Placement, ToStart, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
     WorkspaceRepository, fit_together,
 };
 
@@ -473,7 +473,7 @@ impl Workspaces {
             Ok(mut making) => {
                 making.workspace.place(now);
                 let workspace = making.workspace.clone();
-                self.begun.insert(workspace.address.clone());
+                self.begun.insert(workspace.parts().address.clone());
                 self.wait(id, Step::Placing(making), Output::Save { id, workspace })
             }
             Err(error) => not_started(id, error),
@@ -572,7 +572,7 @@ impl Workspaces {
                 && !matches!(error, MakeWorktreeError::HalfMade { .. })
                 && left.is_empty();
             if let (true, Some(Unfinished::Adding { repository })) =
-                (is_taken_back, &workspace.unfinished)
+                (is_taken_back, &workspace.parts().unfinished)
             {
                 let repository = repository.clone();
                 return vec![self.leave_out(id, workspace, repository, error)];
@@ -580,12 +580,12 @@ impl Workspaces {
             if is_taken_back {
                 let output = Output::Withdraw {
                     id,
-                    workspace: workspace.address.clone(),
+                    workspace: workspace.parts().address.clone(),
                 };
                 return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
             }
             let error = StartWorkspaceError::NotMade {
-                workspace: workspace.address.clone(),
+                workspace: workspace.parts().address.clone(),
                 error: Box::new(WorktreesNotMade { error, left }),
             };
             return vec![not_made(id, &workspace, error)];
@@ -620,19 +620,19 @@ impl Workspaces {
     ) -> Vec<Output> {
         if withdrawn.is_err() {
             // It is there again when the daemon starts, which tries to make it.
-            let workspace = workspace.address;
+            let workspace = workspace.into_parts().address;
             let left = Vec::new();
             let error = Box::new(WorktreesNotMade { error, left });
             let error = StartWorkspaceError::NotMade { workspace, error };
             return vec![not_started(id, error)];
         }
-        self.begun.remove(&workspace.address);
+        self.begun.remove(&workspace.parts().address);
         if let Some(Project {
             kept: Kept::Loaded { workspaces, .. },
             ..
-        }) = self.projects.get_mut(&workspace.address.project)
+        }) = self.projects.get_mut(&workspace.parts().address.project)
         {
-            workspaces.remove(&workspace.address);
+            workspaces.remove(&workspace.parts().address);
         }
         vec![
             Output::Emit(WorkspacesEvent::WorkspaceWithdrawn { workspace }),
@@ -756,6 +756,7 @@ impl Workspaces {
             };
             let named = asked.base.clone().or_else(|| {
                 stacked_on?
+                    .parts()
                     .repositories
                     .iter()
                     .find(|touched| touched.repository == repository)?
@@ -778,7 +779,7 @@ impl Workspaces {
                     .iter()
                     .find_map(|it| owner_of(workspaces, it.repository(), it.base.as_ref()?))
             })
-            .map(|parent| parent.address.clone());
+            .map(|parent| parent.parts().address.clone());
         let starting = Starting {
             project: directory.to_path_buf(),
             folder,
@@ -920,17 +921,9 @@ impl Workspaces {
                 project: asked.project.clone(),
             });
         }
-        match fit_together(&touched.iter().collect::<Vec<_>>()) {
-            Ok(()) => Ok(touched),
-            Err(WorkspaceError::SameDirectory { name }) => {
-                Err(StartWorkspaceError::SameDirectory { name })
-            }
-            // One that is there twice has one directory too.
-            Err(WorkspaceError::RepositoryTwice { repository }) => {
-                let name = repository.name().to_owned();
-                Err(StartWorkspaceError::SameDirectory { name })
-            }
-        }
+        let fits = fit_together(&touched.iter().collect::<Vec<_>>());
+        fits.map_err(does_not_fit)?;
+        Ok(touched)
     }
 
     /// Every place below the directory of `project` that a worktree can be made from, with its `origin`: the
@@ -1056,8 +1049,8 @@ impl Workspaces {
         });
         let known: Vec<WorkspaceDir> = workspaces
             .values()
-            .filter(|workspace| workspace.machine == self.this_machine)
-            .map(|workspace| workspace.directory.clone())
+            .filter(|workspace| workspace.parts().machine == self.this_machine)
+            .map(|workspace| workspace.parts().directory.clone())
             .chain(found)
             .collect();
         let (depth, nearest) = known
@@ -1103,7 +1096,7 @@ impl Workspaces {
         branches.extend(
             workspaces
                 .values()
-                .flat_map(|workspace| &workspace.repositories)
+                .flat_map(|workspace| &workspace.parts().repositories)
                 .filter(|held| {
                     checkouts
                         .iter()
@@ -1206,15 +1199,13 @@ impl Workspaces {
 
         let directory = WorkspaceDir::new(&folder.join(address.name.as_str()))
             .map_err(|_| StartWorkspaceError::NoName)?;
-        let workspace = Workspace {
-            metadata: Workspace::with_worktrees(),
+        let started = Workspace::started(ToStart {
             title: title_of(&asked.prompt).unwrap_or_else(|| address.name.to_string()),
             address,
-            placed_at: None,
             machine: self.this_machine.clone(),
             directory,
             layout,
-            prompt: Some(asked.prompt),
+            prompt: asked.prompt,
             placement: asked.placement,
             parent,
             first_session: asked.first_session,
@@ -1226,9 +1217,8 @@ impl Workspaces {
                     base: checkout.base.clone(),
                 })
                 .collect(),
-            archived_at: None,
-            unfinished: Some(Unfinished::Making),
-        };
+        });
+        let workspace = started.map_err(does_not_fit)?;
         let origins = checkouts.iter().map(|it| it.origin.clone()).collect();
         let worktrees = workspace
             .worktrees(&project)
@@ -1246,7 +1236,7 @@ impl Workspaces {
                 at_path: AtPath::Nothing,
             })
             .collect();
-        let directory = workspace.directory.below(&project);
+        let directory = workspace.parts().directory.below(&project);
         let if_one_fails = IfOneFails::TakeBack {
             within: project,
             directory_above: workspace.has_directory_above().then(|| directory.clone()),
@@ -1370,6 +1360,17 @@ fn numbered_name(name: &WorkspaceName, number: usize) -> Option<WorkspaceName> {
     let mut text = name.as_str().to_owned();
     text.truncate(WorkspaceName::LONGEST - suffix.len());
     WorkspaceName::new(&format!("{}{suffix}", text.trim_end_matches('-'))).ok()
+}
+
+/// Why no workspace starts on its repositories.
+fn does_not_fit(error: WorkspaceError) -> StartWorkspaceError {
+    match error {
+        WorkspaceError::SameDirectory { name } => StartWorkspaceError::SameDirectory { name },
+        // One that is there twice has one directory too.
+        WorkspaceError::RepositoryTwice { repository } => StartWorkspaceError::SameDirectory {
+            name: repository.name().to_owned(),
+        },
+    }
 }
 
 /// The first line of `prompt` that says something, without its control characters, cut after a word when it is long:

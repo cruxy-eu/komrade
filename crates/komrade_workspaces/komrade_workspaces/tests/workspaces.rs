@@ -215,7 +215,7 @@ fn a_discovered_worktree_is_a_workspace_once_it_was_adopted_and_kept() {
             }),
             Output::Enroll {
                 id,
-                workspace: authz.address.clone(),
+                workspace: authz.parts().address.clone(),
                 directory: "/git/kp/0.19/feat_authz".into(),
             },
         ]
@@ -1092,7 +1092,7 @@ fn a_workspace_whose_worktree_stays_stays_too_and_asking_again_goes_on() {
         }))]
     );
     assert_eq!(kept.len(), 1);
-    assert_eq!(kept[0].metadata.deletion_timestamp, Some(now()));
+    assert_eq!(kept[0].parts().metadata.deletion_timestamp, Some(now()));
     assert_eq!(
         again,
         [Output::Save {

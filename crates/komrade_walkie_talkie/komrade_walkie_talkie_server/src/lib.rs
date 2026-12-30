@@ -826,8 +826,18 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
             match output {
                 Output::Load { ticket, wanted } => {
                     let context = Arc::clone(&self.context);
+                    // A read of the archive blocks its thread, and an agent without mail is answered meanwhile. A task
+                    // could block the one thread that looks after the sockets.
+                    let runtime = tokio::runtime::Handle::current();
+                    let loading = tokio::task::spawn_blocking(move || {
+                        runtime.block_on(load(context.stores().mail(), wanted))
+                    });
                     self.working = Some(Box::pin(async move {
-                        let loaded = load(context.stores().mail(), wanted).await;
+                        let loaded = loading.await.unwrap_or_else(|error| {
+                            Err(MailStoreError::Unavailable {
+                                reason: error.to_string(),
+                            })
+                        });
                         let loaded =
                             loaded.inspect_err(|error| tracing::warn!(%error, "mail was not read"));
                         Input::Loaded { ticket, loaded }

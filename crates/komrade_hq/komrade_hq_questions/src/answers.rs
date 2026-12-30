@@ -390,6 +390,8 @@ impl Answers {
 
     pub fn handle(&mut self, input: AnswersInput, now: Timestamp) -> Vec<AnswersEvent> {
         let before = self.all();
+        // Whoever says what waits is heard now, before anybody says how the stream stands.
+        let word_at = matches!(input, AnswersInput::Heard(_)).then_some(now);
         // The clock may have been set back.
         self.just_left_until
             .take_if(|it| *it <= now || *it > now + TOO_LATE_FOR);
@@ -420,7 +422,7 @@ impl Answers {
         };
         events.extend(self.sends_again(now));
         self.brings_back_what_was_for_later(now);
-        events.extend(self.settles(now));
+        events.extend(self.settles(word_at, now));
         let after = self.all();
         let changed = (after != before).then_some(AnswersEvent::Changed(after));
         changed.into_iter().chain(events).collect()
@@ -763,15 +765,18 @@ impl Answers {
         }
     }
 
-    /// Sends, keeps or drops each answer that is held, the one that I gave first before the others.
-    fn settles(&mut self, now: Timestamp) -> Vec<AnswersEvent> {
+    /// Sends, keeps or drops each answer that is held, the one that I gave first before the others. `word_at` is the moment
+    /// of the word of the daemon that is taken in, if it is one.
+    fn settles(&mut self, word_at: Option<Timestamp>, now: Timestamp) -> Vec<AnswersEvent> {
         self.counts_at = None;
         self.stands = self.stands.at(now);
+        let heard_at = word_at.or(self.stands.heard_at());
         let held = self.leaves_at.iter().map(|(id, at)| (*at, id.clone()));
         let mut held: Vec<_> = held.collect();
         held.sort();
         let events = held.into_iter();
-        let events = events.filter_map(|(at, question)| self.settles_one(question, at, now));
+        let events =
+            events.filter_map(|(at, question)| self.settles_one(question, at, heard_at, now));
         events.collect()
     }
 
@@ -779,9 +784,9 @@ impl Answers {
         &mut self,
         question: QuestionId,
         leaves_at: Timestamp,
+        heard_at: Option<Timestamp>,
         now: Timestamp,
     ) -> Option<AnswersEvent> {
-        let is_heard = self.stands.heard_at();
         // The clock was set back.
         let leaves_at = leaves_at.min(now + LEAVES_AFTER);
         self.leaves_at.insert(question.clone(), leaves_at);
@@ -791,7 +796,7 @@ impl Answers {
             self.counts_at = Some(earlier.unwrap_or(counts_at));
             Holds::Until(leaves_at)
         } else {
-            match is_heard {
+            match heard_at {
                 None => Holds::NotHeard,
                 // It may be a daemon that started again, and does not have it yet.
                 Some(_) if !self.takes_it(&question) => {

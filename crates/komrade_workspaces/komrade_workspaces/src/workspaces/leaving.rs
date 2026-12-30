@@ -58,7 +58,7 @@ impl Workspaces {
             } => workspaces
                 .values()
                 .filter(|it| it.may_have_worktrees() && !self.is_clone(known, it))
-                .map(|it| &it.address)
+                .map(|it| &it.parts().address)
                 .chain(unreadable.keys()),
         };
         let left: BTreeSet<_> = workspaces.cloned().collect();
@@ -79,10 +79,10 @@ impl Workspaces {
         let Some(directory) = known.stated.directory.as_deref() else {
             return false;
         };
-        let place = workspace.directory.below(directory);
-        workspace.machine == self.this_machine
-            && workspace.unfinished.is_none()
-            && !workspace.metadata.is_deleted()
+        let place = workspace.parts().directory.below(directory);
+        workspace.parts().machine == self.this_machine
+            && workspace.parts().unfinished.is_none()
+            && !workspace.parts().metadata.is_deleted()
             && !workspace.has_directory_above()
             && self
                 .found
@@ -103,10 +103,10 @@ impl Workspaces {
             .filter(|it| it.may_have_worktrees() && self.is_clone(known, it))
             .map(|it| {
                 let clone = ForgottenClone {
-                    directory: it.directory.below(directory),
-                    placed_at: it.placed_at,
+                    directory: it.parts().directory.below(directory),
+                    placed_at: it.parts().placed_at,
                 };
-                (it.address.clone(), clone)
+                (it.parts().address.clone(), clone)
             })
             .collect();
         if clones.is_empty() {
@@ -155,10 +155,10 @@ impl Workspaces {
     fn is_to_get_one(&self, project: &ProjectName) -> bool {
         let made_in = match self.pending.as_ref().map(|pending| &pending.step) {
             Some(Step::Adopting(workspace) | Step::Renaming(workspace)) => {
-                Some(&workspace.address.project)
+                Some(&workspace.parts().address.project)
             }
             Some(Step::Naming(starting)) => Some(&starting.asked.project),
-            Some(Step::Placing(making)) => Some(&making.workspace.address.project),
+            Some(Step::Placing(making)) => Some(&making.workspace.parts().address.project),
             // The workspace of every other step is kept.
             _ => None,
         };

@@ -111,11 +111,13 @@ impl Workspaces {
             .map(|place| (place.workspace.clone(), place.path, place.holds))
             .collect();
         if let Some(Step::Adopting(workspace)) = self.pending.as_ref().map(|pending| &pending.step)
-            && let Some(project) = self.projects.get(&workspace.address.project)
+            && let Some(project) = self.projects.get(&workspace.parts().address.project)
             && let Some(directory) = project.stated.directory.as_deref()
         {
             let worktrees = workspace.worktrees(directory).into_iter();
-            places.extend(worktrees.map(|path| (workspace.address.clone(), path, Holds::Itself)));
+            places.extend(
+                worktrees.map(|path| (workspace.parts().address.clone(), path, Holds::Itself)),
+            );
         }
         let here = || {
             self.projects.iter().filter_map(|(name, project)| {
