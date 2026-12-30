@@ -302,6 +302,25 @@ fn no_debug_of_a_step_says_what_i_wrote() {
 }
 
 #[test]
+fn a_stamp_that_is_on_its_way_is_no_refusal_however_often_i_press_the_key() {
+    let mut hq = with_my_words();
+    let written = stamps(&hq);
+    let on_its_way = || NotWritten::Refused(DraftError::OnItsWay { comment: 1 });
+    for _ in 0..3 {
+        takes_back(&mut hq);
+        let (toast, _) = told(&mut hq, on_its_way());
+        assert!(
+            toast.reason.ends_with("⌘Z tries it once more."),
+            "{toast:?}"
+        );
+        assert!(!toast.reason.contains("omment 1"), "{toast:?}");
+        assert_eq!(stamps(&hq), written);
+    }
+    undo(&mut hq);
+    assert_ne!(stamps(&hq), written);
+}
+
+#[test]
 fn a_step_that_is_refused_twice_for_the_same_reason_goes_with_my_words_in_the_toast() {
     let no_files = || NotWritten::Refused(DraftError::NoFiles);
     let mut hq = with_my_words();
@@ -316,6 +335,11 @@ fn a_step_that_is_refused_twice_for_the_same_reason_goes_with_my_words_in_the_to
     takes_back(&mut hq);
     let (second, copies) = told(&mut hq, no_files());
     assert_eq!(second.title, "It was not taken back");
+    assert!(second.reason.starts_with("Put back on "), "{second:?}");
+    let Some(ToastButton::Copies(button)) = &second.button else {
+        panic!("it copies my words");
+    };
+    assert_eq!(button.over_it(), Some(MY_WORDS));
     assert!(!second.reason.contains("once more"), "{second:?}");
     assert_eq!(copies.as_deref(), Some(MY_WORDS));
 

@@ -169,6 +169,8 @@ pub(crate) enum Step {
     StaysOnItsWay {
         history: ForHistory,
         asks: Box<Operation>,
+        /// The other operation of its step.
+        other: Box<Operation>,
     },
     /// Nothing went.
     CannotSend {
@@ -428,7 +430,11 @@ impl Drafting {
                         step: history.step,
                         outcome: Box::new(StepOutcome::Refused),
                     });
-                    self.given_up.push(Step::StaysOnItsWay { history, asks });
+                    self.given_up.push(Step::StaysOnItsWay {
+                        history,
+                        asks,
+                        other,
+                    });
                 }
                 _ => self.waiting.push_back(waits),
             }

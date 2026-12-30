@@ -5,8 +5,8 @@ use komrade_hq_shell::{
 };
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::{
-    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError, Span,
-    StampKind,
+    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError, Sits,
+    Span, StampKind, Thread,
 };
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
@@ -536,6 +536,37 @@ pub(crate) fn not_done(does: &Does) -> &'static str {
     }
 }
 
+/// The stamp of `thread` and where it is, as I name it: `Rename on revision.rs:12`. `sits` is where it is now, when that is
+/// known.
+pub(crate) fn stamp_and_place(thread: &Thread, sits: Option<&Sits>) -> String {
+    let what = match &thread.comment.stamp {
+        Some(stamp) => kind(Some(stamp.kind)).1,
+        None => "My words",
+    };
+    let written = &thread.written;
+    let (path, line) = match sits {
+        Some(Sits::At { path, place }) => (path, place.new.or(place.old).map(|it| it.start)),
+        Some(Sits::Outdated { path } | Sits::Gone { path }) => (path, None),
+        Some(Sits::NotKnown) | None => {
+            let lines = written.new.as_ref().or(written.old.as_ref());
+            (&written.path, lines.map(|it| it.span.start))
+        }
+    };
+    let file = path.rsplit('/').next().unwrap_or(path);
+    match line {
+        Some(line) => format!("{what} on {file}:{line}"),
+        None => format!("{what} on {file}"),
+    }
+}
+
+/// `why`, after the name of the stamp that it is about.
+pub(crate) fn of_the_stamp(which: Option<String>, why: &str) -> String {
+    match which {
+        Some(which) => format!("{which}. {why}"),
+        None => why.to_owned(),
+    }
+}
+
 /// Why nothing was taken back or set again when what stands in the way passes.
 pub(crate) fn not_now(goes: Goes, why: &str) -> String {
     let key = match goes {
@@ -556,6 +587,20 @@ pub(crate) fn not_written(why: &NotWritten) -> String {
         }
         NotWritten::Refused(DraftError::NoSuchThread { .. }) => {
             "What it was about is not in the list any more.".to_owned()
+        }
+        // These have a number, which I see in the list alone.
+        NotWritten::Refused(DraftError::OnItsWay { .. }) => GOES_TO_AN_AGENT.to_owned(),
+        NotWritten::Refused(DraftError::WasSent { .. }) => {
+            "It was sent, so it does not change any more.".to_owned()
+        }
+        NotWritten::Refused(DraftError::NoSuchComment { .. }) => {
+            "It is not on this change any more.".to_owned()
+        }
+        NotWritten::Refused(DraftError::NeverWent { .. }) => {
+            "Review does not know that it was taken off, so it cannot come back.".to_owned()
+        }
+        NotWritten::Refused(DraftError::NotPlaced { .. }) => {
+            "Its file could not be read, so it is not known where it is now.".to_owned()
         }
         NotWritten::Refused(error) => sentence(&error.to_string()),
         NotWritten::NotAnswered { reason } => reason.clone(),

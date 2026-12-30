@@ -26,7 +26,7 @@ use komrade_hq_questions::ui::QuestionsPane;
 use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
 use komrade_hq_shell::{
     Area, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
-    ShownToast, Tab, TabCommand, ToastCommand, ToastTone,
+    ShownToast, Tab, TabCommand, ToastButton, ToastCommand, ToastTone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -1047,6 +1047,12 @@ fn card(shown: &ShownToast) -> Card {
         },
         title: toast.title.clone().into(),
         reason: toast.reason.clone().into(),
+        over_the_button: match &toast.button {
+            Some(ToastButton::Copies(button)) => {
+                button.over_it().map(|line| line.to_owned().into())
+            }
+            Some(ToastButton::Shows { .. }) | None => None,
+        },
         button: toast.button.as_ref().map(|button| button.label().into()),
     }
 }

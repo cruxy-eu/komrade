@@ -107,7 +107,7 @@ pub use tabs::{
     WorkspaceKind,
 };
 pub use toasts::{
-    CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastButton, ToastCommand, ToastId,
+    Copied, CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastButton, ToastCommand, ToastId,
     ToastSubject, ToastTone, WARNING_SHOWN_FOR,
 };
 pub use zoom::{Zoom, ZoomError};

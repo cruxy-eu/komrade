@@ -127,6 +127,14 @@ impl Operation {
         }
     }
 
+    /// The thread that it puts back.
+    pub(crate) fn thread(&self) -> Option<&Thread> {
+        match self {
+            Self::Restore(it) => Some(&it.thread),
+            Self::Mark(_) | Self::Change(_) | Self::Delete(_) => None,
+        }
+    }
+
     /// What I wrote that it holds.
     pub fn words(&self) -> Option<&WrittenText> {
         let words = match self {
@@ -390,8 +398,10 @@ impl Refusals {
         self.answered(
             history,
             answer.map_err(|why| match why {
+                // One that is on its way comes back or is sent, both soon.
+                NotWritten::Refused(DraftError::OnItsWay { .. })
+                | NotWritten::NotAnswered { .. } => None,
                 NotWritten::Refused(_) => Some(Refusal::Writing(why.clone())),
-                NotWritten::NotAnswered { .. } => None,
             }),
         );
     }
