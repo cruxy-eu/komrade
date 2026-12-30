@@ -391,7 +391,10 @@ fn draft_json(name: &str) -> Value {
         }),
         ChangeComment::NAME => json!({ "comment": 5, "says": { "stamp": "overdone" } }),
         DeleteComment::NAME => json!({ "comment": 5 }),
-        RestoreComment::NAME => json!({ "thread": thread_json(&json!({ "state": "not-sent" })) }),
+        RestoreComment::NAME => json!({
+            "thread": thread_json(&json!({ "state": "not-sent" })),
+            "saw": { "there": "nothing" },
+        }),
         ReplyToThread::NAME => {
             json!({ "comment": 5, "words": { "text": "It is not.", "given": "typed" } })
         }
@@ -1720,6 +1723,33 @@ fn nothing_that_i_wrote_and_no_code_is_in_what_is_logged() {
 }
 
 #[test]
+fn what_i_change_or_take_off_may_name_what_i_saw_and_what_i_put_back_always_does() {
+    let says = json!({ "stamp": "bad", "words": { "text": "why", "given": "typed" } });
+
+    let mut change = draft_json(ChangeComment::NAME);
+    let read: ChangeComment = serde_json::from_value(change.clone()).unwrap();
+    assert_eq!(read.saw, None);
+    change["saw"] = says.clone();
+    let read: ChangeComment = serde_json::from_value(change.clone()).unwrap();
+    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
+    assert_eq!(written, change);
+
+    let mut delete = draft_json(DeleteComment::NAME);
+    let read: DeleteComment = serde_json::from_value(delete.clone()).unwrap();
+    assert_eq!(read.saw, None);
+    delete["saw"] = says.clone();
+    let read: DeleteComment = serde_json::from_value(delete.clone()).unwrap();
+    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
+    assert_eq!(written, delete);
+
+    let mut restore = draft_json(RestoreComment::NAME);
+    restore["saw"] = json!({ "there": "comment", "comment": 6, "says": says });
+    let read: RestoreComment = serde_json::from_value(restore.clone()).unwrap();
+    let written = serde_json::to_value(OperationRequest::new(&read)).unwrap();
+    assert_eq!(written, restore);
+}
+
+#[test]
 fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
     for (error, json) in [
         (DraftError::NotYours, json!({ "error": "not-yours" })),
@@ -1749,6 +1779,10 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::IsAReply { comment: 4 },
             json!({ "error": "is-a-reply", "comment": 4 }),
+        ),
+        (
+            DraftError::SaysAnother { comment: 4 },
+            json!({ "error": "says-another", "comment": 4 }),
         ),
         (
             DraftError::ReplyWaits { comment: 4 },

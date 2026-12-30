@@ -533,11 +533,17 @@ impl Stamping {
                         // Those of the other one went with what is not there any more.
                         let not_there = match &why {
                             NotWritten::Refused(
-                                DraftError::UnknownChange { .. } | DraftError::NoSuchComment { .. },
+                                DraftError::UnknownChange { .. }
+                                | DraftError::NoSuchComment { .. }
+                                | DraftError::SaysAnother { .. },
                             ) => other.words(),
                             NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
                         };
-                        let mine = asks.words().or(not_there);
+                        let mine = match goes {
+                            // What I wrote last, and not what stood there before it.
+                            Goes::Back => not_there.or(asks.words()),
+                            Goes::Again => asks.words().or(not_there),
+                        };
                         self.not_gone(goes, reason, mine)
                     }
                 }];

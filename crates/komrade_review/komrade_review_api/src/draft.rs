@@ -57,6 +57,10 @@ pub struct ChangeComment {
     pub branch: String,
     pub comment: u32,
     pub says: Says,
+    /// What it said when the client saw it. One that says something else by now stays as it is. Without this, whatever it
+    /// says is changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saw: Option<Says>,
 }
 
 impl Operation for ChangeComment {
@@ -73,6 +77,9 @@ pub struct DeleteComment {
     pub repository: Repository,
     pub branch: String,
     pub comment: u32,
+    /// What it said when the client saw it, as in [`ChangeComment`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saw: Option<Says>,
 }
 
 impl Operation for DeleteComment {
@@ -88,6 +95,17 @@ pub struct RestoreComment {
     pub repository: Repository,
     pub branch: String,
     pub thread: Box<Thread>,
+    /// What the client saw on its place. When another comment is there by now, that one stays and the thread does not come
+    /// back.
+    pub saw: OnThePlace,
+}
+
+/// What a client saw of what was not sent on the place of a thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "there", rename_all = "kebab-case")]
+pub enum OnThePlace {
+    Nothing,
+    Comment { comment: u32, says: Says },
 }
 
 impl Operation for RestoreComment {
@@ -313,6 +331,9 @@ pub enum DraftError {
     AnswersFull { most: u32 },
     #[error("comment {comment} did not go from this change, so it cannot come back")]
     NeverWent { comment: u32 },
+    /// The client named what it saw, and another client wrote there since.
+    #[error("comment {comment} says something else by now, so it stays as it is")]
+    SaysAnother { comment: u32 },
     #[error("the file of comment {comment} could not be read, so it is not known where it is now")]
     NotPlaced { comment: u32 },
     #[error("there is nothing to send")]

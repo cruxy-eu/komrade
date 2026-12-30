@@ -164,7 +164,7 @@ pub enum ChangeInput {
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
     /// Take back this step, or set it again. What comes of it is told as [`StepNews::Came`].
-    Sets(Sends<Operation>),
+    Sets(Box<Sends<Operation>>),
     /// Take back this step, which review did not answer yet. What comes of it is told the same way, unless the step
     /// changed nothing.
     TakeBack(StepId),
@@ -1177,12 +1177,13 @@ impl ChangeState {
                 let asked = self.marking.answered(&answer, &self.refusals, &self.gone);
                 events.push(self.was_marked(asked.as_ref(), answer));
             }
-            ChangeInput::Sets(Sends {
-                step,
-                goes,
-                operation,
-                other,
-            }) => {
+            ChangeInput::Sets(sends) => {
+                let Sends {
+                    step,
+                    goes,
+                    operation,
+                    other,
+                } = *sends;
                 let history = ForHistory { step, goes };
                 match (operation, other) {
                     (Operation::Mark(marks), Operation::Mark(other)) => {
