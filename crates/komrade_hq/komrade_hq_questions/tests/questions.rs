@@ -3,11 +3,11 @@
 use chrono::{FixedOffset, TimeDelta};
 use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
-    AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown, OpenQuestion,
-    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section, Shown,
-    Standing, fixtures, words,
+    ANSWERS_REST_FOR, AnsweredWhere, Asked, COMES_IN, Filter, ItemId, Kept, Kind, NotKnown,
+    OpenQuestion, QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, RowIs, Section,
+    Shown, Standing, Stands, fixtures, words,
 };
-use komrade_hq_shell::{Focus, Timestamp};
+use komrade_hq_shell::{Connection, Focus, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_questions_api::{QuestionText, ReadLog};
 use komrade_sessions_api::{Place, Session, SessionList, TerminalState};
@@ -37,6 +37,16 @@ fn with(open: Vec<OpenQuestion>) -> QuestionsState {
     state.handle(QuestionsInput::Open(open), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     state
+}
+
+/// The stream stands so, and was live until that minute.
+fn stands(state: &mut QuestionsState, connection: Connection, until: i64) {
+    let live_at = Some(at(until));
+    let stands = Stands {
+        connection,
+        live_at,
+    };
+    state.handle(QuestionsInput::Stands(stands), at(until));
 }
 
 fn does(state: &mut QuestionsState, command: QuestionsCommand) -> Vec<QuestionsEvent> {
@@ -174,11 +184,77 @@ fn enter_goes_back_from_the_silence_and_not_while_nobody_says_what_is_open() {
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(state.view().not_known, Some(NotKnown::NotSaidYet));
     assert_eq!(does(&mut state, go_on()), []);
-    state.handle(QuestionsInput::NotServed, at(0));
+    stands(&mut state, Connection::NotServed, 0);
     assert_eq!(state.view().not_known, Some(NotKnown::NotServed));
 
     state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(0));
     assert_eq!(selected(&state), Some(id("a")), "nothing was silent before");
+}
+
+#[test]
+fn nobody_says_that_nothing_waits_while_the_daemon_is_away() {
+    let mut state = with(Vec::new());
+    assert_eq!(state.view().not_known, None);
+
+    stands(&mut state, Connection::NoDaemon, 5);
+    let as_of = Some(at(5));
+    let no_daemon = Some(NotKnown::NoDaemon { as_of });
+    assert_eq!(state.view().instead_of_the_silence(), no_daemon);
+    assert_eq!(state.view().may_be_old(), None, "it is said once");
+    let enter = does(&mut state, QuestionsCommand::GoOn);
+    assert_eq!(enter, [], "it is no silence to go back from");
+
+    state.handle(QuestionsInput::Open(Vec::new()), at(9));
+    assert_eq!(state.view().not_known, None);
+    let enter = does(&mut state, QuestionsCommand::GoOn);
+    assert_eq!(enter, [QuestionsEvent::Done]);
+}
+
+#[test]
+fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
+    let mut state = with(vec![asked("a", 1), asked("b", 2)]);
+    stands(&mut state, Connection::NoDaemon, 5);
+    assert_eq!(rows(&state), ["a", "b"].map(id));
+    assert_eq!(selected(&state), Some(id("a")));
+    let as_of = Some(at(5));
+    assert_eq!(
+        state.view().may_be_old(),
+        Some(NotKnown::NoDaemon { as_of })
+    );
+    assert_eq!(state.view().instead_of_the_silence(), None);
+
+    state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(9));
+    assert_eq!(state.view().may_be_old(), None);
+}
+
+#[test]
+fn a_click_that_the_line_over_the_question_moved_answers_nothing() {
+    let mut state = with(vec![asked("a", 1)]);
+    let clicks = |state: &mut QuestionsState, now: Timestamp| {
+        state.handle(QuestionsInput::Command(QuestionsCommand::Choose(1)), now);
+        state.view().rows[0].mine.is_some()
+    };
+    does(&mut state, QuestionsCommand::GoOn);
+    stands(&mut state, Connection::Connecting, 5);
+    assert!(!clicks(&mut state, at(5)));
+
+    stands(&mut state, Connection::NoDaemon, 5);
+    assert!(
+        clicks(&mut state, at(5) + ANSWERS_REST_FOR),
+        "it is one line still"
+    );
+}
+
+#[test]
+fn what_came_into_the_silence_can_be_gone_to_while_the_daemon_is_away() {
+    let mut state = with(Vec::new());
+    state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(0));
+    stands(&mut state, Connection::NoDaemon, 5);
+    assert_eq!((selected(&state), state.view().came), (None, 1));
+    assert_eq!(state.view().instead_of_the_silence(), None);
+
+    assert_eq!(does(&mut state, QuestionsCommand::GoOn), []);
+    assert_eq!(selected(&state), Some(id("a")));
 }
 
 #[test]
@@ -303,4 +379,29 @@ fn a_day_is_said_as_i_would() {
     assert_eq!(day("2026-12-22T10:00:00Z"), "22 December 2026");
     let time = |at: &str| words::time(at.parse().unwrap(), zone);
     assert_eq!(time("2026-12-29T07:52:00Z"), "08:52");
+}
+
+#[test]
+fn a_daemon_that_is_away_since_yesterday_is_said_with_the_day() {
+    let zone = FixedOffset::east_opt(3600).unwrap();
+    let now = "2026-12-29T14:00:00Z".parse().unwrap();
+    let since = |at: &str| at.parse().ok();
+    let no_daemon = |as_of| words::may_be_old(NotKnown::NoDaemon { as_of }, now, zone);
+    assert_eq!(
+        no_daemon(since("2026-12-29T07:52:00Z")),
+        "No daemon answers now. What came since 08:52 is not known."
+    );
+    assert_eq!(
+        no_daemon(since("2026-12-28T10:00:00Z")),
+        "No daemon answers now. What came since 28 Dec 11:00 is not known."
+    );
+    assert_eq!(
+        no_daemon(None),
+        "No daemon answers now. What waits for you is not known."
+    );
+    let as_of = since("2026-12-29T07:52:00Z");
+    assert_eq!(
+        words::may_be_old(NotKnown::Connecting { as_of }, now, zone),
+        "Connecting to the daemon. What came since 08:52 is not known."
+    );
 }

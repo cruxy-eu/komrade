@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use chrono::TimeDelta;
-use komrade_hq_shell::{AnswerStands, AnswerStep, Timestamp};
+use komrade_hq_shell::{AnswerStands, AnswerStep, Connection, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_questions_api::{AnswerError, Answered, How, PartGiven};
 
@@ -52,8 +52,8 @@ pub enum AnswersInput {
     Command(AnswerCommand),
     /// The daemon said something of the questions, and this is all that it says now.
     Heard(Known),
-    /// Nobody says which questions wait, until it is heard again.
-    Away,
+    /// The stream of the questions stands so now. While it is not live, nobody says which questions wait.
+    Stands(Stands),
     /// What came of an [`AnswersEvent::LooksUp`].
     LookedUp {
         question: QuestionId,
@@ -301,7 +301,7 @@ pub struct Answers {
     /// When each that may be sent goes out again.
     again_at: BTreeMap<QuestionId, Timestamp>,
     known: Known,
-    daemon: Daemon,
+    stands: Stands,
     /// Until when one that left has just left.
     just_left_until: Option<Timestamp>,
     /// Those of which the decision log was asked since the daemon is heard, and what it said of the ones that nobody could
@@ -378,6 +378,11 @@ impl Answers {
         later.chain(again).chain(sooner).min()
     }
 
+    /// How the stream of the questions stands.
+    pub fn stands(&self) -> Stands {
+        self.stands
+    }
+
     pub fn handle(&mut self, input: AnswersInput, now: Timestamp) -> Vec<AnswersEvent> {
         let before = self.all();
         // The clock may have been set back.
@@ -388,15 +393,21 @@ impl Answers {
             AnswersInput::Heard(known) => {
                 self.asks_again(&known.waits);
                 self.known = known;
-                self.daemon = Daemon::Live { heard_at: now };
+                // Who says something is heard.
+                self.stands = Stands {
+                    connection: Connection::Live,
+                    live_at: Some(now),
+                };
                 self.looked_up
                     .retain(|_, said| *said != Some(LookedUp::NotSaid));
                 self.again_at.values_mut().for_each(|it| *it = now);
                 self.hears_of_mine()
             }
-            AnswersInput::Away => {
-                self.daemon = Daemon::Away;
-                self.looked_up.clear();
+            AnswersInput::Stands(stands) => {
+                self.stands = stands;
+                if stands.connection != Connection::Live {
+                    self.looked_up.clear();
+                }
                 Vec::new()
             }
             AnswersInput::LookedUp { question, said } => {
@@ -533,7 +544,7 @@ impl Answers {
 
     /// Whether one that may be sent can go out again. It would take the place of a newer answer otherwise.
     fn can_go_again(&self, question: &QuestionId) -> bool {
-        matches!(self.daemon, Daemon::Live { .. }) && self.takes_it(question)
+        self.stands.heard_at().is_some() && self.takes_it(question)
     }
 
     /// Whether the question takes what I answered, as far as anybody knows. One that names the answer before is for a
@@ -755,7 +766,7 @@ impl Answers {
     /// Sends, keeps or drops each answer that is held, the one that I gave first before the others.
     fn settles(&mut self, now: Timestamp) -> Vec<AnswersEvent> {
         self.counts_at = None;
-        self.daemon = self.daemon.at(now);
+        self.stands = self.stands.at(now);
         let held = self.leaves_at.iter().map(|(id, at)| (*at, id.clone()));
         let mut held: Vec<_> = held.collect();
         held.sort();
@@ -770,10 +781,7 @@ impl Answers {
         leaves_at: Timestamp,
         now: Timestamp,
     ) -> Option<AnswersEvent> {
-        let is_heard = match self.daemon {
-            Daemon::Away => None,
-            Daemon::Live { heard_at } => Some(heard_at),
-        };
+        let is_heard = self.stands.heard_at();
         // The clock was set back.
         let leaves_at = leaves_at.min(now + LEAVES_AFTER);
         self.leaves_at.insert(question.clone(), leaves_at);
@@ -806,26 +814,35 @@ impl Answers {
     }
 }
 
-/// Whether anybody says which questions wait.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) enum Daemon {
-    #[default]
-    Away,
-    Live {
-        /// When it said something last.
-        heard_at: Timestamp,
-    },
+/// How the stream of the questions stands, as the shell of the window knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stands {
+    pub connection: Connection,
+    /// When it said something last while it is live, and until when it was so otherwise. None before it ever was.
+    pub live_at: Option<Timestamp>,
 }
 
-impl Daemon {
-    /// As it is at `now`: once the clock was set back, nothing was heard later than that.
-    pub(crate) fn at(self, now: Timestamp) -> Self {
-        match self {
-            Self::Away => Self::Away,
-            Self::Live { heard_at } => Self::Live {
-                heard_at: heard_at.min(now),
-            },
+impl Default for Stands {
+    fn default() -> Self {
+        Self {
+            connection: Connection::Connecting,
+            live_at: None,
         }
+    }
+}
+
+impl Stands {
+    /// As it is at `now`: once the clock was set back, nothing was heard later than that.
+    fn at(self, now: Timestamp) -> Self {
+        Self {
+            live_at: self.live_at.map(|it| it.min(now)),
+            ..self
+        }
+    }
+
+    /// When the daemon was heard last, while it is.
+    fn heard_at(&self) -> Option<Timestamp> {
+        self.live_at.filter(|_| self.connection == Connection::Live)
     }
 }
 
@@ -889,6 +906,15 @@ mod tests {
         let mut answers = Answers::default();
         waits(&mut answers, &["a", "b"], 0);
         answers
+    }
+
+    /// The stream ended at `now`.
+    fn is_cut_off(answers: &mut Answers, now: i64) {
+        let stands = Stands {
+            connection: Connection::Connecting,
+            live_at: Some(at(now)),
+        };
+        answers.handle(AnswersInput::Stands(stands), at(now));
     }
 
     fn waits(answers: &mut Answers, names: &[&str], now: i64) -> Vec<AnswersEvent> {
@@ -1248,7 +1274,7 @@ mod tests {
         let looks_up = || AnswersEvent::LooksUp { question: id("a") };
         let mut answers = answers();
         gives(&mut answers, "a", 0);
-        answers.handle(AnswersInput::Away, at(1));
+        is_cut_off(&mut answers, 1);
         assert_eq!(passes(&mut answers, 900), []);
         assert_eq!(waits(&mut answers, &["b"], 901), [looks_up()]);
         assert_eq!(waits(&mut answers, &["b"], 902), [], "it is asked once");
@@ -1333,7 +1359,7 @@ mod tests {
     fn an_answer_stays_while_the_daemon_is_not_heard_and_leaves_once_it_is() {
         let mut answers = answers();
         gives(&mut answers, "a", 0);
-        answers.handle(AnswersInput::Away, at(1));
+        is_cut_off(&mut answers, 1);
         assert_eq!(passes(&mut answers, 8), []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotHeard)));
         assert_eq!(waits(&mut answers, &["a", "b"], 60), [sends("a")]);

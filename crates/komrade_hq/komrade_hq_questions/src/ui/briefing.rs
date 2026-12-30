@@ -53,11 +53,21 @@ pub(super) fn screen(
                 centred(row, answering.as_ref(), name, scrolled, around, theme, run)
             }
             .into_any_element(),
-            None => no_question(view, theme, run).size_full().into_any_element(),
+            None => no_question(view, around, theme, run)
+                .size_full()
+                .into_any_element(),
         };
         div().absolute().left_0().w_full().h_full().child(shown)
     };
     let here = card(view.selected.as_ref(), "question", &pane.question);
+    let may_be_old = view.may_be_old().map(|why| {
+        div()
+            .flex_none()
+            .px(px(LIGHTS + 8.))
+            .text_size(px(12.))
+            .text_color(theme.orange)
+            .child(words::may_be_old(why, around.clock.now, around.clock.zone))
+    });
     div()
         .size_full()
         .flex()
@@ -84,6 +94,7 @@ pub(super) fn screen(
                 .children(answered_last(view, around, theme, run)),
         )
         .child(bars(view, theme, run))
+        .children(may_be_old)
         .child(
             div()
                 .id("briefing")
