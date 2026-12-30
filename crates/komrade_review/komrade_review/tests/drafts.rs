@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    Caller, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError, CommitId,
-    CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Given, Input,
-    KeptReviewLog, ListedReviewLog, Looked, NamedThread, Output, ReadError, Request, Review,
-    ReviewConfig, ReviewEvent, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says,
-    SendingEnded, Stamp, StampKind, Suggestion, TakeError, Thread, ThreadId, Ticket, Words,
+    BaseRead, BranchName, Caller, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate,
+    CommentError, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf,
+    Given, Input, KeptReviewLog, ListedReviewLog, Looked, NamedThread, Output, ReadError, Request,
+    Review, ReviewConfig, ReviewEvent, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says,
+    SendingEnded, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, Ticket, Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -79,6 +79,13 @@ fn send() -> DraftRequest {
         to: Some("komrade/one".parse().unwrap()),
     }
 }
+
+/// Where a checkout has the branch, and where it has it next.
+const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+const NEXT_LOCAL_HEAD: &str = "4444444444444444444444444444444444444444";
+
+/// [`NEW`] with a line that was not pushed.
+const HERE: &str = "one();\nnew();\nhere();\ntwo();\nthree();\n";
 
 /// [`NEW`] with a line above it.
 const MOVED: &str = "zero();\none();\nnew();\ntwo();\nthree();\n";
@@ -169,11 +176,68 @@ impl Desk {
     }
 
     fn follow(&mut self, followers: u32) {
+        self.follow_with(ChangeHead::Pushed, followers);
+    }
+
+    fn follow_with(&mut self, unread: ChangeHead, followers: u32) {
         self.take(Input::ChangeFollowersChanged {
             change: self.change.clone(),
-            unread: ChangeHead::Pushed,
+            unread,
             followers,
         });
+    }
+
+    /// A checkout has the branch at `head`, where the file has `text`.
+    fn checkout_at(&mut self, head: &str, text: &str) {
+        let scene = Scene::new();
+        self.has(head, text);
+        let checkout = scene.checkout_at(&scene.widgets(), "one", "main", head, 0);
+        self.take(scene.stated(self.minute, vec![checkout]));
+    }
+
+    fn fetched_here(&mut self, head: &str) {
+        self.fetched_of(ChangeHead::Local, head, PATCH);
+    }
+
+    /// The agent commits `text` as `head`, and does not push.
+    fn commits(&mut self, head: &str, text: &str) {
+        self.checkout_at(head, text);
+        self.fetched_here(head);
+    }
+
+    /// I look at what is here, and set Delete on the line that was not pushed.
+    fn delete_what_is_here(&mut self) -> Thread {
+        self.follow_with(ChangeHead::Local, 1);
+        self.commits(LOCAL_HEAD, HERE);
+        self.delete_line_at(LOCAL_HEAD, 3)
+    }
+
+    fn delete_line_at(&mut self, head: &str, start: u32) -> Thread {
+        let answer = self.ask(DraftRequest::AddComment {
+            path: "a.rs".to_owned(),
+            place: line(start),
+            head: commit(head),
+            says: Says::Stamp(Stamp::from(StampKind::Delete)),
+        });
+        match answer {
+            Ok(DraftAnswer::Changed(changed)) => changed.thread,
+            other => panic!("a thread, and not {other:?}"),
+        }
+    }
+
+    fn send_all(&mut self) {
+        self.ask(send()).unwrap();
+        let sent = self.ask(DraftRequest::EndSending {
+            request: RequestId::new("r-00000001").unwrap(),
+            how: SendingEnded::Sent { message: None },
+        });
+        sent.unwrap();
+    }
+
+    /// How each thread stands.
+    fn stands(&self) -> Vec<Stands> {
+        let (log, _) = self.review.changes().review_log(&self.change).unwrap();
+        log.threads().map(|it| log.stands(it)).collect()
     }
 
     fn fetched(&mut self, head: &str) {
@@ -181,13 +245,20 @@ impl Desk {
     }
 
     fn fetched_with(&mut self, head: &str, patch: &str) {
+        self.fetched_of(ChangeHead::Pushed, head, patch);
+    }
+
+    fn fetched_of(&mut self, which: ChangeHead, head: &str, patch: &str) {
         let diff = ChangeDiff {
             commits: Vec::new(),
             patch: patch.to_owned(),
         };
         self.take(Input::Fetched {
             change: self.change.clone(),
+            which,
+            against: BranchName::new("main").unwrap(),
             range: range(head),
+            base: BaseRead::Done,
             diff,
             counted: None,
         });
@@ -291,10 +362,11 @@ impl Desk {
                 None
             }
             Output::PublishChange {
+                unread,
                 update: ChangeUpdate::Threads(threads),
                 ..
             } => {
-                let content = self.review.content(&self.change, ChangeHead::Pushed);
+                let content = self.review.content(&self.change, unread);
                 assert_eq!(content.map(|it| it.threads), Some(threads.clone()));
                 if let ChangeThreads::Ready(threads) = threads {
                     let told = threads.iter();
@@ -712,6 +784,7 @@ fn a_log_goes_once_its_change_is_gone_for_long_and_not_when_its_marks_do() {
     desk.take(Input::Requested {
         id: Ticket::new(99),
         request: Request::MarkUnread {
+            from: None,
             change: desk.change.clone(),
         },
     });
@@ -940,6 +1013,176 @@ fn a_change_that_is_gone_while_its_files_are_there_is_asked_for_once() {
     assert_eq!(desk.noted.last(), Some(&removed));
     desk.fetched(HEAD);
     assert_eq!(desk.loads, loads);
+}
+
+#[test]
+fn a_thread_has_its_place_in_the_files_of_the_one_who_began_to_follow_last_and_none_in_the_other_head()
+ {
+    let mut desk = Desk::new();
+    desk.add(line(2), StampKind::Why);
+    desk.checkout_at(LOCAL_HEAD, MOVED);
+    let first_line = |desk: &Desk, unread| {
+        let content = desk.review.content(&desk.change, unread);
+        let Some(ChangeThreads::Ready(threads)) = content.map(|it| it.threads) else {
+            panic!("the threads are read");
+        };
+        let sits = threads[0].sits.as_ref().map(|sits| sits.placed);
+        sits.map(|placed| match placed {
+            Placed::At(Sided::New(span)) => span.lines.start,
+            other => panic!("on a new line, and not {other:?}"),
+        })
+    };
+
+    desk.follow_with(ChangeHead::Local, 1);
+    desk.fetched_here(LOCAL_HEAD);
+
+    assert_eq!(first_line(&desk, ChangeHead::Local), Some(3));
+    assert_eq!(first_line(&desk, ChangeHead::Pushed), None);
+    let on_the_other = desk.ask(add_at(HEAD, 1));
+    let error = DraftError::OtherHead {
+        head: commit(HEAD),
+        now: commit(LOCAL_HEAD),
+    };
+    assert_eq!(on_the_other, Err(error));
+
+    desk.follow_with(ChangeHead::Local, 0);
+
+    assert_eq!(first_line(&desk, ChangeHead::Pushed), Some(2));
+}
+
+/// Whether a comment is still mine alone, or an agent has it.
+#[derive(Debug, Clone, Copy)]
+enum Went {
+    NotYet,
+    ToAnAgent,
+}
+
+impl Went {
+    const BOTH: [Self; 2] = [Self::NotYet, Self::ToAnAgent];
+
+    fn stands(self) -> Stands {
+        match self {
+            Self::NotYet => Stands::NotSent,
+            Self::ToAnAgent => Stands::Sent,
+        }
+    }
+
+    /// What is left of a Delete whose line went from the head that it was written at.
+    fn once_it_is_done(self) -> Vec<Stands> {
+        match self {
+            Self::NotYet => Vec::new(),
+            Self::ToAnAgent => vec![Stands::Resolved],
+        }
+    }
+}
+
+/// A Delete on a line that was not pushed.
+fn deleted_here(went: Went) -> Desk {
+    let mut desk = Desk::new();
+    let thread = desk.delete_what_is_here();
+    assert_eq!(thread.of_head, ChangeHead::Local);
+    if let Went::ToAnAgent = went {
+        desk.send_all();
+    }
+    assert_eq!(desk.stands(), [went.stands()]);
+    desk
+}
+
+#[test]
+fn a_delete_on_a_line_that_was_not_pushed_stays_while_what_was_pushed_is_shown() {
+    for went in Went::BOTH {
+        // I count what is pushed again.
+        let mut desk = deleted_here(went);
+        desk.follow_with(ChangeHead::Local, 0);
+        assert_eq!(desk.placed(), [Placed::Gone]);
+        assert_eq!(desk.stands(), [went.stands()]);
+        desk.follow_with(ChangeHead::Local, 1);
+        assert_eq!(desk.placed(), [Placed::At(line(3))]);
+
+        // A second window looks at what is pushed.
+        let mut desk = deleted_here(went);
+        desk.follow(2);
+        assert_eq!(desk.placed(), [Placed::Gone]);
+        assert_eq!(desk.stands(), [went.stands()]);
+
+        // Its worktree goes, with a commit that nobody pushed.
+        let mut desk = deleted_here(went);
+        desk.take(Scene::new().stated(desk.minute, Vec::new()));
+        assert_eq!(desk.placed(), [Placed::Gone]);
+        assert_eq!(desk.stands(), [went.stands()]);
+    }
+}
+
+#[test]
+fn a_delete_stays_when_a_pull_request_appears_at_an_older_commit() {
+    for went in Went::BOTH {
+        let mut desk = Desk::new();
+        desk.commits(LOCAL_HEAD, HERE);
+        // The forge knows no pull request of it any more, so who counts what is pushed is shown what is here.
+        desk.take(Input::Delivered(Scene::new().delivery(Vec::new())));
+        desk.fetched_here(LOCAL_HEAD);
+        desk.delete_line_at(LOCAL_HEAD, 3);
+        if let Went::ToAnAgent = went {
+            desk.send_all();
+        }
+
+        desk.moves_to(NEXT_HEAD, NEW);
+
+        assert_eq!(desk.placed(), [Placed::Gone]);
+        assert_eq!(desk.stands(), [went.stands()]);
+    }
+}
+
+#[test]
+fn a_delete_of_what_is_here_is_done_once_the_agent_commits_and_also_when_i_only_see_its_push() {
+    for went in Went::BOTH {
+        let mut desk = deleted_here(went);
+        desk.commits(NEXT_LOCAL_HEAD, NEW);
+        assert_eq!(desk.stands(), went.once_it_is_done());
+
+        // I look at what is pushed. While the forge is behind, each push says nothing about it.
+        let mut desk = deleted_here(went);
+        desk.follow_with(ChangeHead::Local, 0);
+        desk.checkout_at(NEXT_LOCAL_HEAD, NEW);
+        desk.moves_to(NEXT_HEAD, NEW);
+        assert_eq!(desk.stands(), [went.stands()]);
+        desk.moves_to(NEXT_LOCAL_HEAD, NEW);
+        assert_eq!(desk.stands(), went.once_it_is_done());
+    }
+}
+
+#[test]
+fn a_delete_of_what_was_pushed_is_done_once_the_commit_that_i_look_at_here_is_pushed() {
+    let mut desk = Desk::new();
+    let thread = desk.delete_line_at(HEAD, 2);
+    assert_eq!(thread.of_head, ChangeHead::Pushed);
+    desk.send_all();
+    desk.follow_with(ChangeHead::Local, 1);
+    desk.commits(LOCAL_HEAD, "one();\ntwo();\nthree();\n");
+    assert_eq!(desk.placed(), [Placed::Gone]);
+    assert_eq!(desk.stands(), [Stands::Sent]);
+
+    // The files that I look at stay the same.
+    desk.delivered(LOCAL_HEAD);
+
+    assert_eq!(desk.stands(), [Stands::Resolved]);
+}
+
+#[test]
+fn what_i_write_is_about_the_head_of_whoever_began_to_follow_last_also_when_others_follow_it() {
+    let mut desk = Desk::new();
+    desk.follow_with(ChangeHead::Local, 1);
+    desk.commits(LOCAL_HEAD, HERE);
+    let is_about = |desk: &mut Desk, head| desk.ask(add_at(head, 1)).is_ok();
+    assert!(is_about(&mut desk, LOCAL_HEAD));
+
+    desk.follow(2);
+    assert!(is_about(&mut desk, HEAD));
+
+    // One that goes is no one that began.
+    desk.follow_with(ChangeHead::Local, 2);
+    desk.follow(1);
+    assert!(is_about(&mut desk, LOCAL_HEAD));
 }
 
 #[test]

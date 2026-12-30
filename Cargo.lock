@@ -6223,6 +6223,7 @@ dependencies = [
  "komrade_questions",
  "komrade_questions_conformance",
  "komrade_review",
+ "komrade_review_conformance",
  "komrade_review_diff",
  "komrade_session",
  "komrade_session_conformance",
@@ -6574,6 +6575,7 @@ dependencies = [
 name = "komrade_hq_change"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gpui-component",
  "gpui-pre",
  "komrade_control_api",
@@ -6583,6 +6585,7 @@ dependencies = [
  "komrade_review_api",
  "komrade_review_diff",
  "komrade_workspaces_api",
+ "pulldown-cmark",
 ]
 
 [[package]]
@@ -6658,7 +6661,6 @@ dependencies = [
 name = "komrade_hq_start"
 version = "0.1.0"
 dependencies = [
- "chrono",
  "gpui-component",
  "gpui-pre",
  "komrade_agents",
@@ -6949,6 +6951,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "komrade_review_conformance"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "komrade_kernel",
+ "komrade_review",
+ "komrade_review_diff",
+]
+
+[[package]]
 name = "komrade_review_diff"
 version = "0.1.0"
 dependencies = [
@@ -7001,6 +7013,7 @@ dependencies = [
  "exn",
  "komrade_kernel",
  "komrade_review",
+ "komrade_review_conformance",
  "komrade_review_inbox",
  "tokio",
 ]
@@ -7009,6 +7022,7 @@ dependencies = [
 name = "komrade_review_server"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "chrono",
  "exn",
  "komrade_control_api",
@@ -9817,6 +9831,17 @@ checksum = "4dcd034599e63b970727f70d79e02d62390a4a84f7c6b827c27c46d5ac3fa622"
 dependencies = [
  "ar_archive_writer",
  "cc",
+]
+
+[[package]]
+name = "pulldown-cmark"
+version = "0.13.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
+dependencies = [
+ "bitflags 2.13.2",
+ "memchr",
+ "unicase",
 ]
 
 [[package]]

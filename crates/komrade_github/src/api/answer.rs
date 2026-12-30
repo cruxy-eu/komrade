@@ -10,8 +10,8 @@ use serde_json::Value;
 
 use super::spent::{Answer, RATE_LIMIT_NAME, Spent};
 use super::{
-    AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, OpenPullRequest, Pages,
-    RepositoryName, StackPlace,
+    AskError, CommitChecks, Cursor, FoundPullRequests, ListPage, MergeError, OpenPullRequest,
+    Pages, RepositoryName, StackPlace, StopsMerge,
 };
 
 /// An answer of GitHub as it arrived, with the headers that are read.
@@ -40,8 +40,12 @@ enum UnreadableBody {
     NoRepository { name: String },
 }
 
+const OK: u16 = 200;
 const UNAUTHORIZED: u16 = 401;
 const FORBIDDEN: u16 = 403;
+const NOT_FOUND: u16 = 404;
+/// The head that a merge names is not the one of its pull request.
+const CONFLICT: u16 = 409;
 const TOO_MANY_REQUESTS: u16 = 429;
 
 /// What GitHub calls the error of a rate limit that ran out, in an answer with the status `200`.
@@ -198,6 +202,54 @@ impl Response {
         Answer {
             found: data.map(|data| Said { data, errors }),
             spent,
+        }
+    }
+
+    /// What came of a merge that was asked for at `now`.
+    pub(super) fn merged(
+        &self,
+        now: DateTime<Utc>,
+        wait_when_unsaid: Duration,
+    ) -> Result<(), MergeError> {
+        /// What GitHub says of a merge.
+        #[derive(Deserialize)]
+        struct Merged {
+            merged: bool,
+        }
+        let not_known = |reason: String| MergeError::NotKnown { reason };
+        let refusal = serde_json::from_slice::<GraphError>(&self.body).ok();
+        match self.status {
+            OK => match serde_json::from_slice::<Merged>(&self.body) {
+                Ok(Merged { merged: true }) => Ok(()),
+                Ok(Merged { merged: false }) | Err(_) => {
+                    Err(not_known("GitHub's answer could not be read".into()))
+                }
+            },
+            UNAUTHORIZED => Err(MergeError::NotAsked {
+                error: AskError::NotSignedIn,
+            }),
+            status @ (FORBIDDEN | TOO_MANY_REQUESTS) => {
+                let for_a_limit = status == TOO_MANY_REQUESTS
+                    || refusal.is_some_and(|it| it.names_a_rate_limit());
+                let wait = self.wait(now, wait_when_unsaid, for_a_limit);
+                let no_right = MergeError::Stopped {
+                    by: StopsMerge::NoRight,
+                };
+                Err(wait.map_or(no_right, |error| MergeError::NotAsked { error }))
+            }
+            NOT_FOUND => Err(MergeError::NotThere),
+            CONFLICT => Err(MergeError::AnotherHead),
+            // The repository is called otherwise now. GitHub did nothing, and nobody goes after it with a merge.
+            status if (300..400).contains(&status) => Err(MergeError::Refused {
+                reason: "the repository moved".into(),
+            }),
+            status if (400..500).contains(&status) => Err(MergeError::Refused {
+                reason: refusal.map_or_else(
+                    || format!("it answered {status}"),
+                    |refusal| said(&refusal).to_owned(),
+                ),
+            }),
+            status => Err(not_known(format!("GitHub answered {status}"))),
         }
     }
 
@@ -377,14 +429,64 @@ fn checks(rollup: Rollup) -> CommitChecks {
         rollup.contexts.status_context_counts_by_state,
     ];
     for Count { state, count } in counts.into_iter().flatten().flatten() {
-        let of_this_kind = match state.as_str() {
-            "SUCCESS" | "NEUTRAL" | "SKIPPED" | "COMPLETED" => &mut checks.passed,
-            "IN_PROGRESS" | "PENDING" | "QUEUED" | "WAITING" | "EXPECTED" => &mut checks.running,
-            _ => &mut checks.failed,
+        let of_this_state = match check_state(&state) {
+            CheckState::Passed => &mut checks.passed,
+            CheckState::Running => &mut checks.running,
+            CheckState::Failed => &mut checks.failed,
         };
-        *of_this_kind += count;
+        *of_this_state += count;
     }
     checks
+}
+
+/// How a check stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckState {
+    /// It ended well, or was skipped.
+    Passed,
+    /// It ended any other way.
+    Failed,
+    /// It has not ended.
+    Running,
+}
+
+/// What GitHub means by the `state` of a check run or a status, or by how a check run ended.
+pub(super) fn check_state(state: &str) -> CheckState {
+    match state {
+        "SUCCESS" | "NEUTRAL" | "SKIPPED" | "COMPLETED" => CheckState::Passed,
+        "IN_PROGRESS" | "PENDING" | "QUEUED" | "WAITING" | "EXPECTED" | "REQUESTED" => {
+            CheckState::Running
+        }
+        _ => CheckState::Failed,
+    }
+}
+
+/// What it means that an answer names nothing with the number that was asked for.
+///
+/// # Errors
+///
+/// `errors` say something else than that it is not there, as that the organization wants a sign-on first.
+pub(super) fn nothing_there<T>(errors: &[GraphError]) -> Result<Option<T>, AskError> {
+    /// What GitHub calls the error of a repository or a number that is not there.
+    const NOT_FOUND: &str = "NOT_FOUND";
+
+    let refused = errors
+        .iter()
+        .find(|error| error.kind.as_deref() != Some(NOT_FOUND));
+    match refused {
+        None => Ok(None),
+        Some(error) => Err(AskError::Unreachable {
+            reason: format!("GitHub refused the question: {}", said(error)),
+        }),
+    }
+}
+
+/// The words of `error`, or its kind when they hold a link, which may let whoever has it sign on as me.
+fn said(error: &GraphError) -> &str {
+    if error.message.contains("://") {
+        return error.kind.as_deref().unwrap_or("it does not say why");
+    }
+    &error.message
 }
 
 #[cfg(test)]
@@ -395,7 +497,6 @@ mod tests {
     use super::*;
 
     const WAIT_WHEN_UNSAID: Duration = Duration::from_secs(60);
-    const OK: u16 = 200;
     const HEAD: &str = "1111111111111111111111111111111111111111";
     const NEXT_PAGE: &str = "Y3Vyc29yOjI=";
 
@@ -514,6 +615,82 @@ mod tests {
     fn read(response: &Response, pages: &Pages) -> Result<FoundPullRequests, AskError> {
         let answer = answered(response, pages);
         answer.found.map_err(|error| (*error).clone())
+    }
+
+    #[test]
+    fn what_came_of_a_merge_is_a_case_each() {
+        let merged = |status, body: &str| {
+            let body = body.as_bytes().to_vec();
+            let response = Response {
+                status,
+                body,
+                ..Response::default()
+            };
+            response.merged(now(), WAIT_WHEN_UNSAID)
+        };
+        let not_known = |reason: &str| {
+            Err(MergeError::NotKnown {
+                reason: reason.into(),
+            })
+        };
+        let refused = |reason: &str| {
+            Err(MergeError::Refused {
+                reason: reason.into(),
+            })
+        };
+        let wait = AskError::AskedToWait {
+            until: now() + WAIT_WHEN_UNSAID,
+        };
+        for (status, body, expected) in [
+            (
+                200,
+                r#"{ "sha": "2222", "merged": true, "message": "Merged" }"#,
+                Ok(()),
+            ),
+            (200, "{}", not_known("GitHub's answer could not be read")),
+            (204, "", not_known("GitHub answered 204")),
+            (
+                401,
+                "",
+                Err(MergeError::NotAsked {
+                    error: AskError::NotSignedIn,
+                }),
+            ),
+            (
+                403,
+                r#"{ "message": "Must have push access" }"#,
+                Err(MergeError::Stopped {
+                    by: StopsMerge::NoRight,
+                }),
+            ),
+            (
+                403,
+                r#"{ "message": "You have exceeded a secondary rate limit" }"#,
+                Err(MergeError::NotAsked { error: wait }),
+            ),
+            (307, "", refused("the repository moved")),
+            (404, "", Err(MergeError::NotThere)),
+            (
+                405,
+                r#"{ "message": "Merge queue is required" }"#,
+                refused("Merge queue is required"),
+            ),
+            (
+                405,
+                r#"{ "message": "See https://github.com/a?token=b" }"#,
+                refused("it does not say why"),
+            ),
+            (
+                409,
+                r#"{ "message": "Head branch was modified" }"#,
+                Err(MergeError::AnotherHead),
+            ),
+            (422, "", refused("it answered 422")),
+            // It may have been merged before that.
+            (502, "", not_known("GitHub answered 502")),
+        ] {
+            assert_eq!(merged(status, body), expected, "{status} {body}");
+        }
     }
 
     #[test]

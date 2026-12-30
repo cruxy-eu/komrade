@@ -11,15 +11,17 @@ use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use komrade_github::{
     Answer, AskError, BRANCHES_PER_QUESTION, GitHubApi, HeadBranch, NumberIn, TitlesPage,
+    WholePullRequest,
 };
 use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
-    AskedBecause, ChangeId, FeedError, FeedNews, ForgeAsked, ForgeHost, ForgeItem, ForgeQuestion,
-    FoundTitles, ItemText, MergedBranch, PullRequestFeed, PullRequestId, TitleWords,
+    AskedBecause, ChangeId, ContentError, FeedError, FeedNews, ForgeAsked, ForgeContent, ForgeHost,
+    ForgeItem, ForgeQuestion, FoundTitles, ItemText, MergedBranch, PullRequestContent,
+    PullRequestFeed, PullRequestId, TitleWords,
 };
 use tokio::sync::{Mutex, mpsc, oneshot};
 
-use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, asked, items, merges};
+use crate::feed::{Effect, Event, Feed, GitHubFeedConfig, Question, asked, content, items, merges};
 
 /// GitHub's feed: the open pull requests that I opened and the ones that ask for my review, as GitHub has them.
 ///
@@ -132,6 +134,26 @@ impl PullRequestFeed for GitHubFeed {
     }
 }
 
+impl PullRequestContent for GitHubFeed {
+    async fn content(
+        &self,
+        pull_request: PullRequestId,
+    ) -> exn::Result<ForgeContent, ContentError> {
+        let (answer, answered) = oneshot::channel();
+        // The task runs while the feed lives, so it answers.
+        let _ = self.told.send(Told::Content(pull_request, answer));
+        match answered_by_the_task(answered).await {
+            Ok(content) => content.map_err(Exn::new),
+            Err(error) => {
+                let on_top = ContentError::NotAnswered {
+                    error: (*error).clone(),
+                };
+                Err(error.raise(on_top))
+            }
+        }
+    }
+}
+
 /// What the task answers someone who waits, or that it is gone.
 async fn answered_by_the_task<T: Send + Sync>(
     answered: oneshot::Receiver<Result<T, FeedError>>,
@@ -155,6 +177,8 @@ enum Told {
     Titles(TitleWords, Vec<Repository>, TitlesReply),
     /// Someone waits for the text of what has this number in this repository.
     ItemText(ItemNumber, Repository, TextReply),
+    /// Someone looks at this pull request.
+    Content(PullRequestId, ContentReply),
 }
 
 /// Where the one who asked what was merged from some branches waits.
@@ -168,6 +192,9 @@ type TitlesReply = oneshot::Sender<Result<FoundTitles, FeedError>>;
 
 /// Where the one who asked for a text waits.
 type TextReply = oneshot::Sender<Result<Option<ItemText>, FeedError>>;
+
+/// Where the one who asked what a pull request says in full waits.
+type ContentReply = oneshot::Sender<Result<Result<ForgeContent, ContentError>, FeedError>>;
 
 /// What GitHub answered.
 enum Answered {
@@ -193,6 +220,11 @@ enum Answered {
     ItemText {
         answer: Result<Option<komrade_github::ItemText>, AskError>,
         reply: TextReply,
+    },
+    /// The answer to someone who looks at a pull request.
+    Content {
+        answer: Result<Option<WholePullRequest>, AskError>,
+        reply: ContentReply,
     },
 }
 
@@ -303,6 +335,19 @@ async fn run<G: GitHubApi + 'static>(
                     }
                     continue;
                 }
+                Some(Told::Content(pull_request, answer)) => {
+                    match feed.asked_to_wait(chrono::Utc::now()) {
+                        Some(error) => {
+                            let _ = answer.send(Err(error));
+                        }
+                        None => asked.push(Box::pin(ask_content(
+                            Arc::clone(&asker),
+                            pull_request,
+                            answer,
+                        ))),
+                    }
+                    continue;
+                }
                 None => return,
             },
             Some(answered) = asked.next() => match answered {
@@ -344,6 +389,14 @@ async fn run<G: GitHubApi + 'static>(
                         Err(error) => Err(feed.failed(error)),
                     };
                     let _ = reply.send(text);
+                    continue;
+                }
+                Answered::Content { answer, reply } => {
+                    let content = match answer {
+                        Ok(whole) => Ok(content::content(whole)),
+                        Err(error) => Err(feed.failed(error)),
+                    };
+                    let _ = reply.send(content);
                     continue;
                 }
             },
@@ -512,6 +565,31 @@ async fn ask_item_text<G: GitHubApi>(
     Answered::ItemText { answer, reply }
 }
 
+/// Asks GitHub what `pull_request` says in full, for the one who waits for `reply`.
+async fn ask_content<G: GitHubApi>(
+    asker: Arc<Asker<G>>,
+    pull_request: PullRequestId,
+    reply: ContentReply,
+) -> Answered {
+    let PullRequestId { repository, number } = pull_request;
+    let name = items::name_of(&repository);
+    let answer = asker.github.whole_pull_request(number.get(), &name);
+    let answer = match ItemNumber::new(number.get()) {
+        Ok(number) => {
+            let question = ForgeQuestion::Content { number, repository };
+            let because = AskedBecause::PullRequestLookedAt;
+            asker.answer_to(question, because, answer).await
+        }
+        // Both numbers start at 1.
+        Err(_) => Ok(None),
+    };
+    let answer = answer.map_err(|error| {
+        tracing::warn!(error = ?error, "GitHub did not say what a pull request says in full");
+        (*error).clone()
+    });
+    Answered::Content { answer, reply }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -647,6 +725,14 @@ mod tests {
         ) -> Answer<Option<komrade_github::ItemText>> {
             of_unknown_cost(Ok(None))
         }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
+        }
     }
 
     /// GitHub for a login that `gh` hands out no token for.
@@ -685,6 +771,14 @@ mod tests {
             _number: u64,
             _repository: &RepositoryName,
         ) -> Answer<Option<komrade_github::ItemText>> {
+            signed_out()
+        }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
             signed_out()
         }
     }
@@ -835,6 +929,14 @@ mod tests {
         ) -> Answer<Option<komrade_github::ItemText>> {
             panic!("no text is asked for");
         }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
+        }
     }
 
     /// GitHub that has issue [`NUMBER`] in `acme/widgets`, and lets its login read no other repository.
@@ -905,6 +1007,30 @@ mod tests {
             let text = komrade_github::ItemText("It stops.".into());
             of_unknown_cost(Ok(Some(text)))
         }
+
+        async fn whole_pull_request(
+            &self,
+            number: u64,
+            repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            assert_eq!(repository.to_string(), "acme/widgets");
+            Answer {
+                found: Ok(
+                    (number == NUMBER).then(|| komrade_github::WholePullRequest {
+                        head_commit: "1".repeat(40),
+                        opened_by: None,
+                        opened_at: chrono::DateTime::UNIX_EPOCH,
+                        description: komrade_github::ItemText("It stops.".into()),
+                        checks: komrade_github::HeadChecks::NotSaid,
+                        timeline: komrade_github::Timeline {
+                            entries: Vec::new(),
+                            left_out: 0,
+                        },
+                    }),
+                ),
+                spent: Spent::NotSaid,
+            }
+        }
     }
 
     #[tokio::test]
@@ -957,6 +1083,36 @@ mod tests {
         let feed = GitHubFeed::start(SignedOut, config());
         let refused = feed.item_text(number, widgets).await.unwrap_err();
         assert_eq!(*refused, FeedError::NotSignedIn);
+    }
+
+    fn pull_request(number: u64) -> PullRequestId {
+        PullRequestId {
+            repository: "github.com/acme/widgets".parse().unwrap(),
+            number: komrade_review::PullRequestNumber::new(number).unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_resting_feed_says_what_a_pull_request_says_in_full_and_why_it_does_not() {
+        let feed = GitHubFeed::start(OneIssue, config());
+        let content = feed.content(pull_request(NUMBER)).await.unwrap();
+        assert_eq!(
+            content.description,
+            komrade_review::LongText::whole("It stops.")
+        );
+        let (question, because, _) = asked_next(&feed).await;
+        assert_eq!(because, AskedBecause::PullRequestLookedAt);
+        assert!(
+            matches!(question, ForgeQuestion::Content { number, .. } if number.get() == NUMBER)
+        );
+
+        let none = feed.content(pull_request(NUMBER + 1)).await.unwrap_err();
+        assert_eq!(*none, ContentError::NoPullRequest);
+
+        let feed = GitHubFeed::start(SignedOut, config());
+        let refused = feed.content(pull_request(NUMBER)).await.unwrap_err();
+        let error = FeedError::NotSignedIn;
+        assert_eq!(*refused, ContentError::NotAnswered { error });
     }
 
     fn login_form() -> ChangeId {
@@ -1118,6 +1274,14 @@ mod tests {
             _repository: &RepositoryName,
         ) -> Answer<Option<komrade_github::ItemText>> {
             panic!("no text is asked for");
+        }
+
+        async fn whole_pull_request(
+            &self,
+            _number: u64,
+            _repository: &RepositoryName,
+        ) -> Answer<Option<komrade_github::WholePullRequest>> {
+            panic!("no content is asked for");
         }
     }
 

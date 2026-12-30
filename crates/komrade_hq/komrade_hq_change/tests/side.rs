@@ -2,11 +2,12 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, FileTree, FilesMessage,
-    Fold, FolderPath, Listing, SideNote, Subject, TreeRow,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, FOUND_AT_MOST, FileTree,
+    FilesMessage, Fold, FolderPath, Found, FoundNote, Listing, SideNote, Subject, TreeRow,
 };
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Refusal, RowId, SelectedBy, ShownWorktree, WorkspaceLayout,
+    Attention, ChangeRef, FilePath, Focus, Page, Refusal, RowId, SelectedBy, ShownWorktree, Symbol,
+    WorkspaceLayout,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangedFile, FileMarks, FileStatus, FilesAtHead,
@@ -44,6 +45,7 @@ fn content() -> ChangeMessage {
         revision: Revision::new(1),
         state: ChangeContent {
             files: ChangeFiles::Ready(FilesAtHead {
+                fetched_at: None,
                 head: "1".repeat(40),
                 base: "0".repeat(40),
                 commits: Vec::new(),
@@ -408,4 +410,252 @@ fn the_command_shows_the_files_and_lists_only_the_changed_ones_and_then_every_on
     assert_eq!(change.side().listing, Listing::Changed);
     run(&mut change, ChangeCommand::ToggleListing);
     assert_eq!(change.side().listing, Listing::Files);
+}
+
+fn looks_for(change: &mut ChangeState, words: Option<&str>) -> Vec<ChangeEvent> {
+    change.handle(ChangeInput::LooksFor(words.map(str::to_owned)))
+}
+
+/// The paths of the files that are found, with `!` after one that changed.
+fn found(change: &ChangeState) -> Vec<String> {
+    let files = change.found().files.iter();
+    let files = files.map(|file| match file.is {
+        Found::Changed { .. } => format!("{}!", file.path),
+        Found::Unchanged => file.path.to_string(),
+    });
+    files.collect()
+}
+
+#[test]
+fn a_file_is_found_by_words_in_any_order_the_changed_ones_first_and_both_as_in_the_tree() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    say(&mut change, &gadgets, snapshot(1, listed(&PATHS, 0)));
+    assert_eq!(found(&change), [] as [&str; 0], "I look for none");
+
+    for (words, files) in [
+        (
+            "",
+            &[
+                "old/notes.md!",
+                "src/greeting.rs!",
+                "docs/guide.md",
+                "src/lib.rs",
+                "Cargo.toml",
+                "README.md",
+            ][..],
+        ),
+        ("md", &["old/notes.md!", "docs/guide.md", "README.md"]),
+        ("RS src", &["src/greeting.rs!", "src/lib.rs"]),
+        ("lib src/", &["src/lib.rs"]),
+        ("lib docs", &[]),
+    ] {
+        looks_for(&mut change, Some(words));
+        assert_eq!(found(&change), files, "{words}");
+        assert_eq!(change.found().note, None);
+    }
+
+    looks_for(&mut change, None);
+    assert_eq!(found(&change), [] as [&str; 0]);
+}
+
+#[test]
+fn a_file_whose_name_has_the_words_comes_before_one_whose_folder_does_among_each() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    let paths = [
+        "greeting/lib.rs",
+        "greeting/mod.rs",
+        "notes/lib.rs",
+        "src/greeting.rs",
+        "src/old_greeting.rs",
+        "greetings.toml",
+    ];
+    say(&mut change, &gadgets, snapshot(1, listed(&paths, 0)));
+
+    looks_for(&mut change, Some("greeting"));
+    let names_first = [
+        "src/greeting.rs!",
+        "src/old_greeting.rs",
+        "greetings.toml",
+        "greeting/lib.rs",
+        "greeting/mod.rs",
+    ];
+    assert_eq!(found(&change), names_first);
+    looks_for(&mut change, Some("greeting lib"));
+    assert_eq!(found(&change), ["greeting/lib.rs"]);
+    looks_for(&mut change, Some("notes"));
+    assert_eq!(found(&change), ["old/notes.md!", "notes/lib.rs"]);
+}
+
+#[test]
+fn looking_for_a_file_follows_every_file_and_moves_nothing_until_i_choose_one() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    tab(&mut change, Attention::InFront);
+    run(&mut change, ChangeCommand::ToggleFileTree);
+    let (view, side) = (change.view().clone(), change.side().clone());
+    let keys = change.command_for("x", Focus::Tab);
+
+    let worktrees = vec![gadgets.path.clone()];
+    let events = looks_for(&mut change, Some(""));
+    assert_eq!(events, [ChangeEvent::LooksAtFilesOf { worktrees }]);
+    assert_eq!(found(&change), ["old/notes.md!", "src/greeting.rs!"]);
+    let reading = FoundNote::Side(SideNote::Reading);
+    assert_eq!(change.found().note, Some(reading));
+    say(&mut change, &gadgets, snapshot(1, listed(&PATHS, 2)));
+    assert_eq!(looks_for(&mut change, Some("lib")), []);
+    assert_eq!(found(&change), ["src/lib.rs"]);
+    let left_out = FoundNote::Side(SideNote::LeftOut { files: 2 });
+    assert_eq!(change.found().note, Some(left_out));
+
+    assert_eq!(change.view(), &view);
+    assert_eq!(change.side(), &side);
+    assert_eq!(change.command_for("x", Focus::Tab), keys);
+    assert_eq!(change.options().file_tree, FileTree::Hidden);
+    let worktrees = Vec::new();
+    let events = looks_for(&mut change, None);
+    assert_eq!(events, [ChangeEvent::LooksAtFilesOf { worktrees }]);
+    assert_eq!((change.view(), change.side()), (&view, &side));
+}
+
+/// Runs what the line of the palette for the file at `path` does, and then closes the palette, as the app does.
+fn choose(change: &mut ChangeState, path: &str) -> Vec<ChangeEvent> {
+    let mut offers = change.offers(&Page::FILES).into_iter();
+    let line = offers.find(|line| line.words == path);
+    let command = line.expect("it is found").command;
+    let mut events = run(change, command);
+    events.extend(looks_for(change, None));
+    events
+}
+
+#[test]
+fn a_changed_file_that_i_find_opens_and_any_other_is_selected_in_the_tree_of_every_file() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    tab(&mut change, Attention::InFront);
+    let paths = ["a/b/c.rs", "a/b/d/e.rs", "src/greeting.rs", "src/lib.rs"];
+    say(&mut change, &gadgets, snapshot(1, listed(&paths, 0)));
+    looks_for(&mut change, Some("notes"));
+    let events = choose(&mut change, "old/notes.md");
+    assert!(events.contains(&ChangeEvent::FileChosen), "{events:?}");
+    assert_eq!(change.side().listing, Listing::Changed);
+    assert!(side(&change).contains(&"*1 notes.md!".to_owned()));
+
+    run(&mut change, ChangeCommand::ToggleFileTree);
+    looks_for(&mut change, Some("e.rs"));
+    let events = choose(&mut change, "a/b/d/e.rs");
+    assert!(!events.contains(&ChangeEvent::FileChosen), "{events:?}");
+    assert_eq!(events, [ChangeEvent::OptionsChanged(change.options())]);
+    assert_eq!(change.options().file_tree, FileTree::Shown);
+    assert_eq!(
+        side(&change),
+        [
+            "0 v a/b",
+            "1 v d",
+            "*2 e.rs",
+            "1 c.rs",
+            "0 v old",
+            "1 notes.md!",
+            "0 v src",
+            "1 greeting.rs!",
+            "1 lib.rs",
+        ]
+    );
+}
+
+#[test]
+fn a_click_on_a_file_leaves_every_folder_as_it_was() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    say(&mut change, &gadgets, snapshot(1, listed(&PATHS, 0)));
+    let path = FilePath::new("src/lib.rs");
+    run(&mut change, ChangeCommand::SelectUnchanged { path });
+
+    // Nothing in `src` changed any more: it is expanded only when I did that.
+    let mut nothing = content();
+    if let StreamMessage::Snapshot(snapshot) = &mut nothing
+        && let ChangeFiles::Ready(files) = &mut snapshot.state.files
+    {
+        files.head = "2".repeat(40);
+        files.files.clear();
+    }
+    change.handle(ChangeInput::Content {
+        change: change_of("gadgets"),
+        message: Box::new(nothing),
+    });
+    assert_eq!(
+        side(&change),
+        ["0 > docs", "0 > src", "0 Cargo.toml", "0 README.md"]
+    );
+}
+
+#[test]
+fn a_file_of_one_of_several_repositories_is_found_by_the_name_of_that_too() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let widgets = worktree("widgets", None);
+    let mut change = showing(&[gadgets.clone(), widgets.clone()]);
+    say(&mut change, &gadgets, snapshot(1, listed(&PATHS, 0)));
+    say(&mut change, &widgets, snapshot(1, listed(&PATHS, 0)));
+
+    looks_for(&mut change, Some("greeting"));
+    let both = ["gadgets/src/greeting.rs!", "widgets/src/greeting.rs"];
+    assert_eq!(found(&change), both);
+    looks_for(&mut change, Some("widgets lib"));
+    assert_eq!(found(&change), ["widgets/src/lib.rs"]);
+    choose(&mut change, "widgets/src/lib.rs");
+    let rows = side(&change);
+    let at = rows.iter().position(|row| row == "*2 lib.rs");
+    assert!(at > rows.iter().position(|row| row == "0 v widgets"));
+}
+
+#[test]
+fn the_first_of_many_files_are_listed_and_it_says_that_there_are_more() {
+    let gadgets = worktree("gadgets", None);
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    let paths: Vec<String> = (0..=FOUND_AT_MOST)
+        .map(|at| format!("{at:04}.rs"))
+        .collect();
+    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    say(&mut change, &gadgets, snapshot(1, listed(&paths, 0)));
+
+    looks_for(&mut change, Some("rs"));
+    assert_eq!(found(&change), paths[..FOUND_AT_MOST]);
+    assert_eq!(change.found().note, Some(FoundNote::More));
+    say(&mut change, &gadgets, snapshot(2, listed(&paths[1..], 0)));
+    assert_eq!(found(&change), paths[1..]);
+    assert_eq!(change.found().note, None, "that is all of them");
+}
+
+#[test]
+fn a_file_that_i_find_is_drawn_as_at_the_side_deleted_or_viewed() {
+    let gadgets = worktree("gadgets", Some(change_of("gadgets")));
+    let mut change = showing(std::slice::from_ref(&gadgets));
+    say(&mut change, &gadgets, snapshot(1, listed(&PATHS, 0)));
+    looks_for(&mut change, Some("s"));
+    let drawn = |change: &ChangeState| {
+        let offers = change.offers(&Page::FILES).into_iter();
+        let drawn = offers.map(|line| (line.title, line.symbol.expect("each has one")));
+        drawn.take(3).collect::<Vec<_>>()
+    };
+    let as_it_is = |notes, greeting| {
+        let lib = ("lib.rs".to_owned(), Symbol::File);
+        let notes = ("notes.md".to_owned(), notes);
+        [notes, ("greeting.rs".to_owned(), greeting), lib]
+    };
+    assert_eq!(drawn(&change), as_it_is(Symbol::GoneFile, Symbol::File));
+
+    let mut viewed = content();
+    if let StreamMessage::Snapshot(snapshot) = &mut viewed
+        && let ChangeFiles::Ready(files) = &mut snapshot.state.files
+    {
+        let paths = ["old/notes.md", "src/greeting.rs"];
+        files.marks.viewed = paths.map(str::to_owned).into_iter().collect();
+    }
+    change.handle(ChangeInput::Content {
+        change: change_of("gadgets"),
+        message: Box::new(viewed),
+    });
+    let both_are_viewed = as_it_is(Symbol::ViewedGoneFile, Symbol::ViewedFile);
+    assert_eq!(drawn(&change), both_are_viewed);
 }
