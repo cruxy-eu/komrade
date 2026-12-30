@@ -107,7 +107,8 @@ pub struct Answers {
     pub session: Session,
     /// The sessions next to that one.
     pub others: Vec<Session>,
-    pub fleet: Directory,
+    /// None when the daemon does not say its projects.
+    pub fleet: Option<Directory>,
     pub tree: Tree,
     pub proposed: Result<Proposals, StartWorkspaceError>,
     /// None when no workspace is to be started.
@@ -158,7 +159,7 @@ impl Default for Answers {
         Self {
             session: session_in(Place::Free),
             others: Vec::new(),
-            fleet: empty_fleet(),
+            fleet: Some(empty_fleet()),
             tree: Tree::default(),
             proposed: Ok(Proposals::default()),
             started: None,
@@ -450,7 +451,7 @@ impl FeatureServer for FakeWorkspaces {
 }
 
 /// The fleet, which only says what is declared.
-struct FakeFleet(Arc<Exchange>, Publisher<DirectoryChange>);
+struct FakeFleet(Directory, Publisher<DirectoryChange>);
 
 impl FeatureServer for FakeFleet {
     type Feature = Fleet;
@@ -467,7 +468,7 @@ impl FeatureServer for FakeFleet {
         Ok(Snapshot {
             run: RunId::from_random_bits(1),
             revision: Revision::INITIAL,
-            state: self.0.answers.fleet.clone(),
+            state: self.0.clone(),
         })
     }
 
@@ -648,9 +649,10 @@ impl FakeDaemon {
         served.mount(sessions).unwrap();
         served.prove_with(FakeProofs(Arc::clone(&exchange)));
         served.mount(workspaces).unwrap();
-        served
-            .mount(FakeFleet(Arc::clone(&exchange), Publisher::new()))
-            .unwrap();
+        if let Some(fleet) = &exchange.answers.fleet {
+            let fleet = FakeFleet(fleet.clone(), Publisher::new());
+            served.mount(fleet).unwrap();
+        }
         if exchange.answers.text.is_some() || exchange.answers.unresolved.is_some() {
             let review = FakeReview(Arc::clone(&exchange), Publisher::new());
             served.mount(review).unwrap();
