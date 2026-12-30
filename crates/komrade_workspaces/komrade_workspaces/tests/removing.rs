@@ -60,7 +60,7 @@ fn workspace(address: &str) -> Workspace {
         it.placement = Placement::Machine { machine: laptop() };
         it.repositories = vec![WorkspaceRepository {
             repository: "github.com/acme/platform".parse().expect("a repository"),
-            branches: vec![it.title.parse().expect("a branch")],
+            branches: vec![it.title.as_str().parse().expect("a branch")],
             base: None,
         }];
         it.placed_at = Some(now());

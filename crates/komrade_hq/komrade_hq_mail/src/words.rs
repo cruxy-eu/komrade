@@ -1,7 +1,6 @@
 //! What the window says of the mail, in words.
 
-use chrono::FixedOffset;
-use komrade_hq_shell::{Connection, Timestamp};
+use komrade_hq_shell::{Connection, Timestamp, Zone};
 use komrade_walkie_talkie_api::{Kind, MailText, Message};
 
 use crate::list::Filter;
@@ -114,30 +113,30 @@ pub fn notice(connection: Connection, as_of: Option<&str>) -> Option<String> {
 }
 
 /// A moment in a list at `now`: its time today, its day of the week in the last six days, and its date before that.
-pub fn when(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+pub fn when(at: Timestamp, now: Timestamp, zone: Zone) -> String {
     let format = match days_ago(at, now, zone) {
         ..=0 => "%H:%M",
         1..=6 => "%a",
         _ => "%-d %b",
     };
-    at.with_timezone(&zone).format(format).to_string()
+    zone.at(at).format(format).to_string()
 }
 
 /// The day of a message, which stands over the first one of it.
-pub fn day(at: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+pub fn day(at: Timestamp, now: Timestamp, zone: Zone) -> String {
     match days_ago(at, now, zone) {
         ..=0 => "Today".to_owned(),
         1 => "Yesterday".to_owned(),
-        _ => at.with_timezone(&zone).format("%a %-d %b").to_string(),
+        _ => zone.at(at).format("%a %-d %b").to_string(),
     }
 }
 
-pub fn time(at: Timestamp, zone: FixedOffset) -> String {
-    at.with_timezone(&zone).format("%H:%M").to_string()
+pub fn time(at: Timestamp, zone: Zone) -> String {
+    zone.at(at).format("%H:%M").to_string()
 }
 
-fn days_ago(at: Timestamp, now: Timestamp, zone: FixedOffset) -> i64 {
-    let day = |moment: Timestamp| moment.with_timezone(&zone).date_naive();
+fn days_ago(at: Timestamp, now: Timestamp, zone: Zone) -> i64 {
+    let day = |moment: Timestamp| zone.at(moment).date_naive();
     (day(now) - day(at)).num_days()
 }
 
@@ -152,7 +151,7 @@ mod tests {
     #[test]
     fn a_moment_is_written_by_how_many_days_ago_it_was_in_the_zone_of_the_window() {
         let now = at("2026-12-10T09:00:00Z");
-        let utc = FixedOffset::east_opt(0).unwrap();
+        let utc = Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap());
         let of = |moment| (when(at(moment), now, utc), day(at(moment), now, utc));
         let said = |when: &str, day: &str| (when.to_owned(), day.to_owned());
 
@@ -161,9 +160,21 @@ mod tests {
         assert_eq!(of("2026-12-04T08:00:00Z"), said("Fri", "Fri 4 Dec"));
         assert_eq!(of("2026-12-03T08:00:00Z"), said("3 Dec", "Thu 3 Dec"));
 
-        let two_hours_east = FixedOffset::east_opt(2 * 60 * 60).unwrap();
+        let two_hours_east = Zone::new(|_| chrono::FixedOffset::east_opt(2 * 60 * 60).unwrap());
         let late = at("2026-12-09T23:00:00Z");
         assert_eq!(when(late, now, two_hours_east), "01:00");
+    }
+
+    #[test]
+    fn mail_from_before_the_clocks_changed_has_the_time_and_the_day_of_then() {
+        let brussels = Zone::new(|moment| {
+            let is_summer = moment < "2026-10-25T01:00:00Z".parse::<Timestamp>().unwrap();
+            chrono::FixedOffset::east_opt(if is_summer { 7200 } else { 3600 }).unwrap()
+        });
+        let now = at("2026-10-26T09:00:00Z");
+        assert_eq!(time(at("2026-10-24T12:00:00Z"), brussels), "14:00");
+        let after_midnight = at("2026-10-24T22:30:00Z");
+        assert_eq!(day(after_midnight, now, brussels), "Yesterday");
     }
 
     #[test]

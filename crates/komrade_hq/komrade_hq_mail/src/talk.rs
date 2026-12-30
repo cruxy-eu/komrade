@@ -1,8 +1,8 @@
 //! The messages of a safehouse as a talk: which of them go on from the one before, what is said over the others, and what of
 //! a text is code.
 
-use chrono::{FixedOffset, TimeDelta};
-use komrade_hq_shell::{Names, Timestamp};
+use chrono::TimeDelta;
+use komrade_hq_shell::{Names, Timestamp, Zone};
 use komrade_kernel::{Address, MessageId};
 use komrade_walkie_talkie_api::{KeptMessage, Kind, Message};
 
@@ -36,7 +36,7 @@ pub struct Talk<'a> {
     pub messages: &'a [KeptMessage],
     pub names: &'a Names,
     pub now: Timestamp,
-    pub zone: FixedOffset,
+    pub zone: Zone,
 }
 
 impl Talk<'_> {
@@ -313,7 +313,7 @@ mod tests {
             messages,
             names: &names,
             now: fixtures::as_of() + TimeDelta::days(3),
-            zone: FixedOffset::east_opt(0).unwrap(),
+            zone: Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap()),
         };
         let lines = (0..messages.len()).filter_map(|at| talk.line(at));
         lines.collect()

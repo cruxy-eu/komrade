@@ -2620,6 +2620,101 @@ fn the_button_of_a_refusal_copies_its_command_and_a_second_refusal_takes_its_pla
     assert_eq!(hq.view().toasts.len(), 1);
 }
 
+/// The fixtures, with the row `id` as `row_now` makes it, or without it.
+fn with_the_row(id: &RowId, row_now: impl Fn(Row) -> Option<Row>) -> Input {
+    let StreamMessage::Snapshot(mut snapshot) = fixtures::snapshot() else {
+        panic!("the fixtures are a snapshot");
+    };
+    let mut found = 0;
+    for group in &mut snapshot.state.groups {
+        let rows = std::mem::take(&mut group.rows).into_iter();
+        let now = rows.filter_map(|row| match row.id == id.as_str() {
+            true => {
+                found += 1;
+                row_now(row)
+            }
+            false => Some(row),
+        });
+        group.rows = now.collect();
+    }
+    assert_eq!(found, 1, "the fixtures have the row");
+    Input::Review(StreamMessage::Snapshot(snapshot))
+}
+
+#[test]
+fn show_it_goes_to_the_change_in_whatever_row_and_to_no_other_workspace_when_it_has_none() {
+    use komrade_hq_change::fixtures::{Desk, SendingScene};
+
+    let made_up = fixtures::MadeUp {
+        desk: Desk::that_sends(SendingScene::NotRead),
+        ..Default::default()
+    };
+    let not_sent = || {
+        let mut hq = over_the_fixtures();
+        let sessions = Input::Sessions(fixtures::sessions_at(morning()));
+        hq.handle(sessions, morning());
+        open_changes(&mut hq);
+        let send = Command::Change(ChangeCommand::Send);
+        let effects = hq.handle(Input::Command(send), morning());
+        answered(&mut hq, effects, &made_up);
+        assert_eq!(hq.view().toasts.len(), 1, "the file cannot be read");
+        let row = open(&hq);
+        (hq, row)
+    };
+    let show_it = |hq: &mut Hq, now: Timestamp| {
+        let press = ShellCommand::Toast {
+            id: hq.view().toasts[0].id,
+            command: ToastCommand::Press,
+        };
+        hq.handle(Input::Command(Command::Shell(press)), now)
+    };
+    let later = morning() + TimeDelta::seconds(5);
+
+    let selected = |hq: &Hq| {
+        let mut tiles = hq.view().inbox.groups.iter().flat_map(|it| it.tiles());
+        tiles.find(|it| it.selected).map(|it| it.id.clone())
+    };
+    let another = RowId::new("worktree:/work/acme/gadgets/keep-selection");
+    let go_to_another = |hq: &mut Hq| {
+        let row = another.clone();
+        let select = Command::Inbox(InboxCommand::SelectRow { row });
+        hq.handle(Input::Command(select), later);
+        assert_eq!(open(hq), another);
+    };
+
+    // Its workspace went, and its pull request is listed still.
+    let (mut hq, row) = not_sent();
+    let moved = RowId::new("change:moved");
+    let listed = with_the_row(&row, |row| {
+        let id = moved.as_str().to_owned();
+        Some(Row { id, ..row })
+    });
+    hq.handle(listed, morning());
+    hq.handle(Input::TimePassed, later);
+    go_to_another(&mut hq);
+    show_it(&mut hq, later);
+    assert_eq!(selected(&hq), Some(moved));
+    assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
+    assert!(hq.view().stamps.list.is_some(), "the list is open");
+
+    // Nothing is listed of it.
+    let (mut hq, row) = not_sent();
+    hq.handle(with_the_row(&row, |_| None), morning());
+    hq.handle(Input::TimePassed, later);
+    go_to_another(&mut hq);
+    let before = hq.view().tabs.front().cloned();
+    assert_ne!(before, Some(Tab::Changes));
+    let effects = show_it(&mut hq, later);
+    let reads = |it: &Effect| matches!(it, Effect::MarkRead { .. });
+    assert!(!effects.iter().any(reads), "{effects:?}");
+    assert_eq!(open(&hq), another);
+    assert_eq!(hq.view().tabs.front(), before.as_ref());
+    let [toast] = hq.view().toasts else {
+        panic!("I am told");
+    };
+    assert!(toast.toast.title.ends_with("is not in the list"));
+}
+
 /// Hands `hq` the answers of the fixtures to `effects`, and to what it asks for because of them. Returns what none is
 /// an answer to.
 fn answered(hq: &mut Hq, effects: Vec<Effect>, made_up: &fixtures::MadeUp) -> Vec<Effect> {

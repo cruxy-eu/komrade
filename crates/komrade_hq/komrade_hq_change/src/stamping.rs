@@ -58,8 +58,8 @@ pub(crate) struct Stamping {
     agents: Option<Agents>,
     /// The session that I picked to send those of a row to.
     to: BTreeMap<RowId, SessionId>,
-    /// The comments whose file could not be read when their change was to be sent.
-    hold_up: BTreeMap<ChangeRef, HoldsUp>,
+    /// The numbers of the comments whose file could not be read when their change was to be sent, so nothing of it was.
+    hold_up: BTreeMap<ChangeRef, u32>,
     /// The changes of which I was told that something may be on its way.
     not_sure: BTreeMap<ChangeRef, LastSeen>,
     /// The one of them that I want to see in the list, until its row is in front.
@@ -72,15 +72,6 @@ pub(crate) struct Stamping {
 enum LastSeen {
     NotOnItsWay,
     OnItsWay,
-}
-
-/// A comment whose file could not be read, so nothing of its change was sent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct HoldsUp {
-    /// The row that I sent it from.
-    row: RowId,
-    /// Its number.
-    comment: u32,
 }
 
 /// What I selected, or the marked line, as a stamp would be on it.
@@ -500,8 +491,9 @@ impl Stamping {
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
         refusals: &mut Refusals,
+        gone: &BTreeSet<ChangeRef>,
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered(&answer, refusals) else {
+        let Some(asked) = self.drafting.answered(&answer, refusals, gone) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -525,7 +517,7 @@ impl Stamping {
                 let goes = history.goes;
                 let which = named_in_a_step(&self.heard, &asks, &other);
                 let reason = words::of_the_stamp(which, &words::not_written(&why));
-                let stands = refusals.of_writing(history, &why);
+                let stands = refusals.of_writing(history, &why, gone);
                 refusals.wrote(history, Err(&why));
                 return vec![match stands {
                     InTheWay::ForNow => {
@@ -591,9 +583,7 @@ impl Stamping {
                 self.hold_up.remove(&change);
             }
             Err(NotWritten::Refused(DraftError::NotPlaced { comment })) => {
-                let (row, comment) = (sends.row().clone(), *comment);
-                self.hold_up
-                    .insert(change.clone(), HoldsUp { row, comment });
+                self.hold_up.insert(change.clone(), *comment);
             }
             Ok(_) | Err(_) => {}
         }
@@ -730,35 +720,32 @@ impl Stamping {
         })
     }
 
-    /// I want to see what a toast about `about` says, and that is of this row.
-    pub(crate) fn shows(&mut self, about: &ToastSubject) -> Option<RowId> {
-        let mut held = self.hold_up.iter();
-        let (change, it) = held.find(|(change, _)| about_sending(change) == *about)?;
+    /// I want to see what a toast about `about` says, and that is of this change.
+    pub(crate) fn shows(&mut self, about: &ToastSubject) -> Option<ChangeRef> {
+        let mut held = self.hold_up.keys();
+        let change = held.find(|change| about_sending(change) == *about)?;
         self.shows = Some(change.clone());
-        Some(it.row.clone())
+        self.shows.clone()
     }
 
-    /// Opens the list at what I want to see, when that is on the changes of `row`, which is in front.
-    pub(crate) fn open_what_i_want_to_see(&mut self, row: Option<&RowId>) {
-        let wanted = self.shows.as_ref().and_then(|it| self.hold_up.get(it));
-        let Some(HoldsUp { row: of, comment }) = wanted.filter(|it| Some(&it.row) == row).cloned()
-        else {
+    /// Opens the list at what I want to see, when that is on one of `changes`, those of `row`, which is in front.
+    pub(crate) fn open_what_i_want_to_see(&mut self, row: &RowId, changes: &[ChangeRef]) {
+        let Some(change) = self.shows.take_if(|it| changes.contains(it)) else {
             return;
         };
-        let Some(change) = self.shows.take() else {
+        let Some(comment) = self.hold_up.get(&change).copied() else {
             return;
         };
         let thread = self.thread_of(&change, comment);
-        self.open_the_list(of);
+        self.open_the_list(row.clone());
         if let (Some(listed), Some(thread)) = (&mut self.listed, thread) {
             listed.be_at(ListAt::Thread { change, thread });
         }
     }
 
-    /// I go to `row`. What I wanted to see on another one stays closed.
-    pub(crate) fn goes_to(&mut self, row: Option<&RowId>) {
-        let wanted = self.shows.as_ref().and_then(|it| self.hold_up.get(it));
-        if wanted.map(|it| &it.row) != row {
+    /// I go to a row with `changes`. What I wanted to see on another one stays closed.
+    pub(crate) fn goes_to(&mut self, changes: &[ChangeRef]) {
+        if self.shows.as_ref().is_some_and(|it| !changes.contains(it)) {
             self.want_to_see_nothing();
         }
     }
@@ -852,7 +839,7 @@ impl Stamping {
             name: name.clone(),
             threads: self.heard.get(change).map_or(&nothing, Heard::shown),
             files: files.clone(),
-            holds_up: self.hold_up.get(change).map(|it| it.comment),
+            holds_up: self.hold_up.get(change).copied(),
         });
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);

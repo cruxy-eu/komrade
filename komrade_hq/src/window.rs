@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use chrono::{FixedOffset, Local, Offset, TimeDelta, Utc};
+use chrono::{Local, Offset, TimeDelta, Utc};
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
@@ -26,7 +26,7 @@ use komrade_hq_questions::ui::QuestionsPane;
 use komrade_hq_questions::{Filter, ItemId, Look, QuestionsInput};
 use komrade_hq_shell::{
     Area, Clock, DragCommand, Focus, Page, PaneView, Panel, Refusal, Room, Screen, ShellCommand,
-    ShownToast, Tab, TabCommand, ToastButton, ToastCommand, ToastTone,
+    ShownToast, Tab, TabCommand, ToastButton, ToastCommand, ToastTone, Zone,
 };
 use komrade_hq_start::StartCommand;
 use komrade_hq_start::ui::StartPane;
@@ -379,10 +379,14 @@ impl HqWindow {
             code_width: px(0.),
             _subscriptions: subscriptions,
             _inputs: None,
-            _minutes: cx.spawn(async move |this, cx| {
+            _minutes: cx.spawn_in(window, async move |this, cx| {
                 loop {
                     cx.background_executor().timer(MINUTE).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    let looks = this.update_in(cx, |this, window, cx| {
+                        cx.notify();
+                        this.wake_when_due(window, cx);
+                    });
+                    if looks.is_err() {
                         return;
                     }
                 }
@@ -598,6 +602,15 @@ impl HqWindow {
             });
             (at, task)
         });
+    }
+
+    /// Tells the state that time passed when that is due by the clock. A timer stands still while the machine sleeps, so the
+    /// one that waits for that moment may have long to go.
+    fn wake_when_due(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Utc::now();
+        if self.hq.wakes_at().is_some_and(|at| at <= now) {
+            self.arrive(Input::TimePassed, now, window, cx);
+        }
     }
 
     /// Does what the state asks.
@@ -1033,9 +1046,9 @@ fn other_names(keystroke: &Keystroke) -> Vec<String> {
     typed.unwrap_or_default().names(held)
 }
 
-/// The zone of this machine now, in which the window writes a moment.
-fn zone() -> FixedOffset {
-    Local::now().offset().fix()
+/// The zone of this machine, in which the window writes a moment.
+fn zone() -> Zone {
+    Zone::new(|moment| moment.with_timezone(&Local).offset().fix())
 }
 
 /// Lies over what is drawn in its parent and has `pressed` done for a press on any of that, which then gets the press too.
@@ -1574,6 +1587,35 @@ mod tests {
         assert_eq!(in_the_field.as_ref(), "1 of them, j");
     }
 
+    #[gpui::test]
+    fn a_question_for_later_is_back_a_minute_after_the_machine_woke_when_its_hour_is_over(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_keystrokes("g b");
+        cx.run_until_parked();
+        let later =
+            |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.view().questions.later);
+        cx.update(|_, cx| {
+            hq.update(cx, |hq, _| {
+                let an_hour_ago =
+                    Utc::now() - komrade_hq_questions::LATER_IS - TimeDelta::seconds(1);
+                let command = komrade_hq_questions::QuestionsCommand::Later;
+                let command = Input::Command(Command::Questions(command));
+                hq.hq.handle(command, an_hour_ago);
+                // The timer stood still with the machine.
+                let at = hq.hq.wakes_at().expect("it comes back");
+                assert!(at <= Utc::now());
+                hq.wakes = Some((at, Task::ready(())));
+            });
+        });
+        assert_eq!(later(&mut cx), 1);
+        cx.executor().advance_clock(MINUTE);
+        cx.run_until_parked();
+        assert_eq!(later(&mut cx), 0);
+    }
+
     /// Turns the wheel over the question to the next one.
     fn turns_to_the_next(cx: &mut VisualTestContext) {
         cx.simulate_event(ScrollEvent {
@@ -1651,6 +1693,16 @@ mod tests {
         });
         let back = (Some(0), "not yet".to_owned());
         assert_eq!(at_and_in_the_field(&hq, &mut cx), back);
+    }
+
+    /// Says something where the clocks of this machine change alone.
+    #[test]
+    fn a_moment_is_written_with_the_offset_that_this_machine_had_then() {
+        for moment in ["2026-01-15T12:00:00Z", "2026-07-15T12:00:00Z"] {
+            let moment: chrono::DateTime<Utc> = moment.parse().unwrap();
+            let here = moment.with_timezone(&Local).naive_local();
+            assert_eq!(zone().at(moment).naive_local(), here);
+        }
     }
 
     /// Where what is about to leave has little room, and where it has much.

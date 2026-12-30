@@ -235,7 +235,7 @@ pub(crate) fn workspace(listed: &core::ListedWorkspace) -> api::Workspace {
     let kept = &listed.workspace;
     api::Workspace {
         address: kept.parts().address.clone(),
-        title: kept.parts().title.clone(),
+        title: kept.parts().title.as_str().to_owned(),
         prompt: kept.parts().prompt.clone(),
         placement: match &kept.parts().placement {
             core::Placement::Anywhere => api::Placement::Anywhere,
@@ -731,7 +731,7 @@ pub(crate) fn end_error(error: core::EndWorkspaceError) -> api::EndWorkspaceErro
 
 pub(crate) fn rename_error(error: core::RenameWorkspaceError) -> api::RenameWorkspaceError {
     use api::RenameWorkspaceError as Wire;
-    use core::RenameWorkspaceError as Core;
+    use core::{RenameWorkspaceError as Core, WorkspaceTitleError};
     match error {
         Core::NoWorkspace { workspace } => Wire::UnknownWorkspace { workspace },
         Core::NotLoaded { project } => Wire::NotLoaded { project },
@@ -740,9 +740,13 @@ pub(crate) fn rename_error(error: core::RenameWorkspaceError) -> api::RenameWork
             reason: error.reason,
         },
         Core::Unreadable { workspace, reason } => Wire::Unreadable { workspace, reason },
-        Core::NoTitle => Wire::NoTitle,
-        Core::TitleTooLong { length, longest } => Wire::TitleTooLong { length, longest },
-        Core::ControlCharacter { title } => Wire::ControlCharacter { title },
+        Core::NoTitle { error } => match error {
+            WorkspaceTitleError::Empty => Wire::NoTitle,
+            WorkspaceTitleError::TooLong { length, longest } => {
+                Wire::TitleTooLong { length, longest }
+            }
+            WorkspaceTitleError::ControlCharacter { title } => Wire::ControlCharacter { title },
+        },
         Core::NotKept { workspace, error } => Wire::NotKept {
             workspace,
             reason: error.reason,

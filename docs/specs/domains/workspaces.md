@@ -496,7 +496,7 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Field | Meaning |
 |---|---|
 | Name | Its name in its project, with its folders. |
-| Title | What it is about, in a few words. It starts as its prompt, shortened, or as its name when it was adopted, and I may change it. `komrade workspace show` says it, `komrade workspace list` does when it is not the name, and words of it find the workspace. HQ and the picker [show the name](changes.md#what-the-workspaces-state). |
+| Title | What it is about, in a few words. It starts as its prompt, shortened, or as its name when it was adopted, and I may change it. One that I type is a line of 60 characters at most, without a control character. One that was kept before that was so is still read. `komrade workspace show` says it, `komrade workspace list` does when it is not the name, and words of it find the workspace. HQ and the picker [show the name](changes.md#what-the-workspaces-state). |
 | Prompt | What it was started with. Absent for an adopted workspace. |
 | Repositories | The repositories it touches, each with the branches of its stack, and the branch that the lowest one was started from when that was not the default branch. |
 | Placement and binding | What it asked for, and the machine it was bound to. |
