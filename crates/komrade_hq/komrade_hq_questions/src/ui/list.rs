@@ -67,7 +67,7 @@ pub(super) fn list(
                 .child("Hotline"),
         )
         .child(filters(view, theme, run).px(px(8.)).pt(px(4.)))
-        .children(faults_in_lines(view, theme).map(|it| it.px(px(18.)).pt(px(8.))))
+        .children(faults_in_lines(view, around, theme).map(|it| it.px(px(18.)).pt(px(8.))))
         .child(
             div()
                 .id("questions")
@@ -144,22 +144,26 @@ pub(super) fn later(count: usize, is_at: bool, theme: &Theme, run: &Run) -> Stat
 }
 
 /// What I should know of the list that no row of it says.
-fn faults(view: &QuestionsView) -> Vec<String> {
+fn faults(view: &QuestionsView, around: &Around) -> Vec<String> {
+    let (now, zone) = (around.clock.now, around.clock.zone);
+    let is_as_of = view.is_as_of();
+    let is_as_of = is_as_of.map(|since| words::is_as_of(since, now, zone));
     let not_kept = view.not_kept.as_deref().map(words::is_not_kept);
     // Without a row the place of the question says it.
     let not_read = view.not_read.clone().filter(|_| !view.rows.is_empty());
     let not_read = not_read.map(|reason| format!("{} {reason}", words::NOT_READ));
     let unreadable = words::unreadable(view.unreadable);
-    not_kept
+    is_as_of
         .into_iter()
+        .chain(not_kept)
         .chain(not_read)
         .chain(unreadable)
         .collect()
 }
 
 /// The same under each other, if there is any.
-pub(super) fn faults_in_lines(view: &QuestionsView, theme: &Theme) -> Option<Div> {
-    let faults = faults(view);
+pub(super) fn faults_in_lines(view: &QuestionsView, around: &Around, theme: &Theme) -> Option<Div> {
+    let faults = faults(view, around);
     let lines = div()
         .flex_none()
         .flex()

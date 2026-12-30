@@ -301,6 +301,10 @@ pub enum NotKnown {
     NotSaidYet,
     /// The daemon does not serve them.
     NotServed,
+    /// No daemon is heard since then. What was open is so still, as far as anybody knows, and what came since is not known.
+    NotHeard {
+        since: Timestamp,
+    },
 }
 
 /// Whether anybody keeps what is decided.
@@ -423,6 +427,16 @@ enum Said {
     Open(Vec<OpenQuestion>),
 }
 
+/// Whether what was said to be open is so now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Daemon {
+    #[default]
+    IsHeard,
+    IsAway {
+        since: Timestamp,
+    },
+}
+
 /// How the rows of what is open are made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Listing {
@@ -435,6 +449,24 @@ impl QuestionsView {
     pub fn place_of_the_selected(&self) -> Option<usize> {
         let selected = self.selected.as_ref()?;
         self.rows.iter().position(|it| it.question.id == *selected)
+    }
+
+    /// Why the silence cannot be said where it would stand, with no question that I am at. What came since and what is for
+    /// later stand there all the same.
+    pub fn instead_of_the_silence(&self) -> Option<NotKnown> {
+        let is_silent = self.filter == Filter::Open
+            && self.selected.is_none()
+            && self.came == 0
+            && !self.is_at_later;
+        self.not_known.filter(|_| is_silent)
+    }
+
+    /// Since when no daemon is heard, for a line over what is shown. Where the silence would stand, that says it.
+    pub fn is_as_of(&self) -> Option<Timestamp> {
+        match self.not_known? {
+            NotKnown::NotHeard { since } if self.instead_of_the_silence().is_none() => Some(since),
+            NotKnown::NotHeard { .. } | NotKnown::NotSaidYet | NotKnown::NotServed => None,
+        }
     }
 }
 
@@ -460,6 +492,7 @@ struct Changing {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct QuestionsState {
     said: Said,
+    daemon: Daemon,
     /// What the daemon says, once its stream is open.
     followed: Option<api::OpenQuestions>,
     open: OpenRows,
@@ -547,11 +580,13 @@ impl QuestionsState {
         };
         match input {
             QuestionsInput::Said(message) => {
+                self.daemon = Daemon::IsHeard;
                 events.extend(self.nobody_reads(&message));
                 self.follow(message);
                 events.extend(self.hears_what_waits(now));
             }
             QuestionsInput::Open(open) => {
+                self.daemon = Daemon::IsHeard;
                 self.said = Said::Open(open);
                 events.extend(self.hears_what_waits(now));
             }
@@ -598,7 +633,13 @@ impl QuestionsState {
                 }
                 None => {}
             },
-            QuestionsInput::Away => events.extend(self.tells(AnswersInput::Away, now)),
+            QuestionsInput::Away => {
+                // Each try that fails says it again.
+                if self.daemon == Daemon::IsHeard {
+                    self.daemon = Daemon::IsAway { since: now };
+                }
+                events.extend(self.tells(AnswersInput::Away, now));
+            }
             QuestionsInput::Came { question, outcome } => {
                 let came = AnswersInput::Came { question, outcome };
                 events.extend(self.tells(came, now));
@@ -1064,10 +1105,10 @@ impl QuestionsState {
                     return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
                 }
                 let is_at_none = self.filter == Filter::Open && self.open.selected().is_none();
-                if is_at_none && self.view.not_known.is_none() {
-                    if self.view.came == 0 {
-                        return Some(Wants::Event(QuestionsEvent::Done));
-                    }
+                if is_at_none && self.view.came == 0 && self.view.not_known.is_none() {
+                    return Some(Wants::Event(QuestionsEvent::Done));
+                }
+                if is_at_none && self.view.came > 0 {
                     self.open.go_to_the_first();
                     if self.shown == Shown::List {
                         self.look = Look::WithTheQuestion;
@@ -1220,6 +1261,10 @@ impl QuestionsState {
             (Listing::Anew, _) if !self.is_typing() => self.open.anew(now, &self.mine),
             (Listing::Anew | Listing::GoesOn, _) => self.open.go_on(now, &self.mine),
         }
+        let not_known = not_known.or(match self.daemon {
+            Daemon::IsHeard => None,
+            Daemon::IsAway { since } => Some(NotKnown::NotHeard { since }),
+        });
         let over = |id: &ItemId| match id {
             ItemId::Question(id) => self.followed.as_ref()?.over(id),
             ItemId::Terminal { .. } => None,

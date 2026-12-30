@@ -53,11 +53,21 @@ pub(super) fn screen(
                 centred(row, answering.as_ref(), name, scrolled, around, theme, run)
             }
             .into_any_element(),
-            None => no_question(view, theme, run).size_full().into_any_element(),
+            None => no_question(view, around, theme, run)
+                .size_full()
+                .into_any_element(),
         };
         div().absolute().left_0().w_full().h_full().child(shown)
     };
     let here = card(view.selected.as_ref(), "question", &pane.question);
+    let is_as_of = view.is_as_of().map(|since| {
+        div()
+            .flex_none()
+            .px(px(LIGHTS + 8.))
+            .text_size(px(12.))
+            .text_color(theme.orange)
+            .child(words::is_as_of(since, around.clock.now, around.clock.zone))
+    });
     div()
         .size_full()
         .flex()
@@ -84,6 +94,7 @@ pub(super) fn screen(
                 .children(answered_last(view, around, theme, run)),
         )
         .child(bars(view, theme, run))
+        .children(is_as_of)
         .child(
             div()
                 .id("briefing")

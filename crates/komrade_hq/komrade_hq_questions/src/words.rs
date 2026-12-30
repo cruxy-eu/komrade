@@ -458,11 +458,24 @@ pub fn time(at: Timestamp, zone: FixedOffset) -> String {
 }
 
 /// That nobody can say that nothing is open, and a quieter line under it.
-pub fn not_known(what: NotKnown) -> (&'static str, &'static str) {
+pub fn not_known(what: NotKnown, now: Timestamp, zone: FixedOffset) -> (&'static str, String) {
     match what {
-        NotKnown::NotSaidYet => ("Asking what waits for you…", ""),
-        NotKnown::NotServed => ("This daemon does not serve questions yet.", ""),
+        NotKnown::NotSaidYet => ("Asking what waits for you…", String::new()),
+        NotKnown::NotServed => ("This daemon does not serve questions yet.", String::new()),
+        NotKnown::NotHeard { since } => (
+            "No daemon answers now.",
+            format!(
+                "Whether something waits for you is not known since {}.",
+                moment(since, now, zone)
+            ),
+        ),
     }
+}
+
+/// That no daemon is heard since `since`, over what was known then.
+pub fn is_as_of(since: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
+    let since = moment(since, now, zone);
+    format!("No daemon answers now. This is as of {since}.")
 }
 
 /// How many came since nothing was open any more.

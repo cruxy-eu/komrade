@@ -3018,6 +3018,27 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
     assert_eq!(hq.view().questions.leaves, None);
 }
 
+#[test]
+fn the_hotline_and_the_briefing_say_no_silence_while_no_daemon_answers() {
+    for place in ["h", "b"] {
+        let made_up = &mut fixtures::MadeUp::default();
+        let mut hq = Hq::new();
+        hq.handle(Input::WindowOpened, morning());
+        hq.handle(says_open(&[]), morning());
+        keys(&mut hq, &["g", place], morning(), made_up);
+        let not_known = |hq: &Hq| hq.view().questions.not_known;
+        assert_eq!(not_known(&hq), None, "{place}");
+
+        hq.handle(Input::QuestionsEnded, noon());
+        assert!(not_known(&hq).is_some(), "{place}");
+        hq.handle(Input::QuestionsRefused(Refusal::Unreachable), noon());
+        assert!(not_known(&hq).is_some(), "{place}");
+
+        hq.handle(says_open(&[]), noon());
+        assert_eq!(not_known(&hq), None, "{place}");
+    }
+}
+
 /// The same, of which `over` ended without an answer.
 fn says_over(ids: &[&str], over: &str) -> Input {
     let mut said = says_open(ids);

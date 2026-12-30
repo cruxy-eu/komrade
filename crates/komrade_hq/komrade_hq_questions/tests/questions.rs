@@ -182,6 +182,50 @@ fn enter_goes_back_from_the_silence_and_not_while_nobody_says_what_is_open() {
 }
 
 #[test]
+fn nobody_says_that_nothing_waits_while_the_daemon_is_away() {
+    let mut state = with(Vec::new());
+    assert_eq!(state.view().not_known, None);
+
+    state.handle(QuestionsInput::Away, at(5));
+    state.handle(QuestionsInput::Away, at(6));
+    let not_heard = Some(NotKnown::NotHeard { since: at(5) });
+    assert_eq!(state.view().instead_of_the_silence(), not_heard);
+    assert_eq!(state.view().is_as_of(), None, "it is said once");
+    let enter = does(&mut state, QuestionsCommand::GoOn);
+    assert_eq!(enter, [], "it is no silence to go back from");
+
+    state.handle(QuestionsInput::Open(Vec::new()), at(9));
+    assert_eq!(state.view().not_known, None);
+    let enter = does(&mut state, QuestionsCommand::GoOn);
+    assert_eq!(enter, [QuestionsEvent::Done]);
+}
+
+#[test]
+fn questions_stay_while_the_daemon_is_away_and_say_of_when_they_are() {
+    let mut state = with(vec![asked("a", 1), asked("b", 2)]);
+    state.handle(QuestionsInput::Away, at(5));
+    assert_eq!(rows(&state), ["a", "b"].map(id));
+    assert_eq!(selected(&state), Some(id("a")));
+    assert_eq!(state.view().is_as_of(), Some(at(5)));
+    assert_eq!(state.view().instead_of_the_silence(), None);
+
+    state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(9));
+    assert_eq!(state.view().is_as_of(), None);
+}
+
+#[test]
+fn what_came_into_the_silence_can_be_gone_to_while_the_daemon_is_away() {
+    let mut state = with(Vec::new());
+    state.handle(QuestionsInput::Open(vec![asked("a", 1)]), at(0));
+    state.handle(QuestionsInput::Away, at(5));
+    assert_eq!((selected(&state), state.view().came), (None, 1));
+    assert_eq!(state.view().instead_of_the_silence(), None);
+
+    assert_eq!(does(&mut state, QuestionsCommand::GoOn), []);
+    assert_eq!(selected(&state), Some(id("a")));
+}
+
+#[test]
 fn what_is_decided_has_a_place_of_its_own_and_i_come_back_to_the_question_that_i_was_at() {
     let mut state = with(vec![asked("a", 1), asked("b", 2)]);
     does(&mut state, QuestionsCommand::Next);
@@ -303,4 +347,24 @@ fn a_day_is_said_as_i_would() {
     assert_eq!(day("2026-12-22T10:00:00Z"), "22 December 2026");
     let time = |at: &str| words::time(at.parse().unwrap(), zone);
     assert_eq!(time("2026-12-29T07:52:00Z"), "08:52");
+}
+
+#[test]
+fn a_daemon_that_is_away_since_yesterday_is_said_with_the_day() {
+    let zone = FixedOffset::east_opt(3600).unwrap();
+    let now = "2026-12-29T14:00:00Z".parse().unwrap();
+    let as_of = |at: &str| words::is_as_of(at.parse().unwrap(), now, zone);
+    assert_eq!(
+        as_of("2026-12-29T07:52:00Z"),
+        "No daemon answers now. This is as of 08:52."
+    );
+    let since = "2026-12-28T10:00:00Z".parse().unwrap();
+    let not_heard = words::not_known(NotKnown::NotHeard { since }, now, zone);
+    assert_eq!(
+        not_heard,
+        (
+            "No daemon answers now.",
+            "Whether something waits for you is not known since 28 Dec 11:00.".to_owned()
+        )
+    );
 }
