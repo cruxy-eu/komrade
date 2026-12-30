@@ -802,23 +802,29 @@ impl Draft {
             if let ThenAnswer::One(id, answer) = then {
                 outputs.push(Output::AnswerDraft { id, answer });
             }
-        } else if self.log.check().is_ok() {
-            outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
-            self.saving = Some(Saving {
-                before,
-                places,
-                placed_in: self.placing.range.clone(),
-                then,
-            });
-        } else {
-            // Nobody could read it after a restart, so nothing is done.
+            return;
+        }
+        // Nobody could read such a log after a restart, so nothing is done.
+        if let Err(error) = self.log.check() {
             let change = before.change().clone();
             (self.log, self.placing.places) = (before, places);
+            outputs.push(Output::ReviewLogNotOne {
+                change: change.clone(),
+                error,
+            });
             if let ThenAnswer::One(id, _) = then {
                 let answer = Err(DraftError::NotSaved { change });
                 outputs.push(Output::AnswerDraft { id, answer });
             }
+            return;
         }
+        outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
+        self.saving = Some(Saving {
+            before,
+            places,
+            placed_in: self.placing.range.clone(),
+            then,
+        });
     }
 
     fn saved(

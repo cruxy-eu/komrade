@@ -3,15 +3,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use komrade_agents::{AgentCli, ConversationId};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
     Answer, AskedBy, Called, Caller, Conversation, EndAllError, EndTerminalError, FoundTerminal,
     Input, KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept,
     RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
-    SessionStoreError, Sessions, SessionsEvent, Show, Sight, StartSession, StartTerminal,
-    StartedBy, TerminalName, TerminalState, TerminalWindow, Ticket,
+    SessionStoreError, Sessions, SessionsEvent, SetMainSessionError, Show, Sight, StartSession,
+    StartTerminal, StartedBy, TerminalName, TerminalState, TerminalWindow, Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -1422,4 +1422,177 @@ fn the_main_session_of_a_workspace_is_the_first_one_that_an_agent_ran_in() {
     );
     assert_eq!(main(&[&second, &shell]), ["claude-2 in komrade/fix-inbox"]);
     assert!(main(&[&shell, &free]).is_empty());
+}
+
+/// The session `id` of `komrade/fix-inbox`, which started that many minutes after [`now`].
+fn in_fix_inbox(id: &str, started: i64) -> Session {
+    Session {
+        name: Some(name(id)),
+        place: workspace("komrade/fix-inbox"),
+        created_at: now() + TimeDelta::minutes(started),
+        ..session(id, &format!("komrade/fix-inbox/{id}"))
+    }
+}
+
+fn main_of(records: &[Session]) -> Option<String> {
+    let addresses = sessions(records, &[]).addresses(BTreeSet::new());
+    addresses
+        .mains
+        .into_values()
+        .next()
+        .map(|id| id.to_string())
+}
+
+/// What `request` comes to at `at`: the record that is kept, when one is, and the answer.
+fn carried_out(
+    records: &[Session],
+    request: Request,
+    at: DateTime<Utc>,
+) -> (Option<Session>, Vec<Output>) {
+    let mut sessions = sessions(records, &[]);
+    let ticket = Ticket(1);
+    let outputs = sessions.handle(Input::Asked { ticket, request }, at);
+    let [Output::Save { session, .. }] = &outputs[..] else {
+        return (None, outputs);
+    };
+    let session = session.clone();
+    let result = Ok(());
+    let outputs = sessions.handle(Input::Saved { ticket, result }, at);
+    (Some(session), outputs)
+}
+
+#[test]
+fn an_older_shell_that_begins_its_first_agent_does_not_take_the_mail_of_its_workspace() {
+    let begins = |session: &Session, conversation: &str, minutes| {
+        let request = Request::KeepConversation {
+            id: session.id.clone(),
+            conversation: Conversation {
+                cli: AgentCli::Claude,
+                id: ConversationId::new(conversation).unwrap(),
+            },
+        };
+        let at = now() + TimeDelta::minutes(minutes);
+        carried_out(std::slice::from_ref(session), request, at)
+            .0
+            .unwrap()
+    };
+    let (older, newer) = (in_fix_inbox("older", 0), in_fix_inbox("newer", 1));
+
+    let newer = begins(&newer, "5d1f0a6e-0000-4000-8000-000000000001", 2);
+    let older = begins(&older, "5d1f0a6e-0000-4000-8000-000000000002", 3);
+    let both = [older.clone(), newer.clone()];
+    assert_eq!(main_of(&both), Some("newer".to_owned()));
+
+    let another = begins(&newer, "5d1f0a6e-0000-4000-8000-000000000003", 4);
+    assert_eq!(
+        another.first_agent_at, newer.first_agent_at,
+        "the first one"
+    );
+    // A record that does not say when: its start stands in, also once another agent runs.
+    let from_before = Session {
+        first_agent_at: None,
+        ..newer
+    };
+    let again = begins(&from_before, "5d1f0a6e-0000-4000-8000-000000000004", 9);
+    assert_eq!(again.first_agent_at, Some(from_before.created_at));
+}
+
+#[test]
+fn the_session_that_i_named_last_is_the_main_one_also_without_an_agent() {
+    let names = |records: &[Session], id: &str, at| {
+        let request = Request::SetMain { id: id.into() };
+        carried_out(records, request, at)
+    };
+    let with_an_agent = Session {
+        first_agent_at: Some(now()),
+        ..in_fix_inbox("claude", 0)
+    };
+    let mut records = [
+        with_an_agent,
+        in_fix_inbox("one", 1),
+        in_fix_inbox("two", 2),
+    ];
+    assert_eq!(main_of(&records), Some("claude".to_owned()));
+
+    let (one, outputs) = names(&records, "one", now());
+    records[1] = one.unwrap();
+    assert_eq!(main_of(&records), Some("one".to_owned()));
+    let named = SessionsEvent::MainSessionNamed {
+        session: records[1].clone(),
+        address: "one@komrade/fix-inbox".parse().unwrap(),
+    };
+    assert_eq!(outputs[0], Output::Event(named));
+
+    // The clock was set back meanwhile.
+    let (two, _) = names(&records, "two", now() - TimeDelta::hours(1));
+    records[2] = two.unwrap();
+    assert_eq!(main_of(&records), Some("two".to_owned()));
+
+    assert_eq!(main_of(&records[..2]), Some("one".to_owned()), "two ended");
+    assert_eq!(main_of(&records[..1]), Some("claude".to_owned()));
+}
+
+#[test]
+fn a_session_that_is_not_there_or_in_no_workspace_is_not_named() {
+    let free = Session {
+        place: Place::Free,
+        path: "/tmp".into(),
+        ..in_fix_inbox("free", 0)
+    };
+    for (id, refused) in [
+        (
+            "free",
+            SetMainSessionError::InNoWorkspace { id: "free".into() },
+        ),
+        ("gone", SetMainSessionError::NotKnown { id: "gone".into() }),
+    ] {
+        let request = Request::SetMain { id: id.into() };
+        let (kept, outputs) = carried_out(std::slice::from_ref(&free), request, now());
+        assert_eq!(kept, None);
+        let answer = Answer::MainNamed(Err(refused));
+        assert_eq!(
+            outputs,
+            [Output::Answer {
+                ticket: Ticket(1),
+                answer
+            }]
+        );
+    }
+}
+
+#[test]
+fn naming_the_last_one_again_wins_over_one_whose_record_could_not_be_read_then() {
+    let names = |records: &[Session], id: &str, minutes| {
+        let request = Request::SetMain { id: id.into() };
+        let at = now() + TimeDelta::minutes(minutes);
+        carried_out(records, request, at).0.unwrap()
+    };
+    let (one, two) = (in_fix_inbox("one", 0), in_fix_inbox("two", 0));
+    let one = names(&[one, two.clone()], "one", 1);
+    let two = names(&[one.clone(), two], "two", 2);
+
+    let again = names(std::slice::from_ref(&one), "one", 3);
+
+    assert_eq!(main_of(&[again, two]), Some("one".to_owned()));
+}
+
+#[test]
+fn the_first_agent_stays_the_first_one_when_the_clock_is_set_back() {
+    let first = Session {
+        first_agent_at: Some(now()),
+        ..in_fix_inbox("first", 0)
+    };
+    let request = Request::KeepConversation {
+        id: "later".into(),
+        conversation: Conversation {
+            cli: AgentCli::Claude,
+            id: ConversationId::new("5d1f0a6e-0000-4000-8000-000000000001").unwrap(),
+        },
+    };
+    let records = [first.clone(), in_fix_inbox("later", 0)];
+
+    let later = carried_out(&records, request, now() - TimeDelta::hours(1));
+
+    let both = [first, later.0.unwrap()];
+    assert_eq!(main_of(&both), Some("first".to_owned()));
 }

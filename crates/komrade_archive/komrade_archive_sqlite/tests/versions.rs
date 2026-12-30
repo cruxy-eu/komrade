@@ -20,9 +20,11 @@ use turso::{Builder, Connection};
 /// What takes the tables of an archive back from each version to the one before it, the newest first. A new step of the
 /// schema is a new line here, and no test needs to know of it.
 const BACK_FROM: &[(i64, &[&str])] = &[
+    // It says that a document may hold more.
+    (18, &[]),
     (17, &["DROP TABLE review_kept_diffs"]),
     (16, &["DROP TABLE review_known_content"]),
-    // It says that a document may hold more.
+    // The same as 18.
     (15, &[]),
     // It changed nothing that is there.
     (14, &[]),

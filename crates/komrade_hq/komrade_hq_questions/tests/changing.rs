@@ -88,6 +88,7 @@ fn sessions(places: Vec<Place>) -> QuestionsInput {
         started_at: at(-1000),
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     });
     let state = SessionList {
         sessions: sessions.collect(),

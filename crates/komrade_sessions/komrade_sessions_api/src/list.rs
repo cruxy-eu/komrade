@@ -52,6 +52,26 @@ pub struct Session {
     /// session starts again. A session that had none has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<Conversation>,
+    /// Whether it is the main session of its workspace. The answer of an operation that ended it says what it was.
+    #[serde(default, skip_serializing_if = "SessionRole::is_other")]
+    pub role: SessionRole,
+}
+
+/// What a session is in its workspace: `"main"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SessionRole {
+    /// It gets the mail that is addressed to the workspace.
+    Main,
+    #[default]
+    #[serde(other)]
+    Other,
+}
+
+impl SessionRole {
+    fn is_other(&self) -> bool {
+        *self == Self::Other
+    }
 }
 
 /// A moment, in UTC: `2026-12-23T09:15:00Z`.

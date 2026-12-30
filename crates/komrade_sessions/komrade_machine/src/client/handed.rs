@@ -71,6 +71,18 @@ pub enum RenameSessionError {
 }
 
 #[derive(thiserror::Error, Debug)]
+pub enum SetMainSessionError {
+    #[error("the sessions could not be read: {reason}")]
+    NotLoaded { reason: String },
+    #[error("the session was not named the main one: {error}")]
+    Refused {
+        error: komrade_session::SetMainSessionError,
+    },
+    #[error("the session was not named the main one: {reason}")]
+    NotAnswered { reason: String },
+}
+
+#[derive(thiserror::Error, Debug)]
 pub enum EndSessionError {
     #[error("the sessions could not be read: {reason}")]
     NotLoaded { reason: String },
@@ -309,6 +321,33 @@ pub(in crate::client) async fn rename<C: Context>(
             reason: NotAnswered::other(&answer).reason,
         }),
         Err(error) => Err(RenameSessionError::NotAnswered {
+            reason: error.reason,
+        }),
+    }
+}
+
+#[tracing::instrument(skip_all, fields(%id))]
+pub(in crate::client) async fn set_main<C: Context>(
+    ctx: &C,
+    places: Places,
+    id: SessionId,
+) -> Result<ChangedSession, SetMainSessionError> {
+    let mut run =
+        Run::load_in(ctx, places)
+            .await
+            .map_err(|error| SetMainSessionError::NotLoaded {
+                reason: error.reason,
+            })?;
+    match run.ask(Request::SetMain { id }).await {
+        Ok(Answer::MainNamed(Ok(session))) => Ok(ChangedSession {
+            session,
+            sessions: run.sessions,
+        }),
+        Ok(Answer::MainNamed(Err(error))) => Err(SetMainSessionError::Refused { error }),
+        Ok(answer) => Err(SetMainSessionError::NotAnswered {
+            reason: NotAnswered::other(&answer).reason,
+        }),
+        Err(error) => Err(SetMainSessionError::NotAnswered {
             reason: error.reason,
         }),
     }

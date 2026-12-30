@@ -92,6 +92,7 @@ The sketch shows the shape of the interface, not its final names.
 | `NoteSaidAgain` | Notes when a forge said again what is kept of a pull request, and writes none of it. |
 | `RemoveKnownContent` | Removes what a forge said of a pull request that is no more among the last ones. |
 | `ListReviewLogs` | Says which review logs are kept, once more, when that could not be read at the start: once the store answers again, or with a refresh. |
+| `ReviewLogNotOne` | Says why a log was not saved that nobody could read again. That is a fault of review, and the server logs it. |
 | `NoteReviewLogGone`, `EmptyReviewLog` | Notes since when the change of a log is gone, or that it is back, and empties the log of one that is gone for good, whose last numbers stay. |
 | `LoadDiff`, `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
 | `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |

@@ -520,6 +520,8 @@ impl Answers {
         let is_held = |it: &MyAnswer| matches!(it.is, AnswerIs::Held(_));
         self.all.get(&question).filter(|it| is_held(it))?;
         match said {
+            // It was asked for the answer before, and this one is for a question that is over.
+            LookedUp::IsOver if self.is_another(&question) => None,
             LookedUp::IsOver if !self.known.waits.contains(&question) => self.drops(question, None),
             LookedUp::IsOver | LookedUp::IsNotOver => None,
             LookedUp::NotSaid => {
@@ -1263,6 +1265,24 @@ mod tests {
         ));
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Dropped));
         assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 907), []);
+    }
+
+    #[test]
+    fn what_the_decision_log_says_late_does_not_drop_the_answer_that_takes_the_place_of_another() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        waits(&mut answers, &[], 3);
+        let question = id("a");
+        let looks_up = AnswersEvent::LooksUp { question };
+        assert_eq!(passes(&mut answers, 8), [looks_up]);
+
+        let question = id("a");
+        does(&mut answers, AnswerCommand::TakeBack { question }, 9);
+        changes(&mut answers, 10);
+        let another = is(&answers, "a");
+        assert!(matches!(another, Some(AnswerIs::Held(_))));
+        assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 11), []);
+        assert_eq!(is(&answers, "a"), another);
     }
 
     #[test]

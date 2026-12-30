@@ -120,6 +120,8 @@ pub enum Kind {
     WorkspaceWithdrawn,
     SessionStarted,
     SessionEnded,
+    /// I named it the main session of its workspace.
+    MainSessionNamed,
     /// Its agent is blocked, done, failed or gone. That it works or is idle is no entry.
     SessionStatusChanged {
         from: AgentStatus,

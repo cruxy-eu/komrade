@@ -5,10 +5,11 @@
 //! and the edge comes back with how that went, under the ticket of the request.
 //! What it holds between two inputs is read through its views, which change nothing.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use komrade_agent_status::{AgentStatusChange, Conversation};
 use komrade_kernel::{AskedBy, SessionAddress, SessionId, SessionName, WorkspaceAddress};
 
@@ -169,6 +170,8 @@ pub enum Request {
     Start(Box<StartSession>),
     /// Give a session another name in its place, and its terminal the name that follows.
     Rename { id: SessionId, name: SessionName },
+    /// Name a session the main one of its workspace, in place of the one that it is now.
+    SetMain { id: SessionId },
     /// End a session: forget it, and end its terminal last.
     End {
         id: SessionId,
@@ -317,6 +320,7 @@ pub enum Answer {
     ShellsEnded(Result<(), EndShellsError>),
     Started(Result<Session, StartSessionError>),
     Renamed(Result<Session, RenameSessionError>),
+    MainNamed(Result<Session, SetMainSessionError>),
     Ended(Result<Session, EndSessionError>),
     Forgotten(Result<Vec<Session>, ForgetSessionsError>),
     /// Every session that ended.
@@ -393,6 +397,14 @@ pub enum SessionsEvent {
     },
     /// Another conversation of its agent is kept with it, so it may be the main session of its workspace now.
     ConversationKept { id: SessionId },
+    /// I named it the main session of the workspace in its address.
+    MainSessionNamed {
+        session: Session,
+        address: SessionAddress,
+    },
+    /// The records of others cannot be read than before: one became unreadable, or can be read again. So another session may
+    /// be the main one of its workspace.
+    RecordsReadable,
     /// These are in another place now, and so have another address. It is not kept yet of each of them.
     SessionsPlaced { ids: Vec<SessionId> },
     /// Its agent stopped, waits for me or is gone, with the address that it has now. What its agent did before the
@@ -659,6 +671,16 @@ pub enum OrphanSessionError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SetMainSessionError {
+    #[error("no session has the ID `{id}`")]
+    NotKnown { id: SessionId },
+    #[error("the session `{id}` has no address in a workspace")]
+    InNoWorkspace { id: SessionId },
+    #[error("the session `{id}` could not be kept: {reason}")]
+    NotSaved { id: SessionId, reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeepConversationError {
     #[error("no session has the ID `{id}`")]
     NotKnown { id: SessionId },
@@ -736,6 +758,10 @@ enum About {
     },
     Orphan {
         session: Session,
+    },
+    SetMain {
+        session: Session,
+        address: SessionAddress,
     },
     KeepConversation {
         id: SessionId,
@@ -921,17 +947,20 @@ impl Sessions {
         )
     }
 
-    /// What every session is called now, and which one is the main one of each workspace: the one that was started first,
-    /// of those with an address there that an agent ran in. Those of the `kept` that are not among the records could not
-    /// be read.
+    /// What every session is called now, and which one is the main one of each workspace, of those with an address there: the
+    /// one that I named last, and else the one that an agent ran in first. Those of the `kept` that are not among the
+    /// records could not be read.
     pub fn addresses(&self, mut kept: BTreeSet<SessionId>) -> SessionAddresses {
         let mut addresses = SessionAddresses::default();
         let mut in_order: Vec<_> = self.records.iter().collect();
-        in_order.sort_by_key(|it| (it.created_at, &it.id));
+        in_order.sort_by_key(|it| {
+            let first = (Reverse(it.main_since), it.had_an_agent_since());
+            (first, it.created_at, &it.id)
+        });
         for session in in_order {
             let address = self.address_of(session);
             if let Some(address) = &address
-                && session.conversation.is_some()
+                && (session.main_since.is_some() || session.had_an_agent_since().is_some())
             {
                 let mains = &mut addresses.mains;
                 mains
@@ -1124,6 +1153,7 @@ impl Sessions {
             } => self.open_shell(directory, &names, show),
             Request::EndShells { directory } => self.end_shells(&directory),
             Request::Start(start) => self.start(*start, now),
+            Request::SetMain { id } => self.set_main(id, now),
             Request::Rename { id, name } => self.rename(&id, name),
             Request::End {
                 id,
@@ -1141,7 +1171,7 @@ impl Sessions {
             Request::KeepPlaces => self.keep_places(),
             Request::Orphan { id } => self.orphan(&id),
             Request::KeepConversation { id, conversation } => {
-                self.keep_conversation(id, conversation)
+                self.keep_conversation(id, conversation, now)
             }
         };
         match planned {
@@ -1417,6 +1447,8 @@ impl Sessions {
             name: own_name,
             owner: start.owner,
             conversation: None,
+            first_agent_at: None,
+            main_since: None,
         };
         let mut steps = vec![
             Step::Save(session.clone()),
@@ -1644,13 +1676,52 @@ impl Sessions {
         ))
     }
 
-    fn keep_conversation(&self, id: SessionId, conversation: Conversation) -> Plan {
+    fn set_main(&self, id: SessionId, now: DateTime<Utc>) -> Plan {
+        let named = |result| Plan::answer(Answer::MainNamed(result));
+        let Some(session) = self.record(&id) else {
+            return named(Err(SetMainSessionError::NotKnown { id }));
+        };
+        let Some(address) = self.address_of(session) else {
+            return named(Err(SetMainSessionError::InNoWorkspace { id }));
+        };
+        // Also when it is the last one named already: one that was named after it may be a record that cannot be read now.
+        let session = Session {
+            main_since: Some(self.next_moment_there(session, |it| it.main_since, now)),
+            ..session.clone()
+        };
+        let step = Step::Save(session.clone());
+        Plan::steps(Pending::of(About::SetMain { session, address }, [step]))
+    }
+
+    /// `now`, or right after the latest `moment` of the sessions where `session` is, when the clock was set back since.
+    fn next_moment_there(
+        &self,
+        session: &Session,
+        moment: impl Fn(&Session) -> Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> DateTime<Utc> {
+        let place = self.place_of(session);
+        let there = self.records.iter().filter(|it| self.place_of(it) == place);
+        let latest = there.filter_map(moment).max();
+        latest.map_or(now, |latest| now.max(latest + TimeDelta::microseconds(1)))
+    }
+
+    fn keep_conversation(
+        &self,
+        id: SessionId,
+        conversation: Conversation,
+        now: DateTime<Utc>,
+    ) -> Plan {
         let kept = |result| Plan::answer(Answer::ConversationKept(result));
         match self.record(&id) {
             None => kept(Err(KeepConversationError::NotKnown { id })),
             Some(session) if session.conversation.as_ref() == Some(&conversation) => kept(Ok(())),
             Some(session) => {
+                let first_agent_at = session.had_an_agent_since().unwrap_or_else(|| {
+                    self.next_moment_there(session, Session::had_an_agent_since, now)
+                });
                 let session = Session {
+                    first_agent_at: Some(first_agent_at),
                     conversation: Some(conversation),
                     ..session.clone()
                 };
@@ -1955,6 +2026,13 @@ impl About {
                 outputs
             }
             About::Orphan { session } => vec![answer(Answer::Orphaned(Ok(session)))],
+            About::SetMain { session, address } => vec![
+                Output::Event(SessionsEvent::MainSessionNamed {
+                    session: session.clone(),
+                    address,
+                }),
+                answer(Answer::MainNamed(Ok(session))),
+            ],
             About::KeepConversation { id } => vec![
                 Output::Event(SessionsEvent::ConversationKept { id }),
                 answer(Answer::ConversationKept(Ok(()))),
@@ -2112,6 +2190,13 @@ impl About {
                 outputs
             }
             (about @ About::KeepPlaces { .. }, _) => about.succeeded(ticket),
+            (About::SetMain { session, .. }, _) => {
+                let error = SetMainSessionError::NotSaved {
+                    id: session.id,
+                    reason,
+                };
+                vec![answer(Answer::MainNamed(Err(error)))]
+            }
             (About::KeepConversation { id }, _) => {
                 let error = KeepConversationError::NotSaved { id, reason };
                 vec![answer(Answer::ConversationKept(Err(error)))]

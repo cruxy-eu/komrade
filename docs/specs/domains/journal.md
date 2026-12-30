@@ -80,6 +80,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `workspace-placed` | fact | The workspace, the placement asked, the machine it was bound to | `komrade_workspaces`, at the hub |
 | `workspace-adopted`, `workspace-withdrawn`, `workspace-archived`, `workspace-removed` | fact | The workspace, its machine | `komrade_workspaces`, at the hub |
 | `session-started`, `session-ended` | fact | The session, its agent CLI and model when it has one | `komrade_session`, on the machine |
+| `main-session-named` | fact | The session that I named the main one of its workspace | `komrade_session`, on the machine |
 | `session-status-changed` | fact | The session, the status it left, the status it took, what it waits for when it is blocked, and when it became so, as the agent said it | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
 | `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |

@@ -909,6 +909,14 @@ impl SessionsContext for Opening {
         Err(komrade_sessions_client::RenameSessionError::UnknownSession)
     }
 
+    async fn set_main(
+        &self,
+        _: SessionId,
+    ) -> Result<komrade_sessions_client::Session, komrade_sessions_client::SetMainSessionError>
+    {
+        Err(komrade_sessions_client::SetMainSessionError::UnknownSession)
+    }
+
     async fn end(
         &self,
         _: AskedBy,
@@ -1056,6 +1064,7 @@ fn serve_sessions(
                 started_at: nine(),
                 agent: None,
                 conversation: None,
+                role: komrade_sessions_client::SessionRole::Other,
             })
             .collect(),
         ..komrade_sessions_server::SessionsSeen::default()

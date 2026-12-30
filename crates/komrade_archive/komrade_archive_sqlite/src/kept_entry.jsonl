@@ -10,6 +10,7 @@
 {"kind":"workspace-withdrawn"}
 {"kind":"session-started"}
 {"kind":"session-ended"}
+{"kind":"main-session-named"}
 {"kind":{"session-status-changed":{"from":"working","to":"done","became_at":"2024-10-04T00:00:00.123456789Z"}}}
 {"kind":{"message-sent":{"to":"tom","of":"note"}}}
 {"kind":{"message-handed-over":{"to":"tom"}}}

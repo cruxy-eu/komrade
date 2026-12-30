@@ -208,6 +208,7 @@ mod tests {
             started_at: "2026-12-23T09:15:00Z".parse().unwrap(),
             agent: None,
             conversation: None,
+            role: komrade_sessions_client::SessionRole::Other,
         }
     }
 

@@ -686,6 +686,7 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 15 | [What I have seen of a change and which files I viewed](#marks-of-a-change), in the document of its marks. No table changed: a build from before would read such a document and write it back without them. |
 | 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
 | 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
+| 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
   A step is one transaction with the version it leads to, so a step that fails, or a daemon that is killed, leaves the version before it, whole.
@@ -729,6 +730,7 @@ No `archive.db` may stay then: a later komrade that finds one never looks at `wo
   What is in it may still be saved, and only I know what it is worth.
 - **A file that is no database keeps the daemon from starting**, and it says which file that is.
   So does damage where [the journal](journal.md#retention) is kept.
+  So does damage in the list of its tables, which is on the first pages of the file: from version 17 on it takes more than one.
 - **Damage elsewhere is met by whoever reads there**, who hears that the file is damaged.
   The rest of the archive goes on.
 - **What is damaged is not asked for again and again.**

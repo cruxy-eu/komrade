@@ -140,6 +140,7 @@ fn kind(kind: &core::Kind) -> api::Kind {
         core::Kind::WorkspaceWithdrawn => api::Kind::WorkspaceWithdrawn,
         core::Kind::SessionStarted => api::Kind::SessionStarted,
         core::Kind::SessionEnded => api::Kind::SessionEnded,
+        core::Kind::MainSessionNamed => api::Kind::MainSessionNamed,
         core::Kind::SessionStatusChanged {
             from,
             to,
@@ -322,6 +323,7 @@ mod tests {
             ),
             (core::Kind::SessionStarted, api::Kind::SessionStarted),
             (core::Kind::SessionEnded, api::Kind::SessionEnded),
+            (core::Kind::MainSessionNamed, api::Kind::MainSessionNamed),
             (
                 core::Kind::SessionStatusChanged {
                     from: core::AgentStatus::Working,
