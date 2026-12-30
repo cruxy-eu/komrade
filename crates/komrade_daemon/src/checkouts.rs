@@ -212,7 +212,7 @@ pub(crate) struct LivingSession {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Checkout {
     pub(crate) path: PathBuf,
-    /// What it has checked out. None when HEAD is detached.
+    /// What it has checked out, or the branch that is rebased in it. None when HEAD is detached for anything else.
     pub(crate) branch: Option<String>,
     /// The git directory of its clone, when git can read it.
     pub(crate) clone: Option<PathBuf>,
@@ -224,7 +224,7 @@ impl Checkout {
         let git = GitoxideBackend::open(Some(&path.to_path_buf()), HashMap::new()).ok();
         Self {
             path: path.to_path_buf(),
-            branch: match git.as_ref().map(GitoxideBackend::checked_out) {
+            branch: match git.as_ref().map(GitoxideBackend::worked_on) {
                 Some(Ok(branch)) => branch,
                 _ => last,
             },
@@ -1044,6 +1044,46 @@ mod tests {
 
         reporter.work().await;
         until(&reporter, &on("main", &clone)).await;
+    }
+
+    /// Writes `text` to the one file of `directory`, and commits it.
+    fn commit_text(directory: &Path, text: &str) {
+        std::fs::write(directory.join("notes"), text).unwrap();
+        git(directory, &["add", "notes"]);
+        git(directory, &["commit", "--quiet", "-m", text]);
+    }
+
+    #[test]
+    fn a_rebase_that_stops_is_still_on_its_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let clone = dir.path().canonicalize().unwrap().join("main");
+        clone_at(&clone);
+        let worktree = dir.path().canonicalize().unwrap().join("login");
+        let path = worktree.to_str().unwrap();
+        git(
+            &clone,
+            &["worktree", "add", "--quiet", "-b", "fix/login", path],
+        );
+        commit_text(&clone, "theirs");
+        commit_text(&worktree, "mine");
+        let branch = |path: &Path| Checkout::at(path, None).branch;
+        let stops = |args: &[&str]| {
+            let stopped = komrade_git::command::run_git_at(&worktree, args);
+            assert!(stopped.is_err(), "both wrote the same file");
+        };
+
+        for way in ["--merge", "--apply"] {
+            stops(&["rebase", way, "main"]);
+            assert_eq!(branch(&worktree).as_deref(), Some("fix/login"), "{way}");
+            assert_eq!(branch(&clone).as_deref(), Some("main"), "{way}");
+            git(&worktree, &["rebase", "--abort"]);
+        }
+
+        // One that began on no branch is on none.
+        git(&worktree, &["switch", "--quiet", "--detach"]);
+        assert_eq!(branch(&worktree), None);
+        stops(&["rebase", "main"]);
+        assert_eq!(branch(&worktree), None);
     }
 
     /// Takes sets until one has these heads. The system may tell of what was written just before the watch began.

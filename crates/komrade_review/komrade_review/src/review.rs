@@ -1714,14 +1714,20 @@ impl Review {
         !self.stated.is_empty() && sources.all(|it| it.looked() == Looked::Everywhere)
     }
 
-    /// The forges that did not say in this run which pull requests are open, or cannot be asked now.
+    /// When each forge last said which pull requests are open, unless that was not in this run or it cannot be asked now.
     /// What was kept of one does not count: a pull request may have been opened since.
-    fn unheard_forges(&self) -> BTreeSet<ForgeHost> {
-        let unheard = self.known.iter().filter(|(host, known)| {
-            let status = self.status(host, known);
-            !matches!((status, self.started), (SourceStatus::Current { at }, Some(started)) if at >= started)
+    fn heard_forges(&self) -> BTreeMap<ForgeHost, Option<Timestamp>> {
+        let heard = self.known.iter().map(|(host, known)| {
+            let at = match (self.status(host, known), self.started) {
+                (SourceStatus::Current { at }, Some(started)) if at >= started => Some(at),
+                (
+                    SourceStatus::Current { .. } | SourceStatus::Waiting | SourceStatus::Old { .. },
+                    _,
+                ) => None,
+            };
+            (host.clone(), at)
         });
-        unheard.map(|(host, _)| host.clone()).collect()
+        heard.collect()
     }
 
     /// Notes which changes are gone with what is kept of each, its marks and its review log, and lets go of what is kept for
@@ -1753,7 +1759,7 @@ impl Review {
                 true => Looked::Everywhere,
                 false => Looked::NotEverywhere,
             },
-            unheard: self.unheard_forges(),
+            forges: self.heard_forges(),
         }
     }
 

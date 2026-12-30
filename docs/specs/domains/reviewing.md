@@ -129,6 +129,8 @@ The marks of a change go when the change has been gone for `review.keep_marks`, 
 - **The days count from the moment that review could tell.**
   Review notes it with the marks, and takes it away when the change is known again.
   A change that left while no daemon ran is noted in the next run, unless its marks hold an earlier moment.
+- **Nothing goes before the forge has answered once more after the days are over**, because a pull request may have been opened again since it last did.
+  Where the repository has no forge, the days alone count.
 - **My [review log](#review-log) goes by the same rule**, since neither can be had again.
 - **Review looks at the time when it handles an input**, and sets no timer for it.
 
