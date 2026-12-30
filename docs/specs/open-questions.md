@@ -108,7 +108,7 @@ This is one sans-IO function, so it is cheap to change once it is used.
 #### A worktree whose record names two repositories
 
 A workspace that is itself a worktree has [one repository](domains/workspaces.md), and one that is adopted today gets at most one.
-Nothing refuses a record of such a workspace with two, and the check of the stores keeps one like that.
+Nothing refuses a record of such a workspace with two.
 
 **Recommendation: refuse it as [a record that cannot be read](domains/workspaces.md#a-record-that-cannot-be-read), once it is known that no komrade wrote one.**
 So the first step is to look at what adopting a worktree wrote in every version that kept workspaces.
