@@ -44,6 +44,7 @@ pub struct Handed {
 /// The mailbox of its holder: each message to them that is unread, in the order in which they were kept, and what its last requests were handed.
 ///
 /// A message with no entry was read, so a mailbox that cannot be read is never taken for an empty one.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Mailbox {
     holder: Holder,

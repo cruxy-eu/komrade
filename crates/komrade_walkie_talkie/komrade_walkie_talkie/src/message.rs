@@ -224,6 +224,7 @@ impl Reader {
 /// A thread: the messages that answer one another, in the order in which they were kept.
 ///
 /// It has at least one, and each later one answers an earlier one.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Safehouse {
     first: Message,

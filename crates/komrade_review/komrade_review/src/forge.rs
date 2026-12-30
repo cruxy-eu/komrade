@@ -19,6 +19,7 @@ use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, Timestamp};
 /// It holds one delivery, whole, each pull request once, and none of a repository on another host.
 /// Next to it, it holds what was merged from the branches that checkouts have or that someone asked
 /// about, which no delivery names any more.
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KnownPullRequests {
     host: ForgeHost,

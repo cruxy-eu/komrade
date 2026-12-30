@@ -45,6 +45,12 @@ fn root(arguments: &TokenStream, item: &TokenStream) -> Result<TokenStream, Erro
         }
         Data::Union(_) => return Err(Error::new_spanned(name, "a root is a struct")),
     };
+    if fields.is_empty() {
+        return Err(Error::new_spanned(
+            name,
+            format!("a root keeps something, and `{name}` has no field"),
+        ));
+    }
     let Fields::Named(fields) = fields else {
         return Err(Error::new_spanned(
             name,
@@ -125,10 +131,10 @@ mod tests {
 
     #[test]
     fn what_is_no_struct_with_named_fields_is_refused() {
-        let unnamed = refusal("a root names its fields: write `struct Basket { … }`");
-
-        assert_eq!(added(quote! { struct Basket(Vec<String>); }), unnamed);
-        assert_eq!(added(quote! { struct Basket; }), unnamed);
+        assert_eq!(
+            added(quote! { struct Basket(Vec<String>); }),
+            refusal("a root names its fields: write `struct Basket { … }`")
+        );
         assert_eq!(
             added(quote! { enum Basket { Empty } }),
             refusal(
@@ -140,6 +146,15 @@ mod tests {
             added(quote! { union Basket { a: u8 } }),
             refusal("a root is a struct")
         );
+    }
+
+    #[test]
+    fn a_struct_without_a_field_is_refused_in_each_form() {
+        let empty = refusal("a root keeps something, and `Basket` has no field");
+
+        assert_eq!(added(quote! { struct Basket; }), empty);
+        assert_eq!(added(quote! { struct Basket(); }), empty);
+        assert_eq!(added(quote! { struct Basket {} }), empty);
     }
 
     #[test]

@@ -11,6 +11,7 @@ description = "The fleet directory, sans-IO: the machines of the fleet and the p
 memory = []
 
 [dependencies]
+ddd.workspace = true
 komrade_kernel.workspace = true
 thiserror.workspace = true
 

@@ -153,19 +153,19 @@ It says so in its `Cargo.toml`, with the name of the feature without `komrade_`:
 domain = "sessions"
 ```
 
+`komrade_agents` lives beside `crates/komrade_sessions/`, and this line makes it a crate of the sessions.
+
 It names the domain crates of its own domain, `komrade_kernel`, `komrade_text`, `kibernetika_apimachinery` and `komrade_ddd`, and no other crate of the workspace.
 It does not name `komrade_control_api`, although that is vocabulary too: a core does not know how it is asked, and its `_server` turns an operation into an input.
 
-The directory of each feature holds at least one domain crate, and the `_server` of the feature names its core: every one that no other domain crate of the feature depends on.
+The directory of each feature holds at least one domain crate, and the `_server` of the feature names its core or what stands on it: every domain crate that no other one of the feature depends on, which for review is the inbox.
 An `_api` and a `_client` name none, and HQ no other than [the layers](#layers) say.
 The [`boundaries` check](../guidelines/checks.md) holds all of that.
-The daemon, the archive and the binaries but HQ may name any domain crate, and an adapter the core of its feature.
+The daemon, the archive and the binaries but HQ may name any domain crate, and an adapter those of its feature.
 
-An aggregate root is marked `#[ddd::aggregate]`, and does not compile with a field that is `pub`.
-So what is outside its core changes it through its methods alone, and makes it again through its constructor.
-[`komrade_ddd`](crates/shared.md) says what else the mark refuses.
-
-`komrade_agents` lives beside `crates/komrade_sessions/`, and this line makes it a crate of the sessions.
+An [aggregate root](../domains/changes.md#aggregates) is marked `#[ddd::aggregate]`, and does not compile with a field that is `pub`.
+So no other crate writes its fields, and none makes one by writing them down.
+[`komrade_ddd`](crates/shared.md) says what else the mark refuses, and what it does not see.
 
 ### Test-support crates
 
