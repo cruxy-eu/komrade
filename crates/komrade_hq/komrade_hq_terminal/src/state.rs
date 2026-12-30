@@ -61,6 +61,13 @@ pub enum TerminalInput {
     Woke,
 }
 
+impl TerminalInput {
+    /// Whether I type with it, in the session.
+    pub fn is_typing(&self) -> bool {
+        matches!(self, Self::Key(_) | Self::Typed { .. } | Self::Paste { .. })
+    }
+}
+
 /// What the stream of a terminal says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StreamSaid {

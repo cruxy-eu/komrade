@@ -2,7 +2,7 @@
 
 use komrade_hq_shell::{
     Direction, DragCommand, Focus, LandsAt, MenuAt, OpenWorkspace, PaneId, PanePlace, Pointer,
-    Room, RowId, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
+    Room, RowId, Screen, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
     StartAnswer, Tab, TabCommand, TabPlace, TabsEvent, Timestamp, WorkspaceKind,
 };
 use komrade_kernel::SessionId;
@@ -160,6 +160,20 @@ fn the_keys_of_a_pane_are_about_its_own_tabs_and_an_arrow_goes_to_the_next_one()
     // A tab that is there is shown where it is.
     press(&mut shell, "cmd-shift-d");
     assert_eq!(panes(&shell), "[b] c | *a [Changes]");
+}
+
+#[test]
+fn a_session_of_another_pane_that_ends_behind_a_place_leaves_the_keys_to_mine() {
+    let mut shell = with(&["a", "b"]);
+    press(&mut shell, "cmd-shift-right");
+    assert_eq!(panes(&shell), "[b] | *[a]");
+    let place = ShellCommand::Show(Screen::Questions);
+    shell.handle(ShellInput::Command(place), now());
+
+    open(&mut shell, &["a"]);
+    shell.handle(ShellInput::Command(ShellCommand::LeavePlace), now());
+    assert_eq!(panes(&shell), "*[a]");
+    assert_eq!(shell.focus(), Focus::Session);
 }
 
 #[test]

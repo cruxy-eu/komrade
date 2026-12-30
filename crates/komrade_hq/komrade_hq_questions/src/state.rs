@@ -156,6 +156,13 @@ pub enum QuestionsCommand {
     GoToSession,
 }
 
+impl QuestionsCommand {
+    /// Whether I type with it, in a field.
+    pub fn is_typing(&self) -> bool {
+        matches!(self, Self::Write(_))
+    }
+}
+
 /// What the app has to do, or the rest of it may care about.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QuestionsEvent {

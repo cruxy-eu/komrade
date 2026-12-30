@@ -233,7 +233,10 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
 fn the_search_field_of_the_inbox_takes_the_keys_and_gives_them_back() {
     assert_eq!(
         route(Event::Inbox(InboxEvent::SearchEntered)),
-        [Routed::Shell(ShellInput::Focused(Focus::Text))]
+        [
+            Routed::Shell(ShellInput::Focused(Focus::Text)),
+            Routed::Inbox(InboxInput::Typed),
+        ]
     );
     assert_eq!(
         route(Event::Inbox(InboxEvent::SearchLeft)),
@@ -1555,6 +1558,10 @@ fn a_session_that_i_started_takes_no_keys_out_of_what_i_write() {
         let listed = with_another_session(&another_session());
         hq.handle(Input::Review(listed), morning());
     };
+    let looks_up = || {
+        let query = "re".to_owned();
+        Input::Command(Command::Palette(PaletteCommand::Search { query }))
+    };
     let at_a_line = || {
         let mut hq = over_the_fixtures();
         has_room(&mut hq);
@@ -1584,6 +1591,89 @@ fn a_session_that_i_started_takes_no_keys_out_of_what_i_write() {
         comes(&mut hq, start);
         assert_eq!(hq.focus(), focus, "{key}");
     }
+
+    // The palette is open over the search, which has the keys again after it.
+    let mut hq = at_a_line();
+    press(&mut hq, "cmd-l");
+    press(&mut hq, "/");
+    let start = the_shell(press(&mut hq, "cmd-d"));
+    press(&mut hq, "cmd-k");
+    hq.handle(looks_up(), morning());
+    comes(&mut hq, start);
+    press(&mut hq, "escape");
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.focus(), Focus::Text);
+}
+
+/// It would be selected and end a note that I write, and the rest of that would be commands of the list.
+#[test]
+fn a_workspace_that_i_made_is_not_selected_while_i_write() {
+    let session = SessionId::from("b2c3d4e5");
+    let is_made = |hq: &mut Hq| {
+        let made_up = fixtures::MadeUp::default();
+        let effects = press(hq, "cmd-n");
+        answered(hq, effects, &made_up);
+        type_a_name(hq, "login", &made_up);
+        let effects = press(hq, "cmd-enter");
+        let [Effect::StartWorkspace { question, .. }] = effects.as_slice() else {
+            panic!("a workspace is made: {effects:?}");
+        };
+        let outcome = Outcome::Made {
+            workspace: "gadgets/login".parse().unwrap(),
+            session: Some(session.clone()),
+        };
+        let question = *question;
+        hq.handle(Input::WorkStarted { question, outcome }, morning());
+    };
+    let is_listed = |hq: &mut Hq| {
+        hq.handle(Input::Review(with_the_new_workspace(&session)), morning());
+    };
+    let at_a_note = || {
+        let mut hq = over_the_fixtures();
+        open_changes(&mut hq);
+        mark(&mut hq, 3);
+        press(&mut hq, "c");
+        assert_eq!(hq.focus(), Focus::TextInPlace);
+        hq
+    };
+    let writes = |words: &str| {
+        let words = WrittenText::new(words);
+        Input::Command(Command::Change(ChangeCommand::WordsTyped { words }))
+    };
+
+    // I write on in a note that was open before.
+    let mut hq = at_a_note();
+    let before = open(&hq);
+    is_made(&mut hq);
+    hq.handle(writes("Why?"), morning());
+    is_listed(&mut hq);
+    assert_eq!((open(&hq), hq.focus()), (before, Focus::TextInPlace));
+
+    // The note opens after it was made.
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let before = open(&hq);
+    is_made(&mut hq);
+    mark(&mut hq, 3);
+    press(&mut hq, "c");
+    is_listed(&mut hq);
+    assert_eq!((open(&hq), hq.focus()), (before, Focus::TextInPlace));
+
+    // I write an answer in the Briefing, and come back to the workspace that I left.
+    let mut hq = over_the_fixtures();
+    hq.handle(says_open(&["a"]), morning());
+    let before = open(&hq);
+    is_made(&mut hq);
+    keys(
+        &mut hq,
+        &["g", "b"],
+        morning(),
+        &mut fixtures::MadeUp::default(),
+    );
+    keys(&mut hq, &["m"], morning(), &mut fixtures::MadeUp::default());
+    assert_eq!(hq.focus(), Focus::TextInPlace);
+    is_listed(&mut hq);
+    assert_eq!((open(&hq), hq.focus()), (before, Focus::TextInPlace));
 }
 
 #[test]

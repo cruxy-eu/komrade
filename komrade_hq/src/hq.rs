@@ -243,6 +243,21 @@ pub enum Command {
     Palette(PaletteCommand),
 }
 
+impl Command {
+    /// Whether I type with it, in a field of any feature.
+    fn is_typing(&self) -> bool {
+        match self {
+            Self::Inbox(command) => command.is_typing(),
+            Self::Change(command) => command.is_typing(),
+            Self::Mail(command) => command.is_typing(),
+            Self::Questions(command) => command.is_typing(),
+            Self::Start(command) => command.is_typing(),
+            Self::Palette(command) => command.is_typing(),
+            Self::Shell(_) | Self::Terminal(_) | Self::Factories(_) | Self::History(_) => false,
+        }
+    }
+}
+
 /// How long `⏎` does nothing after it went back from the questions, where nothing was open any more.
 const ENTER_RESTS_FOR: TimeDelta = TimeDelta::seconds(1);
 
@@ -504,6 +519,14 @@ pub enum Routed {
     Keep,
 }
 
+/// The keys go to a field, and nothing that I asked for before takes them from there.
+fn goes_to_a_field(focus: Focus) -> Vec<Routed> {
+    vec![
+        Routed::Shell(ShellInput::Focused(focus)),
+        Routed::Inbox(InboxInput::Typed),
+    ]
+}
+
 /// What an event becomes: the inputs of the shell and of the features that it concerns.
 ///
 /// Every event is named here, also the ones that concern nobody yet, so a new event does not compile until this
@@ -549,9 +572,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             ];
             of_the_row.into_iter().chain(shown).collect()
         }
-        Event::Inbox(InboxEvent::SearchEntered) => {
-            vec![Routed::Shell(ShellInput::Focused(Focus::Text))]
-        }
+        Event::Inbox(InboxEvent::SearchEntered) => goes_to_a_field(Focus::Text),
         Event::Inbox(InboxEvent::SearchLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Commands))]
         }
@@ -759,9 +780,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::LooksUp { question }) => {
             vec![Routed::Task(Effect::LookUp(question))]
         }
-        Event::Questions(QuestionsEvent::FieldEntered) => {
-            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
-        }
+        Event::Questions(QuestionsEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
         Event::Questions(QuestionsEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
@@ -875,9 +894,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Mail(MailEvent::WorkspaceAsked(workspace)) => {
             vec![Routed::Inbox(InboxInput::GoToWorkspace { workspace })]
         }
-        Event::Mail(MailEvent::FieldEntered) => {
-            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
-        }
+        Event::Mail(MailEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
         Event::Mail(MailEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
@@ -975,9 +992,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::WriteAsked(write)) => vec![Routed::Task(Effect::Draft(write))],
         Event::Change(ChangeEvent::Step(news)) => vec![Routed::History(news)],
         Event::Change(ChangeEvent::MarkAsked(mark)) => vec![Routed::Task(Effect::MarkChange(mark))],
-        Event::Change(ChangeEvent::FieldOpened) => {
-            vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
-        }
+        Event::Change(ChangeEvent::FieldOpened) => goes_to_a_field(Focus::TextInPlace),
         Event::Change(ChangeEvent::ListOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
@@ -1193,7 +1208,9 @@ impl Hq {
         let enters = input == Input::Command(Command::Questions(QuestionsCommand::GoOn));
         let mut effects = Vec::new();
         // What an input sets off is taken in before the next input: an event becomes inputs, which come first.
-        let mut waiting: Vec<Routed> = self.routed(input, now).into_iter().rev().collect();
+        let mut waiting = self.typed(&input);
+        waiting.extend(self.routed(input, now));
+        waiting.reverse();
         loop {
             // The terminal that I am at is the one it stays before that hears whether it has the keys. What I type in the
             // palette is an input for nobody, so this comes first and not after one.
@@ -1233,6 +1250,23 @@ impl Hq {
         (has_a_ring && !self.is_at_the_code()).then_some(Routed::Change(ChangeInput::CodeLeft))
     }
 
+    /// Who hears that I type with `input`, before what it does: nothing that I asked for before takes the keys from there.
+    fn typed(&self, input: &Input) -> Vec<Routed> {
+        let is_typing = match input {
+            Input::Command(command) => command.is_typing(),
+            Input::Terminal(input) => input.is_typing(),
+            _ => false,
+        };
+        if !is_typing {
+            return Vec::new();
+        }
+        // The inbox works its view out again for each input, so it only hears of a key that matters to it.
+        let stays = self.inbox.is_to_select();
+        let stays = stays.then_some(Routed::Inbox(InboxInput::Typed));
+        let typed = Routed::Shell(ShellInput::Typed);
+        [typed].into_iter().chain(stays).collect()
+    }
+
     /// Whom `input` concerns.
     fn routed(&mut self, input: Input, now: Timestamp) -> Vec<Routed> {
         match input {
@@ -1255,14 +1289,8 @@ impl Hq {
                 let goes_to_the_list = command.goes_to_a_line();
                 let to_the_list =
                     goes_to_the_list.then_some(Routed::Shell(ShellInput::WentToTheList));
-                let is_typed = matches!(command, InboxCommand::Search { .. });
-                let typed = is_typed.then_some(Routed::Shell(ShellInput::Typed));
                 let command = Routed::Inbox(InboxInput::Command(command));
-                to_the_list
-                    .into_iter()
-                    .chain(typed)
-                    .chain([command])
-                    .collect()
+                to_the_list.into_iter().chain([command]).collect()
             }
             Input::Command(Command::Mail(command)) => {
                 vec![Routed::Mail(MailInput::Command(command))]
@@ -1302,20 +1330,7 @@ impl Hq {
             Input::Command(Command::Terminal(command)) => {
                 vec![Routed::Terminal(TerminalInput::Command(command))]
             }
-            Input::Terminal(input) => {
-                let is_typed = matches!(
-                    input,
-                    TerminalInput::Key(_)
-                        | TerminalInput::Typed { .. }
-                        | TerminalInput::Paste { .. }
-                );
-                let typed = is_typed.then_some(Routed::Shell(ShellInput::Typed));
-                // The inbox works its view out again for each input, so it only hears of a key that matters to it.
-                let stays = is_typed && self.inbox.is_to_select();
-                let stays = stays.then_some(Routed::Inbox(InboxInput::TypedInASession));
-                let input = Routed::Terminal(input);
-                typed.into_iter().chain(stays).chain([input]).collect()
-            }
+            Input::Terminal(input) => vec![Routed::Terminal(input)],
             Input::Command(Command::Factories(command)) => vec![
                 Routed::Shell(ShellInput::FactoriesClosed),
                 Routed::Factories(FactoriesInput::Command(command)),
@@ -1326,10 +1341,7 @@ impl Hq {
                 chosen.map_or_else(Vec::new, |chosen| self.routed(Input::Command(chosen), now))
             }
             Input::Command(Command::Change(command)) => {
-                let is_typed = matches!(command, ChangeCommand::WordsTyped { .. });
-                let typed = is_typed.then_some(Routed::Shell(ShellInput::Typed));
-                let command = Routed::Change(ChangeInput::Command(command));
-                typed.into_iter().chain([command]).collect()
+                vec![Routed::Change(ChangeInput::Command(command))]
             }
             Input::Review(message) => vec![
                 Routed::Shell(ShellInput::Heard(Stream::Inbox)),

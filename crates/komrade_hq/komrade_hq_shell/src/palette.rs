@@ -178,6 +178,11 @@ pub enum PaletteCommand {
 }
 
 impl PaletteCommand {
+    /// Whether I type with it, in a field.
+    pub fn is_typing(&self) -> bool {
+        matches!(self, Self::Search { .. })
+    }
+
     /// Whether it goes on while I hold its key.
     pub fn repeats(&self) -> bool {
         matches!(self, Self::Next | Self::Previous)
