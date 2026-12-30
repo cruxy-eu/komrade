@@ -1,11 +1,10 @@
 //! What the hub of a project keeps of a workspace.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use kibernetika_apimachinery::{Finalizer, ObjectMeta, Resource};
+use kibernetika_apimachinery::{Finalizer, ObjectMeta};
 use komrade_kernel::{BranchName, MachineName, Repository, WorkspaceAddress};
 
 use crate::contracts::IfWorkIsLost;
@@ -68,11 +67,14 @@ pub struct WorkspaceParts {
     pub unfinished: Option<Unfinished>,
 }
 
-/// Why a workspace was not made again from what was kept.
+/// Why a workspace cannot touch the repositories that it is to touch.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WorkspaceError {
     #[error("the repository `{repository}` is in it twice")]
     RepositoryTwice { repository: Repository },
+    /// The worktree of each is named after its repository.
+    #[error("two of its repositories would have one directory, called `{name}`")]
+    SameDirectory { name: String },
 }
 
 /// What the directory of a workspace is.
@@ -145,11 +147,8 @@ impl Workspace {
             archived_at,
             unfinished,
         } = parts;
-        let mut seen = BTreeSet::new();
-        if let Some(twice) = repositories.iter().find(|it| !seen.insert(&it.repository)) {
-            let repository = twice.repository.clone();
-            return Err(WorkspaceError::RepositoryTwice { repository });
-        }
+        let touched: Vec<_> = repositories.iter().map(|it| &it.repository).collect();
+        fit_together(&touched)?;
         Ok(Self {
             metadata,
             address,
@@ -195,13 +194,97 @@ impl Workspace {
             .any(|touched| touched.repository == *repository)
     }
 
-    /// Whether the directory of a worktree of `repository` in it is the one of a repository that it touches. The file
-    /// system may take two names for one that differ in case alone.
-    pub fn has_directory_for(&self, repository: &Repository) -> bool {
-        self.repositories.iter().any(|touched| {
-            let name = touched.repository.name();
-            name.eq_ignore_ascii_case(repository.name())
-        })
+    /// Whether `repository` can join the ones that it touches.
+    pub(crate) fn has_room_for(&self, repository: &Repository) -> Result<(), WorkspaceError> {
+        let mut touched = self.repositories.iter();
+        touched.try_for_each(|it| fits_beside(&it.repository, repository))
+    }
+
+    /// It got its place `at` that moment.
+    pub(crate) fn place(&mut self, at: DateTime<Utc>) {
+        self.placed_at = Some(at);
+    }
+
+    /// `joins` is a repository of it from now on, and its worktree is being made.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError`] when it [has no room](Self::has_room_for) for that, and then nothing changed.
+    pub(crate) fn add(&mut self, joins: WorkspaceRepository) -> Result<(), WorkspaceError> {
+        self.has_room_for(&joins.repository)?;
+        self.unfinished = Some(Unfinished::Adding {
+            repository: joins.repository.clone(),
+        });
+        self.repositories.push(joins);
+        Ok(())
+    }
+
+    /// The worktree of `repository`, which was joining, was not made, and nothing of it is left.
+    pub(crate) fn leave_out(&mut self, repository: &Repository) {
+        self.unfinished = None;
+        self.repositories.retain(|it| it.repository != *repository);
+    }
+
+    /// Every worktree that was being made is there.
+    pub(crate) fn worktrees_made(&mut self) {
+        self.unfinished = None;
+    }
+
+    pub(crate) fn rename(&mut self, title: String) {
+        self.title = title;
+    }
+
+    /// The workspace that it was started from is removed.
+    pub(crate) fn parent_removed(&mut self) {
+        self.parent = None;
+    }
+
+    /// It is archived or removed, as `how` says, before anything of it goes. Of an end that is tried again, the first
+    /// moment stays.
+    pub(crate) fn end(&mut self, how: End, if_work_is_lost: IfWorkIsLost, now: DateTime<Utc>) {
+        if self.may_have_worktrees() {
+            self.unfinished = Some(Unfinished::Ending { if_work_is_lost });
+        }
+        match how {
+            End::Archive => {
+                self.archived_at.get_or_insert(now);
+            }
+            End::Remove => self.metadata.delete(now),
+        }
+    }
+
+    /// Its worktrees went, as it ends.
+    pub(crate) fn worktrees_removed(&mut self, how: End) {
+        match how {
+            End::Archive => self.unfinished = None,
+            End::Remove => self.metadata.remove_finalizer(&Finalizer::new(WORKTREES)),
+        }
+    }
+
+    /// Whether its end was cut off, and may lose its work when it goes on.
+    pub(crate) fn may_lose_work(&self) -> bool {
+        let lose_it = Unfinished::Ending {
+            if_work_is_lost: IfWorkIsLost::LoseIt,
+        };
+        self.unfinished == Some(lose_it)
+    }
+
+    /// The same, whose work may not be lost: agreeing to that counts for one try.
+    pub(crate) fn losing_no_more(mut self) -> Self {
+        if self.may_lose_work() {
+            self.unfinished = Some(Unfinished::Ending {
+                if_work_is_lost: IfWorkIsLost::Refuse,
+            });
+        }
+        self
+    }
+
+    /// The same, which goes or stays as `other` does. It may have another title by now.
+    pub(crate) fn ending_as(mut self, other: &Self) -> Self {
+        self.metadata = other.metadata.clone();
+        self.archived_at = other.archived_at;
+        self.unfinished = other.unfinished.clone();
+        self
     }
 
     /// Whether its worktrees are to go, and that was not finished.
@@ -232,14 +315,27 @@ impl Workspace {
     }
 }
 
-impl Resource for Workspace {
-    fn metadata(&self) -> &ObjectMeta {
-        &self.metadata
+/// Whether one workspace can touch all of `repositories`: each once, and each with a directory of its own.
+pub(crate) fn fit_together(repositories: &[&Repository]) -> Result<(), WorkspaceError> {
+    for (index, one) in repositories.iter().enumerate() {
+        for other in &repositories[index + 1..] {
+            fits_beside(one, other)?;
+        }
     }
+    Ok(())
+}
 
-    fn metadata_mut(&mut self) -> &mut ObjectMeta {
-        &mut self.metadata
+fn fits_beside(one: &Repository, other: &Repository) -> Result<(), WorkspaceError> {
+    if one == other {
+        let repository = one.clone();
+        return Err(WorkspaceError::RepositoryTwice { repository });
     }
+    // The file system may take two names for one that differ in case alone.
+    if one.name().eq_ignore_ascii_case(other.name()) {
+        let name = one.name().to_owned();
+        return Err(WorkspaceError::SameDirectory { name });
+    }
+    Ok(())
 }
 
 /// A repository that a workspace touches, with the stack of branches that its worktree carries, the lowest first.

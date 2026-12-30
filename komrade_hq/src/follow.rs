@@ -76,6 +76,11 @@ pub struct FollowConfiguration {
     ///
     /// The longest the app waits between two tries.
     pub longest_wait: Duration,
+    /// Default: 30 seconds.
+    ///
+    /// How long an open stream may bring nothing at all before its daemon counts as one that hangs, and the app opens it
+    /// again: twice as long as a daemon waits between two pings.
+    pub silence_limit: Duration,
 }
 
 impl FollowConfiguration {
@@ -85,6 +90,7 @@ impl FollowConfiguration {
             socket: socket.into(),
             first_wait: Duration::from_millis(500),
             longest_wait: Duration::from_secs(5),
+            silence_limit: Duration::from_secs(30),
         }
     }
 
@@ -192,11 +198,15 @@ struct Clients {
 }
 
 fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
-    let control = ControlClient::new(ControlClientConfiguration::new(&configuration.socket))?;
+    let asks = ControlClientConfiguration {
+        silence_limit: Some(configuration.silence_limit),
+        ..ControlClientConfiguration::new(&configuration.socket)
+    };
     let patient = ControlClient::new(ControlClientConfiguration {
         request_timeout: MAKING_TIMEOUT,
-        ..ControlClientConfiguration::new(&configuration.socket)
+        ..asks.clone()
     })?;
+    let control = ControlClient::new(asks)?;
     let review = ReviewClient::new(control.clone());
     let sessions = SessionsClient::new(control.clone());
     let workspaces = WorkspacesClient::new(patient);

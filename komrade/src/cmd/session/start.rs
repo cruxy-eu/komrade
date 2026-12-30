@@ -4,7 +4,7 @@
 use crate::caller::name_of;
 use crate::cmd::agent::{AgentArgs, not_started, start_session};
 use crate::cmd::session::named::short_id;
-use crate::cmd::workspace::named::{project_called, workspaces_of};
+use crate::cmd::workspace::named::{address_called, workspaces_of};
 use crate::cmd::workspace::open::started_in;
 use crate::cmd::workspace::workspace_meant;
 use crate::error::CmdError;
@@ -179,15 +179,7 @@ async fn refuse_workspace(daemon: &ControlPlane, description: &[String]) -> Resu
     let is_workspace = if text == "." {
         true
     } else if let Ok(address) = text.parse::<WorkspaceAddress>() {
-        // A daemon whose workspaces do not run still makes a worktree, and what was made is said.
-        match (daemon.tree().await, daemon.fleet_directory().await) {
-            (Ok(tree), Ok(fleet)) => {
-                let project = project_called(&tree, &fleet, &address.project);
-                let address = project.map(|project| WorkspaceAddress { project, ..address });
-                workspaces_of(&tree).any(|it| Some(&it.address) == address.as_ref())
-            }
-            (Err(_), _) | (_, Err(_)) => false,
-        }
+        names_a_workspace(daemon, address).await
     } else {
         false
     };
@@ -198,6 +190,24 @@ async fn refuse_workspace(daemon: &ControlPlane, description: &[String]) -> Resu
         )));
     }
     Ok(())
+}
+
+/// Whether a workspace has `address`. A daemon whose workspaces do not run still makes a worktree, and what was made is
+/// said.
+async fn names_a_workspace(daemon: &ControlPlane, address: WorkspaceAddress) -> bool {
+    let Ok(tree) = daemon.tree().await else {
+        return false;
+    };
+    let is_there =
+        |address: &WorkspaceAddress| workspaces_of(&tree).any(|it| it.address == *address);
+    if is_there(&address) {
+        return true;
+    }
+    // Only an alias needs the projects, which the daemon may not say.
+    let Ok(fleet) = daemon.fleet_directory().await else {
+        return false;
+    };
+    address_called(&tree, &fleet, address).is_some_and(|address| is_there(&address))
 }
 
 /// That a worktree was made for `session`, and on which branch.
@@ -318,7 +328,7 @@ mod tests {
     async fn a_workspace_without_a_name_is_refused_but_with_switch_every_text_is_a_description() {
         let daemon = FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login")]),
-            fleet: fleet_with("kp", "platform"),
+            fleet: Some(fleet_with("kp", "platform")),
             ..Answers::default()
         });
         let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
@@ -360,6 +370,22 @@ mod tests {
                 "show the session `a1b2c3d4` at `/dev/ttys004`",
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_is_known_by_its_address_where_the_projects_are_not_served() {
+        let daemon = FakeDaemon::with(Answers {
+            tree: tree_of(vec![workspace("kp/login")]),
+            fleet: None,
+            ..Answers::default()
+        });
+        let refuses = async |text: &str| {
+            let words = [text.to_owned()];
+            soon(refuse_workspace(&daemon.plane, &words)).await.is_err()
+        };
+
+        assert!(refuses("kp/login").await);
+        assert!(!refuses("platform/login").await);
     }
 
     #[tokio::test]

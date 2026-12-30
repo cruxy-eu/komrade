@@ -59,7 +59,7 @@ pub struct DaemonArgs {
 
 impl DaemonArgs {
     /// The command line that runs the daemon with these arguments.
-    fn to_args(&self) -> Vec<String> {
+    fn to_args(&self) -> std::io::Result<Vec<String>> {
         let mut args = vec![
             "daemon".to_string(),
             "--listen".to_string(),
@@ -67,22 +67,27 @@ impl DaemonArgs {
         ];
         if let Some(socket) = &self.socket {
             args.push("--socket".to_string());
+            // The service runs somewhere else than I am.
+            let socket = std::path::absolute(socket)?;
             args.push(socket.to_string_lossy().into_owned());
         }
         if self.orchestrator {
             args.push("--orchestrator".to_string());
         }
-        args
+        Ok(args)
     }
 
     /// The service running this binary as the daemon with these arguments.
     fn service(&self, dirs: &KomradeDirs) -> Result<Service, CmdError> {
         let program = std::env::current_exe()
             .or_raise(|| CmdError::failed("Failed to locate the komrade binary"))?;
+        let args = self
+            .to_args()
+            .or_raise(|| CmdError::failed("The path of the socket is not known"))?;
         Ok(Service {
             kind: ServiceKind::Daemon,
             program,
-            args: self.to_args(),
+            args,
             env: UserServices::env(),
             log: dirs.log("daemon"),
         })
@@ -276,6 +281,12 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
                 dirs.archive_backups().display()
             ))
         })?;
+    let machine_sessions = ops
+        .sessions(client_in(sessions, told), GitCheckouts)
+        .with_agents(AgentFiles::new(dirs.agent_files()))
+        .starting_agents_with(&this_komrade)
+        .with_token_key(token_key);
+    let last_lines = machine_sessions.last_lines();
     let mut control = review::mounted_on(
         control,
         &dirs.config_file(),
@@ -292,12 +303,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     .with_fleet(fleet, bus.clone())
     .await
     .or_raise(|| CmdError::failed("Failed to mount the fleet"))?
-    .with_machine_sessions(
-        ops.sessions(client_in(sessions, told), GitCheckouts)
-            .with_agents(AgentFiles::new(dirs.agent_files()))
-            .starting_agents_with(&this_komrade)
-            .with_token_key(token_key),
-    )
+    .with_machine_sessions(machine_sessions)
     .or_raise(|| CmdError::failed("Failed to mount the sessions"))?
     .with_session_events(session_events, bus.clone());
     match recorded_sessions {
@@ -335,7 +341,16 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
     }
     let served = tokio::select! {
         served = komrade_daemon::serve_on(ops, listeners, control) => served,
-        () = stopped() => Ok(()),
+        // Served meanwhile, because the command of an agent asks the daemon before it becomes the agent.
+        done = async {
+            stopped().await;
+            last_lines.done(LINES_WAIT).await
+        } => {
+            if let Err(error) = done {
+                tracing::warn!(%error, "its session may be left with the shell alone");
+            }
+            Ok(())
+        }
     };
     let leaves_the_mesh = async {
         if let Ok(mesh) = mesh.mesh() {
@@ -442,6 +457,10 @@ fn client_in(
         client.map_err(|error| error.to_string())
     })
 }
+
+/// How long the daemon waits until the agents start whose terminals it just started. A shell may take ten seconds, and
+/// launchd kills a service that takes twenty to stop.
+const LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long the daemon takes to tell the other machines that it goes.
 const LEAVE_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -579,9 +598,23 @@ mod tests {
     #[test]
     fn a_plain_daemon_only_passes_its_listen_address() {
         assert_eq!(
-            args().to_args(),
+            args().to_args().unwrap(),
             vec!["daemon", "--listen", "127.0.0.1:5667"]
         );
+    }
+
+    #[test]
+    fn a_socket_below_where_i_am_is_carried_with_its_whole_path() {
+        let args = DaemonArgs {
+            socket: Some(PathBuf::from("run/k.sock")),
+            ..args()
+        };
+        let here = std::env::current_dir().unwrap();
+
+        let carried = args.to_args().unwrap();
+
+        let whole = here.join("run/k.sock").display().to_string();
+        assert_eq!(carried.last(), Some(&whole));
     }
 
     #[test]
@@ -593,7 +626,7 @@ mod tests {
         };
 
         assert_eq!(
-            args.to_args(),
+            args.to_args().unwrap(),
             vec![
                 "daemon",
                 "--listen",

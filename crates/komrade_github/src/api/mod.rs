@@ -45,6 +45,8 @@ pub trait GitHubApi: Send + Sync {
     /// The pages that `pages` names, of the two lists of open pull requests that concern the login:
     /// the ones it opened, and the ones that ask the login itself for a review, and no team it is in.
     /// Each list has the pull request that changed last first.
+    ///
+    /// A question for a page without a cursor begins a round, and is asked as the login that `gh` has now.
     fn pull_requests(
         &self,
         pages: &Pages,

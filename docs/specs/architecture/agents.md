@@ -161,6 +161,7 @@ Nothing that was said in it is kept.
   The command becomes `claude --resume <id>`, so I see the conversation as I left it, and it waits for my prompt.
   For a long one Claude Code can first ask "Resume this conversation?", and waits for my answer.
   A terminal that started and could not be shown is typed in too, because the next open finds it running.
+  A daemon that is told to stop meanwhile starts no other terminal, and answers until the agent starts, for twelve seconds at most.
 - **Several opens at once give one agent.**
   The daemon does one at a time: the first starts the terminal, and each later one finds that it runs, also while the line is still to be typed.
   A second `komrade agent` in a session with an agent refuses, whoever types it.

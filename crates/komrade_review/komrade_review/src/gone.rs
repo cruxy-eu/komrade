@@ -3,7 +3,7 @@
 //! One rule for both. Neither can be had again, so nothing is noted and nothing goes until review can tell: at the start of
 //! the daemon the workspaces are found one after the other, and a forge has not answered yet.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_kernel::Repository;
@@ -26,8 +26,9 @@ pub(crate) struct Gone<'a> {
 pub(crate) struct Found {
     /// How far the sources of checkouts looked, all of them together.
     pub(crate) looked: Looked,
-    /// The forges that did not say in this run which pull requests are open.
-    pub(crate) unheard: BTreeSet<ForgeHost>,
+    /// When each forge last said which pull requests are open. None for one that did not in this run, or that cannot be
+    /// asked now.
+    pub(crate) forges: BTreeMap<ForgeHost, Option<Timestamp>>,
 }
 
 /// What becomes of something that is kept of a change.
@@ -49,7 +50,10 @@ impl Gone<'_> {
             None if self.found.can_tell(&change.repository) => Some(noted.unwrap_or(self.now)),
             None => return Keeping::AsItWas,
         };
-        if gone_since.is_some_and(|since| since + self.keep <= self.now) {
+        // Its pull request may be open again since its forge was last asked.
+        let heard = self.found.heard(&change.repository, self.now);
+        let is_over = |since: Timestamp| heard.is_some_and(|heard| since + self.keep <= heard);
+        if gone_since.is_some_and(is_over) {
             Keeping::Over
         } else if gone_since == noted {
             Keeping::AsItWas
@@ -63,6 +67,13 @@ impl Found {
     /// Whether a change of `repository` that review does not know is gone, and not only missing until somebody has looked
     /// for it.
     pub(crate) fn can_tell(&self, repository: &Repository) -> bool {
-        self.looked == Looked::Everywhere && !self.unheard.contains(&ForgeHost::of(repository))
+        let forge = self.forges.get(&ForgeHost::of(repository));
+        self.looked == Looked::Everywhere && forge.is_none_or(Option::is_some)
+    }
+
+    /// Until when it is known which pull requests of `repository` are open: until `now` where no forge has any.
+    fn heard(&self, repository: &Repository, now: Timestamp) -> Option<Timestamp> {
+        let forge = self.forges.get(&ForgeHost::of(repository));
+        forge.copied().unwrap_or(Some(now))
     }
 }

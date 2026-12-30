@@ -17,6 +17,7 @@ use komrade_workspaces::{
     WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
     WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 
 const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
@@ -95,33 +96,26 @@ fn clones() -> Vec<FoundWorktree> {
 
 /// The workspace `kp/fix-links` on `repositories`, as it was kept with `unfinished`.
 fn links(repositories: &[&str], unfinished: Option<Unfinished>) -> Workspace {
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: at("kp/fix-links"),
-        machine: laptop(),
-        directory: WorkspaceDir::new(Path::new("fix-links")).expect("a directory"),
-        layout: if repositories.len() > 1 {
+    a_workspace("kp/fix-links", |it| {
+        it.layout = if repositories.len() > 1 {
             Layout::HoldsWorktrees
         } else {
             Layout::IsWorktree
-        },
-        title: "fix links".into(),
-        prompt: Some("fix links".into()),
-        placement: Placement::Anywhere,
-        parent: None,
-        first_session: Some(FirstSession::Shell),
-        repositories: repositories
+        };
+        it.title = "fix links".into();
+        it.prompt = Some("fix links".into());
+        it.first_session = Some(FirstSession::Shell);
+        it.repositories = repositories
             .iter()
             .map(|text| WorkspaceRepository {
                 repository: repository(text),
                 branches: vec![branch("fix/links")],
                 base: None,
             })
-            .collect(),
-        placed_at: Some(now()),
-        archived_at: None,
-        unfinished,
-    }
+            .collect();
+        it.placed_at = Some(now());
+        it.unfinished = unfinished;
+    })
 }
 
 fn ending(if_work_is_lost: IfWorkIsLost) -> Option<Unfinished> {
@@ -130,9 +124,8 @@ fn ending(if_work_is_lost: IfWorkIsLost) -> Option<Unfinished> {
 
 /// `kp/fix-links` on the platform, whose removal was cut off.
 fn going(if_work_is_lost: IfWorkIsLost) -> Workspace {
-    let mut workspace = links(&[PLATFORM], ending(if_work_is_lost));
-    workspace.metadata.delete(now());
-    workspace
+    let going = links(&[PLATFORM], ending(if_work_is_lost));
+    changed(going, |it| it.metadata.delete(now()))
 }
 
 /// The hub of a daemon that starts, where `kp`, at `/git/kp`, has `kept`, and has yet to search its directory.
@@ -451,8 +444,8 @@ fn a_start_that_was_cut_off_after_its_last_worktree_only_says_so() {
 #[test]
 fn a_missing_worktree_has_its_branch_when_that_is_there_and_makes_it_from_its_base_otherwise() {
     let start = |base: Option<&str>, branches: &[&str]| {
-        let mut making = links(&[PLATFORM], Some(Unfinished::Making));
-        making.repositories[0].base = base.map(branch);
+        let making = links(&[PLATFORM], Some(Unfinished::Making));
+        let making = changed(making, |it| it.repositories[0].base = base.map(branch));
         let mut hub = hub(&[making], vec![]);
         finish(&mut hub, "kp/fix-links");
         match hears(&mut hub, taken(branches, &["main"])).as_slice() {
@@ -762,12 +755,11 @@ fn a_nested_repository_is_told_also_when_its_worktree_cannot_be_read() {
 
 #[test]
 fn no_consent_ends_a_workspace_with_another_one_in_it() {
-    let inner = Workspace {
-        address: at("kp/inner"),
-        directory: WorkspaceDir::new(Path::new("fix-links/.claude/worktrees/one"))
-            .expect("a directory"),
-        ..links(&[PLATFORM], None)
-    };
+    let inner = changed(links(&[PLATFORM], None), |it| {
+        it.address = at("kp/inner");
+        it.directory =
+            WorkspaceDir::new(Path::new("fix-links/.claude/worktrees/one")).expect("a directory");
+    });
     let mut hub = hub(
         &[links(&[PLATFORM], None), inner],
         vec![links_worktree(PLATFORM, "fix/links")],
@@ -842,10 +834,11 @@ fn a_worktree_that_would_lose_its_clone_with_a_workspace_has_to_be_named() {
 
 #[test]
 fn no_consent_ends_a_workspace_with_the_clone_of_another_one_in_it() {
-    let lib_fix = |directory: &str| Workspace {
-        address: at("kp/lib-fix"),
-        directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
-        ..links(&[PLATFORM], None)
+    let lib_fix = |directory: &str| {
+        changed(links(&[PLATFORM], None), |it| {
+            it.address = at("kp/lib-fix");
+            it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
+        })
     };
     let ends = |directory: &str, real: &[(&str, &str)]| {
         let mut hub = hub(
@@ -1911,9 +1904,10 @@ fn a_removal_that_was_cut_off_before_its_record_went_ends_with_that() {
 
 #[test]
 fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
-    let archived = |unfinished| Workspace {
-        archived_at: Some(now()),
-        ..links(&[PLATFORM], unfinished)
+    let archived = |unfinished| {
+        changed(links(&[PLATFORM], unfinished), |it| {
+            it.archived_at = Some(now())
+        })
     };
     let there = || vec![links_worktree(PLATFORM, "fix/links")];
     let ended = hub(&[archived(None)], there());
@@ -1969,11 +1963,10 @@ fn an_archive_is_finished_when_it_was_cut_off_and_left_alone_when_it_ended() {
 #[test]
 fn what_was_cut_off_is_listed_once_its_directory_was_searched_and_until_it_was_tried() {
     let making = links(&[PLATFORM], Some(Unfinished::Making));
-    let authz = Workspace {
-        address: at("kp/authz"),
-        directory: WorkspaceDir::new(Path::new("authz")).expect("a directory"),
-        ..making.clone()
-    };
+    let authz = changed(making.clone(), |it| {
+        it.address = at("kp/authz");
+        it.directory = WorkspaceDir::new(Path::new("authz")).expect("a directory");
+    });
     let before = unfinished(&starts(std::slice::from_ref(&making)));
     let mut hub = hub(&[making, authz], vec![]);
     let error = MakeWorktreeError::NotMade {
@@ -2393,10 +2386,9 @@ fn that_work_may_be_lost_no_more_is_said_and_tried_again_when_the_disk_does_not_
 
 #[test]
 fn an_end_that_was_cut_off_once_it_was_kept_ends_what_runs_there_before_the_worktrees_go() {
-    let archiving = Workspace {
-        archived_at: Some(now()),
-        ..links(&[PLATFORM], ending(IfWorkIsLost::Refuse))
-    };
+    let archiving = changed(links(&[PLATFORM], ending(IfWorkIsLost::Refuse)), |it| {
+        it.archived_at = Some(now())
+    });
     for kept in [going(IfWorkIsLost::Refuse), archiving] {
         let mut hub = hub(&[kept], vec![links_worktree(PLATFORM, "fix/links")]);
 

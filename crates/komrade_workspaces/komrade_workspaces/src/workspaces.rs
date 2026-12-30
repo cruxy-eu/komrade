@@ -5,7 +5,6 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
-use kibernetika_apimachinery::Finalizer;
 use komrade_kernel::{
     AskedBy, BranchName, ItemNumber, MachineName, NamedRepository, ProjectName, RemoteUrl,
     Repository, RepositoryCode, SessionId, WorkspaceAddress, WorkspaceName,
@@ -23,7 +22,7 @@ use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
 use crate::workspace::{
-    Layout, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceRepository,
+    Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
 };
 
 mod adding;
@@ -194,8 +193,8 @@ enum Step {
     Settling {
         workspace: Workspace,
         directory: PathBuf,
-        /// What was finished.
-        made: Option<Unfinished>,
+        /// The workspace as it was kept last, with what is finished now.
+        before: Workspace,
     },
     /// The worktrees are looked at, and nothing changed yet.
     Reading(Ending),
@@ -1499,12 +1498,12 @@ impl Workspaces {
                 Some(Step::Settling {
                     workspace,
                     directory,
-                    made,
+                    before,
                 }),
                 Ok(()),
             ) => {
                 self.keep(&workspace);
-                if let Some(Unfinished::Adding { .. }) = made {
+                if let Some(Unfinished::Adding { .. }) = before.unfinished {
                     return vec![Output::Answer {
                         id,
                         answer: Answer::RepositoryAdded(Ok(workspace)),
@@ -1522,20 +1521,12 @@ impl Workspaces {
                     },
                 ]
             }
-            (
-                Some(Step::Settling {
-                    mut workspace,
-                    made,
-                    ..
-                }),
-                Err(error),
-            ) => {
-                workspace.unfinished = made;
+            (Some(Step::Settling { before, .. }), Err(error)) => {
                 let error = StartWorkspaceError::MadeNotKept {
-                    workspace: workspace.address.clone(),
+                    workspace: before.address.clone(),
                     error,
                 };
-                vec![not_made(id, &workspace, error)]
+                vec![not_made(id, &before, error)]
             }
             (Some(Step::Renaming(workspace)), saved) => {
                 vec![self.rename_kept(id, workspace, saved)]
@@ -1898,10 +1889,10 @@ impl Workspaces {
         let Some(kept) = kept.cloned() else {
             return self.refused(id, error);
         };
-        let otherwise = losing_no_more(kept.clone());
+        let otherwise = kept.clone().losing_no_more();
         let right = match self.to_put_right.get(workspace) {
-            Some(right) => ending_as(&kept, right),
-            None if may_lose_work(&kept) => otherwise.clone(),
+            Some(right) => kept.ending_as(right),
+            None if kept.may_lose_work() => otherwise.clone(),
             None => return self.refused(id, error),
         };
         self.put_right(id, right, otherwise, error)
@@ -1915,12 +1906,12 @@ impl Workspaces {
         marked: Marked,
         error: EndWorkspaceError,
     ) -> Output {
-        let before = losing_no_more(marked.before);
+        let before = marked.before.losing_no_more();
         let marked = marked.ending.workspace;
         if before == marked {
             return self.refused(id, error);
         }
-        self.put_right(id, before, losing_no_more(marked), error)
+        self.put_right(id, before, marked.losing_no_more(), error)
     }
 
     fn put_right(
@@ -1965,20 +1956,11 @@ impl Workspaces {
     ) -> Output {
         // The disk may still say of an earlier end what was to be taken back.
         if let Some(right) = self.to_put_right.get(&ending.workspace.address) {
-            ending.workspace = ending_as(&ending.workspace, right);
+            ending.workspace = ending.workspace.ending_as(right);
         }
         let before = ending.workspace.clone();
-        if ending.workspace.may_have_worktrees() {
-            ending.workspace.unfinished = Some(Unfinished::Ending {
-                if_work_is_lost: ending.if_work_is_lost(),
-            });
-        }
-        match ending.how {
-            End::Archive => {
-                ending.workspace.archived_at.get_or_insert(now);
-            }
-            End::Remove => ending.workspace.metadata.delete(now),
-        }
+        let if_work_is_lost = ending.if_work_is_lost();
+        ending.workspace.end(ending.how, if_work_is_lost, now);
         let workspace = ending.workspace.clone();
         self.begun.insert(workspace.address.clone());
         let marked = Marked {
@@ -2102,18 +2084,14 @@ impl Workspaces {
         {
             project.is_cleared = true;
         }
+        ending.workspace.worktrees_removed(ending.how);
         match ending.how {
             End::Archive => {
-                ending.workspace.unfinished = None;
                 let workspace = ending.workspace.clone();
                 let output = Output::Save { id, workspace };
                 vec![self.wait(id, Step::Archiving(ending), output)]
             }
             End::Remove => {
-                ending
-                    .workspace
-                    .metadata
-                    .remove_finalizer(&Finalizer::new(WORKTREES));
                 let workspace = ending.workspace.address.clone();
                 vec![self.wait(
                     id,
@@ -2690,7 +2668,9 @@ fn leave_children(
     removed: &WorkspaceAddress,
 ) {
     for workspace in workspaces.values_mut() {
-        workspace.parent.take_if(|parent| parent == removed);
+        if workspace.parent.as_ref() == Some(removed) {
+            workspace.parent_removed();
+        }
     }
 }
 
@@ -2797,35 +2777,6 @@ fn ended(id: RequestId, ending: Ending) -> Output {
                 left: ending.left,
             }
         },
-    }
-}
-
-const LOSE_IT: Option<Unfinished> = Some(Unfinished::Ending {
-    if_work_is_lost: IfWorkIsLost::LoseIt,
-});
-
-/// Whether the end of `workspace` was cut off, and may lose its work when it goes on.
-fn may_lose_work(workspace: &Workspace) -> bool {
-    workspace.unfinished == LOSE_IT
-}
-
-/// `workspace`, whose work may not be lost: agreeing to that counts for one try.
-fn losing_no_more(mut workspace: Workspace) -> Workspace {
-    if may_lose_work(&workspace) {
-        workspace.unfinished = Some(Unfinished::Ending {
-            if_work_is_lost: IfWorkIsLost::Refuse,
-        });
-    }
-    workspace
-}
-
-/// `workspace`, which goes or stays as `other` does. It may have another title by now.
-fn ending_as(workspace: &Workspace, other: &Workspace) -> Workspace {
-    Workspace {
-        metadata: other.metadata.clone(),
-        archived_at: other.archived_at,
-        unfinished: other.unfinished.clone(),
-        ..workspace.clone()
     }
 }
 

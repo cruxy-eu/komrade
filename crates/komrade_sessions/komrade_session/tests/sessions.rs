@@ -461,6 +461,63 @@ fn start(directory: &str) -> StartSession {
 }
 
 #[test]
+fn a_session_in_a_worktree_takes_no_terminal_of_one_that_is_down() {
+    let down = session("old", "fix-login");
+    let mut sessions = sessions(std::slice::from_ref(&down), &[], &[]);
+
+    let outputs = ask(
+        &mut sessions,
+        Request::Start(Box::new(start("/other/fix-login"))),
+    );
+
+    let [Output::Save { session, .. }] = &outputs[..] else {
+        panic!("{outputs:?}");
+    };
+    assert_eq!(session.terminal(), name("fix-login-2"));
+    assert_eq!(down.terminal(), name("fix-login"));
+}
+
+#[test]
+fn a_worktree_does_not_go_with_a_session_while_another_one_has_it_too() {
+    // I removed the first worktree by hand, and a later session was given one in the same directory.
+    let old = session("old", "fix-login");
+    let new = Session {
+        created_at: old.created_at + chrono::TimeDelta::days(1),
+        terminal: Some(name("fix-login-2")),
+        ..session("new", "fix-login")
+    };
+    // As it was made before the names of those that are down were taken: both have one terminal.
+    let twin = Session {
+        terminal: Some(old.terminal()),
+        ..new.clone()
+    };
+    let twins = [old.clone(), twin.clone()];
+    let twin_runs = sessions(&twins, &["fix-login"], &[]);
+    let records = [old.clone(), new.clone()];
+    let both_down = sessions(&records, &[], &[]);
+    let new_runs = sessions(&records, &["fix-login-2"], &[]);
+    let old_runs = sessions(&records, &["fix-login"], &[]);
+
+    assert_eq!(new_runs.guests_of(&old), [&new]);
+    assert_eq!(
+        both_down.guests_of(&old),
+        [&new],
+        "it is the worktree of that one"
+    );
+    assert!(
+        both_down.guests_of(&new).is_empty(),
+        "nothing holds up the last one"
+    );
+    assert!(new_runs.guests_of(&new).is_empty());
+    assert_eq!(old_runs.guests_of(&new), [&old]);
+    assert!(
+        twin_runs.guests_of(&twin).is_empty(),
+        "what runs is its own"
+    );
+    assert_eq!(twin_runs.guests_of(&old), [&twin]);
+}
+
+#[test]
 fn starting_a_session_keeps_it_starts_its_terminal_and_shows_it() {
     let mut sessions = sessions(&[], &["fix-login", "fix-login-2"], &[]);
     let kept = Session::builder()

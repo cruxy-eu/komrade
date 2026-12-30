@@ -157,7 +157,11 @@ impl Review {
                 let content = content.up_to(self.config.texts);
                 let before = reading.known.as_ref().map(|it| it.at());
                 let last = match &mut reading.known {
-                    Some(known) => known.read_again(content, now),
+                    Some(known) => {
+                        let (again, last) = known.read_again(content, now);
+                        *known = Arc::new(again);
+                        last
+                    }
                     none @ None => {
                         let known = KnownContent::new(pull_request.clone(), now, content);
                         *none = Some(Arc::new(known));

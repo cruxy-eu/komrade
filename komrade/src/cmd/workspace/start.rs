@@ -669,7 +669,7 @@ mod tests {
     ) -> (Vec<Value>, Result<(), CmdError>) {
         let daemon = FakeDaemon::with(Answers {
             text,
-            fleet: fleet(),
+            fleet: Some(fleet()),
             proposed: Ok(proposed),
             started: Some(Ok(workspace("kp/0.19/partition-metrics"))),
             tree: tree_of(vec![workspace("kp/0.19/authz")]),

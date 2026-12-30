@@ -18,6 +18,7 @@ use komrade_workspaces::{
     WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
     WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 
 const PLATFORM: &str = "github.com/acme/platform";
 const DOCS: &str = "github.com/acme/docs";
@@ -97,26 +98,16 @@ fn clone(path: &str, of: &str) -> FoundWorktree {
 
 /// A workspace that is kept, on `carries` of the platform.
 fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: at(address),
-        machine: laptop(),
-        directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
-        layout: Layout::IsWorktree,
-        title: "kept".into(),
-        prompt: None,
-        placement: Placement::Anywhere,
-        parent: None,
-        first_session: None,
-        repositories: vec![WorkspaceRepository {
+    a_workspace(address, |it| {
+        it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
+        it.title = "kept".into();
+        it.repositories = vec![WorkspaceRepository {
             repository: repository(PLATFORM),
             branches: carries.iter().copied().map(branch).collect(),
             base: None,
-        }],
-        placed_at: DateTime::from_timestamp(1_900_000_000, 0),
-        archived_at: None,
-        unfinished: None,
-    }
+        }];
+        it.placed_at = DateTime::from_timestamp(1_900_000_000, 0);
+    })
 }
 
 /// The hub of `kp`, at `/git/kp`, on a machine that found `worktrees`.
@@ -263,16 +254,14 @@ fn names(workspace: &Workspace) -> (String, String) {
 #[test]
 fn a_workspace_is_named_kept_and_then_made() {
     let mut hub = hub_with_a_clone();
-    let expected = Workspace {
-        title: "fix the inbox".into(),
-        prompt: Some("fix the inbox".into()),
-        first_session: Some(FirstSession::Shell),
-        ..kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"])
-    };
-    let making_it = Workspace {
-        unfinished: Some(Unfinished::Making),
-        ..expected.clone()
-    };
+    let expected = changed(kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"]), |it| {
+        it.title = "fix the inbox".into();
+        it.prompt = Some("fix the inbox".into());
+        it.first_session = Some(FirstSession::Shell);
+    });
+    let making_it = changed(expected.clone(), |it| {
+        it.unfinished = Some(Unfinished::Making)
+    });
 
     let reading = ask(
         &mut hub,
@@ -821,10 +810,9 @@ fn a_base_that_one_repository_has_leaves_the_others_on_their_default_branch() {
 
 #[test]
 fn removing_a_parent_leaves_its_children_with_none() {
-    let child = Workspace {
-        parent: Some(at("kp/authz")),
-        ..kept("kp/roles", "roles", &["feat/roles"])
-    };
+    let child = changed(kept("kp/roles", "roles", &["feat/roles"]), |it| {
+        it.parent = Some(at("kp/authz"))
+    });
     let parents = |hub: &Workspaces| {
         hub.of_project(&kp())
             .map(|workspace| workspace.parent.clone())
