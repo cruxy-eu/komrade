@@ -767,7 +767,7 @@ async fn remove(
     daemon: &Daemon,
     consent: Consent,
 ) -> Result<komrade_workspaces_client::Ended, EndWorkspaceError> {
-    let workspace = cut_off().address;
+    let workspace = cut_off().into_parts().address;
     let remove = RemoveWorkspace {
         workspace,
         consent,
@@ -1590,8 +1590,10 @@ async fn a_renamed_workspace_is_listed_and_kept_with_its_title() {
     let kept = daemon.machine.stores.workspaces();
     let kept = kept.load(&"kp".parse().expect("a name")).await;
     let kept = kept.expect("loaded").workspaces;
-    let title = kept.iter().find(|it| it.address == expected.address);
-    assert_eq!(title.expect("kept").title, "Roles for everyone");
+    let title = kept
+        .iter()
+        .find(|it| it.parts().address == expected.address);
+    assert_eq!(title.expect("kept").parts().title, "Roles for everyone");
 }
 
 #[tokio::test]
@@ -2089,7 +2091,7 @@ async fn layouts_that_were_not_read_are_read_again_with_the_next_change() {
     });
     let store = machine.stores.workspaces();
     WorkspaceStore::save(store, &kept).await.expect("saved");
-    let layout = core::PaneLayout::new(kept.address.clone());
+    let layout = core::PaneLayout::new(kept.parts().address.clone());
     core::LayoutStore::save(store, &layout)
         .await
         .expect("saved");
@@ -2107,7 +2109,10 @@ async fn layouts_that_were_not_read_are_read_again_with_the_next_change() {
     let was_not_read = held.not_read.is_some();
 
     daemon.machine.stores.workspaces().mend_layouts();
-    let placed = daemon.client.place_tab(changes_beside(&kept.address)).await;
+    let placed = daemon
+        .client
+        .place_tab(changes_beside(&kept.parts().address))
+        .await;
     let placed = placed.expect("answered").expect("placed");
     let StreamMessage::Change(read) = next().await else {
         panic!("they were read");
@@ -2123,7 +2128,7 @@ async fn layouts_that_were_not_read_are_read_again_with_the_next_change() {
     assert_eq!(after_it_was_read.not_read, None);
     assert_eq!(after_it_was_read.layouts.len(), 1);
     assert_eq!(changed.revision, placed.revision);
-    assert_eq!(held.of(&kept.address), Some(&placed.layout));
+    assert_eq!(held.of(&kept.parts().address), Some(&placed.layout));
 }
 
 #[tokio::test]

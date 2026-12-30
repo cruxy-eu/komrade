@@ -37,7 +37,7 @@ impl Workspaces {
             for workspace in self.of_project(&listed.name) {
                 listed
                     .contents
-                    .within(&workspace.address.folders)
+                    .within(&workspace.parts().address.folders)
                     .workspaces
                     .push(self.listed(workspace));
             }
@@ -100,9 +100,9 @@ impl Workspaces {
     pub fn listed(&self, workspace: &Workspace) -> ListedWorkspace {
         let of_project = self
             .projects
-            .get(&workspace.address.project)
+            .get(&workspace.parts().address.project)
             .and_then(|project| project.stated.directory.as_deref())
-            .filter(|_| workspace.machine == self.this_machine);
+            .filter(|_| workspace.parts().machine == self.this_machine);
         let mut worktrees = Vec::new();
         let of_others = of_project
             .map(|of_project| self.premises(workspace, of_project).of_others)
@@ -121,11 +121,11 @@ impl Workspaces {
             worktrees.sort_by(|one, other| one.path.cmp(&other.path));
         }
         ListedWorkspace {
-            directory: of_project.map(|directory| workspace.directory.below(directory)),
+            directory: of_project.map(|directory| workspace.parts().directory.below(directory)),
             worktrees,
             of_others,
             can_join: self.can_join(workspace),
-            not_finished: self.not_finished.get(&workspace.address).cloned(),
+            not_finished: self.not_finished.get(&workspace.parts().address).cloned(),
             workspace: workspace.clone(),
         }
     }
@@ -162,7 +162,7 @@ impl Workspaces {
                     };
                     let workspace = asked.or(started).filter(|workspace| {
                         self.kept(workspace)
-                            .is_some_and(|it| it.unfinished == Some(Unfinished::Making))
+                            .is_some_and(|it| it.parts().unfinished == Some(Unfinished::Making))
                     });
                     (workspace, error.to_string())
                 }
@@ -176,7 +176,7 @@ impl Workspaces {
                     };
                     let workspace = asked.or(added).filter(|workspace| {
                         self.kept(workspace).is_some_and(|it| {
-                            matches!(it.unfinished, Some(Unfinished::Adding { .. }))
+                            matches!(it.parts().unfinished, Some(Unfinished::Adding { .. }))
                         })
                     });
                     (workspace, error.to_string())
@@ -199,7 +199,7 @@ impl Workspaces {
             known.is_none_or(|workspaces| {
                 workspaces
                     .get(address)
-                    .is_some_and(|it| it.unfinished.is_some() || it.is_ending())
+                    .is_some_and(|it| it.parts().unfinished.is_some() || it.is_ending())
             })
         });
     }

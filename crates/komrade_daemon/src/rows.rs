@@ -198,8 +198,14 @@ fn in_folders(tree: &Tree) -> Vec<Within<'_>> {
 ///
 /// Everything in a project is in a workspace that is the directory of the project itself, so that one does not count.
 fn spot_of(path: &Path, within: &Within<'_>, workspaces: &[&ListedWorkspace]) -> Spot {
-    let is_the_project =
-        |it: &ListedWorkspace| it.workspace.directory.as_path().as_os_str().is_empty();
+    let is_the_project = |it: &ListedWorkspace| {
+        it.workspace
+            .parts()
+            .directory
+            .as_path()
+            .as_os_str()
+            .is_empty()
+    };
     let around = workspaces
         .iter()
         .filter(|listed| !is_the_project(listed))
@@ -209,7 +215,7 @@ fn spot_of(path: &Path, within: &Within<'_>, workspaces: &[&ListedWorkspace]) ->
     match around {
         Some((listed, directory)) => {
             let below = path.strip_prefix(directory).unwrap_or(path).display();
-            let workspace = Spot::of(&listed.workspace.address);
+            let workspace = Spot::of(&listed.workspace.parts().address);
             Spot {
                 name: format!("{}/{below}", workspace.name),
                 ..workspace
@@ -241,13 +247,13 @@ fn own_checkouts(listed: &ListedWorkspace) -> Vec<(Option<&WorkspaceRepository>,
     let workspace = &listed.workspace;
     if !workspace.has_directory_above() {
         let directory = listed.directory.clone().and_then(own);
-        return vec![(workspace.repositories.first(), directory)];
+        return vec![(workspace.parts().repositories.first(), directory)];
     }
     let at = |touched: &WorkspaceRepository| {
         let directory = listed.directory.as_ref()?;
         own(directory.join(touched.repository.name()))
     };
-    let touched = workspace.repositories.iter();
+    let touched = workspace.parts().repositories.iter();
     touched.map(|it| (Some(it), at(it))).collect()
 }
 
@@ -284,7 +290,7 @@ pub(crate) fn has_one_that_is_gone(tree: &Tree) -> bool {
     outside.any(|it| !it.worktree.path.exists())
         || in_folders(tree).iter().any(|within| {
             let settled = within.contents.workspaces.iter();
-            let settled = settled.filter(|it| it.workspace.unfinished.is_none());
+            let settled = settled.filter(|it| it.workspace.parts().unfinished.is_none());
             let of_workspaces = settled.flat_map(|it| &it.worktrees);
             let discovered = within.contents.discovered.iter().map(|it| &it.worktree);
             of_workspaces.chain(discovered).any(|it| !it.path.exists())
@@ -338,19 +344,20 @@ impl<'a> Known<'a> {
         listed: &ListedWorkspace,
         workspaces: &[&ListedWorkspace],
     ) -> bool {
-        let place = session
-            .workspace
-            .as_ref()
-            .filter(|place| workspaces.iter().any(|it| it.workspace.address == **place));
+        let place = session.workspace.as_ref().filter(|place| {
+            workspaces
+                .iter()
+                .any(|it| it.workspace.parts().address == **place)
+        });
         match place {
-            Some(place) => *place == listed.workspace.address,
+            Some(place) => *place == listed.workspace.parts().address,
             None => own_paths(listed).any(|path| path == session.worktree),
         }
     }
 
     fn workspace(&self, listed: &'a ListedWorkspace, all: &[&ListedWorkspace]) -> Drawn<'a> {
         let workspace = &listed.workspace;
-        let address = &workspace.address;
+        let address = &workspace.parts().address;
         let spot = Spot::of(address);
         let directory = own_directory(listed).map(Path::to_path_buf);
         let id = match &directory {
@@ -420,7 +427,7 @@ impl<'a> Known<'a> {
             spot: Some(spot),
             directory,
             sessions,
-            kept_parent: workspace.parent.as_ref(),
+            kept_parent: workspace.parts().parent.as_ref(),
             workspace: Some(address),
             repositories,
         }
@@ -506,7 +513,7 @@ fn base_of(touched: &WorkspaceRepository, branch: &BranchName) -> Option<BranchN
 
 /// What a workspace says of itself while its worktrees are not all made, or not all gone.
 fn unfinished(listed: &ListedWorkspace) -> Option<&'static str> {
-    let unfinished = listed.workspace.unfinished.as_ref()?;
+    let unfinished = listed.workspace.parts().unfinished.as_ref()?;
     Some(match (unfinished, &listed.not_finished) {
         (_, Some(_)) => "not finished",
         (Unfinished::Making, None) => "being made",
@@ -517,7 +524,7 @@ fn unfinished(listed: &ListedWorkspace) -> Option<&'static str> {
 
 /// What the row of `touched` says while it joins the workspace of `listed`.
 fn is_joining(listed: &ListedWorkspace, touched: &WorkspaceRepository) -> Option<&'static str> {
-    match &listed.workspace.unfinished {
+    match &listed.workspace.parts().unfinished {
         Some(Unfinished::Adding { repository }) if *repository == touched.repository => {
             Some(match listed.not_finished {
                 Some(_) => "not finished",
@@ -658,7 +665,7 @@ mod tests {
 
     fn listed(workspace: Workspace) -> ListedWorkspace {
         ListedWorkspace {
-            directory: Some(workspace.directory.below(Path::new(ROOT))),
+            directory: Some(workspace.parts().directory.below(Path::new(ROOT))),
             workspace,
             worktrees: vec![],
             of_others: vec![],
@@ -701,7 +708,7 @@ mod tests {
         }
         let mut contents = Contents::default();
         for listed in workspaces {
-            let folders = Spot::of(&listed.workspace.address).folders;
+            let folders = Spot::of(&listed.workspace.parts().address).folders;
             within(&mut contents, &folders).workspaces.push(listed);
         }
         for found in discovered {

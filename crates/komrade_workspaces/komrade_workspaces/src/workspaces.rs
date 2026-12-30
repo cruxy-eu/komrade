@@ -22,7 +22,7 @@ use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
 use crate::naming::BranchNaming;
 use crate::tree::Tree;
 use crate::workspace::{
-    Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceRepository,
+    Layout, Placement, Unfinished, Workspace, WorkspaceDir, WorkspaceParts, WorkspaceRepository,
 };
 
 mod adding;
@@ -1423,7 +1423,7 @@ impl Workspaces {
                 let mut workspaces: BTreeMap<_, _> = kept
                     .workspaces
                     .into_iter()
-                    .map(|workspace| (workspace.address.clone(), workspace))
+                    .map(|workspace| (workspace.parts().address.clone(), workspace))
                     .collect();
                 for removed in &kept.retired {
                     leave_children(&mut workspaces, removed);
@@ -1465,7 +1465,7 @@ impl Workspaces {
                 };
                 let output = Output::Enroll {
                     id,
-                    workspace: workspace.address.clone(),
+                    workspace: workspace.parts().address.clone(),
                     directory,
                 };
                 vec![placed, self.wait(id, Step::Enrolling(workspace), output)]
@@ -1503,7 +1503,7 @@ impl Workspaces {
                 Ok(()),
             ) => {
                 self.keep(&workspace);
-                if let Some(Unfinished::Adding { .. }) = before.unfinished {
+                if let Some(Unfinished::Adding { .. }) = before.parts().unfinished {
                     return vec![Output::Answer {
                         id,
                         answer: Answer::RepositoryAdded(Ok(workspace)),
@@ -1523,7 +1523,7 @@ impl Workspaces {
             }
             (Some(Step::Settling { before, .. }), Err(error)) => {
                 let error = StartWorkspaceError::MadeNotKept {
-                    workspace: before.address.clone(),
+                    workspace: before.parts().address.clone(),
                     error,
                 };
                 vec![not_made(id, &before, error)]
@@ -1542,7 +1542,7 @@ impl Workspaces {
                 ]
             }
             (Some(Step::Archiving(ending)), Err(error)) => {
-                let workspace = ending.workspace.address;
+                let workspace = ending.workspace.into_parts().address;
                 let error = EndWorkspaceError::NotKept {
                     workspace: workspace.clone(),
                     error,
@@ -1551,13 +1551,13 @@ impl Workspaces {
             }
             (Some(Step::Marking(marked)), Ok(())) => {
                 let ending = &marked.ending;
-                self.to_put_right.remove(&ending.workspace.address);
+                self.to_put_right.remove(&ending.workspace.parts().address);
                 self.keep(&ending.workspace);
-                self.not_finished.remove(&ending.workspace.address);
+                self.not_finished.remove(&ending.workspace.parts().address);
                 let output = Output::Vacate {
                     id,
                     asked_by: self.who_asked(id),
-                    workspace: ending.workspace.address.clone(),
+                    workspace: ending.workspace.parts().address.clone(),
                     premises: ending.premises(),
                     agreed: ending.consent.end_sessions.clone(),
                     caller: ending.caller.clone(),
@@ -1565,7 +1565,7 @@ impl Workspaces {
                 vec![self.wait(id, Step::Vacating(marked), output)]
             }
             (Some(Step::Marking(marked)), Err(error)) => {
-                let workspace = marked.before.address;
+                let workspace = marked.before.into_parts().address;
                 let error = EndWorkspaceError::NotKept {
                     workspace: workspace.clone(),
                     error,
@@ -1573,7 +1573,7 @@ impl Workspaces {
                 vec![self.give_up(id, &workspace, error)]
             }
             (Some(Step::PuttingRight { right, error, .. }), Ok(())) => {
-                self.to_put_right.remove(&right.address);
+                self.to_put_right.remove(&right.parts().address);
                 self.keep(&right);
                 vec![self.refused(id, *error)]
             }
@@ -1586,7 +1586,7 @@ impl Workspaces {
                 Err(WorkspaceStoreError { reason }),
             ) => {
                 self.keep(&otherwise);
-                let workspace = right.address.clone();
+                let workspace = right.parts().address.clone();
                 self.to_put_right.insert(workspace.clone(), right);
                 let error = EndWorkspaceError::NotTakenBack {
                     workspace,
@@ -1612,7 +1612,7 @@ impl Workspaces {
             }
             step => return self.not_now(id, step),
         };
-        let workspace = ending.workspace.address.clone();
+        let workspace = ending.workspace.parts().address.clone();
         let mut known = Vec::new();
         let (mut not_read, mut not_found) = (Vec::new(), Vec::new());
         let (mut nested, mut worktrees) = (Vec::new(), BTreeSet::new());
@@ -1677,7 +1677,7 @@ impl Workspaces {
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Vec<Output> {
         if let Err(error) = self.holds_no_workspace(&ending, &looked, resolved) {
-            return vec![self.give_up(id, &ending.workspace.address, error)];
+            return vec![self.give_up(id, &ending.workspace.parts().address, error)];
         }
         let (branches, merged) = to_ask(&looked.known, &ending.consent);
         if branches.is_empty() {
@@ -1694,7 +1694,7 @@ impl Workspaces {
         looked: &Looked,
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Result<(), EndWorkspaceError> {
-        let workspace = &ending.workspace.address;
+        let workspace = &ending.workspace.parts().address;
         let holds = |other: &WorkspaceAddress, path: &Path| EndWorkspaceError::HoldsWorkspace {
             workspace: workspace.clone(),
             nested: Box::new(other.clone()),
@@ -1763,7 +1763,7 @@ impl Workspaces {
         looked: Looked,
         merged: BTreeMap<PathBuf, MergedAt>,
     ) -> Output {
-        let workspace = ending.workspace.address.clone();
+        let workspace = ending.workspace.parts().address.clone();
         let output = Output::ReadOccupantsOf {
             id,
             workspace,
@@ -1796,7 +1796,7 @@ impl Workspaces {
         occupants: Result<BTreeMap<Occupant, AgentIs>, ReadOccupantsError>,
         now: DateTime<Utc>,
     ) -> Output {
-        let workspace = ending.workspace.address.clone();
+        let workspace = ending.workspace.parts().address.clone();
         let occupants = match occupants {
             Ok(occupants) => occupants,
             Err(error) => {
@@ -1885,7 +1885,7 @@ impl Workspaces {
     ) -> Output {
         let kept = self
             .kept(workspace)
-            .filter(|kept| kept.machine == self.this_machine);
+            .filter(|kept| kept.parts().machine == self.this_machine);
         let Some(kept) = kept.cloned() else {
             return self.refused(id, error);
         };
@@ -1955,14 +1955,14 @@ impl Workspaces {
         now: DateTime<Utc>,
     ) -> Output {
         // The disk may still say of an earlier end what was to be taken back.
-        if let Some(right) = self.to_put_right.get(&ending.workspace.address) {
+        if let Some(right) = self.to_put_right.get(&ending.workspace.parts().address) {
             ending.workspace = ending.workspace.ending_as(right);
         }
         let before = ending.workspace.clone();
         let if_work_is_lost = ending.if_work_is_lost();
         ending.workspace.end(ending.how, if_work_is_lost, now);
         let workspace = ending.workspace.clone();
-        self.begun.insert(workspace.address.clone());
+        self.begun.insert(workspace.parts().address.clone());
         let marked = Marked {
             ending,
             before,
@@ -1978,7 +1978,7 @@ impl Workspaces {
             (Some(Step::Enrolling(workspace)), Err(error)) => vec![Output::Answer {
                 id,
                 answer: Answer::Adopted(Err(AdoptError::NotEnrolled {
-                    workspace: workspace.address,
+                    workspace: workspace.into_parts().address,
                     error,
                 })),
             }],
@@ -1992,7 +1992,7 @@ impl Workspaces {
             Some(Step::Vacating(marked)) => marked,
             step => return self.not_now(id, step),
         };
-        let workspace = marked.before.address.clone();
+        let workspace = marked.before.parts().address.clone();
         match vacated {
             Ok(()) => {}
             Err(VacateError::HeldBack { working }) => {
@@ -2046,7 +2046,7 @@ impl Workspaces {
         for path in &ending.worktrees {
             self.outdate(path);
         }
-        let workspace = ending.workspace.address.clone();
+        let workspace = ending.workspace.parts().address.clone();
         let mut not_found = Vec::new();
         for error in failed {
             if let RemoveWorktreeError::NothingFound { path, reason } = error {
@@ -2092,7 +2092,7 @@ impl Workspaces {
                 vec![self.wait(id, Step::Archiving(ending), output)]
             }
             End::Remove => {
-                let workspace = ending.workspace.address.clone();
+                let workspace = ending.workspace.parts().address.clone();
                 vec![self.wait(
                     id,
                     Step::Forgetting(ending),
@@ -2120,10 +2120,10 @@ impl Workspaces {
         let workspace = &ending.workspace;
         if let Err(error) = forgotten {
             let error = EndWorkspaceError::NotKept {
-                workspace: workspace.address.clone(),
+                workspace: workspace.parts().address.clone(),
                 error,
             };
-            return vec![self.give_up(id, &workspace.address, error)];
+            return vec![self.give_up(id, &workspace.parts().address, error)];
         }
         if let Some(Project {
             kept:
@@ -2133,11 +2133,11 @@ impl Workspaces {
                     ..
                 },
             ..
-        }) = self.projects.get_mut(&workspace.address.project)
+        }) = self.projects.get_mut(&workspace.parts().address.project)
         {
-            workspaces.remove(&workspace.address);
-            leave_children(workspaces, &workspace.address);
-            retired.insert(workspace.address.clone());
+            workspaces.remove(&workspace.parts().address);
+            leave_children(workspaces, &workspace.parts().address);
+            retired.insert(workspace.parts().address.clone());
         }
         vec![
             Output::Emit(WorkspacesEvent::WorkspaceRemoved {
@@ -2167,11 +2167,11 @@ impl Workspaces {
                     ..
                 },
             ..
-        }) = self.projects.get_mut(&workspace.address.project)
+        }) = self.projects.get_mut(&workspace.parts().address.project)
         {
-            retired.remove(&workspace.address);
-            forgotten.remove(&workspace.address);
-            workspaces.insert(workspace.address.clone(), workspace.clone());
+            retired.remove(&workspace.parts().address);
+            forgotten.remove(&workspace.parts().address);
+            workspaces.insert(workspace.parts().address.clone(), workspace.clone());
         }
     }
 
@@ -2201,10 +2201,10 @@ impl Workspaces {
             });
         }
         let workspace = workspaces.get(address).ok_or_else(unknown)?;
-        if workspace.machine != self.this_machine {
+        if workspace.parts().machine != self.this_machine {
             return Err(EndWorkspaceError::OnOtherMachine {
                 workspace: address.clone(),
-                machine: workspace.machine.clone(),
+                machine: workspace.parts().machine.clone(),
             });
         }
         let directory =
@@ -2229,7 +2229,7 @@ impl Workspaces {
                 path: clone.path.clone(),
             });
         }
-        let above = workspace.directory.below(directory);
+        let above = workspace.parts().directory.below(directory);
         Ok(Ending {
             workspace: workspace.clone(),
             how,
@@ -2254,7 +2254,7 @@ impl Workspaces {
         if !workspace.may_have_worktrees() {
             return Premises::default();
         }
-        let directory = workspace.directory.below(of_project);
+        let directory = workspace.parts().directory.below(of_project);
         let (mut of_others, worktrees): (Vec<_>, Vec<_>) = workspace
             .worktrees(of_project)
             .into_iter()
@@ -2277,12 +2277,13 @@ impl Workspaces {
         let Some(found) = self.found.worktrees.iter().find(|it| it.path == path) else {
             return false;
         };
-        let touched = &workspace.repositories;
+        let touched = &workspace.parts().repositories;
         let is_of_another = !touched.is_empty()
             && !touched
                 .iter()
                 .any(|touched| found.repository() == Some(&touched.repository));
-        is_of_another || (found.kind == WorktreeKind::Clone && workspace.unfinished.is_some())
+        is_of_another
+            || (found.kind == WorktreeKind::Clone && workspace.parts().unfinished.is_some())
     }
 
     /// The workspace that the worktree at `path` becomes `now`, called `name` when one is set.
@@ -2340,12 +2341,12 @@ impl Workspaces {
                 if let Some(owner) = owner_of(workspaces, &wanted.repository, branch) {
                     return Err(AdoptError::BranchTaken {
                         branch: branch.clone(),
-                        workspace: owner.address.clone(),
+                        workspace: owner.parts().address.clone(),
                     });
                 }
             }
         }
-        Ok(Workspace {
+        let parts = WorkspaceParts {
             metadata: Workspace::with_worktrees(),
             title: address.name.to_string(),
             address,
@@ -2363,7 +2364,8 @@ impl Workspaces {
             repositories,
             archived_at: None,
             unfinished: None,
-        })
+        };
+        Ok(Workspace { parts })
     }
 
     /// Why no worktree is known at `path`: there is none, or it could not be read.
@@ -2427,12 +2429,12 @@ impl Workspaces {
                 workspaces.map(move |workspace| (workspace, directory))
             })
             .filter(|(workspace, _)| {
-                workspace.machine == self.this_machine && workspace.may_have_worktrees()
+                workspace.parts().machine == self.this_machine && workspace.may_have_worktrees()
             })
             .flat_map(|(workspace, directory)| {
                 let worktrees = workspace.worktrees(directory).into_iter();
                 worktrees.map(|path| Place {
-                    workspace: &workspace.address,
+                    workspace: &workspace.parts().address,
                     path,
                     holds: Holds::Itself,
                 })
@@ -2656,6 +2658,7 @@ fn owner_of<'a>(
 ) -> Option<&'a Workspace> {
     workspaces.values().find(|workspace| {
         workspace
+            .parts()
             .repositories
             .iter()
             .any(|held| &held.repository == repository && held.branches.contains(branch))
@@ -2668,7 +2671,7 @@ fn leave_children(
     removed: &WorkspaceAddress,
 ) {
     for workspace in workspaces.values_mut() {
-        if workspace.parent.as_ref() == Some(removed) {
+        if workspace.parts().parent.as_ref() == Some(removed) {
             workspace.parent_removed();
         }
     }
@@ -2684,7 +2687,7 @@ fn not_started(id: RequestId, error: StartWorkspaceError) -> Output {
 /// Whether what is `at` the path of a worktree of `workspace` is that worktree on one of its branches, or nothing.
 fn is_still_of(workspace: &Workspace, at: &WorkAt) -> bool {
     !at.is_there
-        || workspace.repositories.iter().any(|touched| {
+        || workspace.parts().repositories.iter().any(|touched| {
             at.repository.as_ref() == Some(&touched.repository)
                 && at
                     .branch

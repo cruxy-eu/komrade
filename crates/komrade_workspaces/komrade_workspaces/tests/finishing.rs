@@ -334,7 +334,7 @@ fn not_started(error: StartWorkspaceError) -> [Output; 1] {
 
 fn unfinished(hub: &Workspaces) -> Vec<String> {
     hub.unfinished()
-        .map(|workspace| workspace.address.to_string())
+        .map(|workspace| workspace.parts().address.to_string())
         .collect()
 }
 
@@ -1306,7 +1306,7 @@ fn the_consents_to_forget_one_and_to_lose_the_work_of_another_end_a_workspace_to
     assert!(
         matches!(
             marking.as_slice(),
-            [Output::Save { workspace, .. }] if workspace.unfinished == ending(IfWorkIsLost::Refuse)
+            [Output::Save { workspace, .. }] if workspace.parts().unfinished == ending(IfWorkIsLost::Refuse)
         ),
         "{marking:?}"
     );
@@ -1335,7 +1335,7 @@ fn a_worktree_whose_work_i_did_not_agree_to_lose_goes_only_as_long_as_it_has_non
     assert!(
         matches!(
             marking.as_slice(),
-            [Output::Save { workspace, .. }] if workspace.unfinished == ending(IfWorkIsLost::Refuse)
+            [Output::Save { workspace, .. }] if workspace.parts().unfinished == ending(IfWorkIsLost::Refuse)
         ),
         "{marking:?}"
     );
@@ -1444,8 +1444,8 @@ fn archiving_forgets_what_is_not_found_too() {
 
     assert_eq!(unseen(&ended), [Path::new(LINKS)]);
     let kept: Vec<_> = hub.of_project(&kp()).collect();
-    assert_eq!(kept[0].archived_at, Some(now()));
-    assert_eq!(kept[0].unfinished, None);
+    assert_eq!(kept[0].parts().archived_at, Some(now()));
+    assert_eq!(kept[0].parts().unfinished, None);
 }
 
 #[test]
