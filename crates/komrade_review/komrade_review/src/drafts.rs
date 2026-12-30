@@ -727,7 +727,11 @@ impl Draft {
         then: ThenAnswer,
         outputs: &mut Vec<Output>,
     ) {
-        if self.log != before {
+        if self.log == before {
+            if let ThenAnswer::One(id, answer) = then {
+                outputs.push(Output::AnswerDraft { id, answer });
+            }
+        } else if self.log.check().is_ok() {
             outputs.push(Output::SaveReviewLog(Box::new(self.log.clone())));
             self.saving = Some(Saving {
                 before,
@@ -735,8 +739,14 @@ impl Draft {
                 placed_in: self.placing.range.clone(),
                 then,
             });
-        } else if let ThenAnswer::One(id, answer) = then {
-            outputs.push(Output::AnswerDraft { id, answer });
+        } else {
+            // Nobody could read it after a restart, so nothing is done.
+            let change = before.change().clone();
+            (self.log, self.placing.places) = (before, places);
+            if let ThenAnswer::One(id, _) = then {
+                let answer = Err(DraftError::NotSaved { change });
+                outputs.push(Output::AnswerDraft { id, answer });
+            }
         }
     }
 
@@ -950,6 +960,10 @@ fn new_comment(
     says: Says,
     read: &FilesRead,
 ) -> Result<NewComment, DraftError> {
+    if !says.fits(place) {
+        let error = CommentError::NoSuggestionThere;
+        return Err(DraftError::Comment { error });
+    }
     let not_read = || DraftError::FileNotRead {
         path: path.to_owned(),
     };

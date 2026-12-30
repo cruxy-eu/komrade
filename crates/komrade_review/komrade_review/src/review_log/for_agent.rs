@@ -7,7 +7,7 @@ use komrade_text::several_lines;
 
 use super::{PlacedAt, Reply, ReplyBy, Sits, Thread, ToSend};
 use crate::change::ChangeId;
-use crate::stamp::{AsksFor, Given, StampKind, Words};
+use crate::stamp::{AsksFor, Given, Says, StampKind, Suggestion, Words};
 
 /// How many lines of a range are shown.
 const LINES_SHOWN: usize = 10;
@@ -141,7 +141,11 @@ impl Text {
 
     fn thread(&mut self, thread: &Thread, sits: &Sits, placed_at: PlacedAt) {
         let says = &thread.comment.says;
-        let name = says.kind().map_or("COMMENT", StampKind::name);
+        let name = match says {
+            Says::Stamp(stamp) | Says::Both { stamp, .. } => stamp.kind.name(),
+            Says::Words(_) => "COMMENT",
+            Says::Suggests { .. } => "SUGGESTION",
+        };
         let again = match thread.again {
             Some(again) => format!(", again: {} was resolved, and this is not done", again.0),
             None => String::new(),
@@ -174,11 +178,22 @@ impl Text {
         if let Some(stamp) = says.stamp() {
             self.indented(&stamp.sentence);
         }
+        if let Some(suggestion) = says.suggestion() {
+            self.suggestion(suggestion);
+        }
         if let Some(words) = says.words() {
             self.words(words, says.kind());
         }
         if let Some(reply) = thread.waiting_reply() {
             self.replies(thread, reply);
+        }
+    }
+
+    /// All of it, because the agent puts it in the file.
+    fn suggestion(&mut self, suggestion: &Suggestion) {
+        self.indented("Put this in place of it, each line as it stands after \"+ \":");
+        for line in suggestion.lines() {
+            self.indented(format_args!("+ {}", line));
         }
     }
 

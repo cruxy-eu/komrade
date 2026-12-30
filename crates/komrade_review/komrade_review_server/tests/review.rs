@@ -1663,6 +1663,7 @@ mod changes {
                     text: wire::WrittenText::new("say it in words"),
                     given: wire::Given::Spoken,
                 }),
+                suggestion: None,
             },
         }
     }
@@ -1675,6 +1676,37 @@ mod changes {
             }
             wire::Threads::Loading | wire::Threads::NotRead => None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_comes_back_as_its_lines_and_not_with_a_stamp_or_without_lines() {
+        let stores = MemoryStores::new();
+        let (served, _follower) = served_with_files(&stores).await;
+        let suggests = |stamp, lines: &[&str]| {
+            let mut add = add_comment(wire::StampKind::Bad);
+            let lines = lines.iter().map(|&it| it.to_owned()).collect();
+            add.says = wire::Says {
+                stamp,
+                words: None,
+                suggestion: Some(wire::CodeLines(lines)),
+            };
+            served.client.add_comment(add)
+        };
+        for refused in [
+            suggests(Some(wire::StampKind::Bad), &["one"]).await,
+            suggests(None, &[]).await,
+        ] {
+            let refused = refused.unwrap();
+            assert!(
+                matches!(refused, Err(wire::DraftError::InvalidComment { .. })),
+                "{refused:?}"
+            );
+        }
+
+        let added = suggests(None, &["  one", ""]).await.unwrap().unwrap();
+        let lines = wire::CodeLines(vec!["  one".to_owned(), String::new()]);
+        assert_eq!(added.thread.comment.suggestion, Some(lines));
+        assert_eq!(added.thread.comment.stamp, None);
     }
 
     #[tokio::test]

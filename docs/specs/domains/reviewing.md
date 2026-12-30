@@ -313,6 +313,11 @@ The first comment is mine, and what comes after it is a **reply**: words of mine
   It is a conversation, so only an agent or I end it.
 - *Assumed*: **only I write suggestions.**
   An agent changes the code itself.
+- *Assumed*: **a suggestion is on whole lines of the file as the change has it**, and not on old lines or on a part of a line.
+  It has at least one line and 4,000 characters at most: the stamp Delete takes code out.
+- *Assumed*: **a suggestion has no stamp**, and my words beside it when I have some.
+  On one place, the last of the two that I give takes the place of the other, and my words stay.
+- *Assumed*: **a suggestion never resolves itself**, also when its lines are in the file: the agent resolves it, or I do.
 - **A reply is words alone**: no stamp, and no place of its own.
   It has a number as every comment does, and any number of a thread names it.
 - **What was never sent takes no reply.**

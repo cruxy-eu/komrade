@@ -6,7 +6,7 @@ use komrade_review::{
     Caller, ChangeHead, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange,
     EndError, FileHash, Given, NamedThread, NewComment, OldLines, PlacedAt, Places, Reply, ReplyBy,
     ResolvedBy, ReviewLog, ReviewLogError, ReviewLogParts, Says, SendingEnded, Sits, Stamp,
-    StampKind, Stands, TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
+    StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -482,6 +482,31 @@ fn a_refused_comment_and_the_one_that_came_meanwhile_both_stay_when_one_would_be
 }
 
 #[test]
+fn a_refused_suggestion_and_words_on_old_and_new_lines_both_stay_and_the_log_reads_again() {
+    let suggests = Says::Suggests {
+        suggestion: Suggestion::new(&["\tsync();".to_owned()]).unwrap(),
+        words: None,
+    };
+    let mut draft = Draft::new();
+    let first = draft.add(Sided::New(line(2)), suggests.clone()).thread;
+    draft.take(1).unwrap();
+    let on_both = Sided::Both {
+        old: line(2),
+        new: line(2),
+    };
+    let other = draft.add(on_both, words("why?")).thread;
+    // The old line left the base meanwhile, so both sit on the same one.
+    let sits = draft.places[&first.id].clone();
+    draft.places.insert(other.id, sits);
+
+    draft.end(1, SendingEnded::Refused);
+    assert_eq!(draft.says(first.comment.id), suggests);
+    assert_eq!(draft.says(other.comment.id), words("why?"));
+    let parts = draft.log.parts();
+    assert_eq!(ReviewLog::from_parts(parts), Ok(draft.log));
+}
+
+#[test]
 fn a_request_that_ended_is_not_used_again() {
     let mut draft = Draft::new();
     draft.stamp(data(), StampKind::Bad);
@@ -856,6 +881,35 @@ What follows \"I said\" was spoken, so a name in it may be spelled wrong.
     Put this back as it was. The change should not have taken it out.
 ";
     assert_eq!(draft.take(1).unwrap(), expected);
+}
+
+#[test]
+fn an_agent_reads_all_the_lines_of_a_suggestion_as_they_are() {
+    let mut draft = Draft::new();
+    let mut suggested: Vec<String> = (1..=12).map(|n| format!("\tcall({n});")).collect();
+    suggested.push(String::new());
+    draft.add(
+        Sided::New(lines(3, 2)),
+        Says::Suggests {
+            suggestion: Suggestion::new(&suggested).unwrap(),
+            words: Words::new("one by one", Given::Typed).ok(),
+        },
+    );
+
+    let text = draft.take(1).unwrap();
+    assert!(text.starts_with("1 comment on "), "{text}");
+    let suggested: Vec<String> = suggested.iter().map(|it| format!("    + {it}\n")).collect();
+    let expected = format!(
+        "
+1. SUGGESTION  src/a.rs, lines 3 to 4
+    |     send(data);
+    | }}
+    Put this in place of it, each line as it stands after \"+ \":
+{}    I wrote: one by one
+",
+        suggested.concat()
+    );
+    assert!(text.ends_with(&expected), "{text}");
 }
 
 #[test]

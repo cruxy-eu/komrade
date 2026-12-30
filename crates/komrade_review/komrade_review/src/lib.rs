@@ -95,7 +95,10 @@ pub use review_log::{
     Stands, TakeError, Thread, ThreadId, ToSend,
 };
 pub use source::{Source, SourceStatus};
-pub use stamp::{Given, Says, Stamp, StampError, StampKind, Words, WordsError};
+pub use stamp::{
+    Given, Says, SaysError, Stamp, StampError, StampKind, Suggestion, SuggestionError, Words,
+    WordsError,
+};
 pub use stores::{
     ChangeMarksStore, ChangeMarksStoreError, DiffStore, DiffStoreError, KnownContentStore,
     KnownContentStoreError, KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks,

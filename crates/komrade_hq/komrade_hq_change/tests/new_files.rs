@@ -266,6 +266,7 @@ fn stamp(number: u32, path: &str, stands: Stands) -> ThreadNow {
         says: Says {
             stamp: Some(StampKind::Why),
             words: None,
+            suggestion: None,
         },
     });
     let wrote = fixtures::Desk::default().write(add, Timestamp::UNIX_EPOCH);

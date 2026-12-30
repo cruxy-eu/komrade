@@ -16,8 +16,8 @@ use komrade_review_api::{
     MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, PullRequest,
     ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
     ReopenThread, ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review,
-    ReviewOperation, Row, SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind, Stands,
-    TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
+    ReviewOperation, Row, Says, SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind,
+    Stands, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
     ViewState, WrittenText,
 };
 use serde_json::{Value, json};
@@ -384,6 +384,14 @@ fn draft_json(name: &str) -> Value {
     let what = what.as_object().unwrap().clone();
     operation.as_object_mut().unwrap().extend(what);
     operation
+}
+
+#[test]
+fn a_suggestion_travels_as_its_lines_and_its_debug_does_not_say_them() {
+    let json = json!({ "suggestion": ["    let a = 1;", ""] });
+    let says: Says = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&says).unwrap(), json);
+    assert!(!format!("{says:?}").contains("let a"));
 }
 
 #[test]

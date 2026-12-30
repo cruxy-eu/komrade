@@ -5,15 +5,18 @@ use komrade_control_api::Operation;
 use komrade_kernel::{Address, MessageId, Repository};
 use serde::{Deserialize, Serialize};
 
-use crate::{Place, Review, StampKind, Thread, Words, WrittenText};
+use crate::{CodeLines, Place, Review, StampKind, Thread, Words, WrittenText};
 
-/// What a comment is to say. It has a stamp, words or both.
+/// What a comment is to say. It has a stamp, words or both, or a suggestion with or without words.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Says {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stamp: Option<StampKind>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<Words>,
+    /// The lines to put in place of those that the comment is on: whole lines of the file as the change has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<CodeLines>,
 }
 
 /// `add-comment`: say something on a place of a file, as the change has it at `head`: what is on the screen.
@@ -254,7 +257,7 @@ pub enum DraftError {
     FileNotRead { path: String },
     #[error("nothing can be written there: {reason}")]
     NoPlace { reason: String },
-    /// It has no stamp and no words, or words that cannot be kept.
+    /// It says nothing, has a stamp and a suggestion, or has words or lines that cannot be kept.
     #[error("the comment cannot say that: {reason}")]
     InvalidComment { reason: String },
     #[error("there is no comment {comment} on this change")]

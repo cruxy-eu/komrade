@@ -379,6 +379,7 @@ fn threads_of(change: &ChangeRef) -> Vec<ThreadNow> {
         let says = Says {
             stamp,
             words: words.map(typed),
+            suggestion: None,
         };
         let at = Timestamp::UNIX_EPOCH;
         let mut thread = thread(number, path, says, at);
@@ -458,6 +459,7 @@ fn thread(number: u32, path: &str, says: Says, at: Timestamp) -> Thread {
             number,
             stamp,
             words: says.words,
+            suggestion: says.suggestion,
             at,
         },
         replies: Vec::new(),
@@ -724,6 +726,7 @@ impl Desk {
                     .ok_or_else(|| no_comment(number))?;
                 let before = thread.clone();
                 thread.comment.words = change.says.words;
+                thread.comment.suggestion = change.says.suggestion;
                 thread.comment.stamp = change.says.stamp.map(stamp_of);
                 Ok(Wrote::Changed(Box::new(Changed {
                     thread: thread.clone(),
@@ -866,14 +869,27 @@ fn added(
         stamp => stamp,
     };
     let words = add.says.words;
-    let mut thread = thread(number, &add.path, Says { stamp, words }, at);
+    let mut thread = thread(
+        number,
+        &add.path,
+        Says {
+            stamp,
+            words,
+            suggestion: add.says.suggestion,
+        },
+        at,
+    );
     let is_there = |it: &ThreadNow| it.sits == sits && it.thread.stands == Stands::NotSent;
     let there = threads.iter().position(is_there);
     let went = there.map(|there| threads.remove(there));
     let before = went.as_ref().map(|it| it.thread.clone());
     if let Some(before) = &before {
         let (now, was) = (&mut thread.comment, &before.comment);
-        now.stamp = now.stamp.take().or_else(|| was.stamp.clone());
+        // A stamp and a suggestion take the place of each other.
+        if now.stamp.is_none() && now.suggestion.is_none() {
+            now.stamp.clone_from(&was.stamp);
+            now.suggestion.clone_from(&was.suggestion);
+        }
         now.words = now.words.take().or_else(|| was.words.clone());
     }
     threads.push(ThreadNow {

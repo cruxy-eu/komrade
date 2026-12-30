@@ -34,6 +34,7 @@ pub fn thread(stands: Stands) -> Thread {
                 text: WrittenText::new("the notes are needed"),
                 given: Given::Spoken,
             }),
+            suggestion: None,
             at: chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap(),
         },
         replies: vec![

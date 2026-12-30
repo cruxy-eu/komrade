@@ -299,6 +299,7 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             says: Says {
                 stamp: thread.comment.stamp.as_ref().map(|stamp| stamp.kind),
                 words: thread.comment.words.clone(),
+                suggestion: thread.comment.suggestion.clone(),
             },
         })
     };

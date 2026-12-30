@@ -167,6 +167,8 @@ pub enum ReviewLogError {
     ResolvedUnsent { thread: ThreadId },
     #[error("thread {} has a reply, and was never sent, or several that wait", thread.0)]
     Replies { thread: ThreadId },
+    #[error("thread {} has a suggestion, and is not on whole lines of the new file", thread.0)]
+    Suggestion { thread: ThreadId },
     #[error("comment {} is on its way, and was sent or is not there", comment.0)]
     NotOnItsWay { comment: CommentId },
 }
@@ -440,6 +442,8 @@ pub struct Changed {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CommentError {
+    #[error("a suggestion is on whole lines of the file as the change has it")]
+    NoSuggestionThere,
     #[error("there is no comment {} on this change", comment.0)]
     NoSuchComment { comment: CommentId },
     #[error("there is no thread {} on this change", thread.0)]
@@ -534,15 +538,15 @@ impl ReviewLog {
         }
     }
 
+    /// As many characters as the answers of sessions have at most in one log. What I write does not count: it is never
+    /// refused because agents wrote so much.
+    pub const MOST_ANSWERED: usize = 200_000;
+
     /// The log that `parts` are of.
     ///
     /// # Errors
     ///
     /// A [`ReviewLogError`] when they are of none.
-    /// As many characters as the answers of sessions have at most in one log. What I write does not count: it is never
-    /// refused because agents wrote so much.
-    pub const MOST_ANSWERED: usize = 200_000;
-
     pub fn from_parts(parts: ReviewLogParts) -> Result<Self, ReviewLogError> {
         let ReviewLogParts {
             change,
@@ -552,26 +556,10 @@ impl ReviewLog {
             sending,
             ended,
         } = parts;
-        let (mut threads, mut comments) = (BTreeMap::new(), BTreeSet::new());
+        let mut threads = BTreeMap::new();
         for it in all {
-            let (thread, comment) = (it.id, it.comment.id);
-            let mut last = CommentId(0);
-            let were_handed_out = it.numbers().all(|number| {
-                let is_later = number > last;
-                last = number;
-                is_later && number.0 <= last_comment && comments.insert(number)
-            });
-            let was_handed_out = (1..=last_thread).contains(&thread.0)
-                && it.again.is_none_or(|again| again < comment)
-                && were_handed_out;
-            let waiting = it.replies.iter().filter(|it| it.waits()).count();
-            if waiting > 1 || (it.comment.sent.is_none() && !it.replies.is_empty()) {
-                return Err(ReviewLogError::Replies { thread });
-            }
-            if it.resolved.is_some() && it.comment.sent.is_none() {
-                return Err(ReviewLogError::ResolvedUnsent { thread });
-            }
-            if !was_handed_out || threads.insert(thread, it).is_some() {
+            let thread = it.id;
+            if threads.insert(thread, it).is_some() {
                 return Err(ReviewLogError::Number { thread });
             }
         }
@@ -583,14 +571,47 @@ impl ReviewLog {
             sending,
             ended,
         };
-        let on_its_way = log.sending.iter().flat_map(|it| &it.comments);
+        log.check()?;
+        Ok(log)
+    }
+
+    /// Whether it is a log that [its parts](Self::from_parts) make again. One that is not is never kept, because nobody
+    /// could read it after a restart.
+    pub(crate) fn check(&self) -> Result<(), ReviewLogError> {
+        let mut comments = BTreeSet::new();
+        for it in self.threads.values() {
+            let (thread, comment) = (it.id, it.comment.id);
+            let mut last = CommentId(0);
+            let were_handed_out = it.numbers().all(|number| {
+                let is_later = number > last;
+                last = number;
+                is_later && number.0 <= self.last_comment && comments.insert(number)
+            });
+            let was_handed_out = (1..=self.last_thread).contains(&thread.0)
+                && it.again.is_none_or(|again| again < comment)
+                && were_handed_out;
+            let waiting = it.replies.iter().filter(|it| it.waits()).count();
+            if waiting > 1 || (it.comment.sent.is_none() && !it.replies.is_empty()) {
+                return Err(ReviewLogError::Replies { thread });
+            }
+            if it.resolved.is_some() && it.comment.sent.is_none() {
+                return Err(ReviewLogError::ResolvedUnsent { thread });
+            }
+            if !it.comment.says.fits(it.anchor.place()) {
+                return Err(ReviewLogError::Suggestion { thread });
+            }
+            if !was_handed_out {
+                return Err(ReviewLogError::Number { thread });
+            }
+        }
+        let on_its_way = self.sending.iter().flat_map(|it| &it.comments);
         for comment in on_its_way.copied() {
-            let thread = log.thread_of(comment);
+            let thread = self.thread_of(comment);
             if thread.is_none_or(|it| !it.waits(comment)) {
                 return Err(ReviewLogError::NotOnItsWay { comment });
             }
         }
-        Ok(log)
+        Ok(())
     }
 
     pub fn parts(&self) -> ReviewLogParts {
@@ -726,6 +747,9 @@ impl ReviewLog {
         if before.comment.id != comment {
             return Err(CommentError::IsAReply { comment });
         }
+        if !says.fits(before.anchor.place()) {
+            return Err(CommentError::NoSuggestionThere);
+        }
         let says = match (places.get(&before.id), says.kind()) {
             (Some(sits), _) => on_these_lines(says, sits),
             (None, Some(StampKind::Delete | StampKind::PutBack)) => {
@@ -782,6 +806,7 @@ impl ReviewLog {
             // What was sent or resolved never went.
             && thread.comment.sent.is_none()
             && thread.replies.is_empty()
+            && thread.comment.says.fits(thread.anchor.place())
             && thread.resolved.is_none();
         if !went {
             return Err(CommentError::NeverWent { comment });
@@ -1248,8 +1273,8 @@ impl ReviewLog {
         }
     }
 
-    /// The mail refused `comment`. When its place got another one meanwhile, the two become one, unless a stamp or words
-    /// would be lost by that: then both stay.
+    /// The mail refused `comment`. When its place got another one meanwhile, the two become one, unless something
+    /// would be lost by that, or a suggestion does not fit there: then both stay.
     fn give_way(&mut self, comment: CommentId, places: &mut Places) {
         let refused = self.thread_of(comment);
         // A reply has no place that another one could take.
@@ -1266,6 +1291,10 @@ impl ReviewLog {
             return;
         };
         let says = on_these_lines(says, sits);
+        // The other one was written on lines of both sides, and only its new ones are left.
+        if !says.fits(other.anchor.place()) {
+            return;
+        }
         let (refused, other) = (refused.id, other.id);
         if let Some(other) = self.threads.get_mut(&other) {
             other.comment.says = says;
@@ -1374,16 +1403,12 @@ impl ReviewLog {
     }
 }
 
-/// What `one` and `other` say together, or none when they have two stamps or two texts.
+/// What `one` and `other` say together, or none when they have two stamps, two texts, or a stamp and a suggestion.
 fn both(one: &Says, other: &Says) -> Option<Says> {
     let stamp = either(one.stamp(), other.stamp())?.cloned();
     let words = either(one.words(), other.words())?.cloned();
-    match (stamp, words) {
-        (Some(stamp), Some(words)) => Some(Says::Both { stamp, words }),
-        (Some(stamp), None) => Some(Says::Stamp(stamp)),
-        (None, Some(words)) => Some(Says::Words(words)),
-        (None, None) => None,
-    }
+    let suggestion = either(one.suggestion(), other.suggestion())?.cloned();
+    Says::of(stamp, words, suggestion).ok()
 }
 
 /// The one that is there, or none when there are two that differ.
@@ -1419,6 +1444,6 @@ fn on_these_lines(says: Says, sits: &Sits) -> Says {
     let stamp = Stamp::from(kind);
     match says {
         Says::Both { words, .. } => Says::Both { stamp, words },
-        Says::Stamp(_) | Says::Words(_) => Says::Stamp(stamp),
+        Says::Stamp(_) | Says::Words(_) | Says::Suggests { .. } => Says::Stamp(stamp),
     }
 }
