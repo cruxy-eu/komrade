@@ -64,7 +64,18 @@ pub enum TerminalInput {
 impl TerminalInput {
     /// Whether I type with it, in the session.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::Key(_) | Self::Typed { .. } | Self::Paste { .. })
+        match self {
+            Self::Key(_) | Self::Typed { .. } | Self::Paste { .. } => true,
+            Self::Show { .. }
+            | Self::Forget { .. }
+            | Self::Stream { .. }
+            | Self::Resized { .. }
+            | Self::Window(_)
+            | Self::Keys(_)
+            | Self::Mouse { .. }
+            | Self::Command(_)
+            | Self::Woke => false,
+        }
     }
 }
 

@@ -369,6 +369,10 @@ impl Refusals {
         self.gone.remove(change);
     }
 
+    pub(crate) fn is_gone(&self, change: &ChangeRef) -> bool {
+        self.gone.contains(change)
+    }
+
     pub(crate) fn of_writing(&self, history: ForHistory, why: &NotWritten) -> InTheWay {
         let refusal = || Refusal::Writing(why.clone());
         self.unless_said_before(InTheWay::of_writing(why, self), history, refusal)
