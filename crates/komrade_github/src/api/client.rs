@@ -234,15 +234,15 @@ impl GitHubClient {
     }
 
     /// Logs what GitHub said went wrong with a part of an answer. The same is said each time that part is asked for.
-    fn log_once(&self, errors: Vec<GraphError>) {
+    fn log_once(&self, errors: &[GraphError]) {
         let mut logged = self
             .logged
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for GraphError { message, .. } in errors {
-            if !logged.contains(&message) {
+            if !logged.contains(message) {
                 tracing::warn!(%message, "GitHub left out a part of its answer");
-                logged.insert(message);
+                logged.insert(message.clone());
             }
         }
     }
@@ -364,7 +364,11 @@ impl GitHubApi for GitHubClient {
         } else {
             self.ask(&question).await
         };
-        said.and_then(|said| answer::found(said, pages))
+        said.and_then(|said| {
+            // A pull request that is left out has no name, so it reads as one that is closed.
+            self.log_once(&said.errors);
+            answer::found(said, pages)
+        })
     }
 
     async fn merged_from(&self, branches: &[HeadBranch]) -> Answer<Vec<MergedBranch>> {
@@ -373,7 +377,7 @@ impl GitHubApi for GitHubClient {
         }
         let said = self.ask(&merged::question(branches)).await;
         said.and_then(|said| {
-            self.log_once(said.errors);
+            self.log_once(&said.errors);
             Ok(merged::merged(branches, said.data))
         })
     }
@@ -880,6 +884,27 @@ mod tests {
 
         assert!(next.found.is_ok(), "gh is not asked for it");
         assert_eq!(*came.lock().expect("nothing panicked"), [TOKEN_NOW; 3]);
+    }
+
+    #[tokio::test]
+    async fn a_pull_request_that_is_left_out_of_a_list_is_logged() {
+        let sign_on = "Resource protected by organization SAML enforcement.";
+        let (client, _) = after_a_switch(json!({
+            "data": { "opened": { "pageInfo": { "hasNextPage": false }, "nodes": [null] } },
+            "errors": [{
+                "type": "FORBIDDEN",
+                "path": ["opened", "nodes", 0],
+                "message": sign_on,
+            }],
+        }))
+        .await;
+
+        let answer = client.pull_requests(&page_of_opened(None)).await;
+
+        let opened = answer.found.expect("an answer").opened.expect("a list");
+        assert!(opened.pull_requests.is_empty(), "it has no name");
+        let logged = client.logged.lock().expect("nothing panicked");
+        assert_eq!(*logged, BTreeSet::from([sign_on.to_owned()]));
     }
 
     #[tokio::test]
