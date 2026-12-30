@@ -15,5 +15,5 @@ pub use api::{
     HeadBranch, HeadChecks, Item, ItemKind, ItemState, ItemText, ListPage, MergedBranch,
     MergedPullRequest, NumberIn, OpenPullRequest, PAGE_SIZE, Page, Pages, RepositoryName, Spent,
     StackPlace, Timeline, TimelineEntry, Titled, TitlesPage, UnmergedPullRequest, Verdict,
-    WholePullRequest,
+    WholePullRequest, WorkflowOf,
 };

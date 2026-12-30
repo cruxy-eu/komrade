@@ -15,12 +15,13 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
     Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
-    CommitRange, CommitsSince, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom,
-    FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch,
-    Input, KnownPullRequestsStore, LookedUp, MarkError, MarkedRead, MergedAt, MergedBranch,
-    NewSince, Output, PullRequestFeed, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
-    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
-    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
+    CommitRange, CommitsSince, ContentError, DraftRequest, FeedError, FeedNews, FetchError,
+    FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent, ForgeHost, ForgeSwitch,
+    FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError, MarkedRead,
+    MergedAt, MergedBranch, NewSince, Output, PullRequestContent, PullRequestFeed, PullRequestId,
+    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded,
+    ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket,
+    TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -297,6 +298,10 @@ impl ReviewServer {
     /// For how long a forge is waited for when someone asks whether a commit was merged, how the pull requests of some
     /// branches stand, what has a number, or what its text is.
     pub const MERGED_AT_LIMIT: Duration = Duration::from_secs(5);
+
+    /// For how long a forge is waited for when it is asked what a pull request says in full, which nobody waits for: what
+    /// the forge said before is on the screen.
+    pub const CONTENT_LIMIT: Duration = Duration::from_secs(60);
 
     /// Whether `change` was merged with its head at exactly `commit`, the commit that is checked out.
     /// `None` when review is gone.
@@ -1062,6 +1067,18 @@ impl<C: ReviewContext> Task<C> {
                 let context = Arc::clone(&self.context);
                 tokio::spawn(ask_item_text(context, question, self.messages.clone()));
             }
+            Output::ReadContent { host, pull_request } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let answer = read_content(&*context, &host, pull_request.clone()).await;
+                    let read = Input::ContentRead {
+                        pull_request,
+                        answer,
+                    };
+                    send(&messages, read);
+                });
+            }
             Output::AnswerLookUp { id, answer } => {
                 if let Some(pending) = self.look_ups_pending.remove(&id) {
                     // Whoever asked and went away takes no answer.
@@ -1713,6 +1730,31 @@ async fn ask_item_text<C: ReviewContext>(
             number,
             answer,
         }));
+    }
+}
+
+/// What the forge of `host` says of `pull_request` in full. One that takes longer than the limit gave no answer.
+async fn read_content<C: ReviewContext>(
+    context: &C,
+    host: &ForgeHost,
+    pull_request: PullRequestId,
+) -> Result<ForgeContent, ContentError> {
+    let limit = ReviewServer::CONTENT_LIMIT;
+    let no_answer = |reason: String| ContentError::NotAnswered {
+        error: FeedError::Unreachable { reason },
+    };
+    let Some(forge) = context.forges().get(host) else {
+        return Err(no_answer("it is no forge of this machine".into()));
+    };
+    match tokio::time::timeout(limit, forge.source.content(pull_request)).await {
+        Ok(answered) => answered.map_err(|error| {
+            tracing::warn!(%host, error = ?error, "a forge did not say what a pull request says in full");
+            (*error).clone()
+        }),
+        Err(_) => Err(no_answer(format!(
+            "it did not answer within {} seconds",
+            limit.as_secs()
+        ))),
     }
 }
 

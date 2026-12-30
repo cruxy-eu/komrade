@@ -28,7 +28,10 @@ fn requested(id: u64, request: Request) -> Input {
 
 fn is_a_question(output: &Output) -> bool {
     match output {
-        Output::AskNow { .. } | Output::FeedWorks { .. } | Output::AskMergedFrom { .. } => true,
+        Output::AskNow { .. }
+        | Output::FeedWorks { .. }
+        | Output::AskMergedFrom { .. }
+        | Output::ReadContent { .. } => true,
         Output::LookAt { pull_requests, .. } => !pull_requests.is_empty(),
         Output::Fetch { from, .. } => *from == FetchFrom::Anywhere,
         _ => false,

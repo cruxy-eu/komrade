@@ -8,7 +8,8 @@
 //! Review says what happened to a change as a [`ReviewEvent`], and whoever shows the changes hears those
 //! and [reads](Changes) the rest: review has no row, no group and no inbox, and knows no session and no worktree.
 //! A client that looks at one change follows it, and gets what that change is [now](ChangeContent):
-//! review tells each forge which pull requests someone looks at.
+//! review tells each forge which pull requests someone looks at, and [reads](PullRequestContent) what it says of them in
+//! full.
 //! What a change holds is read in [review's own clones](Clones), which the edge fills too:
 //! review says which head to [fetch](Output::Fetch) while someone follows its change, and holds its
 //! [commits and files](ChangeFiles) once they are read.
@@ -27,6 +28,7 @@ mod drafts;
 mod event;
 mod files;
 mod forge;
+mod forge_content;
 mod gone;
 mod item;
 mod marks;
@@ -48,7 +50,9 @@ pub use commits::{BaseRead, ChangeDiff, Commit, CommitRange, FetchedHead, HeadTo
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
 };
-pub use contracts::{Clones, FeedError, FetchError, PullRequestFeed, ReadError};
+pub use contracts::{
+    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed, ReadError,
+};
 pub use drafts::{
     DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, NamedThread,
     ReviewLogNotLoaded, ReviewLogNotSaved,
@@ -56,6 +60,10 @@ pub use drafts::{
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
+pub use forge_content::{
+    CheckState, ContentNow, ForgeCheck, ForgeChecks, ForgeContent, ForgeVerdict, Happened,
+    KnownContent, LastSaid, LongText, Pushed, Shown, TextLimits, Timeline, TimelineEntry,
+};
 pub use item::{
     AskForge, Extent, ForgeItem, FoundTitles, IssueState, ItemKind, ItemText, ItemTextError,
     LookedUp, PullRequestState, TitleWords, TitlesKnown,

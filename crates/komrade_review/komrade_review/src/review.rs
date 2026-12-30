@@ -4,6 +4,7 @@ mod comparing;
 mod fetching_ahead;
 mod held_heads;
 mod marking;
+mod reading;
 mod shown;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -20,7 +21,7 @@ use crate::commits::{BaseRead, ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
 };
-use crate::contracts::{FeedError, FetchError, ReadError};
+use crate::contracts::{ContentError, FeedError, FetchError, ReadError};
 use crate::drafts::{
     About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
     KnownChange, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
@@ -28,6 +29,7 @@ use crate::drafts::{
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
+use crate::forge_content::{ForgeContent, LastSaid, TextLimits};
 use crate::gone::{Found, Gone, Keeping};
 use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
@@ -47,6 +49,7 @@ use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Sour
 use self::comparing::Comparison;
 use self::fetching_ahead::{Became, FetchingAhead};
 use self::marking::{AboutMark, KeptMarks};
+use self::reading::Contents;
 use self::shown::{FilesAnswer, HeldFiles, written_on};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
@@ -54,6 +57,8 @@ use self::shown::{FilesAnswer, HeldFiles, written_on};
 pub struct ReviewConfig {
     forges: BTreeMap<ForgeHost, String>,
     kept_changes: usize,
+    kept_contents: usize,
+    texts: TextLimits,
     keep_marks: chrono::TimeDelta,
     longest_message: usize,
     fetch_ahead: usize,
@@ -66,6 +71,9 @@ impl ReviewConfig {
 
     /// Of how many unread changes review has the pushed head fetched before anyone opens them, until someone sets it.
     pub const FETCH_AHEAD: usize = 10;
+    /// Of how many pull requests review keeps what their forge says in full after their last follower left, until someone
+    /// sets it.
+    pub const KEPT_CONTENTS: usize = 50;
 
     /// For how many days review keeps the marks of a change that is gone, until someone sets it.
     pub const KEEP_MARKS_DAYS: i64 = 30;
@@ -83,6 +91,8 @@ impl ReviewConfig {
         Self {
             forges: forges.into_iter().collect(),
             kept_changes: Self::KEPT_CHANGES,
+            kept_contents: Self::KEPT_CONTENTS,
+            texts: TextLimits::default(),
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
             longest_message: usize::MAX,
             fetch_ahead: Self::FETCH_AHEAD,
@@ -94,6 +104,20 @@ impl ReviewConfig {
     #[must_use]
     pub fn keeping(mut self, changes: usize) -> Self {
         self.kept_changes = changes;
+        self
+    }
+
+    /// The same, keeping what a forge says in full of `pull_requests` pull requests that nobody follows any more.
+    #[must_use]
+    pub fn keeping_contents(mut self, pull_requests: usize) -> Self {
+        self.kept_contents = pull_requests;
+        self
+    }
+
+    /// The same, with no text of a forge that is longer than `limits` say.
+    #[must_use]
+    pub fn with_texts_up_to(mut self, limits: TextLimits) -> Self {
+        self.texts = limits;
         self
     }
 
@@ -280,6 +304,11 @@ pub enum Input {
         number: ItemNumber,
         answer: Result<Option<ItemText>, FeedError>,
     },
+    /// The forge answered what `pull_request` says in full, as it was [asked](Output::ReadContent), or gave no answer.
+    ContentRead {
+        pull_request: PullRequestId,
+        answer: Result<ForgeContent, ContentError>,
+    },
     /// Someone does something with my draft on `change`, under a number that the [answer](Output::AnswerDraft) names.
     DraftAsked {
         id: Ticket,
@@ -387,6 +416,12 @@ pub enum Output {
         repository: Repository,
         number: ItemNumber,
     },
+    /// Ask the forge of `host` at once what `pull_request`, which somebody looks at, says in full, and hand the answer back
+    /// as [`Input::ContentRead`]: one for each question, also when there is none.
+    ReadContent {
+        host: ForgeHost,
+        pull_request: PullRequestId,
+    },
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
     AnswerLookUp {
         id: Ticket,
@@ -489,6 +524,8 @@ pub enum Output {
 /// and tells each forge which of its pull requests someone looks at.
 /// While a change is followed, review asks its clones for the head that it is followed with, or for the only one it has:
 /// when someone starts to look at it, and when it moves.
+/// What a forge says of its pull request in full is [read](Output::ReadContent) when the change gets its first follower,
+/// when its forge says that it is another one than it was, on the first delivery after it was not read, and on a refresh.
 /// While someone follows review itself, it has the heads of a few unread changes fetched before anyone opens them.
 /// It keeps what they read after the last follower left, for as many changes as its configuration says.
 ///
@@ -566,6 +603,8 @@ pub struct Review {
     ahead: FetchingAhead,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
     let_go: VecDeque<ChangeId>,
+    /// What the forges say of the pull requests in full.
+    on_forge: Contents,
     /// What I wrote about each change.
     drafts: Drafts,
 }
@@ -726,6 +765,7 @@ impl Review {
             compared: BTreeMap::new(),
             ahead: FetchingAhead::default(),
             let_go: VecDeque::new(),
+            on_forge: Contents::default(),
             drafts: Drafts::default(),
         }
     }
@@ -770,6 +810,7 @@ impl Review {
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
+                self.ask_after_a_failure(&host);
                 self.delivered.insert(host);
             }
             Input::MergesFound(MergesFound { host, branches }) => {
@@ -834,6 +875,10 @@ impl Review {
                 let answer = Answer::ItemTextRead(read);
                 outputs.push(Output::Answer { id, answer });
             }
+            Input::ContentRead {
+                pull_request,
+                answer,
+            } => self.content_was_read(&pull_request, answer, now),
             Input::ForgeAsked(asked) => {
                 return vec![Output::Emit(ReviewEvent::ForgeAsked(asked))];
             }
@@ -1013,6 +1058,7 @@ impl Review {
                                     .is_none_or(|repository| change.repository == *repository)
                             };
                             self.ask_again_for_missing_files(is_meant);
+                            self.read_contents_again(is_meant);
                             self.refreshed = self.followed();
                             self.refreshed.retain(is_meant);
                         }
@@ -1160,6 +1206,7 @@ impl Review {
                 self.let_go.retain(|held| *held != change);
                 self.drafts.try_again(&change);
                 self.compare_again(|compared| *compared == change);
+                self.read_contents_again(|read| *read == change);
                 self.counted
                     .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
             }
@@ -1252,9 +1299,9 @@ impl Review {
                     0 => Output::AskNow { host: host.clone() },
                     _ => Output::FeedWorks { host: host.clone() },
                 });
-                self.ask_again_for_missing_files(|change| {
-                    ForgeHost::of(&change.repository) == host
-                });
+                let is_its = |change: &ChangeId| ForgeHost::of(&change.repository) == host;
+                self.ask_again_for_missing_files(is_its);
+                self.read_contents_again(is_its);
             }
             ForgeSwitch::On | ForgeSwitch::Off => {}
         }
@@ -1467,13 +1514,26 @@ impl Review {
     /// says what became of each change to the ones that follow it, part by part, and holds what every change is now.
     fn follow_up_changes(&mut self, outputs: &mut Vec<Output>) {
         self.contents = self.contents();
+        let mut looked_at = BTreeSet::new();
         for change in self.followed() {
-            if self.contents.contains_key(&change) {
-                self.ask_for_heads(&change, outputs);
-                self.ask_what_is_new(&change, outputs);
+            let Some(content) = self.contents.get(&change) else {
+                continue;
+            };
+            let pull_request = content.summary.pull_request.clone();
+            self.ask_for_heads(&change, outputs);
+            if let Some(pull_request) = &pull_request {
+                self.ask_for_the_content(pull_request, outputs);
+                looked_at.insert(pull_request.id());
             }
+            self.ask_what_is_new(&change, outputs);
         }
         self.refreshed.clear();
+        self.let_go_of_contents(&looked_at);
+        let mut contents = std::mem::take(&mut self.contents);
+        for content in contents.values_mut() {
+            content.on_forge = self.content_now(&content.summary);
+        }
+        self.contents = contents;
         self.let_go_of_comparisons();
         self.counted.retain(|(change, head), _| {
             self.contents.get(change).is_some_and(|content| {
@@ -1498,6 +1558,16 @@ impl Review {
                 Some(now) => {
                     if was.map(|was| &was.summary) != Some(&now.summary) {
                         updates.push(ChangeUpdate::Summary(Box::new(now.summary.clone())));
+                    }
+                    let on_forge = was.map(|was| &was.on_forge);
+                    if on_forge != Some(&now.on_forge) {
+                        updates.push(ChangeUpdate::OnForge {
+                            now: now.on_forge.clone(),
+                            last: LastSaid::between(
+                                on_forge.and_then(Option::as_ref),
+                                now.on_forge.as_ref(),
+                            ),
+                        });
                     }
                     if was.map(|was| (&was.heads, was.state)) != Some((&now.heads, now.state)) {
                         updates.push(ChangeUpdate::Heads {
@@ -2154,7 +2224,7 @@ impl Review {
         }
     }
 
-    /// What each known change is now, with no head that counts, so with no read state.
+    /// What each known change is now, with no head that counts, so with no read state, and without what its forge says in full.
     fn contents(&self) -> BTreeMap<ChangeId, ChangeContent> {
         self.changes
             .iter()
@@ -2182,6 +2252,7 @@ impl Review {
                 };
                 let content = ChangeContent {
                     summary,
+                    on_forge: None,
                     heads,
                     state: None,
                     // They depend on the head that somebody follows with.

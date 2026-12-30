@@ -679,7 +679,8 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 
 | Message | Says |
 |---|---|
-| `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
+| `pull-request-changed` | What the forge says of the pull request now, as a row of the inbox has it, and how old that is. Or that the change has no pull request. |
+| `content-changed` | How the forge's part of the content stands now: the description, the checks and the timeline, which come with it when they are others than the ones that the client holds. Or that they are on their way, or were not read, and why. |
 | `files-changed` | The commits and the files of the change at its head, with their patches and how I stand with them: what is new in them, and which I viewed. Or that its commits are on their way, or cannot be fetched, and why. For a local head, also the moment it was fetched. |
 | `files-marked` | How I stand now with the files that the last `files-changed` said, by their `head` and their `base`: what is new in them, and which I viewed. And the moment that a local head was fetched. |
 | `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
@@ -721,6 +722,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
     "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
+    "content": { "state": "reading", "last": null },
     "files": { "state": "fetching", "head": "9f86d081…" } } }
 { "message": "change", "revision": 4, "change": { "change": "files-changed", "state": "ready", "head": "9f86d081…", "base": "4be1c07f…",
     "commits": [{ "id": "9f86d081…", "title": "feat(control): the live stream", "author": "Tom", "authored_at": "2026-11-28T09:10:00Z" }],
@@ -728,14 +730,40 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "marks": { "since": { "state": "comparing" }, "viewed": [] } } }
 { "message": "change", "revision": 5, "change": { "change": "files-marked", "head": "9f86d081…", "base": "4be1c07f…",
     "since": { "state": "compared", "files": [{ "state": "new", "added": [{ "start": 12, "count": 3 }], "removed": [] }], "left": ["src/old.rs"] }, "viewed": [] } }
-{ "message": "change", "revision": 6, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
-{ "message": "change", "revision": 7, "change": { "change": "files-changed", "state": "no-pull-request" } }
-{ "message": "change", "revision": 8, "change": { "change": "left" } }
+{ "message": "change", "revision": 6, "change": { "change": "content-changed", "state": "read", "last": { "is": "another",
+    "at": "2026-11-28T09:14:05Z", "head_commit": "9f86d081…", "description": { "text": "It carries …", "shown": "whole" },
+    "checks": { "state": "known", "checks": [{ "name": "CI / test", "state": "passed", "url": "https://…" }], "left_out": 0 },
+    "timeline": { "entries": [{ "by": "tom", "at": "2026-11-28T09:10:00Z", "what": "commit", "commit": "9f86d081…", "title": { "text": "feat(control): the live stream", "shown": "whole" } }], "left_out": 0 } } } }
+{ "message": "change", "revision": 7, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
+{ "message": "change", "revision": 8, "change": { "change": "files-changed", "state": "no-pull-request" } }
+{ "message": "change", "revision": 9, "change": { "change": "left" } }
 ```
 
 - **Each message says one part, whole.**
   `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
   The state holds the same keys, and one more for each part that a later step brings.
+- **`content` is the forge's part**: how it stands by its `state`, and in `last` what the forge said last, or `null`.
+
+  | `state` | Means |
+  |---|---|
+  | `no-pull-request` | No forge knows a pull request of the change. |
+  | `reading` | It is on its way. |
+  | `read` | The forge said it. |
+  | `not-read` | The forge did not say it when it was last to be read, and `why`: `{ "why": "no-pull-request" }`, or `{ "why": "not-answered", "error": "unreachable", "reason": "timed out" }` with the error of the forge as the inbox has it. |
+
+  `last` says `at`, when it was read, and `head_commit`, the head that the forge had then: the checks are of that one, and the change may be at another commit.
+  Its `checks` are `known`, or `not-said`, which is not that there are none.
+  `left_out` counts the checks and the entries that the forge did not name or that I may not read, and of the timeline the older ones too.
+  An entry of the timeline is a `push`, a `commit`, a `comment`, a `review` or a `merge`, by its `what`, in the order of the forge.
+  A client that does not know a `what` shows the others.
+- **What the forge said travels once.**
+  `content-changed` says the `state`, and a `last` of its own: `{ "is": "nothing" }`, `{ "is": "same", "at": "…" }` when it is what the client holds, or `{ "is": "another", … }` with all of it.
+  So a delivery of the forge, a refresh and a forge that does not answer send no text again.
+- **A long text is cut, and says so**: each text of the forge is `{ "text": "…", "shown": "whole" }`, or `cut` when it is only its beginning.
+  A description has 64 KiB at most and a text of the timeline 16 KiB, so a change stays small enough for one message.
+  All of it is on the page of the entry, or on that of the pull request.
+- **The numbers next to the checks are those of the checks**: the `checks` of `pull_request` are the forge's own count, as the row has them, with the older runs of a check that ran again.
+  A client that shows the checks one by one counts these.
 - **`files-changed` says how the commits and the files stand**, by its `state`.
 
   | `state` | Means | Carries |

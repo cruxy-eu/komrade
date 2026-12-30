@@ -65,7 +65,7 @@ The sketch shows the shape of the interface, not its final names.
 | `ReviewLogsListed`, `ReviewLogSaved` | The store of the review logs: which are kept and since when their change is gone, once at the start, and whether a log that it was handed is kept. An answer about my draft waits for that. |
 | `DraftAsked` | Someone who does something with my [draft](../../domains/reviewing.md#draft-review): a comment, what is sent, what is resolved. |
 | `FilesRead` | Review's clones: the text of the files that have threads, at the head and at its base, or why one was not read. |
-| `ContentArrived`, `ContentFailed` | The forge's part of the content of one pull request. |
+| `ContentRead` | The forge's part of the content of one pull request, or why it did not say it. |
 | `SessionsChanged`, later | The event of the feature `sessions`, which the host routes: it reaches the inbox as rows, and review not at all, since a session names no branch. |
 | An operation | A client, through the control plane. |
 
@@ -77,7 +77,7 @@ The sketch shows the shape of the interface, not its final names.
 | `AskMergedFrom` | Asks the feed of one forge what was merged from some branches, and hands the answer back, or that there was none within a short time. |
 | `AnswerMergedAt` | Answers the one who asked whether a commit was merged. |
 | `AskNow` | Asks the feed of one forge, by its host, at once. |
-| `ReadContent` | Asks the forge of a pull request for its part of the content. |
+| `ReadContent` | Asks the forge of a pull request for its part of the content, and hands the answer back. One question for each pull request at a time. |
 | `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there: from its forge, or from the git directory of my clone for a local head. |
 | `FetchAhead` | Has review's clones [fetch a head ahead](../../domains/reviewing.md#content), of a change that nobody looks at yet, and count its commits from the read mark. Its diff is not read. One head of a repository is on its way at a time. |
 | `WaitToFetchAhead` | Has the edge wait before that head is asked for ahead again: ever longer for the same head, [up to an hour](../../domains/reviewing.md#content). |

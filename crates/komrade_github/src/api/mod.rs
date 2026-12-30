@@ -26,7 +26,7 @@ use chrono::{DateTime, Utc};
 pub use answer::CheckState;
 pub use client::{GitHubClient, GitHubClientConfig, GitHubClientError};
 pub use content::{
-    Check, Happened, HeadChecks, Timeline, TimelineEntry, Verdict, WholePullRequest,
+    Check, Happened, HeadChecks, Timeline, TimelineEntry, Verdict, WholePullRequest, WorkflowOf,
 };
 pub use spent::{Answer, Budget, Spent};
 pub use text::ItemText;

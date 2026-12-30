@@ -11,6 +11,7 @@ use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
 use crate::commits::{ChangeDiff, CommitRange, FetchedHead, HeadToFetch};
+use crate::forge_content::ForgeContent;
 use crate::item::{ForgeItem, FoundTitles, ItemText, TitleWords};
 use crate::marks::CommitsSince;
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
@@ -96,6 +97,28 @@ pub enum FeedError {
     /// I switched the forge off. No feed says this: review does, which asks it nothing then.
     #[error("asking the forge is switched off")]
     SwitchedOff,
+}
+
+/// The forge's part of the content of one pull request: its description, its checks and its timeline. Never a diff.
+///
+/// The adapter of a forge fills it next to its [`PullRequestFeed`], whose [`next`](PullRequestFeed::next) says what each
+/// question cost.
+pub trait PullRequestContent: Send + Sync {
+    /// What the forge says of `pull_request` in full, asked at once, as somebody looks at it. A feed that rests asks too.
+    fn content(
+        &self,
+        pull_request: PullRequestId,
+    ) -> impl Future<Output = Result<ForgeContent, Exn<ContentError>>> + Send;
+}
+
+/// Why a forge did not say what a pull request holds. What it said before stays.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ContentError {
+    /// Or I may not read it there.
+    #[error("the forge has no such pull request that can be read")]
+    NoPullRequest,
+    #[error("{error}")]
+    NotAnswered { error: FeedError },
 }
 
 /// Review's own clones: one for each repository, which review alone writes, and in which every diff is read.

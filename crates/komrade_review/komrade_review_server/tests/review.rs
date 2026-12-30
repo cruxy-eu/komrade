@@ -13,10 +13,10 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
     AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
-    CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeHost,
-    ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind, KnownSince, Looked, LookedUp,
-    MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent,
-    SourceId, Timestamp, TitleWords,
+    CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeChecks,
+    ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind,
+    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest,
+    PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
@@ -1294,6 +1294,44 @@ mod changes {
         served.server.stop().await;
     }
 
+    /// Pull request [`NUMBER`] of `widgets` in full, with `text` as its description.
+    fn in_full(text: &str) -> ForgeContent {
+        ForgeContent {
+            head_commit: CommitId::new(HEAD).unwrap(),
+            description: LongText::whole(text),
+            checks: ForgeChecks::NotSaid,
+            timeline: Timeline::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn what_the_forge_says_of_a_followed_pull_request_in_full_arrives_and_again_on_a_refresh()
+    {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let id = pull_request(HEAD).id();
+        feed.hold_content(id.clone(), in_full("It stops."));
+        let (served, _inbox) = served_with_a_pull_request(&rows, &feed).await;
+        assert_eq!(feed.contents_read(), [], "nobody looks at it");
+        let says = |follower: &ChangeFollower, said: &str| {
+            let content = &follower.content.content;
+            let last = content.last.as_ref();
+            content.state == wire::ContentState::Read
+                && last.is_some_and(|it| it.description.text == wire::ItemText::new(said))
+        };
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower.until(|it| says(it, "It stops.")).await;
+        assert_eq!(feed.contents_read(), std::slice::from_ref(&id));
+
+        feed.hold_content(id.clone(), in_full("It goes on."));
+        let refreshed = served.client.refresh(wire::Refresh::default()).await;
+        refreshed.unwrap().unwrap();
+        follower.until(|it| says(it, "It goes on.")).await;
+        assert_eq!(feed.contents_read(), [id.clone(), id]);
+        served.server.stop().await;
+    }
+
     #[tokio::test]
     async fn a_change_with_no_pull_request_is_followed_too() {
         let rows = MemoryRows::new(stated(0, vec![worktree()]));
@@ -1312,6 +1350,7 @@ mod changes {
                     stack: None,
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
                 },
+                content: wire::PullRequestContent::default(),
                 heads: wire::Heads::default(),
                 state: None,
                 files: wire::ChangeFiles::NoPullRequest,

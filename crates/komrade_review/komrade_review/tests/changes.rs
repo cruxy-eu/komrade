@@ -23,7 +23,8 @@ fn updates(outputs: &[Output]) -> Vec<(ChangeId, ChangeUpdate)> {
                 update:
                     ChangeUpdate::Files { .. }
                     | ChangeUpdate::FilesMarked { .. }
-                    | ChangeUpdate::Heads { .. },
+                    | ChangeUpdate::Heads { .. }
+                    | ChangeUpdate::OnForge { .. },
                 ..
             } => None,
             Output::PublishChange { change, update, .. } => Some((change.clone(), update.clone())),
