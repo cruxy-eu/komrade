@@ -9,10 +9,11 @@ use komrade_hq_change::fixtures::{self, Desk};
 use komrade_hq_change::ring::{Opens, RingInput, Way, WindowPoint};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    CodePoint, DiffScope, DiffStyle, FilesView, NotWritten, Press, RingOn, Side, Subject, Write,
+    CodePoint, DiffScope, DiffStyle, FilesView, ListCommand, NotWritten, Press, RingOn, Side,
+    Subject, Write,
 };
 use komrade_hq_shell::{
-    ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
+    Attention, ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton, ToastTone,
 };
 use komrade_review_api::{
     AddComment, ChangeFiles, Columns, DraftError, Given, NamedThread, Place, Says, Sits, Span,
@@ -1085,6 +1086,69 @@ fn what_i_go_on_typing_after_a_push_closed_the_field_is_no_command() {
     let (mut hq, _) = cut_off("");
     hq.clicks(unified(8, 0));
     assert!(added_at(&hq.key("b")).is_some(), "a click says so too");
+}
+
+#[test]
+fn a_field_that_i_leave_for_another_tab_or_another_row_says_nothing_and_leaves_the_keys_alone() {
+    let row = || RowId::new("worktree:/work/greeting");
+    let is = |tab| ChangeInput::Tab {
+        row: row(),
+        tab,
+        by: SelectedBy::Itself,
+    };
+    let leaves = [
+        is(Attention::Behind),
+        ChangeInput::Show {
+            subject: Subject::one(RowId::new("worktree:/work/other"), change_of()),
+            by: SelectedBy::Itself,
+        },
+    ];
+    for leaves in leaves {
+        for in_the_list in [false, true] {
+            let mut hq = Desktop::in_one_column();
+            hq.change.handle(is(Attention::InFront));
+            hq.clicks(unified(3, 0));
+            hq.key("c");
+            hq.types("Too long.");
+            if in_the_list {
+                hq.key("enter");
+                hq.run(ChangeCommand::InTheList(ListCommand::Toggle));
+                hq.run(ChangeCommand::InTheList(ListCommand::WriteWords));
+            }
+
+            let events = hq.change.handle(leaves.clone());
+
+            assert!(events.contains(&ChangeEvent::FieldLeft), "{leaves:?}");
+            assert_eq!(said(&events), None, "{leaves:?}");
+            hq.answered(events);
+            let back = hq.change.handle(is(Attention::InFront));
+            assert_eq!(said(&back), None);
+            let first = hq.change.first_command_for("shift-t", Focus::Tab);
+            assert_eq!(first, None, "{leaves:?}");
+        }
+    }
+}
+
+#[test]
+fn the_keys_wait_no_longer_once_i_went_to_another_tab() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 0));
+    hq.key("c");
+    let other = GREETING.replace("good morning", "good evening");
+    let content = ChangeInput::Content {
+        change: change_of(),
+        message: Box::new(message(&other, &[])),
+    };
+    let events = hq.change.handle(content);
+    let about = said(&events).expect("I am told").about.clone();
+
+    let events = hq.change.handle(ChangeInput::Tab {
+        row: RowId::new("worktree:/work/greeting"),
+        tab: Attention::Behind,
+        by: SelectedBy::Itself,
+    });
+
+    assert!(events.contains(&ChangeEvent::Unsay(about)), "{events:?}");
 }
 
 #[test]
