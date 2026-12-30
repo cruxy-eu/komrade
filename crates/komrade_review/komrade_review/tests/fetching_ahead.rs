@@ -9,9 +9,9 @@ mod common;
 use common::Scene;
 use komrade_kernel::Repository;
 use komrade_review::{
-    Answer, ChangeHead, ChangeId, CommitId, CommitsSince, Delivery, FetchError, FetchFrom,
-    ForgeHost, ForgeSwitch, HeadToFetch, Input, Output, PullRequestSummary, ReadState, Request,
-    Review, ReviewConfig, ReviewEvent, SinceMark, StatedBranch, Ticket,
+    Answer, BranchName, ChangeHead, ChangeId, CommitId, CommitsSince, Delivery, FetchError,
+    FetchFrom, ForgeHost, ForgeSwitch, HeadToFetch, Input, Output, PullRequestSummary, ReadState,
+    Request, Review, ReviewConfig, ReviewEvent, SinceMark, StatedBranch, Ticket,
 };
 
 /// The commit whose every digit is `digit`.
@@ -434,6 +434,8 @@ fn a_change_that_i_opened_in_vain_and_closed_is_fetched_ahead_with_its_count() {
     assert_eq!(ahead(&stage.deliver(open)), []);
     stage.handle(Input::FetchFailed {
         change: stage.change("one"),
+        which: ChangeHead::Pushed,
+        against: BranchName::new("main").unwrap(),
         head: commit('2'),
         error: FetchError::Unreachable,
     });

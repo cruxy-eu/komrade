@@ -46,6 +46,7 @@ fn files_at(head: &str, paths: &[&str], since: SinceSeen) -> ChangeFiles {
     ChangeFiles::Ready(FilesAtHead {
         head: head.to_owned(),
         base: BASE.to_owned(),
+        fetched_at: None,
         commits: Vec::new(),
         files: files.collect(),
         marks: FileMarks {
@@ -216,6 +217,7 @@ fn marked(head: &str, since: SinceSeen, viewed: &[&str]) -> FilesMarked {
     FilesMarked {
         head: head.to_owned(),
         base: BASE.to_owned(),
+        fetched_at: None,
         marks: FileMarks {
             since,
             viewed: viewed.iter().map(|path| (*path).to_owned()).collect(),

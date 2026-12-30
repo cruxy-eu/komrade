@@ -68,6 +68,7 @@ pub use operation::{
     RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen, UnmarkViewed, ViewState,
 };
 pub use thread::{
-    AtBase, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span, Stamp,
-    StampKind, Stands, Thread, ThreadNow, Threads, Words, Written, WrittenLines, WrittenText,
+    AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span,
+    Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Words, Written, WrittenLines,
+    WrittenText,
 };

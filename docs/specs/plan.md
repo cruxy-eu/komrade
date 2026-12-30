@@ -1191,7 +1191,11 @@ It revises "nothing reads the git state of a worktree": review reads the commits
 
 Step 17, which is [built](#what-is-built), took two parts of this step: a source says where git finds the branch of a checkout, and review's clones fetch a local head from there.
 It also took one sentence away: such a change is unread like any other, because its source says when its branch moved.
-What is left is its diff on the screen.
+
+The daemon reads the files of a change at its local head and shows each follower the head that it follows with, so an app shows the diff of such a row.
+A refresh fetches that head again, and the stream says the moment that the diff is as of.
+What I write keeps which head it was written at, and only that one settles it.
+What is left is the app: that moment, and the words for a branch with no base, where it says that no forge knows a pull request.
 
 Delivers:
 

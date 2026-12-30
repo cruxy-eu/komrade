@@ -149,8 +149,9 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 - **A head is fetched once.**
   The summary of a pull request says where git finds it: `refs/pull/104/head` on GitHub, and the same on a Forgejo.
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so an older head stays readable.
+  A refresh fetches the base branch again for the head on the screen, since it can have moved, and a second refresh waits for no second fetch.
 - **A fetch happens when someone looks.**
-  It happens when I select a row whose change has a head the clone does not have, when that head moves while the row is selected, and ahead of time for a bounded number of unread changes.
+  It happens when I select a row whose change has a head the clone does not have, when that head moves or gets another base while the row is selected, when I refresh then, and ahead of time for a bounded number of unread changes.
 - **A local head is fetched from my clone on this machine**: from the git directory and the ref that its source names, with no network.
   It is what the count of new commits of a local head needs.
 - **It is compared with the nearest of two**: the base as my clone last fetched it from `origin`, and the branch of that name in my clone.
@@ -254,7 +255,7 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
 - **The workspaces say where git finds the branch**: the git directory of its clone, which the machine of its workspace knows already, and the ref of the branch.
   It says so in the words a pull request says where its forge keeps its head.
   It also states the head commit of the branch and the date of that commit, read in that git directory.
-- **Review fetches that head into its own clone** when the change is followed and its local head is another commit than the clone has, when I refresh while it is followed, and [ahead](reviewing.md#content) while it is unread.
+- **Review fetches that head into its own clone** when the change is followed and its local head is another commit than the clone has, when another base is stated for it, when I refresh while it is followed, and [ahead](reviewing.md#content) while it is unread.
   That fetch is from one directory of the machine into another, and needs no network.
 - **Its diff is against the base that its workspace states.**
   A branch that has no base stated says that there is nothing to compare its branch with.
@@ -268,8 +269,14 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
   This revises "a pull request takes over", and "a change has one head".
 - **A branch on another machine has no diff here** until the fleet can carry git between machines.
 
-[Step 17](../plan.md#what-is-built) builds the local head and its fetch, and [step 22](../plan.md#22-a-branch-with-no-pull-request) its diff on the screen.
-Until then such a change says that no forge knows a pull request of it.
+- **What I write is about the head that I look at.**
+  When two clients look at the two heads of one change, my [stamps](reviewing.md#stamps) are about the one that a client began to follow last.
+  They have no place in the files of the other head, and a stamp that I put there is refused, with a reason of its own, until a client begins to follow that head or only that one is looked at.
+  Each stamp keeps which head it was written at, and [only that one settles it](reviewing.md#where-a-thread-sits).
+- **A local commit that was amended while it was fetched is no failure.**
+  The code stays as it was until the checkout states the commit that took its place.
+
+[Step 22](../plan.md#22-a-branch-with-no-pull-request) builds this, and says what of it is there.
 
 ## Stack
 

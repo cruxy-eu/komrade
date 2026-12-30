@@ -1380,11 +1380,14 @@ async fn fetch<C: ReviewContext>(
     let clones = context.clones();
     let failed = |error: FetchError| Input::FetchFailed {
         change: change.clone(),
+        which: head.which,
+        against: head.base.clone(),
         head: head.head.clone(),
         error,
     };
     let range = match from {
         FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::WhereItIs => clones.fetch_again(&head).await,
         FetchFrom::TheCloneAlone => clones.held(&head).await,
     };
     let input = match range {
@@ -1393,6 +1396,8 @@ async fn fetch<C: ReviewContext>(
                 let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {
                     change: change.clone(),
+                    which: head.which,
+                    against: head.base.clone(),
                     range,
                     diff,
                     counted,

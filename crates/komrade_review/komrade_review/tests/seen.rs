@@ -9,8 +9,8 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange, Input,
-    LoadedChangeMarks, MarkError, MarkSeenError, MarkViewedError, Output, PatchHash,
+    Answer, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange,
+    Input, LoadedChangeMarks, MarkError, MarkSeenError, MarkViewedError, Output, PatchHash,
     PullRequestSummary, ReadError, Request, Review, ReviewEvent, Ticket, ViewState,
 };
 
@@ -135,6 +135,8 @@ impl Stage {
         self.deliver(head);
         self.handle(Input::Fetched {
             change: self.one.clone(),
+            which: ChangeHead::Pushed,
+            against: BranchName::new("main").unwrap(),
             range: range(head),
             diff: diff(head),
             counted: None,

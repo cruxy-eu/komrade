@@ -110,6 +110,7 @@ fn ready(patch: &str) -> ChangeFiles {
     let mut hasher = DefaultHasher::new();
     patch.hash(&mut hasher);
     ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: format!("{:040x}", hasher.finish()),
         base: "0".repeat(40),
         commits: Vec::new(),

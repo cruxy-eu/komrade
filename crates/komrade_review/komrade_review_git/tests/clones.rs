@@ -412,6 +412,31 @@ async fn a_head_that_was_fetched_is_read_again_with_its_forge_gone() {
 }
 
 #[tokio::test]
+async fn a_pushed_head_that_is_held_gets_the_base_of_its_forge_again_only_when_it_is_refreshed() {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let first = forge.commit("one.txt", "one\n", "add one");
+    let head = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(7);
+    let wanted = forge.wanted(7, &head, "main");
+    let kept = Kept::new();
+    let before = kept.clones.fetch(&wanted).await.expect("fetched");
+
+    // The first of its two commits is merged meanwhile.
+    forge.git(&["update-ref", "refs/heads/main", first.as_str()]);
+    let looked_at = kept.clones.fetch(&wanted).await.expect("held already");
+    let refreshed = kept.clones.fetch_again(&wanted).await.expect("fetched");
+
+    assert_eq!(looked_at, before);
+    assert_eq!((refreshed.base, &refreshed.head), (first.clone(), &head));
+    drop(forge);
+    let failed = kept.clones.fetch_again(&wanted).await;
+    assert!(failed.is_err());
+    let held = kept.clones.held(&wanted).await.expect("held");
+    assert_eq!(held.base, first);
+}
+
+#[tokio::test]
 async fn a_head_that_only_a_forge_that_is_switched_off_has_is_not_fetched() {
     let forge = Forge::new();
     forge.branch("feature/one", "main");

@@ -203,6 +203,24 @@ fn at(minutes: i64) -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap() + TimeDelta::minutes(minutes)
 }
 
+/// The commit that the checkout has [`BRANCH`] at, which is not pushed.
+const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+
+/// The worktree of [`BRANCH`], at [`LOCAL_HEAD`].
+fn worktree_at_local_head() -> StatedRow {
+    StatedRow {
+        head: Some(komrade_review::LocalHead {
+            commit: CommitId::new(LOCAL_HEAD).unwrap(),
+            at: at(2),
+            source: FetchSource {
+                address: "/work/widgets/.git".into(),
+                head_ref: format!("refs/heads/{BRANCH}"),
+            },
+        }),
+        ..worktree()
+    }
+}
+
 /// The row [`ROW`] of the group [`PROJECT`]: the worktree of the session [`SESSION`],
 /// which has [`BRANCH`] of `widgets` checked out and was started from [`BASE`].
 fn worktree() -> StatedRow {
@@ -1467,6 +1485,28 @@ mod changes {
         (served, follower)
     }
 
+    #[tokio::test]
+    async fn a_branch_that_no_forge_knows_shows_the_commits_of_its_clone() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|it| ready_at(it, LOCAL_HEAD).is_some())
+            .await;
+
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.base, MERGE_BASE);
+        assert_eq!(files.files[0].patch, patch(LOCAL_HEAD));
+        assert_eq!(follower.content.summary.pull_request, None);
+        served.server.stop().await;
+    }
+
     fn add_comment(stamp: wire::StampKind) -> wire::AddComment {
         wire::AddComment {
             repository: widgets(),
@@ -2308,8 +2348,7 @@ mod read {
         served.server.stop().await;
     }
 
-    /// The commit that the checkout has [`BRANCH`] at, [`LOCAL_COMMITS`] past [`HEAD`], which is not pushed.
-    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    /// How many commits [`LOCAL_HEAD`] has past [`HEAD`].
     const LOCAL_COMMITS: u32 = 1;
 
     #[tokio::test]
@@ -2349,18 +2388,7 @@ mod read {
                 revision: snapshot.revision,
             }
         };
-        let at_local_head = StatedRow {
-            head: Some(komrade_review::LocalHead {
-                commit: CommitId::new(LOCAL_HEAD).unwrap(),
-                at: at(2),
-                source: FetchSource {
-                    address: "/work/widgets/.git".into(),
-                    head_ref: format!("refs/heads/{BRANCH}"),
-                },
-            }),
-            ..worktree()
-        };
-        rows.state(stated(2, vec![at_local_head]));
+        rows.state(stated(2, vec![worktree_at_local_head()]));
         local.until(|inbox| read_at_head(inbox).is_some()).await;
         served
             .client

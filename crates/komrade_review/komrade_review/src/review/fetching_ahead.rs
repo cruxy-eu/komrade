@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use komrade_kernel::Repository;
 
-use super::{Output, Review, head_to_fetch, local_head_to_fetch};
+use super::{Output, Review, local_head_to_fetch, pushed_head_to_fetch};
 use crate::change::ChangeId;
 use crate::commits::HeadToFetch;
 use crate::content::ChangeContent;
@@ -138,7 +138,7 @@ impl Review {
         let due = due.filter(|change| !self.is_off(&ForgeHost::of(&change.repository)));
         let pushed = due.filter_map(|change| {
             let content = self.contents.get(change)?;
-            let head = head_to_fetch(change, &content.summary)?;
+            let head = pushed_head_to_fetch(change, &content.summary)?;
             self.is_unread(change, content, head.which)
                 .then(|| (change.clone(), head))
         });
