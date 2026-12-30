@@ -22,8 +22,8 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{
-    ChangeMark, ChangeMessage, FilesMessage, Mailed, Mailing, NotMarked, NotRead, NotWritten,
-    Since, Take, Write, Wrote,
+    ChangeMark, ChangeMessage, FilesMessage, Mailed, Mailing, MarkWas, NotMarked, NotRead,
+    NotWritten, Since, Take, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
@@ -984,20 +984,28 @@ async fn end_workspace(
 /// Why review answers nothing while the daemon runs.
 const REVIEW_IS_NOT_THERE: &str = "the daemon runs, but its review does not. Its log says why.";
 
-/// Has review set or take back `mark`. What it replaced is for undo, which is not there yet.
-async fn marked(review: &ReviewClient, mark: ChangeMark, socket: &Path) -> Result<(), NotMarked> {
+/// Has review set or take back `mark`, and says what was there before.
+async fn marked(
+    review: &ReviewClient,
+    mark: ChangeMark,
+    socket: &Path,
+) -> Result<MarkWas, NotMarked> {
     let answered = match mark {
         ChangeMark::Seen(mark) => {
             let seen = review.mark_seen(mark).await;
-            seen.map(|it| it.map(drop).map_err(NotMarked::NotSeen))
+            seen.map(|it| it.map(MarkWas::Seen).map_err(NotMarked::NotSeen))
+        }
+        ChangeMark::NotSeen(mark) => {
+            let unmarked = review.unmark_seen(mark).await;
+            unmarked.map(|it| it.map(MarkWas::Seen).map_err(NotMarked::NotUnseen))
         }
         ChangeMark::Viewed(mark) => {
             let viewed = review.mark_viewed(mark).await;
-            viewed.map(|it| it.map(drop).map_err(NotMarked::NotViewed))
+            viewed.map(|it| it.map(MarkWas::Viewed).map_err(NotMarked::NotViewed))
         }
         ChangeMark::NotViewed(mark) => {
             let unmarked = review.unmark_viewed(mark).await;
-            unmarked.map(|it| it.map(drop).map_err(NotMarked::NotViewed))
+            unmarked.map(|it| it.map(MarkWas::Viewed).map_err(NotMarked::NotViewed))
         }
     };
     answered.unwrap_or_else(|error| {
@@ -1031,6 +1039,10 @@ async fn drafted(
         Write::Delete(delete) => {
             let deleted = review.delete_comment(delete).await;
             deleted.map(|it| it.map(|it| Wrote::Deleted(Box::new(it))))
+        }
+        Write::Restore(restore) => {
+            let changed = review.restore_comment(restore).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
         }
         Write::Resolve(resolve) => {
             let resolved = review.resolve_thread(resolve).await;

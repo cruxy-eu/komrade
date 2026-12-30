@@ -12,7 +12,7 @@ use super::*;
 
 const ROW: &str = "worktree:/work/greeting";
 
-fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
+pub(super) fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
     let sessions = sessions.iter().map(|(id, name)| SessionName {
         id: SessionId::from(*id),
         name: (*name).to_owned(),

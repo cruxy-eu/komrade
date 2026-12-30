@@ -12,6 +12,7 @@ use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
 use crate::tree::TreeRow;
+use crate::undoing::{ForHistory, MarkWas};
 use crate::view::ChangeView;
 use crate::words;
 
@@ -175,12 +176,15 @@ impl ChangeState {
         if matches!(files, Files::Unreadable) {
             return None;
         }
-        self.marking.push(ChangeMark::Seen(MarkSeen {
-            repository: on.repository.clone(),
-            branch: on.branch.clone(),
-            head: head.clone(),
-            base: base.clone(),
-        }));
+        self.marking.push(
+            ChangeMark::Seen(MarkSeen {
+                repository: on.repository.clone(),
+                branch: on.branch.clone(),
+                head: head.clone(),
+                base: base.clone(),
+            }),
+            None,
+        );
         Some(())
     }
 
@@ -208,33 +212,43 @@ impl ChangeState {
             .will_be_viewed(change, path)
             .unwrap_or(is_viewed);
         let (repository, branch) = (change.repository.clone(), change.branch.clone());
-        let mark = match is_viewed {
-            true => ChangeMark::NotViewed(UnmarkViewed {
-                repository,
-                branch,
-                path: path.to_string(),
-            }),
-            false => ChangeMark::Viewed(MarkViewed {
-                repository,
-                branch,
-                head: head.clone(),
-                base: base.clone(),
-                path: path.to_string(),
-            }),
+        let viewed = MarkViewed {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            head: head.clone(),
+            base: base.clone(),
+            path: path.to_string(),
         };
-        self.marking.push(mark);
+        match is_viewed {
+            true => {
+                let not_viewed = ChangeMark::NotViewed(UnmarkViewed {
+                    repository,
+                    branch,
+                    path: path.to_string(),
+                });
+                self.marking.push(not_viewed, Some(viewed));
+            }
+            false => self.marking.push(ChangeMark::Viewed(viewed), None),
+        }
         Some(())
     }
 
-    /// What the window says of a mark that review did or did not set.
-    pub(super) fn was_marked(answer: Result<(), NotMarked>) -> ChangeEvent {
+    /// What the window says of a mark that review did or did not set, for `history` when an undo or a redo asked for it.
+    pub(super) fn was_marked(
+        answer: Result<MarkWas, NotMarked>,
+        history: Option<ForHistory>,
+    ) -> ChangeEvent {
         let about = ToastSubject::new("marks");
         match answer {
-            Ok(()) => ChangeEvent::Unsay(about),
+            Ok(_) => ChangeEvent::Unsay(about),
             Err(why) => ChangeEvent::Say(Toast {
                 about,
                 tone: ToastTone::Failed,
-                title: words::NOT_MARKED.to_owned(),
+                title: match history {
+                    Some(ForHistory { goes, .. }) => words::not_gone(goes),
+                    None => words::NOT_MARKED,
+                }
+                .to_owned(),
                 reason: words::not_marked(&why),
                 button: None,
             }),

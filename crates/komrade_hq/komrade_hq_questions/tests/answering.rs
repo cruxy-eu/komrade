@@ -4,11 +4,11 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, Filter, ItemId, Kind, LEAVES_AFTER, LastPart, Look, PartGiven, Pick, QuestionText,
+    Field, Filter, ItemId, Kind, LEAVES_AFTER, Look, PartGiven, Pick, QuestionText,
     QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Saying, Shown, fixtures,
     words,
 };
-use komrade_hq_shell::{AnswerStands, Focus, Timestamp};
+use komrade_hq_shell::{AnswerStands, Focus, History, Timestamp, Undo};
 
 fn at(milliseconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::milliseconds(1_000_000 + milliseconds)
@@ -16,6 +16,7 @@ fn at(milliseconds: i64) -> Timestamp {
 
 struct Desk {
     questions: QuestionsState,
+    history: History<()>,
 }
 
 impl Desk {
@@ -23,6 +24,7 @@ impl Desk {
     fn new(shown: Shown) -> Self {
         let mut desk = Self {
             questions: QuestionsState::default(),
+            history: History::default(),
         };
         desk.opens(-10_000);
         desk.questions
@@ -43,6 +45,7 @@ impl Desk {
         let had = self.answers();
         self.questions
             .handle(QuestionsInput::Command(command), at(now));
+        self.is_told();
         let mut given = self.answers().into_iter();
         let given = given.find(|it| !had.contains(it))?.1;
         (!given.is_empty()).then_some(given)
@@ -69,14 +72,19 @@ impl Desk {
 
     /// Takes back what I did last, as the app does.
     fn undo(&mut self, now: i64) {
-        let question = self.questions.answers_to_take_back().pop();
-        let command = match (self.questions.my_last_part(), question) {
-            (LastPart::NotLast, Some(it)) => {
-                QuestionsCommand::TakeBack(ItemId::Question(it.question))
-            }
-            _ => QuestionsCommand::TakeBackTheLast,
+        self.is_told();
+        let command = match self.history.undo() {
+            Some(Undo::Answer(question)) => QuestionsCommand::TakeBack(ItemId::Question(question)),
+            Some(Undo::Part(question)) => QuestionsCommand::TakeBackAPart(question),
+            _ => return,
         };
         self.does(command, now);
+    }
+
+    /// The history of the window hears what there is to take back, as it does after each input.
+    fn is_told(&mut self) {
+        let answers = self.questions.answers_to_take_back();
+        self.history.answers_are(answers);
     }
 
     fn writes(&mut self, words: &str, now: i64) -> Option<Vec<PartGiven>> {
@@ -718,7 +726,8 @@ fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
         panic!("there is one")
     };
     assert_eq!(just_left.stands, AnswerStands::JustLeft);
-    let undo = QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
+    let id = ItemId::Question(just_left.question.clone());
+    let undo = QuestionsInput::Command(QuestionsCommand::TakeBack(id));
     let events = desk.questions.handle(undo, at(left + 100));
     assert!(matches!(events[..], [QuestionsEvent::TooLate { .. }]));
 
@@ -755,13 +764,34 @@ fn undo_in_the_table_takes_back_no_part_that_is_out_of_sight() {
     assert_eq!(part(&desk), Some(1));
 
     desk.does(QuestionsCommand::ShowTable, 2_000);
-    assert_eq!(desk.questions.my_last_part(), LastPart::OutOfSight);
-    let undo = || QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
-    assert_eq!(desk.questions.handle(undo(), at(3_000)), []);
+    assert!(!desk.history.can_undo());
+    desk.undo(3_000);
     desk.does(QuestionsCommand::GoOn, 4_000);
     assert_eq!(part(&desk), Some(1), "it is as it was");
-    desk.questions.handle(undo(), at(5_000));
+    desk.undo(5_000);
     assert_eq!(part(&desk), Some(0));
+}
+
+#[test]
+fn undo_next_to_an_answer_takes_back_that_one_and_no_part_that_i_gave_after_it() {
+    let mut desk = Desk::new(Shown::Briefing);
+    desk.goes_to(|it| !has_several_parts(it), 0);
+    desk.does(QuestionsCommand::Choose(1), 1_000);
+    let last = desk.questions.view().answered_last.clone();
+    let last = last.expect("the Briefing says it");
+    desk.goes_to(has_several_parts, 2_000);
+    desk.does(QuestionsCommand::Choose(1), 3_000);
+    let parts = |desk: &Desk| {
+        let steps = desk.questions.answers_to_take_back().into_iter();
+        let parts = steps.filter(|it| matches!(it.stands, AnswerStands::Part { .. }));
+        parts.count()
+    };
+    assert_eq!(parts(&desk), 1);
+
+    desk.does(QuestionsCommand::TakeBack(last), 4_000);
+
+    assert!(desk.answers().is_empty());
+    assert_eq!(parts(&desk), 1);
 }
 
 #[test]
@@ -821,7 +851,7 @@ fn the_key_takes_back_the_answer_that_is_said_to_leave_whatever_i_did_after_it()
     };
     assert_eq!(leaves(&desk), answered);
 
-    desk.does(QuestionsCommand::TakeBackTheLast, 6_000);
+    desk.undo(6_000);
     assert_eq!(leaves(&desk), None);
     assert_eq!(desk.questions.view().selected, answered);
 }

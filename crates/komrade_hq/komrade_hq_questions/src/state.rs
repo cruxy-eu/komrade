@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
-use komrade_hq_shell::{AnswerStep, Names, SessionName, Timestamp};
+use komrade_hq_shell::{AnswerStands, AnswerStep, Names, SessionName, Sight, Timestamp};
 use komrade_kernel::QuestionId;
 use komrade_kernel::{Address, SessionId, WorkspaceAddress};
 use komrade_questions_api::{self as api, Keeping, QuestionsChange, ReadLog, Terminals};
@@ -142,9 +142,9 @@ pub enum QuestionsCommand {
     Write(QuestionText),
     /// Answer with what is in the field.
     Submit,
-    /// Go one part back in a question that I am in, and otherwise take back what I answered last.
-    TakeBackTheLast,
     TakeBack(ItemId),
+    /// Go back to the part of this question that I answered last.
+    TakeBackAPart(QuestionId),
     /// Send what is held, though nobody knows whether its question waits.
     SendAllTheSame(ItemId),
     /// Go to the session that asks.
@@ -458,7 +458,7 @@ pub struct QuestionsState {
     filter: Filter,
     look: Look,
     /// What I did that `⌘Z` takes back, the last one at the end.
-    did: Vec<Did>,
+    parts: Vec<AnsweredPart>,
     answers: Answers,
     mine: MyAnswers,
     /// The questions that I answered and that did not get it yet, which nobody may tell of any more.
@@ -934,7 +934,7 @@ impl QuestionsState {
         let given = with(&mut writing, &question);
         if given.is_none() && writing.part != part {
             let question = id.clone();
-            self.did.push(Did::Part { question, part });
+            self.parts.push(AnsweredPart { question, part });
         }
         self.writing.insert(id.clone(), writing);
         let given = given?;
@@ -945,7 +945,6 @@ impl QuestionsState {
             self.forgets_what_i_wrote(&id);
             return None;
         }
-        self.did.push(Did::Answer(id.clone()));
         self.answered.insert(id.clone(), question);
         if changing.is_none() {
             self.open.go_to_the_next_open();
@@ -959,8 +958,7 @@ impl QuestionsState {
 
     fn forgets_what_i_wrote(&mut self, id: &QuestionId) {
         self.writing.remove(id);
-        self.did
-            .retain(|it| !matches!(it, Did::Part { question, .. } if question == id));
+        self.parts.retain(|it| it.question != *id);
     }
 
     fn comes_to(&mut self, shown: Shown) {
@@ -1091,7 +1089,6 @@ impl QuestionsState {
                     return None;
                 };
                 self.open.go_to_the_next_open();
-                self.did.push(Did::Answer(question.clone()));
                 let later = AnswerCommand::Later { question };
                 return Some(Wants::Answer(later));
             }
@@ -1117,12 +1114,7 @@ impl QuestionsState {
                     self.writing.insert(id, writing);
                 }
             }
-            QuestionsCommand::TakeBackTheLast => {
-                if self.takes_a_part_back() || self.has_only_a_part_out_of_sight() {
-                    return None;
-                }
-                return Some(Wants::Answer(AnswerCommand::TakeBackTheLast));
-            }
+            QuestionsCommand::TakeBackAPart(question) => self.takes_a_part_back(&question),
             QuestionsCommand::TakeBack(ItemId::Question(question)) => {
                 return Some(Wants::Answer(AnswerCommand::TakeBack { question }));
             }
@@ -1325,81 +1317,69 @@ impl QuestionsState {
         self.changing.is_some()
     }
 
-    /// Goes back to the part that I answered last, when I did nothing after it.
-    fn takes_a_part_back(&mut self) -> bool {
-        // What is said to leave is what the key takes back.
-        if !self.shows_the_question() || self.view.leaves.is_some() {
-            return false;
+    /// Goes back to the part of `question` that I answered last.
+    fn takes_a_part_back(&mut self, question: &QuestionId) {
+        let last = self.parts.iter().rposition(|it| it.question == *question);
+        let Some(last) = last.filter(|_| self.takes_a_part(question)) else {
+            return;
+        };
+        let AnsweredPart { part, .. } = self.parts.remove(last);
+        if let Some(writing) = self.writing.get_mut(question) {
+            writing.takes_back(part);
         }
-        while let Some(did) = self.did.last().cloned() {
-            match did {
-                Did::Answer(question) if self.is_there_to_take_back(&question) => return false,
-                Did::Answer(_) => {
-                    self.did.pop();
-                }
-                Did::Part { question, part } => {
-                    self.did.pop();
-                    let changing = self.changing.as_ref();
-                    if changing.is_some_and(|it| it.question == question)
-                        && let Some(writing) = self.writing.get_mut(&question)
-                    {
-                        writing.takes_back(part);
-                        return true;
-                    }
-                    let id = ItemId::Question(question.clone());
-                    let mut rows = self.open.rows().iter();
-                    let can = rows.any(|it| it.question.id == id && it.takes_an_answer());
-                    if can && let Some(writing) = self.writing.get_mut(&question) {
-                        writing.takes_back(part);
-                        self.filter = Filter::Open;
-                        self.open.select(&id);
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
-    /// Whether `⌘Z` is about my answer to `question`, also when it is too late. One that was dropped is over.
-    fn is_there_to_take_back(&self, question: &QuestionId) -> bool {
-        let mine = self.mine.to(question);
-        mine.is_some_and(|it| it.is != AnswerIs::Dropped)
-    }
-
-    /// Whether the part of a question that I answered last is what `⌘Z` takes back.
-    pub fn my_last_part(&self) -> LastPart {
-        if self.has_only_a_part_out_of_sight() {
-            return LastPart::OutOfSight;
-        }
-        // What is said to leave is what the key takes back.
-        let is_it =
-            self.shows_the_question() && self.view.leaves.is_none() && self.did_a_part_last();
-        match is_it {
-            true => LastPart::InSight,
-            false => LastPart::NotLast,
+        if !self.is_being_changed(question) {
+            self.filter = Filter::Open;
+            self.open.select(&ItemId::Question(question.clone()));
         }
     }
 
-    /// The answers that `⌘Z` is about, the last one that I gave at the end.
+    fn is_being_changed(&self, question: &QuestionId) -> bool {
+        let changing = self.changing.as_ref();
+        changing.is_some_and(|it| it.question == *question)
+    }
+
+    /// Whether I can answer a part of `question` anew now.
+    fn takes_a_part(&self, question: &QuestionId) -> bool {
+        let mut rows = self.open.rows().iter();
+        self.is_being_changed(question)
+            || rows.any(|it| {
+                it.question.id == ItemId::Question(question.clone()) && it.takes_an_answer()
+            })
+    }
+
+    /// What `⌘Z` is about of all that I answered: the parts of questions, and then the answers, the last one that I gave of
+    /// each at the end.
     pub fn answers_to_take_back(&self) -> Vec<AnswerStep> {
-        self.answers.to_take_back()
+        let mut steps: Vec<AnswerStep> = Vec::new();
+        for AnsweredPart { question, .. } in &self.parts {
+            let nth = steps.iter().filter(|it| it.question == *question).count();
+            let sight = match self.takes_a_part(question) {
+                true => self.sight_of_the_parts(),
+                false => Sight::Away,
+            };
+            steps.push(AnswerStep {
+                question: question.clone(),
+                stands: AnswerStands::Part { nth, sight },
+            });
+        }
+        let in_the_line = self.view.leaves.as_ref().map(|it| &it.question.id);
+        steps.extend(self.answers.to_take_back().into_iter().map(|mut step| {
+            let id = ItemId::Question(step.question.clone());
+            if step.stands == AnswerStands::Held && in_the_line == Some(&id) {
+                step.stands = AnswerStands::HeldInTheLine;
+            }
+            step
+        }));
+        steps
     }
 
-    /// Whether what I did last is a part of a question that the table does not show, and no answer is held.
-    fn has_only_a_part_out_of_sight(&self) -> bool {
-        let is_in_the_table = self.shown == Shown::List && !self.shows_the_question();
-        is_in_the_table && self.did_a_part_last() && self.mine.last().is_none()
-    }
-
-    fn did_a_part_last(&self) -> bool {
-        let mut did = self.did.iter().rev();
-        // An answer that I have back, or that was dropped, hides nothing that I did before it.
-        let last = did.find(|it| match it {
-            Did::Part { .. } => true,
-            Did::Answer(question) => self.is_there_to_take_back(question),
-        });
-        matches!(last, Some(Did::Part { .. }))
+    /// Whether I see the question of a part that I would go back to.
+    fn sight_of_the_parts(&self) -> Sight {
+        match self.shown {
+            _ if self.shows_the_question() => Sight::Here,
+            Shown::List | Shown::Briefing => Sight::AtTheOthers,
+            Shown::BehindAnotherPlace | Shown::Away => Sight::Away,
+        }
     }
 
     fn says_how_many_wait(&mut self) -> Option<QuestionsEvent> {
@@ -1432,24 +1412,11 @@ impl From<DecidedQuestion> for RowView {
     }
 }
 
-/// Something I did, which can be taken back.
+/// A part of a question that I answered, before I went on to another one of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Did {
-    /// I answered this part of a question, and went on to another one of it.
-    Part { question: QuestionId, part: usize },
-    /// I answered it, or left it for later.
-    Answer(QuestionId),
-}
-
-/// How the part of a question that I answered last stands to what else I did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LastPart {
-    /// I am at its question, and did nothing after it.
-    InSight,
-    /// The table is in front, which does not show it, and no answer is held.
-    OutOfSight,
-    /// Something else comes first, or there is none.
-    NotLast,
+struct AnsweredPart {
+    question: QuestionId,
+    part: usize,
 }
 
 /// What comes of something I did.

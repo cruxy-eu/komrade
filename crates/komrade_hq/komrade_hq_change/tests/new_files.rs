@@ -3,14 +3,15 @@
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::{
     AllFilesRow, ChangeCommand, ChangeEvent, ChangeInput, ChangeMark, ChangeMessage, ChangeOptions,
-    ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarksNote, MarksView,
-    NoFiles, NotMarked, Shows, Subject, TreeRow, Write, Wrote, fixtures,
+    ChangeState, ChangeView, Code, DiffScope, FilesView, ListAt, ListCommand, MarkWas, MarksNote,
+    MarksView, NoFiles, NotMarked, Shows, Subject, TreeRow, Write, Wrote, fixtures,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     AddComment, ChangeContent, ChangeFiles, ChangedFile, ContentChange, FileMarks, FileSince,
     FileStatus, FilesAtHead, FilesMarked, LineRange, MarkSeen, MarkSeenError, MarkViewed, Place,
     Says, SinceSeen, Sits, Span, StampKind, Stands, ThreadNow, Threads, Timestamp, UnmarkViewed,
+    ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -146,7 +147,9 @@ impl Window {
 
     /// Review did what it was asked for last.
     fn is_done(&mut self) -> Vec<ChangeEvent> {
-        self.state.handle(ChangeInput::Marked(Ok(())))
+        self.state.handle(ChangeInput::Marked(Ok(MarkWas::Viewed(
+            ViewState::NotViewed,
+        ))))
     }
 
     fn does(&mut self, command: ChangeCommand) -> Vec<ChangeEvent> {

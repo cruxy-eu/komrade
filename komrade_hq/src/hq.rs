@@ -6,7 +6,6 @@
 //! It decides nothing else: what a feature does with an input is the feature's.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::convert::Infallible;
 use std::path::PathBuf;
 
 use std::time::Duration;
@@ -16,8 +15,8 @@ use komrade_control_api::StreamMessage;
 use komrade_hq_change::ring::RingInput;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
-    ChangeState, ChangeView, FileTree, FilesMessage, NotMarked, NotRead, NotWritten, SideView,
-    StampsView, Subject, Write, Wrote,
+    ChangeState, ChangeView, FileTree, FilesMessage, MarkWas, NotMarked, NotRead, NotWritten,
+    Operation, SideView, StampsView, StepNews, Subject, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -37,7 +36,7 @@ use komrade_hq_shell::{
     LayoutAnswer, LayoutMessage, LayoutRequest, Offer, Over, PALETTE_KEYS, PANES_BY_ARROW, Page,
     PaletteCommand, PaletteView, Panel, Refreshing, Refusal, Room, RowId, Screen, SelectedBy,
     SessionMenuView, SessionName, SessionStart, Shell, ShellCommand, ShellEffect, ShellInput,
-    ShownToast, StartAnswer, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView,
+    ShownToast, StartAnswer, Step, Stream, TABS_BY_PLACE, Tab, TabCommand, TabsEvent, TabsView,
     Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts, bound_to, command_for, is_a_first_key,
     key_lines, offered, repeats,
 };
@@ -150,8 +149,9 @@ pub enum Input {
     },
     /// What came of [`Effect::Draft`]: what review did, or why it did nothing.
     Drafted(Result<Wrote, NotWritten>),
-    /// What came of [`Effect::MarkChange`]: nothing to say, as the stream of the change brings the mark, or why there is none.
-    Marked(Result<(), NotMarked>),
+    /// What came of [`Effect::MarkChange`]: what was there before, or why there is no mark. The mark comes on the stream of the
+    /// change.
+    Marked(Result<MarkWas, NotMarked>),
     /// What came of adding `repository` to `workspace`, which [`Effect::AddRepository`] asked for.
     Addition {
         workspace: WorkspaceAddress,
@@ -487,6 +487,10 @@ pub enum Routed {
     Mail(MailInput),
     Replies(RepliesInput),
     Questions(QuestionsInput),
+    /// What became of what I did, for the history.
+    History(StepNews),
+    /// The steps about these changes go out of the history.
+    ForgetSteps(Vec<ChangeRef>),
     Task(Effect),
     /// Hand the terminals [`TerminalInput::Woke`] at this moment.
     WakeTheTerminals(Timestamp),
@@ -572,6 +576,7 @@ pub fn route(event: Event) -> Vec<Routed> {
             vec![Routed::Task(Effect::ScrollQuestion(toward))]
         }
         Event::Inbox(InboxEvent::ShowSelected) => vec![Routed::Task(Effect::ShowSelected)],
+        Event::Inbox(InboxEvent::ChangesGone(changes)) => vec![Routed::ForgetSteps(changes)],
         Event::Inbox(InboxEvent::RefreshAnswered) => {
             vec![Routed::Shell(ShellInput::RefreshAnswered)]
         }
@@ -931,6 +936,7 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::OptionsChanged(_)) => vec![Routed::Keep],
         Event::Change(ChangeEvent::Copied { text }) => vec![Routed::Task(Effect::Copy { text })],
         Event::Change(ChangeEvent::WriteAsked(write)) => vec![Routed::Task(Effect::Draft(write))],
+        Event::Change(ChangeEvent::Step(news)) => vec![Routed::History(news)],
         Event::Change(ChangeEvent::MarkAsked(mark)) => vec![Routed::Task(Effect::MarkChange(mark))],
         Event::Change(ChangeEvent::FieldOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::TextInPlace))]
@@ -1033,7 +1039,7 @@ pub struct Hq {
     replies: Replies,
     pub(crate) questions: QuestionsState,
     /// What `⌘Z` takes back. No feature hands it an operation yet, so its steps are my answers.
-    pub(crate) history: History<Infallible>,
+    pub(crate) history: History<Operation>,
     terminal: TerminalState,
     /// When the terminals have to be told that time passed.
     terminal_wakes_at: Option<Timestamp>,
@@ -1190,10 +1196,8 @@ impl Hq {
                 vec![Routed::Mail(MailInput::Command(command))]
             }
             Input::Command(Command::History(command)) => {
-                match self.goes_through_the_history(command) {
-                    Some(command) => self.routed(Input::Command(command), now),
-                    None => Vec::new(),
-                }
+                let goes = self.goes_through_the_history(command);
+                goes.into_iter().collect()
             }
             Input::Command(Command::Questions(command)) => {
                 vec![Routed::Questions(QuestionsInput::Command(command))]
@@ -1617,6 +1621,15 @@ impl Hq {
                 let events = self.terminal.handle(input, now);
                 events.into_iter().map(Event::Terminal).collect()
             }
+            Routed::History(news) => {
+                news.tell(&mut self.history);
+                Vec::new()
+            }
+            Routed::ForgetSteps(changes) => {
+                let is_gone = |step: &Step<Operation>| changes.contains(&step.sets.change());
+                self.history.drop_steps(is_gone);
+                Vec::new()
+            }
             Routed::Keep => {
                 effects.push(Effect::Keep(self.settings()));
                 Vec::new()
@@ -2032,8 +2045,8 @@ pub mod fixtures {
 
     use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage};
     use komrade_fleet_client::{Directory, Factory, MachineName, Mesh, Project};
-    use komrade_hq_change::NotRead;
     use komrade_hq_change::fixtures::Desk;
+    use komrade_hq_change::{NotRead, Write};
     use komrade_hq_inbox::fixtures::InboxOfAStream;
     use komrade_hq_inbox::{AdoptionOutcome, EndOutcome, InboxMessage, SessionsMessage};
     use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
@@ -2316,11 +2329,20 @@ pub mod fixtures {
                     self.attached.insert(attach, session);
                     said.map(|said| says(attach, said)).chain(selects).collect()
                 }
+                Effect::Draft(Write::Restore(restore)) => {
+                    let change = ChangeRef {
+                        repository: restore.repository.clone(),
+                        branch: restore.branch.clone(),
+                    };
+                    let written = self.desk.write(Write::Restore(restore), now);
+                    let message = Box::new(self.desk.threads_on(&change));
+                    vec![Input::Change { change, message }, Input::Drafted(written)]
+                }
                 Effect::Draft(write) => vec![Input::Drafted(self.desk.write(write, now))],
                 Effect::MarkChange(mark) => {
-                    let (change, message) = self.desk.mark(mark);
+                    let (change, message, was) = self.desk.mark(mark);
                     let message = Box::new(message);
-                    vec![Input::Change { change, message }, Input::Marked(Ok(()))]
+                    vec![Input::Change { change, message }, Input::Marked(Ok(was))]
                 }
                 Effect::MarkRead { change, .. } => {
                     let said = self.inbox.as_mut().and_then(|inbox| inbox.read(&change));

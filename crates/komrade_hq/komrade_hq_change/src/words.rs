@@ -1,7 +1,7 @@
 //! What the view of a change says in words: why it shows no files, how many it has, and what a diff is headed by.
 
 use komrade_hq_shell::{
-    ChangeRef, Connection, FilePath, Refusal, Toast, ToastSubject, ToastTone, Zoom,
+    ChangeRef, Connection, FilePath, Goes, Refusal, Toast, ToastSubject, ToastTone, Zoom,
 };
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::{
@@ -177,6 +177,14 @@ pub fn marks_note(marks: &MarksView) -> Option<String> {
     }
 }
 
+/// What the window says when something was not taken back, or not set again.
+pub(crate) fn not_gone(goes: Goes) -> &'static str {
+    match goes {
+        Goes::Back => "It was not taken back",
+        Goes::Again => "It was not set again",
+    }
+}
+
 /// What the window says when review set no mark.
 pub const NOT_MARKED: &str = "Nothing was marked";
 
@@ -188,6 +196,7 @@ pub(crate) fn not_marked(why: &NotMarked) -> String {
         NotMarked::NotSeen(MarkSeenError::NotRead { reason })
         | NotMarked::NotAnswered { reason } => reason.clone(),
         NotMarked::NotSeen(error) => sentence(&error.to_string()),
+        NotMarked::NotUnseen(error) => sentence(&error.to_string()),
         NotMarked::NotViewed(
             MarkViewedError::AnotherHead { .. } | MarkViewedError::AnotherBase { .. },
         ) => "The change moved on since, so the file may be another one.".to_owned(),

@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, ShownWorktree,
-    Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom, command_for, offered,
+    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends,
+    ShownWorktree, StepId, Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom,
+    command_for, offered,
 };
 use komrade_kernel::{Repository, RepositoryCode};
 use komrade_review_api::{
@@ -31,6 +32,7 @@ use crate::since::{Marks, Narrowing, Shows};
 use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
+use crate::undoing::{ForHistory, MarkWas, Operation, StepNews};
 use crate::view::{
     self, About, ChangeHead, ChangePart, ChangeView, ClickedLine, Code, DiffKey, Extent, FilesView,
     Fold, Missing, NoFiles,
@@ -140,7 +142,7 @@ pub enum ChangeInput {
     /// The stream of the files of the worktree at `worktree` did not open.
     FilesRefused { worktree: String, refusal: Refusal },
     /// What came of [`ChangeEvent::MarkAsked`]. The mark itself comes on the stream of its change.
-    Marked(Result<(), NotMarked>),
+    Marked(Result<MarkWas, NotMarked>),
     /// What came of [`ChangeEvent::WholeFileAsked`]: what `head` has at `path`, or why nobody says it.
     FileRead {
         change: ChangeRef,
@@ -156,6 +158,11 @@ pub enum ChangeInput {
     Dismissed(ToastSubject),
     /// What came of [`ChangeEvent::WriteAsked`].
     Written(Result<Wrote, NotWritten>),
+    /// Take back this step, or set it again. What comes of it is told as [`StepNews::Came`].
+    Sets(Sends<Operation>),
+    /// Take back this step, which review did not answer yet. What comes of it is told the same way, unless the step
+    /// changed nothing.
+    TakeBack(StepId),
     /// The code has room for `columns` columns of its font.
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
@@ -303,7 +310,11 @@ impl ChangeInput {
     fn by(&self) -> SelectedBy {
         match self {
             Self::Show { by, .. } | Self::Tab { by, .. } => *by,
-            Self::Command(_) | Self::ShowWhatIsSaid(_) | Self::Dismissed(_) => SelectedBy::Me,
+            Self::Command(_)
+            | Self::ShowWhatIsSaid(_)
+            | Self::Dismissed(_)
+            | Self::Sets(_)
+            | Self::TakeBack(_) => SelectedBy::Me,
             Self::Window(_)
             | Self::Coded(_)
             | Self::Content { .. }
@@ -416,6 +427,8 @@ pub enum ChangeEvent {
     Unsay(ToastSubject),
     /// I copied `text`, what I selected of the code.
     Copied { text: String },
+    /// What became of the steps that I can take back.
+    Step(StepNews),
     /// Review is to set or take back this mark. The answer is [`ChangeInput::Marked`].
     MarkAsked(ChangeMark),
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
@@ -824,6 +837,8 @@ impl ChangeState {
             | ChangeInput::Command(_)
             | ChangeInput::ShowWhatIsSaid(_)
             | ChangeInput::Dismissed(_)
+            | ChangeInput::Sets(_)
+            | ChangeInput::TakeBack(_)
             | ChangeInput::CodeResized { .. } => KeysAre::Commands,
         }
     }
@@ -891,8 +906,34 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                self.marking.answered(&answer);
-                events.push(Self::was_marked(answer));
+                let history = self.marking.answered(&answer);
+                events.push(Self::was_marked(answer, history));
+            }
+            ChangeInput::Sets(Sends {
+                step,
+                goes,
+                operation,
+            }) => {
+                let history = ForHistory { step, goes };
+                let change = operation.change();
+                match operation {
+                    Operation::Mark(mark) => self.marking.push_for(history, mark),
+                    Operation::Change(it) => {
+                        self.stamping.writes_for(history, change, Write::Change(it));
+                    }
+                    Operation::Delete(it) => {
+                        self.stamping.writes_for(history, change, Write::Delete(it));
+                    }
+                    Operation::Restore(it) => {
+                        self.stamping
+                            .writes_for(history, change, Write::Restore(it));
+                    }
+                }
+            }
+            // It is one of either.
+            ChangeInput::TakeBack(step) => {
+                self.marking.push_back_of(step);
+                self.stamping.takes_back(step);
             }
             ChangeInput::Worktrees {
                 row,
@@ -971,6 +1012,8 @@ impl ChangeState {
         events.extend(self.stamping.what_ended_since());
         events.extend(self.stamping.says_what_the_keys_are(were));
         events.extend(self.marking.go_on().map(ChangeEvent::MarkAsked));
+        let news = self.marking.news().into_iter().chain(self.stamping.news());
+        events.extend(news.map(ChangeEvent::Step));
         let is_writing = self.stamping.field();
         if was_writing != is_writing {
             events.push(match is_writing {

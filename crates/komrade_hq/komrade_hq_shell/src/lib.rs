@@ -79,7 +79,8 @@ pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
 };
 pub use history::{
-    AnswerStands, AnswerStep, History, HistoryConfig, Sends, Step, StepId, StepOutcome, Undo,
+    AnswerStands, AnswerStep, Goes, History, HistoryConfig, Sends, Sight, Step, StepId,
+    StepOutcome, Undo,
 };
 pub use keymap::{Binding, Focus, bound_to};
 pub use layout::{InFront, LayoutAnswer, LayoutMessage, LayoutRequest};

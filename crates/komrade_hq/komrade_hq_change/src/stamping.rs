@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use komrade_hq_shell::{
-    ChangeRef, CopyButton, FilePath, RowId, Toast, ToastButton, ToastSubject, ToastTone,
+    ChangeRef, CopyButton, FilePath, RowId, StepId, Toast, ToastButton, ToastSubject, ToastTone,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
-use crate::drafting::{Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Wrote, path_of};
+use crate::drafting::{
+    Does, Drafting, Heard, Intent, NotWritten, Spot, Step, Write, Wrote, path_of,
+};
 use crate::list::{
     self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
     StampsView, Toward,
@@ -23,6 +25,7 @@ use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::{ChangeCommand, ChangeEvent};
+use crate::undoing::{ForHistory, StepNews};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -570,7 +573,7 @@ impl Stamping {
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered() else {
+        let Some(asked) = self.drafting.answered(&answer) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -581,11 +584,44 @@ impl Stamping {
         let does = match asked.intent {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
             Intent::At { does, .. } | Intent::With { does, .. } => does,
+            Intent::ForHistory { history, .. } => {
+                return vec![match answer {
+                    Ok(_) => ChangeEvent::Unsay(about_the_stamps()),
+                    Err(why) => ChangeEvent::Say(Toast {
+                        about: about_the_stamps(),
+                        tone: ToastTone::Failed,
+                        title: words::not_gone(history.goes).to_owned(),
+                        reason: words::not_written(&why),
+                        button: None,
+                    }),
+                }];
+            }
+            Intent::TakeBack { .. } => return Vec::new(),
         };
         vec![match answer {
             Ok(_) => ChangeEvent::Unsay(about_the_stamps()),
             Err(why) => self.not_done(&does, &why),
         }]
+    }
+
+    /// An undo or a redo asks review for `write` on `change`.
+    pub(crate) fn writes_for(&mut self, history: ForHistory, change: ChangeRef, write: Write) {
+        let write = Box::new(write);
+        self.drafting.push(Intent::ForHistory {
+            history,
+            change,
+            write,
+        });
+    }
+
+    /// Takes back what `step` does, once review answered that.
+    pub(crate) fn takes_back(&mut self, step: StepId) {
+        self.drafting.push_back_of(step);
+    }
+
+    /// What became of the steps since this was asked last.
+    pub(crate) fn news(&mut self) -> Vec<StepNews> {
+        self.drafting.news()
     }
 
     /// Goes on with what is sent, now that the last thing it asked for is answered.

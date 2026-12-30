@@ -107,8 +107,8 @@ pub(super) fn screen(
 
 /// What I answered last, for as long as I can take it back.
 fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run) -> Option<Div> {
-    let id = view.answered_last.as_ref()?;
-    let row = view.rows.iter().find(|it| it.question.id == *id)?;
+    let id = view.answered_last.clone()?;
+    let row = view.rows.iter().find(|it| it.question.id == id)?;
     let mine = row.mine.as_ref()?;
     let (says, _) = words::mine(&row.question, mine, around.now, around.zone)?;
     let run = Rc::clone(run);
@@ -121,7 +121,7 @@ fn answered_last(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run
         .cursor_pointer()
         .hover(move |style| style.text_color(bright))
         .on_click(once(move |window, cx| {
-            run(QuestionsCommand::TakeBackTheLast, window, cx);
+            run(QuestionsCommand::TakeBack(id.clone()), window, cx);
         }))
         .child("Undo");
     Some(

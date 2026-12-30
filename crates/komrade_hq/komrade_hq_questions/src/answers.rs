@@ -44,9 +44,6 @@ pub enum AnswerCommand {
     SendAllTheSame { question: QuestionId },
     /// Take back what is held for `question`, or have it back that was for later.
     TakeBack { question: QuestionId },
-    /// The same for the last one that is held, and only without one for what I did last. That may have left, and then it takes
-    /// back nothing older.
-    TakeBackTheLast,
 }
 
 /// What reaches the answers. All but the commands are the app's to say.
@@ -282,7 +279,7 @@ impl MyAnswers {
         self.all.get(question)
     }
 
-    /// The question of the one that [`AnswerCommand::TakeBackTheLast`] takes back, if it would take back any.
+    /// The question of the one that is taken back first, if one can be.
     pub fn last(&self) -> Option<&QuestionId> {
         self.last.as_ref()
     }
@@ -462,13 +459,6 @@ impl Answers {
                     question: question.clone(),
                 };
                 return self.takes_back(question).or(is_gone.then_some(too_late));
-            }
-            AnswerCommand::TakeBackTheLast => {
-                let question = self.last()?.clone();
-                let too_late = AnswersEvent::TooLate {
-                    question: question.clone(),
-                };
-                return self.takes_back(question).or(Some(too_late));
             }
         }
         None
@@ -1021,6 +1011,12 @@ mod tests {
         assert_eq!(is(&answers, "a"), None);
     }
 
+    fn takes_back_the_last(answers: &mut Answers, now: i64) -> Vec<AnswersEvent> {
+        let last = answers.last().cloned();
+        let take_back = last.map(|question| AnswerCommand::TakeBack { question });
+        take_back.map_or_else(Vec::new, |it| does(answers, it, now))
+    }
+
     #[test]
     fn undo_takes_back_the_last_one_and_then_the_one_before() {
         let mut answers = answers();
@@ -1032,11 +1028,11 @@ mod tests {
                 question: id(name),
                 was: Was::TheAnswer,
             };
-            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+            let events = takes_back_the_last(&mut answers, 2);
             assert_eq!(events, [took_back]);
             assert_eq!(is(&answers, name), None);
         }
-        assert_eq!(does(&mut answers, AnswerCommand::TakeBackTheLast, 2), []);
+        assert_eq!(takes_back_the_last(&mut answers, 2), []);
         assert_eq!(passes(&mut answers, 20), []);
     }
 
@@ -1048,13 +1044,13 @@ mod tests {
         let all_the_same = AnswerCommand::SendAllTheSame { question };
         assert_eq!(does(&mut answers, all_the_same, 1), [sends("a")]);
         let too_late = [AnswersEvent::TooLate { question: id("a") }];
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+        let events = takes_back_the_last(&mut answers, 2);
         assert_eq!(events, too_late);
 
         gives(&mut answers, "b", 3);
         let question = id("b");
         does(&mut answers, AnswerCommand::TakeBack { question }, 4);
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 5);
+        let events = takes_back_the_last(&mut answers, 5);
         assert_eq!(events, too_late);
     }
 
@@ -1070,7 +1066,7 @@ mod tests {
                 question: id(name),
                 was: Was::TheAnswer,
             };
-            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 2);
+            let events = takes_back_the_last(&mut answers, 2);
             assert_eq!(events, [took_back]);
         }
     }
@@ -1087,10 +1083,10 @@ mod tests {
             question: id("a"),
             was: Was::TheAnswer,
         };
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 3);
+        let events = takes_back_the_last(&mut answers, 3);
         assert_eq!(events, [took_back]);
         let too_late = AnswersEvent::TooLate { question: id("b") };
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 3);
+        let events = takes_back_the_last(&mut answers, 3);
         assert_eq!(events, [too_late]);
     }
 
@@ -1113,7 +1109,7 @@ mod tests {
                 question: id("b"),
                 was: Was::TheAnswer,
             };
-            let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 5);
+            let events = takes_back_the_last(&mut answers, 5);
             assert_eq!(events, [took_back]);
         }
     }
@@ -1166,7 +1162,7 @@ mod tests {
             question: id("a"),
             was: Was::AnotherAnswer,
         };
-        let events = does(&mut answers, AnswerCommand::TakeBackTheLast, 1);
+        let events = takes_back_the_last(&mut answers, 1);
         assert_eq!(events, [took_back]);
 
         for (outcome, is_dropped) in [
@@ -1446,7 +1442,7 @@ mod tests {
         assert_eq!(is(&answers, "a"), None);
 
         let mut answers = later();
-        does(&mut answers, AnswerCommand::TakeBackTheLast, 60);
+        takes_back_the_last(&mut answers, 60);
         assert_eq!(is(&answers, "a"), None);
     }
 

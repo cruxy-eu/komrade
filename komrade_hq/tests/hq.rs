@@ -1545,6 +1545,80 @@ fn r_and_v_are_asked_of_review_and_shown_once_it_says_so() {
 }
 
 #[test]
+fn the_history_takes_back_what_i_marked_and_what_i_wrote_in_turn_and_sets_it_again() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let stands = |hq: &Hq| {
+        let marks = hq.view().side.marks.clone().expect("files that changed");
+        (marks.viewed, marks.new, hq.view().stamps.not_sent)
+    };
+    let mut stood = vec![stands(&hq)];
+    keys(&mut hq, &["v"], morning(), made_up);
+    stood.push(stands(&hq));
+    mark(&mut hq, 3);
+    keys(&mut hq, &["w"], morning(), made_up);
+    stood.push(stands(&hq));
+    keys(&mut hq, &["escape", "r"], morning(), made_up);
+    stood.push(stands(&hq));
+    assert!(stood.windows(2).all(|it| it[0] != it[1]), "{stood:?}");
+
+    for stood in stood.iter().rev().skip(1) {
+        keys(&mut hq, &["cmd-z"], morning(), made_up);
+        assert_eq!(stands(&hq), *stood);
+    }
+    assert_eq!(hq.command_for("cmd-z"), None);
+    for stood in &stood[1..] {
+        keys(&mut hq, &["cmd-shift-z"], morning(), made_up);
+        assert_eq!(stands(&hq), *stood);
+    }
+    assert_eq!(hq.command_for("cmd-shift-z"), None);
+    assert_eq!(hq.view().toasts.len(), 0);
+}
+
+#[test]
+fn v_and_then_undo_at_once_takes_back_the_v() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let made_up = &mut fixtures::MadeUp::default();
+    let viewed = |hq: &Hq| hq.view().side.marks.as_ref().map(|it| it.viewed);
+    let before = viewed(&hq);
+    let asked = press(&mut hq, "v");
+    assert_eq!(press(&mut hq, "cmd-z"), [], "it waits for the answer");
+    let [Effect::MarkChange(_)] = &asked[..] else {
+        panic!("review is asked for a mark, and not {asked:?}");
+    };
+    for effect in asked {
+        for answer in made_up.answers(effect, morning()) {
+            does(&mut hq, answer, made_up);
+        }
+    }
+    assert_eq!(viewed(&hq), before);
+    assert_eq!(hq.command_for("cmd-z"), None);
+    assert!(hq.command_for("cmd-shift-z").is_some());
+}
+
+#[test]
+fn the_steps_about_a_change_go_when_it_leaves_the_inbox() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    keys(&mut hq, &["v"], morning(), made_up);
+    assert!(hq.command_for("cmd-z").is_some());
+    let StreamMessage::Snapshot(mut empty) = fixtures::snapshot() else {
+        panic!("it starts with a snapshot");
+    };
+    empty.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Resync(empty)), morning());
+    assert!(hq.command_for("cmd-z").is_some(), "it may be on its way");
+    hq.handle(
+        Input::TimePassed,
+        morning() + chrono::TimeDelta::seconds(10),
+    );
+    assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
 fn a_marked_line_takes_r_for_its_stamp_and_leaves_v_to_the_file() {
     let mut hq = over_the_fixtures();
     open_changes(&mut hq);

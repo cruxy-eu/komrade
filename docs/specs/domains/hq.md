@@ -952,7 +952,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   The question shows it too while it is on the list.
 - **`⌘Z` takes back the last thing that I did, and pressed again the one before**: an answer, a question that I left for later, or a part of a question.
   An answer and a question for later are steps of [the one history of the window](#undo-and-redo), and a part is taken back only at its question.
-  What did not leave yet comes before a question that I left for later, and before a part while the line at the top says what leaves, so that the key takes back what the line names.
+  What did not leave yet comes before a question that I left for later, and before a part while the line at the top names it, so that the key takes back what the line names.
+  "Undo" next to an answer takes back that answer, whatever I did after it.
   I am at its question again then, with what I wrote, whole: after "1, but not Friday" the field says just that, as a draft.
   Once the last one left it takes back nothing older that is not held still, and wherever I press Undo then, a [toast](#toasts) says "Too late, it has gone to the agent".
   From outside the two screens the key is for this until 5 seconds after an answer left.
@@ -1767,7 +1768,8 @@ Undo reverses what I set, and never what happened.
 | Marking a file viewed, or not viewed. | Merging a pull request. | It happened on a forge. |
 | An answer to a question, [until it leaves](#taking-an-answer-back). | An answer that left. | Its agent may have read it. I send another one after it. |
 | Changing a setting. | Moving through the list or the files, and showing or hiding a panel. | Each has a key that goes back, and undo that jumps the selection around would surprise. |
-| Later, in a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, resolving or reopening a thread. | A refresh, and anything komrade did by itself. | I did not set it. |
+| In a draft: setting, changing or taking off a [stamp](#stamps), adding, changing or deleting a comment, opening a thread again. | Resolving a thread. | Its agent has it already. "Open again" makes [a new stamp of it](reviewing.md#what-an-agent-does-with-stamps). |
+| | A refresh, and anything komrade did by itself. | I did not set it. |
 
 - **The history is the window's, in memory.**
   `komrade_hq_shell` holds it, because a step may be about any feature.
@@ -1781,26 +1783,34 @@ Undo reverses what I set, and never what happened.
   Undo sends the operation that puts that back.
   An answer that did not leave yet is the exception: nothing was sent, so taking it back sends nothing, and its step goes five seconds after it left.
   Until then `⌘Z` says that it is [too late](#taking-an-answer-back), unless I set something after it.
+- **A step is in the history from the key on**, and waits there for what its answer says was there before.
+  `⌘Z` right after a key takes back what that key did, and never the step before it: its undo is asked for as soon as the answer is there, before whatever I do next.
 - **A stamp that I took off or replaced comes back as it was**, with its number and its words, in one step.
+  So does a new stamp that I take back and set again: it keeps its number.
 - **Sending drops the steps of what was sent**, so `⌘Z` leaves a stamp that is on its way.
-- **A step that is refused goes**, and a [toast](#toasts) says so.
+  The steps of a stamp that it had replaced go with it.
+- **A step that is refused goes**, and a [toast](#toasts) says "It was not taken back" or "It was not set again", with why.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
-- **A new change ends what could be redone.**
+- **Whatever new I set ends what could be redone**, also while a redo waits for its answer: without one it cannot be tried again then.
 - **One undo or redo goes out at a time.**
   While one waits for its answer, `⌘Z` and `⇧⌘Z` do nothing.
 - **A step goes with its change.**
   When a change leaves the inbox, the steps about it are dropped.
+  One that only goes to another row, or that a daemon that just started has yet to say, did not leave.
 - **It survives a stream that drops, and a daemon that starts again.**
   Marks are kept by the daemon, so a step still fits what the daemon holds.
 - **Undo puts back what I had set, even if the change moved on.**
   Undoing a `mark-seen` after the agent committed again sets the seen mark to the state it had before, and the diff then shows more as new.
 - **While a text field has the focus, `⌘Z` and `⇧⌘Z` belong to the text**, and while I am in a terminal they are none of the window's.
-- **An answer that is about to leave comes first**, whatever I set after it, because the line at the top names it, and `⌘Z` takes back what the line names.
+- **An answer that the line at the top names comes first**, whatever I set after it, so `⌘Z` takes back what the line names.
+  One that did not leave yet and that its own row tells of comes before what I set after it too, but not before a part of a question that I answered after it.
+- **A part of a question that I answered has its place among the steps**, the last thing first.
+  It is taken back only [at its question](#taking-an-answer-back): elsewhere it is passed over and stays, and in the table of the questions `⌘Z` does nothing while it is the last.
   It is taken back also while an undo or a redo waits for its answer, since it leaves by itself.
 - *Assumed*: **an answer that I took back is not set again by `⇧⌘Z`.**
   What I said is a draft at its question then, and `⏎` gives it again.
-- *Assumed*: **a step that nobody answered stays where it was**, so I can try it again.
+- *Assumed*: **an undo that nobody answered stays where it was**, also when I set something new meanwhile, so I can try it again.
 
 The sidebar has no "dismiss": a workspace leaves it when it is archived or removed, a pull request when it is merged or closed, and nothing I press in it removes one.
 
@@ -2016,7 +2026,7 @@ Decided:
 - Under a heading, the cards are ordered by what needs me, and then by last activity, the newest first, and my reading is no activity.
 - Display options holds a time filter, "Changed in", which the app applies itself, which head counts as unread, which travels with the follow of the inbox, and the filter on pull requests.
 - The time filter narrows `Workspaces` and `Inbox` alike, the last line of the list says what it leaves out, and a search looks past it.
-- Undo and redo work in memory, in the app, for what I set: marks and settings first, drafts later.
+- Undo and redo work in memory, in the app, for what I set: my answers, the marks and what I write in a draft, and later the settings.
 - The first milestone is for looking: the inbox, the diff, the overview, the stacks and what is new since my last look.
   The keys of review feedback come with the second.
 

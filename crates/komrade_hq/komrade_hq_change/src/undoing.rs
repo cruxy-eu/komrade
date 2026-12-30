@@ -1,0 +1,252 @@
+//! What I set on a change, as steps that the window can take back and set again.
+//!
+//! What puts a step back comes from the answer of review alone. An undo and a redo go through the queue that the step went
+//! through, so review hears all of it in the order in which I pressed the keys.
+
+use std::collections::BTreeSet;
+
+use komrade_hq_shell::{ChangeRef, Goes, History, Step, StepId, StepOutcome};
+use komrade_review_api::{
+    ChangeComment, Changed, DeleteComment, MarkSeen, MarkViewed, RestoreComment, Says, SeenMark,
+    Thread, UnmarkSeen, UnmarkViewed, ViewState,
+};
+
+use crate::drafting::{NotWritten, Write, Wrote};
+use crate::marking::{ChangeMark, NotMarked};
+
+/// What an undo or a redo asks of review.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Operation {
+    Mark(ChangeMark),
+    Change(ChangeComment),
+    Delete(DeleteComment),
+    Restore(RestoreComment),
+}
+
+/// What became of the steps of the window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepNews {
+    /// I did something that may set something. What it became follows, always.
+    Began(StepId),
+    /// It set this, or nothing.
+    Became {
+        step: StepId,
+        what: Option<Box<Step<Operation>>>,
+    },
+    /// What came of taking it back or setting it again.
+    Came {
+        step: StepId,
+        outcome: Box<StepOutcome<Operation>>,
+    },
+    /// These comments of `change` are on their way to an agent.
+    Sent {
+        change: ChangeRef,
+        comments: Vec<u32>,
+    },
+}
+
+impl StepNews {
+    pub fn tell(self, history: &mut History<Operation>) {
+        match self {
+            Self::Began(step) => history.began(step),
+            Self::Became { step, what } => history.became(step, what.map(|it| *it)),
+            Self::Came { step, outcome } => history.came(step, *outcome),
+            Self::Sent { change, comments } => {
+                let mut sent: BTreeSet<u32> = comments.into_iter().collect();
+                history.drop_steps(|step| {
+                    let both = [&step.sets, &step.puts_back];
+                    let numbers = both.into_iter().filter_map(Operation::comment);
+                    let numbers: Vec<u32> = numbers.collect();
+                    let goes = step.sets.change() == change
+                        && numbers.iter().any(|number| sent.contains(number));
+                    // What one of them replaced can only come back in its place.
+                    if goes {
+                        sent.extend(numbers);
+                    }
+                    goes
+                });
+            }
+        }
+    }
+}
+
+/// What was there before a mark was set or taken back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkWas {
+    Seen(Option<SeenMark>),
+    Viewed(ViewState),
+}
+
+impl Operation {
+    pub fn change(&self) -> ChangeRef {
+        let (repository, branch) = match self {
+            Self::Mark(mark) => return mark.change(),
+            Self::Change(it) => (&it.repository, &it.branch),
+            Self::Delete(it) => (&it.repository, &it.branch),
+            Self::Restore(it) => (&it.repository, &it.branch),
+        };
+        ChangeRef {
+            repository: repository.clone(),
+            branch: branch.clone(),
+        }
+    }
+
+    /// What review is asked to write for it, when it is no mark.
+    pub(crate) fn writes(self) -> Option<Write> {
+        match self {
+            Self::Mark(_) => None,
+            Self::Change(it) => Some(Write::Change(it)),
+            Self::Delete(it) => Some(Write::Delete(it)),
+            Self::Restore(it) => Some(Write::Restore(it)),
+        }
+    }
+
+    /// The number of the comment that it is about.
+    pub fn comment(&self) -> Option<u32> {
+        match self {
+            Self::Mark(_) => None,
+            Self::Change(it) => Some(it.comment),
+            Self::Delete(it) => Some(it.comment),
+            Self::Restore(it) => Some(it.thread.comment.number),
+        }
+    }
+}
+
+/// The step that setting or taking back `mark` was, when `was` was there before. `viewed` marks the file again whose viewed
+/// mark it took back, as it was on the screen. None when nothing changed.
+pub(crate) fn step_of_mark(
+    mark: &ChangeMark,
+    was: &MarkWas,
+    viewed: Option<MarkViewed>,
+) -> Option<Step<Operation>> {
+    let puts_back = match (mark, was) {
+        (ChangeMark::Seen(_) | ChangeMark::NotSeen(_), MarkWas::Seen(was)) => {
+            seen_before(mark, was.as_ref())?
+        }
+        (ChangeMark::Viewed(it), MarkWas::Viewed(ViewState::NotViewed)) => {
+            ChangeMark::NotViewed(UnmarkViewed {
+                repository: it.repository.clone(),
+                branch: it.branch.clone(),
+                path: it.path.clone(),
+            })
+        }
+        (ChangeMark::NotViewed(_), MarkWas::Viewed(ViewState::Viewed)) => {
+            ChangeMark::Viewed(viewed?)
+        }
+        (ChangeMark::Viewed(_), MarkWas::Viewed(ViewState::Viewed))
+        | (ChangeMark::NotViewed(_), MarkWas::Viewed(ViewState::NotViewed))
+        | (ChangeMark::Seen(_) | ChangeMark::NotSeen(_), MarkWas::Viewed(_))
+        | (ChangeMark::Viewed(_) | ChangeMark::NotViewed(_), MarkWas::Seen(_)) => return None,
+    };
+    Some(Step {
+        sets: Operation::Mark(mark.clone()),
+        puts_back: Operation::Mark(puts_back),
+    })
+}
+
+/// What puts the seen mark `was` back that `mark` replaced. None when it is the same.
+fn seen_before(mark: &ChangeMark, was: Option<&SeenMark>) -> Option<ChangeMark> {
+    let is = match mark {
+        ChangeMark::Seen(it) => Some((&it.head, &it.base)),
+        ChangeMark::NotSeen(_) | ChangeMark::Viewed(_) | ChangeMark::NotViewed(_) => None,
+    };
+    if is == was.map(|it| (&it.head, &it.base)) {
+        return None;
+    }
+    let ChangeRef { repository, branch } = mark.change();
+    Some(match was.cloned() {
+        Some(SeenMark { head, base }) => ChangeMark::Seen(MarkSeen {
+            repository,
+            branch,
+            head,
+            base,
+        }),
+        None => ChangeMark::NotSeen(UnmarkSeen { repository, branch }),
+    })
+}
+
+/// The step that `wrote` was on `change`. None when nothing changed, or when it is nothing to take back: what an agent has,
+/// and what is resolved.
+pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operation>> {
+    let ChangeRef { repository, branch } = change;
+    let restore = |thread: &Thread| {
+        Operation::Restore(RestoreComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            thread: Box::new(thread.clone()),
+        })
+    };
+    let delete = |thread: &Thread| {
+        Operation::Delete(DeleteComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            comment: thread.comment.number,
+        })
+    };
+    let says = |thread: &Thread| {
+        Operation::Change(ChangeComment {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            comment: thread.comment.number,
+            says: Says {
+                stamp: thread.comment.stamp.as_ref().map(|stamp| stamp.kind),
+                words: thread.comment.words.clone(),
+            },
+        })
+    };
+    let (sets, puts_back) = match wrote {
+        Wrote::Changed(changed) => {
+            let Changed { thread, before } = &**changed;
+            match before {
+                Some(before) if before == thread => return None,
+                Some(before) if before.id == thread.id => (says(thread), says(before)),
+                Some(before) => (restore(thread), restore(before)),
+                // Set again it keeps its number.
+                None => (restore(thread), delete(thread)),
+            }
+        }
+        Wrote::Deleted(gone) => (delete(gone), restore(gone)),
+        Wrote::Resolved(_) | Wrote::Taken { .. } | Wrote::Mailed(_) | Wrote::Ended(_) => {
+            return None;
+        }
+    };
+    Some(Step { sets, puts_back })
+}
+
+/// What came of an undo or a redo on `change` that review answered with `answer`.
+pub(crate) fn came_of_writing(
+    change: &ChangeRef,
+    answer: &Result<Wrote, NotWritten>,
+) -> StepOutcome<Operation> {
+    match answer {
+        Ok(wrote) => StepOutcome::Done {
+            before: step_of(change, wrote).map(|step| step.puts_back),
+        },
+        Err(NotWritten::Refused(_)) => StepOutcome::Refused,
+        Err(NotWritten::NotAnswered { .. }) => StepOutcome::NotKnown,
+    }
+}
+
+/// The same for `mark`.
+pub(crate) fn came_of_marking(
+    mark: &ChangeMark,
+    answer: &Result<MarkWas, NotMarked>,
+) -> StepOutcome<Operation> {
+    match answer {
+        Ok(was) => StepOutcome::Done {
+            // What puts a viewed mark back is what the step has already.
+            before: step_of_mark(mark, was, None).map(|step| step.puts_back),
+        },
+        Err(NotMarked::NotAnswered { .. }) => StepOutcome::NotKnown,
+        Err(NotMarked::NotSeen(_) | NotMarked::NotUnseen(_) | NotMarked::NotViewed(_)) => {
+            StepOutcome::Refused
+        }
+    }
+}
+
+/// The undo or the redo that something is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ForHistory {
+    pub(crate) step: StepId,
+    pub(crate) goes: Goes,
+}
