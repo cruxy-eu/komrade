@@ -85,7 +85,7 @@ pub(super) fn begin_waking(
 impl WalkieTalkie {
     /// What is known for `wait`, which the agent of `session` was seen to have begun. Each turn that ends begins another
     /// one, and nothing ends those before it.
-    pub fn waits_to_wake(
+    pub(super) fn waits_to_wake(
         &mut self,
         session: &SessionId,
         wait: &WaitToWake,
@@ -107,7 +107,7 @@ impl WalkieTalkie {
     /// Those of the `resting` agents that cannot be woken, each with since when: nobody asked for it to wake, and nothing was
     /// heard of it. Claude Code did not begin the turn that it was told to, or a turn failed, after which nobody waits. The
     /// daemon is `up_for` so long. Whether mail waits for them is not looked at.
-    pub fn cannot_be_woken(
+    pub(super) fn cannot_be_woken(
         &mut self,
         resting: Vec<Resting>,
         up_for: TimeDelta,

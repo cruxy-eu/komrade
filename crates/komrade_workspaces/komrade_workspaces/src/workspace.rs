@@ -49,7 +49,7 @@ pub struct Workspace {
     pub unfinished: Option<Unfinished>,
 }
 
-/// Everything of a [`Workspace`] as a store kept it, for [`Workspace::restore`]. Each field is the one of that name.
+/// Everything of a [`Workspace`] as a store kept it, for [`Workspace::from_parts`]. Each field is the one of that name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkspaceParts {
     pub metadata: ObjectMeta,
@@ -128,7 +128,7 @@ impl Workspace {
     /// # Errors
     ///
     /// [`WorkspaceError`] when what was kept breaks an invariant of a workspace.
-    pub fn restore(parts: WorkspaceParts) -> Result<Self, WorkspaceError> {
+    pub fn from_parts(parts: WorkspaceParts) -> Result<Self, WorkspaceError> {
         let WorkspaceParts {
             metadata,
             address,

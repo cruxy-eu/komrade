@@ -125,7 +125,7 @@ async fn kept(archive: &DevArchive, seed: &Seed, book: MailBook) -> MailChanges 
     };
     MailChanges {
         sent: Some(NewMessage { book, message }),
-        mailboxes: vec![Mailbox::kept(holder, unread, Vec::new()).expect("a mailbox")],
+        mailboxes: vec![Mailbox::from_parts(holder, unread, Vec::new()).expect("a mailbox")],
     }
 }
 

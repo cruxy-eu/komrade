@@ -321,7 +321,7 @@ async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
     let store = under_test.store();
     let (one, two) = (message(1, API, ME, None), message(2, MAIN, ME, None));
     let mailbox = |of: &str, entries: Vec<Entry>, checks: Vec<Handed>| {
-        Mailbox::kept(holder(of), entries, checks).expect("a mailbox")
+        Mailbox::from_parts(holder(of), entries, checks).expect("a mailbox")
     };
     let mine = mailbox(
         ME,
@@ -362,7 +362,9 @@ async fn a_save_is_kept_whole_or_not_at_all<T: StoreUnderTest>() {
     let with_mailbox = |message: &Message| {
         let entries = vec![entry(message)];
         MailChanges {
-            mailboxes: vec![Mailbox::kept(Holder::Me, entries, Vec::new()).expect("a mailbox")],
+            mailboxes: vec![
+                Mailbox::from_parts(Holder::Me, entries, Vec::new()).expect("a mailbox"),
+            ],
             ..sending(message)
         }
     };
@@ -653,7 +655,7 @@ async fn a_workspace_holds_mail_apart_from_the_one_that_had_its_address<T: Store
     keep(store, &[&first, &second, &own]).await;
     for (holder, message) in [(&before, &first), (&now, &second)] {
         let entries = vec![entry(message)];
-        let mailbox = Mailbox::kept(holder.clone(), entries, Vec::new()).expect("a mailbox");
+        let mailbox = Mailbox::from_parts(holder.clone(), entries, Vec::new()).expect("a mailbox");
         let changes = MailChanges {
             sent: None,
             mailboxes: vec![mailbox.clone()],
@@ -692,7 +694,8 @@ async fn a_message_is_kept_with_every_mailbox_or_not_at_all<T: StoreUnderTest>()
     let under_test = T::new().await;
     let store = under_test.store();
     let first = message(1, API, MAIN, None);
-    let unread = Mailbox::kept(holder(MAIN), vec![entry(&first)], Vec::new()).expect("a mailbox");
+    let unread =
+        Mailbox::from_parts(holder(MAIN), vec![entry(&first)], Vec::new()).expect("a mailbox");
     let sent = MailChanges {
         mailboxes: vec![unread.clone()],
         ..sending(&first)
@@ -700,7 +703,7 @@ async fn a_message_is_kept_with_every_mailbox_or_not_at_all<T: StoreUnderTest>()
     store.save(&sent).await.expect("it is kept");
     let replying = |reply: &Message| {
         let entries = vec![entry(reply)];
-        let to = Mailbox::kept(holder(API), entries, Vec::new()).expect("a mailbox");
+        let to = Mailbox::from_parts(holder(API), entries, Vec::new()).expect("a mailbox");
         MailChanges {
             mailboxes: vec![to, Mailbox::empty(holder(MAIN))],
             ..sending(reply)
@@ -727,7 +730,7 @@ async fn what_is_damaged_is_an_error_and_holds_up_nothing_else<T: StoreUnderTest
     let first = message(1, API, ME, None);
     let second = message(2, API, ME, None);
     let entries = vec![entry(&first)];
-    let mine = Mailbox::kept(Holder::Me, entries, Vec::new()).expect("a mailbox");
+    let mine = Mailbox::from_parts(Holder::Me, entries, Vec::new()).expect("a mailbox");
     let with_mailbox = MailChanges {
         mailboxes: vec![mine],
         ..sending(&first)

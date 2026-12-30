@@ -5,8 +5,8 @@ mod common;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::{API, MAIN, Mail, agent, at, checking, note, process, replying};
 use komrade_walkie_talkie::{
-    Actor, AgentProcess, Kind, KnownMail, KnownWake, Moment, Output, Request, Resting, SendMessage,
-    Speaks, WaitToWake, Wake, WalkieTalkieEvent,
+    Actor, AgentProcess, Answer, Input, Kind, KnownMail, KnownWake, Moment, Output, Request,
+    Resting, SendMessage, Speaks, WaitToWake, Wake, WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -172,10 +172,15 @@ fn cannot_be_woken(mail: &mut Mail, agent: &Resting) -> Option<DateTime<Utc>> {
 
 fn after_a_start(mail: &mut Mail, agent: &Resting, up_for: TimeDelta) -> Option<DateTime<Utc>> {
     let resting = vec![agent.clone()];
-    let all = mail
-        .walkie_talkie
-        .cannot_be_woken(resting, up_for, mail.now);
-    all.first().map(|(_, since)| *since)
+    let answer = mail.answered_at_once(|ticket| Input::WhoCannotBeWoken {
+        ticket,
+        resting,
+        up_for,
+    });
+    match answer {
+        Answer::CannotBeWoken(all) => all.first().map(|(_, since)| *since),
+        other => panic!("another answer: {other:?}"),
+    }
 }
 
 fn went_on(outputs: &[Output]) -> bool {
@@ -265,6 +270,24 @@ async fn a_daemon_that_starts_leaves_time_to_ask_and_then_knows_who_cannot_be_wo
 }
 
 #[tokio::test]
+async fn who_waits_and_who_cannot_be_woken_is_said_while_other_mail_is_read() {
+    let mut mail = Mail::new();
+    let rests = resting("conversation-1", mail.now);
+    let (ticket, reads) = mail.asked(agent(API), Request::Check(checking("a")));
+    assert!(matches!(reads.as_slice(), [Output::Load { .. }]));
+
+    let last = mail.waits_to_wake(&MAIN.into(), &waits(2));
+    assert!(matches!(last, KnownWake::NotKnown { .. }));
+    let before = mail.waits_to_wake(&MAIN.into(), &waits(1));
+    assert_eq!(before, KnownWake::LetGo);
+    mail.wait(1);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), Some(rests.since));
+
+    let answers = mail.carry_out(reads).await;
+    assert!(matches!(answers.as_slice(), [(of, _)] if *of == ticket));
+}
+
+#[tokio::test]
 async fn a_note_is_not_worth_a_turn() {
     let mut mail = Mail::new();
     wake(&mut mail, 1).await;
@@ -325,11 +348,7 @@ async fn the_one_that_began_last_waits_and_those_before_it_are_let_go() {
 #[tokio::test]
 async fn without_mail_nothing_is_read_until_some_arrives() {
     let mut mail = Mail::new();
-    let known = |mail: &mut Mail| {
-        let now = mail.now;
-        mail.walkie_talkie
-            .waits_to_wake(&MAIN.into(), &waits(1), now)
-    };
+    let known = |mail: &mut Mail| mail.waits_to_wake(&MAIN.into(), &waits(1));
     assert!(matches!(known(&mut mail), KnownWake::NotKnown { .. }));
 
     wake(&mut mail, 1).await;

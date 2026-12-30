@@ -254,12 +254,13 @@ impl KnownContent {
     ///
     /// The moment is `now` also when that is earlier: a clock that was ahead was put right since, and by the moment of
     /// before this would count as the newest of all until then.
-    pub fn read_again(&mut self, content: ForgeContent, now: Timestamp) -> LastSaid {
-        self.at = now;
+    pub fn read_again(self: &mut Arc<Self>, content: ForgeContent, now: Timestamp) -> LastSaid {
         if self.content == content {
+            Arc::make_mut(self).at = now;
             return LastSaid::AsBefore;
         }
-        self.content = content;
+        // Whoever follows the change holds the one of before, and changing that would copy all of it first.
+        *self = Arc::new(Self::new(self.pull_request.clone(), now, content));
         LastSaid::Another
     }
 
