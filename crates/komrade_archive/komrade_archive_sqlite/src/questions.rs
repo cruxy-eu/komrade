@@ -7,7 +7,7 @@ use komrade_questions::{
 use turso::{Connection, IntoParams, Row};
 
 use crate::connection::{SharedDatabase, first_row};
-use crate::kept_question::{self, QuestionRow};
+use crate::kept_question::{self, QuestionRow, WAITS_TO_BE_TOLD};
 
 /// [`QuestionStore`] in the database of the archive: one row for each question.
 ///
@@ -64,19 +64,6 @@ async fn questions(
     Ok(questions)
 }
 
-/// What was read of a question that has a moment at which it ended.
-fn log_row((id, read): (QuestionId, Result<KeptQuestion, String>)) -> LogRow {
-    match read {
-        Ok(KeptQuestion::Over(over)) => LogRow::Over(Box::new(over)),
-        // With that moment it reads as one that is over or not at all.
-        Ok(KeptQuestion::Open { .. }) => LogRow::Unreadable {
-            id,
-            reason: "it is not over".to_owned(),
-        },
-        Err(reason) => LogRow::Unreadable { id, reason },
-    }
-}
-
 fn limit(most: usize) -> i64 {
     i64::try_from(most).unwrap_or(i64::MAX)
 }
@@ -94,6 +81,18 @@ async fn over_at(
     }
 }
 
+fn row_of_the_log((id, read): (QuestionId, Result<KeptQuestion, String>)) -> LogRow {
+    match read {
+        Ok(KeptQuestion::Over(over)) => LogRow::Over(Box::new(over)),
+        // It has a moment at which it ended, so it reads as one that is over or not at all.
+        Ok(KeptQuestion::Open { .. }) => LogRow::Unreadable {
+            id,
+            reason: "it is not over".to_owned(),
+        },
+        Err(reason) => LogRow::Unreadable { id, reason },
+    }
+}
+
 /// The last first, and of two that ended in one moment the later ID.
 const LAST_FIRST: &str = "ORDER BY over_at DESC, id DESC";
 
@@ -105,6 +104,10 @@ impl QuestionStore for SqliteQuestionStore {
         let open = questions(&transaction, "WHERE over_at IS NULL", ()).await?;
         let last = format!("WHERE over_at IS NOT NULL {LAST_FIRST} LIMIT ?1");
         let last = questions(&transaction, &last, [limit(over)]).await?;
+        // They have no column of their own: a daemon starts once, and reads each of them for it.
+        let waits = "WHERE over_at IS NOT NULL AND instr(question, ?1) > 0";
+        let mut waits = questions(&transaction, waits, [WAITS_TO_BE_TOLD]).await?;
+        waits.retain(|(id, _)| last.iter().all(|(it, _)| it != id));
         transaction.commit().await.map_err(failed)?;
         let mut loaded = LoadedQuestions::default();
         for (id, read) in open {
@@ -116,8 +119,10 @@ impl QuestionStore for SqliteQuestionStore {
                 }
             }
         }
-        let last = last.into_iter().filter_map(|(_, read)| read.ok());
-        loaded.questions.extend(last);
+        let over = last.into_iter().chain(waits);
+        loaded
+            .questions
+            .extend(over.filter_map(|(_, read)| read.ok()));
         Ok(loaded)
     }
 
@@ -132,6 +137,13 @@ impl QuestionStore for SqliteQuestionStore {
         );
         saved.await.map_err(failed)?;
         Ok(())
+    }
+
+    async fn one(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let it = "WHERE id = ?1 AND over_at IS NOT NULL";
+        let found = questions(&connection, it, [id.as_str()]).await?;
+        Ok(found.into_iter().next().map(row_of_the_log))
     }
 
     async fn page(
@@ -161,15 +173,8 @@ impl QuestionStore for SqliteQuestionStore {
             }
         };
         transaction.commit().await.map_err(failed)?;
-        let rows = found.into_iter().map(log_row).collect();
+        let rows = found.into_iter().map(row_of_the_log).collect();
         Ok(Some(LogPage::first(most, rows)))
-    }
-
-    async fn over(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let this = "WHERE id = ?1 AND over_at IS NOT NULL";
-        let found = questions(&connection, this, [id.as_str()]).await?;
-        Ok(found.into_iter().next().map(log_row))
     }
 }
 

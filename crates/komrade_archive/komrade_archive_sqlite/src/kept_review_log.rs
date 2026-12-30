@@ -4,20 +4,23 @@
 //! wrote or what code it is on. A field that this build does not know is an error: without it the log may say
 //! something else.
 
+mod review;
+
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, RequestId, SessionId};
 use komrade_review::{
-    ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply, ReplyBy,
-    Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp, StampKind,
-    Suggestion, Thread, ThreadId, Words,
+    ChangeHead, ChangeId, Comment, CommentId, CommitId, CommitRange, Ended, FileHash, Given, Reply,
+    ReplyBy, Resolved, ResolvedBy, ReviewLog, ReviewLogParts, Says, Sending, Sent, Stamp,
+    StampKind, Suggestion, Thread, ThreadId, Words,
 };
 use komrade_review_diff::{
     Anchor, AnchorParts, AnchoredLines, AtBase, Clue, Columns, FileSides, Sided, Stood,
 };
 use serde::{Deserialize, Serialize};
 
+use self::review::KeptReview;
 use crate::document::place_of;
 
 /// What is kept is no review log that this build reads, or a log could not be written.
@@ -41,14 +44,18 @@ pub(crate) fn write(log: &ReviewLog) -> Result<String, KeptReviewLogError> {
         change: _,
         last_thread,
         last_comment,
+        last_review,
         threads,
+        reviews,
         sending,
         ended,
     } = log.parts();
     let document = Document {
         last_thread,
         last_comment,
+        last_review,
         threads: threads.into_iter().map(KeptThread::of).collect(),
+        reviews: reviews.into_iter().map(KeptReview::of).collect(),
         sending: sending.map(|it| KeptSending {
             request: it.request.as_str().to_owned(),
             to: it.to,
@@ -71,6 +78,7 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
     let document: Document =
         serde_json::from_str(document).map_err(|error| not_a_log(place_of(&error)))?;
     let threads = document.threads.into_iter().map(KeptThread::into_thread);
+    let reviews = document.reviews.into_iter().map(KeptReview::into_review);
     let sending = document.sending.map(|it| {
         Ok(Sending {
             request: request(&it.request)?,
@@ -90,7 +98,9 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
         change,
         last_thread: document.last_thread,
         last_comment: document.last_comment,
+        last_review: document.last_review,
         threads: threads.collect::<Result<_, _>>()?,
+        reviews: reviews.collect::<Result<_, _>>()?,
         sending: sending.transpose()?,
         ended: ended.transpose()?,
     })
@@ -99,6 +109,11 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
 
 fn numbers(comments: &BTreeSet<CommentId>) -> Vec<u32> {
     comments.iter().map(|comment| comment.0).collect()
+}
+
+/// Whether no number was handed out.
+fn is_none(last: &u32) -> bool {
+    *last == 0
 }
 
 fn comments(numbers: &[u32]) -> BTreeSet<CommentId> {
@@ -114,7 +129,11 @@ fn request(id: &str) -> Result<RequestId, KeptReviewLogError> {
 struct Document {
     last_thread: u32,
     last_comment: u32,
+    #[serde(default, skip_serializing_if = "is_none")]
+    last_review: u32,
     threads: Vec<KeptThread>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reviews: Vec<KeptReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sending: Option<KeptSending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -149,6 +168,7 @@ struct KeptThread {
     on: KeptSides<KeptLines>,
     base: String,
     head: String,
+    of_head: KeptChangeHead,
     file: KeptSides<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     again: Option<u32>,
@@ -187,6 +207,13 @@ struct KeptSides<T> {
 
 fn none<T>() -> Option<T> {
     None
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptChangeHead {
+    Local,
+    Pushed,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -278,6 +305,7 @@ impl KeptThread {
             id,
             anchor,
             written_on,
+            of_head,
             written_in,
             comment,
             replies,
@@ -307,6 +335,10 @@ impl KeptThread {
             },
             base: written_on.base.to_string(),
             head: written_on.head.to_string(),
+            of_head: match of_head {
+                ChangeHead::Local => KeptChangeHead::Local,
+                ChangeHead::Pushed => KeptChangeHead::Pushed,
+            },
             file: KeptSides {
                 old: written_in.old.map(|hash| hash.to_string()),
                 new: written_in.new.map(|hash| hash.to_string()),
@@ -357,6 +389,10 @@ impl KeptThread {
             written_on: CommitRange {
                 base: commit(&self.base)?,
                 head: commit(&self.head)?,
+            },
+            of_head: match self.of_head {
+                KeptChangeHead::Local => ChangeHead::Local,
+                KeptChangeHead::Pushed => ChangeHead::Pushed,
             },
             written_in: FileSides {
                 old: hash(self.file.old)?,
@@ -568,7 +604,7 @@ pub(crate) mod tests {
 
     /// A log with everything that one can hold: a thread on a part of a line that was sent and is resolved, one on both
     /// sides that is on its way, and one on an old line that was not sent.
-    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","to":"komrade/one","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","to":"komrade/one","comments":[1]}}"#;
+    const LOG: &str = r#"{"last_thread":4,"last_comment":5,"threads":[{"id":1,"comments":[{"id":1,"stamp":{"kind":"rename","sentence":"Another name."},"words":{"spoken":"resync"},"written_at":"2026-12-29T14:02:11Z","sent":{"request":"r-00000001","to":"komrade/one","message":"msg-7f3a9c-813"}}],"path":"b.rs","at_base":{"renamed-from":"a.rs"},"on":{"new":{"first":2,"columns":[5,8],"text":["let data = 1;"],"before":["one"],"after":["two"],"clues":["once","place","apart"],"before_stood":1,"after_stood":1}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","of_head":"pushed","file":{"new":"HASH"},"resolved":{"by":{"session":"a1b2c3d4"},"at":"2026-12-29T15:02:11Z"}},{"id":2,"comments":[{"id":3,"words":{"typed":"why both?"},"written_at":"2026-12-29T14:03:11Z"}],"path":"b.rs","at_base":"same-path","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0},"new":{"first":1,"text":["new"],"before":[],"after":[],"clues":["once"],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","of_head":"pushed","file":{"old":"HASH","new":"HASH"},"again":1},{"id":4,"comments":[{"id":5,"stamp":{"kind":"put-back","sentence":"Put it back."},"written_at":"2026-12-29T14:04:11Z"}],"path":"c.rs","at_base":"nothing","on":{"old":{"first":1,"text":["old"],"before":[],"after":[],"clues":[],"before_stood":0,"after_stood":0}},"base":"0000000000000000000000000000000000000000","head":"1111111111111111111111111111111111111111","of_head":"local","file":{"old":"HASH"}}],"sending":{"request":"r-00000002","to":"komrade/one","text":"1 comment","comments":[3]},"ended":{"request":"r-00000001","to":"komrade/one","comments":[1]}}"#;
 
     fn document() -> String {
         LOG.replace("HASH", &"ab".repeat(32))
@@ -597,6 +633,35 @@ pub(crate) mod tests {
 
         assert_eq!(write(&log), Ok(document()));
         assert_eq!(log.threads().count(), 3);
+    }
+
+    #[test]
+    fn a_finished_review_is_kept_with_what_it_says_and_the_diff_it_names() {
+        let state = "cd".repeat(32);
+        let reviews = r#""last_review":2,"threads""#;
+        let finished = format!(
+            r#""reviews":[{{"id":1,"request":"r-00000001","verdict":"request-changes","words":{{"spoken":"Not yet."}},"base":"{0}","head":"{1}","diff":{{"kept":"{state}"}},"comments":[1,3],"finished_at":"2026-12-29T14:05:11Z"}},{{"id":2,"request":"r-00000002","verdict":"approve","base":"{0}","head":"{1}","diff":{{"too-large":20000000}},"comments":[],"finished_at":"2026-12-29T15:05:11Z"}}],"sending""#,
+            "0".repeat(40),
+            "1".repeat(40),
+        );
+        let document =
+            document()
+                .replacen(r#""threads""#, reviews, 1)
+                .replacen(r#""sending""#, &finished, 1);
+        let log = read(change(), &document).expect("it reads");
+
+        assert_eq!(write(&log), Ok(document.clone()));
+        assert_eq!(log.reviews().count(), 2);
+        for (right, wrong) in [
+            (r#""approve""#, r#""merge""#),
+            (state.as_str(), "no state"),
+            ("r-00000002", "r-00000001"),
+            (r#""comments":[1,3]"#, r#""comments":[1,9]"#),
+            (r#""last_review":2"#, r#""last_review":1"#),
+        ] {
+            let wrong = document.replacen(right, wrong, 1);
+            assert!(read(change(), &wrong).is_err(), "{right}");
+        }
     }
 
     #[test]

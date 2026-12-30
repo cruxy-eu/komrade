@@ -7,6 +7,7 @@ use crate::commits::CommitRange;
 use crate::contracts::ReadError;
 use crate::item::{ItemText, ItemTextError};
 use crate::marks::ViewState;
+use crate::merging::{CanMergeError, MergeError, MergeWhat, Mergeable};
 use crate::pull_request::CheckedBranch;
 use crate::vocabulary::CommitId;
 
@@ -31,10 +32,17 @@ impl Ticket {
 pub enum Request {
     /// Ask the forge of `repository` now, or every forge.
     Refresh { repository: Option<Repository> },
-    /// Set the read mark of `change` to `head`: the head I had on the screen.
-    MarkRead { change: ChangeId, head: CommitId },
-    /// Remove the read mark of `change`.
-    MarkUnread { change: ChangeId },
+    /// Set the read mark of `change` to `head`, the head I had on the screen, when it `moves` there.
+    MarkRead {
+        change: ChangeId,
+        head: CommitId,
+        moves: MarkMoves,
+    },
+    /// Remove the read mark of `change`, or only when it is at `from`.
+    MarkUnread {
+        change: ChangeId,
+        from: Option<CommitId>,
+    },
     /// Set the seen mark of `change` to `seen`: the head I had on the screen, and the commit it was compared with there.
     MarkSeen { change: ChangeId, seen: CommitRange },
     /// Remove the seen mark of `change`.
@@ -55,14 +63,37 @@ pub enum Request {
         repository: Repository,
         number: ItemNumber,
     },
+    /// Ask the forge of `change` now whether its open pull request can be merged, and how.
+    CanMerge { change: ChangeId },
+    /// Have the forge of `change` merge its open pull request, as it was on the screen.
+    Merge { change: ChangeId, what: MergeWhat },
+}
+
+/// Where a read mark that is there may go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MarkMoves {
+    /// To any head, also to one from before.
+    Anywhere,
+    /// To a head that holds commits past it. At any other one it stays where it is.
+    Forward,
+    /// To any head, but only while it is at this one. Without any mark none is set.
+    From(CommitId),
+}
+
+/// What came of [`Request::MarkRead`]. The mark stayed when both are the same.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MarkedRead {
+    /// The read mark before, which there may not have been.
+    pub was: Option<CommitId>,
+    /// Where it is now, which is not the head that was asked for when it stayed.
+    pub is: Option<CommitId>,
 }
 
 /// What review answers a [`Request`] with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     Refreshed(Result<(), RefreshError>),
-    /// The read mark that `mark-read` replaced, which there may not have been.
-    MarkedRead(Result<Option<CommitId>, MarkError>),
+    MarkedRead(Result<MarkedRead, MarkError>),
     /// The read mark that `mark-unread` removed, which there may not have been.
     MarkedUnread(Result<Option<CommitId>, MarkError>),
     /// The seen mark that `mark-seen` replaced, which there may not have been.
@@ -76,6 +107,8 @@ pub enum Answer {
     /// Each branch that was asked about, in the order it was asked in.
     PullRequestsChecked(Vec<CheckedBranch>),
     ItemTextRead(Result<ItemText, ItemTextError>),
+    CanMerge(Result<Mergeable, CanMergeError>),
+    Merged(Result<(), MergeError>),
 }
 
 /// Why review set no mark.

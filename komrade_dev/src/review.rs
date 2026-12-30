@@ -23,10 +23,10 @@ use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
     BranchName, ChangeDiff, ChangeId, CheckCounts, CheckState, Checks, Commit, CommitId,
-    CommitRange, Concern, FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent,
-    ForgeHost, Happened, LocalHead, LongText, Looked, MergedDetails, MergedPullRequest,
-    PullRequestNumber, PullRequestSummary, ReviewStore, ReviewStoreError, SourceId, Timeline,
-    TimelineEntry, Timestamp, Unmerged, UnmergedState,
+    CommitRange, Concern, DiffStore, FetchSource, FileAtHead, ForgeCheck, ForgeChecks,
+    ForgeContent, ForgeHost, Happened, KeptDiff, LocalHead, LongText, Looked, MergedDetails,
+    MergedPullRequest, Opened, PullRequestNumber, PullRequestSummary, ReviewStore, ReviewStores,
+    SourceId, Timeline, TimelineEntry, Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -55,6 +55,7 @@ pub struct DevReview {
 impl ReviewContext for DevReview {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Merging = MemoryFeed;
     type Clones = MemoryClones;
     /// The archive context of `komrade-dev`, of which review sees its own stores.
     type Stores = DevArchive;
@@ -73,6 +74,10 @@ impl ReviewContext for DevReview {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+        self.forges.get(host).map(|forge| &forge.source)
     }
 }
 
@@ -461,8 +466,8 @@ impl DevReview {
     }
 }
 
-/// Keeps in `store` what I wrote about the login form.
-pub async fn seed_stamps(store: &impl ReviewStore) -> Result<(), ReviewStoreError> {
+/// Keeps in `archive` what I wrote about the login form, with the diff that I reviewed.
+pub async fn seed_stamps(archive: &DevArchive) -> Result<(), Box<dyn std::error::Error>> {
     let seed = SEEDS.iter().find(|seed| seed.head == "feat/login");
     let seed = seed.expect("the seed of the login form");
     let head = head(seed).expect("what it changes");
@@ -476,11 +481,20 @@ pub async fn seed_stamps(store: &impl ReviewStore) -> Result<(), ReviewStoreErro
         patch: &head.diff.patch.parse().expect("the patch of a seed"),
         at: seeded_at(),
     };
-    let log = stamped.log(|path| match files.get(path) {
+    // One patch for each file.
+    let patches = head.diff.patch.split("\ndiff --git ");
+    let patches = patches.enumerate().map(|(at, patch)| match at {
+        0 => format!("{}\n", patch.trim_end()),
+        _ => format!("diff --git {}\n", patch.trim_end()),
+    });
+    let diff = KeptDiff::new(patches.collect());
+    let log = stamped.log(&diff, |path| match files.get(path) {
         Some(FileAtHead::Text(text)) => text.clone(),
         other => panic!("{path} is a text of the seed, and not {other:?}"),
     });
-    store.save(&log).await
+    archive.kept_diffs().save(&diff).await?;
+    archive.review_logs().save(&log).await?;
+    Ok(())
 }
 
 /// The commit that is made of `digit`.
@@ -627,6 +641,10 @@ fn in_full(seed: &Seed) -> ForgeContent {
     });
     ForgeContent {
         head_commit: commit(seed.head_commit),
+        opened: Opened {
+            by: Some(seed.author.to_owned()),
+            at: seeded_at() - chrono::TimeDelta::days(3),
+        },
         description: LongText::whole(format!(
             "{}.\n\n- It comes from `{}`\n- It goes into `{}`",
             seed.title, seed.head, seed.base
@@ -652,8 +670,8 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, MergedBranch, MergesFound,
-        Output, Review, ReviewConfig, ReviewStores, Stands,
+        ChangeFiles, ChangeHead, Clones, Delivery, FetchedHead, HeadToFetch, Input, MergedBranch,
+        MergesFound, Output, Review, ReviewConfig, ReviewStores, Stands,
     };
     use komrade_review_inbox::{CheckoutAt, InboxProjection, Row};
 
@@ -730,14 +748,12 @@ mod tests {
             let wanted = HeadToFetch {
                 repository: summary.repository.clone(),
                 source: summary.fetch.clone(),
+                which: ChangeHead::Pushed,
                 head: summary.head_commit.clone(),
                 base: summary.base.clone(),
             };
-            let range = seeded
-                .clones
-                .fetch(&wanted)
-                .await
-                .expect("the head is held");
+            let fetched = seeded.clones.fetch(&wanted).await;
+            let FetchedHead { range, base } = fetched.expect("the head is held");
             let diff = seeded
                 .clones
                 .read(&summary.repository, &range)
@@ -746,9 +762,12 @@ mod tests {
             review.handle(
                 Input::Fetched {
                     change: change.clone(),
+                    which: ChangeHead::Pushed,
+                    against: summary.base.clone(),
                     range,
+                    base,
                     diff,
-                    counted: None,
+                    counted: Vec::new(),
                 },
                 seeded_at(),
             );
@@ -825,7 +844,7 @@ mod tests {
     #[tokio::test]
     async fn the_login_form_has_a_stamp_for_each_way_in_which_one_stands() {
         let archive = DevArchive::default();
-        seed_stamps(archive.review_logs()).await.unwrap();
+        seed_stamps(&archive).await.unwrap();
         let change = ChangeId {
             repository: WIDGETS.parse().unwrap(),
             branch: "feat/login".parse().unwrap(),
@@ -841,5 +860,8 @@ mod tests {
                 Stands::NotSent
             ]
         );
+        let review = log.last_review().unwrap();
+        let diff = archive.kept_diffs().load(review.diff.state().unwrap());
+        assert!(diff.await.unwrap().is_some());
     }
 }

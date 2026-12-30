@@ -7,12 +7,16 @@
 )]
 mod common;
 
+use std::collections::BTreeSet;
+
 use chrono::TimeDelta;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate, CommitId, CommitRange,
-    CommitsSince, Input, LoadedChangeMarks, Looked, MarkError, Output, PullRequestSummary,
-    ReadState, Request, Review, ReviewEvent, SinceMark, Ticket,
+    Answer, BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, ChangeUpdate,
+    CommitId, CommitRange, CommitsSince, Input, KeptReviewLog, LastVerdict, ListedReviewLog,
+    ListedReviewLogs, LoadedChangeMarks, Looked, MarkError, MarkMoves, MarkedRead, Output,
+    PullRequestSummary, ReadError, ReadState, Request, Review, ReviewEvent, ReviewLogSummary,
+    SinceMark, SinceVerdict, Ticket, Verdict, VerdictNow,
 };
 
 /// The commit that every head is compared with.
@@ -29,6 +33,28 @@ const LOCAL_COMMITS: u32 = 1;
 
 fn commit(id: &str) -> CommitId {
     CommitId::new(id).unwrap()
+}
+
+fn from_to(from: &str, to: &str) -> CommitRange {
+    CommitRange {
+        base: commit(from),
+        head: commit(to),
+    }
+}
+
+/// What review asks its clone to count, as one range for each.
+fn asks_the_clone(outputs: &[Output]) -> Vec<CommitRange> {
+    let asks = outputs.iter().filter_map(|output| match output {
+        Output::LookForCommits { range, .. } => Some(range.clone()),
+        _ => None,
+    });
+    asks.collect()
+}
+
+/// The answer when the read mark went from `was` to `is`.
+fn went(was: Option<&str>, is: &str) -> Answer {
+    let (was, is) = (was.map(commit), Some(commit(is)));
+    Answer::MarkedRead(Ok(MarkedRead { was, is }))
 }
 
 /// The answer of the only request among what review returned.
@@ -115,19 +141,44 @@ impl Stage {
     }
 
     fn mark_read(&mut self, minutes: i64, head: &str) -> Vec<Output> {
+        self.mark_read_moving(minutes, head, MarkMoves::Anywhere)
+    }
+
+    /// I saw all of `head`, so the read mark goes there, and never back.
+    fn mark_read_forward(&mut self, minutes: i64, head: &str) -> Vec<Output> {
+        self.mark_read_moving(minutes, head, MarkMoves::Forward)
+    }
+
+    fn mark_read_moving(&mut self, minutes: i64, head: &str, moves: MarkMoves) -> Vec<Output> {
         let change = self.one.clone();
         self.ask(
             minutes,
             Request::MarkRead {
                 change,
                 head: commit(head),
+                moves,
             },
         )
     }
 
+    /// The clone was asked how many commits `to` has past `from`, and says so.
+    fn looked(
+        &mut self,
+        from: &str,
+        to: &str,
+        held: Result<CommitsSince, ReadError>,
+    ) -> Vec<Output> {
+        let looked = Input::CommitsLookedFor {
+            repository: self.scene.widgets(),
+            range: from_to(from, to),
+            held,
+        };
+        self.handle(9, looked)
+    }
+
     fn mark_unread(&mut self, minutes: i64) -> Vec<Output> {
         let change = self.one.clone();
-        self.ask(minutes, Request::MarkUnread { change })
+        self.ask(minutes, Request::MarkUnread { change, from: None })
     }
 
     fn follow(&mut self, minutes: i64) -> Vec<Output> {
@@ -143,16 +194,22 @@ impl Stage {
     }
 
     /// The clones fetched `head`, and counted `commits` from `mark` when they were asked to.
-    fn fetched(&mut self, minutes: i64, head: &str, counted: Option<SinceMark>) -> Vec<Output> {
+    fn fetched(&mut self, minutes: i64, head: &str, counted: Vec<SinceMark>) -> Vec<Output> {
         let change = self.one.clone();
         self.handle(
             minutes,
             Input::Fetched {
                 change,
+                which: match head {
+                    LOCAL_HEAD => ChangeHead::Local,
+                    _ => ChangeHead::Pushed,
+                },
+                against: BranchName::new("main").unwrap(),
                 range: CommitRange {
                     base: commit(MERGE_BASE),
                     head: commit(head),
                 },
+                base: BaseRead::Done,
                 diff: ChangeDiff {
                     commits: Vec::new(),
                     patch: String::new(),
@@ -182,7 +239,7 @@ fn a_change_i_never_read_is_unread_and_reading_it_at_its_head_makes_it_read_once
     let again = stage.mark_read(2, HEAD);
 
     assert_eq!(unread_before, Some(ReadState::Unread { new: None }));
-    assert_eq!(answer(&read), Answer::MarkedRead(Ok(None)));
+    assert_eq!(answer(&read), went(None, HEAD));
     assert_eq!(
         about_marks(&read),
         [
@@ -194,8 +251,140 @@ fn a_change_i_never_read_is_unread_and_reading_it_at_its_head_makes_it_read_once
         ]
     );
     assert_eq!(stage.state(), Some(ReadState::Read));
-    assert_eq!(answer(&again), Answer::MarkedRead(Ok(Some(commit(HEAD)))));
+    assert_eq!(answer(&again), went(Some(HEAD), HEAD));
     assert_eq!(about_marks(&again), []);
+}
+
+#[test]
+fn a_mark_that_only_moves_forward_stays_when_the_head_has_nothing_past_it() {
+    let mut stage = Stage::new();
+    stage.mark_read(1, NEXT_HEAD);
+
+    // The change moved on, and the screen has the files of an earlier head still.
+    stage.deliver(2, LOCAL_HEAD);
+    let asked = stage.mark_read_forward(3, HEAD);
+    assert_eq!(asks_the_clone(&asked), [from_to(NEXT_HEAD, HEAD)]);
+    let stays = stage.looked(NEXT_HEAD, HEAD, Ok(CommitsSince::Counted(0)));
+    assert_eq!(answer(&stays), went(Some(NEXT_HEAD), NEXT_HEAD));
+    assert_eq!(about_marks(&stays), []);
+
+    // At one that has something past it, it goes there.
+    stage.mark_read_forward(4, LOCAL_HEAD);
+    let goes = stage.looked(NEXT_HEAD, LOCAL_HEAD, Ok(CommitsSince::Counted(1)));
+    assert_eq!(answer(&goes), went(Some(NEXT_HEAD), LOCAL_HEAD));
+    assert_eq!(stage.state(), Some(ReadState::Read));
+
+    // Whoever may move it anywhere takes it back, as an undo does, and no clone is asked.
+    let back = stage.mark_read(5, HEAD);
+    assert_eq!(asks_the_clone(&back), []);
+    assert_eq!(answer(&back), went(Some(LOCAL_HEAD), HEAD));
+}
+
+#[test]
+fn a_mark_that_moves_from_one_head_alone_stays_when_it_is_at_another_one() {
+    let mut stage = Stage::new();
+    let from = |head: &str| MarkMoves::From(commit(head));
+
+    // I read more since.
+    stage.mark_read(1, LOCAL_HEAD);
+    let stays = stage.mark_read_moving(2, HEAD, from(NEXT_HEAD));
+    assert_eq!(answer(&stays), went(Some(LOCAL_HEAD), LOCAL_HEAD));
+    assert_eq!(about_marks(&stays), []);
+    let change = stage.one.clone();
+    let not_removed = Request::MarkUnread {
+        change: change.clone(),
+        from: Some(commit(NEXT_HEAD)),
+    };
+    let stays = stage.ask(3, not_removed);
+    assert_eq!(answer(&stays), Answer::MarkedUnread(Ok(None)));
+    assert_eq!(about_marks(&stays), []);
+
+    // It is there still, so it goes back, and no clone is asked.
+    let goes = stage.mark_read_moving(4, HEAD, from(LOCAL_HEAD));
+    assert_eq!(asks_the_clone(&goes), []);
+    assert_eq!(answer(&goes), went(Some(LOCAL_HEAD), HEAD));
+    let removed = Request::MarkUnread {
+        change,
+        from: Some(commit(HEAD)),
+    };
+    let removed = stage.ask(5, removed);
+    assert_eq!(
+        answer(&removed),
+        Answer::MarkedUnread(Ok(Some(commit(HEAD))))
+    );
+
+    // There is none any more, and none is set.
+    let none = stage.mark_read_moving(6, NEXT_HEAD, from(HEAD));
+    assert_eq!(
+        answer(&none),
+        Answer::MarkedRead(Ok(MarkedRead {
+            was: None,
+            is: None
+        }))
+    );
+    assert_eq!(about_marks(&none), []);
+}
+
+#[test]
+fn a_mark_that_only_moves_forward_goes_at_once_when_there_is_none_or_it_is_there_already() {
+    let mut stage = Stage::new();
+
+    let first = stage.mark_read_forward(1, HEAD);
+    let again = stage.mark_read_forward(2, HEAD);
+
+    assert_eq!(answer(&first), went(None, HEAD));
+    assert_eq!(answer(&again), went(Some(HEAD), HEAD));
+    assert_eq!(asks_the_clone(&[first, again].concat()), []);
+}
+
+#[test]
+fn when_git_cannot_say_which_is_later_a_mark_that_moves_forward_goes_to_a_head_of_now_alone() {
+    let cannot_say = [Ok(CommitsSince::NotAnAncestor), Err(ReadError::NotFetched)];
+    for said in cannot_say {
+        // The branch was pushed again, and this is where it is now.
+        let mut stage = Stage::new();
+        stage.mark_read(1, HEAD);
+        stage.deliver(2, NEXT_HEAD);
+        stage.mark_read_forward(3, NEXT_HEAD);
+        stage.looked(HEAD, NEXT_HEAD, said.clone());
+        assert_eq!(stage.state(), Some(ReadState::Read), "{said:?}");
+
+        // It was pushed again since, and the one that I saw is from before.
+        let mut stage = Stage::new();
+        stage.mark_read(1, NEXT_HEAD);
+        stage.deliver(2, LOCAL_HEAD);
+        stage.mark_read_forward(3, HEAD);
+        let stays = stage.looked(NEXT_HEAD, HEAD, said.clone());
+        assert_eq!(about_marks(&stays), [], "{said:?}");
+    }
+}
+
+#[test]
+fn what_i_ask_of_the_read_mark_after_one_that_waits_for_its_clone_is_done_after_it() {
+    let mut stage = Stage::new();
+    stage.mark_read(1, HEAD);
+    stage.deliver(2, NEXT_HEAD);
+
+    let waits = stage.mark_read_forward(3, NEXT_HEAD);
+    let after_it = stage.mark_unread(4);
+    let answers = |outputs: &[Output]| {
+        let answers = outputs.iter().filter_map(|output| match output {
+            Output::Answer { answer, .. } => Some(answer.clone()),
+            _ => None,
+        });
+        answers.collect::<Vec<_>>()
+    };
+    assert_eq!(answers(&[waits, after_it].concat()), []);
+
+    let looked = stage.looked(HEAD, NEXT_HEAD, Ok(CommitsSince::Counted(PUSHED_COMMITS)));
+    assert_eq!(
+        answers(&looked),
+        [
+            went(Some(HEAD), NEXT_HEAD),
+            Answer::MarkedUnread(Ok(Some(commit(NEXT_HEAD)))),
+        ]
+    );
+    assert_eq!(stage.state(), Some(ReadState::Unread { new: None }));
 }
 
 #[test]
@@ -211,9 +400,16 @@ fn a_change_that_review_does_not_know_is_not_marked() {
         Request::MarkRead {
             change: unknown.clone(),
             head: commit(HEAD),
+            moves: MarkMoves::Anywhere,
         },
     );
-    let unread = stage.ask(1, Request::MarkUnread { change: unknown });
+    let unread = stage.ask(
+        1,
+        Request::MarkUnread {
+            change: unknown,
+            from: None,
+        },
+    );
 
     assert_eq!(answer(&read), Answer::MarkedRead(Err(refused.clone())));
     assert_eq!(answer(&unread), Answer::MarkedUnread(Err(refused)));
@@ -258,20 +454,20 @@ fn a_push_past_the_mark_of_a_followed_change_is_counted_with_its_fetch() {
     let fetched = stage.fetched(
         4,
         NEXT_HEAD,
-        Some(SinceMark {
+        vec![SinceMark {
             mark: commit(HEAD),
             commits: CommitsSince::Counted(PUSHED_COMMITS),
-        }),
+        }],
     );
 
-    let asked: Vec<Option<CommitId>> = pushed
+    let asked: Vec<BTreeSet<CommitId>> = pushed
         .iter()
         .filter_map(|output| match output {
             Output::Fetch { count_from, .. } => Some(count_from.clone()),
             _ => None,
         })
         .collect();
-    assert_eq!(asked, [Some(commit(HEAD))]);
+    assert_eq!(asked, [BTreeSet::from([commit(HEAD)])]);
     assert_eq!(
         unread_before_the_count,
         Some(ReadState::Unread { new: None })
@@ -300,6 +496,123 @@ fn a_push_past_the_mark_of_a_followed_change_is_counted_with_its_fetch() {
     assert_eq!(told, [Some(unread)]);
 }
 
+/// The logs that are kept, when I approved `change` at `head`.
+fn decided_on(change: &ChangeId, head: &str) -> ListedReviewLogs {
+    let listed = ListedReviewLog {
+        log: KeptReviewLog {
+            change: change.clone(),
+            gone_since: None,
+        },
+        says: Some(ReviewLogSummary {
+            last_verdict: Some(approved(head)),
+            ..ReviewLogSummary::default()
+        }),
+    };
+    ListedReviewLogs {
+        logs: vec![listed],
+        nameless: 0,
+    }
+}
+
+fn approved(head: &str) -> LastVerdict {
+    LastVerdict {
+        verdict: Verdict::Approve,
+        head: commit(head),
+        at: Scene::new().at(1),
+    }
+}
+
+#[test]
+fn what_came_after_my_last_verdict_is_counted_with_the_same_fetch() {
+    let mut stage = Stage::new();
+    let last = approved(HEAD);
+    let logs = decided_on(&stage.one, HEAD);
+    let verdict = |stage: &Stage| {
+        let now = stage.review.changes();
+        now.verdict(&stage.one, ChangeHead::Pushed)
+    };
+    let with = |since| {
+        Some(VerdictNow {
+            last: last.clone(),
+            since,
+        })
+    };
+    let said = stage.handle(1, Input::ReviewLogsListed(logs));
+    let changed = ReviewEvent::LastVerdictChanged {
+        change: stage.one.clone(),
+    };
+    assert!(said.contains(&Output::Emit(changed)));
+    assert_eq!(verdict(&stage), with(SinceVerdict::Nothing));
+
+    stage.mark_read(1, LOCAL_HEAD);
+    stage.follow(2);
+    let pushed = stage.deliver(3, NEXT_HEAD);
+    let asked = pushed.iter().find_map(|output| match output {
+        Output::Fetch { count_from, .. } => Some(count_from.clone()),
+        _ => None,
+    });
+    let both = BTreeSet::from([commit(HEAD), commit(LOCAL_HEAD)]);
+    assert_eq!(asked, Some(both));
+    assert_eq!(verdict(&stage), with(SinceVerdict::Commits { new: None }));
+
+    let counted = |mark, commits| SinceMark {
+        mark: commit(mark),
+        commits: CommitsSince::Counted(commits),
+    };
+    let fetched = stage.fetched(
+        4,
+        NEXT_HEAD,
+        vec![counted(HEAD, 1), counted(LOCAL_HEAD, PUSHED_COMMITS)],
+    );
+    let now = with(SinceVerdict::Commits { new: Some(1) });
+    assert_eq!(verdict(&stage), now);
+    let read = ReadState::Unread {
+        new: Some(PUSHED_COMMITS),
+    };
+    assert_eq!(stage.state(), Some(read));
+    let told = fetched.iter().find_map(|output| match output {
+        Output::PublishChange {
+            update: ChangeUpdate::Heads { last_verdict, .. },
+            ..
+        } => Some(last_verdict.clone()),
+        _ => None,
+    });
+    assert_eq!(told, Some(now));
+}
+
+#[test]
+fn a_count_that_is_missing_is_asked_for_again_and_the_one_beside_it_stays() {
+    let mut stage = Stage::new();
+    let logs = decided_on(&stage.one, HEAD);
+    stage.handle(1, Input::ReviewLogsListed(logs));
+    stage.mark_read(1, LOCAL_HEAD);
+    stage.follow(2);
+    stage.deliver(3, NEXT_HEAD);
+    let counted = SinceMark {
+        mark: commit(LOCAL_HEAD),
+        commits: CommitsSince::Counted(PUSHED_COMMITS),
+    };
+    stage.fetched(4, NEXT_HEAD, vec![counted]);
+    let read = ReadState::Unread {
+        new: Some(PUSHED_COMMITS),
+    };
+    assert_eq!(stage.state(), Some(read));
+
+    let nobody = Input::ChangeFollowersChanged {
+        change: stage.one.clone(),
+        unread: ChangeHead::Pushed,
+        followers: 0,
+    };
+    stage.handle(5, nobody);
+    let asked = stage.follow(6);
+    let asked = asked.iter().find_map(|output| match output {
+        Output::Fetch { count_from, .. } => Some(count_from.clone()),
+        _ => None,
+    });
+    assert_eq!(asked, Some([commit(HEAD)].into()));
+    assert_eq!(stage.state(), Some(read));
+}
+
 #[test]
 fn a_head_that_was_pushed_again_over_the_mark_is_unread_with_no_count() {
     let mut stage = Stage::new();
@@ -310,10 +623,10 @@ fn a_head_that_was_pushed_again_over_the_mark_is_unread_with_no_count() {
     stage.fetched(
         4,
         NEXT_HEAD,
-        Some(SinceMark {
+        vec![SinceMark {
             mark: commit(HEAD),
             commits: CommitsSince::NotAnAncestor,
-        }),
+        }],
     );
 
     assert_eq!(stage.state(), Some(ReadState::Unread { new: None }));
@@ -330,10 +643,10 @@ fn a_count_from_a_mark_that_was_moved_since_is_left_out() {
     stage.fetched(
         5,
         NEXT_HEAD,
-        Some(SinceMark {
+        vec![SinceMark {
             mark: commit(HEAD),
             commits: CommitsSince::Counted(PUSHED_COMMITS),
-        }),
+        }],
     );
 
     assert_eq!(stage.state(), Some(ReadState::Read));
@@ -602,13 +915,13 @@ fn the_local_head_of_a_followed_change_is_fetched_from_its_checkout_and_counted(
     let fetched = stage.fetched(
         4,
         LOCAL_HEAD,
-        Some(SinceMark {
+        vec![SinceMark {
             mark: commit(HEAD),
             commits: CommitsSince::Counted(LOCAL_COMMITS),
-        }),
+        }],
     );
 
-    let local_fetches: Vec<(String, Option<CommitId>)> = followed
+    let local_fetches: Vec<(String, BTreeSet<CommitId>)> = followed
         .iter()
         .filter_map(|output| match output {
             Output::Fetch {
@@ -621,7 +934,10 @@ fn the_local_head_of_a_followed_change_is_fetched_from_its_checkout_and_counted(
         .collect();
     assert_eq!(
         local_fetches,
-        [("/work/widgets/.git".to_owned(), Some(commit(HEAD)))]
+        [(
+            "/work/widgets/.git".to_owned(),
+            BTreeSet::from([commit(HEAD)])
+        )]
     );
     assert!(
         about_marks(&fetched).contains(&Output::Emit(ReviewEvent::HeadFetched {

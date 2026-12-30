@@ -333,8 +333,8 @@ flowchart LR
 ```
 
 - **The verdicts are review's events.**
-  Review states `ChangeApproved` and `ChangesRequested` about one change: see [reviews](reviewing.md#reviews).
-  The [routing of the host](../architecture/events.md) hands each to orchestration as an input.
+  Review states `ChangeReviewed` about one change, with my verdict: see [reviews](reviewing.md#reviews).
+  The [routing of the host](../architecture/events.md) hands it to orchestration as an input.
   Review knows nothing of tasks.
 - **A change leads to its task through its workspace.**
   A change is joined to a workspace by its repository and its branch, and the workspace names the dispatch that made it.

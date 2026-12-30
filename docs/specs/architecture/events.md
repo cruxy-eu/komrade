@@ -83,7 +83,7 @@ What happened to a change:
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
 | `ChangeAppeared` | The change, and [since when it is known](#what-was-there-before-the-start). | The change is known now. | A source states a checkout on its branch, a forge delivers a pull request of it, or the archive kept one, and review did not know it. | The inbox puts it on the item of its workspace, in the stacks it is part of, or gives it an item of its own. Later a notification: "this asks for your review". |
-| `ChangeMoved` | The change, which head, the commit it was at, its commit, and when. It was at none when the change had no such head until now: a local head is not kept, so each start says so once of every checkout of a change that was kept. | One of its [heads](../domains/changes.md#heads) is another commit. | Local: a source states another head commit for its branch. Pushed: a delivery names another head for its pull request. | The inbox writes the read state of its item again, in each inbox that is followed for that head, and when it moved. In the same step review works out unread for that head, and asks its clones for the commit: at once when the change is followed, and ahead from [step 19](../plan.md#19-fetching-ahead). |
+| `ChangeMoved` | The change, which head, the commit it was at, its commit, and when. It was at none when the change had no such head until now: a local head is not kept, so each start says so once of every checkout of a change that was kept. | One of its [heads](../domains/changes.md#heads) is another commit. | Local: a source states another head commit for its branch. Pushed: a delivery names another head for its pull request. | The inbox writes the read state of its item again, in each inbox that is followed for that head, and when it moved. In the same step review works out unread for that head, and asks its clones for the commit: at once when the change is followed, and [ahead](../domains/reviewing.md#content) while it is unread. |
 | `PullRequestChanged` | The change, the news with the number, and when. | What its forge says of a pull request from its branch changed, each with an event of its own when there are several, into other bases. The news is the first of these that is so: it came; it went; its [checks ended](#when-checks-ended); or it was edited, which is anything else. | A delivery. One that comes with a change that nobody knew is said after its `ChangeAppeared`, but not of what was there before the start. "When" is what the forge says: `updated_at`. | The inbox attaches it again, with its checks. In the same step review tells the followers of the change, and hands the feed the set to look at. |
 | `PullRequestMerged` | The change, the number, the commit its head was at, when, and [since when it is known](#what-was-there-before-the-start). | A pull request of it was merged. | The feed says what was merged from the branches that checkouts have, or from the one that someone asked about, and review did not know of this one. Once for each, for as long as review [keeps it](../domains/changes.md#known-pull-requests): a branch that is checked out again more than 30 days after its last checkout went says its merges again, each with the moment it had, as known before the start. "When" is the moment of the merge. | Nobody yet. Later the workspaces, over the bus: a branch that was merged at the commit it is at is [safe to archive](../domains/workspaces.md#the-life-of-a-workspace). Whoever starts, or lost an event, reads every known merge from review. |
 | `MergeDescribed` | The change and the number. | The title, the base and the address of a merged pull request are known now. | The feed says them of a merge that was kept without them. | The inbox. |
@@ -98,18 +98,19 @@ What I marked:
 
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
-| `ChangeRead` | The change, and the head. | I read the change, up to this commit. | HQ sends `mark-read`, with the head I had on the screen. | The inbox writes the read state of its item again. In the same step review saves `ChangeMarks`, works out unread for both heads, and answers with the mark it replaced. |
+| `ChangeRead` | The change, and the head. | I read the change, up to this commit. | HQ sends `mark-read`, with the head I had on the screen. | The inbox writes the read state of its item again. In the same step review saves `ChangeMarks`, works out unread for both heads, and answers with the mark it replaced and the one that is there now. |
 | `ChangeMarkedUnread` | The change. | I took the read mark away. | HQ sends `mark-unread`. | The inbox: every head of it is unread again. |
-| `ChangeSeen` | The change, the head, and the commit it was compared with. | I looked through it up to this head. | HQ sends `mark-seen`. Later also when I finish a review. | Nobody outside review yet. In the same step review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now. |
+| `ChangeSeen` | The change, the head, and the commit it was compared with. | I looked through it up to this head. | HQ sends `mark-seen`. Also when I finish a review. | Nobody outside review yet. In the same step review saves the marks, tells its clones to keep that head, and tells the followers of the change what is new now. |
 | `FileViewed` | The change, and the path. | I marked a file as viewed. | HQ sends `mark-viewed`. | Nobody outside review yet. In the same step the followers of the change get `6 of 14 viewed`. |
 | `ChangeMarkedUnseen`, `FileMarkedUnviewed` | As the two above. | I took that mark back. | HQ sends `unmark-seen` or `unmark-viewed`. Undo sends them too. | As the two above. |
 | `ThreadsAnswered` | The change, and how many of its threads wait for me. | A session had the last word in so many threads that are not resolved: another number than was said before. | A review log is saved, or the store lists its logs at the start. | The inbox writes the number on the rows of the change. The journal takes nothing of it. |
+| `LastVerdictChanged` | The change. | Another verdict of mine on it is the last one now, or none. | A review log is saved, the store lists its logs at the start, or the log went with its change. | The inbox writes my last verdict on the rows of the change. Nobody else: a listener that wants what I decide hears `ChangeReviewed`, which no start repeats. |
 
 What I decided:
 
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
-| `ChangeReviewed` | The change, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The inbox shows my last verdict on the item. Over the bus, once it exists: `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
+| `ChangeReviewed` | The change, the number of the review, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The [journal](../domains/journal.md#kinds), as `verdict-given`. Later `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
 
 - **A head that moves past my read mark has no event of its own.**
   It is `ChangeMoved`.
@@ -119,7 +120,7 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  All of them are built but `ChangeReviewed`, which comes with step 23.
+  All of them are built.
 
 ### What was there before the start
 
@@ -303,7 +304,7 @@ So it tells the mail that the addresses changed: the mail forgets for whom nothi
 
 ### Verdicts
 
-A finished review is one fact, and review states it as one event: `ChangeReviewed`, with the change, the head it was made on, the verdict and the moment.
+A finished review is one fact, and review states it as one event: `ChangeReviewed`, with the change, the number of the review in its log, the head it was made on, the verdict and the moment.
 Review does not know who hears it.
 The host routes it to orchestration, which finds the task whose dispatch made the change.
 
@@ -321,10 +322,15 @@ The host routes it to orchestration, which finds the task whose dispatch made th
 - **It names a change, and never a task or a factory.**
   The change leads to its task through its workspace, and a verdict on a change that no task made goes nowhere.
 - **The review is kept before the event goes out.**
-  Review saves the review log in the same step, so whoever hears the event can ask for the review itself.
+  Review says it once it is known that the review log is kept, so whoever hears the event can ask for the review itself.
+- **Orchestration does not hang on the event alone.**
+  It is said once, and a daemon that ends right after the review was kept never says it, and the bus can drop it.
+  So orchestration reads the last review of each change that it waits for as it starts and [after missed events](#after-missed-events), and knows by the number which one it acted on.
+- *Assumed*: **the journal can miss a verdict** in the same way, and reads nothing back.
+  It says what went on, and the review log has every review.
 - **Finishing a review is not undone**, because the event tells others.
 
-Nothing listens today, and nothing states it before [step 23](../plan.md#23-reviews).
+Only the journal listens today.
 See [review closes the loop](../domains/orchestration.md#review-closes-the-loop).
 
 ## The journal keeps them

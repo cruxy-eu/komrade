@@ -109,7 +109,10 @@ impl InboxProjection {
             ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. }
-            | ReviewEvent::ThreadsAnswered { .. } => self.stale = true,
+            | ReviewEvent::ThreadsAnswered { .. }
+            | ReviewEvent::LastVerdictChanged { .. } => self.stale = true,
+            // `LastVerdictChanged` says so too, also at a start.
+            ReviewEvent::ChangeReviewed { .. } => {}
             // A row names the pull request that merged its branch, or the one that was not merged.
             ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::MergeDescribed { .. }

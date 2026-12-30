@@ -4,11 +4,15 @@
 //! [`ChangeState`](crate::ChangeState) holds it, and says where I am: what a stamp would be on now, and which head the code
 //! is of.
 
-use std::collections::BTreeMap;
+mod in_the_list;
+mod under_the_ring;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use komrade_hq_shell::{
-    ChangeRef, CopyButton, FilePath, RowId, Toast, ToastButton, ToastSubject, ToastTone,
+    ChangeRef, Copied, CopyButton, FilePath, Goes, RowId, StepId, Toast, ToastButton, ToastSubject,
+    ToastTone,
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
@@ -17,15 +21,18 @@ use crate::drafting::{
     Does, Drafting, Heard, Intent, Mailed, NotWritten, Spot, Step, Wrote, path_of,
 };
 use crate::list::{
-    self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
-    StampsView, Toward,
+    self, Agents, ListAt, ListWords, Listed, OnChange, Picked, StampList, StampedFile, StampsView,
 };
 use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::ChangeEvent;
+use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
+
+pub(crate) use under_the_ring::RingAbout;
+use under_the_ring::RingAt;
 
 /// What I write on the code of the changes of a window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,6 +64,7 @@ pub(crate) struct Stamping {
     not_sure: BTreeMap<ChangeRef, LastSeen>,
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
+    ring: Option<RingAt>,
 }
 
 /// Whether anything of a change was on its way when its stream last said how that stands.
@@ -169,12 +177,24 @@ impl Stamping {
         }
     }
 
-    /// Does `does` at what I selected, or at the marked line, and brings that in sight.
+    /// Does `does` at what I selected, or at the marked line, and brings that in sight. While the ring is about a row of the
+    /// list, it does that there.
     pub(crate) fn draft(
         &mut self,
         there: Result<There, NoPlace>,
         does: Does,
     ) -> Option<ChangeEvent> {
+        if let Some((change, thread)) = self.row_of_the_ring() {
+            if does == Does::TakeOff {
+                self.i_take_off_what_i_am_at();
+            }
+            self.drafting.push(Intent::With {
+                change,
+                thread,
+                does,
+            });
+            return None;
+        }
         match there {
             Ok(There { at, rows, .. }) => {
                 self.acts_on(rows.start);
@@ -194,6 +214,9 @@ impl Stamping {
     /// Opens the field for my words on what I selected, or on the marked line, with the ones that are there.
     /// While one is open it stays, with what I typed: the palette offers this then too.
     pub(crate) fn write_words(&mut self, there: Result<There, NoPlace>) -> Option<ChangeEvent> {
+        if self.row_of_the_ring().is_some() {
+            return self.write_in_the_list();
+        }
         if self.writing.is_some() {
             return None;
         }
@@ -366,6 +389,18 @@ impl Stamping {
         it.is_some_and(|it| it.thread.stands == Stands::NotSent)
     }
 
+    /// Voice is not built, so the window says that.
+    pub(crate) fn speak(&mut self) -> ChangeEvent {
+        self.ring = None;
+        ChangeEvent::Say(Toast {
+            about: about_the_stamps(),
+            tone: ToastTone::Warning,
+            title: words::NO_VOICE.to_owned(),
+            reason: words::WRITE_THEM.to_owned(),
+            button: None,
+        })
+    }
+
     /// Asks review for the next thing that I did, while I see `seen`. `head_of` says the head that the files of a change
     /// are of.
     pub(crate) fn write_on<'a>(
@@ -388,6 +423,15 @@ impl Stamping {
                 reason: words::IS_ELSEWHERE.to_owned(),
                 button: None,
             }),
+            Step::StaysOnItsWay {
+                history,
+                asks,
+                other,
+            } => {
+                let which = named_in_a_step(&self.heard, &asks, &other);
+                let reason = words::of_the_stamp(which, words::GOES_TO_AN_AGENT);
+                self.not_gone(history.goes, reason, asks.words())
+            }
             Step::CannotSend { change, why } => {
                 self.cannot_send(&change, seen, &why, Behind::Nothing)
             }
@@ -395,14 +439,31 @@ impl Stamping {
         said.collect()
     }
 
+    /// Words that are nowhere else any more have a subject of their own, so nothing that is said later takes their place.
+    fn about_my_words(&mut self) -> ToastSubject {
+        self.words_lost += 1;
+        ToastSubject::new(format!("words:{}", self.words_lost))
+    }
+
+    /// Nothing was taken back or set again. `mine` is what I wrote that only the step has.
+    fn not_gone(&mut self, goes: Goes, reason: String, mine: Option<&WrittenText>) -> ChangeEvent {
+        ChangeEvent::Say(Toast {
+            about: match mine {
+                Some(_) => self.about_my_words(),
+                None => about_the_stamps(),
+            },
+            tone: ToastTone::Failed,
+            title: words::not_gone(goes).to_owned(),
+            reason,
+            button: mine.map(copies),
+        })
+    }
+
     /// What the window says about `does`, which was not done. Words that are nowhere else any more have a subject of their
     /// own, so nothing that is said later takes their place.
     fn about(&mut self, does: Option<&Does>) -> ToastSubject {
         match does {
-            Some(Does::Say(_)) => {
-                self.words_lost += 1;
-                ToastSubject::new(format!("words:{}", self.words_lost))
-            }
+            Some(Does::Say(_)) => self.about_my_words(),
             Some(Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain) | None => {
                 about_the_stamps()
             }
@@ -433,20 +494,14 @@ impl Stamping {
         })
     }
 
-    /// What I took off last in the list stays there.
-    fn nothing_goes_from_the_list(&mut self) {
-        if let Some(listed) = &mut self.listed {
-            listed.stays();
-        }
-    }
-
     /// Takes in what came of what review was asked for last, while I see `seen`.
     pub(crate) fn was_written(
         &mut self,
         answer: Result<Wrote, NotWritten>,
         seen: &[ChangeRef],
+        refusals: &mut Refusals,
     ) -> Vec<ChangeEvent> {
-        let Some(asked) = self.drafting.answered() else {
+        let Some(asked) = self.drafting.answered(&answer, refusals) else {
             return Vec::new();
         };
         if let Ok(wrote) = &answer
@@ -457,11 +512,70 @@ impl Stamping {
         let does = match asked.intent {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
             Intent::At { does, .. } | Intent::With { does, .. } => does,
+            Intent::ForHistory {
+                history,
+                asks,
+                other,
+                ..
+            } => {
+                let Err(why) = answer else {
+                    refusals.wrote(history, Ok(()));
+                    return vec![ChangeEvent::Unsay(about_the_stamps())];
+                };
+                let goes = history.goes;
+                let which = named_in_a_step(&self.heard, &asks, &other);
+                let reason = words::of_the_stamp(which, &words::not_written(&why));
+                let stands = refusals.of_writing(history, &why);
+                refusals.wrote(history, Err(&why));
+                return vec![match stands {
+                    InTheWay::ForNow => {
+                        let mine = match goes {
+                            // The step has my words still.
+                            Goes::Back => None,
+                            // It may be gone by now: whatever I set meanwhile ended the redo.
+                            Goes::Again => asks.words(),
+                        };
+                        self.not_gone(goes, words::not_now(goes, &reason), mine)
+                    }
+                    InTheWay::ForGood => {
+                        // Those of the other one went with what is not there any more.
+                        let not_there = match &why {
+                            NotWritten::Refused(
+                                DraftError::UnknownChange { .. } | DraftError::NoSuchComment { .. },
+                            ) => other.words(),
+                            NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
+                        };
+                        let mine = asks.words().or(not_there);
+                        self.not_gone(goes, reason, mine)
+                    }
+                }];
+            }
+            Intent::TakeBack { .. } => return Vec::new(),
         };
         vec![match answer {
             Ok(_) => ChangeEvent::Unsay(about_the_stamps()),
             Err(why) => self.not_done(&does, &why),
         }]
+    }
+
+    /// An undo or a redo `asks` this of review. `other` is the other operation of its step.
+    pub(crate) fn writes_for(&mut self, history: ForHistory, asks: Operation, other: Operation) {
+        self.drafting.push(Intent::ForHistory {
+            history,
+            change: asks.change(),
+            asks: Box::new(asks),
+            other: Box::new(other),
+        });
+    }
+
+    /// Takes back what `step` does, once review answered that.
+    pub(crate) fn takes_back(&mut self, step: StepId) {
+        self.drafting.push_back_of(step);
+    }
+
+    /// What became of the steps since this was asked last.
+    pub(crate) fn news(&mut self) -> Vec<StepNews> {
+        self.drafting.news()
     }
 
     /// Goes on with what is sent, now that the last thing it asked for is answered.
@@ -496,6 +610,23 @@ impl Stamping {
                 button: None,
             })
         });
+        let no_room = match &answer {
+            Ok(Wrote::Mailed(Mailed::Sent { .. } | Mailed::Damaged)) => sends.had_no_room(),
+            Ok(_) | Err(_) => None,
+        };
+        let no_room = no_room.map(|left| {
+            let about = ToastSubject::new(format!("stamps:no-room:{change}"));
+            match left {
+                0 => ChangeEvent::Unsay(about),
+                left => ChangeEvent::Say(Toast {
+                    about,
+                    tone: ToastTone::Warning,
+                    title: words::NO_ROOM.to_owned(),
+                    reason: words::of_change(&change, named(&change, seen), words::wait(left)),
+                    button: None,
+                }),
+            }
+        });
         let was_not_sure = self.not_sure.remove(&change).is_some();
         let left = sends.leaves_behind();
         let ended = match &answer {
@@ -527,7 +658,8 @@ impl Stamping {
         // What takes its place is said after it.
         let ended = ended.then(|| ChangeEvent::Unsay(about_sending(&change)));
         let why = why.map(|why| self.cannot_send(&change, seen, &why, behind));
-        ended.into_iter().chain(nobody).chain(why).collect()
+        let said = ended.into_iter().chain(nobody).chain(no_room);
+        said.chain(why).collect()
     }
 
     /// Takes back that something may be on its way, once it was and another window said how it ended, or once nothing is
@@ -631,9 +763,26 @@ impl Stamping {
         }
     }
 
+    /// Whether I am on my way to something on the code.
+    pub(crate) fn wants_to_show(&self) -> bool {
+        self.shows.is_some()
+    }
+
     /// I did something else.
     pub(crate) fn want_to_see_nothing(&mut self) {
         self.shows = None;
+    }
+
+    /// The files of `change` with something of mine that was not sent, or is on its way.
+    pub(crate) fn not_sent_on(&self, change: &ChangeRef) -> BTreeSet<FilePath> {
+        let Some(Threads::Ready { threads }) = self.heard.get(change).map(Heard::shown) else {
+            return BTreeSet::new();
+        };
+        let is_not_sent = |it: &&ThreadNow| match it.thread.stands {
+            Stands::NotSent | Stands::OnItsWay => true,
+            Stands::Sent { .. } | Stands::Resolved { .. } => false,
+        };
+        threads.iter().filter(is_not_sent).map(path_of).collect()
     }
 
     /// The thread of the comment `number` of `change`.
@@ -691,135 +840,6 @@ impl Stamping {
         self.i_am_in_the_list();
     }
 
-    /// I clicked something in the list.
-    fn i_am_in_the_list(&mut self) {
-        if let Some(listed) = &mut self.listed {
-            listed.i_am_here();
-        }
-    }
-
-    pub(crate) fn is_listed(&self) -> bool {
-        self.listed.is_some()
-    }
-
-    /// Opens the list of what is on the changes of `row`.
-    pub(crate) fn open_the_list(&mut self, row: RowId) {
-        self.keep_the_words();
-        self.listed = Some(Listed::new(row));
-    }
-
-    /// Closes it, and keeps the words that I write in it.
-    pub(crate) fn close_the_list(&mut self) {
-        self.listed = None;
-    }
-
-    /// Closes the list when it is not of `row`, the one that I see the changes of.
-    pub(crate) fn stays_at(&mut self, row: Option<&RowId>) {
-        if self.listed.as_ref().is_some_and(|it| Some(&it.row) != row) {
-            self.close_the_list();
-        }
-    }
-
-    pub(crate) fn step(&mut self, rows: &[ListRow], toward: Toward) {
-        if self.writing.is_none()
-            && let Some(listed) = &mut self.listed
-        {
-            listed.step(rows, toward);
-        }
-    }
-
-    /// Goes to `at` in the list.
-    pub(crate) fn be_at(&mut self, at: ListAt) {
-        self.keep_the_words();
-        if let Some(listed) = &mut self.listed {
-            listed.be_at(at);
-        }
-    }
-
-    /// Whether another row came under me in the list, so the key I press now is meant for the one that went.
-    pub(crate) fn has_another_under_me(&mut self) -> bool {
-        let listed = self.listed.as_mut();
-        listed.is_some_and(Listed::has_another_under_me)
-    }
-
-    /// Where I am in the list.
-    pub(crate) fn at_in_the_list(&self) -> Option<&ListAt> {
-        self.listed.as_ref()?.at.as_ref()
-    }
-
-    /// Shows what is resolved, or hides it.
-    pub(crate) fn toggle_the_resolved(&mut self) {
-        if let Some(listed) = &mut self.listed {
-            listed.resolved = listed.resolved.toggled();
-        }
-    }
-
-    /// Takes off what I am at in the list, or resolves it. For one that is resolved it asks again.
-    pub(crate) fn take_off_in_the_list(&mut self) {
-        let Some((change, thread)) = self.thread_in_the_list() else {
-            return;
-        };
-        let is_resolved = matches!(thread.thread.stands, Stands::Resolved { .. });
-        let does = match is_resolved {
-            true => Does::AskAgain,
-            false => Does::TakeOff,
-        };
-        let thread = thread.thread.id;
-        if let Some(listed) = &mut self.listed {
-            listed.takes_off();
-        }
-        self.drafting.push(Intent::With {
-            change,
-            thread,
-            does,
-        });
-    }
-
-    fn thread_in_the_list(&self) -> Option<(ChangeRef, &ThreadNow)> {
-        let ListAt::Thread { change, thread } = self.at_in_the_list()? else {
-            return None;
-        };
-        let it = self.thread(change, *thread)?;
-        Some((change.clone(), it))
-    }
-
-    /// The thread `id` of `change`.
-    pub(crate) fn thread(&self, change: &ChangeRef, id: u32) -> Option<&ThreadNow> {
-        let mut threads = self.threads(change)?.iter();
-        threads.find(|it| it.thread.id == id)
-    }
-
-    /// Opens the field for my words in the row that I am at.
-    pub(crate) fn write_in_the_list(&mut self) -> Option<ChangeEvent> {
-        if self.writing.is_some() {
-            return None;
-        }
-        let (change, it) = self.thread_in_the_list()?;
-        let id = it.thread.id;
-        let were = match &it.thread.stands {
-            Stands::NotSent => it.thread.comment.words.as_ref().map(|it| it.text.clone()),
-            Stands::OnItsWay => {
-                let path = path_of(it);
-                return Some(self.is_on_its_way(&path, None));
-            }
-            Stands::Sent { .. } | Stands::Resolved { .. } => {
-                return Some(ChangeEvent::Say(Toast {
-                    about: about_the_stamps(),
-                    tone: ToastTone::Warning,
-                    title: words::WAS_SENT.to_owned(),
-                    reason: words::SENT_STAYS.to_owned(),
-                    button: None,
-                }));
-            }
-        };
-        let were = match self.drafting.words_of(&change, id) {
-            Some(words) => words.cloned(),
-            None => were,
-        };
-        self.opens_the_field(About::Thread { change, thread: id }, were);
-        None
-    }
-
     /// What the window says of what I wrote on `changes`, those of `row`: the list among it, while that is open.
     pub(crate) fn view(
         &mut self,
@@ -837,7 +857,10 @@ impl Stamping {
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);
         let sessions = agents.map_or(&[][..], |it| it.sessions.as_slice());
-        let mut said = StampsView::default();
+        let mut said = StampsView {
+            ring: self.ring.as_ref().map(|it| it.ring),
+            ..StampsView::default()
+        };
         let mut can_send = false;
         for on in &on_changes {
             let Threads::Ready { threads } = on.threads else {
@@ -977,10 +1000,36 @@ fn is_no_place(why: NoPlace) -> ChangeEvent {
 /// The button that copies the words that `does` was to keep.
 fn copies_my_words(does: &Does) -> Option<ToastButton> {
     match does {
-        Does::Say(words) => Some(ToastButton::Copies(CopyButton {
-            label: words::COPY_MY_WORDS,
-            copies: words.as_str().to_owned(),
-        })),
+        Does::Say(words) => Some(copies(words)),
         Does::Stamp(_) | Does::SayNothing | Does::TakeOff | Does::AskAgain => None,
     }
+}
+
+/// What a step is about, of which `asks` is the one operation and `other` the other one: as I see it, and as it was when it
+/// is not there.
+fn named_in_a_step(
+    heard: &BTreeMap<ChangeRef, Heard>,
+    asks: &Operation,
+    other: &Operation,
+) -> Option<String> {
+    let number = asks.comment()?;
+    let there = match heard.get(&asks.change()).map(Heard::latest) {
+        Some(Threads::Ready { threads }) => {
+            threads.iter().find(|it| it.thread.comment.number == number)
+        }
+        Some(Threads::Loading | Threads::NotRead) | None => None,
+    };
+    if let Some(there) = there {
+        return Some(words::stamp_and_place(&there.thread, Some(&there.sits)));
+    }
+    let thread = asks.thread().or(other.thread())?;
+    Some(words::stamp_and_place(thread, None))
+}
+
+fn copies(words: &WrittenText) -> ToastButton {
+    ToastButton::Copies(CopyButton {
+        label: words::COPY_MY_WORDS,
+        copies: words.as_str().to_owned(),
+        what: Copied::MyWords,
+    })
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 use exn::{Exn, ResultExt};
 use gpui::{
     AnyWindowHandle, AppContext, HeadlessAppContext, InputEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, point, px, size,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, px, size,
 };
 use gpui_component::Root;
 use komrade_hq_theme::{icons, theme};
@@ -33,6 +33,9 @@ const ATTACHES_IN: Duration = Duration::from_secs(1);
 /// came, and the ones of the fixtures came just now.
 const ANSWERS_IN: Duration = Duration::from_secs(1);
 
+/// Longer than the button is down before the ring is drawn, and than that takes to open.
+const RING_OPENS_IN: Duration = Duration::from_millis(300);
+
 /// Why the window was not drawn into an image.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DrawError {
@@ -49,6 +52,15 @@ pub enum DrawError {
 /// From where to where the mouse goes with its button down, in points from the top left of the window.
 pub type Drag = ((f32, f32), (f32, f32));
 
+/// The ring of the stamps, opened with the right button at the start of its [`Drag`] and with the mouse at the end of that.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RingDrawn {
+    /// The button is still down.
+    Held(Drag),
+    /// A short press left it open.
+    LeftOpen(Drag),
+}
+
 /// What is done with the window before it is drawn, in this order.
 #[derive(Debug, Default)]
 pub struct Before {
@@ -61,6 +73,8 @@ pub struct Before {
     pub then_keys: Vec<Keystroke>,
     /// The window is drawn halfway it.
     pub drag: Option<Drag>,
+    /// The window is drawn with it.
+    pub ring: Option<RingDrawn>,
 }
 
 /// Draws the window over `source` into the image file `into`, at `size` when there is one, after what comes `before`.
@@ -82,6 +96,7 @@ pub fn draw(
         then,
         then_keys,
         drag,
+        ring,
     } = before;
     let feed = feed(source).or_raise(|| DrawError::Unreachable)?;
     let follows_a_daemon = matches!(feed, Feed::Review { .. });
@@ -171,13 +186,49 @@ pub fn draw(
             pressed_button: Some(MouseButton::Left),
             ..MouseMoveEvent::default()
         };
-        for event in [down.to_platform_input(), moves.to_platform_input()] {
-            cx.update_window(window, |_, window, cx| {
-                window.draw(cx).clear(cx);
-                window.dispatch_event(event, cx);
-            })
+        send(
+            &mut cx,
+            window,
+            [down.to_platform_input(), moves.to_platform_input()],
+        )?;
+    }
+    if let Some(ring) = ring {
+        let (RingDrawn::Held(((x, y), to)) | RingDrawn::LeftOpen(((x, y), to))) = ring;
+        let (button, from) = (MouseButton::Right, point(px(x), px(y)));
+        let down = MouseDownEvent {
+            button,
+            position: from,
+            click_count: 1,
+            ..MouseDownEvent::default()
+        };
+        let up = MouseUpEvent {
+            button,
+            position: from,
+            click_count: 1,
+            ..MouseUpEvent::default()
+        };
+        let (up, pressed_button) = match ring {
+            RingDrawn::Held(_) => (None, Some(button)),
+            RingDrawn::LeftOpen(_) => (Some(up.to_platform_input()), None),
+        };
+        let moves = MouseMoveEvent {
+            position: point(px(to.0), px(to.1)),
+            pressed_button,
+            ..MouseMoveEvent::default()
+        };
+        // It opens in a window that has the keys alone.
+        cx.update_window(window, |_, window, _| window.activate_window())
             .map_err(not_drawn)?;
+        cx.run_until_parked();
+        let events = std::iter::once(down.to_platform_input());
+        let events = events.chain(up).chain([moves.to_platform_input()]);
+        send(&mut cx, window, events)?;
+        // It opens a moment after the button went down, and then is there a moment later.
+        for _ in 0..2 {
+            cx.advance_clock(RING_OPENS_IN);
             cx.run_until_parked();
+            cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                .map_err(not_drawn)?;
         }
     }
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
@@ -187,6 +238,23 @@ pub fn draw(
         .save(&into)
         .or_raise(|| DrawError::NotWritten { into: into.clone() })?;
     tracing::info!("the window is drawn into {}", into.display());
+    Ok(())
+}
+
+/// Has `window` hear each of `events`, over what it shows by then.
+fn send(
+    cx: &mut HeadlessAppContext,
+    window: AnyWindowHandle,
+    events: impl IntoIterator<Item = PlatformInput>,
+) -> exn::Result<(), DrawError> {
+    for event in events {
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_event(event, cx);
+        })
+        .map_err(not_drawn)?;
+        cx.run_until_parked();
+    }
     Ok(())
 }
 

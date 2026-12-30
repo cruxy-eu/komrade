@@ -33,6 +33,7 @@ mod gone;
 mod item;
 mod kept_diff;
 mod marks;
+mod merging;
 mod pull_request;
 mod request;
 mod review;
@@ -45,25 +46,27 @@ mod whole_file;
 
 pub use asked::{AskOutcome, AskedBecause, ForgeAsked, ForgeQuestion, Points};
 pub use change::ChangeId;
-pub use changes::StackPlace;
+pub use changes::{StackPlace, StackedChange, StackedPullRequest};
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
-pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch};
+pub use commits::{BaseRead, ChangeDiff, Commit, CommitRange, FetchedHead, HeadToFetch, PatchUpTo};
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
+    VerdictNow,
 };
 pub use contracts::{
-    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed, ReadError,
+    Clones, ContentError, FeedError, FetchError, PullRequestContent, PullRequestFeed,
+    PullRequestMerge, ReadError,
 };
 pub use drafts::{
-    DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog, ListedReviewLog,
-    ReviewLogNotLoaded, ReviewLogNotSaved,
+    DiffNotSaved, DraftAnswer, DraftError, DraftRequest, FileOf, FilesRead, KeptReviewLog,
+    ListedReviewLog, ListedReviewLogs, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary,
 };
 pub use event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
 pub use forge_content::{
     CheckState, ContentNow, ForgeCheck, ForgeChecks, ForgeContent, ForgeVerdict, Happened,
-    KeptContent, KnownContent, LastSaid, LongText, Pushed, Shown, TextLimits, Timeline,
+    KeptContent, KnownContent, LastSaid, LongText, Opened, Pushed, Shown, TextLimits, Timeline,
     TimelineEntry,
 };
 pub use item::{
@@ -77,21 +80,29 @@ pub use komrade_review_diff::FileStatus;
 pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 /// What a viewed mark keeps of the patch of a file, which is `komrade_review_diff`'s too.
 pub use komrade_review_diff::{PatchHash, PatchHashError};
-pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
+pub use marks::{
+    ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, SinceVerdict, ViewState,
+};
+pub use merging::{
+    CanMergeError, ChecksAtMerge, FailedChecks, MergeEnded, MergeError, MergeMethod, MergeStands,
+    MergeWhat, Mergeable, MergeableError, NotMerged, ReviewsAtMerge, StopsMerge,
+};
 pub use pull_request::{
     CheckCounts, CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews,
     FetchSource, ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{
-    Answer, MarkError, MarkSeenError, MarkViewedError, RefreshError, Request, Ticket,
+    Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, MarkedRead, RefreshError,
+    Request, Ticket,
 };
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Caller, Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    NamedThread, NewComment, OldLines, Places, Reply, ReplyBy, ReplyWaits, Resolved, ResolvedBy,
-    ReviewLog, ReviewLogError, ReviewLogParts, Sending, SendingEnded, Sent, Sits, Stands,
-    TakeError, Thread, ThreadId, ToSend,
+    FinishError, FinishedReview, LastVerdict, NamedThread, NewComment, OldLines, PlacedAt, Places,
+    Reply, ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError,
+    ReviewLogParts, ReviewText, ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError,
+    Thread, ThreadId, ToSend, Verdict,
 };
 pub use source::{Source, SourceStatus};
 pub use stamp::{

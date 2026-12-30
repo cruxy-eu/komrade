@@ -359,6 +359,9 @@ pub enum AnswerError {
     NoMailbox { id: QuestionId },
     #[error("that does not answer `{id}`: {reason}")]
     NotGiven { id: QuestionId, reason: String },
+    /// It ended long ago, and what is kept of it could not be read now.
+    #[error("`{id}` could not be read: {reason}")]
+    NotRead { id: QuestionId, reason: String },
     #[error("the daemon refused the answer, for a reason that this komrade does not know")]
     #[serde(other)]
     Unknown,

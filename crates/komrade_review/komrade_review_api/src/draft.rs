@@ -163,7 +163,8 @@ impl Operation for ReopenThread {
     type Error = DraftError;
 }
 
-/// `take-comments-to-send`: put every comment that was not sent on its way to `address`, under `request`.
+/// `take-comments-to-send`: put the comments that were not sent on their way to `address`, under `request`: as many as one
+/// message has room for.
 ///
 /// While some are on their way it takes nothing, and answers with those: their request, address and text.
 /// Without an address it only does that, for when there is nobody to send more to.
@@ -184,6 +185,9 @@ pub struct Sending {
     pub text: WrittenText,
     /// The number of each comment in it.
     pub comments: Vec<u32>,
+    /// How many had no room in it, and go with the next `take-comments-to-send`.
+    #[serde(default)]
+    pub left: u32,
 }
 
 impl Operation for TakeCommentsToSend {
@@ -246,6 +250,11 @@ pub enum DraftError {
     NoFiles,
     #[error("the change is at `{now}` now, and not at `{head}` any more")]
     AnotherHead { head: String, now: String },
+    /// Two clients look at one head each.
+    #[error(
+        "what is written now is about the head at `{now}`, and `{head}` is the other head of the change"
+    )]
+    OtherHead { head: String, now: String },
     #[error("the change has no file `{path}`")]
     NoSuchFile { path: String },
     #[error("`{path}` could not be read as text")]
@@ -260,12 +269,24 @@ pub enum DraftError {
     /// It was there once: it was taken off, or its change was gone for long. An old message still names it.
     #[error("comment {comment} is not there any more, so nothing is left to do for it")]
     CommentGone { comment: u32 },
+    #[error("there is no review {review} on this change")]
+    NoSuchReview { review: u32 },
+    /// So the draft has no text.
+    #[error("nothing was written since the last review")]
+    NothingWritten,
     #[error("there is no thread {thread} on this change")]
     NoSuchThread { thread: u32 },
     #[error("comment {comment} is on its way to an agent, so it does not change now")]
     OnItsWay { comment: u32 },
     #[error("comment {comment} was sent, so it does not change any more")]
     WasSent { comment: u32 },
+    #[error("comment {comment} is of a review that is finished, so it does not change any more")]
+    IsFinished { comment: u32 },
+    /// A review that asks for something has to say what.
+    #[error("only an approval says enough without a word. Write one, or put a stamp on the code")]
+    SaysNothing,
+    #[error("the code that the review is about, up to `{head}`, cannot be read any more")]
+    DiffNotRead { head: String },
     #[error("comment {comment} was not sent, so nobody resolves it or replies to it")]
     NotSent { comment: u32 },
     /// A session asked to resolve it, or to reply.

@@ -7,6 +7,7 @@ use komrade_review_diff::{NewSince, PatchHash};
 
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
+use crate::review_log::ReviewId;
 use crate::vocabulary::{CommitId, Timestamp};
 
 /// The marks of one change: the commit I read it up to, the state of it that I have seen, the files of it that I viewed,
@@ -20,6 +21,7 @@ pub struct ChangeMarks {
     change: ChangeId,
     read: Option<CommitId>,
     seen: Option<CommitRange>,
+    reviewed: Option<ReviewId>,
     viewed: BTreeMap<String, PatchHash>,
     gone_since: Option<Timestamp>,
 }
@@ -31,6 +33,7 @@ impl ChangeMarks {
             change,
             read,
             seen: None,
+            reviewed: None,
             viewed: BTreeMap::new(),
             gone_since,
         }
@@ -40,6 +43,13 @@ impl ChangeMarks {
     #[must_use]
     pub fn with_seen(mut self, seen: Option<CommitRange>) -> Self {
         self.seen = seen;
+        self
+    }
+
+    /// The same, with the last review that was kept with them.
+    #[must_use]
+    pub fn with_reviewed(mut self, reviewed: Option<ReviewId>) -> Self {
+        self.reviewed = reviewed;
         self
     }
 
@@ -65,6 +75,12 @@ impl ChangeMarks {
         self.seen.as_ref()
     }
 
+    /// The last finished review that set the seen mark. A later one in the review log still has to. It stays when I take the
+    /// mark back, so that no start sets it again.
+    pub fn reviewed(&self) -> Option<ReviewId> {
+        self.reviewed
+    }
+
     /// The viewed marks: the path of each file that I viewed, and the hash of the patch that it had then. A file whose
     /// patch has another one now is not viewed any more.
     pub fn viewed(&self) -> &BTreeMap<String, PatchHash> {
@@ -77,9 +93,12 @@ impl ChangeMarks {
         self.gone_since
     }
 
-    /// Whether it marks nothing, so there is nothing to keep.
+    /// Whether there is nothing to keep.
     pub(crate) fn is_empty(&self) -> bool {
-        self.read.is_none() && self.seen.is_none() && self.viewed.is_empty()
+        self.read.is_none()
+            && self.seen.is_none()
+            && self.reviewed.is_none()
+            && self.viewed.is_empty()
     }
 
     /// Sets the read mark, and returns the one it replaced.
@@ -95,6 +114,11 @@ impl ChangeMarks {
     /// Sets the seen mark, and returns the one it replaced.
     pub(crate) fn mark_seen(&mut self, seen: CommitRange) -> Option<CommitRange> {
         self.seen.replace(seen)
+    }
+
+    /// The seen mark is as `review` left it, or as a later one did: the number never goes down.
+    pub(crate) fn note_reviewed(&mut self, review: ReviewId) {
+        self.reviewed = self.reviewed.max(Some(review));
     }
 
     /// Removes the seen mark, and returns it.
@@ -169,6 +193,16 @@ pub enum ReadState {
     Unread { new: Option<u32> },
 }
 
+/// What came after my last verdict, for one of the heads of a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SinceVerdict {
+    Nothing,
+    /// So many commits when the clone could count them. It cannot when the branch was pushed again.
+    Commits {
+        new: Option<u32>,
+    },
+}
+
 /// What review's clone says of the commits from a read mark to a head.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CommitsSince {
@@ -179,7 +213,7 @@ pub enum CommitsSince {
     NotAnAncestor,
 }
 
-/// What review's clone counted from a read mark to the head it fetched: the mark, and what it said.
+/// What review's clone counted to the head it fetched, from my read mark or the commit of my last verdict.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SinceMark {
     pub mark: CommitId,

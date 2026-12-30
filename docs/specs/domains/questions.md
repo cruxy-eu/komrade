@@ -99,7 +99,7 @@ These are all the steps:
   That its agent went on, or is gone, says least, then that nothing was answered, then that something was, and with what is all there is to say.
   So an answer in the terminal that is heard after an interrupt counts.
 - One that is over never comes back.
-  The daemon knows the last 1,000, and tells for ten minutes how each ended, also to whoever was away.
+  The daemon knows the last 1,000 and each one whose agent is still to be told a [change](#another-answer), and tells for ten minutes how each ended, also to whoever was away.
 - One session has at most 20 open questions.
   One more is not taken, and its agent waits in its terminal all the same: the list has it as one that [stands still](#who-stands-still-in-a-terminal).
   So it is with one that cannot be a question here, such as one with nine parts.
@@ -129,7 +129,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
    It is sent once [kept](#what-is-kept), repeats the question, and ends it as answered.
    From the moment it is sent, no other answer takes its place, and a command that waits is told that the question is open until the mail has arrived or failed.
    When it cannot be sent, or that is not known, it is tried again after another 45 seconds.
-   It may have arrived by then, so no other answer takes its place either.
+   One that was surely not sent, as to a full mailbox, can be corrected meanwhile.
+   When nobody knows it, it may have arrived, so no other answer takes its place, also when a later try finds no mailbox.
    A failure that lasts, such as a full mailbox, keeps the question open until the mail is through or the session has ended.
 3. A free session has no mail, so my answer stays on the list until a command waits for it again, or its agent is gone.
 
@@ -166,7 +167,7 @@ The question stays over, and how it ended stays too.
   It is what the agent says of its dialog, and has no answer from here that another one could name.
 - *Assumed*: of a question that is not over there is none yet.
   It ends a moment after its asker was told.
-- The daemon takes one for the last 1,000 questions that are over.
+- However long ago the question ended, the daemon reads it from the [decision log](#the-decision-log) and takes one.
 
 ### The dialog of a question
 
@@ -218,6 +219,15 @@ It stays there while its session cannot be read, and a clock that is set back hi
 The dialog of a helper may be on no screen: it can be answered from the list, and its terminal shows nothing.
 Where its text is not known, the list says so, and `T` in HQ goes there.
 
+**A permission says what it is for**: the command that the agent wants to run, or the tool that it wants to use and on what, as `Edit(src/lib.rs)`.
+What a tool would write is not in it.
+A command that asks to run outside the sandbox of its agent begins with `[outside the sandbox]`, since that is more to allow than the command alone.
+Who asks for several at once has one row, with the last one that it asked for: nothing says which prompt is on the screen.
+A command may hold a secret.
+So it is in this list, which no session may follow, and never in the live state of the sessions, in a log, in the journal or in the decision log.
+While the permission waits it is also in the [file of its session](../architecture/agents.md#komrade-hook) in the runtime directory.
+No other user can open that file, but an agent runs as me and can.
+
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more, or the mail that one goes on which could not be woken.
 For what no agent reports, as one that crashed or that began no turn for its mail, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
@@ -247,8 +257,8 @@ The mail has a shorter time of its own, so that a slow one hides no permission a
 | `dialog-opened` | A session | Says that a dialog of its agent waits for me, and gets the ID of its question. |
 | `dialog-ended` | A session | Says what a dialog of its agent ended with. |
 | `answer` | Me | Answers, or puts [another answer](#another-answer) in the place of the one that it names, and returns once that is [kept](#what-is-kept) or goes to its agent all the same. It is refused for a session, and for [whoever an agent runs](../architecture/control-plane.md#who-asks), with a token or without one. |
+| `read-question` | Me | Reads one question by its whole ID, open or over, however long ago it ended. It is refused as `answer` is. |
 | `read-log` | Me | Reads 50 questions of the [decision log](#the-decision-log): the last ones, or those that ended before a question that it names. It is refused as `answer` is. |
-| `read-question` | Me | Reads one question of the decision log by its ID, or says that it is not in it: that is how HQ learns whether one is over that is not on the list any more. It is refused as `answer` is. |
 
 The live state is the list: the questions that are not over, who stands still in a terminal, how the last ones ended, and whether what is asked and decided now is kept.
 It is for me alone, and a session that follows it is refused.
@@ -261,7 +271,7 @@ A question is told to other features by its ID and its session: that it was aske
 |---|---|
 | A question that is open | As soon as it is asked, and with my answer once I gave one. |
 | One that is over | In the same place, for good: that is the decision log. |
-| A permission, and that somebody stood still in a terminal | Never. Neither is a question here. |
+| A permission with its command, and that somebody stood still in a terminal | Never. Neither is a question here. |
 
 - **Each has one place under its ID**, from the moment it is asked until long after it is decided.
   So no new question ever writes over an old decision, also when I am shown both as the same.

@@ -15,6 +15,9 @@ const QUERY: &str = include_str!("content.graphql");
 pub struct WholePullRequest {
     /// The commit GitHub has for its head, which the checks are of.
     pub head_commit: String,
+    /// The login that opened it. None when the account is gone.
+    pub opened_by: Option<String>,
+    pub opened_at: DateTime<Utc>,
     pub description: ItemText,
     pub checks: HeadChecks,
     pub timeline: Timeline,
@@ -138,6 +141,8 @@ struct InRepository {
 #[serde(rename_all = "camelCase")]
 struct Node {
     head_ref_oid: String,
+    author: Option<Account>,
+    created_at: DateTime<Utc>,
     body: ItemText,
     /// `null` when its head has no check at all, and with an error next to the data when they are not said.
     status_check_rollup: Option<Rollup>,
@@ -151,7 +156,7 @@ struct Rollup {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Contexts {
+pub(super) struct Contexts {
     total_count: u32,
     /// One that the login may not read is `null`.
     nodes: Vec<Option<CheckNode>>,
@@ -311,6 +316,8 @@ pub(super) fn found(
     let items = node.timeline_items;
     Ok(Some(WholePullRequest {
         head_commit: node.head_ref_oid,
+        opened_by: node.author.map(|it| it.login),
+        opened_at: node.created_at,
         description: node.body,
         checks,
         timeline: Timeline {
@@ -332,19 +339,29 @@ fn left_out(all: u32, listed: usize) -> u32 {
 
 /// The checks of `contexts` that can be read. When there are some and none can, GitHub did not say them.
 fn head_checks(contexts: Contexts) -> HeadChecks {
-    let read: Vec<Run> = contexts
-        .nodes
-        .into_iter()
-        .flatten()
-        .filter_map(run)
-        .collect();
-    if read.is_empty() && contexts.total_count > 0 {
+    let total_count = contexts.total_count;
+    let read = runs(contexts);
+    if read.is_empty() && total_count > 0 {
         return HeadChecks::NotSaid;
     }
     HeadChecks::Known {
-        left_out: left_out(contexts.total_count, read.len()),
+        left_out: left_out(total_count, read.len()),
         checks: last_runs(read),
     }
+}
+
+/// The checks of `contexts` that failed, without those that ran again, and how many failed runs were read for that.
+pub(super) fn failed_checks(contexts: Contexts) -> (Vec<Check>, usize) {
+    let has_failed = |check: &Check| check.state == CheckState::Failed;
+    let read = runs(contexts);
+    let failed = read.iter().filter(|it| has_failed(&it.check)).count();
+    let checks = last_runs(read).into_iter().filter(has_failed);
+    (checks.collect(), failed)
+}
+
+fn runs(contexts: Contexts) -> Vec<Run> {
+    let nodes = contexts.nodes.into_iter().flatten();
+    nodes.filter_map(run).collect()
 }
 
 /// One run of a check, with what tells the runs of one check apart from those of another.
@@ -523,6 +540,8 @@ mod tests {
     fn pull_request(rollup: Value, items: Value) -> Value {
         json!({ "repository": { "pullRequest": {
             "headRefOid": HEAD,
+            "author": { "login": "tom" },
+            "createdAt": "2026-12-29T09:05:00Z",
             "body": "It **stops**.",
             "statusCheckRollup": rollup,
             "timelineItems": items,
@@ -592,6 +611,8 @@ mod tests {
         };
         let content = content.expect("an answer").expect("a pull request");
         assert_eq!(content.head_commit, HEAD);
+        assert_eq!(content.opened_by.as_deref(), Some("tom"));
+        assert_eq!(content.opened_at, at(5));
         assert_eq!(content.description, text("It **stops**."));
         assert_eq!(
             content.checks,

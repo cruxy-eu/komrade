@@ -1,13 +1,12 @@
-//! Which heads review's clones keep: the ones that a mark names, that a change is at, and that someone may look at.
+//! Which heads review's clones keep: the ones that a mark or a review names, that a change is at, and that someone may look at.
 
 use std::collections::BTreeSet;
 
 use komrade_kernel::Repository;
 
 use super::{Output, Review};
-use crate::files::ChangeFiles;
 use crate::gone::Found;
-use crate::review::marking::AboutSeen;
+use crate::review::marking::AboutMark;
 use crate::vocabulary::CommitId;
 
 impl Review {
@@ -51,7 +50,9 @@ impl Review {
     }
 
     fn knows_what_to_keep(&self, repository: &Repository, found: &Found) -> bool {
-        found.can_tell(repository) && self.knows_marks_of(repository)
+        found.can_tell(repository)
+            && self.knows_marks_of(repository)
+            && self.drafts.knows_heads_of(repository)
     }
 
     fn needed_heads(&self, repository: &Repository) -> BTreeSet<&CommitId> {
@@ -69,18 +70,20 @@ impl Review {
                 needed.extend(marks.seen().map(|seen| &seen.head));
             }
         }
-        for (change, asked) in &self.about_seen {
+        for (change, asked) in &self.about_marks {
             if change.repository == *repository {
                 needed.extend(asked.iter().filter_map(|(_, about)| match about {
-                    AboutSeen::Mark(seen) => Some(&seen.head),
-                    AboutSeen::Unmark => None,
+                    AboutMark::Seen(seen) => Some(&seen.head),
+                    AboutMark::Read { head, .. } => Some(head),
+                    AboutMark::NotSeen | AboutMark::NotRead { .. } => None,
                 }));
             }
         }
+        needed.extend(self.drafts.heads_of(repository));
         // Also the ones that nobody follows any more and that are held for whoever comes back.
-        for (change, files) in &self.files {
+        for ((change, _), held) in &self.files {
             if change.repository == *repository {
-                needed.extend(ChangeFiles::head(files));
+                needed.extend(held.files.head());
             }
         }
         needed

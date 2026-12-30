@@ -6,10 +6,11 @@ use komrade_control_api::Actor;
 use komrade_control_server::Reply;
 use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
-    BranchName, Caller, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId,
-    CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given,
-    NamedThread, ReplyBy, ReplyWaits, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp,
-    StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, ThreadNow, Words,
+    BranchName, Caller, ChangeHead, ChangeId, ChangeThreads, Changed, Comment, CommentError,
+    CommentId, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash,
+    FinishError, Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, ReviewId, ReviewedDiff, Says,
+    Sending, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
+    ThreadNow, Verdict, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -28,6 +29,8 @@ pub(crate) enum Operation {
     Reopen(api::ReopenThread),
     Take(api::TakeCommentsToSend),
     End(api::EndSending),
+    Finish(api::FinishReview),
+    AsText(api::ReviewAsText),
 }
 
 /// What an operation on what I write answers. Its JSON is that of the answer of the operation itself.
@@ -37,6 +40,8 @@ pub(crate) enum Answer {
     Thread(Box<api::Thread>),
     Sending(api::Sending),
     Threads(Vec<api::Thread>),
+    Finished(api::FinishedReview),
+    AsText(api::WrittenText),
 }
 
 impl Answer {
@@ -47,6 +52,8 @@ impl Answer {
             Ok(Self::Thread(thread)) => Reply::of::<api::DeleteComment>(Ok(*thread)),
             Ok(Self::Sending(sending)) => Reply::of::<api::TakeCommentsToSend>(Ok(sending)),
             Ok(Self::Threads(threads)) => Reply::of::<api::EndSending>(Ok(threads)),
+            Ok(Self::Finished(review)) => Reply::of::<api::FinishReview>(Ok(review)),
+            Ok(Self::AsText(text)) => Reply::of::<api::ReviewAsText>(Ok(text)),
             Err(error) => Reply::of::<api::AddComment>(Err(error)),
         }
     }
@@ -114,6 +121,32 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
             };
             (on(it.repository, it.branch)?, take)
         }
+        Op::Finish(it) => {
+            let commit = |commit: &str| {
+                CommitId::new(commit).map_err(|error| api::DraftError::NoPlace {
+                    reason: error.to_string(),
+                })
+            };
+            let finish = DraftRequest::Finish {
+                request: request(&it.request)?,
+                verdict: match it.verdict {
+                    api::Verdict::Comment => Verdict::Comment,
+                    api::Verdict::Approve => Verdict::Approve,
+                    api::Verdict::RequestChanges => Verdict::RequestChanges,
+                },
+                on: CommitRange {
+                    base: commit(&it.base)?,
+                    head: commit(&it.head)?,
+                },
+                words: it.words.map(read_words).transpose()?,
+            };
+            (on(it.repository, it.branch)?, finish)
+        }
+        Op::AsText(it) => {
+            let review = it.review.map(ReviewId);
+            let read = DraftRequest::ReadAsText { review };
+            (on(it.repository, it.branch)?, read)
+        }
         Op::End(it) => {
             let end = DraftRequest::EndSending {
                 request: request(&it.request)?,
@@ -167,17 +200,31 @@ pub(crate) fn answer(
         }
         DraftAnswer::Deleted(gone) => Answer::Thread(Box::new(thread(&gone))),
         DraftAnswer::Resolved(resolved) => Answer::Thread(Box::new(thread(&resolved))),
-        DraftAnswer::Taken(taken) => Answer::Sending(sending(taken)),
+        DraftAnswer::Taken { sending, left } => Answer::Sending(self::sending(sending, left)),
         DraftAnswer::Ended(threads) => Answer::Threads(threads.iter().map(thread).collect()),
+        DraftAnswer::Finished(review) => Answer::Finished(api::FinishedReview {
+            review: review.id.0,
+            verdict: crate::wire::verdict(review.verdict),
+            head: review.on.head.to_string(),
+            at: review.finished_at,
+            diff: match review.diff {
+                ReviewedDiff::Kept(_) => api::ReviewedDiff::Kept,
+                ReviewedDiff::TooLarge { most_bytes } => api::ReviewedDiff::TooLarge {
+                    most_bytes: bytes(most_bytes),
+                },
+            },
+        }),
+        DraftAnswer::AsText(text) => Answer::AsText(api::WrittenText::new(text.as_str())),
     })
 }
 
-fn sending(sending: Sending) -> api::Sending {
+fn sending(sending: Sending, left: usize) -> api::Sending {
     api::Sending {
         request: sending.request.to_string(),
         address: sending.to,
         text: api::WrittenText::new(sending.text),
         comments: sending.comments.into_iter().map(|it| it.0).collect(),
+        left: u32::try_from(left).unwrap_or(u32::MAX),
     }
 }
 
@@ -188,9 +235,22 @@ fn error(error: DraftError) -> api::DraftError {
             branch: change.branch.to_string(),
         },
         DraftError::NotLoaded { .. } => api::DraftError::NotRead,
-        DraftError::NotSaved { .. } => api::DraftError::NotSaved,
+        DraftError::NotSaved { .. } | DraftError::DiffNotSaved => api::DraftError::NotSaved,
+        DraftError::NotFinished { error } => match error {
+            FinishError::SaysNothing => api::DraftError::SaysNothing,
+            FinishError::RequestUsed { request } => api::DraftError::RequestUsed {
+                request: request.to_string(),
+            },
+        },
+        DraftError::DiffNotRead { head, .. } => api::DraftError::DiffNotRead {
+            head: head.to_string(),
+        },
         DraftError::NoFiles { .. } => api::DraftError::NoFiles,
         DraftError::AnotherHead { head, now } => api::DraftError::AnotherHead {
+            head: head.to_string(),
+            now: now.to_string(),
+        },
+        DraftError::OtherHead { head, now } => api::DraftError::OtherHead {
             head: head.to_string(),
             now: now.to_string(),
         },
@@ -210,6 +270,8 @@ fn error(error: DraftError) -> api::DraftError {
                 request: request.to_string(),
             },
         },
+        DraftError::NoSuchReview { review } => api::DraftError::NoSuchReview { review: review.0 },
+        DraftError::NothingWritten => api::DraftError::NothingWritten,
         DraftError::NotEnded { error } => match error {
             EndError::NoSuchRequest { request } => api::DraftError::NoSuchRequest {
                 request: request.to_string(),
@@ -232,6 +294,7 @@ fn comment_error(error: CommentError) -> api::DraftError {
         }
         CommentError::NoSuchThread { thread } => api::DraftError::NoSuchThread { thread: thread.0 },
         CommentError::OnItsWay { comment } => api::DraftError::OnItsWay { comment: comment.0 },
+        CommentError::IsFinished { comment } => api::DraftError::IsFinished { comment: comment.0 },
         CommentError::WasSent { comment } => api::DraftError::WasSent { comment: comment.0 },
         CommentError::NotSent { comment } => api::DraftError::NotSent { comment: comment.0 },
         CommentError::SentToAnother { comment } => {
@@ -384,6 +447,10 @@ fn written(thread: &Thread) -> api::Written {
     };
     api::Written {
         head: thread.written_on.head.to_string(),
+        of_head: match thread.of_head {
+            ChangeHead::Pushed => api::ChangeHead::Pushed,
+            ChangeHead::Local => api::ChangeHead::Local,
+        },
         base: thread.written_on.base.to_string(),
         path: parts.path.clone(),
         at_base: match &parts.at_base {
@@ -556,6 +623,10 @@ fn read_thread(thread: api::Thread) -> Result<Thread, api::DraftError> {
         written_on: CommitRange {
             base: commit(&written.base)?,
             head: commit(&written.head)?,
+        },
+        of_head: match written.of_head {
+            api::ChangeHead::Pushed => ChangeHead::Pushed,
+            api::ChangeHead::Local => ChangeHead::Local,
         },
         written_in,
         comment: Comment {

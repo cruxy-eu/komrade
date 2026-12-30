@@ -23,7 +23,8 @@ mod waiting;
 pub use dialog::{LeftDialog, question_of_dialog};
 pub use list::{InTerminal, OpenQuestions, QuestionsChange, StandsStillOn, Terminals};
 pub use log::{
-    Keeping, LogPage, ReadLog, ReadLogError, ReadQuestion, ReadQuestionError, UnreadableQuestion,
+    Keeping, LogPage, OneQuestion, ReadLog, ReadLogError, ReadQuestion, ReadQuestionError,
+    UnreadableQuestion,
 };
 pub use operation::{
     Answer, AnswerError, Answered, Ask, AskError, DialogEnded, DialogError, DialogOpened,

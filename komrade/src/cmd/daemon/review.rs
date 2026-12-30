@@ -11,7 +11,7 @@ use komrade_github::{GitHubClient, GitHubClientConfig};
 use komrade_machine::prelude::*;
 use komrade_review::{ForgeHost, ReviewConfig, SourceId};
 use komrade_review_git::{GitClones, GitClonesConfiguration};
-use komrade_review_github::{GitHubFeed, GitHubFeedConfig};
+use komrade_review_github::{GitHubFeed, GitHubFeedConfig, GitHubMerging};
 use komrade_review_server::{ReviewContext, Titled};
 use serde::Deserialize;
 
@@ -32,15 +32,19 @@ const GITHUB: &str = "GitHub";
 struct Sources {
     row_sources: BTreeMap<SourceId, Titled<CheckoutReporter>>,
     forges: BTreeMap<ForgeHost, Titled<GitHubFeed>>,
+    merging: BTreeMap<ForgeHost, GitHubMerging<GitHubClient>>,
     clones: GitClones<GitoxideBackend>,
     archive: Archive,
     keep_marks: chrono::TimeDelta,
+    fetch_ahead: usize,
     keep_content: usize,
+    largest_diff: usize,
 }
 
 impl ReviewContext for Sources {
     type Rows = CheckoutReporter;
     type Forge = GitHubFeed;
+    type Merging = GitHubMerging<GitHubClient>;
     type Clones = GitClones<GitoxideBackend>;
     /// The archive context of the daemon, of which review sees its own stores.
     type Stores = Archive;
@@ -61,12 +65,24 @@ impl ReviewContext for Sources {
         &self.forges
     }
 
+    fn merging(&self, host: &ForgeHost) -> Option<&GitHubMerging<GitHubClient>> {
+        self.merging.get(host)
+    }
+
     fn keep_marks(&self) -> chrono::TimeDelta {
         self.keep_marks
     }
 
+    fn fetch_ahead(&self) -> usize {
+        self.fetch_ahead
+    }
+
     fn keep_content(&self) -> usize {
         self.keep_content
+    }
+
+    fn largest_diff(&self) -> usize {
+        self.largest_diff
     }
 }
 
@@ -76,21 +92,27 @@ impl ReviewContext for Sources {
 struct ReviewSettings {
     /// The most open pull requests read of one forge.
     pull_request_limit: u32,
+    /// Of how many unread changes the pushed head is fetched before I open them. With 0 none is.
+    fetch_ahead: usize,
     /// For how long the marks of a change are kept once it is gone, as `"30d"`.
     #[serde(with = "humantime_serde")]
     keep_marks: Duration,
     /// Of how many pull requests what their forge says in full is kept, the ones that were read last.
     keep_content: usize,
+    /// How many bytes the diff of a finished review may have to be kept.
+    largest_diff: usize,
 }
 
 impl Default for ReviewSettings {
     fn default() -> Self {
         Self {
             pull_request_limit: GitHubFeedConfig::PULL_REQUEST_LIMIT,
+            fetch_ahead: ReviewConfig::FETCH_AHEAD,
             keep_marks: Duration::from_secs(
                 ReviewConfig::KEEP_MARKS_DAYS.unsigned_abs() * SECONDS_A_DAY,
             ),
             keep_content: ReviewConfig::KEPT_CONTENTS,
+            largest_diff: ReviewConfig::LARGEST_DIFF,
         }
     }
 }
@@ -119,8 +141,9 @@ impl ReviewSettings {
 /// GitHub last delivered, as of that moment, also while GitHub cannot be reached.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
-/// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
-/// no setting says otherwise yet.
+/// follows its change, and ahead for a few unread ones once someone follows review.
+/// A fetch gets in to every forge as the user's own git does, with nothing that komrade adds: no setting says otherwise
+/// yet.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
 pub async fn mounted_on(
     control: Control,
@@ -140,6 +163,14 @@ pub async fn mounted_on(
         GitClonesConfiguration::new(clones),
     );
     let mut forges = BTreeMap::new();
+    let mut merging = BTreeMap::new();
+    // A client of its own, so that the one of the feed, which asks all day, can merge nothing.
+    match GitHubClient::new(github.clone()) {
+        Ok(github) => {
+            merging.insert(host.clone(), GitHubMerging::new(github));
+        }
+        Err(error) => tracing::warn!(?error, "review cannot merge on GitHub"),
+    }
     match GitHubClient::new(github) {
         Ok(github) => {
             let config = GitHubFeedConfig {
@@ -157,10 +188,13 @@ pub async fn mounted_on(
     let sources = Sources {
         row_sources: BTreeMap::from([(SourceId::new(id), Titled::new(title, checkouts))]),
         forges,
+        merging,
         clones,
         archive,
         keep_marks,
+        fetch_ahead: settings.fetch_ahead,
         keep_content: settings.keep_content,
+        largest_diff: settings.largest_diff,
     };
     control
         .with_review(sources, bus)
@@ -208,6 +242,33 @@ mod tests {
                 pull_request_limit: LIMIT,
                 ..ReviewSettings::default()
             }
+        );
+    }
+
+    #[test]
+    fn review_reads_how_many_heads_it_fetches_ahead_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nfetch_ahead = 3\n").unwrap();
+
+        assert_eq!(
+            ReviewSettings::load(&config_file).unwrap(),
+            ReviewSettings {
+                fetch_ahead: 3,
+                ..ReviewSettings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn review_reads_how_large_a_diff_it_keeps_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nlargest_diff = 1024\n").unwrap();
+
+        assert_eq!(
+            ReviewSettings::load(&config_file).unwrap().largest_diff,
+            1024
         );
     }
 

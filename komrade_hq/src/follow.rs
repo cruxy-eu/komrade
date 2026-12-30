@@ -22,23 +22,24 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{
-    ChangeMessage, FilesMessage, Mailed, Mailing, NotRead, NotWritten, Since, Take, Write, Wrote,
+    ChangeMark, ChangeMessage, FilesMessage, Mailed, Mailing, MarkWas, NotMarked, NotRead,
+    NotWritten, Since, Take, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, EndOutcome, InboxMessage, WorkspaceEnd, words,
 };
+use komrade_hq_mail::replies::{Outcome, RepliesInput};
 use komrade_hq_mail::{MailInput, NoAnswer, ScopeSaid};
 use komrade_hq_questions::{AnswerOutcome, LogSaid, LookedUp, QuestionsInput};
-use komrade_hq_replies::{Outcome, RepliesInput};
 use komrade_hq_shell::{
     ChangeRef, Failure, LayoutAnswer, LayoutRequest, Refusal, StartAnswer, UnreadCounts,
 };
 use komrade_questions_client::{
-    Answer, LogPage, Over, QuestionsClient, ReadLogError, ReadQuestion, ReadQuestionError,
+    Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
 };
 use komrade_review_client::{
-    ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
-    TakeCommentsToSend, Timestamp, Unread,
+    ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, MarkedRead, ReadFile,
+    Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
 };
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
@@ -465,13 +466,12 @@ async fn serve(
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
             }
-            Effect::LookUp { question } => {
+            Effect::LookUp(question) => {
                 let (questions, arrived) = (questions.clone(), arrived.clone());
                 tokio::spawn(async move {
-                    let id = question.clone();
-                    let said = looked_up(&questions.read_question(ReadQuestion { id }).await);
+                    let said = looked_up(questions.read_question(question.clone()).await);
                     let came = QuestionsInput::LookedUp { question, said };
-                    // A window that is gone needs no input.
+                    // As above.
                     let _ = arrived.unbounded_send(Arrived::now(Input::Questions(came)));
                 });
             }
@@ -559,6 +559,7 @@ async fn serve(
                         repository: change.repository.clone(),
                         branch: change.branch.clone(),
                         head,
+                        moves: MarkMoves::Anywhere,
                     };
                     match review.mark_read(mark).await {
                         Ok(Ok(_)) => {}
@@ -581,6 +582,19 @@ async fn serve(
                             tracing::warn!("review did not write on the code: {why:?}");
                         }
                         Input::Drafted(written)
+                    }
+                    .boxed(),
+                );
+            }
+            Effect::MarkChange(mark) => {
+                let (review, socket) = (review.clone(), configuration.socket.clone());
+                answer(
+                    async move {
+                        let marked = marked(&review, mark, &socket).await;
+                        if let Err(why) = &marked {
+                            tracing::warn!("review marked nothing: {why:?}");
+                        }
+                        Input::Marked(marked)
                     }
                     .boxed(),
                 );
@@ -633,6 +647,10 @@ async fn serve(
             Effect::Paste => {
                 // The window reads the clipboard itself.
                 tracing::error!("the tasks that reach review were asked for the clipboard");
+            }
+            Effect::OpenPage { .. } => {
+                // The window opens it itself.
+                tracing::error!("the tasks that reach review were asked to open a page");
             }
             Effect::Copy { .. } => {
                 // The window puts what I copy on the clipboard itself.
@@ -985,6 +1003,50 @@ async fn end_workspace(
 /// Why review answers nothing while the daemon runs.
 const REVIEW_IS_NOT_THERE: &str = "the daemon runs, but its review does not. Its log says why.";
 
+/// Has review set or take back `mark`, and says what was there before.
+async fn marked(
+    review: &ReviewClient,
+    mark: ChangeMark,
+    socket: &Path,
+) -> Result<MarkWas, NotMarked> {
+    let answered = match mark {
+        ChangeMark::Seen(mark) => {
+            let seen = review.mark_seen(mark).await;
+            seen.map(|it| it.map(MarkWas::Seen).map_err(NotMarked::NotSeen))
+        }
+        ChangeMark::NotSeen(mark) => {
+            let unmarked = review.unmark_seen(mark).await;
+            unmarked.map(|it| it.map(MarkWas::Seen).map_err(NotMarked::NotUnseen))
+        }
+        ChangeMark::Read(mark) => {
+            let read = review.mark_read(mark).await;
+            let went = |MarkedRead { was, is }| MarkWas::Read { was, is };
+            read.map(|it| it.map(went).map_err(NotMarked::NotRead))
+        }
+        ChangeMark::NotRead(mark) => {
+            let unread = review.mark_unread(mark).await;
+            let went = |was| MarkWas::Read { was, is: None };
+            unread.map(|it| it.map(went).map_err(NotMarked::NotUnread))
+        }
+        ChangeMark::Viewed(mark) => {
+            let viewed = review.mark_viewed(mark).await;
+            viewed.map(|it| it.map(MarkWas::Viewed).map_err(NotMarked::NotViewed))
+        }
+        ChangeMark::NotViewed(mark) => {
+            let unmarked = review.unmark_viewed(mark).await;
+            unmarked.map(|it| it.map(MarkWas::Viewed).map_err(NotMarked::NotViewed))
+        }
+    };
+    answered.unwrap_or_else(|error| {
+        Err(NotMarked::NotAnswered {
+            reason: match &*error {
+                SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
+                error => not_answered(error, socket, "mark the change"),
+            },
+        })
+    })
+}
+
 /// Has review do `write` with what I write on the code, or the mail take it to an agent. `requests` starts every request
 /// of this window.
 async fn drafted(
@@ -1006,6 +1068,10 @@ async fn drafted(
         Write::Delete(delete) => {
             let deleted = review.delete_comment(delete).await;
             deleted.map(|it| it.map(|it| Wrote::Deleted(Box::new(it))))
+        }
+        Write::Restore(restore) => {
+            let changed = review.restore_comment(restore).await;
+            changed.map(|it| it.map(|it| Wrote::Changed(Box::new(it))))
         }
         Write::Resolve(resolve) => {
             let resolved = review.resolve_thread(resolve).await;
@@ -1429,15 +1495,20 @@ fn answer_unsent(unsent: &SendError) -> AnswerOutcome {
     }
 }
 
-fn looked_up(answer: &Result<Result<Over, ReadQuestionError>, SendError>) -> LookedUp {
+fn looked_up(answer: Result<Result<OneQuestion, ReadQuestionError>, SendError>) -> LookedUp {
     match answer {
-        Ok(Ok(_) | Err(ReadQuestionError::Unreadable { .. })) => LookedUp::IsInIt,
-        Ok(Err(ReadQuestionError::NotInIt { .. })) => LookedUp::IsNotInIt,
-        Ok(Err(
-            ReadQuestionError::NotYours
-            | ReadQuestionError::NotRead { .. }
-            | ReadQuestionError::Unknown,
-        ))
+        Ok(Ok(OneQuestion::Over { .. } | OneQuestion::Unreadable { .. })) => LookedUp::IsOver,
+        Ok(Ok(OneQuestion::Open { .. }) | Err(ReadQuestionError::NoSuchQuestion { .. })) => {
+            LookedUp::IsNotOver
+        }
+        Ok(
+            Ok(OneQuestion::Unknown)
+            | Err(
+                ReadQuestionError::NotYours
+                | ReadQuestionError::NotRead { .. }
+                | ReadQuestionError::Unknown,
+            ),
+        )
         | Err(_) => LookedUp::NotSaid,
     }
 }

@@ -8,7 +8,7 @@
 use exn::Exn;
 
 use crate::change::ChangeId;
-use crate::drafts::{KeptReviewLog, ListedReviewLog};
+use crate::drafts::{KeptReviewLog, ListedReviewLogs};
 use crate::forge::KnownPullRequests;
 use crate::forge_content::{KeptContent, KnownContent};
 use crate::kept_diff::KeptDiff;
@@ -180,8 +180,8 @@ pub enum ChangeMarksStoreError {
 ///
 /// Since when a change is gone stands next to its root and not in it, so review notes it without loading what I wrote.
 pub trait ReviewStore: Send + Sync {
-    /// Which logs are kept, in no order.
-    fn list(&self) -> impl Future<Output = Result<Vec<ListedReviewLog>, ReviewStoreError>> + Send;
+    /// Which logs are kept, in no order, with what review has to know of each before anybody looks at its change.
+    fn list(&self) -> impl Future<Output = Result<ListedReviewLogs, ReviewStoreError>> + Send;
 
     /// Keeps since when the change of `log` is gone, or that it is not. It changes nothing when no root is kept of it.
     fn note_gone(
@@ -218,6 +218,9 @@ pub enum ReviewStoreError {
 /// A diff is large, and more than one review can name it, so it is a root of its own and no part of a [`ReviewLog`].
 /// Which of them are still named only the logs say.
 pub trait DiffStore: Send + Sync {
+    /// Which roots are kept, in no order, without loading them.
+    fn list(&self) -> impl Future<Output = Result<Vec<DiffState>, DiffStoreError>> + Send;
+
     /// The root that `state` names, or none when none is kept.
     fn load(
         &self,
@@ -231,7 +234,7 @@ pub trait DiffStore: Send + Sync {
     fn remove(&self, state: &DiffState) -> impl Future<Output = Result<(), DiffStoreError>> + Send;
 }
 
-/// Why a diff that a review names was not loaded, saved or removed.
+/// Why a diff that a review names was not listed, loaded, saved or removed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DiffStoreError {
     /// What keeps the roots could not be read or written.

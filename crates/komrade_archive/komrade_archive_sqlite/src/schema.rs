@@ -154,6 +154,11 @@ pub(crate) const STEPS: &[Step] = &[
         // before would write that document back without them. The journal has an entry of its own for the second.
         statements: &[],
     },
+    Step {
+        version: 19,
+        // A review log has the finished reviews from here on, in the document it had, which a build from before cannot read.
+        statements: &[],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

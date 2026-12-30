@@ -1,13 +1,17 @@
 //! The comments of a draft as the text that an agent reads. It needs nothing next to it.
 
+use std::collections::BTreeSet;
 use std::fmt::{self, Write as _};
 
 use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sided, Span};
 use komrade_text::several_lines;
 
-use super::{Reply, ReplyBy, Sits, Thread, ToSend};
+use super::{
+    CommentId, FinishedReview, OldLines, PlacedAt, Reply, ReplyBy, Sits, Thread, ToSend, Verdict,
+};
 use crate::change::ChangeId;
 use crate::stamp::{AsksFor, Given, Says, StampKind, Suggestion, Words};
+use crate::vocabulary::CommitId;
 
 /// How many lines of a range are shown.
 const LINES_SHOWN: usize = 10;
@@ -28,8 +32,7 @@ fn asks_for_an_answer(thread: &Thread) -> bool {
 }
 
 /// The number that `thread` has in this message, which an agent resolves it by: that of what is new in it.
-fn number(thread: &Thread) -> u32 {
-    let reply = thread.waiting_reply();
+fn number(thread: &Thread, reply: Option<&Reply>) -> u32 {
     reply.map_or(thread.comment.id, |reply| reply.id).0
 }
 
@@ -45,7 +48,7 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
         (false, 1) => "comment",
         (false, _) => "comments",
     };
-    let head: String = send.head.as_str().chars().take(7).collect();
+    let head = short(&send.head);
     let is_one = threads.len() == 1;
     text.line(format_args!(
         "{} {what} on {}, at {head}.",
@@ -77,7 +80,7 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
             text.line("Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do, and why.");
         }
         ([(thread, _)], Some(resolve)) => {
-            let number = number(thread);
+            let number = number(thread, thread.waiting_reply());
             text.line(format_args!(
                 "Commit what you change. Then mark it as resolved, and not before: `{resolve} {number}`."
             ));
@@ -102,9 +105,82 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
     }
     for (thread, sits) in threads {
         text.line("");
-        text.thread(thread, sits);
+        text.thread(thread, sits, thread.waiting_reply(), send.placed_at);
     }
     text.0
+}
+
+/// `review` of the change that is called `title`, or the draft: its `comments`, each with the code that it was written
+/// on. It asks for nothing by itself.
+pub(super) fn review_text(
+    title: &str,
+    review: Option<&FinishedReview>,
+    comments: &BTreeSet<CommentId>,
+    threads: &[&Thread],
+) -> String {
+    let mut text = Text(String::new());
+    let title = in_one_line(title);
+    let mut written = threads
+        .iter()
+        .filter(|it| comments.contains(&it.comment.id));
+    let head = match review {
+        Some(review) => Some(&review.on.head),
+        // The draft is on no commit of its own: on the one that I wrote on last.
+        None => written.next_back().map(|it| &it.written_on.head),
+    };
+    let at = head.map(|head| format!(", at {}", short(head)));
+    let at = at.unwrap_or_default();
+    match review {
+        Some(review) => {
+            let verdict = match review.verdict {
+                Verdict::Comment => "I comment on it, and decide nothing.",
+                Verdict::Approve => "I approve it.",
+                Verdict::RequestChanges => "I request changes.",
+            };
+            text.line(format_args!("My review of {title}{at}: {verdict}"));
+            if let Some(words) = &review.words {
+                text.said(wrote(words), words);
+            }
+        }
+        None => text.line(format_args!(
+            "What I wrote about {title}{at}. This review is not finished."
+        )),
+    }
+    for thread in threads {
+        let sits = Sits {
+            path: thread.anchor.parts().path.clone(),
+            placed: Placed::At(thread.anchor.place()),
+            line: None,
+            old_lines: OldLines::TakenOut,
+        };
+        let replies = thread.replies.iter();
+        let replies = replies.filter(|it| comments.contains(&it.id)).map(Some);
+        let comment = comments.contains(&thread.comment.id).then_some(None);
+        for reply in comment.into_iter().chain(replies) {
+            text.line("");
+            let placed_at = PlacedAt::Head(thread.of_head);
+            text.thread(thread, &sits, reply, placed_at);
+            if head != Some(&thread.written_on.head) {
+                text.indented(format_args!(
+                    "I wrote this at {}, and the lines are those of that commit.",
+                    short(&thread.written_on.head)
+                ));
+            }
+        }
+    }
+    text.0
+}
+
+fn short(commit: &CommitId) -> String {
+    commit.as_str().chars().take(7).collect()
+}
+
+/// What stands before words of mine.
+fn wrote(words: &Words) -> &'static str {
+    match words.given() {
+        Given::Typed => "I wrote",
+        Given::Spoken => "I said",
+    }
 }
 
 /// `code`, or a path, so that nothing in it begins a line of its own: that would read as a stamp of mine. Its blanks
@@ -139,7 +215,8 @@ impl Text {
         self.line(format_args!("    {line}"));
     }
 
-    fn thread(&mut self, thread: &Thread, sits: &Sits) {
+    /// `reply` is what is new in it, when that is not its comment.
+    fn thread(&mut self, thread: &Thread, sits: &Sits, reply: Option<&Reply>, placed_at: PlacedAt) {
         let says = &thread.comment.says;
         let name = match says {
             Says::Stamp(stamp) | Says::Both { stamp, .. } => stamp.kind.name(),
@@ -154,20 +231,24 @@ impl Text {
             Placed::At(place) => (place, true),
             Placed::Outdated | Placed::Gone => (thread.anchor.place(), false),
         };
-        let number = number(thread);
-        let reply = match thread.waiting_reply() {
+        let number = number(thread, reply);
+        let reply_to = match reply {
             Some(_) => format!("REPLY to {}, ", thread.comment.id.0),
             None => String::new(),
         };
         self.line(format_args!(
-            "{number}. {reply}{name}{again}  {}, {}",
+            "{number}. {reply_to}{name}{again}  {}, {}",
             in_one_line(&sits.path),
             Where(place)
         ));
         if !is_there {
-            let commit: String = thread.written_on.head.as_str().chars().take(7).collect();
+            let commit = short(&thread.written_on.head);
+            let why = match placed_at.is_behind(thread) {
+                true => "This is not in what was pushed.",
+                false => "This is not there any more.",
+            };
             self.indented(format_args!(
-                "This is not there any more. The lines and the code are those of {commit}, where I wrote this."
+                "{why} The lines and the code are those of {commit}, where I wrote this."
             ));
         }
         self.code(&thread.anchor, place, sits.line.as_deref());
@@ -180,7 +261,7 @@ impl Text {
         if let Some(words) = says.words() {
             self.words(words, says.kind());
         }
-        if let Some(reply) = thread.waiting_reply() {
+        if let Some(reply) = reply {
             self.replies(thread, reply);
         }
     }
@@ -196,7 +277,10 @@ impl Text {
     /// What `reply` is an answer to, and what it says. The agent that reads it may be another one than the one that
     /// answered.
     fn replies(&mut self, thread: &Thread, reply: &Reply) {
-        let mut before = thread.replies.iter().filter(|it| !it.waits());
+        let mut before = thread
+            .replies
+            .iter()
+            .filter(|it| !it.waits() && it.id < reply.id);
         let last = before.next_back();
         let more = before.count();
         if more > 0 {
@@ -226,13 +310,7 @@ impl Text {
             self.indented(format_args!("Call it: {name}"));
             return;
         }
-        self.said(
-            match words.given() {
-                Given::Typed => "I wrote",
-                Given::Spoken => "I said",
-            },
-            words,
-        );
+        self.said(wrote(words), words);
     }
 
     fn said(&mut self, said: &str, words: &Words) {

@@ -1,12 +1,15 @@
 //! What I wrote about a change: stamps and words on its code, what is sent of them, and what resolves.
 
+use std::collections::BTreeSet;
+
 use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    Caller, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, EndError, FileHash,
-    Given, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy, ResolvedBy, ReviewLog,
-    ReviewLogError, ReviewLogParts, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion,
-    TakeError, Thread, ThreadId, Timestamp, ToSend, Words,
+    Caller, ChangeHead, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange,
+    DiffState, EndError, FileHash, FinishError, Given, NamedThread, NewComment, OldLines, PlacedAt,
+    Places, Reply, ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
+    ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError,
+    Thread, ThreadId, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -84,6 +87,8 @@ fn agent() -> Caller {
 struct Draft {
     log: ReviewLog,
     places: Places,
+    /// The head that the files are of.
+    at: ChangeHead,
     old: String,
     new: String,
     patch: Patch,
@@ -98,6 +103,7 @@ impl Draft {
         Self {
             log: ReviewLog::new(change),
             places: Places::new(),
+            at: ChangeHead::Pushed,
             old: OLD.to_owned(),
             new: NEW.to_owned(),
             patch: PATCH.parse().unwrap(),
@@ -131,6 +137,7 @@ impl Draft {
                 base: commit('1'),
                 head: commit('2'),
             },
+            of_head: self.at,
             says,
         };
         self.log.add(new, &mut self.places, now())
@@ -148,7 +155,8 @@ impl Draft {
             let sits = self.sits(&thread.anchor, thread.written_in);
             self.places.insert(thread.id, sits);
         }
-        self.log.settle(&mut self.places, now());
+        self.log
+            .settle(&mut self.places, PlacedAt::Head(self.at), now());
     }
 
     fn send(&self, number: u32) -> ToSend {
@@ -157,6 +165,7 @@ impl Draft {
             to: "komrade/fix-inbox".parse().unwrap(),
             title: "komrade#104".to_owned(),
             head: commit('3'),
+            placed_at: PlacedAt::Head(self.at),
             most: 64 * 1024,
         }
     }
@@ -168,9 +177,13 @@ impl Draft {
     }
 
     fn end(&mut self, number: u32, how: SendingEnded) -> Vec<Thread> {
-        let ended = self
-            .log
-            .end_sending(&request(number), how, &mut self.places, now());
+        let ended = self.log.end_sending(
+            &request(number),
+            how,
+            &mut self.places,
+            PlacedAt::Head(self.at),
+            now(),
+        );
         ended.unwrap()
     }
 
@@ -279,6 +292,21 @@ fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number(
     let back = back.unwrap();
     assert_eq!(back.thread, gone);
     assert_eq!(back.before.unwrap().comment.id, other);
+    let threads = draft.log.clone();
+    let again = draft
+        .log
+        .restore(gone.clone(), sits.clone(), &mut draft.places);
+    let again = again.unwrap();
+    assert_eq!(
+        (again.thread, again.before),
+        (gone.clone(), Some(gone.clone()))
+    );
+    assert_eq!(draft.log, threads, "it counts once");
+
+    draft
+        .log
+        .change_comment(comment, words("x"), &draft.places)
+        .unwrap();
     let again = draft.log.restore(gone, sits, &mut draft.places);
     assert_eq!(again, Err(CommentError::NeverWent { comment }));
 }
@@ -343,10 +371,13 @@ fn what_is_on_its_way_is_taken_again_until_it_ended() {
     assert_eq!(ended.len(), 1);
     assert!(draft.take(2).unwrap().contains("WHY?"));
 
-    let unknown =
-        draft
-            .log
-            .end_sending(&request(9), SendingEnded::Refused, &mut draft.places, now());
+    let unknown = draft.log.end_sending(
+        &request(9),
+        SendingEnded::Refused,
+        &mut draft.places,
+        PlacedAt::BothHeads,
+        now(),
+    );
     assert!(unknown.is_err());
 }
 
@@ -358,7 +389,9 @@ fn what_was_sent_by_one_window_and_refused_for_the_other_was_sent() {
     });
     let end = |draft: &mut Draft, how| {
         let places = &mut draft.places;
-        draft.log.end_sending(&request(1), how, places, now())
+        draft
+            .log
+            .end_sending(&request(1), how, places, PlacedAt::BothHeads, now())
     };
 
     let mut draft = Draft::new();
@@ -552,6 +585,59 @@ fn what_is_too_long_for_one_message_is_not_taken() {
 }
 
 #[test]
+fn what_has_no_room_in_one_message_goes_with_the_next_one_also_when_nobody_can_take_it_off() {
+    let mut draft = Draft::new();
+    let kinds = [StampKind::Bad, StampKind::Why, StampKind::Test];
+    let places = [data(), Sided::New(line(3)), Sided::New(line(1))];
+    let all: Vec<CommentId> = places
+        .into_iter()
+        .zip(kinds)
+        .map(|(place, kind)| draft.stamp(place, kind))
+        .collect();
+    draft.finish(Verdict::RequestChanges);
+    let mut whole = draft.log.clone();
+    let whole = whole.take_to_send(draft.send(1), &draft.places).unwrap();
+
+    let send = ToSend {
+        most: whole.text.len() - 1,
+        ..draft.send(1)
+    };
+    let most = send.most;
+    let taken = draft.log.take_to_send(send, &draft.places).unwrap();
+    assert!(taken.text.len() <= most);
+    assert_eq!(taken.comments, all[..2].iter().copied().collect());
+    assert_eq!(draft.log.left_to_send(), 1);
+    ReviewLog::from_parts(draft.log.parts()).unwrap();
+
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.log.left_to_send(), 1);
+    assert!(draft.take(2).unwrap().contains("TEST"));
+    assert_eq!(draft.log.left_to_send(), 0);
+}
+
+#[test]
+fn a_keep_takes_no_room_from_what_asks_for_something_and_is_not_said_to_wait() {
+    let mut draft = Draft::new();
+    let keep = draft.stamp(Sided::New(line(1)), StampKind::Keep);
+    let bad = draft.stamp(data(), StampKind::Bad);
+    let mut whole = draft.log.clone();
+    let whole = whole.take_to_send(draft.send(1), &draft.places).unwrap();
+    assert_eq!(whole.comments, [keep, bad].into());
+
+    let send = ToSend {
+        most: whole.text.len() - 1,
+        ..draft.send(1)
+    };
+    let taken = draft.log.take_to_send(send, &draft.places).unwrap();
+    assert_eq!(taken.comments, [bad].into());
+    assert_eq!(draft.log.left_to_send(), 0);
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.take(2), Err(TakeError::OnlyKeep));
+    draft.stamp(Sided::New(line(3)), StampKind::Why);
+    assert!(draft.take(2).unwrap().contains("KEEP"), "it goes along");
+}
+
+#[test]
 fn a_comment_is_resolved_once_it_was_sent() {
     let mut draft = Draft::new();
     let comment = draft.stamp(data(), StampKind::Bad);
@@ -578,6 +664,26 @@ fn a_comment_is_resolved_once_it_was_sent() {
         later,
     );
     assert_eq!(again, Ok(resolved));
+}
+
+#[test]
+fn a_stamp_whose_line_was_not_pushed_says_so_and_not_that_it_went() {
+    let not_pushed = "This is not in what was pushed. The lines and the code are those of 2222222";
+    let gone = "This is not there any more. The lines and the code are those of 2222222";
+    for (written_at, sent_at, says) in [
+        (ChangeHead::Local, ChangeHead::Pushed, not_pushed),
+        (ChangeHead::Pushed, ChangeHead::Local, gone),
+    ] {
+        let mut draft = Draft::new();
+        draft.at = written_at;
+        draft.stamp(data(), StampKind::Bad);
+        draft.at = sent_at;
+        draft.moves_to("nothing of it\n");
+
+        let text = draft.take(1).unwrap();
+
+        assert!(text.contains(says), "{text}");
+    }
 }
 
 #[test]
@@ -1380,4 +1486,247 @@ fn a_log_with_replies_is_made_again_from_its_parts_and_from_no_others() {
     unsent.threads[0].comment.sent = None;
     let unsent = ReviewLog::from_parts(unsent).unwrap_err();
     assert_eq!(unsent, ReviewLogError::Replies { thread });
+}
+
+impl Draft {
+    fn finish(&mut self, verdict: Verdict) -> BTreeSet<CommentId> {
+        let on = CommitRange {
+            base: commit('1'),
+            head: commit('2'),
+        };
+        let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+        let request = request(100 + self.log.parts().last_review);
+        let review = self.log.finish(request, verdict, None, (on, diff), now());
+        // Whatever is done after that, somebody can read it after a restart.
+        ReviewLog::from_parts(self.log.parts()).unwrap();
+        review.unwrap().comments
+    }
+}
+
+#[test]
+fn a_finished_review_has_what_i_wrote_since_the_one_before() {
+    let mut draft = Draft::new();
+    let first = draft.stamp(data(), StampKind::Bad);
+    let second = draft.stamp(Sided::New(line(3)), StampKind::Why);
+    assert_eq!(draft.finish(Verdict::Comment), [first, second].into());
+
+    draft.sent(1);
+    let mine = NamedThread::OfComment(first);
+    for by in [agent(), Caller::Me] {
+        let said = Words::new("Done?", Given::Typed).unwrap();
+        draft.log.reply(mine, &by, said, now()).unwrap();
+    }
+    // What the session said has number 3, and is of no review.
+    assert_eq!(draft.finish(Verdict::RequestChanges), [CommentId(4)].into());
+    let nothing = draft.log.may_finish(Verdict::Comment, None);
+    assert_eq!(nothing, Err(FinishError::SaysNothing));
+    assert_eq!(draft.finish(Verdict::Approve), [].into());
+    assert_eq!(draft.log.last_review().unwrap().id, ReviewId(3));
+}
+
+#[test]
+fn a_finished_comment_whose_file_cannot_be_read_goes_with_the_code_that_it_was_written_on() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(data(), StampKind::Bad);
+    let on = CommitRange {
+        base: commit('1'),
+        head: commit('2'),
+    };
+    let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+    let review = draft
+        .log
+        .finish(request(9), Verdict::Comment, None, (on, diff), now());
+    review.unwrap();
+    let places = std::mem::take(&mut draft.places);
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("This is not there any more."), "{text}");
+    assert!(text.contains("let data = feed.snapshot();"), "{text}");
+    draft.end(1, SendingEnded::Sent { message: None });
+    assert_eq!(draft.stands(finished), Some(Stands::Sent));
+
+    // One of the draft can be taken off, and still holds up the message.
+    draft.places = places;
+    let comment = draft.stamp(Sided::New(line(3)), StampKind::Why);
+    draft.places = Places::new();
+    assert_eq!(draft.take(2), Err(TakeError::NotPlaced { comment }));
+}
+
+#[test]
+fn a_review_reads_as_what_i_said_with_the_code_that_i_said_it_on() {
+    let mut draft = Draft::new();
+    assert_eq!(draft.log.as_text(None, "komrade#104"), None);
+    draft.stamp(data(), StampKind::Bad);
+    let text = |draft: &Draft, review: Option<u32>| {
+        let text = draft.log.as_text(review.map(ReviewId), "komrade#104");
+        text.expect("a review").as_str().to_owned()
+    };
+    let not_finished = text(&draft, None);
+    assert!(
+        not_finished.starts_with(
+            "What I wrote about komrade#104, at 2222222. This review is not finished.\n\n1. BAD"
+        ),
+        "{not_finished}"
+    );
+
+    let on = CommitRange {
+        base: commit('1'),
+        head: commit('3'),
+    };
+    let diff = ReviewedDiff::Kept(DiffState::new("ab").unwrap());
+    let words = Words::new("Not yet.\nSee the stamp.", Given::Typed).unwrap();
+    let finished = draft.log.finish(
+        request(9),
+        Verdict::RequestChanges,
+        Some(words),
+        (on, diff),
+        now(),
+    );
+    finished.unwrap();
+    // What is said later is no part of it.
+    draft.sent(1);
+    let mine = NamedThread::OfComment(CommentId(1));
+    let said = Words::new("Done.", Given::Typed).unwrap();
+    draft.log.reply(mine, &agent(), said, now()).unwrap();
+
+    let review = text(&draft, Some(1));
+    assert!(
+        review.starts_with(
+            "My review of komrade#104, at 3333333: I request changes.\n    I wrote: Not yet.\n    See the stamp.\n\n1. BAD"
+        ),
+        "{review}"
+    );
+    assert!(
+        review.contains("|     let data = feed.snapshot();"),
+        "{review}"
+    );
+    assert!(review.contains("I wrote this at 2222222"), "{review}");
+    assert!(
+        !review.contains("Done.") && !review.contains("komrade stamp"),
+        "{review}"
+    );
+    assert_eq!(draft.log.as_text(Some(ReviewId(2)), "komrade#104"), None);
+    assert_eq!(draft.log.as_text(None, "komrade#104"), None);
+
+    let answer = Words::new("It is not.", Given::Typed).unwrap();
+    draft.log.reply(mine, &Caller::Me, answer, now()).unwrap();
+    let reply = text(&draft, None);
+    assert!(reply.contains("\n3. REPLY to 1, BAD"), "{reply}");
+    assert!(
+        reply.contains("> Done.\n    I reply: It is not."),
+        "{reply}"
+    );
+    let shown = format!("{:?}", draft.log.as_text(None, "komrade#104"));
+    assert!(!shown.contains("It is not"), "{shown}");
+}
+
+#[test]
+fn a_comment_of_a_finished_review_does_not_change_and_is_sent_all_the_same() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(data(), StampKind::Bad);
+    draft.finish(Verdict::Comment);
+
+    let error = CommentError::IsFinished { comment: finished };
+    let changed = draft
+        .log
+        .change_comment(finished, words("No."), &draft.places);
+    assert_eq!(changed, Err(error.clone()));
+    let deleted = draft.log.delete(finished, &mut draft.places);
+    assert_eq!(deleted, Err(error));
+
+    // What I put on its place is of the next review, and both go.
+    let next = draft.add(data(), stamp(StampKind::Rename));
+    assert_eq!(next.before, None);
+    assert_eq!(draft.says(finished), stamp(StampKind::Bad));
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("BAD") && text.contains("RENAME"), "{text}");
+    draft.end(1, SendingEnded::Refused);
+    assert_eq!(draft.stands(finished), Some(Stands::NotSent));
+    assert_eq!(draft.says(finished), stamp(StampKind::Bad));
+    draft.sent(2);
+    assert_eq!(draft.stands(finished), Some(Stands::Sent));
+}
+
+#[test]
+fn a_comment_of_a_finished_review_stays_when_nothing_is_left_to_do_for_it() {
+    let mut draft = Draft::new();
+    let finished = draft.stamp(Sided::New(line(2)), StampKind::Delete);
+    draft.finish(Verdict::Comment);
+    draft.moves_to(&NEW.replace("    let data = feed.snapshot();\n", ""));
+    assert_eq!(draft.stands(finished), Some(Stands::NotSent));
+    ReviewLog::from_parts(draft.log.parts()).unwrap();
+    let text = draft.take(1).unwrap();
+    assert!(text.contains("This is not there any more."), "{text}");
+}
+
+#[test]
+fn a_reply_of_a_finished_review_does_not_change_and_the_review_follows_its_number() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(data(), StampKind::Bad);
+    draft.sent(1);
+    let thread = NamedThread::OfComment(comment);
+    let say = |draft: &mut Draft, by: &Caller, text: &str| {
+        let said = Words::new(text, Given::Typed).unwrap();
+        draft.log.reply(thread, by, said, now())
+    };
+    say(&mut draft, &Caller::Me, "And the other one?").unwrap();
+    assert_eq!(
+        draft.finish(Verdict::Comment),
+        [comment, CommentId(2)].into()
+    );
+    let error = CommentError::IsFinished {
+        comment: CommentId(2),
+    };
+    assert_eq!(say(&mut draft, &Caller::Me, "Or not."), Err(error));
+
+    // It goes after an answer that came since, under a new number.
+    say(&mut draft, &agent(), "Done.").unwrap();
+    draft.sent(2);
+    let review = draft.log.last_review().unwrap();
+    assert_eq!(review.comments, [comment, CommentId(4)].into());
+    ReviewLog::from_parts(draft.log.parts()).unwrap();
+}
+
+#[test]
+fn the_numbers_of_reviews_stay_when_a_log_is_emptied() {
+    let mut draft = Draft::new();
+    draft.finish(Verdict::Approve);
+    let emptied = draft.log.emptied();
+    assert_eq!(emptied.reviews().count(), 0);
+    assert_eq!(emptied.last_review(), None);
+    assert_eq!(emptied.parts().last_review, 1);
+}
+
+#[test]
+fn a_log_whose_reviews_do_not_hold_together_is_none() {
+    let mut draft = Draft::new();
+    draft.stamp(data(), StampKind::Bad);
+    draft.finish(Verdict::Comment);
+    let parts = draft.log.parts();
+    let review = ReviewId(1);
+    let wrong = |change: &dyn Fn(&mut ReviewLogParts)| {
+        let mut parts = parts.clone();
+        change(&mut parts);
+        ReviewLog::from_parts(parts).err()
+    };
+
+    let broken = Some(ReviewLogError::Review { review });
+    assert_eq!(wrong(&|it| it.last_review = 0), broken);
+    assert_eq!(wrong(&|it| it.reviews.push(it.reviews[0].clone())), broken);
+    assert_eq!(wrong(&|it| it.threads.clear()), broken);
+    let in_two = wrong(&|it| {
+        let mut other = it.reviews[0].clone();
+        other.id = ReviewId(2);
+        it.last_review = 2;
+        it.reviews.push(other);
+    });
+    let other = ReviewId(2);
+    assert_eq!(in_two, Some(ReviewLogError::Review { review: other }));
+    let with_one_request = wrong(&|it| {
+        let mut other = it.reviews[0].clone();
+        other.id = ReviewId(2);
+        other.comments.clear();
+        it.last_review = 2;
+        it.reviews.push(other);
+    });
+    assert_eq!(with_one_request, in_two);
 }

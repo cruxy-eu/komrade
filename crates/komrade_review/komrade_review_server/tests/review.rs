@@ -15,12 +15,14 @@ use komrade_review::{
     AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
     CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeChecks,
     ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind,
-    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest,
+    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest, Opened,
     PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
-use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
+use komrade_review_memory::{
+    AnotherFetch, MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores,
+};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled, Upkeep};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -52,6 +54,7 @@ struct Memory {
 impl ReviewContext for Memory {
     type Rows = MemoryRows;
     type Forge = MemoryFeed;
+    type Merging = MemoryFeed;
     type Clones = MemoryClones;
     type Stores = MemoryStores;
 
@@ -69,6 +72,10 @@ impl ReviewContext for Memory {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+        self.forges.get(host).map(|forge| &forge.source)
     }
 }
 
@@ -201,6 +208,24 @@ fn forge() -> ForgeHost {
 /// The moment `minutes` after nine.
 fn at(minutes: i64) -> Timestamp {
     chrono::Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap() + TimeDelta::minutes(minutes)
+}
+
+/// The commit that the checkout has [`BRANCH`] at, which is not pushed.
+const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+
+/// The worktree of [`BRANCH`], at [`LOCAL_HEAD`].
+fn worktree_at_local_head() -> StatedRow {
+    StatedRow {
+        head: Some(komrade_review::LocalHead {
+            commit: CommitId::new(LOCAL_HEAD).unwrap(),
+            at: at(2),
+            source: FetchSource {
+                address: "/work/widgets/.git".into(),
+                head_ref: format!("refs/heads/{BRANCH}"),
+            },
+        }),
+        ..worktree()
+    }
 }
 
 /// The row [`ROW`] of the group [`PROJECT`]: the worktree of the session [`SESSION`],
@@ -460,6 +485,7 @@ async fn a_source_states_a_row_and_following_makes_the_forge_attach_its_pull_req
                 folders: Vec::new(),
                 state: None,
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -521,6 +547,7 @@ async fn a_row_with_nothing_attached_reaches_the_follower_as_it_was_stated() {
                 folders: Vec::new(),
                 state: None,
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -554,6 +581,7 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
                 folders: Vec::new(),
                 state: None,
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: Vec::new(),
@@ -736,6 +764,55 @@ async fn review_that_starts_again_opens_with_what_its_forge_last_delivered_as_of
 }
 
 #[tokio::test]
+async fn a_start_sets_the_seen_mark_of_a_finished_review_and_removes_the_diffs_that_none_names() {
+    use komrade_kernel::RequestId;
+    use komrade_review::{
+        ChangeMarksStore, DiffStore, KeptDiff, ReviewLog, ReviewStore, ReviewStores, ReviewedDiff,
+        Verdict,
+    };
+
+    let change = ChangeId {
+        repository: widgets(),
+        branch: BranchName::new(BRANCH).unwrap(),
+    };
+    let named = KeptDiff::new(vec!["+named\n".to_owned()]);
+    let other = KeptDiff::new(vec!["+other\n".to_owned()]);
+    let on = CommitRange {
+        base: CommitId::new(NEXT_HEAD).unwrap(),
+        head: CommitId::new(HEAD).unwrap(),
+    };
+    let mut log = ReviewLog::new(change.clone());
+    let diff = ReviewedDiff::Kept(named.state().clone());
+    let request = RequestId::new("r-00000001").unwrap();
+    log.finish(request, Verdict::Approve, None, (on.clone(), diff), at(1))
+        .unwrap();
+    let stores = MemoryStores::new();
+    stores.review_logs().save(&log).await.unwrap();
+    stores.kept_diffs().save(&named).await.unwrap();
+    stores.kept_diffs().save(&other).await.unwrap();
+
+    // Nobody looks at the change.
+    let (rows, feed) = (MemoryRows::silent(), MemoryFeed::silent(forge()));
+    let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+    let done = async {
+        loop {
+            let marks = stores.change_marks().load().await.unwrap().marks;
+            let kept = stores.kept_diffs().list().await.unwrap();
+            if !marks.is_empty() && kept.len() == 1 {
+                return kept;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let kept = tokio::time::timeout(std::time::Duration::from_secs(20), done).await;
+    assert_eq!(kept.expect("both are done"), [named.state().clone()]);
+    let marks = stores.change_marks().load().await.unwrap().marks;
+    let seen: Vec<_> = marks.iter().map(|it| it.seen()).collect();
+    assert_eq!(seen, [Some(&on)]);
+    served.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run() {
     let stores = MemoryStores::new();
     let change = ChangeId {
@@ -855,6 +932,207 @@ async fn a_client_reads_the_text_of_a_number_as_its_forge_has_it_and_hears_why_t
     served.server.stop().await;
 }
 
+/// Review over a forge whose open pull request is known to it, and whose merges it looks for, for whoever `runs`.
+async fn served_with_an_open_pull_request(feed: &MemoryFeed, runs: RunBy) -> Served {
+    let rows = MemoryRows::new(stated(0, vec![worktree()]));
+    let mut served = Served::proven_by(runs, Memory::of(&rows, feed)).await;
+    served.review.carry_out(Actor::Me, refresh_all()).await;
+    while !matches!(
+        served.events.next().await.expect("review runs"),
+        ReviewEvent::ForgeStatusChanged { .. }
+    ) {}
+    while feed.looked_for().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    served
+}
+
+fn refresh_all() -> komrade_review_api::ReviewOperation {
+    komrade_review_api::ReviewOperation::Refresh(wire::Refresh::default())
+}
+
+fn merge_at(head: &str) -> wire::Merge {
+    wire::Merge {
+        repository: widgets(),
+        branch: BRANCH.to_owned(),
+        head: head.to_owned(),
+        base: BASE.to_owned(),
+        method: wire::MergeMethod::Squash,
+        checks: wire::ChecksAtMerge::Passed,
+        reviews: wire::ReviewsAtMerge::NoneAgainst,
+    }
+}
+
+fn can_merge() -> wire::CanMerge {
+    wire::CanMerge {
+        repository: widgets(),
+        branch: BRANCH.to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn i_merge_what_i_saw_and_that_it_is_merged_comes_with_what_the_forge_says_next() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+
+    let can = served.client.can_merge(can_merge()).await.unwrap();
+    let mergeable = wire::Mergeable {
+        head: HEAD.to_owned(),
+        base: BASE.to_owned(),
+        method: wire::MergeMethod::Squash,
+        stands: wire::MergeStands::Ready {
+            checks: wire::ChecksAtMerge::Passed,
+            reviews: wire::ReviewsAtMerge::NoneAgainst,
+        },
+    };
+    assert_eq!(can, Ok(mergeable));
+    let another = served.client.merge(merge_at(NEXT_HEAD)).await.unwrap();
+    let error = wire::MergeError::AnotherHead {
+        head: NEXT_HEAD.to_owned(),
+        now: Some(HEAD.to_owned()),
+    };
+    assert_eq!(another, Err(error));
+    assert_eq!(feed.merges(), []);
+
+    let merged = served.client.merge(merge_at(HEAD)).await.unwrap();
+    assert_eq!(merged, Ok(()));
+    let head = CommitId::new(HEAD).unwrap();
+    assert_eq!(feed.merges(), [(pull_request(HEAD).id(), head)]);
+    while !matches!(
+        served.events.next().await.expect("review runs"),
+        ReviewEvent::PullRequestMerged { .. }
+    ) {}
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn what_stops_a_merge_is_told_and_nothing_is_sent() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    let by = komrade_review::StopsMerge::Conflicts;
+    feed.hold_stands(komrade_review::MergeStands::Stopped { by });
+
+    let stopped = served.client.merge(merge_at(HEAD)).await.unwrap();
+
+    let by = wire::StopsMerge::Conflicts;
+    assert_eq!(stopped, Err(wire::MergeError::Stopped { by }));
+    assert_eq!(feed.merges(), []);
+    let no_commit = served.client.merge(merge_at("main")).await.unwrap();
+    let error = wire::MergeError::AnotherHead {
+        head: "main".to_owned(),
+        now: None,
+    };
+    assert_eq!(no_commit, Err(error));
+    let unknown = wire::Merge {
+        method: wire::MergeMethod::Unknown,
+        ..merge_at(HEAD)
+    };
+    let refused = served.client.merge(unknown).await.unwrap();
+    assert_eq!(refused, Err(wire::MergeError::UnknownMethod));
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_merge_that_the_forge_does_not_answer_is_not_known_and_sent_once() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    let reason = "the connection ended".to_owned();
+    feed.refuse_merge(komrade_review::NotMerged::NotKnown {
+        reason: reason.clone(),
+    });
+
+    let merged = served.client.merge(merge_at(HEAD)).await.unwrap();
+
+    assert_eq!(merged, Err(wire::MergeError::NotKnown { reason }));
+    assert_eq!(feed.merges().len(), 1);
+    served.server.stop().await;
+}
+
+/// Waits until `feed` was sent a merge, and review was told by it that the pull request is merged.
+async fn is_merged(feed: &MemoryFeed, served: &mut Served) {
+    while !matches!(
+        served.events.next().await.expect("review runs"),
+        ReviewEvent::PullRequestMerged { .. }
+    ) {}
+    assert_eq!(feed.merges().len(), 1);
+}
+
+#[tokio::test]
+async fn a_merge_whose_adapter_panics_is_not_known_and_another_one_may_be_sent() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    feed.break_merge();
+
+    let broken = served.client.merge(merge_at(HEAD)).await.unwrap();
+    let reason = "komrade failed as it merged".to_owned();
+    assert_eq!(broken, Err(wire::MergeError::NotKnown { reason }));
+
+    let second = served.client.merge(merge_at(HEAD)).await.unwrap();
+    assert_eq!(second, Ok(()));
+    is_merged(&feed, &mut served).await;
+    served.server.stop().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_merge_that_takes_longer_than_the_limit_is_not_known_and_goes_on_to_its_end() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    feed.hold_answers();
+    let merge = || komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
+    let answer = |error| format!("{:?}", Reply::of::<wire::Merge>(Err(error)));
+
+    let late = served.review.carry_out(Actor::Me, merge()).await;
+    let limit = ReviewServer::MERGE_LIMIT.as_secs();
+    let reason =
+        format!("its forge did not answer within {limit} seconds, and the merge may still be sent");
+    let not_known = answer(wire::MergeError::NotKnown { reason });
+    assert_eq!(format!("{late:?}"), not_known);
+    let second = served.review.carry_out(Actor::Me, merge()).await;
+    let on_its_way = answer(wire::MergeError::OnItsWay);
+    assert_eq!(format!("{second:?}"), on_its_way);
+
+    feed.answer();
+    is_merged(&feed, &mut served).await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_merge_ends_when_whoever_asked_for_it_is_gone() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let mut served = served_with_an_open_pull_request(&feed, RunBy(None)).await;
+    feed.hold_answers();
+    let merge = komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
+
+    let asked = served.review.carry_out(Actor::Me, merge);
+    let gone = tokio::time::timeout(std::time::Duration::from_millis(50), asked).await;
+    assert!(gone.is_err(), "the forge has not answered");
+
+    feed.answer();
+    is_merged(&feed, &mut served).await;
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn no_session_merges_or_asks_whether_it_can_with_its_token_or_without() {
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let session = || Actor::Session {
+        id: SessionId::from(SESSION),
+        address: Some("claude@widgets/one".parse().unwrap()),
+    };
+    let served = served_with_an_open_pull_request(&feed, RunBy(Some(session()))).await;
+
+    let without_its_token = served.client.merge(merge_at(HEAD)).await.unwrap();
+    assert_eq!(without_its_token, Err(wire::MergeError::NotYours));
+    let asks = served.client.can_merge(can_merge()).await.unwrap();
+    assert_eq!(asks, Err(wire::CanMergeError::NotYours));
+    let merge = komrade_review_api::ReviewOperation::Merge(merge_at(HEAD));
+    let reply = served.review.carry_out(session(), merge).await;
+    let not_yours = Reply::of::<wire::Merge>(Err(wire::MergeError::NotYours));
+    assert_eq!(format!("{reply:?}"), format!("{not_yours:?}"));
+    assert_eq!(feed.merges(), []);
+    served.server.stop().await;
+}
+
 /// What `review` says of the change at [`HEAD`].
 async fn merged_at_head(review: &ReviewServer) -> MergedAt {
     let head = CommitId::new(HEAD).unwrap();
@@ -947,6 +1225,30 @@ async fn titles_are_looked_for_on_a_forge_that_rests_and_only_when_told_to() {
     assert_eq!(found.items, [(item, None)]);
     assert_eq!(found.extent, Some(Extent::Everything));
     assert_eq!(feed.searched().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_head_that_cannot_be_fetched_ahead_is_asked_for_ever_less_often_and_not_at_each_delivery()
+{
+    let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+    let clones = MemoryClones::default();
+    let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+    let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+    FeatureServer::followers_changed(&review, 1);
+    let mut asked = tokio::time::Instant::now();
+
+    let mut waited = Vec::new();
+    for fetches in 1..=5 {
+        while clones.fetches().len() < fetches {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            feed.set([pull_request(HEAD)]);
+        }
+        waited.push(asked.elapsed().as_secs());
+        asked = tokio::time::Instant::now();
+    }
+
+    let minutes: Vec<u64> = waited.iter().map(|seconds| (seconds + 5) / 60).collect();
+    assert_eq!(minutes, [0, 1, 2, 4, 8], "{waited:?}");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1257,6 +1559,10 @@ mod changes {
     fn in_full(text: &str) -> ForgeContent {
         ForgeContent {
             head_commit: CommitId::new(HEAD).unwrap(),
+            opened: Opened {
+                by: Some("ada".into()),
+                at: komrade_review::Timestamp::UNIX_EPOCH,
+            },
             description: LongText::whole(text),
             checks: ForgeChecks::NotSaid,
             timeline: Timeline::default(),
@@ -1339,12 +1645,14 @@ mod changes {
                     base: Some(BASE.into()),
                     pull_request: None,
                     stack: None,
+                    stack_changes: Vec::new(),
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
                 },
                 content: wire::PullRequestContent::default(),
                 heads: wire::Heads::default(),
                 state: None,
                 files: wire::ChangeFiles::NoPullRequest,
+                last_verdict: None,
                 threads: wire::Threads::Loading,
             }
         );
@@ -1491,6 +1799,39 @@ mod changes {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn the_waits_for_a_head_begin_anew_once_it_was_fetched_ahead() {
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::default();
+        let memory = Memory::of(&MemoryRows::silent(), &feed).with_clones(&clones);
+        let review = ReviewServer::start(memory, RUN.parse().unwrap(), LONGEST_MESSAGE).0;
+        FeatureServer::followers_changed(&review, 1);
+        let asked_for = async |fetches: usize| {
+            while clones.fetches().len() < fetches {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        };
+        // It fails twice, and is there after the wait of two minutes.
+        asked_for(2).await;
+        clones.hold(held(HEAD));
+        asked_for(3).await;
+
+        // The branch moves on, and is pushed back when the clone is gone.
+        clones.lose(&widgets(), &CommitId::new(HEAD).unwrap());
+        feed.set([pull_request(NEXT_HEAD)]);
+        asked_for(4).await;
+        feed.set([pull_request(HEAD)]);
+        asked_for(5).await;
+        let failed = tokio::time::Instant::now();
+        asked_for(6).await;
+
+        let waited = failed.elapsed().as_secs();
+        assert!((55..=65).contains(&waited), "{waited} seconds");
+        let heads = clones.fetches();
+        let heads: Vec<&str> = heads.iter().map(CommitId::as_str).collect();
+        assert_eq!(heads, [HEAD, HEAD, HEAD, NEXT_HEAD, HEAD, HEAD]);
+    }
+
     /// The files of the change at `head`, once they are there.
     fn ready_at<'a>(follower: &'a ChangeFollower, head: &str) -> Option<&'a wire::FilesAtHead> {
         match &follower.content.files {
@@ -1515,6 +1856,53 @@ mod changes {
         let is_ready = |it: &ChangeFollower| ready_at(it, HEAD).is_some();
         follower.until(is_ready).await;
         (served, follower)
+    }
+
+    #[tokio::test]
+    async fn a_branch_that_no_forge_knows_shows_the_commits_of_its_clone() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|it| ready_at(it, LOCAL_HEAD).is_some())
+            .await;
+
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.base, MERGE_BASE);
+        assert_eq!(files.files[0].patch, patch(LOCAL_HEAD));
+        assert_eq!(follower.content.summary.pull_request, None);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_head_that_is_there_shows_its_files_while_another_fetch_is_on_its_way() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        clones.fetch_another(AnotherFetch::OnItsWay);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let there = |it: &ChangeFollower| ready_at(it, LOCAL_HEAD).is_some();
+        follower.until(there).await;
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.fetched_at, None, "its base was not read yet");
+
+        clones.fetch_another(AnotherFetch::None);
+        let read = |it: &ChangeFollower| {
+            ready_at(it, LOCAL_HEAD).is_some_and(|files| files.fetched_at.is_some())
+        };
+        follower.until(read).await;
+        served.server.stop().await;
     }
 
     fn add_comment(stamp: wire::StampKind) -> wire::AddComment {
@@ -1626,9 +2014,10 @@ mod changes {
         let restored = client.restore_comment(restore.clone()).await.unwrap();
         assert_eq!(restored.unwrap().thread, thread);
         let number = thread.comment.number;
+        let again = client.restore_comment(restore).await.unwrap().unwrap();
         assert_eq!(
-            client.restore_comment(restore).await.unwrap(),
-            Err(wire::DraftError::NeverWent { comment: number })
+            (again.thread, again.before),
+            (thread.clone(), Some(thread.clone()))
         );
 
         let take = wire::TakeCommentsToSend {
@@ -1686,6 +2075,85 @@ mod changes {
                 stand.len() == 2 && is_mine(&stand[0]) && stand[1] == wire::Stands::NotSent
             })
             .await;
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_finished_review_is_my_last_verdict_for_everybody_and_reads_as_text() {
+        let stores = MemoryStores::new();
+        let (served, mut follower) = served_with_files(&stores).await;
+        let mut inbox = served.client.follow_inbox(wire::Unread::Pushed).await;
+        let inbox = inbox.as_mut().unwrap();
+        let client = &served.client;
+        let add = add_comment(wire::StampKind::Bad);
+        client.add_comment(add).await.unwrap().unwrap();
+        let range = match &follower.content.files {
+            wire::ChangeFiles::Ready(files) => (files.head.clone(), files.base.clone()),
+            other => panic!("the files, and not {other:?}"),
+        };
+        let finish = wire::FinishReview {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            request: "f-00000001".into(),
+            verdict: wire::Verdict::RequestChanges,
+            words: Some(wire::Words {
+                text: wire::WrittenText::new("Not yet."),
+                given: wire::Given::Typed,
+            }),
+            head: range.0,
+            base: range.1,
+        };
+        let asked = komrade_review_api::ReviewOperation::FinishReview(finish.clone());
+        let finished = client.finish_review(finish.clone()).await.unwrap().unwrap();
+        let again = client.finish_review(finish).await.unwrap().unwrap();
+        assert_eq!(again, finished, "a double click makes no second one");
+        assert_eq!((finished.review, finished.head.as_str()), (1, HEAD));
+        assert_eq!(finished.diff, wire::ReviewedDiff::Kept);
+
+        let last = Some(wire::LastVerdict {
+            verdict: wire::Verdict::RequestChanges,
+            head: HEAD.into(),
+            at: finished.at,
+            since: wire::SinceVerdict::Nothing,
+        });
+        follower.until(|it| it.content.last_verdict == last).await;
+        let on_a_row = async {
+            loop {
+                let state = match inbox.next().await.unwrap() {
+                    StreamMessage::Snapshot(it) | StreamMessage::Resync(it) => it.state.groups,
+                    StreamMessage::Change(it) => match it.change {
+                        wire::InboxChange::GroupChanged(group) => vec![group],
+                        _ => continue,
+                    },
+                };
+                let mut rows = state.iter().flat_map(|it| &it.rows);
+                if rows.any(|it| it.last_verdict == last) {
+                    break;
+                }
+            }
+        };
+        let limit = std::time::Duration::from_secs(10);
+        let on_a_row = tokio::time::timeout(limit, on_a_row).await;
+        on_a_row.expect("a row says it");
+
+        let read = |review| wire::ReviewAsText {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            review,
+        };
+        let text = client.review_as_text(read(Some(1))).await.unwrap().unwrap();
+        assert!(text.as_str().contains("I request changes."));
+        assert!(text.as_str().contains("say it in words"));
+        let draft = client.review_as_text(read(None)).await.unwrap();
+        assert_eq!(draft, Err(wire::DraftError::NothingWritten));
+
+        let session = Actor::Session {
+            id: SessionId::from(SESSION),
+            address: None,
+        };
+        let reply = served.review.carry_out(session, asked).await;
+        let not_yours = Reply::of::<wire::FinishReview>(Err(wire::DraftError::NotYours));
+        assert_eq!(format!("{reply:?}"), format!("{not_yours:?}"));
         served.server.stop().await;
     }
 
@@ -2087,6 +2555,35 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn the_heads_of_unread_changes_are_fetched_with_nobody_looking_also_after_one_that_cannot_be()
+     {
+        let rows = MemoryRows::silent();
+        let not_there = PullRequestSummary {
+            number: PullRequestNumber::new(NUMBER + 1).unwrap(),
+            head: BranchName::new("feature/two").unwrap(),
+            updated_at: at(1),
+            ..pull_request(NEXT_HEAD)
+        };
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD), not_there]);
+        let clones = MemoryClones::new([held(HEAD)]);
+        let head = [CommitId::new(HEAD).unwrap()];
+        clones.let_go(&widgets(), &head).await.unwrap();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+
+        let _inbox = Follower::follow(&served.client).await;
+
+        let is_fetched = async {
+            while *clones.heads(&widgets()).await.unwrap() != head {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, is_fetched)
+            .await
+            .expect("the clones have the one that can be fetched");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn what_i_have_seen_and_viewed_is_marked_through_the_client_and_kept() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);
@@ -2258,7 +2755,7 @@ mod changes {
 /// that are kept from one run to the next.
 mod read {
     use komrade_review::ReviewStores;
-    use komrade_review_client::{CountedInboxStream, MarkRead, MarkUnread};
+    use komrade_review_client::{CountedInboxStream, MarkMoves, MarkRead, MarkUnread, MarkedRead};
 
     use super::*;
 
@@ -2301,12 +2798,61 @@ mod read {
         (head_commit(inbox) == Some(HEAD)).then(|| row(inbox).and_then(|row| row.state))
     }
 
+    fn went(was: Option<&str>, is: &str) -> Result<MarkedRead, wire::MarkError> {
+        let (was, is) = (was.map(str::to_owned), Some(is.to_owned()));
+        Ok(MarkedRead { was, is })
+    }
+
     fn mark_read(head: &str) -> MarkRead {
         MarkRead {
             repository: widgets(),
             branch: BRANCH.into(),
             head: head.into(),
+            moves: MarkMoves::Anywhere,
         }
+    }
+
+    #[tokio::test]
+    async fn a_mark_that_only_goes_forward_stays_when_the_clone_does_not_know_an_earlier_head() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut counted = CountedFollower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        counted
+            .until(|inbox| head_commit(inbox) == Some(HEAD))
+            .await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let earlier = MarkRead {
+            moves: MarkMoves::Forward,
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(earlier).await.unwrap();
+        let after = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        assert_eq!(after, went(Some(HEAD), HEAD));
+
+        let from_another = MarkRead {
+            moves: MarkMoves::From("8".repeat(40)),
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(from_another).await.unwrap();
+        assert_eq!(stays, went(Some(HEAD), HEAD));
+        let not_there = MarkUnread {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            from: Some("8".repeat(40)),
+        };
+        let stays = served.client.mark_unread(not_there).await.unwrap();
+        assert_eq!(stays, Ok(None));
+        served.server.stop().await;
     }
 
     #[tokio::test]
@@ -2328,8 +2874,8 @@ mod read {
         let again = served.client.mark_read(mark_read(HEAD)).await.unwrap();
         live.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
 
-        assert_eq!(first, Ok(None));
-        assert_eq!(again, Ok(Some(HEAD.to_owned())));
+        assert_eq!(first, went(None, HEAD));
+        assert_eq!(again, went(Some(HEAD), HEAD));
         assert_eq!(
             row(&live.inbox).expect("the row is there").state,
             None,
@@ -2356,6 +2902,7 @@ mod read {
             .mark_unread(MarkUnread {
                 repository: widgets(),
                 branch: BRANCH.into(),
+                from: None,
             })
             .await
             .unwrap();
@@ -2453,12 +3000,11 @@ mod read {
         served.server.stop().await;
     }
 
-    /// The commit that the checkout has [`BRANCH`] at, [`LOCAL_COMMITS`] past [`HEAD`], which is not pushed.
-    const LOCAL_HEAD: &str = "3333333333333333333333333333333333333333";
+    /// How many commits [`LOCAL_HEAD`] has past [`HEAD`].
     const LOCAL_COMMITS: u32 = 1;
 
     #[tokio::test]
-    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_once_its_change_is_followed()
+    async fn the_inbox_for_the_local_head_counts_the_commits_of_the_checkout_with_nobody_looking_at_its_change()
      {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
@@ -2494,18 +3040,7 @@ mod read {
                 revision: snapshot.revision,
             }
         };
-        let at_local_head = StatedRow {
-            head: Some(komrade_review::LocalHead {
-                commit: CommitId::new(LOCAL_HEAD).unwrap(),
-                at: at(2),
-                source: FetchSource {
-                    address: "/work/widgets/.git".into(),
-                    head_ref: format!("refs/heads/{BRANCH}"),
-                },
-            }),
-            ..worktree()
-        };
-        rows.state(stated(2, vec![at_local_head]));
+        rows.state(stated(2, vec![worktree_at_local_head()]));
         local.until(|inbox| read_at_head(inbox).is_some()).await;
         served
             .client
@@ -2513,17 +3048,6 @@ mod read {
             .await
             .unwrap()
             .unwrap();
-        local
-            .until(|inbox| read_at_head(inbox) == Some(Some(wire::ReadState::Unread { new: None })))
-            .await;
-
-        let name = wire::ChangeName {
-            repository: widgets(),
-            branch: BRANCH.into(),
-            unread: wire::Unread::Local,
-        };
-        let _looking = served.client.follow_change(&name).await.unwrap();
-
         local
             .until(|inbox| {
                 read_at_head(inbox)
@@ -2571,6 +3095,7 @@ impl komrade_review_inbox::RowSource for BrokenRows {
 impl ReviewContext for Broken {
     type Rows = BrokenRows;
     type Forge = MemoryFeed;
+    type Merging = MemoryFeed;
     type Clones = MemoryClones;
     type Stores = MemoryStores;
 
@@ -2591,6 +3116,10 @@ impl ReviewContext for Broken {
 
     fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
         &self.memory.forges
+    }
+
+    fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+        self.memory.forges.get(host).map(|forge| &forge.source)
     }
 }
 

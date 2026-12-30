@@ -7,9 +7,11 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
+use crate::Checks;
+use crate::review::known_verdict;
 use crate::{
-    ContentNow, PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp,
-    Unread,
+    ContentNow, LastVerdict, PullRequest, PullRequestContent, ReadState, Review, Source, Threads,
+    Timestamp, Unread,
 };
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
@@ -53,6 +55,14 @@ pub struct ChangeContent {
     /// inbox says them. Neither is there when the change has no head to read.
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// My last verdict on it, for the same head as `state`. Missing when I gave none, and from an older daemon.
+    /// What this client does not know reads as missing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_verdict"
+    )]
+    pub last_verdict: Option<LastVerdict>,
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
     /// What I wrote on its code.
@@ -83,18 +93,30 @@ pub struct HeadsNow {
     pub heads: Heads,
     #[serde(flatten, default, skip_serializing_if = "Option::is_none")]
     pub state: Option<ReadState>,
+    /// My last verdict on it, for the same head as `state`. Missing when I gave none, and from an older daemon.
+    /// What this client does not know reads as missing.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "known_verdict"
+    )]
+    pub last_verdict: Option<LastVerdict>,
 }
 
 /// How the commits and the files of a change stand.
 ///
-/// They are read with git, in a clone that review keeps, at the head of the pull request of the change.
+/// They are read with git, in a clone that review keeps, at the head that the stream was followed with, or at the other one
+/// when the change has only that.
 /// With `serde`, its `state` key names it: `{ "state": "fetching", "head": "9f86d081…" }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum ChangeFiles {
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has
+    /// its branch at.
     #[default]
     NoPullRequest,
+    /// The change is at this head on the daemon's machine alone, and no checkout says which branch to compare it with.
+    NoBase { head: String },
     /// The commits of this head are on their way.
     Fetching { head: String },
     /// The commits and the files of the change at its head.
@@ -110,7 +132,7 @@ pub enum ChangeFiles {
 pub enum FetchFailure {
     /// Where git fetches the head from did not answer: there is no network, the forge is down, or it let nobody in.
     Unreachable,
-    /// The forge no longer has the ref of the head, or the branch it merges into.
+    /// The forge, or the clone of the checkout, no longer has the ref of the head, or the branch it merges into.
     RefNotFound,
     /// The forge has other commits under the ref by now: the branch was pushed again.
     /// The next delivery of the forge names the new head.
@@ -136,6 +158,11 @@ pub struct FilesAtHead {
     pub commits: Vec<Commit>,
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
+    /// When the clones fetched the head from the checkout of the change. It is not there for a head that its forge has: how
+    /// old that is stands with the forge. Nor is it while the branch that the head is compared with still has to be read,
+    /// since the clones are busy with another fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
     /// How I stand with them.
     pub marks: FileMarks,
 }
@@ -197,12 +224,15 @@ pub struct LineRange {
     pub count: u32,
 }
 
-/// How I stand now with the files at a head: what `files-marked` says. The files are not in it, so a patch travels once.
+/// How I stand now with the files at a head, and when it was fetched: what `files-marked` says. The files are not in it, so a patch travels once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesMarked {
     /// The head that they are the files of, and the commit it is compared with: the ones of the last `files-changed`.
     pub head: String,
     pub base: String,
+    /// As the files say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
     #[serde(flatten)]
     pub marks: FileMarks,
 }
@@ -262,6 +292,10 @@ pub struct ChangeSummary {
     pub pull_request: Option<PullRequest>,
     /// The place of its branch in its stack. `null` for a branch that is in no stack.
     pub stack: Option<StackPlace>,
+    /// Every change of that stack that review knows, itself among them, from the trunk up. Empty when it is in none.
+    /// Its place counts them, unless its forge keeps the stack and counts more.
+    #[serde(default)]
+    pub stack_changes: Vec<StackedChange>,
     /// The forge of its repository, as the source of the inbox it is, with how current what it said is.
     /// `null` when the host of the repository has no forge.
     pub forge: Option<Source>,
@@ -275,6 +309,24 @@ pub struct StackPlace {
     pub size: u32,
     /// What names the stack on its forge, when the forge keeps it as one.
     pub id: Option<String>,
+}
+
+/// One change of a stack: `{ "branch": "feature/one", "pull_request": { "number": 1, … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackedChange {
+    pub branch: String,
+    /// `null` for a branch that no forge knows a pull request of.
+    pub pull_request: Option<StackedPullRequest>,
+}
+
+/// What a stack says of a pull request in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackedPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub draft: bool,
+    /// `null` when its forge did not say them.
+    pub checks: Option<Checks>,
 }
 
 /// What one part of a change is now: a message of the stream of a change.
@@ -311,16 +363,27 @@ impl ChangeContent {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
             ContentChange::ContentChanged(now) => self.content.apply(*now),
             ContentChange::FilesChanged(files) => self.files = files,
-            ContentChange::FilesMarked(FilesMarked { head, base, marks }) => {
+            ContentChange::FilesMarked(FilesMarked {
+                head,
+                base,
+                fetched_at,
+                marks,
+            }) => {
                 if let ChangeFiles::Ready(files) = &mut self.files
                     && (&files.head, &files.base) == (&head, &base)
                 {
+                    files.fetched_at = fetched_at;
                     files.marks = marks;
                 }
             }
-            ContentChange::HeadsChanged(HeadsNow { heads, state }) => {
+            ContentChange::HeadsChanged(HeadsNow {
+                heads,
+                state,
+                last_verdict,
+            }) => {
                 self.heads = heads;
                 self.state = state;
+                self.last_verdict = last_verdict;
             }
             ContentChange::ThreadsChanged { threads } => self.threads = threads,
             ContentChange::Left => *self = Self::default(),

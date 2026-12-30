@@ -9,15 +9,18 @@ use komrade_control_api::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review_api::{
-    AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
-    CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
-    CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
-    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError,
-    MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ReplyToThread,
-    ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row, Says, SeenMark,
-    Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread,
-    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    AddComment, Adoption, Attachment, BranchToCheck, CanMerge, CanMergeError, ChangeComment,
+    Changed, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
+    CheckoutAt, Checks, ChecksAtMerge, Concern, CountedInbox, DeleteComment, DraftError,
+    EndSending, FailedChecks, FileAtHead, FileText, FinishReview, FinishedReview, ForgeError,
+    Group, Inbox, InboxChange, InboxName, ItemText, LastVerdict, MarkError, MarkMoves, MarkRead,
+    MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, Merge,
+    MergeError, MergeMethod, MergeStands, Mergeable, MergedDetails, PullRequest, ReadFile,
+    ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
+    ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review, ReviewAsText,
+    ReviewOperation, ReviewedDiff, ReviewsAtMerge, Row, Says, SeenMark, Sending, SendingEnded,
+    SinceVerdict, Source, SourceStatus, StampKind, Stands, StopsMerge, TakeCommentsToSend, Thread,
+    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, Verdict, ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -138,6 +141,7 @@ fn widgets() -> Group {
                 new: Some(NEW_COMMITS),
             }),
             answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -168,6 +172,7 @@ fn widgets() -> Group {
                 folders: Vec::new(),
                 state: Some(ReadState::Read),
                 answered: 0,
+                last_verdict: None,
                 adoption: None,
                 can_join: Vec::new(),
                 badges: vec!["new".into()],
@@ -318,6 +323,7 @@ fn notes() -> Group {
             folders: Vec::new(),
             state: None,
             answered: 0,
+            last_verdict: None,
             adoption: None,
             can_join: Vec::new(),
             badges: Vec::new(),
@@ -354,6 +360,8 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::CheckPullRequests(_) => CheckPullRequests::NAME,
         ReviewOperation::ReadItemText(_) => ReadItemText::NAME,
         ReviewOperation::ReadFile(_) => ReadFile::NAME,
+        ReviewOperation::CanMerge(_) => CanMerge::NAME,
+        ReviewOperation::Merge(_) => Merge::NAME,
         ReviewOperation::AddComment(_) => AddComment::NAME,
         ReviewOperation::ChangeComment(_) => ChangeComment::NAME,
         ReviewOperation::DeleteComment(_) => DeleteComment::NAME,
@@ -363,6 +371,8 @@ fn name(operation: &ReviewOperation) -> &'static str {
         ReviewOperation::ReopenThread(_) => ReopenThread::NAME,
         ReviewOperation::TakeCommentsToSend(_) => TakeCommentsToSend::NAME,
         ReviewOperation::EndSending(_) => EndSending::NAME,
+        ReviewOperation::FinishReview(_) => FinishReview::NAME,
+        ReviewOperation::ReviewAsText(_) => ReviewAsText::NAME,
     }
 }
 
@@ -393,6 +403,14 @@ fn draft_json(name: &str) -> Value {
         EndSending::NAME => {
             json!({ "request": "r-00000001", "ended": { "how": "sent", "message": "msg-7f3a9c-813" } })
         }
+        FinishReview::NAME => json!({
+            "request": "r-00000001",
+            "verdict": "request-changes",
+            "words": { "text": "Not yet.", "given": "typed" },
+            "head": HEAD,
+            "base": MERGE_BASE,
+        }),
+        ReviewAsText::NAME => json!({ "review": 2 }),
         other => panic!("{other} is no operation on what I write"),
     };
     let mut operation =
@@ -400,6 +418,81 @@ fn draft_json(name: &str) -> Value {
     let what = what.as_object().unwrap().clone();
     operation.as_object_mut().unwrap().extend(what);
     operation
+}
+
+#[test]
+fn a_finished_review_says_whether_its_diff_is_kept() {
+    for (diff, json) in [
+        (ReviewedDiff::Kept, json!({ "state": "kept" })),
+        (
+            ReviewedDiff::TooLarge { most_bytes: 20 },
+            json!({ "state": "too-large", "most_bytes": 20 }),
+        ),
+    ] {
+        let review = FinishedReview {
+            review: 2,
+            verdict: Verdict::Approve,
+            head: HEAD.into(),
+            at: nine_o_clock(),
+            diff,
+        };
+        let expected = json!({
+            "review": 2,
+            "verdict": "approve",
+            "head": HEAD,
+            "at": NINE_O_CLOCK,
+            "diff": json,
+        });
+        assert_eq!(round_trip(&review), expected);
+    }
+}
+
+#[test]
+fn my_last_verdict_says_what_came_after_it() {
+    for (verdict, since, called, more) in [
+        (
+            Verdict::Comment,
+            SinceVerdict::Nothing,
+            "comment",
+            json!({ "since": "nothing" }),
+        ),
+        (
+            Verdict::Approve,
+            SinceVerdict::Commits { new: Some(2) },
+            "approve",
+            json!({ "since": "commits", "new": 2 }),
+        ),
+        (
+            Verdict::RequestChanges,
+            SinceVerdict::Commits { new: None },
+            "request-changes",
+            json!({ "since": "commits" }),
+        ),
+    ] {
+        let last = LastVerdict {
+            verdict,
+            head: HEAD.into(),
+            at: nine_o_clock(),
+            since,
+        };
+        let mut expected = json!({ "verdict": called, "head": HEAD, "at": NINE_O_CLOCK });
+        let more = more.as_object().unwrap().clone();
+        expected.as_object_mut().unwrap().extend(more);
+        assert_eq!(round_trip(&last), expected);
+    }
+}
+
+#[test]
+fn a_row_stays_when_a_client_does_not_know_the_verdict_on_it() {
+    let mut json = widgets_json();
+    json["rows"][0]["last_verdict"] = json!({
+        "verdict": "dismiss",
+        "head": HEAD,
+        "at": NINE_O_CLOCK,
+        "since": "nothing",
+    });
+    let read: Group = serde_json::from_value(json).unwrap();
+    assert_eq!(read, widgets(), "with no verdict on it");
 }
 
 #[test]
@@ -452,6 +545,7 @@ fn mark_read() -> MarkRead {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
         head: HEAD.into(),
+        moves: MarkMoves::Forward,
     }
 }
 
@@ -493,6 +587,7 @@ fn mark_unread() -> MarkUnread {
     MarkUnread {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
+        from: None,
     }
 }
 
@@ -508,6 +603,32 @@ fn read_file() -> ReadFile {
         repository: repository(WIDGETS),
         head: HEAD.into(),
         path: "src/lib.rs".into(),
+    }
+}
+
+fn merge() -> Merge {
+    Merge {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
+        head: HEAD.into(),
+        base: "main".into(),
+        method: MergeMethod::Squash,
+        checks: ChecksAtMerge::Failed(failed()),
+        reviews: ReviewsAtMerge::NoneAgainst,
+    }
+}
+
+fn failed() -> FailedChecks {
+    FailedChecks {
+        named: vec!["CI / test (push)".into()],
+        unnamed: 2,
+    }
+}
+
+fn can_merge() -> CanMerge {
+    CanMerge {
+        repository: repository(WIDGETS),
+        branch: "feature/one".into(),
     }
 }
 
@@ -563,6 +684,14 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             ReadFile::NAME,
             serde_json::to_string(&OperationRequest::new(&read_file())).unwrap(),
         ),
+        (
+            CanMerge::NAME,
+            serde_json::to_string(&OperationRequest::new(&can_merge())).unwrap(),
+        ),
+        (
+            Merge::NAME,
+            serde_json::to_string(&OperationRequest::new(&merge())).unwrap(),
+        ),
         (AddComment::NAME, draft_operation::<AddComment>()),
         (ChangeComment::NAME, draft_operation::<ChangeComment>()),
         (DeleteComment::NAME, draft_operation::<DeleteComment>()),
@@ -575,6 +704,8 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
             draft_operation::<TakeCommentsToSend>(),
         ),
         (EndSending::NAME, draft_operation::<EndSending>()),
+        (FinishReview::NAME, draft_operation::<FinishReview>()),
+        (ReviewAsText::NAME, draft_operation::<ReviewAsText>()),
     ];
 
     for (sent, body) in &every_operation {
@@ -583,6 +714,186 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
     }
     let sent: BTreeSet<&str> = every_operation.iter().map(|(name, _)| *name).collect();
     assert_eq!(sent, ReviewOperation::NAMES.iter().copied().collect());
+}
+
+#[test]
+fn a_merge_names_what_was_on_the_screen() {
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&merge())).unwrap(),
+        json!({
+            "operation": "merge",
+            "repository": WIDGETS,
+            "branch": "feature/one",
+            "head": HEAD,
+            "base": "main",
+            "method": "squash",
+            "checks": { "is": "failed", "named": ["CI / test (push)"], "unnamed": 2 },
+            "reviews": "none-against",
+        })
+    );
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&can_merge())).unwrap(),
+        json!({ "operation": "can-merge", "repository": WIDGETS, "branch": "feature/one" })
+    );
+    let answer: <Merge as Operation>::Answer = ();
+    assert_eq!(serde_json::to_value(answer).unwrap(), Value::Null);
+}
+
+#[test]
+fn whether_it_can_be_merged_has_a_word_for_each_method_and_each_thing_in_the_way() {
+    let mergeable = |method, stands| Mergeable {
+        head: HEAD.into(),
+        base: "main".into(),
+        method,
+        stands,
+    };
+    for (method, name) in [
+        (MergeMethod::Merge, "merge"),
+        (MergeMethod::Squash, "squash"),
+        (MergeMethod::Rebase, "rebase"),
+    ] {
+        for (checks, says) in [
+            (ChecksAtMerge::NoChecks, json!({ "is": "no-checks" })),
+            (ChecksAtMerge::Passed, json!({ "is": "passed" })),
+            (
+                ChecksAtMerge::Failed(failed()),
+                json!({ "is": "failed", "named": ["CI / test (push)"], "unnamed": 2 }),
+            ),
+            (
+                ChecksAtMerge::Running(FailedChecks::default()),
+                json!({ "is": "running", "named": [], "unnamed": 0 }),
+            ),
+            (ChecksAtMerge::NotSaid, json!({ "is": "not-said" })),
+        ] {
+            for (reviews, review) in [
+                (ReviewsAtMerge::NoneAgainst, "none-against"),
+                (ReviewsAtMerge::ChangesRequested, "changes-requested"),
+                (ReviewsAtMerge::NotSaid, "not-said"),
+            ] {
+                let stands = json!({ "is": "ready", "checks": says, "reviews": review });
+                assert_eq!(
+                    round_trip(&mergeable(
+                        method,
+                        MergeStands::Ready {
+                            checks: checks.clone(),
+                            reviews
+                        }
+                    )),
+                    json!({ "head": HEAD, "base": "main", "method": name, "stands": stands })
+                );
+            }
+        }
+    }
+    assert_eq!(round_trip(&MergeStands::Merged), json!({ "is": "merged" }));
+    for (by, name) in [
+        (StopsMerge::Closed, "closed"),
+        (StopsMerge::NoRight, "no-right"),
+        (StopsMerge::Draft, "draft"),
+        (StopsMerge::Conflicts, "conflicts"),
+        (StopsMerge::Behind, "behind"),
+        (StopsMerge::Queue, "queue"),
+        (StopsMerge::ChangesRequested, "changes-requested"),
+        (StopsMerge::ReviewMissing, "review-missing"),
+        (StopsMerge::ChecksFailed, "checks-failed"),
+        (StopsMerge::ChecksRunning, "checks-running"),
+        (StopsMerge::Rule, "rule"),
+        (StopsMerge::NotKnownYet, "not-known-yet"),
+    ] {
+        assert_eq!(
+            round_trip(&MergeStands::Stopped { by }),
+            json!({ "is": "stopped", "by": name })
+        );
+        assert_eq!(
+            round_trip(&MergeError::Stopped { by }),
+            json!({ "error": "stopped", "by": name })
+        );
+    }
+    let later: StopsMerge = serde_json::from_value(json!("moon")).unwrap();
+    assert_eq!(later, StopsMerge::Unknown);
+}
+
+#[test]
+fn a_merge_that_did_not_happen_says_why_and_one_that_may_have_says_so() {
+    let branch = || "feature/one".to_owned();
+    let reason = || "it did not answer".to_owned();
+    for (error, json) in [
+        (
+            MergeError::UnknownChange {
+                repository: repository(WIDGETS),
+                branch: branch(),
+            },
+            json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            MergeError::NoPullRequest {
+                repository: repository(WIDGETS),
+                branch: branch(),
+            },
+            json!({ "error": "no-pull-request", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            MergeError::ForgeCannotMerge,
+            json!({ "error": "forge-cannot-merge" }),
+        ),
+        (
+            MergeError::AnotherHead {
+                head: HEAD.into(),
+                now: Some(MERGE_BASE.into()),
+            },
+            json!({ "error": "another-head", "head": HEAD, "now": MERGE_BASE }),
+        ),
+        (
+            MergeError::AnotherHead {
+                head: HEAD.into(),
+                now: None,
+            },
+            json!({ "error": "another-head", "head": HEAD }),
+        ),
+        (
+            MergeError::AnotherBase {
+                base: "main".into(),
+                now: Some("release".into()),
+            },
+            json!({ "error": "another-base", "base": "main", "now": "release" }),
+        ),
+        (
+            MergeError::MergedAlready { head: HEAD.into() },
+            json!({ "error": "merged-already", "head": HEAD }),
+        ),
+        (
+            MergeError::OtherChecks {
+                now: ChecksAtMerge::Failed(failed()),
+            },
+            json!({ "error": "other-checks", "now": { "is": "failed", "named": ["CI / test (push)"], "unnamed": 2 } }),
+        ),
+        (
+            MergeError::OtherReviews {
+                now: ReviewsAtMerge::ChangesRequested,
+            },
+            json!({ "error": "other-reviews", "now": "changes-requested" }),
+        ),
+        (
+            MergeError::UnknownMethod,
+            json!({ "error": "unknown-method" }),
+        ),
+        (MergeError::OnItsWay, json!({ "error": "on-its-way" })),
+        (
+            MergeError::Refused { reason: reason() },
+            json!({ "error": "refused", "reason": reason() }),
+        ),
+        (MergeError::SwitchedOff, json!({ "error": "switched-off" })),
+        (
+            MergeError::NotAnswered { reason: reason() },
+            json!({ "error": "not-answered", "reason": reason() }),
+        ),
+        (
+            MergeError::NotKnown { reason: reason() },
+            json!({ "error": "not-known", "reason": reason() }),
+        ),
+        (MergeError::NotYours, json!({ "error": "not-yours" })),
+    ] {
+        assert_eq!(round_trip(&error), json);
+    }
 }
 
 #[test]
@@ -620,18 +931,40 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
 }
 
 #[test]
-fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
+fn marks_name_their_change_and_answer_what_was_there_or_null() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_read())).unwrap(),
-        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD })
+        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD, "moves": "forward" })
     );
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
         json!({ "operation": "mark-unread", "repository": WIDGETS, "branch": "feature/one" })
     );
-    let replaced: <MarkRead as Operation>::Answer = Some(HEAD.into());
+    let went = |was| MarkedRead {
+        was,
+        is: Some(HEAD.into()),
+    };
+    let back = MarkRead {
+        moves: MarkMoves::From(MERGE_BASE.into()),
+        ..mark_read()
+    };
+    assert_eq!(round_trip(&back)["moves"], json!({ "from": MERGE_BASE }));
+    let away = MarkUnread {
+        from: Some(HEAD.into()),
+        ..mark_unread()
+    };
+    assert_eq!(round_trip(&away)["from"], json!(HEAD));
+    let nowhere = MarkedRead {
+        was: None,
+        is: None,
+    };
+    assert_eq!(round_trip(&nowhere), json!({ "was": null, "is": null }));
     let none: <MarkUnread as Operation>::Answer = None;
-    assert_eq!(serde_json::to_value(replaced).unwrap(), json!(HEAD));
+    assert_eq!(round_trip(&went(None)), json!({ "was": null, "is": HEAD }));
+    assert_eq!(
+        round_trip(&went(Some(MERGE_BASE.into()))),
+        json!({ "was": MERGE_BASE, "is": HEAD })
+    );
     assert_eq!(serde_json::to_value(none).unwrap(), Value::Null);
 
     let error = MarkError::UnknownChange {
@@ -1355,6 +1688,7 @@ fn what_is_done_with_my_comments_answers_with_whole_threads_or_with_what_to_send
         address: "claude@widgets/one".parse().unwrap(),
         text: WrittenText::new("5. PUT BACK"),
         comments: vec![5],
+        left: 2,
     };
     assert_eq!(
         round_trip(&sending),
@@ -1363,6 +1697,7 @@ fn what_is_done_with_my_comments_answers_with_whole_threads_or_with_what_to_send
             "address": "claude@widgets/one",
             "text": "5. PUT BACK",
             "comments": [5],
+            "left": 2,
         })
     );
 }
@@ -1397,6 +1732,13 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
             json!({ "error": "another-head", "head": "1", "now": "2" }),
         ),
         (
+            DraftError::OtherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "other-head", "head": "1", "now": "2" }),
+        ),
+        (
             DraftError::NoSuchThread { thread: 4 },
             json!({ "error": "no-such-thread", "thread": 4 }),
         ),
@@ -1411,6 +1753,23 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::ReplyWaits { comment: 4 },
             json!({ "error": "reply-waits", "comment": 4 }),
+        ),
+        (
+            DraftError::IsFinished { comment: 5 },
+            json!({ "error": "is-finished", "comment": 5 }),
+        ),
+        (DraftError::SaysNothing, json!({ "error": "says-nothing" })),
+        (
+            DraftError::DiffNotRead { head: HEAD.into() },
+            json!({ "error": "diff-not-read", "head": HEAD }),
+        ),
+        (
+            DraftError::NoSuchReview { review: 2 },
+            json!({ "error": "no-such-review", "review": 2 }),
+        ),
+        (
+            DraftError::NothingWritten,
+            json!({ "error": "nothing-written" }),
         ),
         (
             DraftError::CommentGone { comment: 5 },
@@ -1441,6 +1800,45 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
             },
             json!({ "error": "ended-otherwise", "request": "r-00000001" }),
         ),
+    ] {
+        assert_eq!(round_trip(&error), json);
+    }
+}
+
+#[test]
+fn why_it_is_not_said_whether_a_pull_request_can_be_merged_is_a_case_each() {
+    let repository = || WIDGETS.parse::<Repository>().unwrap();
+    let branch = || "feature/one".to_owned();
+    for (error, json) in [
+        (
+            CanMergeError::UnknownChange {
+                repository: repository(),
+                branch: branch(),
+            },
+            json!({ "error": "unknown-change", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            CanMergeError::NoPullRequest {
+                repository: repository(),
+                branch: branch(),
+            },
+            json!({ "error": "no-pull-request", "repository": WIDGETS, "branch": "feature/one" }),
+        ),
+        (
+            CanMergeError::ForgeCannotMerge,
+            json!({ "error": "forge-cannot-merge" }),
+        ),
+        (
+            CanMergeError::SwitchedOff,
+            json!({ "error": "switched-off" }),
+        ),
+        (
+            CanMergeError::NotAnswered {
+                reason: "not signed in to the forge".into(),
+            },
+            json!({ "error": "not-answered", "reason": "not signed in to the forge" }),
+        ),
+        (CanMergeError::NotYours, json!({ "error": "not-yours" })),
     ] {
         assert_eq!(round_trip(&error), json);
     }

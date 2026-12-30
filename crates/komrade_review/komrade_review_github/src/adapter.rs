@@ -1024,6 +1024,8 @@ mod tests {
                 found: Ok(
                     (number == NUMBER).then(|| komrade_github::WholePullRequest {
                         head_commit: "1".repeat(40),
+                        opened_by: None,
+                        opened_at: chrono::DateTime::UNIX_EPOCH,
                         description: komrade_github::ItemText("It stops.".into()),
                         checks: komrade_github::HeadChecks::NotSaid,
                         timeline: komrade_github::Timeline {

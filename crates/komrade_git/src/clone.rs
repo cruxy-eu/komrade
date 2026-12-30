@@ -6,6 +6,7 @@
 
 use std::fmt::Debug;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// A bare clone on disk, which komrade alone writes: the handle that a
 /// [`GitBackend`](crate::GitBackend) opens.
@@ -17,16 +18,24 @@ use std::path::PathBuf;
 pub trait GitClone: Debug {
     /// Fetches `refs` from the repository at `address`, with every commit they reach and no tag.
     ///
-    /// It never asks for a password: an address that wants one that the access of the clone does not give is
-    /// unreachable.
+    /// It asks for nothing, neither in a terminal nor in a window: an address that wants a password that the access of the
+    /// clone does not give is unreachable.
+    /// It ends within `limit`, also when the other side is silent. What it started then may still run for a while, and
+    /// brings nothing any more.
     ///
     /// # Errors
     ///
     /// [`FetchError::NotConfigured`] when the clone is to use komrade's own access and there is none,
     /// [`FetchError::Unreachable`] when the address does not answer,
     /// [`FetchError::RefNotFound`] when it answers and lacks one of the refs,
+    /// [`FetchError::TookTooLong`] when it did not send everything within `limit`,
     /// and [`FetchError::Failed`] when the clone could not be made, or could not take what was sent.
-    fn fetch(&self, address: &str, refs: &[FetchRef]) -> exn::Result<(), FetchError>;
+    fn fetch(
+        &self,
+        address: &str,
+        refs: &[FetchRef],
+        limit: Duration,
+    ) -> exn::Result<(), FetchError>;
 
     /// Keeps `commit` under `reference`, a ref of the clone in full, so the commit and its history stay.
     ///
@@ -86,6 +95,18 @@ pub trait GitClone: Debug {
     /// [`GitCloneError::Failed`] when the clone lacks one of the two, or could not be read.
     fn diff(&self, base: &str, head: &str) -> exn::Result<String, GitCloneError>;
 
+    /// The same patch, or `None` once it has more than `most_bytes`: it is not worked out any further then.
+    ///
+    /// # Errors
+    ///
+    /// As those of [`diff`](Self::diff).
+    fn diff_up_to(
+        &self,
+        base: &str,
+        head: &str,
+        most_bytes: usize,
+    ) -> exn::Result<Option<String>, GitCloneError>;
+
     /// What is at `path` in the tree of `commit`, or `None` when no file is. `path` is written as git writes it, with
     /// `/` between its parts. It is looked up in the tree alone and never on the disk, and no link in it is followed.
     ///
@@ -133,7 +154,7 @@ impl Debug for GitFile {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Access {
     /// As the user's own git does: with the git configuration of the user as it is, its credential helpers, its
-    /// rewritten URLs and its ssh. komrade adds nothing to it, and asks nobody for a password.
+    /// rewritten URLs and its ssh. komrade adds only that none of them asks for anything, and that ssh ends.
     #[default]
     User,
     /// With what komrade holds for itself, and with nothing of the user's: no configuration but the clone's own.
@@ -209,6 +230,9 @@ pub enum FetchError {
     /// The remote answered, and has no such ref.
     #[error("`{address}` has no ref `{reference}`")]
     RefNotFound { address: String, reference: String },
+    /// The remote did not send everything in the time that the fetch had.
+    #[error("`{address}` did not send everything within {limit:?}")]
+    TookTooLong { address: String, limit: Duration },
     /// The clone is to get in with what komrade holds for itself, and komrade holds nothing.
     #[error("komrade has no access of its own to `{address}`")]
     NotConfigured { address: String },

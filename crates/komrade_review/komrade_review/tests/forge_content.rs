@@ -10,7 +10,7 @@ use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     ChangeHead, ChangeId, ChangeUpdate, CheckCounts, Checks, CommitId, ContentError, ContentNow,
     FeedError, ForgeChecks, ForgeContent, ForgeSwitch, Happened, Input, KeptContent, KnownContent,
-    LastSaid, LongText, Output, PullRequestId, PullRequestSummary, Request, Review, Shown,
+    LastSaid, LongText, Opened, Output, PullRequestId, PullRequestSummary, Request, Review, Shown,
     TextLimits, Ticket, Timeline, TimelineEntry, Timestamp,
 };
 
@@ -124,6 +124,10 @@ fn told(outputs: &[Output]) -> Vec<Option<ContentNow>> {
 fn says(text: &str) -> ForgeContent {
     ForgeContent {
         head_commit: CommitId::new(HEAD).unwrap(),
+        opened: Opened {
+            by: None,
+            at: Timestamp::UNIX_EPOCH,
+        },
         description: LongText::whole(text),
         checks: ForgeChecks::NotSaid,
         timeline: Timeline::default(),

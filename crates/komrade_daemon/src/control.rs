@@ -606,7 +606,9 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeSeen { .. }
             | ReviewEvent::ChangeMarkedUnseen { .. }
             | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::ChangeReviewed { .. }
             | ReviewEvent::ThreadsAnswered { .. }
+            | ReviewEvent::LastVerdictChanged { .. }
             | ReviewEvent::FileMarkedUnviewed { .. },
         ) => {}
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
@@ -894,6 +896,7 @@ pub(crate) mod tests {
     impl<S: ReviewStores + 'static> ReviewContext for Memory<S> {
         type Rows = MemoryRows;
         type Forge = MemoryFeed;
+        type Merging = MemoryFeed;
         type Clones = MemoryClones;
         type Stores = S;
 
@@ -911,6 +914,10 @@ pub(crate) mod tests {
 
         fn forges(&self) -> &BTreeMap<ForgeHost, Titled<MemoryFeed>> {
             &self.forges
+        }
+
+        fn merging(&self, host: &ForgeHost) -> Option<&MemoryFeed> {
+            self.forges.get(host).map(|forge| &forge.source)
         }
     }
 
@@ -2254,6 +2261,7 @@ pub(crate) mod tests {
             order,
             conversation: Some("7c41e0b2".to_owned()),
             event,
+            wants: None,
         };
         let became = |status| AgentEvent::Became {
             status,
@@ -2365,6 +2373,7 @@ pub(crate) mod tests {
                 order,
                 conversation: Some(conversation()),
                 event,
+                wants: None,
             };
             served.sessions.report_agent(report).await.unwrap().unwrap();
         };
@@ -2524,6 +2533,7 @@ pub(crate) mod tests {
             at: nine(),
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let works = AgentEvent::Became {
@@ -2646,6 +2656,7 @@ pub(crate) mod tests {
                 at: nine(),
                 order,
                 conversation: None,
+                wants: None,
                 event,
             };
             served.sessions.report_agent(report).await.unwrap().unwrap();
@@ -3042,6 +3053,7 @@ pub(crate) mod tests {
             at: nine(),
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let works = komrade_sessions_client::AgentEvent::Became {

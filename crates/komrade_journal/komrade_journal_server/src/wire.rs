@@ -129,6 +129,14 @@ fn kind(kind: &core::Kind) -> api::Kind {
             to: to.clone(),
         },
         core::Kind::ChangeLeft => api::Kind::ChangeLeft,
+        core::Kind::VerdictGiven { review, verdict } => api::Kind::VerdictGiven {
+            review: review.0,
+            verdict: match verdict {
+                core::Verdict::Comment => api::Verdict::Comment,
+                core::Verdict::Approve => api::Verdict::Approve,
+                core::Verdict::RequestChanges => api::Verdict::RequestChanges,
+            },
+        },
         core::Kind::PullRequestChanged { number, became } => api::Kind::PullRequestChanged {
             pull_request: *number,
             became: pull_request(became),
@@ -313,6 +321,16 @@ mod tests {
         for (said, expected) in [
             (core::Kind::ChangeAppeared, api::Kind::ChangeAppeared),
             (core::Kind::ChangeLeft, api::Kind::ChangeLeft),
+            (
+                core::Kind::VerdictGiven {
+                    review: core::ReviewNumber(2),
+                    verdict: core::Verdict::RequestChanges,
+                },
+                api::Kind::VerdictGiven {
+                    review: 2,
+                    verdict: api::Verdict::RequestChanges,
+                },
+            ),
             (core::Kind::WorkspacePlaced, api::Kind::WorkspacePlaced),
             (core::Kind::WorkspaceAdopted, api::Kind::WorkspaceAdopted),
             (core::Kind::WorkspaceArchived, api::Kind::WorkspaceArchived),

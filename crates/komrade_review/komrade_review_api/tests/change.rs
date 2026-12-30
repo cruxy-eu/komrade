@@ -5,9 +5,10 @@ use komrade_control_api::{Revision, RunId, Snapshot, StreamMessage, Subject};
 use komrade_review_api::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Checks, Columns,
     Commit, Concern, ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead,
-    FilesMarked, HeadAt, Heads, HeadsNow, LineRange, Place, PullRequest, PullRequestContent,
-    ReadState, Review, SinceSeen, Sits, Source, SourceStatus, Span, StackPlace, Stands, ThreadNow,
-    Threads, Timestamp, Unread,
+    FilesMarked, HeadAt, Heads, HeadsNow, LastVerdict, LineRange, Place, PullRequest,
+    PullRequestContent, ReadState, Review, SinceSeen, SinceVerdict, Sits, Source, SourceStatus,
+    Span, StackPlace, StackedChange, StackedPullRequest, Stands, ThreadNow, Threads, Timestamp,
+    Unread, Verdict,
 };
 use serde_json::{Value, json};
 
@@ -68,6 +69,25 @@ fn summary() -> ChangeSummary {
             size: 2,
             id: None,
         }),
+        stack_changes: vec![
+            StackedChange {
+                branch: "feature/one".into(),
+                pull_request: Some(StackedPullRequest {
+                    number: 1,
+                    title: "the change of feature/one".into(),
+                    draft: true,
+                    checks: Some(Checks {
+                        passed: 3,
+                        failed: 0,
+                        running: 1,
+                    }),
+                }),
+            },
+            StackedChange {
+                branch: "feature/two".into(),
+                pull_request: None,
+            },
+        ],
         forge: Some(Source {
             id: "example.com".into(),
             title: "Example".into(),
@@ -91,6 +111,15 @@ fn summary_json() -> Value {
             "concern": "opened-by-me",
         },
         "stack": { "position": 1, "size": 2, "id": null },
+        "stack_changes": [
+            { "branch": "feature/one", "pull_request": {
+                "number": 1,
+                "title": "the change of feature/one",
+                "draft": true,
+                "checks": { "passed": 3, "failed": 0, "running": 1 },
+            } },
+            { "branch": "feature/two", "pull_request": null },
+        ],
         "forge": {
             "id": "example.com",
             "title": "Example",
@@ -117,6 +146,7 @@ fn heads_json() -> Value {
 /// The commits and the files of the change at [`HEAD`]: one commit, which moved one file.
 fn files() -> ChangeFiles {
     ChangeFiles::Ready(FilesAtHead {
+        fetched_at: None,
         head: HEAD.into(),
         base: MERGE_BASE.into(),
         commits: vec![Commit {
@@ -273,6 +303,7 @@ fn a_snapshot_holds_what_the_inbox_says_of_the_change_as_keys_of_its_own() {
             state: Some(ReadState::Unread {
                 new: Some(NEW_COMMITS),
             }),
+            last_verdict: None,
             files: files(),
             threads: threads(),
         },
@@ -313,6 +344,7 @@ fn a_change_with_no_pull_request_and_no_forge_says_so_with_nulls() {
             "base": null,
             "pull_request": null,
             "stack": null,
+            "stack_changes": [],
             "forge": null,
             "content": { "state": "no-pull-request", "last": null },
             "heads": { "local": null, "pushed": null },
@@ -343,6 +375,10 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
     assert_eq!(
         files_changed(ChangeFiles::NoPullRequest),
         json!({ "change": "files-changed", "state": "no-pull-request" })
+    );
+    assert_eq!(
+        files_changed(ChangeFiles::NoBase { head: HEAD.into() }),
+        json!({ "change": "files-changed", "state": "no-base", "head": HEAD })
     );
     let reasons = [
         (FetchFailure::Unreachable, "unreachable"),
@@ -382,6 +418,7 @@ fn how_i_stand_with_the_files_of_a_head_comes_without_them_and_replaces_what_was
     };
     let marked = |head: &str, base: &str| {
         ContentChange::FilesMarked(FilesMarked {
+            fetched_at: None,
             head: head.into(),
             base: base.into(),
             marks: marks.clone(),
@@ -417,12 +454,20 @@ fn how_i_stand_with_the_files_of_a_head_comes_without_them_and_replaces_what_was
             "viewed": [],
         })
     );
+    let at_a_moment = said(ContentChange::FilesMarked(FilesMarked {
+        head: HEAD.into(),
+        base: MERGE_BASE.into(),
+        fetched_at: Some("2026-11-28T09:14:02Z".parse().unwrap()),
+        marks: FileMarks::default(),
+    }));
+    assert_eq!(at_a_moment["fetched_at"], "2026-11-28T09:14:02Z");
     let all_new = [
         (SinceSeen::NeverSeen, "never-seen"),
         (SinceSeen::Lost, "lost"),
     ];
     for (since, word) in all_new {
         let marked = FilesMarked {
+            fetched_at: None,
             head: HEAD.into(),
             base: MERGE_BASE.into(),
             marks: FileMarks {
@@ -485,6 +530,15 @@ fn what_became_of_a_file_is_named_in_words_and_only_a_moved_or_copied_one_has_an
     );
 }
 
+fn last_verdict() -> LastVerdict {
+    LastVerdict {
+        verdict: Verdict::Approve,
+        head: "1".repeat(40),
+        at: "2026-11-30T09:00:00Z".parse().unwrap(),
+        since: SinceVerdict::Nothing,
+    }
+}
+
 #[test]
 fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
     let pull_request_changed: ChangeMessage = StreamMessage::Change(komrade_control_api::Change {
@@ -500,6 +554,7 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         change: ContentChange::HeadsChanged(HeadsNow {
             heads: heads(),
             state: Some(ReadState::Read),
+            last_verdict: Some(last_verdict()),
         }),
     });
 
@@ -520,9 +575,41 @@ fn a_change_of_the_stream_says_what_one_part_is_now_or_that_the_change_left() {
         json!({
             "message": "change",
             "revision": 6,
-            "change": { "change": "heads-changed", "heads": heads_json(), "state": "read" },
+            "change": {
+                "change": "heads-changed",
+                "heads": heads_json(),
+                "state": "read",
+                "last_verdict": {
+                    "verdict": "approve",
+                    "head": last_verdict().head,
+                    "at": last_verdict().at,
+                    "since": "nothing",
+                },
+            },
         })
     );
+}
+
+#[test]
+fn a_last_verdict_in_words_that_a_client_does_not_know_is_missing_and_the_rest_is_read() {
+    let known = json!({
+        "verdict": "approve",
+        "head": last_verdict().head,
+        "at": last_verdict().at,
+        "since": "nothing",
+    });
+    let read = |last: &serde_json::Value| {
+        let json = json!({ "heads": heads_json(), "state": "read", "last_verdict": last });
+        let now: HeadsNow = serde_json::from_value(json).unwrap();
+        assert_eq!((now.heads, now.state), (heads(), Some(ReadState::Read)));
+        now.last_verdict
+    };
+    assert_eq!(read(&known), Some(last_verdict()));
+    for (key, word) in [("verdict", "dismiss"), ("since", "a-new-base")] {
+        let mut later = known.clone();
+        later[key] = word.into();
+        assert_eq!(read(&later), None, "{key}");
+    }
 }
 
 #[test]
@@ -534,6 +621,7 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
     content.apply(ContentChange::HeadsChanged(HeadsNow {
         heads: heads(),
         state: Some(ReadState::Read),
+        last_verdict: Some(last_verdict()),
     }));
     content.apply(ContentChange::ThreadsChanged { threads: threads() });
     let whole = ChangeContent {
@@ -541,6 +629,7 @@ fn applying_a_change_replaces_its_part_and_a_change_that_left_holds_nothing() {
         content: PullRequestContent::default(),
         heads: heads(),
         state: Some(ReadState::Read),
+        last_verdict: Some(last_verdict()),
         files: files(),
         threads: threads(),
     };
