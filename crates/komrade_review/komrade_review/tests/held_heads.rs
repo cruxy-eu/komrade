@@ -8,8 +8,8 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange, Input,
-    LoadedChangeMarks, Looked, Output, Request, Review, Ticket,
+    BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange,
+    Input, LoadedChangeMarks, Looked, Output, Request, Review, Ticket,
 };
 
 const MERGE_BASE: &str = "0000000000000000000000000000000000000000";
@@ -120,6 +120,7 @@ fn heads_that_no_mark_names_and_no_change_is_at_go_and_all_others_stay() {
         which: ChangeHead::Pushed,
         against: BranchName::new("main").unwrap(),
         range: range(&seen),
+        base: BaseRead::Done,
         diff: ChangeDiff {
             commits: Vec::new(),
             patch: String::new(),

@@ -12,11 +12,11 @@ use std::collections::BTreeMap;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError,
-    CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Input,
-    KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Resolver, Review, ReviewConfig,
-    ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind, Stands,
-    TakeError, Thread, ThreadId, Ticket,
+    BaseRead, BranchName, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate,
+    CommentError, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf,
+    Input, KeptReviewLog, Looked, NamedThread, Output, ReadError, Request, Resolver, Review,
+    ReviewConfig, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp,
+    StampKind, Stands, TakeError, Thread, ThreadId, Ticket,
 };
 use komrade_review_diff::{LineRange, Placed, Sided, Span};
 
@@ -255,6 +255,7 @@ impl Desk {
             which,
             against: BranchName::new("main").unwrap(),
             range: range(head),
+            base: BaseRead::Done,
             diff,
             counted: None,
         });

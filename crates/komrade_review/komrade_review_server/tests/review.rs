@@ -20,7 +20,9 @@ use komrade_review::{
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
-use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores};
+use komrade_review_memory::{
+    AnotherFetch, MemoryClones, MemoryFeed, MemoryHead, MemoryRows, MemoryStores,
+};
 use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer, Titled, Upkeep};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
@@ -1537,6 +1539,31 @@ mod changes {
         assert_eq!(files.base, MERGE_BASE);
         assert_eq!(files.files[0].patch, patch(LOCAL_HEAD));
         assert_eq!(follower.content.summary.pull_request, None);
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn a_local_head_that_is_there_shows_its_files_while_another_fetch_is_on_its_way() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), []);
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        clones.fetch_another(AnotherFetch::OnItsWay);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let there = |it: &ChangeFollower| ready_at(it, LOCAL_HEAD).is_some();
+        follower.until(there).await;
+        let files = ready_at(&follower, LOCAL_HEAD).expect("they are ready");
+        assert_eq!(files.fetched_at, None, "its base was not read yet");
+
+        clones.fetch_another(AnotherFetch::None);
+        let read = |it: &ChangeFollower| {
+            ready_at(it, LOCAL_HEAD).is_some_and(|files| files.fetched_at.is_some())
+        };
+        follower.until(read).await;
         served.server.stop().await;
     }
 

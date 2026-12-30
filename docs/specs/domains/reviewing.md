@@ -164,7 +164,7 @@ The content of a change is everything about it that the inbox leaves out.
 - **What could not be fetched ahead is asked for again after a minute, and then ever longer apart**, up to an hour, whatever is delivered meanwhile.
   Once the head is there, that begins anew.
   When I open the change its head is asked for at once.
-- **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most, and for none when its pushed head is there.
+- **One head of a repository is fetched ahead at a time**, so a change that I open meanwhile waits for one at most, and for none when its head is there.
 - **Fetching ahead reads no diff.**
   The commits are in the clone, and [counted](#read-mark) from the read mark.
   The diff is read when I open the change.

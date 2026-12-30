@@ -3,12 +3,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use exn::OptionExt;
+use exn::{OptionExt, ResultExt};
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, CommitId, CommitRange, CommitsSince, FetchError, FileAtHead, HeadToFetch,
-    ReadError,
+    BaseRead, ChangeDiff, ChangeHead, Clones, CommitId, CommitRange, CommitsSince, FetchError,
+    FetchedHead, FileAtHead, HeadToFetch, ReadError,
 };
+use tokio::sync::watch;
 
 /// One head that the clones in memory hold: the commits that make its change, and what they change.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +37,16 @@ pub struct MemoryClones {
     files: Arc<Mutex<BTreeMap<FileAt, FileAtHead>>>,
     /// Every head that they were to fetch, also one that they do not have.
     fetches: Arc<Mutex<Vec<CommitId>>>,
+    another_fetch: Arc<watch::Sender<AnotherFetch>>,
+}
+
+/// Whether a fetch of something else is on its way into the clones.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AnotherFetch {
+    #[default]
+    None,
+    /// A local head that the clones hold is there with its base unread, and whoever asks for one again waits.
+    OnItsWay,
 }
 
 impl MemoryClones {
@@ -83,6 +94,11 @@ impl MemoryClones {
             .insert(at, file);
     }
 
+    /// Whether something else is being fetched from now on.
+    pub fn fetch_another(&self, another: AnotherFetch) {
+        self.another_fetch.send_replace(another);
+    }
+
     /// Every head that they were to fetch, in the order in which they were asked.
     pub fn fetches(&self) -> Vec<CommitId> {
         let fetches = self.fetches.lock();
@@ -104,7 +120,7 @@ impl MemoryClones {
 }
 
 impl Clones for MemoryClones {
-    async fn fetch(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+    async fn fetch(&self, head: &HeadToFetch) -> exn::Result<FetchedHead, FetchError> {
         self.fetches
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -113,11 +129,21 @@ impl Clones for MemoryClones {
             .held(&head.repository, &head.head)
             .ok_or_raise(|| FetchError::Unreachable)?;
         self.keep((held.repository, held.range.head.clone()));
-        Ok(held.range)
+        let another = *self.another_fetch.borrow();
+        Ok(FetchedHead {
+            range: held.range,
+            base: match (head.which, another) {
+                (ChangeHead::Local, AnotherFetch::OnItsWay) => BaseRead::Waits,
+                (ChangeHead::Local, AnotherFetch::None) | (ChangeHead::Pushed, _) => BaseRead::Done,
+            },
+        })
     }
 
     async fn fetch_again(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
-        self.fetch(head).await
+        let mut another = self.another_fetch.subscribe();
+        let ended = another.wait_for(|it| *it == AnotherFetch::None).await;
+        ended.or_raise(|| FetchError::Failed)?;
+        Ok(self.fetch(head).await?.range)
     }
 
     async fn held(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
@@ -252,7 +278,8 @@ mod tests {
     async fn a_head_that_is_held_is_there_with_its_diff() {
         let clones = MemoryClones::new([head()]);
 
-        let range = clones.fetch(&wanted(commit("b"))).await.expect("held");
+        let fetched = clones.fetch(&wanted(commit("b"))).await.expect("held");
+        let range = fetched.range;
         let diff = clones.read(&repository(), &range).await.expect("read");
 
         assert_eq!(range, head().range);
@@ -270,10 +297,8 @@ mod tests {
         assert_eq!(*error, FetchError::Unreachable);
 
         clones.hold(head());
-        assert_eq!(
-            clones.fetch(&wanted(commit("b"))).await.expect("held"),
-            head().range
-        );
+        let fetched = clones.fetch(&wanted(commit("b"))).await.expect("held");
+        assert_eq!(fetched.range, head().range);
     }
 
     #[tokio::test]
