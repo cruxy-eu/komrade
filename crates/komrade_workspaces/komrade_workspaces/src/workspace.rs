@@ -48,6 +48,25 @@ pub struct Workspace {
     pub unfinished: Option<Unfinished>,
 }
 
+/// Everything of a [`Workspace`] as a store kept it, for [`Workspace::restore`]. Each field is the one of that name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceParts {
+    pub metadata: ObjectMeta,
+    pub address: WorkspaceAddress,
+    pub placed_at: Option<DateTime<Utc>>,
+    pub machine: MachineName,
+    pub directory: WorkspaceDir,
+    pub layout: Layout,
+    pub title: String,
+    pub prompt: Option<String>,
+    pub placement: Placement,
+    pub parent: Option<WorkspaceAddress>,
+    pub first_session: Option<FirstSession>,
+    pub repositories: Vec<WorkspaceRepository>,
+    pub archived_at: Option<DateTime<Utc>>,
+    pub unfinished: Option<Unfinished>,
+}
+
 /// What the directory of a workspace is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Layout {
@@ -96,6 +115,42 @@ pub enum FirstSession {
 pub const WORKTREES: &str = "komrade.io/worktrees";
 
 impl Workspace {
+    /// The workspace again, from what a store kept of it.
+    pub fn restore(parts: WorkspaceParts) -> Self {
+        let WorkspaceParts {
+            metadata,
+            address,
+            placed_at,
+            machine,
+            directory,
+            layout,
+            title,
+            prompt,
+            placement,
+            parent,
+            first_session,
+            repositories,
+            archived_at,
+            unfinished,
+        } = parts;
+        Self {
+            metadata,
+            address,
+            placed_at,
+            machine,
+            directory,
+            layout,
+            title,
+            prompt,
+            placement,
+            parent,
+            first_session,
+            repositories,
+            archived_at,
+            unfinished,
+        }
+    }
+
     /// The metadata of a workspace that has worktrees.
     pub fn with_worktrees() -> ObjectMeta {
         let mut metadata = ObjectMeta::default();
