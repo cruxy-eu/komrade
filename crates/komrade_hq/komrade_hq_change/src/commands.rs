@@ -1,6 +1,7 @@
 //! The commands of a change by their names, with their keys, and what the palette offers of them.
 
-use komrade_hq_shell::{Group, Kind, Named, Offer, Page, Symbol, Then, Zoom};
+use komrade_hq_shell::{Focus, Group, Kind, Named, Offer, Page, Symbol, Then, Zoom, command_for};
+use komrade_review_api::StampKind;
 
 use crate::options::FileTree;
 use crate::state::{ChangeCommand, ChangeState};
@@ -120,6 +121,70 @@ pub const COMMANDS: &[Named<ChangeCommand, ChangeState>] = &[
     )
     .with_keys("⌘A", &["cmd-a"]),
 ];
+
+/// The commands of the stamps. Their letters are theirs while a line is marked or code is selected, and do what they do
+/// anywhere else at any other time, so they are a table of their own.
+pub const STAMPS: &[Named<ChangeCommand, ChangeState>] = &[
+    stamp("Stamp: why?", StampKind::Why, "W", &["w"]),
+    stamp("Stamp: test", StampKind::Test, "T", &["t"]),
+    stamp("Stamp: keep", StampKind::Keep, "K", &["k"]),
+    stamp("Stamp: rename", StampKind::Rename, "R", &["r"]),
+    stamp("Stamp: bad", StampKind::Bad, "B", &["b"]),
+    stamp("Stamp: overdone", StampKind::Overdone, "O", &["o"]),
+    stamp("Stamp: delete", StampKind::Delete, "D", &["d"]),
+    stamp("Stamp: move", StampKind::Move, "M", &["m"]),
+    stamp("Stamp: prove it", StampKind::ProveIt, "P", &["p"]),
+    Named::new(
+        "Take the stamp off",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::TakeOff,
+        ChangeState::has_the_letters,
+    )
+    .with_keys("U ⌫", &["u", "backspace"]),
+    Named::new(
+        "Write my own words on the code",
+        Group::Changes,
+        Kind::Acts,
+        ChangeCommand::WriteWords,
+        ChangeState::has_the_letters,
+    )
+    .with_keys("C", &["c"]),
+];
+
+const fn stamp(
+    name: &'static str,
+    kind: StampKind,
+    caps: &'static str,
+    keys: &'static [&'static str],
+) -> Named<ChangeCommand, ChangeState> {
+    let command = ChangeCommand::Stamp { kind };
+    Named::new(
+        name,
+        Group::Changes,
+        Kind::Acts,
+        command,
+        ChangeState::has_the_letters,
+    )
+    .with_keys(caps, keys)
+}
+
+/// The command that `key` runs while the letters are those of the stamps.
+pub(crate) fn of_the_stamps(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "escape" => Some(ChangeCommand::EndSelection),
+        key => command_for(STAMPS, key, Focus::Tab),
+    }
+}
+
+/// The command that `key` runs in the field for my own words.
+pub(crate) fn in_the_field(key: &str) -> Option<ChangeCommand> {
+    match key {
+        "enter" => Some(ChangeCommand::KeepWords),
+        "escape" => Some(ChangeCommand::LeaveWords),
+        _ => None,
+    }
+}
 
 /// What the window shows of the files of the change, while it shows some.
 fn files(change: &ChangeState) -> Option<&FilesView> {

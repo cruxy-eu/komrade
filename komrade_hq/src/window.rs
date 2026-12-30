@@ -265,6 +265,7 @@ impl HqWindow {
         let inbox = InboxPane::new(window, cx);
         let mail = MailPane::new(window, cx);
         let questions = QuestionsPane::new(window, cx);
+        let change = ChangePane::new(window, cx);
         let palette = PalettePane::new(window, cx);
         let start = StartPane::new(window, cx);
         let this = cx.weak_entity();
@@ -278,6 +279,7 @@ impl HqWindow {
             cx.subscribe_in(mail.field(), window, Self::mail_search_changed),
             cx.subscribe_in(mail.reply_field(), window, Self::mail_reply_changed),
             cx.subscribe_in(questions.field(), window, Self::own_words_changed),
+            cx.subscribe_in(change.field(), window, Self::words_on_the_code_changed),
             cx.subscribe_in(palette.field(), window, Self::palette_changed),
             cx.observe_window_activation(window, |this, window, cx| {
                 let input = match window.is_window_active() {
@@ -346,7 +348,7 @@ impl HqWindow {
             inbox,
             mail,
             questions,
-            change: ChangePane::new(),
+            change,
             terminal: TerminalPane::new(native_key::typed_now, window, cx),
             palette,
             start,
@@ -647,6 +649,7 @@ impl HqWindow {
         self.inbox.show(view.inbox, window, cx);
         self.mail.show(view.mail, window, cx);
         self.questions.show(view.questions, window, cx);
+        self.change.show_words(view.change, window, cx);
         if let Some(palette) = view.palette {
             self.palette.show(palette, window, cx);
         }
@@ -675,6 +678,11 @@ impl HqWindow {
             Focus::TextInPlace if matches!(view.front, Screen::Questions | Screen::Briefing) => {
                 if !self.questions.has_the_keys(window) {
                     self.questions.take_the_keys(window, cx);
+                }
+            }
+            Focus::TextInPlace if view.front == Screen::Workspace => {
+                if !self.change.has_the_keys(window) {
+                    self.change.take_the_keys(window, cx);
                 }
             }
             Focus::TextInPlace if !self.mail.has_the_keys(view.mail, window, cx) => {
@@ -891,6 +899,24 @@ impl HqWindow {
         let command = self.questions.command_of(event, view.questions, window, cx);
         if let Some(command) = command {
             self.command(Command::Questions(command), window, cx);
+        }
+    }
+
+    /// The field for my words on the code changed, or the keys left it.
+    fn words_on_the_code_changed(
+        &mut self,
+        _: &Entity<TextareaState>,
+        event: &InputEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = self.hq.view();
+        if view.focus == Focus::Menu {
+            return;
+        }
+        let command = self.change.command_of(event, view.change, window, cx);
+        if let Some(command) = command {
+            self.command(Command::Change(command), window, cx);
         }
     }
 
@@ -1159,7 +1185,10 @@ impl Render for HqWindow {
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .capture_any_mouse_down(pressed_in(TabCommand::EnterPane(pane.id)))
+                        // A press in the field for my words leaves the keys there, and one next to it takes them out.
+                        .when(!(pane.is_mine && view.focus == Focus::TextInPlace), |it| {
+                            it.capture_any_mouse_down(pressed_in(TabCommand::EnterPane(pane.id)))
+                        })
                         .child(shown_in(pane)),
                 )
         };
@@ -2402,6 +2431,195 @@ mod tests {
         assert_eq!(fold(&mut cx), Fold::Expanded);
         click(&mut cx, head.center(), 1);
         assert_eq!(fold(&mut cx), Fold::Collapsed);
+    }
+
+    /// Changes with `Cargo.toml` alone, in one column.
+    fn with_the_code(cx: &mut TestAppContext) -> (Entity<HqWindow>, VisualTestContext) {
+        use komrade_hq_change::{ChangeCommand, DiffStyle};
+
+        let (hq, mut cx) = window(cx);
+        cx.simulate_resize(size(px(1440.), px(900.)));
+        cx.simulate_keystrokes("cmd-shift-d");
+        let path = komrade_hq_shell::FilePath::new("Cargo.toml");
+        let style = DiffStyle::Unified;
+        for command in [
+            ChangeCommand::SelectFile { path },
+            ChangeCommand::LayOut { style },
+        ] {
+            cx.update(|window, cx| {
+                hq.update(cx, |hq, cx| {
+                    hq.command(Command::Change(command), window, cx)
+                });
+            });
+            cx.run_until_parked();
+        }
+        (hq, cx)
+    }
+
+    /// The files of the change that `hq` shows.
+    fn files_in(hq: &Entity<HqWindow>, cx: &mut VisualTestContext) -> komrade_hq_change::FilesView {
+        cx.run_until_parked();
+        cx.update(|_, cx| match hq.read(cx).hq.view().change {
+            komrade_hq_change::ChangeView::Files(files) => (**files).clone(),
+            other => panic!("the files of a change, and not {other:?}"),
+        })
+    }
+
+    #[gpui::test]
+    fn a_click_marks_its_line_until_one_below_the_code_and_only_a_longer_move_is_a_drag(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let (left, no_keys) = (MouseButton::Left, gpui::Modifiers::default());
+        let numbers = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        let selected = |cx: &mut VisualTestContext| {
+            let selection = files_in(&hq, cx).selection;
+            selection.map(|it| (it.rows(), it.is_empty()))
+        };
+
+        click(&mut cx, numbers.center(), 1);
+        assert_eq!(selected(&mut cx), Some((5..6, true)));
+        assert!(cx.debug_bounds("marked").is_some());
+
+        let in_the_code = point(numbers.right() + px(60.), numbers.center().y);
+        for (by, is_a_click) in [(3., true), (40., false)] {
+            cx.simulate_mouse_down(in_the_code, left, no_keys);
+            cx.run_until_parked();
+            let to = in_the_code + point(px(by), px(0.));
+            cx.simulate_mouse_move(to, left, no_keys);
+            cx.simulate_mouse_up(to, left, no_keys);
+            assert_eq!(selected(&mut cx), Some((5..6, is_a_click)), "{by}");
+        }
+
+        let another = cx.debug_bounds("numbers:2").expect("it is drawn");
+        cx.simulate_event(MouseDownEvent {
+            button: left,
+            position: another.center(),
+            modifiers: no_keys,
+            click_count: 1,
+            first_mouse: true,
+        });
+        assert_eq!(
+            selected(&mut cx),
+            Some((5..6, false)),
+            "it brings the window to the front"
+        );
+
+        let last = cx.debug_bounds("numbers:18").expect("the last line");
+        click(&mut cx, point(in_the_code.x, last.bottom() + px(30.)), 1);
+        assert_eq!(selected(&mut cx), None);
+    }
+
+    #[gpui::test]
+    fn i_write_words_next_to_the_code_and_a_press_in_their_field_leaves_the_keys_there(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let focus = |cx: &mut VisualTestContext| cx.update(|_, cx| hq.read(cx).hq.focus());
+        let words_of_the_line = |cx: &mut VisualTestContext| {
+            let files = files_in(&hq, cx);
+            let of_the_line = files.stamps.iter().find(|it| {
+                let is_there = it.place.new.is_some_and(|span| span.start == 5);
+                it.path.as_str() == "Cargo.toml" && is_there
+            });
+            let words = of_the_line.and_then(|it| it.words.clone());
+            words.map(|words| words.as_str().to_owned())
+        };
+        let line = cx.debug_bounds("numbers:5").expect("the line is drawn");
+        click(&mut cx, line.center(), 1);
+        cx.simulate_keystrokes("b c");
+        cx.run_until_parked();
+        assert_eq!(focus(&mut cx), Focus::TextInPlace);
+        cx.simulate_input("too");
+        let field = cx.debug_bounds("my-words").expect("the field is drawn");
+        assert!(field.top() >= line.bottom(), "never over the line");
+        click(
+            &mut cx,
+            point(field.right() - px(20.), field.top() + px(18.)),
+            1,
+        );
+        assert_eq!(focus(&mut cx), Focus::TextInPlace);
+        cx.simulate_input(" long");
+        cx.simulate_keystrokes("enter");
+        assert_eq!(words_of_the_line(&mut cx).as_deref(), Some("too long"));
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        assert!(cx.debug_bounds("my-words").is_none());
+
+        cx.simulate_keystrokes("c");
+        cx.simulate_input(" by far");
+        // A press elsewhere on the code keeps them.
+        let another = cx.debug_bounds("numbers:2").expect("it is drawn");
+        click(&mut cx, another.center(), 1);
+        assert_eq!(
+            words_of_the_line(&mut cx).as_deref(),
+            Some("too long by far")
+        );
+        assert_eq!(focus(&mut cx), Focus::Tab);
+        let selection = files_in(&hq, &mut cx).selection;
+        assert_eq!(
+            selection.map(|it| it.rows()),
+            Some(2..3),
+            "that line is marked"
+        );
+    }
+
+    #[gpui::test]
+    fn the_word_of_a_stamp_is_in_sight_on_a_line_that_is_too_long_for_the_window(
+        cx: &mut TestAppContext,
+    ) {
+        use komrade_hq_change::ChangeCommand;
+
+        let (hq, mut cx) = with_the_code(cx);
+        let width = px(1000.);
+        cx.simulate_resize(size(width, px(900.)));
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let word = cx.debug_bounds("word:7").expect("it is drawn");
+        assert!(word.size.width > px(20.));
+        assert!(word.right() <= width, "it ends at {:?}", word.right());
+    }
+
+    #[gpui::test]
+    fn the_field_for_my_words_is_over_a_line_at_the_bottom_of_the_window(cx: &mut TestAppContext) {
+        let (_, mut cx) = with_the_code(cx);
+        cx.simulate_resize(size(px(1440.), px(420.)));
+        cx.run_until_parked();
+        // The last one may be cut by the edge.
+        let rows = (0..19).rev();
+        let mut drawn = rows.filter_map(|row| {
+            let name: &'static str = format!("numbers:{row}").leak();
+            cx.debug_bounds(name)
+        });
+        let line = drawn.nth(1).expect("some lines are drawn");
+        click(&mut cx, line.center(), 1);
+        cx.simulate_keystrokes("c");
+        cx.run_until_parked();
+        let field = cx.debug_bounds("my-words").expect("the field is drawn");
+        assert!(field.bottom() <= line.top(), "{field:?} over {line:?}");
+    }
+
+    #[gpui::test]
+    fn a_click_on_the_word_of_a_stamp_or_on_its_letter_selects_what_it_is_on(
+        cx: &mut TestAppContext,
+    ) {
+        let (hq, mut cx) = with_the_code(cx);
+        let selected = |cx: &mut VisualTestContext| files_in(&hq, cx).selection;
+        // Why? on the version, and words of mine on a line below it.
+        let word = cx.debug_bounds("word:1").expect("it is drawn");
+        click(&mut cx, word.center(), 1);
+        let part = selected(&mut cx).expect("the version");
+        assert_eq!((part.rows(), part.is_empty()), (11..12, false));
+
+        let letter = cx.debug_bounds("letter:2").expect("it is drawn");
+        click(&mut cx, letter.center(), 1);
+        let line = selected(&mut cx).expect("the line");
+        assert_eq!((line.rows(), line.is_empty()), (17..18, true));
     }
 
     #[gpui::test]

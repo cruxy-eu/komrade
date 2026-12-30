@@ -1224,6 +1224,7 @@ I come to a file by choosing it in the tree, or by scrolling to it.
   It also ends when a file that it touches was [whole](#the-whole-of-a-file), as a push shows the diff of that again.
   It is drawn behind the code in the token `selected_code`.
   `--select 3:4..12:10`, or `old:3:4..12:10` in two columns, selects the code before the window is drawn into an image.
+  `3:0..3:0` is a click, which [marks the line](#the-marked-line), and `--then-keys r c` presses keys after it.
   `--drag 600x20..1200x450` holds the mouse down at one point, moves it to another, and draws the window before it is let go.
 - **The window does no more work than what I look at asks for.**
   What a change does to its files is worked out once, when the files arrive: the tree, and what each file and the whole change gain and lose.
@@ -1316,9 +1317,19 @@ A click on a line of code, or on its numbers, marks that line with a thin frame.
 - **A press that moves less than 4 points is a click**, so it does not select one character.
 - **A click on a stamp selects what that stamp is on**: on the marked part of the line, its letter or its word.
   One on old and new lines marks its first line, and is changed from [the list](#the-list-of-stamps).
+  `U` on a line where a stamp is on a part, or on more, takes off nothing, and a toast says so.
+- **The word of a stamp comes after the code of its line.**
+  Where the line is too long for the window the word stays in sight at the edge, until I scroll the code sideways.
 - **A click that closes the ring or brings the window to the front marks nothing**, and one below the code ends what was there.
 - **No key moves the mark.**
 - **A stamp on a place that is out of sight brings it into sight.**
+
+`C` opens a field for my words next to the code, under it or over it, and never on it, with the words that are there.
+
+- *Assumed*: **`⏎` keeps them, `⇧⏎` starts a new line, and `esc` leaves them as they were.**
+  Without any words left, the old ones go, and the stamp stays.
+- **They are kept when I go elsewhere**, with a click or to another tab or file.
+- **When komrade could not keep them, a toast says why and has a button that copies them**, also when a push changed the code under them, or the stamp there was sent, while I wrote.
 
 ### The keys of the stamps
 
@@ -1392,6 +1403,8 @@ It is one thin band with eight icons and their keys, and the word is there only 
 
 - **A stamp on a part of a line has a mark under that part**, in its colour, and its line has none.
 - **A stamp on lines has a bar at the numbers**, with its letter in a square at the first line.
+  The square is where that line has no number, or in the place of its number.
+- *Assumed*: **the colour says what it asks for**: orange for a change, blue for an answer, green for Keep, and the accent for words alone, whose letter is `C`.
 - **The word of each stamp is at the end of its line**, with the part it is on and my words.
   In a long line that can be out of sight; the mark is not, and the list has them all.
 - **A [click on a stamp](#the-marked-line) chooses it**, the smallest one when one is inside another.
