@@ -27,7 +27,7 @@ use crate::commands::{self, COMMANDS};
 use crate::ending::{
     self, EndOutcome, Endings, QUESTION_KEYS, QuestionCommand, QuestionView, Toward, WorkspaceEnd,
 };
-use crate::homes::{Homes, Settling};
+use crate::homes::{ChangesThere, Homes, Settling};
 use crate::offers;
 use crate::sessions::Sessions;
 use crate::signs::RollUps;
@@ -210,6 +210,8 @@ pub enum InboxEvent {
     /// A line of Display options is another value: the app keeps them, and follows review with the head that
     /// counts.
     DisplayOptionsChanged(DisplayOptions),
+    /// These changes left the inbox, and did not only go to another row of it.
+    ChangesGone(Vec<ChangeRef>),
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
@@ -354,6 +356,7 @@ pub struct InboxState {
     settling: Settling,
     /// The row that each session is at.
     homes: Homes,
+    changes: ChangesThere,
     /// The heading that I selected, while the keys are at one. The selected tile stays the one the window shows.
     heading: Option<HeadingId>,
     within: Within,
@@ -405,6 +408,7 @@ impl InboxState {
             left: None,
             settling: Settling::default(),
             homes: Homes::default(),
+            changes: ChangesThere::default(),
             heading: None,
             within: Within::default(),
             filter: Filter::default(),
@@ -541,6 +545,10 @@ impl InboxState {
             &self.settling,
             now,
         );
+        let gone = self.changes.follow(&self.inbox, &self.settling, now);
+        if !gone.is_empty() {
+            events.push(InboxEvent::ChangesGone(gone));
+        }
         let (view, mut selected) = view::of(self);
         let main = self.main_area(view.main.clone(), now);
         self.view = InboxView {
@@ -598,6 +606,7 @@ impl InboxState {
         let main = left.and_then(|left| self.settling.gone_at(left.at));
         main.into_iter()
             .chain(self.homes.wakes_at(&self.settling))
+            .chain(self.changes.wakes_at(&self.settling))
             .chain(self.rests_at())
             .chain(self.agents_hold_until)
             .min()

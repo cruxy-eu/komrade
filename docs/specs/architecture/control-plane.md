@@ -259,7 +259,7 @@ While the inbox has a follower, with either choice of head or on the live stream
 The read state of the inbox is worked out only for a choice of head that someone follows.
 When a change gets a follower, review reads the content of that pull request, fetches its head, and tells the feed of its forge that someone has it open.
 A local head is fetched from the git directory of my clone on the machine, which its source names.
-With no follower at all, nothing is asked and nothing is fetched.
+With no follower at all, nothing is asked and nothing is fetched, unless the daemon [keeps review current](fleet.md#active-and-idle) by itself.
 The terminal of a session needs no count: it travels to each follower for as long as the attach of that follower lives.
 
 - **The server pings every follower, and a follower answers.**
@@ -480,8 +480,8 @@ For looking at changes, in the first milestone:
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `refresh` | Asks the forge of one repository, or every forge, now. A followed change has its local head fetched again, and every source of rows [reads its rows again](../domains/changes.md#what-wakes-the-rows). | Nothing. | The repository is not known. |
-| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. | The read mark it replaced. | The change is not known. |
-| `mark-unread` | Removes the read mark. | The read mark it removed. | The change is not known. |
+| `mark-read` | Sets the [read mark](../domains/reviewing.md#read-mark) of a change to a commit: the head I had on the screen. Its `moves` says where a mark that is there may go: `anywhere`, also back, only `forward`, or only `from` the commit that it names. | The read mark that there `was` before, and where it `is` now: the same when it stayed, and `null` when there is none and it moves `from` one. | The change is not known. |
+| `mark-unread` | Removes the read mark, or only when it is at the commit that `from` names. | The read mark it removed, or `null`. | The change is not known. |
 | `check-pull-requests` | Asks the forges now how the pull request of each of some branches stands, before something is done that only a merge makes safe. | Each branch, with its pull request: `merged`, `open` or `closed` and its number, `none`, `not-answered` and why, or `no-forge`. | One is no name of a branch. |
 | `read-item-text` | Asks the forge now for the text of the pull request or the issue that has a number in a repository, for an [agent that starts on it](agents.md#starting-an-agent). Review keeps nothing of it. | The text, empty when there is none. | The repository is on a host without a forge. Nothing that can be read there has the number. The forge is switched off, and is not asked. It gave no answer within five seconds, or another reason why not. |
 | `read-file` | Reads one file whole as a `head` that review [has in its clone](../domains/changes.md#the-whole-of-one-file) has it, by its `path` there. | What is there, by its `kind`: `text` with the `text`, `binary` with its `bytes`, `too-large` with its `bytes` and the `most` that is read, `symbolic-link` with its `target`, or `submodule` with its `commit`. | `no-such-file`: that head has no file there. `not-held`: review does not have that head. `not-read`, and why. |
@@ -500,18 +500,19 @@ For reviews, in the second milestone.
 - **They share one error**, with a word for each case, because most of the cases can come of each of them.
   Beside what the table says: what I wrote could not be read, or could not be kept, and then nothing was done.
 - **A thread travels whole**, with the code that it was written on, so that `restore-comment` can hand it back after a restart of komrade.
+  Its `of_head` says at which head it was written: `pushed` or `local`.
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|
 | `add-comment` | Adds a comment to my [draft](../domains/reviewing.md#draft-review): on a part of a line, a line or a range of a file at a state, with a suggestion when it has one, or on the change as a whole. The lines can be [any of the file at that head](../domains/reviewing.md#where-a-thread-sits), also when the diff does not have them. It has a [stamp](../domains/reviewing.md#stamps), a text or both, and says whether I spoke the text. On a place that has a comment of mine that was not sent, it [changes that one or takes its place](../domains/reviewing.md#stamps). | The thread, and the comment that was there as it was before. | The change is not known. The lines or the columns are not in the file at that head, or at its base for old lines. It has no stamp and no text. |
 | `change-comment`, `delete-comment` | Changes or deletes a comment of my draft. A comment that is on its way, was sent, or is of a finished review does not change. | The comment as it was before. | The comment is not known, it is on its way or was sent, or its review is finished. |
-| `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
+| `restore-comment` | Puts back a comment that went, as it was: with its number, its thread and its anchor. One of mine on its place that was not sent goes. One that is back already as it was stays, so the same operation counts once. Undo and redo send it. | The thread, and the comment that went. | The change is not known. Its number was never handed out, or is in use. |
 | `reply` | Answers a thread. | The thread. | The thread is not known. |
 | `reopen-thread` | [Asks again](../domains/reviewing.md#stamps) for what a resolved thread asked for: with a new thread on the same place, while the old one stays resolved. Asked twice, the same. | The new thread, and the comment that was there as it was before. | The thread is not known, or is not resolved. Its file cannot be read. |
 | `resolve-thread` | Closes a thread. An agent sends it too, once it [did what a stamp asks](../domains/reviewing.md#what-an-agent-does-with-stamps). | The thread. Asked twice, the same. | The thread is not known. It was not sent. For a session: it was sent to somebody else. One that is on its way was sent, for the session that it goes to. |
 | `finish-review` | Finishes my draft with a [verdict](../domains/reviewing.md#reviews) and a text, at a state, and sets the seen mark. The review is kept by komrade, and goes nowhere else. | The revision. | The change is not known. |
 | `review-as-text` | Returns a review, a draft or a finished one, as text for a session: each comment with its file, its lines, the code it is on, its stamp and its suggestion. It reads, and changes nothing. | The text. | The change or the review is not known. |
-| `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, its files are not there or one of them cannot be read, or its request was used by the last one that ended, and then nothing was taken. |
+| `take-comments-to-send` | Takes every comment of my draft that [was not sent](../domains/reviewing.md#sending-stamps), to send them to an `address`, and puts them on their way. While some are on their way it takes nothing, and answers with those again. Without an `address` it only does that. | The request, the text and the address. | The change is not known. Nothing is there to send, or nothing but Keep. It is too long for one message, its files are not there or one of them cannot be read, or its request was used by the last one that ended, and then nothing was taken. |
 | `end-sending` | Says how the sending of a request [ended](../domains/reviewing.md#sending-stamps): `sent`, with the message of the [Walkie Talkie](../domains/walkie-talkie.md), or without one when the mail says that it was sent and is damaged, or `refused`. | The comments, as they stand now. Asked twice, the same. When one client says `refused` and another one `sent`, they were sent, and do not go again. | The change or the request is not known. Another client ended it in another way: it said `sent`, or the comments say something else or are on their way again since. |
 | `merge` | Merges the pull request of a change on its forge, with the method the repository prefers. | Nothing. | The change has no pull request. Its forge cannot merge, cannot be reached, or refused, and why. |
 
@@ -527,6 +528,7 @@ Each question has five seconds.
 One that has no answer by then is an answer for its own branches, and no error: the client says so, and I choose.
 What a forge says is kept, so the inbox shows it too.
 
+`add-comment` is refused with `other-head` when its `head` is the other head of the change, which another client looks at, and with `another-head` when the change moved on.
 `add-comment` names a stamp as `delete`, `move`, `bad`, `overdone`, `rename`, `test`, `why`, `prove-it` or `keep`.
 Review adds the sentence, so a client sends none.
 What columns count is in [where a thread sits](../domains/reviewing.md#where-a-thread-sits).
@@ -678,8 +680,8 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 | Message | Says |
 |---|---|
 | `pull-request-changed` | What the forge says of the pull request now: its summary, its description, its checks and its timeline, and how old that is. Or that the change has no pull request. |
-| `files-changed` | The commits and the files of the change at its head, with their patches and how I stand with them: what is new in them, and which I viewed. Or that its commits are on their way, or cannot be fetched, and why. For a change with no pull request, also the moment its branch was fetched. |
-| `files-marked` | How I stand now with the files that the last `files-changed` said, by their `head` and their `base`: what is new in them, and which I viewed. |
+| `files-changed` | The commits and the files of the change at its head, with their patches and how I stand with them: what is new in them, and which I viewed. Or that its commits are on their way, or cannot be fetched, and why. For a local head, also the moment it was fetched. |
+| `files-marked` | How I stand now with the files that the last `files-changed` said, by their `head` and their `base`: what is new in them, and which I viewed. And the moment that a local head was fetched. |
 | `heads-changed` | What the [heads](../domains/changes.md#heads) of the change are now, the local one and the pushed one, each with its commit and when. Beside them, and not among them, how I stand with the change for the head that the stream was followed with: `state`, and `new` when it is known, as a row of the inbox says them, and that the branch was pushed again when my read mark is no ancestor of that head. From [step 17](../plan.md#what-is-built). |
 | `threads-changed` | My threads on the change, with [step 23](../plan.md#23-reviews): where each sits now or that it is outdated, its comments with their stamps, and [how each stands](../domains/reviewing.md#stamps). Also when only a place is another one. Or that they are not read yet, or could not be read. Nothing is said of what is still being kept. |
 | `left` | The change is no longer known: no checkout has its branch, and no forge has an open pull request of it any more. |
@@ -690,7 +692,7 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 - **The stream shows the head it is followed with.**
   `unread=pushed` shows what the forge has, and `unread=local` the commits of my clone, the ones not pushed among them.
   A change that has only the other head shows that one, and a follow that names no head counts the pushed one.
-  Until [step 22](../plan.md#22-a-branch-with-no-pull-request) the files are the ones of the pushed head.
+  Two clients that follow one change with one head each are each told the files of their own.
 - **The read state is directly on the state of the change**, as `state` and `new`, beside `base`, `heads` and `pull_request`, exactly as [a row of the inbox](#the-live-state-of-the-inbox) says them.
   No object wraps it, and `heads` holds the heads alone: a change may know its heads, and a row may not.
 - **The state does not say which head counts.**
@@ -701,6 +703,8 @@ A change is known while a checkout has its branch, or a forge has an open pull r
 - **When the last follower leaves, that work stops.**
   Review keeps what it read for a bounded number of changes, so the next snapshot is there at once.
 - **A patch travels once for each head**: what is new in the files that the client holds, and a mark that I set, come as `files-marked`, which repeats nothing of them but the head and the base.
+  So does a refresh that finds the same files: `files-marked` has the new `fetched_at`.
+  And so does a [local head that did not wait](../domains/changes.md#reviews-own-clone): its files come without `fetched_at`, and with it once its base was read.
 
 A client names a change as the `branch` attachment of a row names it, with the same two keys, so it follows the change of a row without asking anything first.
 Every row that names a branch has a change to follow: a change is known without a row, and a row names a branch that a checkout has or that a pull request comes from.
@@ -736,13 +740,16 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 
   | `state` | Means | Carries |
   |---|---|---|
-  | `no-pull-request` | No forge knows a pull request of the change, so nobody names a head to read. | Nothing. |
+  | `no-pull-request` | Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has its branch at. | Nothing. |
+  | `no-base` | The change has a local head alone, and no checkout says which branch to compare it with. | The head. |
   | `fetching` | The commits of the head are on their way. | The head. |
-  | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. |
+  | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. For a local head also `fetched_at`, when review fetched it from the checkout: a pushed one is as old as what its forge said. |
   | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
-  Review asks its clones when the change gets its first follower, when its head moves while it is followed, and, for commits that are not there, when I refresh.
+  Review asks its clones when someone starts to follow the change, when the head that it shows moves while it is followed, when that head is compared with another branch, and when I refresh, since the branch that it is compared with can have moved.
+  Such a refresh leaves the files on the screen until the answer is there, and when it fails too.
+  While one is on its way, another refresh does not ask again.
 - **How I stand with the files is `since` and `viewed`**: what is new [since my last look](../domains/reviewing.md#new-since-my-last-look), and the path of each file that I [viewed](../domains/reviewing.md#viewed-mark) as it is now.
 
   | `state` of `since` | Means | Carries |

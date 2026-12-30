@@ -11,7 +11,7 @@
 //! | [`Review`] | The feature, as the types that travel for it. |
 //! | [`ReviewOperation`] | Every operation of review, as one value. |
 //! | [`Refresh`], [`RefreshError`] | The operation `refresh`, and why it failed. |
-//! | [`MarkRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
+//! | [`MarkRead`], [`MarkedRead`], [`MarkUnread`], [`MarkError`] | The operations `mark-read` and `mark-unread`, and why one failed. |
 //! | [`MarkSeen`], [`UnmarkSeen`], [`SeenMark`], [`MarkSeenError`] | The operations `mark-seen` and `unmark-seen`, the mark that each replaced, and why none was set. |
 //! | [`MarkViewed`], [`UnmarkViewed`], [`ViewState`], [`MarkViewedError`] | The operations `mark-viewed` and `unmark-viewed`, how I stood with the file before, and why one failed. |
 //! | [`CheckPullRequests`], [`CheckedBranch`], [`CheckPullRequestsError`] | The operation `check-pull-requests`, what it answers of each branch, and why it failed. |
@@ -63,11 +63,13 @@ pub use inbox::{
 };
 pub use operation::{
     BranchToCheck, CheckPullRequests, CheckPullRequestsError, CheckedBranch, CheckedPullRequest,
-    FileAtHead, FileText, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError, MarkUnread,
-    MarkViewed, MarkViewedError, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, Refresh,
-    RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen, UnmarkViewed, ViewState,
+    FileAtHead, FileText, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen, MarkSeenError,
+    MarkUnread, MarkViewed, MarkViewedError, MarkedRead, ReadFile, ReadFileError, ReadItemText,
+    ReadItemTextError, Refresh, RefreshError, Review, ReviewOperation, SeenMark, UnmarkSeen,
+    UnmarkViewed, ViewState,
 };
 pub use thread::{
-    AtBase, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span, Stamp,
-    StampKind, Stands, Thread, ThreadNow, Threads, Words, Written, WrittenLines, WrittenText,
+    AtBase, ChangeHead, Clue, CodeLines, Columns, Comment, Given, Place, ResolvedBy, Sits, Span,
+    Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Words, Written, WrittenLines,
+    WrittenText,
 };

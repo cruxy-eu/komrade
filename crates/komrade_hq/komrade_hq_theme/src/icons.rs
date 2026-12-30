@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use gpui::{AssetSource, Hsla, SharedString, Styled, Svg, px, svg};
 
-/// One icon of the mockup `docs/specs/pr-review-v2.html`.
+/// One icon of the mockup `docs/specs/pr-review-v2.html`, or one drawn like those.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     PullRequest,
@@ -66,10 +66,32 @@ pub enum Icon {
     StandsStill,
     /// Nothing waits for it.
     CanWait,
+    /// A test for it is missing.
+    Test,
+    /// It stays as it is.
+    Keep,
+    /// It needs another name.
+    Rename,
+    /// It is bad.
+    Bad,
+    /// It is more than it needs to be.
+    Overdone,
+    /// It goes.
+    Delete,
+    /// It belongs somewhere else.
+    Move,
+    /// I want to see evidence.
+    ProveIt,
+    /// Take off what is there.
+    TakeOff,
+    /// I write something myself.
+    MyWords,
+    /// I say something.
+    Voice,
 }
 
 /// Every icon, with the path it is asked for by and what it draws.
-const ICONS: [(Icon, &str, &[u8]); 37] = [
+const ICONS: [(Icon, &str, &[u8]); 48] = [
     (
         Icon::PullRequest,
         "icons/pull-request.svg",
@@ -254,6 +276,61 @@ const ICONS: [(Icon, &str, &[u8]); 37] = [
         Icon::CanWait,
         "icons/can-wait.svg",
         include_bytes!("../assets/icons/can-wait.svg"),
+    ),
+    (
+        Icon::Test,
+        "icons/test.svg",
+        include_bytes!("../assets/icons/test.svg"),
+    ),
+    (
+        Icon::Keep,
+        "icons/keep.svg",
+        include_bytes!("../assets/icons/keep.svg"),
+    ),
+    (
+        Icon::Rename,
+        "icons/rename.svg",
+        include_bytes!("../assets/icons/rename.svg"),
+    ),
+    (
+        Icon::Bad,
+        "icons/bad.svg",
+        include_bytes!("../assets/icons/bad.svg"),
+    ),
+    (
+        Icon::Overdone,
+        "icons/overdone.svg",
+        include_bytes!("../assets/icons/overdone.svg"),
+    ),
+    (
+        Icon::Delete,
+        "icons/delete.svg",
+        include_bytes!("../assets/icons/delete.svg"),
+    ),
+    (
+        Icon::Move,
+        "icons/move.svg",
+        include_bytes!("../assets/icons/move.svg"),
+    ),
+    (
+        Icon::ProveIt,
+        "icons/prove-it.svg",
+        include_bytes!("../assets/icons/prove-it.svg"),
+    ),
+    (
+        Icon::TakeOff,
+        "icons/take-off.svg",
+        include_bytes!("../assets/icons/take-off.svg"),
+    ),
+    (
+        Icon::MyWords,
+        "icons/my-words.svg",
+        include_bytes!("../assets/icons/my-words.svg"),
+    ),
+    (
+        Icon::Voice,
+        "icons/voice.svg",
+        include_bytes!("../assets/icons/voice.svg"),
     ),
 ];
 

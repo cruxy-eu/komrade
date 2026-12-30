@@ -55,7 +55,9 @@ The sketch shows the shape of the interface, not its final names.
 | `FollowersChanged` | The control server: how many follow the inbox, with any choice of head. While the daemon keeps review current with nothing open, that counts as one. |
 | `BringUpToDate`, `ForgeSwitched` | The daemon: ask every forge now, or ask one nothing from now on, or again. |
 | `ChangeFollowersChanged` | The control server: how many follow one change. |
-| `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, or why they are not there. |
+| `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, and whether its base was read for them or waits for another fetch, or why they are not there. |
+| `FetchedAhead`, `FetchAheadFailed` | Review's clones: that they have a head that nobody looks at yet, with how many commits it has past the read mark, or that they do not. |
+| `WaitedToFetchAhead` | The edge: the wait for a head that could not be fetched ahead is over. |
 | `CommitsLookedFor` | Review's clones: whether they hold the head and the base that I want as the seen mark of a change. |
 | `HeadsListed` | Review's clones: the heads that the clone of a repository keeps. |
 | `Compared` | The edge: what is new in the files of a change since its seen mark, or that its clone lost what I saw. |
@@ -77,6 +79,8 @@ The sketch shows the shape of the interface, not its final names.
 | `AskNow` | Asks the feed of one forge, by its host, at once. |
 | `ReadContent` | Asks the forge of a pull request for its part of the content. |
 | `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there: from its forge, or from the git directory of my clone for a local head. |
+| `FetchAhead` | Has review's clones [fetch a head ahead](../../domains/reviewing.md#content), of a change that nobody looks at yet, and count its commits from the read mark. Its diff is not read. One head of a repository is on its way at a time. |
+| `WaitToFetchAhead` | Has the edge wait before that head is asked for ahead again: ever longer for the same head, [up to an hour](../../domains/reviewing.md#content). |
 | `LookForCommits` | Asks review's clones whether they hold the two commits of a seen mark, with no network. |
 | `ListHeads`, `LetGoOfHeads` | Asks which heads the clone of a repository keeps, once in a run, and has it let go of [the ones that nothing needs](../../domains/changes.md#reviews-own-clone). |
 | `Compare` | Has the diff at the seen mark of a followed change read in its clone, and what is new since then worked out with `FilesAtHead::new_since`. That is a plain function of review, and whoever carries this out calls it, on a thread of its own: two diffs of a file that a tool made can take seconds, and a call never waits. |
