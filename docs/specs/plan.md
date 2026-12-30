@@ -1197,7 +1197,7 @@ Delivers:
   The content of the pull requests that were read last is kept, as many as a setting of `[review]` says.
   *Built*, as `keep_content`.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.
-  *Built in `komrade_hq_change`*: what it shows, its keys and its parts, but for the rows of the stack. It has no place on the screen yet, so nothing opens it.
+  *Built in `komrade_hq_change`*: what it shows, its keys and its parts. It has no place on the screen yet, so nothing opens it.
 - *Built.* `komrade_review_conformance` for the stores of review, all of them together, which those in memory and those of `komrade_archive_sqlite` pass.
 
 A change with no pull request has an overview with its stack, and says that no forge knows it.

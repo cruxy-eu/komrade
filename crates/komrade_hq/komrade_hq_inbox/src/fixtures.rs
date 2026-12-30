@@ -16,7 +16,7 @@ use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
     Adoption, Attachment, ChangeSummary, Checks, Concern, Group, Inbox, PullRequest, ReadState,
-    Row, Source, SourceStatus, Timestamp,
+    Row, Source, SourceStatus, StackPlace, StackedChange, StackedPullRequest, Timestamp,
 };
 use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, TerminalState,
@@ -241,7 +241,7 @@ pub struct FixtureChange {
 /// The rows of the inbox that name a change, in the order of the inbox.
 pub fn changes() -> Vec<FixtureChange> {
     let inbox = inbox();
-    arrange::every_row(&inbox)
+    let mut changes: Vec<FixtureChange> = arrange::every_row(&inbox)
         .filter_map(|row| {
             Some(FixtureChange {
                 row: RowId::new(&row.id),
@@ -249,11 +249,59 @@ pub fn changes() -> Vec<FixtureChange> {
                 summary: ChangeSummary {
                     base: row.branch().and_then(|(_, base)| base.map(str::to_owned)),
                     pull_request: row.pull_request().cloned(),
+                    stack: row.stack().map(|(position, size)| StackPlace {
+                        position,
+                        size,
+                        id: None,
+                    }),
                     ..ChangeSummary::default()
                 },
             })
         })
-        .collect()
+        .collect();
+    let stacks: Vec<Vec<StackedChange>> = changes
+        .iter()
+        .map(|it| match it.summary.stack {
+            Some(_) => stack_of(it, &changes),
+            None => Vec::new(),
+        })
+        .collect();
+    for (change, stack) in changes.iter_mut().zip(stacks) {
+        change.summary.stack_changes = stack;
+    }
+    changes
+}
+
+/// The changes of the stack of `change` among `all`, from the trunk up. No made-up change has two stacked on it.
+fn stack_of(change: &FixtureChange, all: &[FixtureChange]) -> Vec<StackedChange> {
+    let of_its_repository = || {
+        all.iter()
+            .filter(|it| it.change.repository == change.change.repository)
+    };
+    let below = |it: &&FixtureChange| {
+        let base = it.summary.base.as_ref()?;
+        of_its_repository().find(|it| it.change.branch == *base && it.summary.stack.is_some())
+    };
+    let on_top = |it: &&FixtureChange| {
+        let branch = Some(&it.change.branch);
+        of_its_repository().find(|it| it.summary.base.as_ref() == branch)
+    };
+    let root = std::iter::successors(Some(change), below).last();
+    let stack = std::iter::successors(root, on_top);
+    let named = stack.map(|it| StackedChange {
+        branch: it.change.branch.clone(),
+        pull_request: it
+            .summary
+            .pull_request
+            .as_ref()
+            .map(|it| StackedPullRequest {
+                number: it.number,
+                title: it.title.clone(),
+                draft: it.draft,
+                checks: it.checks,
+            }),
+    });
+    named.collect()
 }
 
 /// The page of the pull request `number` of `repository`.

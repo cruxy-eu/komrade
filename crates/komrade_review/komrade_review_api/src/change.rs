@@ -7,6 +7,7 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
+use crate::Checks;
 use crate::{
     ContentNow, PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp,
     Unread,
@@ -262,6 +263,10 @@ pub struct ChangeSummary {
     pub pull_request: Option<PullRequest>,
     /// The place of its branch in its stack. `null` for a branch that is in no stack.
     pub stack: Option<StackPlace>,
+    /// Every change of that stack that review knows, itself among them, from the trunk up. Empty when it is in none.
+    /// Its place counts them, unless its forge keeps the stack and counts more.
+    #[serde(default)]
+    pub stack_changes: Vec<StackedChange>,
     /// The forge of its repository, as the source of the inbox it is, with how current what it said is.
     /// `null` when the host of the repository has no forge.
     pub forge: Option<Source>,
@@ -275,6 +280,23 @@ pub struct StackPlace {
     pub size: u32,
     /// What names the stack on its forge, when the forge keeps it as one.
     pub id: Option<String>,
+}
+
+/// One change of a stack: `{ "branch": "feature/one", "pull_request": { "number": 1, … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackedChange {
+    pub branch: String,
+    /// `null` for a branch that no forge knows a pull request of.
+    pub pull_request: Option<StackedPullRequest>,
+}
+
+/// What a stack says of a pull request in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackedPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub draft: bool,
+    pub checks: Checks,
 }
 
 /// What one part of a change is now: a message of the stream of a change.

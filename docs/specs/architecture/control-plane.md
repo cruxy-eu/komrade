@@ -717,6 +717,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "heads": { "local": { "commit": "4be1c07f…", "at": "2026-11-28T08:51:40Z" }, "pushed": { "commit": "9f86d081…", "at": "2026-11-28T09:14:02Z" } },
     "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "head_commit": "9f86d081…" },
     "stack": { "position": 1, "size": 2, "id": null },
+    "stack_changes": [{ "branch": "feature/review/104-control", "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "checks": { "passed": 6, "failed": 0, "running": 1 } } }, { "branch": "feature/review/105-client", "pull_request": null }],
     "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
     "content": { "state": "reading", "last": null },
     "files": { "state": "fetching", "head": "9f86d081…" } } }
@@ -727,16 +728,18 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 { "message": "change", "revision": 5, "change": { "change": "files-marked", "head": "9f86d081…", "base": "4be1c07f…",
     "since": { "state": "compared", "files": [{ "state": "new", "added": [{ "start": 12, "count": 3 }], "removed": [] }], "left": ["src/old.rs"] }, "viewed": [] } }
 { "message": "change", "revision": 6, "change": { "change": "content-changed", "state": "read", "last": { "is": "another",
-    "at": "2026-11-28T09:14:05Z", "head_commit": "9f86d081…", "description": { "text": "It carries …", "shown": "whole" },
+    "at": "2026-11-28T09:14:05Z", "head_commit": "9f86d081…", "opened": { "by": "tom", "at": "2026-11-28T08:52:00Z" }, "description": { "text": "It carries …", "shown": "whole" },
     "checks": { "state": "known", "checks": [{ "name": "CI / test", "state": "passed", "url": "https://…" }], "left_out": 0 },
     "timeline": { "entries": [{ "by": "tom", "at": "2026-11-28T09:10:00Z", "what": "commit", "commit": "9f86d081…", "title": { "text": "feat(control): the live stream", "shown": "whole" } }], "left_out": 0 } } } }
-{ "message": "change", "revision": 7, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "forge": { } } }
+{ "message": "change", "revision": 7, "change": { "change": "pull-request-changed", "base": "main", "pull_request": null, "stack": null, "stack_changes": [], "forge": { } } }
 { "message": "change", "revision": 8, "change": { "change": "files-changed", "state": "no-pull-request" } }
 { "message": "change", "revision": 9, "change": { "change": "left" } }
 ```
 
 - **Each message says one part, whole.**
   `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
+  `stack_changes` is that stack: every change of it that review knows, itself among them, from the trunk up, and empty when it is in none.
+  The place counts them, but for a stack that the forge keeps, which can have more.
   The state holds the same keys, and one more for each part that a later step brings.
 - **`content` is the forge's part**: how it stands by its `state`, and in `last` what the forge said last, or `null`.
 
@@ -748,6 +751,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   | `not-read` | The forge did not say it when it was last to be read, and `why`: `{ "why": "no-pull-request" }`, or `{ "why": "not-answered", "error": "unreachable", "reason": "timed out" }` with the error of the forge as the inbox has it. |
 
   `last` says `at`, when it was read, and `head_commit`, the head that the forge had then: the checks are of that one, and the change may be at another commit.
+  `opened` says who opened it, or `null` when that account is gone, and when.
   Its `checks` are `known`, or `not-said`, which is not that there are none.
   `left_out` counts the checks and the entries that the forge did not name or that I may not read, and of the timeline the older ones too.
   An entry of the timeline is a `push`, a `commit`, a `comment`, a `review` or a `merge`, by its `what`, in the order of the forge.

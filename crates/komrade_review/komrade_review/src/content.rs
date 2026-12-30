@@ -1,6 +1,6 @@
 //! What one change is now, for whoever has it open: the live state of a change.
 
-use crate::changes::StackPlace;
+use crate::changes::{StackPlace, StackedChange};
 use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
@@ -62,6 +62,8 @@ pub struct ChangeSummary {
     pub pull_request: Option<PullRequestSummary>,
     /// The place of its branch in its stack. A branch that is in no stack has none.
     pub stack: Option<StackPlace>,
+    /// Every change of that stack that review knows, itself among them, from the trunk up.
+    pub stack_changes: Vec<StackedChange>,
     /// The forge of its repository, with how current what it said is. `None` when its host has no forge.
     pub forge: Option<Source>,
 }

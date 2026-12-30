@@ -131,6 +131,7 @@ The content of a change is everything about it that the inbox leaves out.
 | **Commits** | Each commit from the base to the head. | Git. |
 | **Files** | Each changed file, with its path, its old path when it was renamed, what happened to it, the lines added and removed, and its patch. | Git. |
 | **Description** | The text of the pull request. | The forge. Without one, the prompt its workspace was started with. |
+| **Opened** | Who opened the pull request, and when. | The forge. |
 | **Checks** | Each check, with its name, its state and its page. | The forge. |
 | **Timeline** | Pushes, comments and merges on the forge, in the order they happened, and my own reviews among them. | The forge, and komrade. |
 | **Threads** | Each [thread](#threads) of my reviews. | komrade. |

@@ -3,7 +3,7 @@ use komrade_kernel::RequestId;
 use komrade_review::{
     BranchName, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId, CommitId,
     CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent, ForgeStack,
-    ForgeVerdict, Given, Happened, ItemText, LongText, PatchHash, PullRequestNumber,
+    ForgeVerdict, Given, Happened, ItemText, LongText, Opened, PatchHash, PullRequestNumber,
     PullRequestSummary, Pushed, Resolved, ResolvedBy, Says, Sending, Sent, Shown, Thread, ThreadId,
     Timeline, TimelineEntry, Timestamp, Words,
 };
@@ -77,6 +77,10 @@ pub(crate) fn content() -> ForgeContent {
     });
     ForgeContent {
         head_commit: head,
+        opened: Opened {
+            by: Some("ada".into()),
+            at: moment(0),
+        },
         description: LongText::whole("It stops."),
         checks: ForgeChecks::Known {
             checks: vec![

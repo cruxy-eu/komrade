@@ -50,12 +50,13 @@ mod thread;
 pub use change::{
     Change, ChangeContent, ChangeFiles, ChangeName, ChangeSummary, ChangedFile, Commit,
     ContentChange, FetchFailure, FileMarks, FileSince, FileStatus, FilesAtHead, FilesMarked,
-    HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace,
+    HeadAt, Heads, HeadsNow, LineRange, SinceSeen, StackPlace, StackedChange, StackedPullRequest,
 };
 
 pub use content::{
     Check, CheckState, ContentNow, ContentState, ForgeVerdict, Happened, HeadChecks, LastSaid,
-    LongText, PullRequestContent, Pushed, ReadContent, Shown, Timeline, TimelineEntry, WhyNotRead,
+    LongText, Opened, PullRequestContent, Pushed, ReadContent, Shown, Timeline, TimelineEntry,
+    WhyNotRead,
 };
 pub use draft::{
     AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, NamedThread,

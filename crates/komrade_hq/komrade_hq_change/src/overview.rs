@@ -11,7 +11,7 @@ use komrade_hq_shell::{Focus, Group, Kind, Named, command_for};
 use komrade_review_api::{
     ChangeSummary, Check, CheckState, Checks, Concern, ContentNow, ContentState, ForgeVerdict,
     Happened, HeadChecks, ItemText, LastSaid, LongText, PullRequestContent, Pushed, ReadContent,
-    Shown, StackPlace, Timeline, Timestamp, WhyNotRead,
+    Shown, StackPlace, StackedChange, Timeline, Timestamp, WhyNotRead,
 };
 
 use crate::prose::{self, Block, Numbers, WebPage};
@@ -25,14 +25,37 @@ const SHORT_COMMIT: usize = 7;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverviewView {
     pub pull_request: Option<PullRequestLine>,
-    /// The place of its branch in its stack, when it is in one.
-    pub stack: Option<StackPlace>,
+    /// Its stack, when it is in one.
+    pub stack: Option<StackView>,
     /// Why there is nothing, or nothing new, of its forge.
     pub notice: Option<Notice>,
     /// What its forge said last.
     pub said: Option<SaidView>,
     /// Where I am.
     pub place: Option<Place>,
+}
+
+/// The stack of a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackView {
+    pub place: StackPlace,
+    /// From the trunk up. A forge that keeps the stack can count more than review knows.
+    pub changes: Vec<StackLine>,
+}
+
+/// One change of a stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLine {
+    pub is: InStack,
+    pub change: StackedChange,
+}
+
+/// Which change of its stack it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InStack {
+    /// The one that the overview is of.
+    Here,
+    Another,
 }
 
 /// What names a pull request.
@@ -106,6 +129,8 @@ pub struct Said {
     pub checks: ChecksSaid,
     /// The newest first.
     pub entries: Vec<Entry>,
+    /// That it was opened, which is under all of them.
+    pub opened: Entry,
     /// How many there are besides: older ones, and those that I may not read.
     pub entries_left_out: u32,
 }
@@ -158,6 +183,7 @@ pub struct EntryId(String);
 /// What somebody did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Did {
+    Opened,
     /// One commit after the other, up to `last`.
     Commits {
         count: usize,
@@ -298,8 +324,8 @@ impl Overview {
         self.stay_near(&before.unwrap_or_default());
     }
 
-    /// What it shows of the change of which `summary` is known.
-    pub fn view(&self, summary: &ChangeSummary) -> OverviewView {
+    /// What it shows of the change of `branch`, of which `summary` is known.
+    pub fn view(&self, branch: &str, summary: &ChangeSummary) -> OverviewView {
         let pull_request = summary.pull_request.as_ref();
         let notice = match &self.state {
             None => Some(Notice::NotSaid),
@@ -326,7 +352,10 @@ impl Overview {
                 base: summary.base.clone(),
                 page: WebPage::new(&it.url),
             }),
-            stack: summary.stack.clone(),
+            stack: summary.stack.clone().map(|place| StackView {
+                place,
+                changes: stack_lines(branch, summary),
+            }),
             notice,
             said: self.last.as_ref().map(|(at, said)| SaidView {
                 at: *at,
@@ -344,13 +373,14 @@ impl Overview {
         }
     }
 
-    /// Runs `command` in the overview of the change of which `summary` is known.
+    /// Runs `command` in the overview of the change of `branch`, of which `summary` is known.
     pub fn run(
         &mut self,
         command: OverviewCommand,
+        branch: &str,
         summary: &ChangeSummary,
     ) -> Option<OverviewEvent> {
-        let view = self.view(summary);
+        let view = self.view(branch, summary);
         match command {
             OverviewCommand::Next => self.step(&view, |at| at + 1),
             OverviewCommand::Previous => self.step(&view, |at| at.saturating_sub(1)),
@@ -447,10 +477,7 @@ impl OverviewView {
             Place::Stack | Place::Passed => None,
             Place::Check { page, .. } => page.clone(),
             Place::Description => self.pull_request.as_ref()?.page.clone(),
-            Place::Entry(id) => {
-                let entry = said()?.entries.iter().find(|it| it.id == *id)?;
-                entry.page.clone()
-            }
+            Place::Entry(id) => said()?.entry(id)?.page.clone(),
         }
     }
 
@@ -464,14 +491,21 @@ impl OverviewView {
 
 impl Said {
     fn read(content: ReadContent, summary: &ChangeSummary) -> Self {
-        let numbers = summary.pull_request.as_ref();
-        let numbers =
-            numbers.map_or_else(Numbers::default, |it| Numbers::next_to(it.number, &it.url));
+        let page = summary.pull_request.as_ref();
+        let numbers = page.map_or_else(Numbers::default, |it| Numbers::next_to(it.number, &it.url));
         Self {
             description: Writing::of(content.description, &numbers),
             checks: ChecksSaid::read(content.checks),
             entries_left_out: content.timeline.left_out,
             entries: entries(content.timeline, &numbers),
+            opened: Entry {
+                id: EntryId("opened".into()),
+                by: content.opened.by,
+                at: content.opened.at,
+                what: Did::Opened,
+                text: Writing::nothing(),
+                page: page.and_then(|it| WebPage::new(&it.url)),
+            },
             head_commit: content.head_commit,
         }
     }
@@ -514,7 +548,16 @@ impl Said {
             places.push(Place::Description);
         }
         places.extend(self.entries.iter().map(|it| Place::Entry(it.id.clone())));
+        places.push(Place::Entry(self.opened.id.clone()));
         each_once(places)
+    }
+
+    /// The entry of `id`, also when that is that it was opened.
+    pub fn entry(&self, id: &EntryId) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .chain([&self.opened])
+            .find(|it| it.id == *id)
     }
 }
 
@@ -662,6 +705,17 @@ fn entries(timeline: Timeline, numbers: &Numbers) -> Vec<Entry> {
     entries
 }
 
+fn stack_lines(branch: &str, summary: &ChangeSummary) -> Vec<StackLine> {
+    let lines = summary.stack_changes.iter().map(|change| StackLine {
+        is: match change.branch == branch {
+            true => InStack::Here,
+            false => InStack::Another,
+        },
+        change: change.clone(),
+    });
+    lines.collect()
+}
+
 /// `places` without those that were there before. Two checks can have one name and one page, and a step from the second
 /// would start at the first again.
 fn each_once(places: Vec<Place>) -> Vec<Place> {
@@ -681,7 +735,7 @@ fn short(commit: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review_api::TimelineEntry;
+    use komrade_review_api::{Opened, TimelineEntry};
 
     use super::*;
 
@@ -706,6 +760,7 @@ mod tests {
             last: Some(ReadContent {
                 at,
                 head_commit: "1".repeat(40),
+                opened: Opened { by: None, at },
                 description: text(64 * 1024),
                 checks: HeadChecks::NotSaid,
                 timeline: Timeline {
@@ -719,7 +774,7 @@ mod tests {
         overview.begin(content.clone(), &summary);
         overview.begin(content, &summary);
 
-        let said = overview.view(&summary).said.expect("it was said").said;
+        let said = overview.view("", &summary).said.expect("it was said").said;
         let read = || {
             let entries = said.entries.iter().map(|it| &it.text);
             let all = entries.chain([&said.description]);
@@ -728,7 +783,7 @@ mod tests {
         assert_eq!((said.entries.len(), read()), (100, 0));
         assert_eq!(said.entries[7].text.blocks().len(), 1);
         assert_eq!(read(), 1);
-        overview.run(OverviewCommand::Next, &summary);
+        overview.run(OverviewCommand::Next, "", &summary);
         assert_eq!(
             read(),
             2,

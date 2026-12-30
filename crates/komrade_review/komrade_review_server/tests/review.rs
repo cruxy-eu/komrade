@@ -15,7 +15,7 @@ use komrade_review::{
     AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
     CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeChecks,
     ForgeContent, ForgeHost, ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind,
-    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest,
+    KnownSince, LongText, Looked, LookedUp, MergedAt, MergedBranch, MergedPullRequest, Opened,
     PullRequestNumber, PullRequestSummary, ReviewEvent, SourceId, Timeline, Timestamp, TitleWords,
 };
 use komrade_review_client::{self as wire, InboxStream, ReviewClient};
@@ -1254,6 +1254,10 @@ mod changes {
     fn in_full(text: &str) -> ForgeContent {
         ForgeContent {
             head_commit: CommitId::new(HEAD).unwrap(),
+            opened: Opened {
+                by: Some("ada".into()),
+                at: komrade_review::Timestamp::UNIX_EPOCH,
+            },
             description: LongText::whole(text),
             checks: ForgeChecks::NotSaid,
             timeline: Timeline::default(),
@@ -1336,6 +1340,7 @@ mod changes {
                     base: Some(BASE.into()),
                     pull_request: None,
                     stack: None,
+                    stack_changes: Vec::new(),
                     forge: Some(the_forge(wire::SourceStatus::Waiting)),
                 },
                 content: wire::PullRequestContent::default(),

@@ -18,8 +18,8 @@ use komrade_hq_theme::{Icon, Theme};
 use komrade_review_api::{CheckState, Checks, ForgeVerdict, Timestamp};
 
 use crate::overview::{
-    Age, CheckLine, ChecksSaid, Did, Entry, Notice, OverviewCommand, OverviewView, Passed, Place,
-    SaidView, Writing, words,
+    Age, CheckLine, ChecksSaid, Did, Entry, InStack, Notice, OverviewCommand, OverviewView, Passed,
+    Place, SaidView, StackLine, Writing, words,
 };
 use crate::prose::{Block, From, Marker, Span, WebPage, What};
 
@@ -108,13 +108,11 @@ pub fn head(look: &Look<'_>) -> Div {
         let says = words::read(said.at, look.now);
         div().flex_none().text_color(colour).child(says)
     });
+    let opened = look.view.said.as_ref().map(|it| &it.said.opened);
     let Some(line) = &look.view.pull_request else {
         return div().flex().justify_end().children(when);
     };
-    let (icon, colour) = match line.draft {
-        true => (Icon::Draft, theme.muted),
-        false => (Icon::PullRequest, theme.green),
-    };
+    let (icon, colour) = pull_request_sign(line.draft, theme);
     div()
         .flex()
         .flex_col()
@@ -135,7 +133,14 @@ pub fn head(look: &Look<'_>) -> Div {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(line.title.clone()),
         )
-        .child(quiet(words::by_whom(line)))
+        .child(quiet(words::by_whom(line, opened, look.now)))
+}
+
+fn pull_request_sign(draft: bool, theme: &Theme) -> (Icon, Hsla) {
+    match draft {
+        true => (Icon::Draft, theme.muted),
+        false => (Icon::PullRequest, theme.green),
+    }
 }
 
 /// Why there is nothing, or nothing new, of its forge.
@@ -180,13 +185,59 @@ fn heading(name: &'static str) -> Div {
 /// The place of the change in its stack, when it is in one.
 pub fn stack(look: &Look<'_>) -> Option<Stateful<Div>> {
     let theme = look.theme;
-    let place = look.view.stack.as_ref()?;
+    let place = &look.view.stack.as_ref()?.place;
     let says = div()
         .flex_1()
         .text_color(theme.muted)
         .child(words::stack(place));
     let head = heading("Stack").flex_1().child(says).child(kbd("S", theme));
     Some(look.row("overview-stack", Place::Stack, None).child(head))
+}
+
+/// The changes of its stack, from the trunk up, each on a row.
+pub fn stack_changes(look: &Look<'_>) -> Vec<AnyElement> {
+    let stack = look.view.stack.iter().flat_map(|it| &it.changes);
+    stack
+        .map(|line| stacked(line, look).into_any_element())
+        .collect()
+}
+
+fn stacked(line: &StackLine, look: &Look<'_>) -> Div {
+    let theme = look.theme;
+    let pull_request = line.change.pull_request.as_ref();
+    let (icon, colour) = pull_request.map_or((Icon::Branch, theme.muted), |it| {
+        pull_request_sign(it.draft, theme)
+    });
+    let title = pull_request.map_or(&line.change.branch, |it| &it.title);
+    let checks = pull_request.map(|it| checks_sign(it.checks, theme));
+    let number = pull_request.map(|it| format!("#{}", it.number));
+    let is_here = line.is == InStack::Here;
+    div()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .px(px(12.))
+        .py(px(7.))
+        .rounded(px(7.))
+        .when(is_here, |it| it.bg(theme.raised))
+        .child(icon.in_colour(look.sign(colour)))
+        .children(number.map(|it| div().flex_none().text_color(theme.muted).child(it)))
+        .child(div().flex_1().min_w_0().truncate().child(title.clone()))
+        .children(
+            words::in_stack(line.is)
+                .map(|says| div().flex_none().text_color(theme.accent_text).child(says)),
+        )
+        .children(checks.map(|(icon, colour)| icon.in_colour(look.sign(colour))))
+}
+
+/// How the checks of a pull request stand, by the worst of them.
+fn checks_sign(checks: Checks, theme: &Theme) -> (Icon, Hsla) {
+    match checks {
+        Checks { failed: 1.., .. } => (Icon::Failed, theme.red),
+        Checks { running: 1.., .. } => (Icon::Running, theme.orange),
+        Checks { passed: 1.., .. } => (Icon::Check, theme.green),
+        Checks { .. } => (Icon::NoChecks, theme.faint),
+    }
 }
 
 /// The head of the checks: how many of them stand how, and a bar of them.
@@ -337,6 +388,8 @@ pub fn timeline(look: &Look<'_>) -> Vec<AnyElement> {
         let line = div().px(px(12.)).text_color(look.theme.faint).child(says);
         line.into_any_element()
     }));
+    let last = said.said.entries.len();
+    rows.push(entry(last, &said.said.opened, look).into_any_element());
     rows
 }
 
@@ -383,6 +436,7 @@ fn entry(at: usize, entry: &Entry, look: &Look<'_>) -> Stateful<Div> {
 
 fn sign_of(did: &Did, theme: &Theme) -> (Icon, Hsla) {
     match did {
+        Did::Opened => (Icon::PullRequest, theme.green),
         Did::Commits { .. } | Did::Pushed { .. } => (Icon::Pushed, theme.muted),
         Did::Commented => (Icon::Comment, theme.muted),
         Did::Reviewed { verdict, .. } => match verdict {

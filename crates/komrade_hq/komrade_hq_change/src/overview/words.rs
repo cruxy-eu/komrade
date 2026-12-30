@@ -6,7 +6,7 @@ use komrade_review_api::{
     CheckState, Checks, ForgeError, ForgeVerdict, Pushed, Shown, StackPlace, Timestamp, WhyNotRead,
 };
 
-use super::{ChecksAre, ChecksSaid, Did, Entry, Notice, PullRequestLine};
+use super::{ChecksAre, ChecksSaid, Did, Entry, InStack, Notice, PullRequestLine};
 
 /// What is said in place of what the forge says, or over it when it is old: a line, and a quieter one after it.
 ///
@@ -78,13 +78,18 @@ pub fn age(at: Timestamp, now: Timestamp) -> String {
 
 /// When the forge said it: `read 5 minutes ago`.
 pub fn read(at: Timestamp, now: Timestamp) -> String {
+    format!("read {}", ago(at, now))
+}
+
+/// `5 minutes ago`.
+fn ago(at: Timestamp, now: Timestamp) -> String {
     let (count, unit) = match Ago::of(at, now) {
-        Ago::Now => return "read just now".to_owned(),
+        Ago::Now => return "just now".to_owned(),
         Ago::Minutes(count) => (count, "minute"),
         Ago::Hours(count) => (count, "hour"),
         Ago::Days(count) => (count, "day"),
     };
-    format!("read {} ago", counted(count, unit))
+    format!("{} ago", counted(count, unit))
 }
 
 enum Ago {
@@ -118,11 +123,14 @@ fn counted(count: impl Into<i64>, what: &str) -> String {
     }
 }
 
-/// Who opened a pull request, and where it goes: `by mira, into main`.
-pub fn by_whom(line: &PullRequestLine) -> String {
-    let who = match line.is_mine {
-        true => "yours".to_owned(),
-        false => format!("by {}", line.author),
+/// Who opened a pull request, when, and where it goes: `mira opened it 3 days ago, into main`. While its forge did not say
+/// when, `by mira, into main`.
+pub fn by_whom(line: &PullRequestLine, opened: Option<&Entry>, now: Timestamp) -> String {
+    let who = match (line.is_mine, opened) {
+        (true, Some(opened)) => format!("you opened it {}", ago(opened.at, now)),
+        (false, Some(opened)) => format!("{} opened it {}", line.author, ago(opened.at, now)),
+        (true, None) => "yours".to_owned(),
+        (false, None) => format!("by {}", line.author),
     };
     match &line.base {
         Some(base) => format!("{who}, into {base}"),
@@ -133,6 +141,14 @@ pub fn by_whom(line: &PullRequestLine) -> String {
 /// `2 of 4`.
 pub fn stack(place: &StackPlace) -> String {
     format!("{} of {}", place.position, place.size)
+}
+
+/// What stands at the change of a stack that the overview is of.
+pub fn in_stack(is: InStack) -> Option<&'static str> {
+    match is {
+        InStack::Here => Some("you are here"),
+        InStack::Another => None,
+    }
 }
 
 /// How the checks stand, the worst first, each part with the state that it is about: `2 failed`, `3 still running`, `of 13`.
@@ -202,6 +218,7 @@ pub fn who(entry: &Entry) -> &str {
 /// What somebody did, after who it was: `asked for changes, with 3 comments on lines`.
 pub fn did(what: &Did) -> String {
     match what {
+        Did::Opened => "opened it".to_owned(),
         Did::Commits { count, last } => {
             let count = i64::try_from(*count).unwrap_or(i64::MAX);
             format!("added {} {last}", counted(count, "commit"))

@@ -9,7 +9,7 @@ use komrade_review::{
     Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
     HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError, MarkViewedError,
     PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen, Source,
-    SourceStatus, StackPlace, UnmergedState, ViewState,
+    SourceStatus, StackPlace, StackedChange, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -449,7 +449,29 @@ fn summary(summary: &ChangeSummary) -> api::ChangeSummary {
         base: summary.base.as_ref().map(ToString::to_string),
         pull_request: summary.pull_request.as_ref().map(pull_request),
         stack: summary.stack.as_ref().map(stack_place),
+        stack_changes: summary.stack_changes.iter().map(stacked).collect(),
         forge: summary.forge.as_ref().map(source),
+    }
+}
+
+fn checks(checks: komrade_review::Checks) -> api::Checks {
+    api::Checks {
+        passed: checks.passed,
+        failed: checks.failed,
+        running: checks.running,
+    }
+}
+
+fn stacked(change: &StackedChange) -> api::StackedChange {
+    let pull_request = change.pull_request.as_ref();
+    api::StackedChange {
+        branch: change.branch.to_string(),
+        pull_request: pull_request.map(|it| api::StackedPullRequest {
+            number: it.number.get(),
+            title: it.title.clone(),
+            draft: it.draft,
+            checks: checks(it.checks),
+        }),
     }
 }
 
@@ -585,11 +607,7 @@ fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
         author: pull_request.author.clone(),
         draft: pull_request.draft,
         head_commit: pull_request.head_commit.to_string(),
-        checks: api::Checks {
-            passed: pull_request.checks.passed,
-            failed: pull_request.checks.failed,
-            running: pull_request.checks.running,
-        },
+        checks: checks(pull_request.checks),
         updated_at: pull_request.updated_at,
         url: pull_request.url.clone(),
         concern: pull_request.concern.map(|concern| match concern {
