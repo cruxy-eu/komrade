@@ -301,7 +301,8 @@ A round is one GraphQL query, and one more for each further page of a list:
 - **It hands review the whole set after each answer**, so review cannot tell that it was asked.
 - **How it speaks HTTP is `komrade_github`'s own matter.**
   That crate is where GitHub lives, with the login of `gh`.
-  It keeps one HTTP client, and asks `gh auth token` for the token: when it is first asked something, and again after GitHub refused the token it holds.
+  It keeps one HTTP client, and asks `gh auth token` for the token: when it is first asked something, and again as a round begins, when it is asked whether a pull request can be merged, which it is right before each merge, and after GitHub refused the token it holds.
+  So the lists and a merge are those of the account that `gh` is switched to, and after `gh auth switch` a refresh brings the lists of that one.
   `gh` has ten seconds for it.
   The token stays in memory.
   It does not start `gh` for each question: it reads the status and the headers of an answer to know how long to wait, and it keeps one connection.
