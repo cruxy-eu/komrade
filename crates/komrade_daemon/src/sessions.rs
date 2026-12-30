@@ -569,7 +569,7 @@ where
                 for session in &mut seen.sessions {
                     session.role = role_in(&addresses, &session.id);
                 }
-                let unkept = agents.of_all(&mut seen.sessions, now());
+                let unkept = agents.of_all(&mut seen.sessions, &addresses.not_read, now());
                 Ok((seen, unkept))
             })
             .await
@@ -1942,6 +1942,44 @@ pub(crate) mod tests {
         let agent = sessions.list().await.unwrap().sessions[0].agent.unwrap();
         assert_eq!(agent.status, status);
         assert_eq!(agent.since.timestamp(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_agent_of_a_session_is_not_forgotten_while_its_record_cannot_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sessions = machine(&dir, MockPtyBackend::new().with_alive(TMUX)).await;
+        let files = AgentFiles::new(dir.path().join("agents"));
+        sessions.agents = Arc::new(AgentsSeen::over(files.clone()));
+        let id = SessionId::from(SESSION);
+        let report = |order, conversation, event| komrade_agent_status::AgentReport {
+            cli: komrade_agents::AgentCli::Claude,
+            run: AgentRun::new("one"),
+            moment: komrade_agent_status::Moment {
+                at: chrono::DateTime::UNIX_EPOCH,
+                order,
+            },
+            process: None,
+            conversation,
+            wants: None,
+            event,
+        };
+        let started = report(1, None, komrade_agents::AgentEvent::Started);
+        files.take(&id, started).unwrap();
+        let named = Some(komrade_agents::ConversationId::new("7c41e0b2").unwrap());
+        let ended = report(2, named, komrade_agents::AgentEvent::Ended);
+        files.take(&id, ended).unwrap();
+        let known = files.read(&id).unwrap().unwrap();
+        assert!(known.conversation.is_some());
+        let record = dir.path().join(format!("sessions/{SESSION}.toml"));
+        let readable = std::fs::read_to_string(&record).unwrap();
+        std::fs::write(&record, "of another komrade").unwrap();
+
+        assert_eq!(sessions.list().await.unwrap().sessions, []);
+        std::fs::write(&record, readable).unwrap();
+
+        let listed = sessions.list().await.unwrap().sessions;
+        let conversation = listed[0].conversation.as_ref();
+        assert_eq!(conversation.map(|it| it.id.as_str()), Some("7c41e0b2"));
     }
 
     /// Tells each time that the questions look who stands still.
