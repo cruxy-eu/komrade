@@ -67,7 +67,7 @@ impl<G> Clone for GitClones<G> {
 struct Shared<G> {
     git: G,
     configuration: GitClonesConfiguration,
-    /// What a fetch into the clone of a repository holds while it runs.
+    /// What a fetch into the clone of a repository holds while it runs, and what lets go of its heads.
     fetching: Mutex<BTreeMap<Repository, Arc<Mutex<()>>>>,
 }
 
@@ -152,6 +152,25 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
         let (repository, range, path) = (repository.clone(), range.clone(), path.to_owned());
         let read = move || shared.file(&repository, &range.head, &range.base, &path);
         tokio::task::spawn_blocking(read)
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
+
+    async fn heads(&self, repository: &Repository) -> exn::Result<Vec<CommitId>, ReadError> {
+        let (shared, repository) = (Arc::clone(&self.shared), repository.clone());
+        tokio::task::spawn_blocking(move || shared.heads(&repository))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
+
+    async fn let_go(
+        &self,
+        repository: &Repository,
+        heads: &[CommitId],
+    ) -> exn::Result<(), ReadError> {
+        let (shared, repository) = (Arc::clone(&self.shared), repository.clone());
+        let heads = heads.to_vec();
+        tokio::task::spawn_blocking(move || shared.let_go(&repository, &heads))
             .await
             .or_raise(|| ReadError::Failed)?
     }
@@ -302,6 +321,24 @@ impl<G: GitBackend> Shared<G> {
         }))
     }
 
+    fn heads(&self, repository: &Repository) -> exn::Result<Vec<CommitId>, ReadError> {
+        let clone = self.holding(repository, [])?;
+        let refs = clone.refs_below(layout::HEADS);
+        let refs = refs.or_raise(|| ReadError::Failed)?;
+        Ok(refs.iter().filter_map(|it| layout::head_of(it)).collect())
+    }
+
+    fn let_go(&self, repository: &Repository, heads: &[CommitId]) -> exn::Result<(), ReadError> {
+        let one_at_a_time = self.fetching_into(repository);
+        let _writing = locked(&one_at_a_time);
+        let clone = self.holding(repository, [])?;
+        for head in heads {
+            let let_go = clone.let_go(&layout::head_ref(head));
+            let_go.or_raise(|| ReadError::Failed)?;
+        }
+        Ok(())
+    }
+
     /// The clone of `repository`, once it is known to hold each of `commits`.
     ///
     /// Reading reaches no forge, so how the clone gets in to one does not matter here.
@@ -328,7 +365,7 @@ impl<G: GitBackend> Shared<G> {
         Ok(clone)
     }
 
-    /// What a fetch into the clone of `repository` holds while it runs, so two never write one clone at once.
+    /// What whoever writes into the clone of `repository` holds meanwhile, so two never write one clone at once.
     fn fetching_into(&self, repository: &Repository) -> Arc<Mutex<()>> {
         Arc::clone(
             locked(&self.fetching)
@@ -557,6 +594,27 @@ mod tests {
         assert_eq!(file(HEAD, "gone.txt").await, Ok(None));
         // The clone holds the commit of the base branch, which is the head of no change.
         assert_eq!(file(MAIN, "one.txt").await, Err(ReadError::NotFetched));
+    }
+
+    #[tokio::test]
+    async fn a_head_that_was_let_go_is_not_kept_and_is_fetched_again() {
+        let clones = clones(git());
+        assert_eq!(*clones.heads(&repository()).await.expect("none"), []);
+        let head = wanted(ADDRESS, 7, HEAD);
+        clones.fetch(&head).await.expect("fetched");
+        assert_eq!(
+            clones.heads(&repository()).await.expect("read"),
+            std::slice::from_ref(&head.head)
+        );
+
+        let never_fetched = commit_id(PUSHED);
+        let let_go = [head.head.clone(), never_fetched];
+        clones.let_go(&repository(), &let_go).await.expect("let go");
+
+        assert_eq!(*clones.heads(&repository()).await.expect("read"), []);
+        clones.held(&head).await.expect_err("it is not kept");
+        clones.fetch(&head).await.expect("fetched again");
+        assert_eq!(clones.shared.git.fetches().len(), 2);
     }
 
     #[tokio::test]

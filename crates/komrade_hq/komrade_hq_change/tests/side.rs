@@ -8,7 +8,9 @@ use komrade_hq_change::{
 use komrade_hq_shell::{
     Attention, ChangeRef, FilePath, Refusal, RowId, SelectedBy, ShownWorktree, WorkspaceLayout,
 };
-use komrade_review_api::{ChangeContent, ChangeFiles, ChangedFile, FileStatus, FilesAtHead};
+use komrade_review_api::{
+    ChangeContent, ChangeFiles, ChangedFile, FileMarks, FileStatus, FilesAtHead,
+};
 use komrade_workspaces_api::{FileList, FileListChange};
 
 const PATCH: &str = "\
@@ -54,6 +56,7 @@ fn content() -> ChangeMessage {
                     removed: 0,
                     patch: PATCH.to_owned(),
                 }],
+                marks: FileMarks::default(),
             }),
             ..ChangeContent::default()
         },

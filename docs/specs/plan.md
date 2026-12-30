@@ -841,13 +841,15 @@ Delivers:
 2. Questions, and the state that both screens share: `komrade_hq_questions`.
    Built of it: what is open as a list, as [the questions](domains/questions.md) of the daemon say it, what is decided, the question that I am at, and answering it with all [its keys](domains/hq.md#the-keys-that-answer).
    An answer is held for its 8 seconds in the same crate, and can be taken back or left for later.
-   Not built: the line at the bottom of the window that says what is about to leave, and to change an answer that left.
+   A line in the bar at the top of the window says what is about to leave, wherever no row says it.
+   An answer that left can be [changed](domains/hq.md#taking-an-answer-back), in `Decided`.
    What is decided comes from the [decision log](#questions).
    `komrade_hq_shell` gets the place of the Briefing with its keys, `komrade_hq_inbox` the click on "waits for you", and `komrade_hq` sends the answers.
    `⌘Z` takes back an answer that did not leave yet and nothing else, so it needs no [undo history](#20-undo-and-redo).
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
-4. To change an answer that left, with "Change".
+4. To change an answer that left, with "Change": built.
+   Not built: after a restart the daemon has the last 1,000 questions that are over, so a change to an older one that still waits is not told.
 5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:
@@ -1130,13 +1132,19 @@ Delivers:
 
 - The [seen mark](domains/reviewing.md#seen-mark) and the [viewed mark](domains/reviewing.md#viewed-mark) in `ChangeMarks`, with `mark-seen`, `unmark-seen`, `mark-viewed` and `unmark-viewed`.
   Each answers with what it replaced.
+  This is built.
 - Their events: `ChangeSeen` and `FileViewed`, and `ChangeMarkedUnseen` and `FileMarkedUnviewed` for taking one back, in the pattern of `ChangeMarkedUnread`.
   Undo sends each of these operations, so each half of a pair has its event.
+  This is built.
 - The seen mark names commits: the head I looked at, and the commit it was compared with.
   Review's clone keeps every head that a mark names, and `Clones` gains letting go of a head that no mark names and no pull request has.
   No diff is kept for a mark.
+  This is built.
 - `komrade_review_diff` works out what is new between two diffs, and the hash of the patch of a file that a viewed mark keeps.
+  This is built.
 - In `komrade_review`: the diff at the seen mark is read in the clone again, and `files-changed` carries the lines of each file that are new, and which files are viewed.
+  When these change alone, `files-marked` says them without the patches.
+  This is built.
 - In the app: a change opens on its first new file, `New` and `All`, the yellow edge, `2 of 3 new`, `R` for "I have seen this", `V`, and `6 of 14 viewed`.
 
 This is the first version that is used every day.
@@ -1285,6 +1293,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 10. **`KeptDiff`** and its store.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
     It needs step 18, because finishing sets the seen mark.
+    That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.
 12. **Outdated threads in the overview.**
     It needs step 21, which builds the overview.
 13. **Voice**: what it hears as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.
@@ -1327,3 +1336,19 @@ Depends on: 13 and 21.
 
 A bot that listens to GitHub's webhooks could later replace the feed of `komrade_review_github`, behind the same contract.
 It has no step, and nothing is designed for it.
+
+### 29. Collecting the garbage of review's clones
+
+Nothing of this is built, and nobody has decided when it is worth it: until then a clone only grows.
+
+Delivers:
+
+- The garbage of [review's own clones](domains/changes.md#reviews-own-clone) is collected: the commits of the heads that review [let go of](#18-new-since-my-last-look).
+  Open: who does it, git or `komrade_review_git`, and when.
+- The clone of a repository of which review knows no change and no mark goes, or its heads do.
+  Review never asks such a clone today.
+- A mark that is set or put back keeps its head under a ref again.
+  Today it is enough that the clone holds the commit, which it does also without a ref: once garbage is collected, undo would set a mark that names a commit that is gone.
+- A comment that needs a file of a head that was let go of waits until that head is fetched again.
+
+Depends on: 18.

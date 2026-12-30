@@ -319,6 +319,8 @@ pub enum Effect {
     Answer {
         question: komrade_kernel::QuestionId,
         given: Vec<komrade_questions_client::PartGiven>,
+        /// The moment of the answer that this one takes the place of, when its agent was told that.
+        instead_of: Option<Timestamp>,
     },
     /// Open the stream of how the tabs of the workspaces are laid out, in the place of the one that is followed, and try
     /// until it opens. Each try that fails comes back as [`Input::LayoutsRefused`], and each message as
@@ -718,8 +720,16 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::Scrolled(by)) => {
             vec![Routed::Task(Effect::ScrollBriefing(by))]
         }
-        Event::Questions(QuestionsEvent::Answer { question, given }) => {
-            vec![Routed::Task(Effect::Answer { question, given })]
+        Event::Questions(QuestionsEvent::Answer {
+            question,
+            given,
+            instead_of,
+        }) => {
+            vec![Routed::Task(Effect::Answer {
+                question,
+                given,
+                instead_of,
+            })]
         }
         Event::Questions(QuestionsEvent::LogAsked(read)) => {
             vec![Routed::Task(Effect::ReadLog(read))]

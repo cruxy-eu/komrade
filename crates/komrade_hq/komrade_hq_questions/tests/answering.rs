@@ -4,8 +4,9 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, ItemId, Kind, Look, PartGiven, Pick, QuestionText, QuestionsCommand, QuestionsEvent,
-    QuestionsInput, QuestionsState, Saying, Shown, fixtures,
+    Field, Filter, ItemId, Kind, LEAVES_AFTER, Look, PartGiven, Pick, QuestionText,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Saying, Shown, fixtures,
+    words,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 
@@ -755,4 +756,87 @@ fn no_key_answers_for_a_moment_when_i_come_back_from_what_is_decided() {
     desk.does(QuestionsCommand::ToggleDecided, 1_000);
     assert_eq!(desk.does(QuestionsCommand::Choose(1), 1_100), None);
     assert!(desk.does(QuestionsCommand::Choose(1), 1_300).is_some());
+}
+
+#[test]
+fn what_did_not_leave_yet_is_told_wherever_no_row_says_it() {
+    let mut desk = Desk::new(Shown::List);
+    let first = desk.questions.view().selected.clone();
+    desk.does(QuestionsCommand::Choose(1), 0);
+    assert_eq!(desk.questions.view().leaves, None, "its row says it");
+
+    let leaves = |desk: &Desk| {
+        let leaves = desk.questions.view().leaves.as_ref();
+        leaves.map(|it| (it.question.id.clone(), it.others))
+    };
+    let first = first.expect("there is one");
+    desk.does(QuestionsCommand::Show(Filter::Decided), 1_000);
+    assert_eq!(leaves(&desk), Some((first.clone(), 0)));
+    desk.does(QuestionsCommand::Show(Filter::Open), 1_000);
+    assert_eq!(leaves(&desk), None);
+
+    let second = desk.questions.view().selected.clone();
+    let second = second.expect("there is another one");
+    desk.does(QuestionsCommand::Choose(1), 2_000);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(3_000));
+    assert_eq!(leaves(&desk), Some((second.clone(), 1)));
+
+    desk.does(QuestionsCommand::TakeBack(second), 4_000);
+    assert_eq!(leaves(&desk), Some((first, 0)));
+    let left = LEAVES_AFTER.num_milliseconds();
+    desk.questions.handle(QuestionsInput::TimePassed, at(left));
+    assert_eq!(leaves(&desk), None);
+}
+
+#[test]
+fn the_key_takes_back_the_answer_that_is_said_to_leave_whatever_i_did_after_it() {
+    let mut desk = Desk::new(Shown::List);
+    let answered = desk.questions.view().selected.clone();
+    desk.does(QuestionsCommand::Choose(1), 0);
+    let waits = |it: &komrade_hq_questions::RowView| it.is_open() && it.mine.is_none();
+    desk.goes_to(|it| waits(it) && !has_several_parts(it), 1_000);
+    desk.does(QuestionsCommand::Later, 2_000);
+    desk.goes_to(has_several_parts, 3_000);
+    desk.does(QuestionsCommand::Choose(1), 4_000);
+    desk.does(QuestionsCommand::Show(Filter::Decided), 5_000);
+    let leaves = |desk: &Desk| {
+        let leaves = desk.questions.view().leaves.as_ref();
+        leaves.map(|it| it.question.id.clone())
+    };
+    assert_eq!(leaves(&desk), answered);
+
+    desk.does(QuestionsCommand::TakeBackTheLast, 6_000);
+    assert_eq!(leaves(&desk), None);
+    assert_eq!(desk.questions.view().selected, answered);
+}
+
+#[test]
+fn the_line_has_an_answer_that_i_chose_whole_and_the_beginning_of_long_words_of_my_own() {
+    let mut desk = Desk::new(Shown::List);
+    desk.does(QuestionsCommand::Choose(1), 0);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(1_000));
+    let mut leaves = desk.questions.view().leaves.clone().expect("it is held");
+    let chosen = leaves.question.parts()[0].choices[0].answer.as_str();
+    assert_eq!(words::leaves(&leaves), chosen.trim_end_matches('.'));
+
+    let mine =
+        "Take the first one, but only once the shops are closed, and tell me when it is done";
+    leaves.mine.given = vec![PartGiven {
+        answers: BTreeSet::new(),
+        words: Some(QuestionText::new(mine)),
+    }];
+    let says = "“Take the first one, but only once the shops are closed, and…”";
+    assert_eq!(words::leaves(&leaves), says);
+}
+
+#[test]
+fn what_is_for_later_is_not_about_to_leave() {
+    let mut desk = Desk::new(Shown::List);
+    desk.does(QuestionsCommand::Later, 0);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(1_000));
+    assert!(desk.questions.view().answered_last.is_some());
+    assert_eq!(desk.questions.view().leaves, None);
 }

@@ -1,8 +1,9 @@
 //! The commits and the files of a change: what git holds of it at the head of its pull request.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use komrade_review_diff::{FileStatus, Patch};
+use komrade_review_diff::{FileStatus, NewSince, Patch, PatchHash};
 
 use crate::commits::{ChangeDiff, Commit, CommitRange};
 use crate::contracts::FetchError;
@@ -53,6 +54,9 @@ pub struct FilesAtHead {
     pub commits: Vec<Commit>,
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
+    /// The hash of what the change does at each path, which a viewed mark keeps. A file that became a link has two patches
+    /// under one path, and both are in it.
+    hashes: BTreeMap<String, PatchHash>,
 }
 
 /// What a change does to one file.
@@ -77,20 +81,44 @@ impl FilesAtHead {
     /// `None` when its patch is no text in the unified format.
     pub(crate) fn read(range: CommitRange, diff: ChangeDiff) -> Option<Self> {
         let files = Patch::split(&diff.patch).ok()?;
+        let mut at_path: BTreeMap<&str, String> = BTreeMap::new();
+        for (file, patch) in &files {
+            at_path.entry(file.path()).or_default().push_str(patch);
+        }
+        let hashes = at_path
+            .into_iter()
+            .map(|(path, patches)| (path.to_owned(), PatchHash::of(&patches)))
+            .collect();
         Some(Self {
             range,
             commits: diff.commits,
             files: files
-                .into_iter()
+                .iter()
                 .map(|(file, patch)| ChangedFile {
                     path: file.path().to_owned(),
                     status: file.status().clone(),
                     binary: file.is_binary(),
                     added: file.added(),
                     removed: file.removed(),
-                    patch: patch.to_owned(),
+                    patch: (*patch).to_owned(),
                 })
                 .collect(),
+            hashes,
         })
+    }
+
+    /// The hash of what the change does at `path`, when it does anything there.
+    pub(crate) fn hash_at(&self, path: &str) -> Option<&PatchHash> {
+        self.hashes.get(path)
+    }
+
+    /// What is new in the files since the change was as `seen` has it, each of them in their order here.
+    /// `None` when that is no text in the unified format.
+    ///
+    /// It can take seconds when a tool made a large file, so whoever carries out [`Output::Compare`](crate::Output)
+    /// calls it, and review never does.
+    pub fn new_since(&self, seen: &ChangeDiff) -> Option<NewSince> {
+        let now: String = self.files.iter().map(|file| file.patch.as_str()).collect();
+        NewSince::read(&seen.patch, &now).ok()
     }
 }

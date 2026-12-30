@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use exn::Exn;
 use komrade_review::{
     ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, ForgeHost, KeptReviewLog,
-    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, ReviewLog, ReviewStore,
-    ReviewStoreError, ReviewStores, Timestamp,
+    KnownPullRequests, KnownPullRequestsStore, KnownPullRequestsStoreError, LoadedChangeMarks,
+    ReviewLog, ReviewStore, ReviewStoreError, ReviewStores, Timestamp,
 };
 
 /// The stores of review in memory: everything they hold is gone when they are.
@@ -169,9 +169,12 @@ impl MemoryChangeMarksStore {
 }
 
 impl ChangeMarksStore for MemoryChangeMarksStore {
-    async fn load(&self) -> exn::Result<Vec<ChangeMarks>, ChangeMarksStoreError> {
+    async fn load(&self) -> exn::Result<LoadedChangeMarks, ChangeMarksStoreError> {
         let held = self.roots.available(ChangeMarksStoreError::Failed)?;
-        Ok(held.values().cloned().collect())
+        Ok(LoadedChangeMarks {
+            marks: held.values().cloned().collect(),
+            not_read: Vec::new(),
+        })
     }
 
     async fn save(&self, marks: &ChangeMarks) -> exn::Result<(), ChangeMarksStoreError> {
@@ -349,8 +352,8 @@ mod tests {
         store.remove(other.change()).await.unwrap();
 
         let loaded = store.load().await.unwrap();
-        assert_eq!(loaded, stores.clone().change_marks().kept());
-        assert_eq!(loaded, [last]);
+        assert_eq!(loaded.marks, stores.clone().change_marks().kept());
+        assert_eq!(loaded.marks, [last]);
     }
 
     #[tokio::test]

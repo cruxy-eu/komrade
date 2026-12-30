@@ -12,7 +12,7 @@ use komrade_control_server::{
 };
 use komrade_kernel::{ItemNumber, Repository, SessionId};
 use komrade_review::{
-    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Commit, CommitId,
+    AskForge, AskedBecause, BranchName, ChangeDiff, ChangeId, Checks, Clones, Commit, CommitId,
     CommitRange, Concern, Extent, FeedError, FetchSource, FileAtHead, ForgeAsked, ForgeHost,
     ForgeItem, ForgeQuestion, ForgeSwitch, IssueState, ItemKind, KnownSince, Looked, LookedUp,
     MergedAt, MergedBranch, MergedPullRequest, PullRequestNumber, PullRequestSummary, ReviewEvent,
@@ -1145,6 +1145,7 @@ async fn refresh_answers_for_a_repository_that_review_knows_a_change_of_and_refu
 /// The streams of changes: what a client that looks at one change is told.
 mod changes {
     use komrade_control_client::SubjectStreamError;
+    use komrade_review::ReviewStores;
     use komrade_review_client::ChangeStream;
 
     use super::*;
@@ -1809,6 +1810,160 @@ mod changes {
             let not_held = wire::ReadFileError::NotHeld { head: head.into() };
             assert_eq!(read(head, "HEAD.txt").await, Err(not_held));
         }
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn what_is_new_since_i_saw_a_change_is_read_in_the_clones_and_comes_after_its_files() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let since = |follower: &ChangeFollower, head: &str| {
+            ready_at(follower, head).map(|files| files.marks.since.clone())
+        };
+        follower
+            .until(|it| since(it, HEAD) == Some(wire::SinceSeen::NeverSeen))
+            .await;
+
+        let mark = wire::MarkSeen {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            head: HEAD.into(),
+            base: MERGE_BASE.into(),
+        };
+        assert_eq!(served.client.mark_seen(mark).await.unwrap(), Ok(None));
+        let nothing_new = wire::SinceSeen::Compared {
+            files: vec![wire::FileSince::Same],
+            left: Vec::new(),
+        };
+        follower
+            .until(|it| since(it, HEAD).as_ref() == Some(&nothing_new))
+            .await;
+
+        feed.set([pull_request(NEXT_HEAD)]);
+        let is_compared = |follower: &ChangeFollower| {
+            let since = since(follower, NEXT_HEAD);
+            matches!(since, Some(wire::SinceSeen::Compared { .. }))
+        };
+        tokio::time::timeout(PATIENCE, follower.until(is_compared))
+            .await
+            .expect("what is new is worked out");
+
+        let Some(wire::SinceSeen::Compared { files, left }) = since(&follower, NEXT_HEAD) else {
+            panic!("it was compared");
+        };
+        let line = wire::LineRange { start: 1, count: 1 };
+        let new_line = wire::FileSince::New {
+            added: vec![line],
+            removed: Vec::new(),
+        };
+        assert_eq!((files, left), (vec![new_line], Vec::new()));
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn the_clones_let_go_of_heads_that_no_change_is_at_once_everything_is_found() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox.until(|inbox| head_commit(inbox) == Some(HEAD)).await;
+
+        let kept = CommitId::new(HEAD).unwrap();
+        let only_one_is_kept = async {
+            while *clones.heads(&widgets()).await.unwrap() != [kept.clone()] {
+                tokio::task::yield_now().await;
+            }
+        };
+        tokio::time::timeout(PATIENCE, only_one_is_kept)
+            .await
+            .expect("the other one goes");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
+    async fn what_i_have_seen_and_viewed_is_marked_through_the_client_and_kept() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(NEXT_HEAD)]);
+        let clones = MemoryClones::new([held(HEAD), held(NEXT_HEAD)]);
+        let stores = MemoryStores::new();
+        let memory = Memory::of(&rows, &feed).with_clones(&clones);
+        let served = Served::start(memory.with_stores(&stores)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        inbox
+            .until(|inbox| head_commit(inbox) == Some(NEXT_HEAD))
+            .await;
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        follower
+            .until(|follower| ready_at(follower, NEXT_HEAD).is_some())
+            .await;
+        let seen = |head: &str| wire::SeenMark {
+            head: head.into(),
+            base: MERGE_BASE.into(),
+        };
+        let mark_seen = async |head: &str| {
+            let mark = wire::MarkSeen {
+                repository: widgets(),
+                branch: BRANCH.into(),
+                head: head.into(),
+                base: MERGE_BASE.into(),
+            };
+            served.client.mark_seen(mark).await.unwrap()
+        };
+        let mark_viewed = async |head: &str| {
+            let mark = wire::MarkViewed {
+                repository: widgets(),
+                branch: BRANCH.into(),
+                head: head.into(),
+                base: MERGE_BASE.into(),
+                path: "HEAD.txt".into(),
+            };
+            served.client.mark_viewed(mark).await.unwrap()
+        };
+
+        assert_eq!(mark_seen(NEXT_HEAD).await, Ok(None));
+        // The head of before is in the clones alone.
+        assert_eq!(mark_seen(HEAD).await, Ok(Some(seen(NEXT_HEAD))));
+        let never_fetched = "4".repeat(40);
+        let refused = wire::MarkSeenError::NotHeld {
+            head: never_fetched.clone(),
+        };
+        assert_eq!(mark_seen(&never_fetched).await, Err(refused));
+        assert_eq!(mark_viewed(NEXT_HEAD).await, Ok(wire::ViewState::NotViewed));
+        assert_eq!(mark_viewed(NEXT_HEAD).await, Ok(wire::ViewState::Viewed));
+        let refused = wire::MarkViewedError::AnotherHead {
+            head: HEAD.into(),
+            now: NEXT_HEAD.into(),
+        };
+        assert_eq!(mark_viewed(HEAD).await, Err(refused));
+
+        let kept = stores.change_marks().kept();
+        let kept: Vec<_> = kept
+            .iter()
+            .map(|marks| (marks.seen().cloned(), marks.viewed().len()))
+            .collect();
+        assert_eq!(kept, [(Some(held(HEAD).range), 1)]);
+        let unmark_seen = wire::UnmarkSeen {
+            repository: widgets(),
+            branch: BRANCH.into(),
+        };
+        let removed = served.client.unmark_seen(unmark_seen).await.unwrap();
+        assert_eq!(removed, Ok(Some(seen(HEAD))));
+        let unmark_viewed = wire::UnmarkViewed {
+            repository: widgets(),
+            branch: BRANCH.into(),
+            path: "HEAD.txt".into(),
+        };
+        let removed = served.client.unmark_viewed(unmark_viewed).await.unwrap();
+        assert_eq!(removed, Ok(wire::ViewState::Viewed));
         served.server.stop().await;
     }
 
