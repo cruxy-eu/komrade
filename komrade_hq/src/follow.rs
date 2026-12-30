@@ -36,8 +36,8 @@ use komrade_hq_shell::{
 };
 use komrade_questions_client::{Answer, LogPage, QuestionsClient, ReadLogError};
 use komrade_review_client::{
-    ChangeName, ChangeStream, CountedInboxStream, MarkRead, ReadFile, Refresh, ReviewClient,
-    TakeCommentsToSend, Timestamp, Unread,
+    ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, ReadFile, Refresh,
+    ReviewClient, TakeCommentsToSend, Timestamp, Unread,
 };
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
@@ -545,6 +545,7 @@ async fn serve(
                         repository: change.repository.clone(),
                         branch: change.branch.clone(),
                         head,
+                        moves: MarkMoves::Anywhere,
                     };
                     match review.mark_read(mark).await {
                         Ok(Ok(_)) => {}

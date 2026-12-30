@@ -5,9 +5,9 @@ use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
     ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
     Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
-    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkSeenError, MarkViewedError,
-    PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen, Source,
-    SourceStatus, StackPlace, UnmergedState, ViewState,
+    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
+    MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
+    Source, SourceStatus, StackPlace, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -142,14 +142,20 @@ pub(crate) fn change_id(name: &api::ChangeName) -> Option<(ChangeId, ChangeHead)
     Some((change, head(name.unread)))
 }
 
-/// The change that `mark-read` names, and the head it was read up to.
-/// `None` when what names them is no branch or no commit.
-pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<(ChangeId, CommitId)> {
+/// What `mark-read` asks for. `None` when what names the change or the head is no branch or no commit.
+pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<Request> {
     let change = ChangeId {
         repository: mark.repository.clone(),
         branch: BranchName::new(&mark.branch).ok()?,
     };
-    Some((change, CommitId::new(&mark.head).ok()?))
+    Some(Request::MarkRead {
+        change,
+        head: CommitId::new(&mark.head).ok()?,
+        moves: match mark.moves {
+            api::MarkMoves::Anywhere => MarkMoves::Anywhere,
+            api::MarkMoves::Forward => MarkMoves::Forward,
+        },
+    })
 }
 
 /// The change that `mark-unread` names. `None` when its branch is none that git has.

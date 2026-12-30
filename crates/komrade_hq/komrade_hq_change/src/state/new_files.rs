@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, Toast, ToastSubject, ToastTone};
-use komrade_review_api::{MarkRead, MarkSeen, MarkViewed, ReadState, UnmarkViewed};
+use komrade_review_api::{MarkMoves, MarkRead, MarkSeen, MarkViewed, ReadState, UnmarkViewed};
 
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
@@ -184,8 +184,8 @@ impl ChangeState {
         Some(())
     }
 
-    /// Review has my seen mark `seen`, and I have read as much. A change that counts as read keeps the mark that it has,
-    /// which can be past what I saw.
+    /// Review has my seen mark `seen`, and I have read as much. A read mark that is past what I saw stays: a change that
+    /// counts as read has one, and of any other one review looks.
     pub(super) fn read_what_i_saw(&mut self, seen: &MarkSeen) {
         let change = ChangeRef {
             repository: seen.repository.clone(),
@@ -199,6 +199,7 @@ impl ChangeState {
             repository: change.repository,
             branch: change.branch,
             head: seen.head.clone(),
+            moves: MarkMoves::Forward,
         }));
     }
 

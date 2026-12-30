@@ -44,6 +44,10 @@ Review works that out for the local head and for the pushed head, each by itself
 - *Assumed*: **marking a change as [seen](#seen-mark) reads it too**, up to the same head, whatever that setting says.
   I have seen all of it, so no commit of it is new to me.
   The app sends `mark-read` for that as well, once review has the seen mark.
+- **Seeing a change never takes the read mark back.**
+  The screen can have an earlier head than the one I read up to, as when the new one could not be fetched.
+  So that `mark-read` says that the mark only goes forward, and review asks its clone which of the two is later.
+  When git cannot tell, as after a rebase, the mark goes to a head that the change has now, and not to one from before.
 - **I can mark a change unread again.**
   `mark-unread` removes its read mark, and review says `ChangeMarkedUnread`.
   Every head of the change is unread again.

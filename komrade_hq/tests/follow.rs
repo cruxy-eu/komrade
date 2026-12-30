@@ -569,6 +569,10 @@ async fn after_i_have_seen_a_change_only_what_a_push_made_new_is_listed_and_a_vi
     seen.diff.patch = seen.diff.patch.replace(mode, &named);
     let mut next = seen.clone();
     next.range.head = pushed.clone();
+    next.diff.commits.push(Commit {
+        id: pushed.clone(),
+        ..next.diff.commits[0].clone()
+    });
     let more = seen.diff.patch.replace("NOTES.md", "MORE.md");
     next.diff.patch.push_str(&more);
     let clones = MemoryClones::new([seen, next]);

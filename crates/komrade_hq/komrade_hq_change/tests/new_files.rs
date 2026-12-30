@@ -9,9 +9,9 @@ use komrade_hq_change::{
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     AddComment, ChangeContent, ChangeFiles, ChangedFile, ContentChange, FileMarks, FileSince,
-    FileStatus, FilesAtHead, FilesMarked, HeadsNow, LineRange, MarkError, MarkRead, MarkSeen,
-    MarkSeenError, MarkViewed, Place, ReadState, Says, SinceSeen, Sits, Span, StampKind, Stands,
-    ThreadNow, Threads, Timestamp, UnmarkViewed,
+    FileStatus, FilesAtHead, FilesMarked, HeadsNow, LineRange, MarkError, MarkMoves, MarkRead,
+    MarkSeen, MarkSeenError, MarkViewed, Place, ReadState, Says, SinceSeen, Sits, Span, StampKind,
+    Stands, ThreadNow, Threads, Timestamp, UnmarkViewed,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -922,6 +922,7 @@ fn read(head: &str) -> ChangeMark {
         repository,
         branch,
         head: head.to_owned(),
+        moves: MarkMoves::Forward,
     })
 }
 

@@ -9,9 +9,9 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange, Input,
-    LoadedChangeMarks, MarkError, MarkSeenError, MarkViewedError, Output, PatchHash,
-    PullRequestSummary, ReadError, Request, Review, ReviewEvent, Ticket, ViewState,
+    Answer, ChangeDiff, ChangeHead, ChangeId, ChangeMarks, CommitId, CommitRange, CommitsSince,
+    Input, LoadedChangeMarks, MarkError, MarkMoves, MarkSeenError, MarkViewedError, Output,
+    PatchHash, PullRequestSummary, ReadError, Request, Review, ReviewEvent, Ticket, ViewState,
 };
 
 /// The commit that every head is compared with.
@@ -165,7 +165,7 @@ impl Stage {
         self.handle(Input::CommitsLookedFor {
             repository: self.scene.widgets(),
             range: range(head),
-            held,
+            held: held.map(|()| CommitsSince::Counted(1)),
         })
     }
 
@@ -389,6 +389,7 @@ fn taking_the_seen_mark_back_leaves_the_other_marks_and_keeps_nothing_when_there
     stage.ask(Request::MarkRead {
         change: change.clone(),
         head: commit(HEAD),
+        moves: MarkMoves::Anywhere,
     });
     stage.mark_seen(HEAD);
     let read_stays = stage.unmark_seen();
@@ -598,6 +599,7 @@ fn marks_that_could_not_be_read_are_not_written_over() {
         stage.ask(Request::MarkRead {
             change: stage.one.clone(),
             head: commit(HEAD),
+            moves: MarkMoves::Anywhere,
         })
     };
 
