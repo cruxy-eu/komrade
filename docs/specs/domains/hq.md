@@ -1484,14 +1484,17 @@ Where it opens, over the code or in place of it, is a [setting](#settings), and 
   Commits of one person with nothing between them are one line, with their number and the last of them.
 - **A text of the forge is only text.**
   It is Markdown with its lists, code, tables, quotes and links.
-  Nothing in it is loaded: an image is a link to it.
+  Nothing in it is loaded: an image is a link to it, also one that was pasted as HTML.
   HTML leaves the text that it stands around, and its comments are not shown.
+  A table with more than 32 columns has the words of the others in its last one.
+- **No text holds up the window**, whoever wrote it: it is read when it is first drawn, and that takes longer with its length alone.
 - **A link goes to a page of the web alone**, and the mouse on it says to which.
   A number, such as `#107`, is a link to that number on the forge.
 - **`↑` and `↓` go through it** and stop at its ends: the stack, the checks, the description and what happened.
   `⏎` opens the page of what I am at, and `S` goes to the stack.
 - **Each change remembers where I was in it.**
   When the forge says more I stay at what I was at, and when that is gone, at what stands in its place.
+  After a push I stay at the check of the same name, and when that passed, at the line that counts what passed.
 
 ## Focus mode
 

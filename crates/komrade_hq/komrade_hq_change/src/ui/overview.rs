@@ -397,7 +397,7 @@ fn sign_of(did: &Did, theme: &Theme) -> (Icon, Hsla) {
 /// What somebody wrote, one block on each row, and that there is more of it when it was cut. `id` names it among the
 /// others in the window.
 fn writing(id: &str, writing: &Writing, look: &Look<'_>) -> Vec<AnyElement> {
-    let blocks = writing.blocks.iter().enumerate();
+    let blocks = writing.blocks().iter().enumerate();
     let mut rows: Vec<AnyElement> = blocks
         .map(|(at, it)| block(&format!("{id}-{at}"), it, look).into_any_element())
         .collect();

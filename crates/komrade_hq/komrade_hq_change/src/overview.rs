@@ -1,16 +1,17 @@
 //! The overview of a change: what its forge says of its pull request in full, and where I am in it.
 //!
-//! [`Overview`] is told what the stream of the change says, and holds it read: the description and each comment as
-//! [`prose`](crate::prose), the checks with the ones that failed first, and what happened with the newest first. What a
+//! [`Overview`] is told what the stream of the change says, and holds it in the order that it is shown in: the checks with
+//! the ones that failed first, and what happened with the newest first. What somebody wrote is a [`Writing`], which is read as
+//! [`prose`](crate::prose) when it is first drawn: most of it never is, and it comes while something else is on the screen. What a
 //! window shows of it is its [`OverviewView`]. How that is laid out, and what opens and closes it, is not decided here.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use komrade_hq_shell::{Focus, Group, Kind, Named, command_for};
 use komrade_review_api::{
     ChangeSummary, Check, CheckState, Checks, Concern, ContentNow, ContentState, ForgeVerdict,
-    Happened, HeadChecks, LastSaid, LongText, PullRequestContent, Pushed, ReadContent, Shown,
-    StackPlace, Timeline, Timestamp, WhyNotRead,
+    Happened, HeadChecks, ItemText, LastSaid, LongText, PullRequestContent, Pushed, ReadContent,
+    Shown, StackPlace, Timeline, Timestamp, WhyNotRead,
 };
 
 use crate::prose::{self, Block, Numbers, WebPage};
@@ -97,7 +98,7 @@ pub enum Passed {
     Listed,
 }
 
-/// What a forge said, read once.
+/// What a forge said.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Said {
     head_commit: String,
@@ -110,9 +111,12 @@ pub struct Said {
 }
 
 /// What somebody wrote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Writing {
-    pub blocks: Vec<Block>,
+    text: ItemText,
+    numbers: Numbers,
+    /// The text, once somebody asked for it.
+    blocks: OnceLock<Vec<Block>>,
     pub shown: Shown,
 }
 
@@ -277,7 +281,8 @@ impl Overview {
 
     /// The forge's part of the change stands as `now` says. I stay where I am, or next to it when that is gone.
     pub fn take(&mut self, now: ContentNow, summary: &ChangeSummary) {
-        let before = self.places();
+        // Without a place there is none to keep, and the description is not read to find it.
+        let before = self.place.as_ref().map(|_| self.places());
         self.state = Some(now.state);
         match now.last {
             LastSaid::Nothing => self.last = None,
@@ -290,7 +295,7 @@ impl Overview {
                 self.last = Some((last.at, Arc::new(Said::read(last, summary))));
             }
         }
-        self.stay_near(&before);
+        self.stay_near(&before.unwrap_or_default());
     }
 
     /// What it shows of the change of which `summary` is known.
@@ -405,13 +410,20 @@ impl Overview {
         said.map_or_else(Vec::new, |(_, said)| said.places(self.passed))
     }
 
-    /// When the place that I was at among `before` is gone, I am at what stands there now.
+    /// When the place that I was at among `before` is gone, I am at the check of its name, which has another page after a
+    /// push, and else at what stands there now.
     fn stay_near(&mut self, before: &[Place]) {
         let Some(place) = self.place.as_ref().filter(|it| **it != Place::Stack) else {
             return;
         };
         let mut places = self.places();
         if places.contains(place) {
+            return;
+        }
+        if let (Place::Check { name, .. }, Some((_, said))) = (place, &self.last)
+            && let Some(there) = said.place_of_the_check(name, self.passed)
+        {
+            self.place = Some(there);
             return;
         }
         let was = before.iter().position(|it| it == place).unwrap_or_default();
@@ -456,12 +468,30 @@ impl Said {
         let numbers =
             numbers.map_or_else(Numbers::default, |it| Numbers::next_to(it.number, &it.url));
         Self {
-            description: Writing::read(&content.description, &numbers),
+            description: Writing::of(content.description, &numbers),
             checks: ChecksSaid::read(content.checks),
             entries_left_out: content.timeline.left_out,
             entries: entries(content.timeline, &numbers),
             head_commit: content.head_commit,
         }
+    }
+
+    /// Where the check `name` is now: at its line, or at the one that counts it when it passed.
+    fn place_of_the_check(&self, name: &str, shown: Passed) -> Option<Place> {
+        let ChecksSaid::Known { open, passed, .. } = &self.checks else {
+            return None;
+        };
+        let of_the_name = |lines: &[CheckLine]| {
+            let line = lines.iter().find(|it| it.name == name);
+            line.map(CheckLine::place)
+        };
+        of_the_name(open).or_else(|| {
+            let listed = of_the_name(passed)?;
+            Some(match shown {
+                Passed::Counted => Place::Passed,
+                Passed::Listed => listed,
+            })
+        })
     }
 
     fn places(&self, passed: Passed) -> Vec<Place> {
@@ -480,7 +510,7 @@ impl Said {
                 places.extend(ended_well.iter().map(CheckLine::place));
             }
         }
-        if !self.description.blocks.is_empty() {
+        if !self.description.blocks().is_empty() {
             places.push(Place::Description);
         }
         places.extend(self.entries.iter().map(|it| Place::Entry(it.id.clone())));
@@ -489,20 +519,45 @@ impl Said {
 }
 
 impl Writing {
-    fn read(text: &LongText, numbers: &Numbers) -> Self {
+    fn of(text: LongText, numbers: &Numbers) -> Self {
         Self {
-            blocks: prose::read(&text.text, numbers),
+            text: text.text,
+            numbers: numbers.clone(),
+            blocks: OnceLock::new(),
             shown: text.shown,
         }
     }
 
     fn nothing() -> Self {
         Self {
-            blocks: Vec::new(),
+            text: ItemText::new(""),
+            numbers: Numbers::default(),
+            blocks: OnceLock::new(),
             shown: Shown::Whole,
         }
     }
+
+    /// The blocks of it, which are read the first time that somebody asks.
+    pub fn blocks(&self) -> &[Block] {
+        self.blocks
+            .get_or_init(|| prose::read(&self.text, &self.numbers))
+    }
 }
+
+/// Whether it was read already makes no difference.
+impl PartialEq for Writing {
+    fn eq(&self, other: &Self) -> bool {
+        let Self {
+            text,
+            numbers,
+            blocks: _,
+            shown,
+        } = self;
+        (text, numbers, shown) == (&other.text, &other.numbers, &other.shown)
+    }
+}
+
+impl Eq for Writing {}
 
 impl ChecksSaid {
     fn read(checks: HeadChecks) -> Self {
@@ -575,7 +630,7 @@ fn entries(timeline: Timeline, numbers: &Numbers) -> Vec<Entry> {
             }
             Happened::Comment { text, url } => {
                 let page = page(&url);
-                (url, Did::Commented, Writing::read(&text, numbers), page)
+                (url, Did::Commented, Writing::of(text, numbers), page)
             }
             Happened::Review {
                 verdict,
@@ -585,7 +640,7 @@ fn entries(timeline: Timeline, numbers: &Numbers) -> Vec<Entry> {
             } => {
                 let page = page(&url);
                 let what = Did::Reviewed { verdict, comments };
-                (url, what, Writing::read(&text, numbers), page)
+                (url, what, Writing::of(text, numbers), page)
             }
             Happened::Merge { commit } => {
                 let commit = commit.as_deref().map(short);
@@ -622,4 +677,62 @@ fn each_once(places: Vec<Place>) -> Vec<Place> {
 /// The beginning of `commit`, which is enough to know it by.
 fn short(commit: &str) -> String {
     commit.chars().take(SHORT_COMMIT).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_review_api::TimelineEntry;
+
+    use super::*;
+
+    /// A comment of anybody is as long and as odd as the forge lets it be, and it comes while something else is shown.
+    #[test]
+    fn nothing_that_somebody_wrote_is_read_before_somebody_looks_at_it() {
+        let at = "2026-12-30T09:00:00Z".parse().expect("a moment");
+        let text = |size: usize| LongText {
+            text: ItemText::new("http-".repeat(size / 5)),
+            shown: Shown::Cut,
+        };
+        let comments = (0..100).map(|nth| TimelineEntry {
+            by: None,
+            at,
+            what: Happened::Comment {
+                text: text(16 * 1024),
+                url: format!("https://example.com/{nth}"),
+            },
+        });
+        let content = PullRequestContent {
+            state: ContentState::Read,
+            last: Some(ReadContent {
+                at,
+                head_commit: "1".repeat(40),
+                description: text(64 * 1024),
+                checks: HeadChecks::NotSaid,
+                timeline: Timeline {
+                    entries: comments.collect(),
+                    left_out: 0,
+                },
+            }),
+        };
+        let summary = ChangeSummary::default();
+        let mut overview = Overview::default();
+        overview.begin(content.clone(), &summary);
+        overview.begin(content, &summary);
+
+        let said = overview.view(&summary).said.expect("it was said").said;
+        let read = || {
+            let entries = said.entries.iter().map(|it| &it.text);
+            let all = entries.chain([&said.description]);
+            all.filter(|it| it.blocks.get().is_some()).count()
+        };
+        assert_eq!((said.entries.len(), read()), (100, 0));
+        assert_eq!(said.entries[7].text.blocks().len(), 1);
+        assert_eq!(read(), 1);
+        overview.run(OverviewCommand::Next, &summary);
+        assert_eq!(
+            read(),
+            2,
+            "the description is a place when it says something"
+        );
+    }
 }
