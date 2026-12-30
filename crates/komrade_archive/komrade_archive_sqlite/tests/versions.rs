@@ -20,6 +20,10 @@ use turso::{Builder, Connection};
 /// What takes the tables of an archive back from each version to the one before it, the newest first. A new step of the
 /// schema is a new line here, and no test needs to know of it.
 const BACK_FROM: &[(i64, &[&str])] = &[
+    (17, &["DROP TABLE review_kept_diffs"]),
+    (16, &["DROP TABLE review_known_content"]),
+    // It says that a document may hold more.
+    (15, &[]),
     // It changed nothing that is there.
     (14, &[]),
     (13, &["DROP TABLE review_logs"]),
@@ -242,6 +246,7 @@ async fn assert_holds_what_v0_1_0_wrote(archive: &SqliteArchive) {
         .map(|pull_request| pull_request.title.as_str())
         .collect();
     let marked: Vec<String> = marks
+        .marks
         .iter()
         .map(|marks| marks.change().branch.to_string())
         .collect();

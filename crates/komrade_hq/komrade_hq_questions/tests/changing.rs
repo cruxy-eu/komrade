@@ -229,6 +229,48 @@ fn the_same_answer_is_sent_again_when_its_agent_went_on_without_it() {
 }
 
 #[test]
+fn that_no_agent_reads_my_answer_is_said_once_for_each_answer() {
+    let left = |how, changes: &[(i64, api::Reached)]| {
+        let mut over = over(1);
+        over.how = how;
+        let change = |(moment, reached): &(i64, api::Reached)| api::Change {
+            sent: Sent {
+                given: number(2),
+                at: at(*moment),
+            },
+            reached: *reached,
+        };
+        over.changes = changes.iter().map(change).collect();
+        let over = Box::new(over);
+        QuestionsInput::Said(StreamMessage::Change(Change {
+            revision: Revision::new(2),
+            change: QuestionsChange::QuestionLeft { over },
+        }))
+    };
+    let mut state = QuestionsState::default();
+    state.handle(
+        QuestionsInput::Said(StreamMessage::Snapshot(Snapshot {
+            run: RunId::from_random_bits(1),
+            revision: Revision::new(1),
+            state: api::OpenQuestions::default(),
+        })),
+        at(0),
+    );
+    let mut says = |how, changes: &[_]| {
+        let events = state.handle(left(how, changes), at(1));
+        let is_said = |it: &&QuestionsEvent| matches!(it, QuestionsEvent::NobodyReads { question, .. } if *question == fixtures::id_of("a"));
+        events.iter().filter(is_said).count()
+    };
+    use api::{How, Reached};
+    assert_eq!(says(How::InItsMailbox, &[]), 1);
+    assert_eq!(says(How::InItsMailbox, &[]), 0, "it is said already");
+    assert_eq!(says(How::InItsMailbox, &[(2, Reached::NotYet)]), 0);
+    assert_eq!(says(How::InItsMailbox, &[(2, Reached::ItsMailbox)]), 1);
+    assert_eq!(says(How::InItsMailbox, &[(2, Reached::ItsMailbox)]), 0);
+    assert_eq!(says(How::Answered, &[(2, Reached::ItsSession)]), 0);
+}
+
+#[test]
 fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
     let is_open = |name: &str| {
         let open = fixtures::open_at(at(-500));
@@ -311,7 +353,10 @@ fn undo_brings_back_what_i_wrote_and_the_answer_of_before_counts() {
     does(&mut state, QuestionsCommand::Submit, 0);
     assert!(row(&state).mine.is_some());
     does(&mut state, QuestionsCommand::Show(Filter::Open), 1);
-    does(&mut state, QuestionsCommand::TakeBackTheLast, 2);
+    let steps = state.answers_to_take_back();
+    let last = steps.last().expect("it is held").question.clone();
+    let take_back = QuestionsCommand::TakeBack(ItemId::Question(last));
+    does(&mut state, take_back, 2);
     assert_eq!(state.view().filter, Filter::Decided);
     assert_eq!(row(&state).another, Another::IsWritten);
     let writing = state.view().writing.as_ref().and_then(|it| it.here());
@@ -327,7 +372,9 @@ fn a_question_of_several_parts_is_answered_as_a_whole_and_undo_goes_a_part_back(
     does(&mut state, QuestionsCommand::Choose(1), 0);
     let part = |state: &QuestionsState| state.view().writing.as_ref().map(|it| it.part);
     assert_eq!(part(&state), Some(1));
-    does(&mut state, QuestionsCommand::TakeBackTheLast, 0);
+    let steps = state.answers_to_take_back();
+    let question = steps[0].question.clone();
+    does(&mut state, QuestionsCommand::TakeBackAPart(question), 0);
     assert_eq!(part(&state), Some(0));
     assert_eq!(row(&state).another, Another::IsWritten);
     does(&mut state, QuestionsCommand::Choose(1), 0);
@@ -429,6 +476,9 @@ fn the_one_that_counts_is_the_answer_and_the_first_one_is_below_it() {
     let before = words::before_that(&decided.question, &not_told, at(0), zone());
     assert!(before.is_some_and(|it| it.contains("was not told")));
     assert_eq!(words::is_the_one_before(&not_told), "your answer before");
+    not_told.changes = change(api::Reached::ItsMailbox);
+    let before = words::before_that(&decided.question, &not_told, at(0), zone());
+    assert!(before.is_some_and(|it| it.contains("No agent of komrade ran")));
 
     does(&mut state, QuestionsCommand::Change, 20);
     does(&mut state, QuestionsCommand::Choose(1), 20);

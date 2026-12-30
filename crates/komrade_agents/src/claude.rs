@@ -204,6 +204,14 @@ pub fn read_hook_use(input: &str) -> HookUse {
     }
 }
 
+pub fn read_end_of_turn(input: &str) -> Option<ConversationId> {
+    let told: Told = serde_json::from_str(input).ok()?;
+    if told.hook_event_name != "Stop" || told.is_of_a_subagent() {
+        return None;
+    }
+    ConversationId::new(&told.session_id?).ok()
+}
+
 pub fn beginning_answer(text: &str) -> String {
     said_at(BEGINS, text)
 }
@@ -794,6 +802,14 @@ mod tests {
                     assert_ne!(hook["async"], true);
                     continue;
                 }
+                if command == WAKES {
+                    assert_eq!(
+                        (event.as_str(), &hook["asyncRewake"]),
+                        ("Stop", &Value::Bool(true))
+                    );
+                    assert_eq!(hook["timeout"], 604_800);
+                    continue;
+                }
                 // What it prints elsewhere is thrown away: Claude Code would show it to me, or to the agent.
                 let speaks = event == BEGINS || MAIL_HOOKS.iter().any(|(name, _)| name == event);
                 let expected = match speaks {
@@ -856,6 +872,24 @@ mod tests {
         let hooks = groups.iter().flat_map(|it| it["hooks"].as_array().unwrap());
         let waits = hooks.filter(|it| it["command"] == WAITS_FOR_ME);
         assert_eq!(waits.count(), 1);
+    }
+
+    /// The hook that begins a turn of an agent that does nothing.
+    const WAKES: &str = concat!(
+        r#"text=$("$KOMRADE_BIN" hook claude --wakes 2>/dev/null) && [ -n "$text" ] || exit 0; "#,
+        r#"printf '%s\n' "$text" >&2; exit 2"#
+    );
+
+    #[test]
+    fn the_end_of_a_turn_of_the_agent_itself_names_its_conversation() {
+        let told = |event: &str, rest: &str| {
+            let told =
+                format!(r#"{{ "hook_event_name": "{event}", "session_id": "7c41e0b2"{rest} }}"#);
+            read_end_of_turn(&told).map(|it| it.as_str().to_owned())
+        };
+        assert_eq!(told("Stop", ""), Some("7c41e0b2".to_owned()));
+        assert_eq!(told("Stop", r#", "agent_id": "a7""#), None);
+        assert_eq!(told("SubagentStop", ""), None);
     }
 
     /// As Claude Code 2.1.358 told it, without the paths.

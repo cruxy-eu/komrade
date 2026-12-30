@@ -156,6 +156,13 @@ async fn answered(
                 format!("{sent}\nThe agent has your answer.{not_kept}"),
                 Heard::Done,
             )),
+            How::InItsMailbox => Ok((
+                format!(
+                    "{sent}\nNo agent of komrade runs in its session, so your answer waits there as mail for one that \
+                     starts.{not_kept}"
+                ),
+                Heard::Done,
+            )),
             How::NotKnown => bail!(CmdError::failed(format!(
                 "{sent}\nIts agent went on, and whether it took that is not known.{not_kept}"
             ))),
@@ -304,7 +311,11 @@ async fn left(stream: &mut LiveStream<Questions>, id: &QuestionId, until: Instan
 /// its dialog ended with.
 fn says_with_what(how: &How) -> bool {
     match how {
-        How::Answered | How::InItsTerminal { .. } | How::WentOn | How::Unknown => true,
+        How::Answered
+        | How::InItsMailbox
+        | How::InItsTerminal { .. }
+        | How::WentOn
+        | How::Unknown => true,
         How::NotKnown | How::AskerGone => false,
     }
 }
@@ -422,6 +433,9 @@ fn how_it_ended(over: &Over) -> String {
 fn ended(how: &How) -> String {
     match how {
         How::Answered => "its agent has your answer".to_owned(),
+        How::InItsMailbox => {
+            "your answer waits as mail in its session, where no agent of komrade ran".to_owned()
+        }
         How::InItsTerminal { given: Some(given) } => {
             format!(
                 "it was answered in its terminal, with {}",
@@ -652,6 +666,7 @@ fn in_terminal(waits: &InTerminal, now: Timestamp) -> String {
         StandsStillOn::Question => "a question",
         StandsStillOn::Permission => "a permission",
         StandsStillOn::Login => "a login",
+        StandsStillOn::Mail => "its mail, for which it could not be woken",
         StandsStillOn::NotSaid | StandsStillOn::Unknown => "something that its agent does not say",
     };
     format!(

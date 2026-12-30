@@ -1,7 +1,5 @@
 //! What an agent is handed as it works, and when that counts as read.
 
-use std::collections::BTreeSet;
-
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
@@ -108,6 +106,8 @@ impl WalkieTalkie {
     pub(super) fn other_addresses(&mut self) {
         self.addresses.0 += 1;
         self.nothing_for.clear();
+        // Everybody who waits looks again.
+        self.looked_at.clear();
     }
 
     pub(super) fn printed(&mut self, actor: &Actor, printed: &DeliveryPrinted) -> Step {
@@ -292,13 +292,24 @@ impl WalkieTalkie {
     }
 
     fn remember_nothing(&mut self, delivering: &Delivering, leaves: Leaves) {
-        let session = &delivering.session;
+        if leaves == Leaves::Nothing {
+            let holders = delivering.holders.clone();
+            self.remember_nothing_for(&delivering.session, holders, delivering.addresses);
+        }
+    }
+
+    /// Nothing is unread for `session`, which reads the mail of `holders` by the addresses `as_of` then.
+    pub(super) fn remember_nothing_for(
+        &mut self,
+        session: &SessionId,
+        holders: Vec<Holder>,
+        as_of: AddressesAsOf,
+    ) {
         let is_settled = self.given.get(session).is_none_or(Given::is_empty);
         // With addresses of before, it may read the mail of a workspace by now.
-        let is_current = delivering.addresses == self.addresses;
-        if leaves == Leaves::Nothing && is_settled && is_current {
-            let holders: BTreeSet<_> = delivering.holders.iter().cloned().collect();
-            self.nothing_for.insert(session.clone(), holders);
+        if is_settled && as_of == self.addresses {
+            self.nothing_for
+                .insert(session.clone(), holders.into_iter().collect());
         }
     }
 

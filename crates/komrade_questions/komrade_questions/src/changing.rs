@@ -27,6 +27,8 @@ pub enum Reached {
     NotYet,
     /// Their session has the mail.
     ItsSession,
+    /// Their session has the mail, and no agent ran there then that would read it.
+    ItsMailbox,
     /// The session ended before it had the mail, or takes none.
     Nobody,
 }
@@ -71,7 +73,9 @@ impl Over {
         }
         match self.how {
             How::InItsTerminal { .. } => None,
-            How::Answered | How::WentOn | How::NotKnown | How::AskerGone => self.sent.as_ref(),
+            How::Answered | How::InItsMailbox | How::WentOn | How::NotKnown | How::AskerGone => {
+                self.sent.as_ref()
+            }
         }
     }
 
@@ -149,11 +153,16 @@ impl Over {
     /// What reached whoever asked before the change at `place`. One that reached nobody is no answer to them.
     fn told_before(&self, place: usize) -> Before<'_> {
         let mut earlier = self.changes.iter().take(place).rev();
-        if let Some(told) = earlier.find(|it| it.reached == Reached::ItsSession) {
+        // An agent that starts there reads the mails in their order.
+        let has_it = |it: &&Change| match it.reached {
+            Reached::ItsSession | Reached::ItsMailbox => true,
+            Reached::NotYet | Reached::Nobody => false,
+        };
+        if let Some(told) = earlier.find(has_it) {
             return Before::Told(&told.sent.given);
         }
         match (&self.sent, &self.how) {
-            (Some(sent), How::Answered) => Before::Told(&sent.given),
+            (Some(sent), How::Answered | How::InItsMailbox) => Before::Told(&sent.given),
             (Some(sent), How::NotKnown | How::AskerGone) => Before::MayBeTold(&sent.given),
             (Some(_), How::WentOn | How::InItsTerminal { .. }) | (None, _) => Before::NotTold,
         }
@@ -163,7 +172,7 @@ impl Over {
     fn is_told_the_last(&self) -> bool {
         match self.changes.last() {
             Some(change) => change.reached != Reached::Nobody,
-            None => self.how == How::Answered,
+            None => matches!(self.how, How::Answered | How::InItsMailbox),
         }
     }
 
@@ -253,6 +262,7 @@ impl Telling {
         let id = over.question.id.clone();
         change.reached = match mailed {
             Mailed::Sent => Reached::ItsSession,
+            Mailed::NobodyReads => Reached::ItsMailbox,
             Mailed::NoMailbox | Mailed::SessionEnded => Reached::Nobody,
             Mailed::NotSent | Mailed::NotKnown => {
                 self.by_id.insert(id, Told::At(again_at));

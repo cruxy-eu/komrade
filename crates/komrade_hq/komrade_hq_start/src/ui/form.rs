@@ -3,11 +3,11 @@
 use gpui::{Div, ElementId, Entity, FontWeight, SharedString, Stateful, div, prelude::*, px};
 use gpui_component::input::{Input, InputState};
 use gpui_component::tooltip::Tooltip;
-use komrade_hq_shell::words;
+use komrade_hq_shell::Clock;
 use komrade_hq_theme::bits::letter_mark;
 use komrade_hq_theme::{Icon, Theme};
 
-use super::{Around, Run, StartPane, menu, runs};
+use super::{Run, StartPane, menu, runs};
 use crate::menu::MenuOf;
 use crate::state::{Field, StartCommand};
 use crate::view::{
@@ -39,7 +39,7 @@ pub(super) fn icon(symbol: Symbol) -> Icon {
 pub(super) fn form(
     pane: &StartPane,
     form: &FormView,
-    around: Around,
+    clock: Clock,
     theme: &Theme,
     run: &Run,
 ) -> Div {
@@ -58,7 +58,7 @@ pub(super) fn form(
         .flex_col()
         .child(place)
         .child(start_from(pane, form, theme, run))
-        .child(results(form, around, theme, run))
+        .child(results(form, clock, theme, run))
         .child(
             labelled("First session", theme)
                 .child(session(form, theme, run))
@@ -228,7 +228,7 @@ fn decided(line: Stateful<Div>, words: String, theme: &Theme) -> Stateful<Div> {
         .child(words)
 }
 
-fn results(form: &FormView, around: Around, theme: &Theme, run: &Run) -> Div {
+fn results(form: &FormView, clock: Clock, theme: &Theme, run: &Run) -> Div {
     let quiet =
         |words: SharedString, colour| div().px(px(12.)).py(px(9.)).text_color(colour).child(words);
     let lines = form.results.lines.iter().enumerate();
@@ -247,7 +247,7 @@ fn results(form: &FormView, around: Around, theme: &Theme, run: &Run) -> Div {
                 .hint
                 .map(|it| quiet(it.into(), theme.faint).line_height(gpui::relative(1.7))),
         )
-        .children(lines.map(|(at, line)| result(at, line, around, theme, run)))
+        .children(lines.map(|(at, line)| result(at, line, clock, theme, run)))
         .children(
             form.results
                 .note
@@ -260,13 +260,13 @@ fn results(form: &FormView, around: Around, theme: &Theme, run: &Run) -> Div {
 fn result(
     at: usize,
     line: &ResultLine,
-    around: Around,
+    clock: Clock,
     theme: &Theme,
     run: &Run,
 ) -> impl IntoElement + use<> {
     let under = match line.as_of {
         Some(at) => {
-            let moment = words::moment(at, around.now, around.zone);
+            let moment = clock.moment(at);
             format!("{}, as of {moment}", line.under)
         }
         None => line.under.clone(),

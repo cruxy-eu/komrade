@@ -1,0 +1,27 @@
+{
+  "head_commit": "1111111111111111111111111111111111111111",
+  "opened": { "by": "ada", "at": "2026-12-29T09:00:00Z" },
+  "description": { "text": "It stops.", "shown": "whole" },
+  "checks": { "known": {
+    "checks": [
+      { "name": "CI / test", "state": "passed", "url": "https://example.com/checks" },
+      { "name": "CI / test", "state": "failed", "url": "https://example.com/checks" },
+      { "name": "CI / test", "state": "running", "url": null }
+    ],
+    "left_out": 3
+  } },
+  "timeline": {
+    "entries": [
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "push": { "head": null, "how": "added" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "push": { "head": "1111111111111111111111111111111111111111", "how": "replaced" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "commit": { "commit": "1111111111111111111111111111111111111111", "title": { "text": "Stop it", "shown": "whole" } } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "comment": { "text": { "text": "Why", "shown": "cut" }, "url": "https://example.com/c" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "review": { "verdict": "commented", "text": { "text": "Good.", "shown": "whole" }, "comments": 2, "url": "https://example.com/r" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "review": { "verdict": "approved", "text": { "text": "Good.", "shown": "whole" }, "comments": 2, "url": "https://example.com/r" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "review": { "verdict": "requested-changes", "text": { "text": "Good.", "shown": "whole" }, "comments": 2, "url": "https://example.com/r" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "review": { "verdict": "dismissed", "text": { "text": "Good.", "shown": "whole" }, "comments": 2, "url": "https://example.com/r" } } },
+      { "by": "ada", "at": "2026-12-30T09:00:00Z", "what": { "merge": { "commit": "1111111111111111111111111111111111111111" } } }
+    ],
+    "left_out": 4
+  }
+}

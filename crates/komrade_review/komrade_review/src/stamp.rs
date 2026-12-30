@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use komrade_review_diff::{Sided, Span};
 use komrade_text::{is_blank, several_lines};
 
 /// What a stamp asks for.
@@ -60,7 +61,9 @@ impl StampKind {
                 "Is this tested? If it is, name the test. If not, write one that fails without it."
             }
             Self::Why => {
-                "Why is this here, and why in this way? Answer in a few sentences. Do not change it."
+                "Why is this here, and why in this way? The reason may stand in the whole message of the commit that \
+                 brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not \
+                 change it."
             }
             Self::ProveIt => {
                 "Show that this works. Run it, and say what you ran and what came out. Change nothing."
@@ -68,6 +71,29 @@ impl StampKind {
             Self::Keep => "This is right. Leave it as it is while you change the rest.",
         }
     }
+
+    /// Where I see that it was done.
+    pub(crate) fn asks_for(self) -> AsksFor {
+        match self {
+            Self::Why | Self::ProveIt => AsksFor::AnAnswer,
+            Self::Delete
+            | Self::PutBack
+            | Self::Move
+            | Self::Bad
+            | Self::Overdone
+            | Self::Rename
+            | Self::Test
+            | Self::Keep => AsksFor::TheCode,
+        }
+    }
+}
+
+/// What a stamp asks for: where I see that it was done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AsksFor {
+    /// In the reply alone, so I resolve it when I read that.
+    AnAnswer,
+    TheCode,
 }
 
 /// A stamp on a place, with the sentence that it had when I set it.
@@ -75,6 +101,28 @@ impl StampKind {
 pub struct Stamp {
     pub kind: StampKind,
     pub sentence: String,
+}
+
+/// Why a stamp cannot have a sentence.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum StampError {
+    #[error("the sentence of a stamp has at most {most} characters, and this one has {given}")]
+    TooLong { most: usize, given: usize },
+}
+
+impl Stamp {
+    /// As many characters as its sentence has at most.
+    pub const LONGEST: usize = 500;
+
+    /// A stamp that was set before, with the sentence that it had then.
+    pub fn with_sentence(kind: StampKind, sentence: String) -> Result<Self, StampError> {
+        let given = sentence.chars().count();
+        if given > Self::LONGEST {
+            let most = Self::LONGEST;
+            return Err(StampError::TooLong { most, given });
+        }
+        Ok(Self { kind, sentence })
+    }
 }
 
 impl From<StampKind> for Stamp {
@@ -159,25 +207,123 @@ impl fmt::Debug for Words {
     }
 }
 
-/// What a comment says: a stamp, words of mine, or both.
+/// The lines that I would put in place of the ones that a comment is on, with their blanks and their tabs, and without
+/// what does not show: the agent puts in what I see. Its `Debug` does not say
+/// them.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Suggestion(Vec<String>);
+
+/// Why some lines are no [`Suggestion`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SuggestionError {
+    #[error("a suggestion has no lines. The stamp Delete asks to take the code out")]
+    Empty,
+    #[error("a suggestion has at most {most} characters, and this one has {given}")]
+    TooLong { most: usize, given: usize },
+}
+
+impl Suggestion {
+    /// As many characters as it has at most, with the end of each line.
+    pub const LONGEST: usize = 4_000;
+
+    pub fn new(lines: &[String]) -> Result<Self, SuggestionError> {
+        let lines = lines.iter().map(|it| it.strip_suffix('\r').unwrap_or(it));
+        // One that has the end of a line in it is several.
+        let text = several_lines(&lines.collect::<Vec<_>>().join("\n"));
+        let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+        if lines == [""] {
+            return Err(SuggestionError::Empty);
+        }
+        let characters = lines.iter().map(|it| it.chars().count() + 1).sum();
+        if characters > Self::LONGEST {
+            return Err(SuggestionError::TooLong {
+                most: Self::LONGEST,
+                given: characters,
+            });
+        }
+        Ok(Self(lines))
+    }
+
+    pub fn lines(&self) -> &[String] {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Suggestion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Suggestion({} lines)", self.0.len())
+    }
+}
+
+/// What a comment says: a stamp, words of mine, or both, or other lines for the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Says {
     Stamp(Stamp),
     Words(Words),
-    Both { stamp: Stamp, words: Words },
+    Both {
+        stamp: Stamp,
+        words: Words,
+    },
+    /// It has no stamp: the lines say what I want.
+    Suggests {
+        suggestion: Suggestion,
+        words: Option<Words>,
+    },
+}
+
+/// Why nothing is said by a stamp, words and a suggestion together.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SaysError {
+    #[error("it has no stamp, no words and no suggestion")]
+    Nothing,
+    #[error("it has a stamp and a suggestion, and one of them is enough")]
+    StampAndSuggestion,
 }
 
 impl Says {
+    /// What these say together.
+    pub fn of(
+        stamp: Option<Stamp>,
+        words: Option<Words>,
+        suggestion: Option<Suggestion>,
+    ) -> Result<Self, SaysError> {
+        match (stamp, words, suggestion) {
+            (None, words, Some(suggestion)) => Ok(Self::Suggests { suggestion, words }),
+            (Some(_), _, Some(_)) => Err(SaysError::StampAndSuggestion),
+            (Some(stamp), Some(words), None) => Ok(Self::Both { stamp, words }),
+            (Some(stamp), None, None) => Ok(Self::Stamp(stamp)),
+            (None, Some(words), None) => Ok(Self::Words(words)),
+            (None, None, None) => Err(SaysError::Nothing),
+        }
+    }
+
+    /// Whether it can stand on `place`: a suggestion takes the place of whole lines that are there.
+    pub(crate) fn fits(&self, place: Sided<Span>) -> bool {
+        match (self, place) {
+            (Self::Suggests { .. }, Sided::New(span)) => span.columns.is_none(),
+            (Self::Suggests { .. }, Sided::Old(_) | Sided::Both { .. }) => false,
+            (Self::Stamp(_) | Self::Words(_) | Self::Both { .. }, _) => true,
+        }
+    }
+
+    pub fn suggestion(&self) -> Option<&Suggestion> {
+        match self {
+            Self::Suggests { suggestion, .. } => Some(suggestion),
+            Self::Stamp(_) | Self::Words(_) | Self::Both { .. } => None,
+        }
+    }
+
     pub fn stamp(&self) -> Option<&Stamp> {
         match self {
             Self::Stamp(stamp) | Self::Both { stamp, .. } => Some(stamp),
-            Self::Words(_) => None,
+            Self::Words(_) | Self::Suggests { .. } => None,
         }
     }
 
     pub fn words(&self) -> Option<&Words> {
         match self {
             Self::Words(words) | Self::Both { words, .. } => Some(words),
+            Self::Suggests { words, .. } => words.as_ref(),
             Self::Stamp(_) => None,
         }
     }
@@ -186,18 +332,32 @@ impl Says {
         self.stamp().map(|stamp| stamp.kind)
     }
 
-    /// What this says, and of what it does not say, what `other` does.
+    /// What this says, and of what it does not say, what `other` does. A stamp and a suggestion take the place of each other.
     pub(crate) fn or_else(self, other: &Self) -> Self {
-        match (self, other) {
-            (Self::Stamp(stamp), Self::Words(words) | Self::Both { words, .. }) => Self::Both {
-                stamp,
-                words: words.clone(),
+        match self {
+            Self::Stamp(stamp) => match other.words().cloned() {
+                Some(words) => Self::Both { stamp, words },
+                None => Self::Stamp(stamp),
             },
-            (Self::Words(words), Self::Stamp(stamp) | Self::Both { stamp, .. }) => Self::Both {
-                stamp: stamp.clone(),
-                words,
+            Self::Words(words) => match other {
+                Self::Stamp(stamp) | Self::Both { stamp, .. } => Self::Both {
+                    stamp: stamp.clone(),
+                    words,
+                },
+                Self::Suggests { suggestion, .. } => Self::Suggests {
+                    suggestion: suggestion.clone(),
+                    words: Some(words),
+                },
+                Self::Words(_) => Self::Words(words),
             },
-            (it, _) => it,
+            Self::Suggests {
+                suggestion,
+                words: None,
+            } => Self::Suggests {
+                suggestion,
+                words: other.words().cloned(),
+            },
+            it @ (Self::Both { .. } | Self::Suggests { words: Some(_), .. }) => it,
         }
     }
 }
@@ -218,6 +378,61 @@ mod tests {
         let too_long = Words::new(&"x".repeat(given), Given::Spoken);
         let most = Words::LONGEST;
         assert_eq!(too_long, Err(WordsError::TooLong { most, given }));
+    }
+
+    #[test]
+    fn a_stamp_that_comes_back_has_no_sentence_without_an_end() {
+        let with = |length| Stamp::with_sentence(StampKind::Bad, "x".repeat(length));
+        let most = Stamp::LONGEST;
+        assert!(with(most).is_ok());
+        let given = most + 1;
+        assert_eq!(with(given), Err(StampError::TooLong { most, given }));
+    }
+
+    fn suggests(line: &str) -> Suggestion {
+        Suggestion::new(&[line.to_owned()]).unwrap()
+    }
+
+    #[test]
+    fn a_suggestion_keeps_its_blanks_and_is_not_empty_and_not_too_long() {
+        let lines = ["\tlet a = 1;  \r\n".to_owned(), "}".to_owned()];
+        let suggestion = Suggestion::new(&lines).unwrap();
+        assert_eq!(suggestion.lines(), ["\tlet a = 1;  ", "", "}"]);
+        let hidden = Suggestion::new(&["let\u{202e} b;\u{200b}".to_owned()]).unwrap();
+        assert_eq!(hidden.lines(), ["let b;"]);
+        for none in [Vec::new(), vec![String::new()], vec!["\u{200b}".to_owned()]] {
+            assert_eq!(Suggestion::new(&none), Err(SuggestionError::Empty));
+        }
+        let most = Suggestion::LONGEST;
+        let too_long = SuggestionError::TooLong {
+            most,
+            given: most + 1,
+        };
+        assert_eq!(Suggestion::new(&["x".repeat(most)]), Err(too_long));
+        assert_eq!(format!("{:?}", suggests("secret")), "Suggestion(1 lines)");
+    }
+
+    #[test]
+    fn a_suggestion_and_a_stamp_take_the_place_of_each_other_and_the_words_stay() {
+        let stamp = || Stamp::from(StampKind::Why);
+        let both = Says::Both {
+            stamp: stamp(),
+            words: words("so"),
+        };
+        let suggested = Says::Suggests {
+            suggestion: suggests("one"),
+            words: None,
+        };
+        let with_words = suggested.clone().or_else(&both);
+        let expected = Says::Suggests {
+            suggestion: suggests("one"),
+            words: Some(words("so")),
+        };
+        assert_eq!(with_words, expected);
+        assert_eq!(Says::Words(words("so")).or_else(&suggested), expected);
+        assert_eq!(Says::Stamp(stamp()).or_else(&expected), both);
+        let refused = Says::of(Some(stamp()), None, Some(suggests("one")));
+        assert_eq!(refused, Err(SaysError::StampAndSuggestion));
     }
 
     #[test]

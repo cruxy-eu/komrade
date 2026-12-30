@@ -48,7 +48,7 @@ impl Couriers for CouriersHere {
             within: None,
         };
         match mail.send(message).await {
-            Some(Ok(_)) => Mailed::Sent,
+            Some(Ok(sent)) => is_read(&sent.reaches),
             Some(Err(error)) => mailed(id, &error),
             None => Mailed::NotKnown,
         }
@@ -67,7 +67,9 @@ impl Couriers for CouriersHere {
             Ok(_) => Reaches::ItsMailbox,
             Err(Mailed::NoMailbox) => Reaches::NoMailbox,
             Err(Mailed::SessionEnded) => Reaches::SessionEnded,
-            Err(Mailed::Sent | Mailed::NotSent | Mailed::NotKnown) => Reaches::NotKnown,
+            Err(Mailed::Sent | Mailed::NobodyReads | Mailed::NotSent | Mailed::NotKnown) => {
+                Reaches::NotKnown
+            }
         }
     }
 }
@@ -82,6 +84,21 @@ fn address_now<'a>(
         Some(None) => Err(Mailed::NoMailbox),
         None if kept.not_read.contains(session) => Err(Mailed::NotSent),
         None => Err(Mailed::SessionEnded),
+    }
+}
+
+/// What came of a letter that is in the mail, and that `reaches` whoever reads it.
+fn is_read(reaches: &komrade_walkie_talkie::Reaches) -> Mailed {
+    use komrade_walkie_talkie::Reaches;
+    match reaches {
+        Reaches::NoAgent(_) => Mailed::NobodyReads,
+        Reaches::Me
+        | Reaches::Session(_)
+        | Reaches::SessionEnded(_)
+        | Reaches::SessionWithoutAddress(_)
+        | Reaches::NobodyYet
+        | Reaches::WorkspaceEnded
+        | Reaches::NotKnown => Mailed::Sent,
     }
 }
 
@@ -118,6 +135,22 @@ mod tests {
     use komrade_questions::WhichAnswer;
 
     use super::*;
+
+    #[test]
+    fn only_a_letter_to_a_session_without_an_agent_is_read_by_nobody() {
+        let address = || "claude@kp/api".parse::<SessionAddress>().unwrap();
+        let read = |reaches| is_read(&reaches);
+        assert_eq!(
+            read(komrade_walkie_talkie::Reaches::NoAgent(address())),
+            Mailed::NobodyReads
+        );
+        for reaches in [
+            komrade_walkie_talkie::Reaches::Session(address()),
+            komrade_walkie_talkie::Reaches::NotKnown,
+        ] {
+            assert_eq!(read(reaches), Mailed::Sent);
+        }
+    }
 
     #[test]
     fn a_refused_letter_is_with_nobody_and_one_that_failed_may_have_arrived() {

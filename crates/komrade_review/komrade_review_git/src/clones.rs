@@ -2,17 +2,25 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Duration;
 
 use exn::{OptionExt, ResultExt};
 use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone, GitFile};
 use komrade_kernel::Repository;
 use komrade_review::{
-    ChangeDiff, Clones, Commit, CommitId, CommitRange, CommitsSince, FetchError, FileAtHead,
-    ForgeHost, HeadToFetch, ReadError,
+    BaseRead, ChangeDiff, ChangeHead, Clones, Commit, CommitId, CommitRange, CommitsSince,
+    FetchError, FetchedHead, FileAtHead, ForgeHost, HeadToFetch, ReadError,
 };
 
-use crate::layout;
+use crate::layout::{self, Base};
+
+/// What is done about a head that the clone holds with its base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenHeld {
+    LeaveIt,
+    FetchItsBase,
+}
 
 /// What review's clones are set up with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,14 +30,21 @@ pub struct GitClonesConfiguration {
     /// How a fetch gets in to each forge, by its host.
     /// A forge that is not named is reached as [`Access::User`]: as the user's own git reaches it.
     pub access: BTreeMap<ForgeHost, Access>,
+    /// How long one fetch may take, after which it failed and the next one into that clone begins. The first fetch of a
+    /// large repository brings its whole history.
+    pub fetch_limit: Duration,
 }
 
 impl GitClonesConfiguration {
+    /// How long one fetch may take until someone says otherwise.
+    pub const FETCH_LIMIT: Duration = Duration::from_secs(15 * 60);
+
     /// Clones below `directory`, which reach every forge as the user's own git does.
     pub fn new(directory: impl Into<PathBuf>) -> Self {
         Self {
             directory: directory.into(),
             access: BTreeMap::new(),
+            fetch_limit: Self::FETCH_LIMIT,
         }
     }
 
@@ -67,7 +82,7 @@ impl<G> Clone for GitClones<G> {
 struct Shared<G> {
     git: G,
     configuration: GitClonesConfiguration,
-    /// What a fetch into the clone of a repository holds while it runs.
+    /// What a fetch into the clone of a repository holds while it runs, and what lets go of its heads.
     fetching: Mutex<BTreeMap<Repository, Arc<Mutex<()>>>>,
 }
 
@@ -86,9 +101,16 @@ impl<G: GitBackend> GitClones<G> {
 }
 
 impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
-    async fn fetch(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+    async fn fetch(&self, head: &HeadToFetch) -> exn::Result<FetchedHead, FetchError> {
         let (shared, head) = (Arc::clone(&self.shared), head.clone());
         tokio::task::spawn_blocking(move || shared.fetch(&head))
+            .await
+            .or_raise(|| FetchError::Failed)?
+    }
+
+    async fn fetch_again(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        let (shared, head) = (Arc::clone(&self.shared), head.clone());
+        tokio::task::spawn_blocking(move || shared.fetch_again(&head))
             .await
             .or_raise(|| FetchError::Failed)?
     }
@@ -155,85 +177,151 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
             .await
             .or_raise(|| ReadError::Failed)?
     }
+
+    async fn heads(&self, repository: &Repository) -> exn::Result<Vec<CommitId>, ReadError> {
+        let (shared, repository) = (Arc::clone(&self.shared), repository.clone());
+        tokio::task::spawn_blocking(move || shared.heads(&repository))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
+
+    async fn let_go(
+        &self,
+        repository: &Repository,
+        heads: &[CommitId],
+    ) -> exn::Result<(), ReadError> {
+        let (shared, repository) = (Arc::clone(&self.shared), repository.clone());
+        let heads = heads.to_vec();
+        tokio::task::spawn_blocking(move || shared.let_go(&repository, &heads))
+            .await
+            .or_raise(|| ReadError::Failed)?
+    }
 }
 
 impl<G: GitBackend> Shared<G> {
-    fn fetch(&self, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+    fn fetch(&self, wanted: &HeadToFetch) -> exn::Result<FetchedHead, FetchError> {
+        let one_at_a_time = self.fetching_into(&wanted.repository);
+        let (fetching, when_held, base) = match wanted.which {
+            ChangeHead::Pushed => (None, WhenHeld::LeaveIt, BaseRead::Done),
+            // Its base may have moved in the clone of the user, and asking for it costs no network.
+            ChangeHead::Local => (
+                locked_if_free(&one_at_a_time),
+                WhenHeld::FetchItsBase,
+                BaseRead::Waits,
+            ),
+        };
+        // What is held waits for no fetch of another head. A clone that is just being made cannot be read, and is looked
+        // at again once it is there.
+        if fetching.is_none()
+            && let Ok(range) = self.held(wanted)
+        {
+            return Ok(FetchedHead { range, base });
+        }
+        let fetching = fetching.unwrap_or_else(|| locked(&one_at_a_time));
+        let range = self.fetch_now(wanted, when_held, &fetching)?;
+        Ok(FetchedHead {
+            range,
+            base: BaseRead::Done,
+        })
+    }
+
+    fn fetch_again(&self, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        let one_at_a_time = self.fetching_into(&wanted.repository);
+        let fetching = locked(&one_at_a_time);
+        self.fetch_now(wanted, WhenHeld::FetchItsBase, &fetching)
+    }
+
+    /// Fetches while it holds what only one fetch into that clone does at a time.
+    fn fetch_now(
+        &self,
+        wanted: &HeadToFetch,
+        when_held: WhenHeld,
+        _fetching: &MutexGuard<'_, ()>,
+    ) -> exn::Result<CommitRange, FetchError> {
         let failed = || FetchError::Failed;
         let path = layout::clone_path(&self.configuration.directory, &wanted.repository)
             .ok_or_raise(failed)?;
-        let one_at_a_time = self.fetching_into(&wanted.repository);
-        let _fetching = locked(&one_at_a_time);
         let access = self.configuration.access_to(&wanted.repository);
         let clone = self.git.open_clone(&path, access).or_raise(failed)?;
-
-        let head_ref = layout::head_ref(&wanted.head);
-        let base_ref = layout::base_ref(&wanted.base);
-        let held = clone.commit(&head_ref).or_raise(failed)?.is_some();
-        let base = match clone.commit(&base_ref).or_raise(failed)? {
-            Some(base) if held => base,
-            _ => {
-                let mut refs = vec![FetchRef {
-                    remote: layout::branch_ref(&wanted.base),
-                    local: Some(base_ref.clone()),
-                }];
-                if !held {
-                    refs.push(FetchRef {
-                        remote: wanted.source.head_ref.clone(),
-                        local: None,
-                    });
-                }
-                clone
-                    .fetch(&wanted.source.address, &refs)
-                    .map_err(|error| {
-                        let reason = match &*error {
-                            komrade_git::FetchError::Unreachable { .. } => FetchError::Unreachable,
-                            komrade_git::FetchError::RefNotFound { .. } => FetchError::RefNotFound,
-                            komrade_git::FetchError::NotConfigured { .. } => {
-                                FetchError::NotConfigured
-                            }
-                            komrade_git::FetchError::Failed { .. } => FetchError::Failed,
-                        };
-                        error.raise(reason)
-                    })?;
-                if !held {
-                    clone
-                        .commit(wanted.head.as_str())
-                        .or_raise(failed)?
-                        .ok_or_raise(|| FetchError::HeadNotFound)?;
-                    clone
-                        .keep(wanted.head.as_str(), &head_ref)
-                        .or_raise(failed)?;
-                }
-                clone
-                    .commit(&base_ref)
-                    .or_raise(failed)?
-                    .ok_or_raise(failed)?
-            }
+        let is_there = match when_held {
+            // The fetch that this one waited for may have brought it.
+            WhenHeld::LeaveIt => holds(&clone, wanted)?,
+            WhenHeld::FetchItsBase => false,
         };
+        if !is_there {
+            self.bring(&clone, wanted)?;
+        }
+        range(&clone, wanted)
+    }
 
-        range(&clone, wanted, &base)
+    /// Fetches the base of the head `wanted` into `clone`, and the head too when nothing keeps it there.
+    fn bring(&self, clone: &G::Clone, wanted: &HeadToFetch) -> exn::Result<(), FetchError> {
+        let failed = || FetchError::Failed;
+        let head_ref = layout::head_ref(&wanted.head);
+        let is_kept = clone.commit(&head_ref).or_raise(failed)?.is_some();
+        let mut bases = layout::bases(wanted.which, &wanted.base);
+        loop {
+            let mut refs: Vec<FetchRef> = bases
+                .iter()
+                .map(|base| FetchRef {
+                    remote: base.remote.clone(),
+                    local: Some(base.local.clone()),
+                })
+                .collect();
+            if !is_kept {
+                refs.push(FetchRef {
+                    remote: wanted.source.head_ref.clone(),
+                    local: None,
+                });
+            }
+            let limit = self.configuration.fetch_limit;
+            let Err(error) = clone.fetch(&wanted.source.address, &refs, limit) else {
+                break;
+            };
+            let missing = bases.iter().position(|base| is_missing(&error, base));
+            match missing {
+                // The other one is compared with alone, and not with what this one was before.
+                Some(missing) if bases.len() > 1 => {
+                    let gone = bases.remove(missing);
+                    clone.let_go(&gone.local).or_raise(failed)?;
+                }
+                _ => {
+                    let reason = why(&error);
+                    return Err(error.raise(reason));
+                }
+            }
+        }
+        if !is_kept {
+            clone
+                .commit(wanted.head.as_str())
+                .or_raise(failed)?
+                .ok_or_raise(|| FetchError::HeadNotFound)?;
+            clone
+                .keep(wanted.head.as_str(), &head_ref)
+                .or_raise(failed)?;
+        }
+        if wanted.which == ChangeHead::Pushed {
+            let kept = layout::forge_base(&wanted.head, &wanted.base);
+            for base in &bases {
+                clone.keep(&base.local, &kept).or_raise(failed)?;
+            }
+        }
+        Ok(())
     }
 
     /// The range of a head that the clone holds with its base branch. Opening a clone writes nothing.
     fn held(&self, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
         let failed = || FetchError::Failed;
-        let not_held = || FetchError::SwitchedOff;
         let path = layout::clone_path(&self.configuration.directory, &wanted.repository)
             .ok_or_raise(failed)?;
         let clone = self
             .git
             .open_clone(&path, Access::default())
             .or_raise(failed)?;
-        let head = clone
-            .commit(&layout::head_ref(&wanted.head))
-            .or_raise(failed)?;
-        head.ok_or_raise(not_held)?;
-        let base = clone
-            .commit(&layout::base_ref(&wanted.base))
-            .or_raise(failed)?
-            .ok_or_raise(not_held)?;
-        range(&clone, wanted, &base)
+        if !holds(&clone, wanted)? {
+            exn::bail!(FetchError::SwitchedOff);
+        }
+        range(&clone, wanted)
     }
 
     fn read(
@@ -302,6 +390,31 @@ impl<G: GitBackend> Shared<G> {
         }))
     }
 
+    fn heads(&self, repository: &Repository) -> exn::Result<Vec<CommitId>, ReadError> {
+        let clone = self.holding(repository, [])?;
+        let refs = clone.refs_below(layout::HEADS);
+        let refs = refs.or_raise(|| ReadError::Failed)?;
+        Ok(refs.iter().filter_map(|it| layout::head_of(it)).collect())
+    }
+
+    fn let_go(&self, repository: &Repository, heads: &[CommitId]) -> exn::Result<(), ReadError> {
+        let one_at_a_time = self.fetching_into(repository);
+        let _writing = locked(&one_at_a_time);
+        let clone = self.holding(repository, [])?;
+        let failed = || ReadError::Failed;
+        for head in heads {
+            // The head goes last: without it nobody would know of the others.
+            let mut refs = clone
+                .refs_below(&layout::forge_bases(head))
+                .or_raise(failed)?;
+            refs.push(layout::head_ref(head));
+            for reference in refs {
+                clone.let_go(&reference).or_raise(failed)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The clone of `repository`, once it is known to hold each of `commits`.
     ///
     /// Reading reaches no forge, so how the clone gets in to one does not matter here.
@@ -328,7 +441,7 @@ impl<G: GitBackend> Shared<G> {
         Ok(clone)
     }
 
-    /// What a fetch into the clone of `repository` holds while it runs, so two never write one clone at once.
+    /// What whoever writes into the clone of `repository` holds meanwhile, so two never write one clone at once.
     fn fetching_into(&self, repository: &Repository) -> Arc<Mutex<()>> {
         Arc::clone(
             locked(&self.fetching)
@@ -338,21 +451,71 @@ impl<G: GitBackend> Shared<G> {
     }
 }
 
-/// The head `wanted` with the commit where its history left `base`, both of which `clone` holds.
-fn range(
-    clone: &impl GitClone,
-    wanted: &HeadToFetch,
-    base: &str,
-) -> exn::Result<CommitRange, FetchError> {
+/// Whether `clone` holds the head `wanted` with a base to compare it with. A pushed head has one once it was fetched from
+/// its forge together with that branch: until then the clone may have it from the clone of the user alone.
+fn holds(clone: &impl GitClone, wanted: &HeadToFetch) -> exn::Result<bool, FetchError> {
+    let mut needed = vec![layout::head_ref(&wanted.head)];
+    match wanted.which {
+        ChangeHead::Pushed => {
+            needed.push(layout::forge_base(&wanted.head, &wanted.base));
+        }
+        ChangeHead::Local => {}
+    }
+    for reference in needed {
+        let held = clone.commit(&reference);
+        if held.or_raise(|| FetchError::Failed)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The head `wanted` with the commit where its history left its base, all of which `clone` holds. Of two bases it is the
+/// nearest one: the commit that has the other in its history.
+fn range(clone: &impl GitClone, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
     let failed = || FetchError::Failed;
-    let merge_base = clone
-        .merge_base(wanted.head.as_str(), base)
-        .or_raise(failed)?
-        .ok_or_raise(|| FetchError::NoMergeBase)?;
+    let mut nearest: Option<String> = None;
+    for base in layout::compared_with(wanted.which, &wanted.head, &wanted.base) {
+        let Some(base) = clone.commit(&base).or_raise(failed)? else {
+            continue;
+        };
+        let left = clone.merge_base(wanted.head.as_str(), &base);
+        let Some(left) = left.or_raise(failed)? else {
+            continue;
+        };
+        nearest = Some(match nearest {
+            None => left,
+            Some(before) => {
+                let common = clone.merge_base(&before, &left).or_raise(failed)?;
+                if common.as_ref() == Some(&before) {
+                    left
+                } else {
+                    before
+                }
+            }
+        });
+    }
+    let base = nearest.ok_or_raise(|| FetchError::NoMergeBase)?;
     Ok(CommitRange {
-        base: CommitId::new(&merge_base).or_raise(failed)?,
+        base: CommitId::new(&base).or_raise(failed)?,
         head: wanted.head.clone(),
     })
+}
+
+/// Whether `error` says that the repository that was fetched from has no `base`.
+fn is_missing(error: &komrade_git::FetchError, base: &Base) -> bool {
+    matches!(error, komrade_git::FetchError::RefNotFound { reference, .. } if *reference == base.remote)
+}
+
+/// Why a fetch brought nothing, in review's words.
+fn why(error: &komrade_git::FetchError) -> FetchError {
+    match error {
+        komrade_git::FetchError::Unreachable { .. }
+        | komrade_git::FetchError::TookTooLong { .. } => FetchError::Unreachable,
+        komrade_git::FetchError::RefNotFound { .. } => FetchError::RefNotFound,
+        komrade_git::FetchError::NotConfigured { .. } => FetchError::NotConfigured,
+        komrade_git::FetchError::Failed { .. } => FetchError::Failed,
+    }
 }
 
 /// A commit as git told of it, in review's words.
@@ -371,10 +534,19 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The same, or `None` while somebody else holds it.
+fn locked_if_free<T>(mutex: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
+    match mutex.try_lock() {
+        Ok(held) => Some(held),
+        Err(TryLockError::Poisoned(poisoned)) => Some(poisoned.into_inner()),
+        Err(TryLockError::WouldBlock) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use komrade_git::{MockGitBackend, OwnAccess};
-    use komrade_review::{BranchName, FetchSource};
+    use komrade_review::{BranchName, ChangeHead, FetchSource};
 
     use super::*;
 
@@ -414,6 +586,7 @@ mod tests {
                 address: address.to_owned(),
                 head_ref: format!("refs/pull/{number}/head"),
             },
+            which: ChangeHead::Pushed,
             head: commit_id(commit),
             base: BranchName::new("main").expect("a branch"),
         }
@@ -427,11 +600,14 @@ mod tests {
         let first = clones.fetch(&head).await.expect("fetched");
         let again = clones.fetch(&head).await.expect("held");
 
-        let range = CommitRange {
-            base: commit_id(FORK),
-            head: commit_id(HEAD),
+        let there = FetchedHead {
+            range: CommitRange {
+                base: commit_id(FORK),
+                head: commit_id(HEAD),
+            },
+            base: BaseRead::Done,
         };
-        assert_eq!((&first, &again), (&range, &range));
+        assert_eq!((&first, &again), (&there, &there));
         let fetches = clones.shared.git.fetches();
         assert_eq!(fetches.len(), 1, "{fetches:?}");
         assert_eq!(
@@ -557,6 +733,27 @@ mod tests {
         assert_eq!(file(HEAD, "gone.txt").await, Ok(None));
         // The clone holds the commit of the base branch, which is the head of no change.
         assert_eq!(file(MAIN, "one.txt").await, Err(ReadError::NotFetched));
+    }
+
+    #[tokio::test]
+    async fn a_head_that_was_let_go_is_not_kept_and_is_fetched_again() {
+        let clones = clones(git());
+        assert_eq!(*clones.heads(&repository()).await.expect("none"), []);
+        let head = wanted(ADDRESS, 7, HEAD);
+        clones.fetch(&head).await.expect("fetched");
+        assert_eq!(
+            clones.heads(&repository()).await.expect("read"),
+            std::slice::from_ref(&head.head)
+        );
+
+        let never_fetched = commit_id(PUSHED);
+        let let_go = [head.head.clone(), never_fetched];
+        clones.let_go(&repository(), &let_go).await.expect("let go");
+
+        assert_eq!(*clones.heads(&repository()).await.expect("read"), []);
+        clones.held(&head).await.expect_err("it is not kept");
+        clones.fetch(&head).await.expect("fetched again");
+        assert_eq!(clones.shared.git.fetches().len(), 2);
     }
 
     #[tokio::test]

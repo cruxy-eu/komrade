@@ -51,7 +51,7 @@ The toolchain is in `rust-toolchain.toml`: Rust 1.100.1, edition 2024.
   What one tells the others is an event, a closed enum in its sans-IO crate, and the composition root routes it: `komrade_daemon` for the daemon, `komrade_hq` for the app.
 - **A client reaches komrade through the control plane alone**, by an operation or a live stream of a feature.
   What travels is a type of the feature's `_api` crate, and never one of its core.
-- **A feature is the same crates each time**: the core, `_api`, `_server`, `_client`, and `_conformance` for its stores, which review does not have yet.
+- **A feature is the same crates each time**: the core, `_api`, `_server`, `_client`, and `_conformance` for its stores.
   Its server is handed its parts as one trait, such as `ReviewContext`, which the daemon, `komrade-dev` and the tests each fill.
 
 | Group, below `crates/` | What it is about |
@@ -118,7 +118,7 @@ Plain `thiserror` types, as [the guideline](docs/specs/guidelines/errors.md) say
 
 - Unit tests are in `mod tests` at the end of the file, integration tests in the `tests/` of the crate.
 - A core is tested with plain calls, its inputs and the time as values: no runtime, no sleep and no clock.
-- A store passes the check of its feature's `_conformance` crate where it has one, the store in memory and the one in SQLite alike. Review has none yet.
+- A store passes the check of its feature's `_conformance` crate where it has one, the store in memory and the one in SQLite alike.
 - Tests fix the JSON of what travels and of what the archive keeps.
 - The name of a test is a sentence that says what holds: `a_crate_with_two_rows_fails`.
 

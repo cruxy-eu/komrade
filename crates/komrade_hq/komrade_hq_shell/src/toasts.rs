@@ -4,6 +4,7 @@
 //! and draws nothing.
 
 use crate::shell::Timestamp;
+use std::fmt;
 
 /// How long a warning is shown, and how long it stays once the mouse left it.
 pub const WARNING_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(10);
@@ -33,11 +34,64 @@ pub enum ToastTone {
     Done,
 }
 
-/// The one button of a toast, which copies a text.
+/// The one button of a toast.
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToastButton {
+    Copies(CopyButton),
+    /// Goes to what the toast is about, which whoever said it knows.
+    Shows {
+        label: &'static str,
+    },
+}
+
+impl ToastButton {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Copies(button) => button.label,
+            Self::Shows { label } => label,
+        }
+    }
+}
+
+/// What I did with a toast that is not over with the toast.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Asks {
+    /// I took this one away, so I saw it.
+    Seen(ToastSubject),
+    Copy(String),
+    Show(ToastSubject),
+}
+
+/// A button that copies a text. That can be what I wrote, so its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq)]
 pub struct CopyButton {
     pub label: &'static str,
     pub copies: String,
+    pub what: Copied,
+}
+
+/// What a button copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Copied {
+    Command,
+    /// What I wrote. Its beginning is shown over the button, so that I know what I copy.
+    MyWords,
+}
+
+impl CopyButton {
+    /// The line that is shown over it.
+    pub fn over_it(&self) -> Option<&str> {
+        match self.what {
+            Copied::Command => None,
+            Copied::MyWords => self.copies.lines().map(str::trim).find(|it| !it.is_empty()),
+        }
+    }
+}
+
+impl fmt::Debug for CopyButton {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "CopyButton({}, {} bytes)", self.label, self.copies.len())
+    }
 }
 
 /// Something the window says for a while.
@@ -49,7 +103,7 @@ pub struct Toast {
     pub title: String,
     /// Why, below it.
     pub reason: String,
-    pub button: Option<CopyButton>,
+    pub button: Option<ToastButton>,
 }
 
 /// What names a toast while it is shown. One that takes the place of another has an ID of its own.
@@ -72,8 +126,8 @@ pub enum ToastCommand {
     Hold,
     /// The mouse left it.
     Release,
-    /// Copy what its button copies.
-    Copy,
+    /// Press its button.
+    Press,
 }
 
 /// A toast that is shown.
@@ -123,31 +177,33 @@ impl Toasts {
             .retain(|shown| shown.goes_at.is_none_or(|goes_at| now < goes_at));
     }
 
-    /// Does `command` with the toast `id`, and returns the text to copy, when there is one.
+    /// Does `command` with the toast `id`, and returns what is left to do. One that shows something is done then.
     pub(crate) fn run(
         &mut self,
         id: ToastId,
         command: ToastCommand,
         now: Timestamp,
-    ) -> Option<String> {
+    ) -> Option<Asks> {
         let at = self.shown.iter().position(|shown| shown.id == id)?;
         let shown = &mut self.shown[at];
         match command {
             ToastCommand::Dismiss => {
-                self.shown.remove(at);
+                return Some(Asks::Seen(self.shown.remove(at).toast.about));
             }
             ToastCommand::Hold => {
                 shown.goes_at = None;
                 self.release_the_hidden(now);
             }
             ToastCommand::Release => shown.goes_at = goes_at(shown.toast.tone, now),
-            ToastCommand::Copy => {
-                return shown
-                    .toast
-                    .button
-                    .as_ref()
-                    .map(|button| button.copies.clone());
-            }
+            ToastCommand::Press => match &shown.toast.button {
+                None => {}
+                Some(ToastButton::Copies(button)) => {
+                    return Some(Asks::Copy(button.copies.clone()));
+                }
+                Some(ToastButton::Shows { .. }) => {
+                    return Some(Asks::Show(self.shown.remove(at).toast.about));
+                }
+            },
         }
         None
     }

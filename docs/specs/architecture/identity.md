@@ -144,7 +144,7 @@ See [HQ](../domains/hq.md).
 | Window state | Made | The window. There is one. |
 | Setting | Defined | Its key in `hq.toml`. |
 | Command | Part of the app | Its name, such as `mark-seen`. A key and an entry of the palette name a command by it. |
-| Step of the undo history | Part of the window state | Its place in the history. |
+| Step of the undo history | Part of the window state | Its number, in the order in which I did them. An answer of mine is named by its question. |
 
 ### Control plane
 
@@ -298,6 +298,7 @@ Every piece of state has one writer, and lives on its writer's machine.
   It never names a path, a revision or a run.
 - **Live state is never the only copy of something I did.**
   A mark, a comment and a message are kept before the operation that made them is answered.
+  When one cannot be kept, a comment and a message are refused, and a mark holds until the daemon stops: without it I see something once more, and nobody can write my words again.
 - **What a machine finds is never kept.**
   A worktree, a tmux session and the status of a session are found again after a restart, and the hub holds only what each should be.
 

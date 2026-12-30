@@ -10,7 +10,8 @@ use exn::Exn;
 use komrade_kernel::{ItemNumber, Repository};
 
 use crate::change::ChangeId;
-use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
+use crate::commits::{ChangeDiff, CommitRange, FetchedHead, HeadToFetch};
+use crate::forge_content::ForgeContent;
 use crate::item::{ForgeItem, FoundTitles, ItemText, TitleWords};
 use crate::marks::CommitsSince;
 use crate::pull_request::{FeedNews, MergedBranch, PullRequestId};
@@ -98,6 +99,28 @@ pub enum FeedError {
     SwitchedOff,
 }
 
+/// The forge's part of the content of one pull request: its description, its checks and its timeline. Never a diff.
+///
+/// The adapter of a forge fills it next to its [`PullRequestFeed`], whose [`next`](PullRequestFeed::next) says what each
+/// question cost.
+pub trait PullRequestContent: Send + Sync {
+    /// What the forge says of `pull_request` in full, asked at once, as somebody looks at it. A feed that rests asks too.
+    fn content(
+        &self,
+        pull_request: PullRequestId,
+    ) -> impl Future<Output = Result<ForgeContent, Exn<ContentError>>> + Send;
+}
+
+/// Why a forge did not say what a pull request holds. What it said before stays.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ContentError {
+    /// Or I may not read it there.
+    #[error("the forge has no such pull request that can be read")]
+    NoPullRequest,
+    #[error("{error}")]
+    NotAnswered { error: FeedError },
+}
+
 /// Review's own clones: one for each repository, which review alone writes, and in which every diff is read.
 ///
 /// Review reads no working tree and writes into no clone of mine: it [fetches](Self::fetch) the head of a change
@@ -109,13 +132,24 @@ pub trait Clones: Send + Sync {
     /// A head that the clone holds already is not fetched again, and needs no network.
     /// Otherwise the head and its base branch are fetched from the address and the ref that `head` names,
     /// and the head is kept, so it stays readable when its forge moves on.
+    ///
+    /// A head that the clone holds waits for no other fetch into it. The base of a local head is read again each time, and
+    /// when that would have to wait the answer [says so](crate::BaseRead::Waits).
     fn fetch(
+        &self,
+        head: &HeadToFetch,
+    ) -> impl Future<Output = Result<FetchedHead, Exn<FetchError>>> + Send;
+
+    /// The same, with the base branch fetched again also when the clone holds the head already: it can have moved. It waits
+    /// for the other fetches into that clone. When it fails, what the clone held stays.
+    fn fetch_again(
         &self,
         head: &HeadToFetch,
     ) -> impl Future<Output = Result<CommitRange, Exn<FetchError>>> + Send;
 
     /// Which commits make the change of a head that the clone of its repository holds, compared with its base branch as
-    /// it was last fetched. It reaches no network: with either missing it is [`FetchError::SwitchedOff`].
+    /// it was fetched with that head, or for a local head as it was last fetched. It reaches no network: with either
+    /// missing it is [`FetchError::SwitchedOff`].
     fn held(
         &self,
         head: &HeadToFetch,
@@ -156,6 +190,21 @@ pub trait Clones: Send + Sync {
         range: &CommitRange,
         path: &str,
     ) -> impl Future<Output = Result<Option<FileAtHead>, Exn<ReadError>>> + Send;
+
+    /// The heads that the clone of `repository` keeps: each that was [fetched](Self::fetch) and not
+    /// [let go](Self::let_go) since. None of a repository that nothing was fetched of.
+    fn heads(
+        &self,
+        repository: &Repository,
+    ) -> impl Future<Output = Result<Vec<CommitId>, Exn<ReadError>>> + Send;
+
+    /// Has the clone of `repository` keep `heads` no more: each is fetched again when somebody wants it. One that it does not
+    /// keep is no error.
+    fn let_go(
+        &self,
+        repository: &Repository,
+        heads: &[CommitId],
+    ) -> impl Future<Output = Result<(), Exn<ReadError>>> + Send;
 }
 
 /// Why a head is not in review's clone. What the clone held stays as it was.

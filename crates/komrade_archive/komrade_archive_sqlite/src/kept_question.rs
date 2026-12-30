@@ -71,6 +71,7 @@ struct KeptChange {
 enum KeptReached {
     NotYet,
     ItsSession,
+    ItsMailbox,
     Nobody,
 }
 
@@ -205,6 +206,7 @@ struct KeptPartGiven {
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 enum KeptHow {
     Answered,
+    InItsMailbox,
     InItsTerminal {
         /// `None` when it is not known with what.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +271,7 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
         }),
         how: ended.map(|(how, _)| match how {
             How::Answered => KeptHow::Answered,
+            How::InItsMailbox => KeptHow::InItsMailbox,
             How::InItsTerminal { given } => KeptHow::InItsTerminal {
                 given: given.as_ref().map(given_of),
             },
@@ -340,6 +343,7 @@ fn change_of(change: &Change) -> KeptChange {
         reached: match change.reached {
             Reached::NotYet => KeptReached::NotYet,
             Reached::ItsSession => KeptReached::ItsSession,
+            Reached::ItsMailbox => KeptReached::ItsMailbox,
             Reached::Nobody => KeptReached::Nobody,
         },
     }
@@ -353,6 +357,7 @@ fn read_change(parts: &Parts, change: KeptChange) -> Result<Change, KeptQuestion
         reached: match reached {
             KeptReached::NotYet => Reached::NotYet,
             KeptReached::ItsSession => Reached::ItsSession,
+            KeptReached::ItsMailbox => Reached::ItsMailbox,
             KeptReached::Nobody => Reached::Nobody,
         },
     })
@@ -498,6 +503,7 @@ fn read_given(asked: &Parts, given: Vec<KeptPartGiven>) -> Result<Given, KeptQue
 fn read_how(asked: &Parts, how: KeptHow) -> Result<How, KeptQuestionError> {
     Ok(match how {
         KeptHow::Answered => How::Answered,
+        KeptHow::InItsMailbox => How::InItsMailbox,
         KeptHow::InItsTerminal { given } => How::InItsTerminal {
             given: given.map(|it| read_given(asked, it)).transpose()?,
         },

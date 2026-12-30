@@ -9,9 +9,10 @@ description = "The edge of review inside a daemon: the task that owns review, an
 
 # The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
 [package.metadata.komrade]
-sans_io_modules = ["wire"]
+sans_io_modules = ["drafts", "wire"]
 
 [dependencies]
+backon.workspace = true
 chrono.workspace = true
 exn.workspace = true
 komrade_control_api.workspace = true
@@ -19,6 +20,7 @@ komrade_control_server.workspace = true
 komrade_kernel.workspace = true
 komrade_review.workspace = true
 komrade_review_api.workspace = true
+komrade_review_diff.workspace = true
 komrade_review_inbox.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 tracing.workspace = true
