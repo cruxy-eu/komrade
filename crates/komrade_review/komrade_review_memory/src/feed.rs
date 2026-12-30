@@ -442,7 +442,7 @@ impl PullRequestContent for MemoryFeed {
         self.answers().await;
         let forge = self.forge();
         if let Ok(number) = ItemNumber::new(pull_request.number.get()) {
-            let question = ForgeQuestion::Text {
+            let question = ForgeQuestion::Content {
                 number,
                 repository: pull_request.repository.clone(),
             };

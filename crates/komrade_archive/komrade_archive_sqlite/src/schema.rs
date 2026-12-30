@@ -138,6 +138,12 @@ pub(crate) const STEPS: &[Step] = &[
         // from before reads that document too, and would write it back without them.
         statements: &[],
     },
+    Step {
+        version: 16,
+        // The journal has a question of its own for what a pull request says in full from here on, which a build from before
+        // cannot read.
+        statements: &[KNOWN_CONTENT],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -294,6 +300,16 @@ const REVIEW_LOGS: &str = "CREATE TABLE review_logs (
     gone_since TEXT,
     root TEXT NOT NULL,
     PRIMARY KEY (repository, branch)
+)";
+
+/// The document of what a forge last said of each pull request in full, under its repository and its number, with when it
+/// was read.
+const KNOWN_CONTENT: &str = "CREATE TABLE review_known_content (
+    repository TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    read_at TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY (repository, number)
 )";
 
 #[cfg(test)]

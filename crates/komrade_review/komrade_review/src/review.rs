@@ -29,7 +29,7 @@ use crate::drafts::{
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
-use crate::forge_content::{ForgeContent, LastSaid, TextLimits};
+use crate::forge_content::{ForgeContent, KeptContent, KnownContent, LastSaid, TextLimits};
 use crate::gone::{Found, Gone, Keeping};
 use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
@@ -71,8 +71,8 @@ impl ReviewConfig {
 
     /// Of how many unread changes review has the pushed head fetched before anyone opens them, until someone sets it.
     pub const FETCH_AHEAD: usize = 10;
-    /// Of how many pull requests review keeps what their forge says in full after their last follower left, until someone
-    /// sets it.
+    /// Of how many pull requests review keeps what their forge says in full, the ones that were read last, until someone sets
+    /// it. Those that somebody looks at are kept besides.
     pub const KEPT_CONTENTS: usize = 50;
 
     /// For how many days review keeps the marks of a change that is gone, until someone sets it.
@@ -107,7 +107,7 @@ impl ReviewConfig {
         self
     }
 
-    /// The same, keeping what a forge says in full of `pull_requests` pull requests that nobody follows any more.
+    /// The same, keeping what a forge says in full of the last `pull_requests` pull requests.
     #[must_use]
     pub fn keeping_contents(mut self, pull_requests: usize) -> Self {
         self.kept_contents = pull_requests;
@@ -309,6 +309,13 @@ pub enum Input {
         pull_request: PullRequestId,
         answer: Result<ForgeContent, ContentError>,
     },
+    /// Of which pull requests a store keeps what a forge said, once at the start.
+    KnownContentListed { kept: Vec<KeptContent> },
+    /// What a store keeps of `pull_request`, as it was [asked](Output::LoadKnownContent). None when it could not be read.
+    KnownContentLoaded {
+        pull_request: PullRequestId,
+        content: Option<Box<KnownContent>>,
+    },
     /// Someone does something with my draft on `change`, under a number that the [answer](Output::AnswerDraft) names.
     DraftAsked {
         id: Ticket,
@@ -422,6 +429,14 @@ pub enum Output {
         host: ForgeHost,
         pull_request: PullRequestId,
     },
+    /// Load what a store keeps of `pull_request`, and hand it back as [`Input::KnownContentLoaded`].
+    LoadKnownContent { pull_request: PullRequestId },
+    /// Keep this in place of what was kept of its pull request.
+    SaveKnownContent(Arc<KnownContent>),
+    /// Note that the forge said at `now` what is kept of its pull request already, without writing all of that again.
+    NoteSaidAgain { kept: KeptContent, now: Timestamp },
+    /// Remove what is kept of this pull request.
+    RemoveKnownContent(PullRequestId),
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
     AnswerLookUp {
         id: Ticket,
@@ -878,7 +893,12 @@ impl Review {
             Input::ContentRead {
                 pull_request,
                 answer,
-            } => self.content_was_read(&pull_request, answer, now),
+            } => self.content_was_read(&pull_request, answer, now, &mut outputs),
+            Input::KnownContentListed { kept } => self.on_forge.are_kept(kept),
+            Input::KnownContentLoaded {
+                pull_request,
+                content,
+            } => self.on_forge.loaded(&pull_request, content),
             Input::ForgeAsked(asked) => {
                 return vec![Output::Emit(ReviewEvent::ForgeAsked(asked))];
             }
@@ -1528,7 +1548,7 @@ impl Review {
             self.ask_what_is_new(&change, outputs);
         }
         self.refreshed.clear();
-        self.let_go_of_contents(&looked_at);
+        self.let_go_of_contents(&looked_at, outputs);
         let mut contents = std::mem::take(&mut self.contents);
         for content in contents.values_mut() {
             content.on_forge = self.content_now(&content.summary);

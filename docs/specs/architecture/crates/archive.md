@@ -19,7 +19,7 @@ It follows the workspace context of gaslightmq.
 
 | Part | Where | Says |
 |---|---|---|
-| A store contract | The sans-IO crate of the feature that needs it: `ChangeMarksStore`, `KnownPullRequestsStore` and `ReviewStore` in `komrade_review`, and in the target `DiffStore` and `KnownContentStore`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../../domains/changes.md#aggregates): it loads, saves and removes whole roots. |
+| A store contract | The sans-IO crate of the feature that needs it: `ChangeMarksStore`, `KnownPullRequestsStore`, `KnownContentStore` and `ReviewStore` in `komrade_review`, and in the target `DiffStore`. | What the feature asks of one store, and the errors of that. Each works on one [aggregate root](../../domains/changes.md#aggregates): it loads, saves and removes whole roots. |
 | The stores of one feature | The same crate: `ReviewStores`, one trait with an associated type for each store of review. | Everything review keeps. Review reaches its stores through it, and names no store. |
 | The archive context | `komrade_archive`: `ArchiveContext`, one trait that requires the stores trait of every feature. | Everything a komrade keeps. A context that lacks a store does not compile. |
 | An implementation | `komrade_archive_sqlite` for a database, `komrade_review_memory` for memory. | How a store keeps what it is handed. |

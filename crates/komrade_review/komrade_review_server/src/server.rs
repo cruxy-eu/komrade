@@ -17,11 +17,11 @@ use komrade_review::{
     Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
     CommitRange, CommitsSince, ContentError, DraftRequest, FeedError, FeedNews, FetchError,
     FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent, ForgeHost, ForgeSwitch,
-    FoundTitles, HeadToFetch, Input, KnownPullRequestsStore, LookedUp, MarkError, MarkedRead,
-    MergedAt, MergedBranch, NewSince, Output, PullRequestContent, PullRequestFeed, PullRequestId,
-    PullRequestNumber, ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded,
-    ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket,
-    TitleWords, TitlesKnown,
+    FoundTitles, HeadToFetch, Input, KnownContentStore, KnownPullRequestsStore, LookedUp,
+    MarkError, MarkedRead, MergedAt, MergedBranch, NewSince, Output, PullRequestContent,
+    PullRequestFeed, PullRequestId, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
+    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -196,6 +196,7 @@ impl ReviewServer {
         )
         .keeping_marks_for(context.keep_marks())
         .fetching_ahead(context.fetch_ahead())
+        .keeping_contents(context.keep_content())
         .with_messages_up_to(longest_message);
         let review = Review::new(config);
         let shown = InboxProjection::new(
@@ -968,6 +969,12 @@ impl<C: ReviewContext> Task<C> {
                 tracing::warn!(%error, "it could not be read which changes something was written about");
             }
         }
+        match self.context.stores().known_content().list().await {
+            Ok(kept) => self.handle(Input::KnownContentListed { kept }).await,
+            Err(error) => {
+                tracing::warn!(%error, "it could not be read of which pull requests something is kept");
+            }
+        }
     }
 
     async fn carry_out(&mut self, output: Output) {
@@ -1194,6 +1201,46 @@ impl<C: ReviewContext> Task<C> {
                 // Saved here, and not on a task of its own: a root is never overtaken by one that was said before it.
                 if let Err(error) = context.stores().known_pull_requests().save(&known).await {
                     tracing::warn!(host = %known.host(), error = ?error, "what a forge last said could not be kept");
+                }
+            }
+            Output::LoadKnownContent { pull_request } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let content = context.stores().known_content().load(&pull_request).await;
+                    let content = content.unwrap_or_else(|error| {
+                        tracing::warn!(repository = %pull_request.repository, number = %pull_request.number, %error, "what a forge said of a pull request could not be loaded");
+                        None
+                    });
+                    let loaded = Input::KnownContentLoaded {
+                        pull_request,
+                        content: content.map(Box::new),
+                    };
+                    send(&messages, loaded);
+                });
+            }
+            Output::SaveKnownContent(content) => {
+                // Saved here, as a root of a forge is: in the order in which review said so.
+                if let Err(error) = context.stores().known_content().save(&content).await {
+                    let PullRequestId { repository, number } = &content.pull_request;
+                    tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be kept");
+                }
+            }
+            Output::NoteSaidAgain { kept, now } => {
+                if let Err(error) = context
+                    .stores()
+                    .known_content()
+                    .said_again(&kept, now)
+                    .await
+                {
+                    let PullRequestId { repository, number } = &kept.pull_request;
+                    tracing::warn!(%repository, %number, %error, "when a forge last said something of a pull request could not be kept");
+                }
+            }
+            Output::RemoveKnownContent(pull_request) => {
+                if let Err(error) = context.stores().known_content().remove(&pull_request).await {
+                    let PullRequestId { repository, number } = &pull_request;
+                    tracing::warn!(%repository, %number, %error, "what a forge said of a pull request could not be removed");
                 }
             }
             Output::SaveChangeMarks(marks) => {

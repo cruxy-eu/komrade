@@ -50,6 +50,12 @@ pub trait ReviewContext: Send + Sync + 'static {
     fn fetch_ahead(&self) -> usize {
         ReviewConfig::FETCH_AHEAD
     }
+
+    /// Of how many pull requests review keeps what their forge says in full: `review.keep_content` of the user's
+    /// configuration, and [`ReviewConfig::KEPT_CONTENTS`] when nobody set it.
+    fn keep_content(&self) -> usize {
+        ReviewConfig::KEPT_CONTENTS
+    }
 }
 
 /// A source with what the inbox calls it, as `Sessions` or `GitHub`.

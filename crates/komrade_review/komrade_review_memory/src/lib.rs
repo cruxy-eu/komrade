@@ -7,6 +7,7 @@
 //! | [`MemoryClones`] | `Clones` | The heads it is told to hold, each with its commits and its patch, and counts in their commits. It fetches nothing, and can be told that it does. |
 //! | [`MemoryStores`] | `ReviewStores` | A store in memory for each kind of root that review keeps. |
 //! | [`MemoryKnownPullRequestsStore`] | `KnownPullRequestsStore` | What each forge last said, for as long as the store lives. |
+//! | [`MemoryKnownContentStore`] | `KnownContentStore` | What a forge last said of each pull request in full, for as long as the store lives. |
 //! | [`MemoryChangeMarksStore`] | `ChangeMarksStore` | The marks of each change, for as long as the store lives. |
 //! | [`MemoryReviewStore`] | `ReviewStore` | What I wrote about each change, for as long as the store lives. |
 //!
@@ -23,5 +24,6 @@ pub use clones::{AnotherFetch, MemoryClones, MemoryHead};
 pub use feed::MemoryFeed;
 pub use rows::MemoryRows;
 pub use stores::{
-    MemoryChangeMarksStore, MemoryKnownPullRequestsStore, MemoryReviewStore, MemoryStores,
+    MemoryChangeMarksStore, MemoryKnownContentStore, MemoryKnownPullRequestsStore,
+    MemoryReviewStore, MemoryStores,
 };
