@@ -286,16 +286,20 @@ fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number(
     assert_eq!(other, CommentId(2));
 
     let sits = draft.sits(&gone.anchor, gone.written_in);
+    let saw = OnThePlace::Comment {
+        comment: other,
+        says: stamp(StampKind::Why),
+    };
     let back = draft
         .log
-        .restore(gone.clone(), sits.clone(), None, &mut draft.places);
+        .restore(gone.clone(), sits.clone(), &saw, &mut draft.places);
     let back = back.unwrap();
     assert_eq!(back.thread, gone);
     assert_eq!(back.before.unwrap().comment.id, other);
     let threads = draft.log.clone();
     let again = draft
         .log
-        .restore(gone.clone(), sits.clone(), None, &mut draft.places);
+        .restore(gone.clone(), sits.clone(), &saw, &mut draft.places);
     let again = again.unwrap();
     assert_eq!(
         (again.thread, again.before),
@@ -307,7 +311,7 @@ fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number(
         .log
         .change_comment(comment, words("x"), None, &draft.places)
         .unwrap();
-    let again = draft.log.restore(gone, sits, None, &mut draft.places);
+    let again = draft.log.restore(gone, sits, &saw, &mut draft.places);
     assert_eq!(again, Err(CommentError::NeverWent { comment }));
 }
 
@@ -357,6 +361,31 @@ fn a_comment_that_says_something_else_than_i_saw_does_not_change() {
 }
 
 #[test]
+fn a_put_back_that_became_delete_as_its_lines_are_kept_now_is_what_i_saw() {
+    let mut draft = Draft::new();
+    let comment = draft.stamp(Sided::Old(line(2)), StampKind::Delete);
+    let saw = stamp(StampKind::PutBack);
+    assert_eq!(draft.log.thread_of(comment).unwrap().comment.says, saw);
+
+    let sits = draft.places.values_mut().next().unwrap();
+    sits.old_lines = OldLines::Stay;
+    let written = Says::Both {
+        stamp: StampKind::PutBack.into(),
+        words: Words::new("why", Given::Typed).unwrap(),
+    };
+    let log = &mut draft.log;
+    let mut change = |says: Says| {
+        let changed = log.change_comment(comment, says, None, &draft.places);
+        changed.unwrap().thread.comment.says
+    };
+    change(written);
+    assert_eq!(change(saw.clone()), stamp(StampKind::Delete));
+
+    let gone = draft.log.delete(comment, Some(&saw), &mut draft.places);
+    assert_eq!(gone.map(|it| it.comment.id), Ok(comment));
+}
+
+#[test]
 fn a_thread_that_comes_back_takes_the_place_of_what_i_saw_there_alone() {
     let mut draft = Draft::new();
     let comment = draft.stamp(data(), StampKind::Bad);
@@ -368,7 +397,7 @@ fn a_thread_that_comes_back_takes_the_place_of_what_i_saw_there_alone() {
     let on_it = |comment, says| OnThePlace::Comment { comment, says };
     let mut restore = |saw: &OnThePlace| {
         let (thread, places) = (gone.clone(), &mut draft.places);
-        let restored = draft.log.restore(thread, sits.clone(), Some(saw), places);
+        let restored = draft.log.restore(thread, sits.clone(), saw, places);
         restored.map(|it| it.before.map(|it| it.comment.id))
     };
     for saw in [
@@ -391,9 +420,10 @@ fn a_comment_that_was_never_there_or_was_sent_does_not_come_back() {
     let mut restore = |change: fn(&mut Thread)| {
         let mut other = thread.clone();
         change(&mut other);
-        let restored = draft
-            .log
-            .restore(other, sits.clone(), None, &mut draft.places);
+        let restored =
+            draft
+                .log
+                .restore(other, sits.clone(), &OnThePlace::Nothing, &mut draft.places);
         restored.is_ok()
     };
 

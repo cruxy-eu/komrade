@@ -504,7 +504,7 @@ For reviews, in the second milestone.
   Its `of_head` says at which head it was written: `pushed` or `local`.
 - **An undo names what it `saw`**, and so does a redo: what the comment said, or for `restore-comment` what was on the place, which may be nothing.
   When something else is there by now, as when another window wrote on it, nothing changes and the answer says so.
-  A client that names nothing changes whatever is there.
+  A `change-comment` or a `delete-comment` that names nothing changes whatever is there, as when I press a key on it.
 
 | Operation | Does | Answer | Error |
 |---|---|---|---|

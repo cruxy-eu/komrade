@@ -283,7 +283,7 @@ pub(crate) fn step_of(change: &ChangeRef, wrote: &Wrote) -> Option<Step<Operatio
             repository: repository.clone(),
             branch: branch.clone(),
             thread: Box::new(thread.clone()),
-            saw: Some(saw),
+            saw,
         })
     };
     let delete = |thread: &Thread| {

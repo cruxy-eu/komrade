@@ -219,14 +219,13 @@ impl Thread {
     }
 
     /// Refuses when this thread, which somebody wants to replace, is not what they `saw` on its place.
-    fn is_what_was_seen(&self, saw: Option<&OnThePlace>) -> Result<(), CommentError> {
+    fn is_what_was_seen(&self, saw: &OnThePlace) -> Result<(), CommentError> {
         let there = self.comment.id;
         match saw {
-            None => Ok(()),
-            Some(OnThePlace::Comment { comment, says }) if *comment == there => {
+            OnThePlace::Comment { comment, says } if *comment == there => {
                 self.still_says(there, Some(says))
             }
-            Some(OnThePlace::Nothing | OnThePlace::Comment { .. }) => {
+            OnThePlace::Nothing | OnThePlace::Comment { .. } => {
                 Err(CommentError::SaysAnother { comment: there })
             }
         }
@@ -899,12 +898,12 @@ impl ReviewLog {
     /// Puts back a thread that went, under its own numbers. The one on its place that was not sent goes. A client that heard
     /// no answer asks again, so one that is back already stays.
     ///
-    /// Whoever names what it `saw` on the place replaces nothing else.
+    /// It replaces nothing but what somebody `saw` on the place.
     pub fn restore(
         &mut self,
         thread: Thread,
         sits: Sits,
-        saw: Option<&OnThePlace>,
+        saw: &OnThePlace,
         places: &mut Places,
     ) -> Result<Changed, CommentError> {
         let comment = thread.comment.id;

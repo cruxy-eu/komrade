@@ -51,7 +51,7 @@ pub enum DraftRequest {
     /// Put back a thread that went, as it was.
     RestoreComment {
         thread: Box<Thread>,
-        saw: Option<OnThePlace>,
+        saw: OnThePlace,
     },
     /// Say `words` under the comment of a thread that was sent.
     Reply {
@@ -1393,7 +1393,7 @@ impl Draft {
                 let sits = sits_in(&thread.anchor, thread.written_in, &patch, read);
                 let path = &thread.anchor.parts().path;
                 let sits = sits.ok_or_else(|| DraftError::FileNotRead { path: path.clone() })?;
-                let restored = log.restore(*thread, sits, saw.as_ref(), places);
+                let restored = log.restore(*thread, sits, &saw, places);
                 restored.map(changed).map_err(not_done)
             }
             DraftRequest::ChangeComment { comment, says, saw } => {

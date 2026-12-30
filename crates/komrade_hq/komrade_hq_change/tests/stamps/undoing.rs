@@ -251,6 +251,37 @@ fn a_redo_leaves_the_words_that_another_window_wrote_on_the_place() {
     assert!(format!("{toast:?}").contains(NOT_MINE), "{toast:?}");
 }
 
+#[test]
+fn the_words_that_i_wrote_last_can_be_copied_when_another_window_wrote_over_them() {
+    const LAST: &str = "Is this wrong?";
+    let written_over = |hq: &mut Desktop| {
+        let number = stamps(hq)[0].0;
+        let says = with_words(Some(StampKind::PutBack), "Theirs");
+        another_window(hq, Some(number), says);
+    };
+    let copied = |events: &[ChangeEvent]| {
+        let button = said(events).and_then(|toast| toast.button.as_ref());
+        super::copies(button.expect("my words")).to_owned()
+    };
+    let twice = || {
+        let mut hq = with_my_words();
+        hq.key("c");
+        hq.types(LAST);
+        hq.key("enter");
+        hq
+    };
+
+    let mut hq = twice();
+    written_over(&mut hq);
+    assert_eq!(copied(&undo(&mut hq)), LAST);
+
+    let mut hq = twice();
+    undo(&mut hq);
+    assert_eq!(stamps(&hq)[0].2.as_deref(), Some(MY_WORDS));
+    written_over(&mut hq);
+    assert_eq!(copied(&redo(&mut hq)), LAST);
+}
+
 fn what_passes() -> [NotWritten; 5] {
     let path = "src/lib.rs".to_owned();
     [

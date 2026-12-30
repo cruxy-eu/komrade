@@ -2011,7 +2011,7 @@ mod changes {
             repository: repository.clone(),
             branch: branch.clone(),
             thread: Box::new(thread.clone()),
-            saw: None,
+            saw: wire::OnThePlace::Nothing,
         };
         let restored = client.restore_comment(restore.clone()).await.unwrap();
         assert_eq!(restored.unwrap().thread, thread);
@@ -2215,7 +2215,7 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.into(),
             thread: Box::new(gone),
-            saw: None,
+            saw: wire::OnThePlace::Nothing,
         };
         let refused = served.client.restore_comment(restore).await.unwrap();
         assert!(is_invalid(&refused.unwrap_err()));

@@ -332,9 +332,14 @@ impl Says {
         self.stamp().map(|stamp| stamp.kind)
     }
 
-    /// Whether both say the same, also when the sentence of the stamp was another one then.
+    /// Whether both say the same, also when the sentence of the stamp was another one then. Delete and Put back are one:
+    /// which of them it is follows from the lines that it is on, which a push may change.
     pub(crate) fn is_same_as(&self, other: &Self) -> bool {
-        self.kind() == other.kind()
+        let kind = |says: &Self| match says.kind() {
+            Some(StampKind::PutBack) => Some(StampKind::Delete),
+            kind => kind,
+        };
+        kind(self) == kind(other)
             && self.words() == other.words()
             && self.suggestion() == other.suggestion()
     }

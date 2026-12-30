@@ -96,9 +96,8 @@ pub struct RestoreComment {
     pub branch: String,
     pub thread: Box<Thread>,
     /// What the client saw on its place. When another comment is there by now, that one stays and the thread does not come
-    /// back. Without this, it takes the place of whatever is there.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saw: Option<OnThePlace>,
+    /// back.
+    pub saw: OnThePlace,
 }
 
 /// What a client saw of what was not sent on the place of a thread.

@@ -11,8 +11,8 @@ use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
     AddComment, AtBase, ChangeHead, Changed, CodeLines, Columns, Comment, DraftError, EndSending,
-    Given, NamedThread, OnThePlace, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span,
-    Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
+    Given, NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp,
+    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
     WrittenText,
 };
 use komrade_review_api::{
@@ -712,8 +712,7 @@ impl Desk {
                 let there = threads.iter().position(is_there);
                 if let Some(at) = there {
                     let stands = &threads[at].thread;
-                    let is_seen = |saw: &OnThePlace| *saw == undoing::there(stands);
-                    if !restore.saw.as_ref().is_none_or(is_seen) {
+                    if restore.saw != undoing::there(stands) {
                         return Err(says_another(stands.comment.number));
                     }
                 }

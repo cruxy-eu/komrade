@@ -95,7 +95,7 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
         }
         Op::Restore(it) => {
             let thread = Box::new(read_thread(*it.thread)?);
-            let saw = it.saw.map(read_on_the_place).transpose()?;
+            let saw = read_on_the_place(it.saw)?;
             let restore = DraftRequest::RestoreComment { thread, saw };
             (on(it.repository, it.branch)?, restore)
         }

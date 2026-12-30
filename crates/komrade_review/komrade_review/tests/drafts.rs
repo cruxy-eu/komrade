@@ -17,10 +17,10 @@ use komrade_review::{
     ChangeUpdate, CommentError, CommentId, CommitId, CommitRange, DiffNotSaved, DiffState,
     DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, FinishError, FinishedReview, Given,
     Input, KeptDiff, KeptReviewLog, ListedReviewLog, ListedReviewLogs, LoadedChangeMarks, Looked,
-    NamedThread, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig, ReviewEvent,
-    ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary, ReviewedDiff,
-    Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands, Suggestion, TakeError, Thread,
-    ThreadId, Ticket, Verdict, Words,
+    NamedThread, OnThePlace, Output, PatchUpTo, ReadError, Request, Review, ReviewConfig,
+    ReviewEvent, ReviewId, ReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewLogSummary,
+    ReviewedDiff, Says, SendingEnded, SinceVerdict, Stamp, StampKind, Stands, Suggestion,
+    TakeError, Thread, ThreadId, Ticket, Verdict, Words,
 };
 use komrade_review_diff::{Columns, LineRange, Placed, Sided, Span};
 
@@ -710,7 +710,10 @@ fn a_comment_that_went_comes_back_on_its_place() {
 
     desk.moves_to(NEXT_HEAD, "zero();\none();\nnew();\ntwo();\n");
     let thread = Box::new(thread);
-    let back = desk.ask(DraftRequest::RestoreComment { thread, saw: None });
+    let back = desk.ask(DraftRequest::RestoreComment {
+        thread,
+        saw: OnThePlace::Nothing,
+    });
     assert!(matches!(back, Ok(DraftAnswer::Changed(_))));
     assert_eq!(desk.placed(), [Placed::At(line(3))]);
 }
@@ -771,7 +774,7 @@ fn a_file_that_is_read_for_an_older_head_places_nothing() {
     desk.begin(add_at(HEAD, 1));
     desk.begin(DraftRequest::RestoreComment {
         thread: Box::new(thread),
-        saw: None,
+        saw: OnThePlace::Nothing,
     });
     desk.moves_to(NEXT_HEAD, MOVED);
     let error = DraftError::AnotherHead {
@@ -1060,7 +1063,10 @@ fn a_thread_that_asks_again_for_a_later_comment_does_not_come_back() {
         panic!("a comment that was not sent goes");
     };
     thread.again = Some(comment);
-    let refused = desk.ask(DraftRequest::RestoreComment { thread, saw: None });
+    let refused = desk.ask(DraftRequest::RestoreComment {
+        thread,
+        saw: OnThePlace::Nothing,
+    });
     let error = CommentError::NeverWent { comment };
     assert_eq!(refused, Err(DraftError::Comment { error }));
 }
