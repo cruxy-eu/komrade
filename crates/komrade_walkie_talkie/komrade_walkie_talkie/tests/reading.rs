@@ -215,7 +215,7 @@ async fn a_message_that_cannot_be_read_is_named_and_stays_unread() {
     }];
     let changes = MailChanges {
         sent: None,
-        mailboxes: vec![Mailbox::kept(Holder::Me, entries, Vec::new()).unwrap()],
+        mailboxes: vec![Mailbox::from_parts(Holder::Me, entries, Vec::new()).unwrap()],
     };
     mail.store.save(&changes).await.unwrap();
 

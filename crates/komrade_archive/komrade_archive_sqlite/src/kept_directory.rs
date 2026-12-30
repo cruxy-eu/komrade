@@ -164,7 +164,7 @@ pub(crate) fn read(document: &str) -> Result<(FleetDirectory, Vec<LeftOut>), Kep
         })
         .collect::<Result<Vec<_>, ProjectDirError>>()
         .map_err(|error| unreadable(error.to_string()))?;
-    let directory = FleetDirectory::restore(
+    let directory = FleetDirectory::from_parts(
         document.this_machine,
         document.me,
         machines,

@@ -150,7 +150,7 @@ pub(crate) fn read(
             if_work_is_lost: IfWorkIsLost::LoseIt,
         }),
     };
-    let restored = Workspace::restore(WorkspaceParts {
+    let restored = Workspace::from_parts(WorkspaceParts {
         metadata: ObjectMeta {
             deletion_timestamp: document.deletion_requested_at,
             finalizers: document

@@ -73,7 +73,7 @@ impl Mailbox {
     }
 
     /// A mailbox as it was kept. Of `checks`, the oldest first, only the last ones stay.
-    pub fn kept(
+    pub fn from_parts(
         holder: Holder,
         entries: Vec<Entry>,
         checks: Vec<Handed>,
@@ -166,7 +166,7 @@ mod tests {
     fn a_message_leaves_once_it_was_read() {
         let entries = vec![entry(1), entry(2), entry(3)];
         let messages: Vec<_> = entries[..2].iter().map(|it| it.message.clone()).collect();
-        let mut mailbox = Mailbox::kept(Holder::Me, entries, Vec::new()).unwrap();
+        let mut mailbox = Mailbox::from_parts(Holder::Me, entries, Vec::new()).unwrap();
         let request = RequestId::new("r-00000001").unwrap();
 
         mailbox.hand_over(request.clone(), messages.clone());
@@ -192,7 +192,7 @@ mod tests {
     fn a_mailbox_holds_no_message_out_of_order() {
         let (one, two) = (entry(1), entry(2));
         assert_eq!(
-            Mailbox::kept(Holder::Me, vec![two, one.clone()], Vec::new()),
+            Mailbox::from_parts(Holder::Me, vec![two, one.clone()], Vec::new()),
             Err(MailboxError::OutOfOrder {
                 message: one.message
             })
