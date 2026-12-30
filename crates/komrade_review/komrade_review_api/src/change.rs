@@ -7,7 +7,11 @@ use komrade_control_api::Subject;
 use komrade_kernel::Repository;
 use serde::{Deserialize, Serialize};
 
-use crate::{PullRequest, ReadState, Review, Source, Threads, Timestamp, Unread};
+use crate::Checks;
+use crate::{
+    ContentNow, PullRequest, PullRequestContent, ReadState, Review, Source, Threads, Timestamp,
+    Unread,
+};
 
 /// A change of review, as a subject of the control plane: `/api/review/subjects/change/stream`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +45,9 @@ pub struct ChangeContent {
     /// What the inbox says of it. Its keys are keys of the content itself.
     #[serde(flatten)]
     pub summary: ChangeSummary,
+    /// What the forge says of its pull request in full. From a daemon that does not say it, it is as with no pull request.
+    #[serde(default)]
+    pub content: PullRequestContent,
     /// Its heads: the local one and the pushed one, each when it has one.
     pub heads: Heads,
     /// How I stand with it, for the head that its stream was followed with, as `state` and `new`, as a row of the
@@ -50,7 +57,6 @@ pub struct ChangeContent {
     /// Its commits and its files, or why they are not there.
     pub files: ChangeFiles,
     /// What I wrote on its code.
-    #[serde(default)]
     pub threads: Threads,
 }
 
@@ -82,14 +88,18 @@ pub struct HeadsNow {
 
 /// How the commits and the files of a change stand.
 ///
-/// They are read with git, in a clone that review keeps, at the head of the pull request of the change.
+/// They are read with git, in a clone that review keeps, at the head that the stream was followed with, or at the other one
+/// when the change has only that.
 /// With `serde`, its `state` key names it: `{ "state": "fetching", "head": "9f86d081…" }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum ChangeFiles {
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has
+    /// its branch at.
     #[default]
     NoPullRequest,
+    /// The change is at this head on the daemon's machine alone, and no checkout says which branch to compare it with.
+    NoBase { head: String },
     /// The commits of this head are on their way.
     Fetching { head: String },
     /// The commits and the files of the change at its head.
@@ -105,7 +115,7 @@ pub enum ChangeFiles {
 pub enum FetchFailure {
     /// Where git fetches the head from did not answer: there is no network, the forge is down, or it let nobody in.
     Unreachable,
-    /// The forge no longer has the ref of the head, or the branch it merges into.
+    /// The forge, or the clone of the checkout, no longer has the ref of the head, or the branch it merges into.
     RefNotFound,
     /// The forge has other commits under the ref by now: the branch was pushed again.
     /// The next delivery of the forge names the new head.
@@ -131,6 +141,83 @@ pub struct FilesAtHead {
     pub commits: Vec<Commit>,
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
+    /// When the clones fetched the head from the checkout of the change. It is not there for a head that its forge has: how
+    /// old that is stands with the forge. Nor is it while the branch that the head is compared with still has to be read,
+    /// since the clones are busy with another fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
+    /// How I stand with them.
+    pub marks: FileMarks,
+}
+
+/// How I stand with the files of a change at one head: what is new in them, and which I viewed.
+///
+/// With `serde`: `{ "since": { "state": "comparing" }, "viewed": ["src/lib.rs"] }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FileMarks {
+    pub since: SinceSeen,
+    /// The path of each file that I viewed, and that the change does the same to since. A file that has two patches, as one
+    /// that became a link, is viewed with both.
+    pub viewed: Vec<String>,
+}
+
+/// What of the files of a change is new since my last look.
+///
+/// With `serde`, its `state` key names it: `{ "state": "never-seen" }`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum SinceSeen {
+    /// Everything: I have not seen the change, so there is no seen mark to take back.
+    #[default]
+    NeverSeen,
+    /// Everything too: I have seen the change, and review's clone lost what I saw.
+    Lost,
+    /// It is being worked out, and comes with the next `files-marked`.
+    Comparing,
+    Compared {
+        /// How each file stands, one for each of the files and in their order.
+        files: Vec<FileSince>,
+        /// The path of each file that the change touched when I saw it, and does not touch now.
+        left: Vec<String>,
+    },
+}
+
+/// How a file stands next to what the change did to it when I saw it.
+///
+/// With `serde`, its `state` key names it: `{ "state": "same" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum FileSince {
+    /// The change does nothing to it that it did not do then, also when it stands on a newer base.
+    Same,
+    /// It is new, by these lines. It has none when another thing is new: its name, which file it was made out of, its mode,
+    /// that it is deleted, or its content when that is no text.
+    New {
+        /// Lines that the change adds, by their numbers in the file after it.
+        added: Vec<LineRange>,
+        /// Lines that the change removes, by their numbers in the file before it.
+        removed: Vec<LineRange>,
+    },
+}
+
+/// Lines of a file that follow each other: `count` of them, from the one at `start`, where the first is 1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LineRange {
+    pub start: u32,
+    pub count: u32,
+}
+
+/// How I stand now with the files at a head, and when it was fetched: what `files-marked` says. The files are not in it, so a patch travels once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FilesMarked {
+    /// The head that they are the files of, and the commit it is compared with: the ones of the last `files-changed`.
+    pub head: String,
+    pub base: String,
+    /// As the files say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
+    #[serde(flatten)]
+    pub marks: FileMarks,
 }
 
 /// One commit of a change.
@@ -188,6 +275,10 @@ pub struct ChangeSummary {
     pub pull_request: Option<PullRequest>,
     /// The place of its branch in its stack. `null` for a branch that is in no stack.
     pub stack: Option<StackPlace>,
+    /// Every change of that stack that review knows, itself among them, from the trunk up. Empty when it is in none.
+    /// Its place counts them, unless its forge keeps the stack and counts more.
+    #[serde(default)]
+    pub stack_changes: Vec<StackedChange>,
     /// The forge of its repository, as the source of the inbox it is, with how current what it said is.
     /// `null` when the host of the repository has no forge.
     pub forge: Option<Source>,
@@ -203,6 +294,23 @@ pub struct StackPlace {
     pub id: Option<String>,
 }
 
+/// One change of a stack: `{ "branch": "feature/one", "pull_request": { "number": 1, … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackedChange {
+    pub branch: String,
+    /// `null` for a branch that no forge knows a pull request of.
+    pub pull_request: Option<StackedPullRequest>,
+}
+
+/// What a stack says of a pull request in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StackedPullRequest {
+    pub number: u64,
+    pub title: String,
+    pub draft: bool,
+    pub checks: Checks,
+}
+
 /// What one part of a change is now: a message of the stream of a change.
 ///
 /// With `serde`, its `change` key names it: `{ "change": "left" }`.
@@ -213,9 +321,14 @@ pub enum ContentChange {
     /// What the inbox says of the change now: its pull request, or that it has none, and how old that is.
     /// It is larger than a change that left, so it is kept apart.
     PullRequestChanged(Box<ChangeSummary>),
+    /// How the forge's part of its content stands now: its description, its checks and its timeline.
+    ContentChanged(Box<ContentNow>),
     /// How the commits and the files of the change stand now: the files at its head, each with its patch,
     /// or that its commits are on their way, or not there, and why.
     FilesChanged(ChangeFiles),
+    /// How I stand now with the files that the stream said last: what is new in them was worked out, or I set a mark or took
+    /// one back.
+    FilesMarked(FilesMarked),
     /// What the heads of the change are now, and how I stand with it, beside them and not among them.
     HeadsChanged(HeadsNow),
     /// What I wrote on the code of the change, with where each thread is now.
@@ -230,7 +343,21 @@ impl ChangeContent {
     pub fn apply(&mut self, change: ContentChange) {
         match change {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
+            ContentChange::ContentChanged(now) => self.content.apply(*now),
             ContentChange::FilesChanged(files) => self.files = files,
+            ContentChange::FilesMarked(FilesMarked {
+                head,
+                base,
+                fetched_at,
+                marks,
+            }) => {
+                if let ChangeFiles::Ready(files) = &mut self.files
+                    && (&files.head, &files.base) == (&head, &base)
+                {
+                    files.fetched_at = fetched_at;
+                    files.marks = marks;
+                }
+            }
             ContentChange::HeadsChanged(HeadsNow { heads, state }) => {
                 self.heads = heads;
                 self.state = state;

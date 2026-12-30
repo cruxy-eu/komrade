@@ -70,7 +70,7 @@ pub(super) fn table(
     leave: Leave,
 ) -> Div {
     let columns = Columns::of(view.filter, around.width);
-    let children = lines(view, around.now, around.zone).into_iter();
+    let children = lines(view, around.clock.now, around.clock.zone).into_iter();
     let children = children.map(|child| match child {
         Line::Group(section, waits) => {
             let says = words::section(section).to_owned();
@@ -129,7 +129,13 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
                 .child("Hotline"),
         )
         .child(list::filters(view, theme, run))
-        .child(div().flex_1())
+        .child(super::leaves::between(
+            view.leaves.as_ref(),
+            around.clock.now,
+            around.clock.zone,
+            theme,
+            run,
+        ))
         .child(back)
         .children(super::to_the_briefing(view, theme, run))
 }
@@ -339,7 +345,7 @@ fn answer_and_when(
     run: &Run,
 ) -> (Div, Option<String>) {
     let quiet = div().truncate().text_color(theme.muted);
-    let (says, when) = words::answer_and_when(row, around.now, around.zone);
+    let (says, when) = words::answer_and_when(row, around.clock.now, around.clock.zone);
     let cell = match says {
         InTheAnswer::Nothing => div(),
         InTheAnswer::Recommended(says) => quiet.child(says),

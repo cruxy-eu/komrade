@@ -1,13 +1,13 @@
-//! Which row each session is at, and when something that left the inbox is gone.
+//! Which row each session is at, which changes there are, and when something that left the inbox is gone.
 //!
 //! What leaves the inbox may only be on its way. Each group is a message of its own, so a row that goes to another one
 //! may be gone before it is there, and a daemon that just started says its rows one source after the other. So a
 //! session is at its row until it ended, is at another one, or is at none for a while.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use chrono::TimeDelta;
-use komrade_hq_shell::{RowId, SessionName, Timestamp};
+use komrade_hq_shell::{ChangeRef, RowId, SessionName, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_review_api::{Inbox, Source, SourceStatus};
 
@@ -60,6 +60,40 @@ impl Settling {
 
     pub fn is_gone(&self, left: Timestamp, now: Timestamp) -> bool {
         self.gone_at(left).is_some_and(|at| now >= at)
+    }
+}
+
+/// The changes that the rows of the inbox name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ChangesThere {
+    /// Each with since when no row names it, while none does.
+    missing_since: BTreeMap<ChangeRef, Option<Timestamp>>,
+}
+
+impl ChangesThere {
+    /// Goes by the rows of `inbox`, and returns the changes that are gone now.
+    pub fn follow(&mut self, inbox: &Inbox, settling: &Settling, now: Timestamp) -> Vec<ChangeRef> {
+        let named: BTreeSet<ChangeRef> = arrange::every_row(inbox)
+            .filter_map(Attached::change_ref)
+            .collect();
+        let missing = |(change, _): &(&ChangeRef, &mut Option<Timestamp>)| !named.contains(change);
+        for (_, since) in self.missing_since.iter_mut().filter(missing) {
+            since.get_or_insert(now);
+        }
+        for change in named {
+            self.missing_since.insert(change, None);
+        }
+        let is_gone = |_: &ChangeRef, since: &mut Option<Timestamp>| {
+            since.is_some_and(|since| settling.is_gone(since, now))
+        };
+        let gone = self.missing_since.extract_if(.., is_gone);
+        gone.map(|(change, _)| change).collect()
+    }
+
+    /// When the first of those that are missing is gone.
+    pub fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
+        let missing = self.missing_since.values().flatten();
+        missing.filter_map(|since| settling.gone_at(*since)).min()
     }
 }
 

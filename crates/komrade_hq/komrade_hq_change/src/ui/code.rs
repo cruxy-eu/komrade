@@ -256,6 +256,7 @@ mod tests {
     use komrade_hq_shell::FilePath;
     use komrade_review_diff::{FileStatus, Layout, LineRange};
 
+    use crate::since::FileStands;
     use crate::view::{Extent, FileHead, Fold, Gutter, HunkView};
 
     use super::*;
@@ -446,6 +447,8 @@ mod tests {
                     old: Some(1),
                     new: Some(1),
                 },
+                stands: FileStands::default(),
+                nth: None,
             },
             layout: Layout::Split,
             hunks: vec![HunkView {

@@ -1,7 +1,9 @@
 //! The marks of each change, in the table `review_change_marks`: one row for each root.
 
 use exn::{OptionExt, Result, ResultExt};
-use komrade_review::{ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError};
+use komrade_review::{
+    BranchName, ChangeId, ChangeMarks, ChangeMarksStore, ChangeMarksStoreError, LoadedChangeMarks,
+};
 use turso::Row;
 
 use crate::connection::SharedDatabase;
@@ -23,8 +25,9 @@ impl SqliteChangeMarksStore {
 }
 
 impl ChangeMarksStore for SqliteChangeMarksStore {
-    /// A row that is no root that this build reads is left out, and logged: the change is unread again.
-    async fn load(&self) -> Result<Vec<ChangeMarks>, ChangeMarksStoreError> {
+    /// A row that is no root that this build reads is left out, and logged: the change is unread again. One that names no
+    /// change either is not named, since nothing would be written over it.
+    async fn load(&self) -> Result<LoadedChangeMarks, ChangeMarksStoreError> {
         let failed = || ChangeMarksStoreError::Failed;
         let connection = self.database.connect().or_raise(failed)?;
         let mut rows = connection
@@ -34,17 +37,18 @@ impl ChangeMarksStore for SqliteChangeMarksStore {
             )
             .await
             .or_raise(failed)?;
-        let mut marks = Vec::new();
+        let mut loaded = LoadedChangeMarks::default();
         while let Some(row) = rows.next().await.or_raise(failed)? {
             let (repository, branch) = (text(&row, 0)?, text(&row, 1)?);
             match kept_marks::read(&repository, &branch, &text(&row, 2)?) {
-                Ok(root) => marks.push(root),
+                Ok(root) => loaded.marks.push(root),
                 Err(error) => {
                     tracing::warn!(%repository, %branch, error = ?error, "what was kept of a change is left out");
+                    loaded.not_read.extend(named(&repository, &branch));
                 }
             }
         }
-        Ok(marks)
+        Ok(loaded)
     }
 
     async fn save(&self, marks: &ChangeMarks) -> Result<(), ChangeMarksStoreError> {
@@ -80,6 +84,14 @@ impl ChangeMarksStore for SqliteChangeMarksStore {
     }
 }
 
+/// The change of a row, when it is one.
+fn named(repository: &str, branch: &str) -> Option<ChangeId> {
+    Some(ChangeId {
+        repository: repository.parse().ok()?,
+        branch: BranchName::new(branch).ok()?,
+    })
+}
+
 /// The text in the column `index` of `row`.
 fn text(row: &Row, index: usize) -> Result<String, ChangeMarksStoreError> {
     let value = row
@@ -93,7 +105,7 @@ fn text(row: &Row, index: usize) -> Result<String, ChangeMarksStoreError> {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review::{BranchName, CommitId, ReviewStores};
+    use komrade_review::{CommitId, ReviewStores};
 
     use super::*;
     use crate::SqliteArchive;
@@ -139,7 +151,9 @@ mod tests {
 
         let loaded = store.load().await.expect("the roots load");
 
-        assert_eq!(loaded, [last]);
+        assert_eq!(loaded.marks, [last]);
+        let three = named(WIDGETS, "feature/three").expect("a change");
+        assert_eq!(loaded.not_read, [three]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -167,6 +181,6 @@ mod tests {
         }
 
         let kept = archive.change_marks().load().await.expect("loaded");
-        assert_eq!(kept.len(), 50);
+        assert_eq!(kept.marks.len(), 50);
     }
 }

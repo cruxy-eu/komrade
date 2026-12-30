@@ -266,6 +266,7 @@ fn a_question_that_ended_stays_on_its_row_and_an_answer_to_it_names_it_also_when
         questions.handle(give, at(2));
         questions.handle(QuestionsInput::Shown(shown), at(3));
         let over = Box::new(api::Over {
+            changes: Vec::new(),
             question: asked("a", 0).question,
             sent: None,
             how: api::How::WentOn,

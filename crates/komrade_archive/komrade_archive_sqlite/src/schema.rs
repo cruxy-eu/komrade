@@ -126,6 +126,28 @@ pub(crate) const STEPS: &[Step] = &[
         version: 13,
         statements: &[REVIEW_LOGS],
     },
+    Step {
+        version: 14,
+        // A question that is over can have another answer in the place of the first one. No row changes: the version keeps a
+        // build that cannot read such a question from the archive.
+        statements: &[],
+    },
+    Step {
+        version: 15,
+        // The marks of a change have the seen mark and the viewed marks from here on, in the document they had. A build
+        // from before reads that document too, and would write it back without them.
+        statements: &[],
+    },
+    Step {
+        version: 16,
+        // The journal has a question of its own for what a pull request says in full from here on, which a build from before
+        // cannot read.
+        statements: &[KNOWN_CONTENT],
+    },
+    Step {
+        version: 17,
+        statements: &[KEPT_DIFFS],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same
@@ -282,6 +304,22 @@ const REVIEW_LOGS: &str = "CREATE TABLE review_logs (
     gone_since TEXT,
     root TEXT NOT NULL,
     PRIMARY KEY (repository, branch)
+)";
+
+/// The document of what a forge last said of each pull request in full, under its repository and its number, with when it
+/// was read.
+const KNOWN_CONTENT: &str = "CREATE TABLE review_known_content (
+    repository TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    read_at TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY (repository, number)
+)";
+
+/// The document of each diff that a review names, under the hash of what it holds.
+const KEPT_DIFFS: &str = "CREATE TABLE review_kept_diffs (
+    state TEXT PRIMARY KEY,
+    root TEXT NOT NULL
 )";
 
 #[cfg(test)]

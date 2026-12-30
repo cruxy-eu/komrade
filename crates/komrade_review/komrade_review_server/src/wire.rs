@@ -1,11 +1,15 @@
 //! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
+mod content;
+
+use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
-    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, Concern,
-    FeedError, FetchError, FileAtHead, FileStatus, FilesAtHead, HeadAt, ItemText, ItemTextError,
-    MarkError, PullRequestSummary, ReadError, ReadState, RefreshError, Source, SourceStatus,
-    StackPlace, UnmergedState,
+    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
+    Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
+    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
+    MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
+    Source, SourceStatus, StackPlace, StackedChange, Timestamp, UnmergedState, ViewState,
 };
 use komrade_review_api as api;
 use komrade_review_inbox::{Adoption, Attachment, CheckoutAt, Group, Inbox, Row};
@@ -80,6 +84,56 @@ pub(crate) fn mark_error(error: MarkError) -> api::MarkError {
     }
 }
 
+pub(crate) fn mark_seen_error(error: MarkSeenError) -> api::MarkSeenError {
+    match error {
+        MarkSeenError::UnknownChange { change } => api::MarkSeenError::UnknownChange {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+        MarkSeenError::NotRead { head, error } => match error {
+            ReadError::NotFetched => api::MarkSeenError::NotHeld {
+                head: head.to_string(),
+            },
+            ReadError::Failed => api::MarkSeenError::NotRead {
+                reason: error.to_string(),
+            },
+        },
+    }
+}
+
+pub(crate) fn mark_viewed_error(error: MarkViewedError) -> api::MarkViewedError {
+    match error {
+        MarkViewedError::UnknownChange { change } => api::MarkViewedError::UnknownChange {
+            repository: change.repository,
+            branch: change.branch.to_string(),
+        },
+        MarkViewedError::NoFiles { .. } => api::MarkViewedError::NoFiles,
+        MarkViewedError::AnotherHead { head, now } => api::MarkViewedError::AnotherHead {
+            head: head.to_string(),
+            now: now.to_string(),
+        },
+        MarkViewedError::AnotherBase { base, now } => api::MarkViewedError::AnotherBase {
+            base: base.to_string(),
+            now: now.to_string(),
+        },
+        MarkViewedError::NoSuchFile { path } => api::MarkViewedError::NoSuchFile { path },
+    }
+}
+
+pub(crate) fn seen_mark(seen: CommitRange) -> api::SeenMark {
+    api::SeenMark {
+        head: seen.head.to_string(),
+        base: seen.base.to_string(),
+    }
+}
+
+pub(crate) fn view_state(state: ViewState) -> api::ViewState {
+    match state {
+        ViewState::Viewed => api::ViewState::Viewed,
+        ViewState::NotViewed => api::ViewState::NotViewed,
+    }
+}
+
 /// The change that `name` names, and the head that counts for its follower.
 /// `None` for a name whose branch is none that git has, which names no change.
 pub(crate) fn change_id(name: &api::ChangeName) -> Option<(ChangeId, ChangeHead)> {
@@ -90,21 +144,99 @@ pub(crate) fn change_id(name: &api::ChangeName) -> Option<(ChangeId, ChangeHead)
     Some((change, head(name.unread)))
 }
 
-/// The change that `mark-read` names, and the head it was read up to.
-/// `None` when what names them is no branch or no commit.
-pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<(ChangeId, CommitId)> {
+/// What `mark-read` asks for. `None` when what names the change or the head is no branch or no commit.
+pub(crate) fn marked_read(mark: &api::MarkRead) -> Option<Request> {
     let change = ChangeId {
         repository: mark.repository.clone(),
         branch: BranchName::new(&mark.branch).ok()?,
     };
-    Some((change, CommitId::new(&mark.head).ok()?))
+    Some(Request::MarkRead {
+        change,
+        head: CommitId::new(&mark.head).ok()?,
+        moves: match &mark.moves {
+            api::MarkMoves::Anywhere => MarkMoves::Anywhere,
+            api::MarkMoves::Forward => MarkMoves::Forward,
+            api::MarkMoves::From(from) => MarkMoves::From(CommitId::new(from).ok()?),
+        },
+    })
 }
 
-/// The change that `mark-unread` names. `None` when its branch is none that git has.
-pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<ChangeId> {
+/// What `mark-unread` asks for. `None` when what names the change or the commit is no branch or no commit.
+pub(crate) fn marked_unread(mark: &api::MarkUnread) -> Option<Request> {
+    let from = mark.from.as_deref().map(CommitId::new).transpose();
+    Some(Request::MarkUnread {
+        change: ChangeId {
+            repository: mark.repository.clone(),
+            branch: BranchName::new(&mark.branch).ok()?,
+        },
+        from: from.ok()?,
+    })
+}
+
+/// The change that `mark-seen` names, and the state of it that I have seen.
+pub(crate) fn marked_seen(
+    mark: api::MarkSeen,
+) -> Result<(ChangeId, CommitRange), api::MarkSeenError> {
+    match named(&mark.repository, &mark.branch).zip(range(&mark.head, &mark.base)) {
+        Some(asked) => Ok(asked),
+        None => Err(api::MarkSeenError::UnknownChange {
+            repository: mark.repository,
+            branch: mark.branch,
+        }),
+    }
+}
+
+/// The change that `unmark-seen` names.
+pub(crate) fn unmarked_seen(mark: api::UnmarkSeen) -> Result<ChangeId, api::MarkError> {
+    named(&mark.repository, &mark.branch).ok_or(api::MarkError::UnknownChange {
+        repository: mark.repository,
+        branch: mark.branch,
+    })
+}
+
+/// What `mark-viewed` asks of review.
+pub(crate) fn marked_viewed(mark: api::MarkViewed) -> Result<Request, api::MarkViewedError> {
+    let at = range(&mark.head, &mark.base);
+    match named(&mark.repository, &mark.branch).zip(at) {
+        Some((change, at)) => Ok(Request::MarkViewed {
+            change,
+            at,
+            path: mark.path,
+        }),
+        None => Err(api::MarkViewedError::UnknownChange {
+            repository: mark.repository,
+            branch: mark.branch,
+        }),
+    }
+}
+
+/// What `unmark-viewed` asks of review.
+pub(crate) fn unmarked_viewed(mark: api::UnmarkViewed) -> Result<Request, api::MarkViewedError> {
+    match named(&mark.repository, &mark.branch) {
+        Some(change) => Ok(Request::UnmarkViewed {
+            change,
+            path: mark.path,
+        }),
+        None => Err(api::MarkViewedError::UnknownChange {
+            repository: mark.repository,
+            branch: mark.branch,
+        }),
+    }
+}
+
+/// The state of a change that is `head`, compared with `base`. `None` when one of them is no commit.
+fn range(head: &str, base: &str) -> Option<CommitRange> {
+    Some(CommitRange {
+        base: CommitId::new(base).ok()?,
+        head: CommitId::new(head).ok()?,
+    })
+}
+
+/// The change of `branch` of `repository`. `None` when the branch is none that git has.
+fn named(repository: &Repository, branch: &str) -> Option<ChangeId> {
     Some(ChangeId {
-        repository: mark.repository.clone(),
-        branch: BranchName::new(&mark.branch).ok()?,
+        repository: repository.clone(),
+        branch: BranchName::new(branch).ok()?,
     })
 }
 
@@ -175,9 +307,10 @@ pub(crate) fn change_name(change: &ChangeId, unread: ChangeHead) -> api::ChangeN
 pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
         summary: summary(&content.summary),
+        content: content::content(content.on_forge.as_ref()),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
-        files: files(&content.files),
+        files: files(&content.files, content.fetched_at, &content.marks),
         threads: crate::drafts::threads(&content.threads),
     }
 }
@@ -205,7 +338,25 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
         ChangeUpdate::Summary(now) => {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
         }
-        ChangeUpdate::Files(now) => api::ContentChange::FilesChanged(files(now)),
+        ChangeUpdate::OnForge { now, last } => {
+            let now = content::content_now(now.as_ref(), *last);
+            api::ContentChange::ContentChanged(Box::new(now))
+        }
+        ChangeUpdate::Files {
+            files,
+            fetched_at,
+            marks,
+        } => api::ContentChange::FilesChanged(self::files(files, *fetched_at, marks)),
+        ChangeUpdate::FilesMarked {
+            at,
+            fetched_at,
+            marks,
+        } => api::ContentChange::FilesMarked(api::FilesMarked {
+            head: at.head.to_string(),
+            base: at.base.to_string(),
+            fetched_at: *fetched_at,
+            marks: file_marks(marks),
+        }),
         ChangeUpdate::Heads { heads, state } => api::ContentChange::HeadsChanged(api::HeadsNow {
             heads: self::heads(heads),
             state: state.map(read_state),
@@ -217,13 +368,22 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
     }
 }
 
-fn files(files: &ChangeFiles) -> api::ChangeFiles {
+fn files(
+    files: &ChangeFiles,
+    fetched_at: Option<Timestamp>,
+    marks: &FileMarks,
+) -> api::ChangeFiles {
     match files {
         ChangeFiles::NoPullRequest => api::ChangeFiles::NoPullRequest,
+        ChangeFiles::NoBase { head } => api::ChangeFiles::NoBase {
+            head: head.to_string(),
+        },
         ChangeFiles::Fetching { head } => api::ChangeFiles::Fetching {
             head: head.to_string(),
         },
-        ChangeFiles::Ready(at_head) => api::ChangeFiles::Ready(files_at_head(at_head)),
+        ChangeFiles::Ready(at_head) => {
+            api::ChangeFiles::Ready(files_at_head(at_head, fetched_at, marks))
+        }
         ChangeFiles::Unavailable { head, error } => api::ChangeFiles::Unavailable {
             head: head.to_string(),
             reason: match error {
@@ -239,12 +399,50 @@ fn files(files: &ChangeFiles) -> api::ChangeFiles {
     }
 }
 
-fn files_at_head(at_head: &FilesAtHead) -> api::FilesAtHead {
+fn files_at_head(
+    at_head: &FilesAtHead,
+    fetched_at: Option<Timestamp>,
+    marks: &FileMarks,
+) -> api::FilesAtHead {
     api::FilesAtHead {
         head: at_head.range.head.to_string(),
         base: at_head.range.base.to_string(),
         commits: at_head.commits.iter().map(commit).collect(),
         files: at_head.files.iter().map(changed_file).collect(),
+        fetched_at,
+        marks: file_marks(marks),
+    }
+}
+
+fn file_marks(marks: &FileMarks) -> api::FileMarks {
+    api::FileMarks {
+        since: match &marks.since {
+            SinceSeen::NeverSeen => api::SinceSeen::NeverSeen,
+            SinceSeen::Lost => api::SinceSeen::Lost,
+            SinceSeen::Comparing => api::SinceSeen::Comparing,
+            SinceSeen::Compared(since) => api::SinceSeen::Compared {
+                files: since.files.iter().map(file_since).collect(),
+                left: since.left.clone(),
+            },
+        },
+        viewed: marks.viewed.iter().cloned().collect(),
+    }
+}
+
+fn file_since(since: &FileSince) -> api::FileSince {
+    let runs = |runs: &[LineRange]| {
+        let runs = runs.iter().map(|run| api::LineRange {
+            start: run.start,
+            count: run.count,
+        });
+        runs.collect()
+    };
+    match since {
+        FileSince::Same => api::FileSince::Same,
+        FileSince::New(lines) => api::FileSince::New {
+            added: runs(&lines.added),
+            removed: runs(&lines.removed),
+        },
     }
 }
 
@@ -281,7 +479,29 @@ fn summary(summary: &ChangeSummary) -> api::ChangeSummary {
         base: summary.base.as_ref().map(ToString::to_string),
         pull_request: summary.pull_request.as_ref().map(pull_request),
         stack: summary.stack.as_ref().map(stack_place),
+        stack_changes: summary.stack_changes.iter().map(stacked).collect(),
         forge: summary.forge.as_ref().map(source),
+    }
+}
+
+fn checks(checks: komrade_review::Checks) -> api::Checks {
+    api::Checks {
+        passed: checks.passed,
+        failed: checks.failed,
+        running: checks.running,
+    }
+}
+
+fn stacked(change: &StackedChange) -> api::StackedChange {
+    let pull_request = change.pull_request.as_ref();
+    api::StackedChange {
+        branch: change.branch.to_string(),
+        pull_request: pull_request.map(|it| api::StackedPullRequest {
+            number: it.number.get(),
+            title: it.title.clone(),
+            draft: it.draft,
+            checks: checks(it.checks),
+        }),
     }
 }
 
@@ -417,11 +637,7 @@ fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
         author: pull_request.author.clone(),
         draft: pull_request.draft,
         head_commit: pull_request.head_commit.to_string(),
-        checks: api::Checks {
-            passed: pull_request.checks.passed,
-            failed: pull_request.checks.failed,
-            running: pull_request.checks.running,
-        },
+        checks: checks(pull_request.checks),
         updated_at: pull_request.updated_at,
         url: pull_request.url.clone(),
         concern: pull_request.concern.map(|concern| match concern {

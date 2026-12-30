@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use chrono::TimeDelta;
 use komrade_hq_questions::{
-    Field, ItemId, Kind, Look, PartGiven, Pick, QuestionText, QuestionsCommand, QuestionsEvent,
-    QuestionsInput, QuestionsState, Saying, Shown, fixtures,
+    Field, Filter, ItemId, Kind, LEAVES_AFTER, Look, PartGiven, Pick, QuestionText,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, Saying, Shown, fixtures,
+    words,
 };
-use komrade_hq_shell::{Focus, Timestamp};
+use komrade_hq_shell::{AnswerStands, Focus, History, Timestamp, Undo};
 
 fn at(milliseconds: i64) -> Timestamp {
     Timestamp::UNIX_EPOCH + TimeDelta::milliseconds(1_000_000 + milliseconds)
@@ -15,6 +16,7 @@ fn at(milliseconds: i64) -> Timestamp {
 
 struct Desk {
     questions: QuestionsState,
+    history: History<()>,
 }
 
 impl Desk {
@@ -22,6 +24,7 @@ impl Desk {
     fn new(shown: Shown) -> Self {
         let mut desk = Self {
             questions: QuestionsState::default(),
+            history: History::default(),
         };
         desk.opens(-10_000);
         desk.questions
@@ -42,6 +45,7 @@ impl Desk {
         let had = self.answers();
         self.questions
             .handle(QuestionsInput::Command(command), at(now));
+        self.is_told();
         let mut given = self.answers().into_iter();
         let given = given.find(|it| !had.contains(it))?.1;
         (!given.is_empty()).then_some(given)
@@ -64,6 +68,23 @@ impl Desk {
         };
         let command = self.questions.command_for(key, focus)?;
         self.does(command, now)
+    }
+
+    /// Takes back what I did last, as the app does.
+    fn undo(&mut self, now: i64) {
+        self.is_told();
+        let command = match self.history.undo() {
+            Some(Undo::Answer(question)) => QuestionsCommand::TakeBack(ItemId::Question(question)),
+            Some(Undo::Part(question)) => QuestionsCommand::TakeBackAPart(question),
+            _ => return,
+        };
+        self.does(command, now);
+    }
+
+    /// The history of the window hears what there is to take back, as it does after each input.
+    fn is_told(&mut self) {
+        let answers = self.questions.answers_to_take_back();
+        self.history.answers_are(answers);
     }
 
     fn writes(&mut self, words: &str, now: i64) -> Option<Vec<PartGiven>> {
@@ -377,7 +398,7 @@ fn undo_brings_back_all_that_i_typed_and_sending_it_says_the_same() {
     let mut desk = Desk::new(Shown::List);
     let given = desk.writes("1, but not on Friday", 0);
     assert!(given.is_some());
-    desk.key("cmd-z", 1_000);
+    desk.undo(1_000);
     let here = |desk: &Desk| {
         let writing = desk.questions.view().writing.clone();
         let writing = writing.expect("I can answer it again");
@@ -394,7 +415,7 @@ fn undo_brings_back_all_that_i_typed_and_sending_it_says_the_same() {
     desk.goes_to(has_several_parts, 0);
     assert_eq!(desk.writes("2, for now", 1_000), None);
     desk.key("escape", 1_000);
-    desk.key("cmd-z", 2_000);
+    desk.undo(2_000);
     assert_eq!(here(&desk).words.as_str(), "2, for now");
     assert!(here(&desk).is_empty() && here(&desk).has_a_draft());
 }
@@ -414,7 +435,7 @@ fn undo_brings_the_question_back_with_my_words() {
     let open = desk.open();
     desk.writes("Ask Yuri", 0);
     assert_eq!(desk.place(), Some(1));
-    desk.key("cmd-z", 100);
+    desk.undo(100);
     assert_eq!((desk.place(), desk.open()), (Some(0), open));
     let writing = desk.questions.view().writing.clone();
     let writing = writing.expect("I can answer it again");
@@ -428,7 +449,7 @@ fn after_undo_enter_takes_what_is_recommended_and_not_the_number_that_i_took() {
     let (recommended, _) = first.question.parts()[0].recommends().expect("it does");
     let other = if recommended == 1 { 2 } else { 1 };
     desk.does(QuestionsCommand::Choose(other), 0);
-    desk.key("cmd-z", 1_000);
+    desk.undo(1_000);
     assert_eq!(desk.key("enter", 2_000), Some(number(recommended)));
 }
 
@@ -471,7 +492,7 @@ fn undo_goes_one_part_back_and_a_part_can_be_gone_to() {
     };
     desk.key("1", 1_000);
     assert_eq!(part(&desk), Some(1));
-    desk.key("cmd-z", 1_000);
+    desk.undo(1_000);
     assert_eq!(part(&desk), Some(0));
     desk.does(QuestionsCommand::GoToPart(1), 1_000);
     assert_eq!(part(&desk), Some(1));
@@ -673,10 +694,10 @@ fn undo_takes_back_what_i_did_last_whether_it_is_a_part_or_an_answer() {
     desk.key("1", 0);
     desk.goes_to(has_several_parts, 1_000);
     desk.key("1", 2_000);
-    desk.key("cmd-z", 2_100);
+    desk.undo(2_100);
     assert_eq!(part(&desk), Some(0));
     assert_eq!(desk.answers().len(), 1);
-    desk.key("cmd-z", 2_200);
+    desk.undo(2_200);
     assert!(desk.answers().is_empty());
     assert_eq!(desk.place(), Some(0));
 
@@ -687,9 +708,9 @@ fn undo_takes_back_what_i_did_last_whether_it_is_a_part_or_an_answer() {
     desk.goes_to(|it| !has_several_parts(it), 2_000);
     desk.key("1", 3_000);
     desk.goes_to(has_several_parts, 4_000);
-    desk.key("cmd-z", 4_100);
+    desk.undo(4_100);
     assert!(desk.answers().is_empty());
-    desk.key("cmd-z", 4_200);
+    desk.undo(4_200);
     assert_eq!(part(&desk), Some(0));
 }
 
@@ -701,15 +722,18 @@ fn undo_is_mine_from_anywhere_for_a_moment_after_an_answer_left() {
         .handle(QuestionsInput::Shown(Shown::Away), at(1_000));
     let left = 8_000;
     desk.questions.handle(QuestionsInput::TimePassed, at(left));
-    let undo = desk.questions.command_for("cmd-z", Focus::Commands);
-    assert_eq!(undo, Some(QuestionsCommand::TakeBackTheLast));
-    let undo = QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
+    let [just_left] = &desk.questions.answers_to_take_back()[..] else {
+        panic!("there is one")
+    };
+    assert_eq!(just_left.stands, AnswerStands::JustLeft);
+    let id = ItemId::Question(just_left.question.clone());
+    let undo = QuestionsInput::Command(QuestionsCommand::TakeBack(id));
     let events = desk.questions.handle(undo, at(left + 100));
     assert!(matches!(events[..], [QuestionsEvent::TooLate { .. }]));
 
     desk.questions
         .handle(QuestionsInput::TimePassed, at(left + 5_000));
-    assert_eq!(desk.questions.command_for("cmd-z", Focus::Commands), None);
+    assert_eq!(desk.questions.answers_to_take_back(), []);
 }
 
 #[test]
@@ -740,12 +764,34 @@ fn undo_in_the_table_takes_back_no_part_that_is_out_of_sight() {
     assert_eq!(part(&desk), Some(1));
 
     desk.does(QuestionsCommand::ShowTable, 2_000);
-    let undo = || QuestionsInput::Command(QuestionsCommand::TakeBackTheLast);
-    assert_eq!(desk.questions.handle(undo(), at(3_000)), []);
+    assert!(!desk.history.can_undo());
+    desk.undo(3_000);
     desk.does(QuestionsCommand::GoOn, 4_000);
     assert_eq!(part(&desk), Some(1), "it is as it was");
-    desk.questions.handle(undo(), at(5_000));
+    desk.undo(5_000);
     assert_eq!(part(&desk), Some(0));
+}
+
+#[test]
+fn undo_next_to_an_answer_takes_back_that_one_and_no_part_that_i_gave_after_it() {
+    let mut desk = Desk::new(Shown::Briefing);
+    desk.goes_to(|it| !has_several_parts(it), 0);
+    desk.does(QuestionsCommand::Choose(1), 1_000);
+    let last = desk.questions.view().answered_last.clone();
+    let last = last.expect("the Briefing says it");
+    desk.goes_to(has_several_parts, 2_000);
+    desk.does(QuestionsCommand::Choose(1), 3_000);
+    let parts = |desk: &Desk| {
+        let steps = desk.questions.answers_to_take_back().into_iter();
+        let parts = steps.filter(|it| matches!(it.stands, AnswerStands::Part { .. }));
+        parts.count()
+    };
+    assert_eq!(parts(&desk), 1);
+
+    desk.does(QuestionsCommand::TakeBack(last), 4_000);
+
+    assert!(desk.answers().is_empty());
+    assert_eq!(parts(&desk), 1);
 }
 
 #[test]
@@ -755,4 +801,87 @@ fn no_key_answers_for_a_moment_when_i_come_back_from_what_is_decided() {
     desk.does(QuestionsCommand::ToggleDecided, 1_000);
     assert_eq!(desk.does(QuestionsCommand::Choose(1), 1_100), None);
     assert!(desk.does(QuestionsCommand::Choose(1), 1_300).is_some());
+}
+
+#[test]
+fn what_did_not_leave_yet_is_told_wherever_no_row_says_it() {
+    let mut desk = Desk::new(Shown::List);
+    let first = desk.questions.view().selected.clone();
+    desk.does(QuestionsCommand::Choose(1), 0);
+    assert_eq!(desk.questions.view().leaves, None, "its row says it");
+
+    let leaves = |desk: &Desk| {
+        let leaves = desk.questions.view().leaves.as_ref();
+        leaves.map(|it| (it.question.id.clone(), it.others))
+    };
+    let first = first.expect("there is one");
+    desk.does(QuestionsCommand::Show(Filter::Decided), 1_000);
+    assert_eq!(leaves(&desk), Some((first.clone(), 0)));
+    desk.does(QuestionsCommand::Show(Filter::Open), 1_000);
+    assert_eq!(leaves(&desk), None);
+
+    let second = desk.questions.view().selected.clone();
+    let second = second.expect("there is another one");
+    desk.does(QuestionsCommand::Choose(1), 2_000);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(3_000));
+    assert_eq!(leaves(&desk), Some((second.clone(), 1)));
+
+    desk.does(QuestionsCommand::TakeBack(second), 4_000);
+    assert_eq!(leaves(&desk), Some((first, 0)));
+    let left = LEAVES_AFTER.num_milliseconds();
+    desk.questions.handle(QuestionsInput::TimePassed, at(left));
+    assert_eq!(leaves(&desk), None);
+}
+
+#[test]
+fn the_key_takes_back_the_answer_that_is_said_to_leave_whatever_i_did_after_it() {
+    let mut desk = Desk::new(Shown::List);
+    let answered = desk.questions.view().selected.clone();
+    desk.does(QuestionsCommand::Choose(1), 0);
+    let waits = |it: &komrade_hq_questions::RowView| it.is_open() && it.mine.is_none();
+    desk.goes_to(|it| waits(it) && !has_several_parts(it), 1_000);
+    desk.does(QuestionsCommand::Later, 2_000);
+    desk.goes_to(has_several_parts, 3_000);
+    desk.does(QuestionsCommand::Choose(1), 4_000);
+    desk.does(QuestionsCommand::Show(Filter::Decided), 5_000);
+    let leaves = |desk: &Desk| {
+        let leaves = desk.questions.view().leaves.as_ref();
+        leaves.map(|it| it.question.id.clone())
+    };
+    assert_eq!(leaves(&desk), answered);
+
+    desk.undo(6_000);
+    assert_eq!(leaves(&desk), None);
+    assert_eq!(desk.questions.view().selected, answered);
+}
+
+#[test]
+fn the_line_has_an_answer_that_i_chose_whole_and_the_beginning_of_long_words_of_my_own() {
+    let mut desk = Desk::new(Shown::List);
+    desk.does(QuestionsCommand::Choose(1), 0);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(1_000));
+    let mut leaves = desk.questions.view().leaves.clone().expect("it is held");
+    let chosen = leaves.question.parts()[0].choices[0].answer.as_str();
+    assert_eq!(words::leaves(&leaves), chosen.trim_end_matches('.'));
+
+    let mine =
+        "Take the first one, but only once the shops are closed, and tell me when it is done";
+    leaves.mine.given = vec![PartGiven {
+        answers: BTreeSet::new(),
+        words: Some(QuestionText::new(mine)),
+    }];
+    let says = "“Take the first one, but only once the shops are closed, and…”";
+    assert_eq!(words::leaves(&leaves), says);
+}
+
+#[test]
+fn what_is_for_later_is_not_about_to_leave() {
+    let mut desk = Desk::new(Shown::List);
+    desk.does(QuestionsCommand::Later, 0);
+    desk.questions
+        .handle(QuestionsInput::Shown(Shown::Away), at(1_000));
+    assert!(desk.questions.view().answered_last.is_some());
+    assert_eq!(desk.questions.view().leaves, None);
 }

@@ -18,6 +18,7 @@
 //! | [`Writing`], [`Began`] | What I have for a question and did not answer yet. |
 //! | [`MyAnswer`], [`AnswerIs`], [`AnswerOutcome`] | What I answered in this window: it is held for a while, leaves once, and is remembered. |
 //! | [`Line`], [`lines()`] | The list from top to bottom, with its headings. |
+//! | [`Leaves`] | What did not leave yet, for the line at the bottom of the window. |
 //! | [`Saying`] | What I say with one key. |
 //! | [`words`] | What the screen says, in words. |
 //! | [`fixtures`] | Questions to show without a daemon. |
@@ -46,14 +47,14 @@ pub use lines::{Line, lines, place_of_the_selected};
 pub use log::LogSaid;
 pub use motion::{COMES_IN, GOES_BACK_IN, Motion, Side};
 pub use question::{
-    Advice, AnsweredWhere, Asked, Asker, Choice, DecidedQuestion, Ended, Facts, How, ItemId, Kind,
-    OpenQuestion, Part, Pick, Question, Reference, Sent, Standing, Undoing,
+    Advice, AnsweredWhere, Asked, Asker, Change, Choice, DecidedQuestion, Ended, Facts, How,
+    ItemId, Kind, OpenQuestion, Part, Pick, Question, Reached, Reference, Sent, Standing, Undoing,
 };
 pub use said::QuestionsMessage;
 pub use state::{
-    ANSWERS_REST_FOR, FINAL_STANDS_FOR, Field, Filter, Kept, Look, NotKnown, QuestionsCommand,
-    QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs, RowView, Section,
-    SessionsMessage, Shown,
+    ANSWERS_REST_FOR, Another, FINAL_STANDS_FOR, Field, Filter, Kept, Leaves, Look, NotKnown,
+    QuestionsCommand, QuestionsEvent, QuestionsInput, QuestionsState, QuestionsView, RowIs,
+    RowView, Section, SessionsMessage, Shown,
 };
 pub use wheel::{Distance, Fingers, Taller, Turn};
 pub use writing::{Began, Saying, Writing};

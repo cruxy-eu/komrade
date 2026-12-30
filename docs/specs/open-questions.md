@@ -178,12 +178,18 @@ komrade is built on them until he says otherwise, and each is marked *Assumed* w
 | When the letters are the stamps': with a marked line, a selection or the ring, and `V` only with the last two. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | How the marked line looks and what ends it. No key moves it, and a click on a stamp chooses that stamp. | [The marked line](domains/hq.md#the-marked-line) |
 | A selection ends when a push changes its lines, where it went to the nearest ones. | [Files](domains/hq.md#files) |
+| `⏎` keeps my words on the code and `esc` leaves them as they were. Going elsewhere keeps them. | [The marked line](domains/hq.md#the-marked-line) |
+| The colours of the stamps, and the letter `C` for words alone. | [Stamps on the code](domains/hq.md#stamps-on-the-code) |
 | The right button on the selection is about that, and elsewhere it is a click first. | [The ring](domains/hq.md#the-ring) |
 | The selection or the mark stays after a stamp, until `esc`. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | A stamp is on one piece of one file, and not over several hunks. | [What a stamp is on](domains/hq.md#what-a-stamp-is-on) |
 | `U` and `⌫` resolve a stamp that was sent. | [The keys of the stamps](domains/hq.md#the-keys-of-the-stamps) |
 | `P`, `U`, `C` and `V` lie in a row under the ring, and are no way on it. | [The ring](domains/hq.md#the-ring) |
+| A press is short when I let go before the ring is drawn. Left open, the mouse chooses what it is on, and at an edge there is always room for the widest word. | [The ring](domains/hq.md#the-ring) |
+| No ring opens on a row whose stamp was sent, as that does not change. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | In the list of stamps a stamp is changed through the ring, and not by its letter. The tree says how many of a file were not sent. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
+| Going to the code of a row closes the list. The words of a stamp that was sent do not change. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
+| Stamps go to the workspace unless I pick a session next to "Send", and that counts until the session is gone. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | What I say stays on the Mac, and macOS's own dictation hears it. | [Voice](domains/hq.md#voice) |
 | Resolved stamps stay in the list under a folded line, with who did it. Opening one again makes a new stamp that names it. | [The list of stamps](domains/hq.md#the-list-of-stamps) |
 | "Why?" and "Prove it" are answered in the mail, and a stamp that the agent did not do stays open, with why in the mail. All of it is one reply. | [What an agent does with stamps](domains/reviewing.md#what-an-agent-does-with-stamps) |
@@ -378,17 +384,12 @@ GitHub's feed brings the pull requests that concern me alone, so one below mine 
 Review fetches the heads of a few unread changes ahead of time, 10 until someone sets it: that is [settled](#by-tom).
 Where is that number set?
 
-Two places are on the table, and neither is chosen:
+**Assumed: in `[review]` of the global configuration, as `review.fetch_ahead`**, next to `review.pull_request_limit`.
+The daemon reads it when it starts and hands it to review, which decides how many heads it asks its clones for.
+[The data-flow page](review-data-flow.html) recommended this, in its choice G.
 
-- **In `[review]` of the global configuration**, as `review.fetch_ahead`, next to `review.pull_request_limit`.
-  The daemon reads it when it starts and hands it to review, which decides how many heads it asks its clones for.
-  [The data-flow page](review-data-flow.html) recommended this, in its choice G.
-- **With the git clones**, as a setting of [review's own clones](domains/changes.md#reviews-own-clone).
-  Review then names the unread heads, the one that changed last first, and the clones fetch as many as their setting says.
-  Tom leaned to this one.
-
-It only matters at [step 19](plan.md#19-fetching-ahead), which builds fetching ahead, and no step before it waits for the answer.
-Until then the specs call the setting `fetch_ahead`, and name no table for it.
+Tom leaned to the other place: with the git clones, as a setting of [review's own clones](domains/changes.md#reviews-own-clone).
+Review would then name the unread heads, the one that changed last first, and the clones would fetch as many as their setting says.
 
 #### The session of a pull request
 
@@ -693,11 +694,11 @@ These were put to Tom while the specs were written, or came from him.
 | Events carry what makes sense for each, and the bus is in memory for now, behind a seam that a Redis or a Kafka can fill later. | Tom: "Just start simple for now, let the events carry what makes sense. It does not need to be perfect yet." | [The bus](architecture/events.md#the-bus) |
 | HQ says which change it looks at by following the live stream of that change, and the content of the change arrives on that stream. No operation says that a review opened or closed. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice A. A stream that ends cannot stay open by mistake, and content is never asked for. | [Subject streams](architecture/control-plane.md#subject-streams) |
 | Selecting a row is looking at it. A change that gets its first follower has GitHub asked one round, unless one runs, and its head fetched when review's clone does not have it. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice B. What I open is as GitHub has it at that moment, and a round that runs is not asked twice. | [The review screen](plan.md#what-is-built), [GitHub's feed](domains/changes.md#githubs-feed) |
-| Review fetches ahead: the heads of a few unread changes, 10 until someone sets it, on a delivery, while the inbox is followed. Where that number is set is [open](#where-fetch_ahead-is-set). | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice C. An unread change opens at once, also without the internet. | [Content](domains/reviewing.md#content), [step 19](plan.md#19-fetching-ahead) |
+| Review fetches ahead: the heads of a few unread changes, 10 until someone sets it, on a delivery, while the inbox is followed. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice C. An unread change opens at once, also without the internet. | [Content](domains/reviewing.md#content) |
 | A diff is read in a bare clone that review keeps itself, one for each repository, in komrade's data directory, and never in a clone I work in. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice D. It works without the internet, for any repository, and writes into nothing of mine. | [Review's own clone](domains/changes.md#reviews-own-clone) |
-| A branch with no pull request shows its diff: the commits that the clone on this machine has, fetched into review's own clone when I select its row and when I refresh, against the base that its row states. This revises "nothing reads the git state of a worktree" and "what is not pushed is not seen": review reads commits, in the git directory of a clone, when I look. It reads no working tree and writes nothing into a clone of mine. As settled then, such a change was never unread, and a pull request took over once there was one: Tom revised both on 2026-12-07, see the rows on the heads of a change and on the follow of a change, below. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice E. It is the only way a repository that no forge knows shows a diff. | [A branch with no pull request](domains/changes.md#a-branch-with-no-pull-request), [step 22](plan.md#22-a-branch-with-no-pull-request) |
+| A branch with no pull request shows its diff: the commits that the clone on this machine has, fetched into review's own clone when I select its row and when I refresh, against the base that its row states. This revises "nothing reads the git state of a worktree" and "what is not pushed is not seen": review reads commits, in the git directory of a clone, when I look. It reads no working tree and writes nothing into a clone of mine. As settled then, such a change was never unread, and a pull request took over once there was one: Tom revised both on 2026-12-07, see the rows on the heads of a change and on the follow of a change, below. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice E. It is the only way a repository that no forge knows shows a diff. | [A branch with no pull request](domains/changes.md#a-branch-with-no-pull-request), [what is built](plan.md#what-is-built) |
 | GitHub is asked on events alone, with no timer: when HQ opens, when its window comes to the front, when a change gets its first follower and when I refresh. What it said goes stale in between, and the inbox says as of when. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice F. It is "only while I look", and one that asks at an interval or is told fits behind the same contract later. | [GitHub's feed](domains/changes.md#githubs-feed) |
-| `review.pull_request_limit` is set in `[review]` of the global configuration, which the daemon reads when it starts. HQ does not know it. Where `fetch_ahead` is set is [open](#where-fetch_ahead-is-set). | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice G. The daemon does the work, so the daemon holds the number. | [Configuration](architecture/README.md#configuration) |
+| `review.pull_request_limit` is set in `[review]` of the global configuration, which the daemon reads when it starts. HQ does not know it. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice G. The daemon does the work, so the daemon holds the number. | [Configuration](architecture/README.md#configuration) |
 | Following the inbox does not wake the daemon's overview. The inbox says as of when its rows are. Since [step A6](plan.md#a6-the-clients) the local heads and the order of the list do not hang on the overview: [the machine watches the branches](domains/changes.md#what-wakes-the-rows). | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice H. A session that tells the daemon that it started can wake the same stream later. | [The sources of the inbox](domains/changes.md#the-sources-of-the-inbox) |
 | The pull requests that ask for my review are the ones that name me, and not the ones that name a team I am in. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice I. A team request is for whoever takes it. | [GitHub's feed](domains/changes.md#githubs-feed) |
 | The last delivery of each forge is kept in the workspace, and the next run of the daemon starts from it. The rows of a source are not kept: a source states them again. | LGTM on [the data-flow page](review-data-flow.html), 2026-12-04: choice J. With GitHub down, the inbox is what GitHub last said. | [The feed](domains/changes.md#the-feed), [step 16](plan.md#what-is-built) |

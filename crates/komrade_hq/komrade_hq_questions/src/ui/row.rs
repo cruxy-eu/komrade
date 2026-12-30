@@ -58,7 +58,8 @@ pub(super) fn row(
                 .hover(move |style| style.bg(hover)),
         });
     let mine = row.mine.as_ref();
-    let said = mine.and_then(|it| words::mine(&row.question, it, around.now, around.zone));
+    let said =
+        mine.and_then(|it| words::mine(&row.question, it, around.clock.now, around.clock.zone));
     if let (Some(mine), Some((says, is))) = (mine, said) {
         let undo = undo(row, mine, theme, run_of_it);
         let says = div().flex_1().min_w_0().truncate().child(says);
@@ -78,7 +79,7 @@ pub(super) fn row(
             .min_h(px(DECIDED_HEIGHT))
             .py(px(6.))
             .child(title)
-            .child(quiet(words::time(ended.at, around.zone))),
+            .child(quiet(words::answered_at(ended, around.clock.zone))),
         // One that I answered is over for me, also when it left the list since.
         RowIs::Open { .. } | RowIs::Left if row.mine.is_some() || row.is != RowIs::Left => line
             .h(px(HEIGHT))
