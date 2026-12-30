@@ -1,6 +1,7 @@
 //! GitHub's GraphQL API over one HTTP client, with the login of `gh`.
 
 use std::collections::BTreeSet;
+use std::process::{ExitStatus, Output};
 use std::time::Duration;
 
 use exn::{Exn, ResultExt};
@@ -75,7 +76,59 @@ pub struct GitHubClient {
     gh: &'static str,
     token: Mutex<Option<String>>,
     /// What GitHub said went wrong with a part of an answer, so that each message is logged once.
-    logged: std::sync::Mutex<BTreeSet<String>>,
+    logged: std::sync::Mutex<BTreeSet<LeftOut>>,
+}
+
+/// Something that GitHub left out of an answer.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LeftOut {
+    /// What it was left out of.
+    of: &'static str,
+    /// What GitHub said to it, without the ID of the request, which is another one each time.
+    message: String,
+}
+
+impl LeftOut {
+    fn new(of: &'static str, message: &str) -> Self {
+        // As in `C0DE:1A2B:33FF:44AA:65F0A1B2`.
+        let is_id = |word: &&str| {
+            let word = word.trim_matches(|it: char| !it.is_ascii_alphanumeric());
+            word.matches(':').count() > 1
+                && word.chars().all(|it| it == ':' || it.is_ascii_hexdigit())
+        };
+        let words: Vec<&str> = message.split(' ').filter(|word| !is_id(word)).collect();
+        Self {
+            of,
+            message: words.join(" "),
+        }
+    }
+}
+
+/// Why `gh` handed out no token. It never repeats what `gh` printed to standard output.
+#[derive(Debug, thiserror::Error)]
+enum NoToken {
+    #[error("gh ended with {status}: {reason}")]
+    Refused {
+        status: ExitStatus,
+        /// What it printed to standard error.
+        reason: String,
+    },
+    #[error("gh printed no token")]
+    Empty,
+}
+
+/// The token that `gh` printed.
+fn token_in(printed: &Output) -> Result<String, NoToken> {
+    if !printed.status.success() {
+        return Err(NoToken::Refused {
+            status: printed.status,
+            reason: String::from_utf8_lossy(&printed.stderr).trim().to_owned(),
+        });
+    }
+    match String::from_utf8_lossy(&printed.stdout).trim() {
+        "" => Err(NoToken::Empty),
+        token => Ok(token.to_owned()),
+    }
 }
 
 /// Whose token a question is asked with.
@@ -156,10 +209,7 @@ impl GitHubClient {
             .output()
             .await
             .or_raise(|| AskError::NotSignedIn)?;
-        let token = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if !output.status.success() || token.is_empty() {
-            return Err(Exn::new(AskError::NotSignedIn));
-        }
+        let token = token_in(&output).or_raise(|| AskError::NotSignedIn)?;
         *held = Some(token.clone());
         Ok(token)
     }
@@ -233,16 +283,15 @@ impl GitHubClient {
         }
     }
 
-    /// Logs what GitHub said went wrong with a part of an answer. The same is said each time that part is asked for.
-    fn log_once(&self, errors: &[GraphError]) {
+    /// Logs what GitHub said went wrong with a part `of` an answer. The same is said each time that part is asked for.
+    fn log_once<'a>(&self, of: &'static str, errors: impl IntoIterator<Item = &'a GraphError>) {
         let mut logged = self
             .logged
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for GraphError { message, .. } in errors {
-            if !logged.contains(message) {
-                tracing::warn!(%message, "GitHub left out a part of its answer");
-                logged.insert(message.clone());
+            if logged.insert(LeftOut::new(of, message)) {
+                tracing::warn!(of, %message, "GitHub left out a part of its answer");
             }
         }
     }
@@ -268,7 +317,8 @@ impl GitHubClient {
         said
     }
 
-    /// As [`ask`](Self::ask), as the account that `gh` is switched to now. So is what is asked and merged after it.
+    /// As [`ask`](Self::ask), as the account that `gh` is switched to now. What is asked and merged after it goes by the
+    /// token that is held then, which another question may have asked `gh` for again.
     async fn ask_as_now<T: DeserializeOwned>(
         &self,
         question: &serde_json::Value,
@@ -366,7 +416,9 @@ impl GitHubApi for GitHubClient {
         };
         said.and_then(|said| {
             // A pull request that is left out has no name, so it reads as one that is closed.
-            self.log_once(&said.errors);
+            for error in &said.errors {
+                self.log_once(error.list(), [error]);
+            }
             answer::found(said, pages)
         })
     }
@@ -377,7 +429,7 @@ impl GitHubApi for GitHubClient {
         }
         let said = self.ask(&merged::question(branches)).await;
         said.and_then(|said| {
-            self.log_once(&said.errors);
+            self.log_once("what was merged", &said.errors);
             Ok(merged::merged(branches, said.data))
         })
     }
@@ -878,7 +930,7 @@ mod tests {
             let answer = client.pull_requests(&page_of_opened(after)).await;
             assert!(answer.found.is_ok(), "it answers");
         }
-        // The pages of one list are those of one account.
+        // A page after the first goes by the token that is held.
         client.gh = "false";
         let next = client.pull_requests(&page_of_opened(Some("a page"))).await;
 
@@ -904,7 +956,42 @@ mod tests {
         let opened = answer.found.expect("an answer").opened.expect("a list");
         assert!(opened.pull_requests.is_empty(), "it has no name");
         let logged = client.logged.lock().expect("nothing panicked");
-        assert_eq!(*logged, BTreeSet::from([sign_on.to_owned()]));
+        let of = "the pull requests that I opened";
+        assert_eq!(*logged, BTreeSet::from([LeftOut::new(of, sign_on)]));
+    }
+
+    #[tokio::test]
+    async fn what_is_left_out_is_logged_once_whatever_id_its_request_has() {
+        let (client, _) = GitHub::serve(None, json!([])).await;
+        let error = |id: &str| {
+            let message =
+                format!("Something went wrong. Please include `{id}` when reporting this.");
+            serde_json::from_value::<GraphError>(json!({ "message": message })).expect("an error")
+        };
+
+        client.log_once("a list", &[error("C0DE:1A2B:33FF:44AA:65F0A1B2")]);
+        client.log_once("a list", &[error("C0DE:5E6F:7788:99BB:65F0A1C3")]);
+
+        assert_eq!(client.logged.lock().expect("nothing panicked").len(), 1);
+    }
+
+    #[test]
+    fn why_gh_hands_out_no_token_is_said_without_what_it_printed_as_one() {
+        use std::os::unix::process::ExitStatusExt;
+
+        let printed = |code: i32| Output {
+            status: ExitStatus::from_raw(code << 8),
+            stdout: b"gho_secret\n".to_vec(),
+            stderr: b"no oauth token found for github.com\n".to_vec(),
+        };
+
+        assert_eq!(token_in(&printed(0)).expect("a token"), "gho_secret");
+        let refused = token_in(&printed(1)).expect_err("it failed");
+        assert_eq!(
+            refused.to_string(),
+            "gh ended with exit status: 1: no oauth token found for github.com"
+        );
+        assert!(!format!("{refused:?}").contains("gho_secret"));
     }
 
     #[tokio::test]
@@ -939,11 +1026,18 @@ mod tests {
         let (mut client, github) = GitHub::serve(Some(one_point()), json!([])).await;
         *client.token.lock().await = None;
 
-        for (gh, is) in [("/nowhere/gh", "missing"), ("false", "signed out")] {
+        for (gh, is, why) in [
+            ("/nowhere/gh", "missing", "No such file"),
+            ("false", "signed out", "exit status: 1"),
+        ] {
             client.gh = gh;
             let answer = client.items(4, &[widgets()]).await;
             assert_eq!(answer.spent, Spent::Nothing, "gh is {is}");
-            assert_eq!(*answer.found.unwrap_err(), AskError::NotSignedIn);
+            let error = answer.found.unwrap_err();
+            assert_eq!(*error, AskError::NotSignedIn);
+            // What asks logs the error whole.
+            let whole = format!("{error:?}");
+            assert!(whole.contains(why), "{whole}");
         }
 
         client.config.token_timeout = Duration::from_millis(1);
