@@ -1594,7 +1594,9 @@ Where it opens, over the code or in place of it, is a [setting](#settings), and 
 - **Over the code it is one column**: the stack, the checks, the description and what happened.
   The left side of the code stays in sight, dimmed, where the pane has room for it.
 - **In place of the code it is a page of two columns**: the description and what happened at the left, and the checks and the stack beside them.
-  In a pane of less than 720 points the checks and the stack are under them.
+  In a pane of less than 720 points the checks and the stack are under them, and the head says how the checks stand: `2 failed of 8`.
+  A branch with no pull request and no stack has one column.
+- **Code in a text is never broken**: it scrolls sideways, and fades at the side that it goes on to.
 - **Only the rows in sight are drawn.**
   An entry of the timeline shows the first 60 blocks of its text, and says that there is more on the forge.
 - **"Ask again" stands next to why the forge does not answer**, and does what `⌘R` does.

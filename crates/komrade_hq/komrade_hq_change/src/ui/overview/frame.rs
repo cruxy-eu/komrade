@@ -12,9 +12,9 @@ use komrade_hq_theme::Theme;
 use komrade_hq_theme::bits::kbd;
 use komrade_review_api::Timestamp;
 
-use super::{Look, Run, head, notice, row};
+use super::{Look, Run, checks_in_short, head, notice, row};
 use crate::options::OverviewLayout;
-use crate::overview::{OverviewView, Part, Place, Row};
+use crate::overview::{Notice, OverviewView, Part, Place, Row};
 use crate::state::ChangeCommand;
 use crate::ui::Run as RunInTheChange;
 
@@ -49,6 +49,38 @@ pub(in crate::ui) struct Shown<'a> {
     pub(in crate::ui) width: Pixels,
     pub(in crate::ui) stream: Connection,
     pub(in crate::ui) now: Timestamp,
+}
+
+/// How the parts stand next to each other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Columns {
+    /// All in one, over the code.
+    Sheet,
+    /// The text, and what stands beside it.
+    Two,
+    /// Nothing is there to stand beside the text.
+    Text,
+    /// The pane has no room for the second one.
+    UnderEachOther,
+}
+
+impl Columns {
+    fn of(shown: &Shown<'_>) -> Self {
+        let has_none = shown.view.notice == Some(Notice::NoPullRequest);
+        match shown.layout {
+            OverviewLayout::OverTheCode => Self::Sheet,
+            OverviewLayout::InPlaceOfTheCode if shown.width < TWO_COLUMNS_FROM => {
+                Self::UnderEachOther
+            }
+            // What the forge did not say yet keeps its place, or the text would jump once it does.
+            OverviewLayout::InPlaceOfTheCode
+                if has_none && shown.view.rows(&BESIDE_THE_TEXT).is_empty() =>
+            {
+                Self::Text
+            }
+            OverviewLayout::InPlaceOfTheCode => Self::Two,
+        }
+    }
 }
 
 /// The same, for as long as a list draws its rows.
@@ -120,8 +152,14 @@ impl Frame {
             .cursor_pointer()
             .on_click(leaves)
             .child(kbd("I", theme));
+        let columns = Columns::of(shown);
+        // The checks themselves are far down there.
+        let checks = match columns {
+            Columns::UnderEachOther => checks_in_short(&drawn.look()),
+            Columns::Sheet | Columns::Two | Columns::Text => None,
+        };
         let top = div().flex_none().children(notice(&drawn.look())).child(
-            head(&drawn.look(), hides)
+            head(&drawn.look(), checks, hides)
                 .px(px(24.))
                 .pt(px(16.))
                 .pb(px(18.)),
@@ -177,7 +215,7 @@ impl Frame {
                     .child(sheet)
             }
             OverviewLayout::InPlaceOfTheCode => {
-                let has_two = shown.width >= TWO_COLUMNS_FROM;
+                let has_two = columns == Columns::Two;
                 let parts: &'static [Part] = match has_two {
                     true => &TEXT,
                     false => &UNDER_EACH_OTHER,

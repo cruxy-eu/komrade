@@ -3469,12 +3469,14 @@ mod tests {
         let sign = cx.debug_bounds("overview-stack-1-checks").expect("a sign");
         assert_eq!(bar.right(), page.right() - px(24.), "one right edge");
         assert_eq!(sign.right(), bar.right());
+        assert!(!is_drawn(&mut cx, "overview-checks-in-short"), "beside it");
 
         cx.simulate_resize(size(px(900.), px(600.)));
         assert!(
             !is_drawn(&mut cx, "overview-checks-bar"),
             "it is further down"
         );
+        assert!(is_drawn(&mut cx, "overview-checks-in-short"), "in the head");
         cx.simulate_keystrokes("s");
         assert!(is_drawn(&mut cx, "overview-stack"));
         let page = cx.debug_bounds("the-overview").expect("it is open");

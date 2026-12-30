@@ -5,12 +5,14 @@
 
 pub(super) mod frame;
 
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, Pixels, SharedString,
-    Stateful, StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window, div, font,
-    prelude::*, px, relative,
+    AnyElement, App, Bounds, Div, Font, FontStyle, FontWeight, Hsla, InteractiveText, Pixels,
+    SharedString, Stateful, StrikethroughStyle, StyledText, TextRun, UnderlineStyle, Window,
+    canvas, div, fill, font, linear_color_stop, linear_gradient, point, prelude::*, px, relative,
+    size,
 };
 use gpui_component::tooltip::Tooltip;
 use komrade_hq_shell::Connection;
@@ -39,6 +41,9 @@ const INSET: Pixels = px(12.);
 
 /// How far one step sets a block in.
 const INDENT: f32 = 18.;
+
+/// How wide the shade is at the side that code goes on to.
+const SHADE: Pixels = px(28.);
 
 /// How much of its colour a sign keeps that may be out of date.
 const FADED: f32 = 0.5;
@@ -181,8 +186,8 @@ fn band(head: impl IntoElement, look: &Look<'_>) -> Div {
     }
 }
 
-/// What names the pull request, and when its forge said the rest. `hides` stands at its end.
-pub fn head(look: &Look<'_>, hides: impl IntoElement) -> Div {
+/// What names the pull request, and when its forge said the rest. `checks` stand under its title, and `hides` at its end.
+pub fn head(look: &Look<'_>, checks: Option<Div>, hides: impl IntoElement) -> Div {
     let theme = look.theme;
     let quiet = |says: String| div().text_color(theme.muted).child(says);
     let when = look.view.said.as_ref().map(|said| {
@@ -249,7 +254,14 @@ pub fn head(look: &Look<'_>, hides: impl IntoElement) -> Div {
                 .child(hides),
         )
         .child(title(line.title.clone()))
-        .child(quiet(words::by_whom(line, opened, look.now)))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_x(px(12.))
+                .child(quiet(words::by_whom(line, opened, look.now)))
+                .children(checks),
+        )
 }
 
 fn pull_request_sign(draft: bool, theme: &Theme) -> (Icon, Hsla) {
@@ -402,20 +414,34 @@ fn checks_sign(checks: Checks, theme: &Theme) -> (Icon, Hsla) {
     }
 }
 
+/// How many of the checks stand how: `2 failed`, `of 8`.
+fn counted(checks: &ChecksSaid, look: &Look<'_>) -> impl Iterator<Item = Div> {
+    let theme = look.theme;
+    words::checks(checks).into_iter().map(|(state, says)| {
+        let colour = match state {
+            Some(CheckState::Failed) => look.sign(theme.red),
+            Some(CheckState::Running) => look.sign(theme.orange),
+            Some(CheckState::Passed) | None => theme.muted,
+        };
+        div().flex_none().text_color(colour).child(says)
+    })
+}
+
+/// The checks where they stand far from the head: how many of them stand how.
+fn checks_in_short(look: &Look<'_>) -> Option<Div> {
+    let checks = &look.view.said.as_ref()?.said.checks;
+    let line = div()
+        .debug_selector(|| "overview-checks-in-short".to_owned())
+        .flex()
+        .gap(px(6.));
+    Some(line.child("Checks").children(counted(checks, look)))
+}
+
 /// The head of the checks: how many of them stand how, and a bar of them.
 pub fn checks_head(look: &Look<'_>) -> Option<Div> {
     let theme = look.theme;
     let said = look.view.said.as_ref()?;
-    let parts = words::checks(&said.said.checks)
-        .into_iter()
-        .map(|(state, says)| {
-            let colour = match state {
-                Some(CheckState::Failed) => look.sign(theme.red),
-                Some(CheckState::Running) => look.sign(theme.orange),
-                Some(CheckState::Passed) | None => theme.muted,
-            };
-            div().flex_none().text_color(colour).child(says)
-        });
+    let parts = counted(&said.said.checks, look);
     let of = words::checks_are(&said.checks_are);
     let of = of.map(|says| {
         div()
@@ -654,10 +680,12 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
         What::Code(code) => {
             let (box_of, lines_of) = (id.to_owned(), id.to_owned());
             let lines = div()
+                .relative()
                 .flex_none()
                 .whitespace_nowrap()
                 .debug_selector(move || format!("{lines_of}-lines"))
-                .child(code.as_str().to_owned());
+                .child(code.as_str().to_owned())
+                .child(fades_where_it_goes_on(theme.panel_2));
             let scrolls = div()
                 .id(SharedString::from(format!("{id}-code")))
                 .debug_selector(move || format!("{box_of}-code"))
@@ -685,6 +713,49 @@ fn block(id: &str, block: &Block, look: &Look<'_>) -> Div {
             it.pl(px(10.)).border_l_2().border_color(theme.line_2)
         })
         .child(drawn)
+}
+
+/// A shade at the side of a box that what is in it goes on to. It is as large as what is in the box, and `ground` is the
+/// colour of the box.
+fn fades_where_it_goes_on(ground: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |lines, (), window, _| {
+            let room = window.content_mask().bounds;
+            let sides = Sides::of(lines.left()..lines.right(), room.left()..room.right());
+            let shaded = |left, angle| {
+                let at = point(left, lines.top());
+                let from = linear_color_stop(ground, 0.);
+                let to = linear_color_stop(ground.opacity(0.), 1.);
+                let wide = size(SHADE, lines.size.height);
+                fill(Bounds::new(at, wide), linear_gradient(angle, from, to))
+            };
+            if sides.left {
+                window.paint_quad(shaded(room.left(), 90.));
+            }
+            if sides.right {
+                window.paint_quad(shaded(room.right() - SHADE, 270.));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The sides at which lines go on out of their box.
+#[derive(Debug, PartialEq, Eq)]
+struct Sides {
+    left: bool,
+    right: bool,
+}
+
+impl Sides {
+    fn of(lines: Range<Pixels>, room: Range<Pixels>) -> Self {
+        Self {
+            left: lines.start < room.start,
+            right: lines.end > room.end,
+        }
+    }
 }
 
 fn sign(marker: Marker) -> String {
@@ -790,5 +861,23 @@ fn run_of(span: &Span, colour: Hsla, weight: FontWeight, theme: &Theme) -> TextR
             thickness: px(1.),
             color: Some(colour),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn code_goes_on_at_the_sides_that_it_is_scrolled_from_or_too_wide_for() {
+        let room = px(10.)..px(110.);
+        let of = |start, end| {
+            let sides = Sides::of(px(start)..px(end), room.clone());
+            (sides.left, sides.right)
+        };
+        assert_eq!(of(20., 100.), (false, false));
+        assert_eq!(of(20., 300.), (false, true));
+        assert_eq!(of(-50., 200.), (true, true));
+        assert_eq!(of(-180., 100.), (true, false));
     }
 }
