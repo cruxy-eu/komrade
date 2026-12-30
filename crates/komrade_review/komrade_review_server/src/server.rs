@@ -15,13 +15,13 @@ use komrade_control_server::{
 use komrade_kernel::{ItemNumber, Repository, RepositoryCode};
 use komrade_review::{
     Answer, AskForge, BaseRead, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId,
-    CommitRange, CommitsSince, ContentError, DraftRequest, FeedError, FeedNews, FetchError,
-    FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent, ForgeHost, ForgeSwitch,
-    FoundTitles, HeadToFetch, Input, KnownContentStore, KnownPullRequestsStore, LookedUp,
-    MarkError, MarkedRead, MergedAt, MergedBranch, NewSince, Output, PullRequestContent,
-    PullRequestFeed, PullRequestId, PullRequestNumber, ReadError, Request, Review, ReviewConfig,
-    ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore, ReviewStores, SinceMark,
-    SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
+    CommitRange, CommitsSince, ContentError, DiffNotSaved, DiffStore, DraftRequest, FeedError,
+    FeedNews, FetchError, FetchFrom, FetchedHead, FileOf, FilesAtHead, FilesRead, ForgeContent,
+    ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input, KnownContentStore,
+    KnownPullRequestsStore, LookedUp, MarkError, MarkedRead, MergedAt, MergedBranch, NewSince,
+    Output, PullRequestContent, PullRequestFeed, PullRequestId, PullRequestNumber, ReadError,
+    Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore,
+    ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -197,6 +197,7 @@ impl ReviewServer {
         .keeping_marks_for(context.keep_marks())
         .fetching_ahead(context.fetch_ahead())
         .keeping_contents(context.keep_content())
+        .with_diffs_up_to(context.largest_diff())
         .with_messages_up_to(longest_message);
         let review = Review::new(config);
         let shown = InboxProjection::new(
@@ -979,7 +980,7 @@ impl<C: ReviewContext> Task<C> {
 
     async fn list_review_logs(&self) -> Input {
         match self.context.stores().review_logs().list().await {
-            Ok(logs) => Input::ReviewLogsListed { logs },
+            Ok(logs) => Input::ReviewLogsListed(logs),
             Err(error) => {
                 tracing::warn!(%error, "it could not be read which changes something was written about");
                 Input::ReviewLogsNotListed
@@ -1286,6 +1287,58 @@ impl<C: ReviewContext> Task<C> {
                 });
                 let change = log.change().clone();
                 self.next.push_back(Input::ReviewLogSaved { change, saved });
+            }
+            Output::ReadDiff {
+                change,
+                range,
+                most_bytes,
+            } => {
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let clones = context.clones();
+                    let diff = clones.read_patch(&change.repository, &range, most_bytes);
+                    let diff = diff.await.map_err(|error| {
+                        tracing::warn!(%change, head = %range.head, ?error, "the diff of a review could not be read");
+                        (*error).clone()
+                    });
+                    let read = Input::DiffRead {
+                        change,
+                        range,
+                        diff,
+                    };
+                    send(&messages, read);
+                });
+            }
+            Output::SaveDiff { change, diff } => {
+                // On a task of its own, as it can be megabytes. Nobody has it removed: it counts as named by now.
+                let context = Arc::clone(&self.context);
+                let messages = self.messages.clone();
+                tokio::spawn(async move {
+                    let saved = context.stores().kept_diffs().save(&diff).await;
+                    let saved = saved.map_err(|error| {
+                        tracing::warn!(%change, %error, "the diff of a review could not be kept");
+                        DiffNotSaved
+                    });
+                    let state = diff.state().clone();
+                    let saved = Input::DiffSaved {
+                        change,
+                        state,
+                        saved,
+                    };
+                    send(&messages, saved);
+                });
+            }
+            Output::ListDiffs => match context.stores().kept_diffs().list().await {
+                Ok(diffs) => self.next.push_back(Input::DiffsListed { diffs }),
+                Err(error) => {
+                    tracing::warn!(%error, "it could not be read which diffs of reviews are kept");
+                }
+            },
+            Output::RemoveDiff(state) => {
+                if let Err(error) = context.stores().kept_diffs().remove(&state).await {
+                    tracing::warn!(state = state.as_str(), %error, "a diff that no review names could not be removed");
+                }
             }
             Output::ReviewLogNotOne { change, error } => {
                 tracing::error!(%change, %error, "a review log would have become one that cannot be read, so it stays as it was");

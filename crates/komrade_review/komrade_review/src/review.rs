@@ -17,14 +17,15 @@ use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::changes::{Known, KnownChanges};
 use crate::checkout::{BranchesStated, Looked, StatedBranches};
-use crate::commits::{BaseRead, ChangeDiff, CommitRange, HeadToFetch};
+use crate::commits::{BaseRead, ChangeDiff, CommitRange, HeadToFetch, PatchUpTo};
 use crate::content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
 };
 use crate::contracts::{ContentError, FeedError, FetchError, ReadError};
 use crate::drafts::{
-    About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
-    KnownChange, ListedReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
+    About, DiffNotSaved, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead,
+    KeptReviewLog, KnownChange, ListedReviewLogs, ReviewLogNotLoaded, ReviewLogNotSaved,
+    WithoutFiles,
 };
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
@@ -35,6 +36,7 @@ use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
     TitleSearch, TitleWords, TitlesKnown,
 };
+use crate::kept_diff::KeptDiff;
 use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -44,11 +46,13 @@ use crate::request::{Answer, RefreshError, Request, Ticket};
 use crate::review_log::{Caller, Places, ReviewLog, ReviewLogError};
 use crate::source::{Source, SourceStatus};
 use crate::stores::LoadedChangeMarks;
-use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, SourceId, Timestamp};
+use crate::vocabulary::{
+    BranchName, CommitId, DiffState, ForgeHost, PullRequestNumber, SourceId, Timestamp,
+};
 
 use self::comparing::Comparison;
 use self::fetching_ahead::{Became, FetchingAhead};
-use self::marking::{AboutMark, KeptMarks};
+use self::marking::{AboutMark, KeptMarks, owes_seen_mark};
 use self::reading::Contents;
 use self::shown::{FilesAnswer, HeldFiles, written_on};
 
@@ -62,6 +66,7 @@ pub struct ReviewConfig {
     keep_marks: chrono::TimeDelta,
     longest_message: usize,
     fetch_ahead: usize,
+    largest_diff: usize,
 }
 
 impl ReviewConfig {
@@ -86,6 +91,9 @@ impl ReviewConfig {
     /// has a time of its own.
     pub const CHECKED_AT_ONCE: usize = 50;
 
+    /// The most bytes of a diff that review keeps for a finished review, until someone sets it.
+    pub const LARGEST_DIFF: usize = 16 * 1024 * 1024;
+
     /// Review with a forge for each of these hosts, each under its title.
     pub fn new(forges: impl IntoIterator<Item = (ForgeHost, String)>) -> Self {
         Self {
@@ -96,6 +104,7 @@ impl ReviewConfig {
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
             longest_message: usize::MAX,
             fetch_ahead: Self::FETCH_AHEAD,
+            largest_diff: Self::LARGEST_DIFF,
         }
     }
 
@@ -133,6 +142,13 @@ impl ReviewConfig {
     #[must_use]
     pub fn fetching_ahead(mut self, changes: usize) -> Self {
         self.fetch_ahead = changes;
+        self
+    }
+
+    /// The same, keeping no diff of more than `bytes` for a finished review. The review is finished all the same.
+    #[must_use]
+    pub fn with_diffs_up_to(mut self, bytes: usize) -> Self {
+        self.largest_diff = bytes;
         self
     }
 
@@ -328,7 +344,7 @@ pub enum Input {
         log: Result<Option<Box<ReviewLog>>, ReviewLogNotLoaded>,
     },
     /// Which review logs the store keeps, once, when review starts.
-    ReviewLogsListed { logs: Vec<ListedReviewLog> },
+    ReviewLogsListed(ListedReviewLogs),
     /// It could not be read which review logs are kept.
     ReviewLogsNotListed,
     /// The store kept what it was [handed](Output::SaveReviewLog) of `change`, or could not.
@@ -336,6 +352,20 @@ pub enum Input {
         change: ChangeId,
         saved: Result<(), ReviewLogNotSaved>,
     },
+    /// The clones read what `change` holds at `range`, as they were [asked](Output::ReadDiff).
+    DiffRead {
+        change: ChangeId,
+        range: CommitRange,
+        diff: Result<PatchUpTo, ReadError>,
+    },
+    /// The store kept the diff `state` that it was [handed](Output::SaveDiff) for `change`, or could not.
+    DiffSaved {
+        change: ChangeId,
+        state: DiffState,
+        saved: Result<(), DiffNotSaved>,
+    },
+    /// The diffs that are kept, as the store was [asked](Output::ListDiffs).
+    DiffsListed { diffs: Vec<DiffState> },
     /// The clones read the files that they were [asked](Output::ReadFiles) for: every one, or why it was not read.
     FilesRead {
         change: ChangeId,
@@ -505,6 +535,23 @@ pub enum Output {
     /// Keep this review log in place of the one that is kept of its change, and say how that went as
     /// [`Input::ReviewLogSaved`]: until then nobody is told that it is there.
     SaveReviewLog(Box<ReviewLog>),
+    /// Read what `change` holds at `range` in review's clone, for a review that is made on it, up to `most_bytes`, and hand
+    /// it back as [`Input::DiffRead`].
+    ReadDiff {
+        change: ChangeId,
+        range: CommitRange,
+        most_bytes: usize,
+    },
+    /// Keep this diff for a review of `change`, and say how that went as [`Input::DiffSaved`]: the review is not finished
+    /// before.
+    SaveDiff {
+        change: ChangeId,
+        diff: Box<KeptDiff>,
+    },
+    /// Say which diffs are kept, as [`Input::DiffsListed`]. When they cannot be listed, nothing is removed.
+    ListDiffs,
+    /// Remove this diff: no review names it.
+    RemoveDiff(DiffState),
     /// Keep with the review log of a change since when that is gone, or that it is back.
     NoteReviewLogGone(KeptReviewLog),
     /// The change is gone for good: remove what is kept of what I wrote about it, but for [its last
@@ -585,6 +632,8 @@ pub struct Review {
     /// What was asked about the read mark and the seen mark of each change and has no answer yet, in that order. None goes
     /// before another, so the last one asked is the one that stays.
     about_marks: BTreeMap<ChangeId, VecDeque<(Ticket, AboutMark)>>,
+    /// The changes whose seen mark I set or took back in this run by itself, and not by finishing a review.
+    seen_by_hand: BTreeSet<ChangeId>,
     /// The repositories whose clone was asked in this run which heads it keeps.
     heads_asked: BTreeSet<Repository>,
     /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
@@ -775,6 +824,7 @@ impl Review {
             told: BTreeMap::new(),
             marks: BTreeMap::new(),
             kept_marks: KeptMarks::default(),
+            seen_by_hand: BTreeSet::new(),
             heads_asked: BTreeSet::new(),
             about_marks: BTreeMap::new(),
             counted: BTreeMap::new(),
@@ -1048,10 +1098,28 @@ impl Review {
                     &change,
                 );
                 self.drafts.loaded(&change, log, &about, now, &mut outputs);
+                self.set_owed_seen_mark(&change, &mut outputs);
             }
             Input::ReviewLogsNotListed => self.drafts.not_listed(),
-            Input::ReviewLogsListed { logs } => self.drafts.listed(logs, &mut outputs),
+            Input::ReviewLogsListed(logs) => {
+                let (kept, marks) = (&self.kept_marks, &self.marks);
+                let owes = |change: &ChangeId, last| owes_seen_mark(kept, marks, change, last);
+                self.drafts.listed(logs, owes, &mut outputs);
+            }
             Input::ReviewLogSaved { change, saved } => {
+                // The seen mark and the event come after the log, and before I hear that it is finished.
+                if let (Ok(()), Some(review)) = (saved, self.drafts.finishing(&change)) {
+                    let reviewed = ReviewEvent::ChangeReviewed {
+                        change: change.clone(),
+                        review: review.id,
+                        head: review.on.head.clone(),
+                        verdict: review.verdict,
+                        at: review.finished_at,
+                    };
+                    let (id, on) = (review.id, review.on.clone());
+                    self.mark_reviewed(&change, id, on, &mut outputs);
+                    outputs.push(Output::Emit(reviewed));
+                }
                 let about = about(
                     &self.config,
                     &self.contents,
@@ -1061,6 +1129,37 @@ impl Review {
                 );
                 self.drafts.saved(&change, saved, &about, now, &mut outputs);
             }
+            Input::DiffRead {
+                change,
+                range,
+                diff,
+            } => {
+                let about = about(
+                    &self.config,
+                    &self.contents,
+                    &self.files,
+                    &self.followed_last,
+                    &change,
+                );
+                self.drafts
+                    .diff_read(&change, &range, diff, &about, now, &mut outputs);
+            }
+            Input::DiffSaved {
+                change,
+                state,
+                saved,
+            } => {
+                let about = about(
+                    &self.config,
+                    &self.contents,
+                    &self.files,
+                    &self.followed_last,
+                    &change,
+                );
+                self.drafts
+                    .diff_saved(&change, &state, saved, &about, now, &mut outputs);
+            }
+            Input::DiffsListed { diffs } => self.drafts.diffs_listed(diffs, &mut outputs),
             Input::FilesRead {
                 change,
                 range,
@@ -2488,5 +2587,6 @@ fn about<'a>(
             None => format!("{name}, branch {}", change.branch),
         },
         longest_message: config.longest_message,
+        largest_diff: config.largest_diff,
     }
 }

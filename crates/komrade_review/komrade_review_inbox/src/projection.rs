@@ -110,6 +110,8 @@ impl InboxProjection {
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. }
             | ReviewEvent::ThreadsAnswered { .. } => self.stale = true,
+            // No row says my last verdict yet.
+            ReviewEvent::ChangeReviewed { .. } => {}
             // A row names the pull request that merged its branch, or the one that was not merged.
             ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::MergeDescribed { .. }

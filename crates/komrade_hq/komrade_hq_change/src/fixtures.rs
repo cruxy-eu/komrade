@@ -818,6 +818,7 @@ impl Desk {
             address,
             text: WrittenText::new(format!("{} stamps", comments.len())),
             comments,
+            left: 0,
         };
         self.on_its_way.push((take.change, sending.clone()));
         Ok(Wrote::Taken {

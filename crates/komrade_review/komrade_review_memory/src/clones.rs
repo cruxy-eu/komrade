@@ -7,7 +7,7 @@ use exn::{OptionExt, ResultExt};
 use komrade_kernel::Repository;
 use komrade_review::{
     BaseRead, ChangeDiff, ChangeHead, Clones, CommitId, CommitRange, CommitsSince, FetchError,
-    FetchedHead, FileAtHead, HeadToFetch, ReadError,
+    FetchedHead, FileAtHead, HeadToFetch, PatchUpTo, ReadError,
 };
 use tokio::sync::watch;
 
@@ -162,6 +162,19 @@ impl Clones for MemoryClones {
             .filter(|held| held.range == *range)
             .ok_or_raise(|| ReadError::NotFetched)?;
         Ok(held.diff)
+    }
+
+    async fn read_patch(
+        &self,
+        repository: &Repository,
+        range: &CommitRange,
+        most_bytes: usize,
+    ) -> exn::Result<PatchUpTo, ReadError> {
+        let ChangeDiff { patch, .. } = self.read(repository, range).await?;
+        Ok(match patch.len() > most_bytes {
+            true => PatchUpTo::TooLarge,
+            false => PatchUpTo::Whole(patch),
+        })
     }
 
     async fn file(

@@ -459,7 +459,8 @@ impl InTheWay {
             | DraftError::OtherHead { .. }
             | DraftError::OnItsWay { .. }
             | DraftError::ReplyWaits { .. }
-            | DraftError::ReplyOnItsWay { .. } => InTheWay::ForNow,
+            | DraftError::ReplyOnItsWay { .. }
+            | DraftError::DiffNotRead { .. } => InTheWay::ForNow,
             DraftError::NotYours
             | DraftError::AnotherHead { .. }
             | DraftError::NoSuchFile { .. }
@@ -469,6 +470,8 @@ impl InTheWay {
             | DraftError::CommentGone { .. }
             | DraftError::NoSuchThread { .. }
             | DraftError::WasSent { .. }
+            | DraftError::IsFinished { .. }
+            | DraftError::SaysNothing
             | DraftError::NotSent { .. }
             | DraftError::SentToAnother { .. }
             | DraftError::NotResolved { .. }

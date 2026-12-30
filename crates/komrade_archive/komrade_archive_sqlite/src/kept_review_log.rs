@@ -4,6 +4,8 @@
 //! wrote or what code it is on. A field that this build does not know is an error: without it the log may say
 //! something else.
 
+mod review;
+
 use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
@@ -18,6 +20,7 @@ use komrade_review_diff::{
 };
 use serde::{Deserialize, Serialize};
 
+use self::review::KeptReview;
 use crate::document::place_of;
 
 /// What is kept is no review log that this build reads, or a log could not be written.
@@ -41,14 +44,18 @@ pub(crate) fn write(log: &ReviewLog) -> Result<String, KeptReviewLogError> {
         change: _,
         last_thread,
         last_comment,
+        last_review,
         threads,
+        reviews,
         sending,
         ended,
     } = log.parts();
     let document = Document {
         last_thread,
         last_comment,
+        last_review,
         threads: threads.into_iter().map(KeptThread::of).collect(),
+        reviews: reviews.into_iter().map(KeptReview::of).collect(),
         sending: sending.map(|it| KeptSending {
             request: it.request.as_str().to_owned(),
             to: it.to,
@@ -71,6 +78,7 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
     let document: Document =
         serde_json::from_str(document).map_err(|error| not_a_log(place_of(&error)))?;
     let threads = document.threads.into_iter().map(KeptThread::into_thread);
+    let reviews = document.reviews.into_iter().map(KeptReview::into_review);
     let sending = document.sending.map(|it| {
         Ok(Sending {
             request: request(&it.request)?,
@@ -90,7 +98,9 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
         change,
         last_thread: document.last_thread,
         last_comment: document.last_comment,
+        last_review: document.last_review,
         threads: threads.collect::<Result<_, _>>()?,
+        reviews: reviews.collect::<Result<_, _>>()?,
         sending: sending.transpose()?,
         ended: ended.transpose()?,
     })
@@ -99,6 +109,11 @@ pub(crate) fn read(change: ChangeId, document: &str) -> Result<ReviewLog, KeptRe
 
 fn numbers(comments: &BTreeSet<CommentId>) -> Vec<u32> {
     comments.iter().map(|comment| comment.0).collect()
+}
+
+/// Whether no number was handed out.
+fn is_none(last: &u32) -> bool {
+    *last == 0
 }
 
 fn comments(numbers: &[u32]) -> BTreeSet<CommentId> {
@@ -114,7 +129,11 @@ fn request(id: &str) -> Result<RequestId, KeptReviewLogError> {
 struct Document {
     last_thread: u32,
     last_comment: u32,
+    #[serde(default, skip_serializing_if = "is_none")]
+    last_review: u32,
     threads: Vec<KeptThread>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    reviews: Vec<KeptReview>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sending: Option<KeptSending>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -614,6 +633,35 @@ pub(crate) mod tests {
 
         assert_eq!(write(&log), Ok(document()));
         assert_eq!(log.threads().count(), 3);
+    }
+
+    #[test]
+    fn a_finished_review_is_kept_with_what_it_says_and_the_diff_it_names() {
+        let state = "cd".repeat(32);
+        let reviews = r#""last_review":2,"threads""#;
+        let finished = format!(
+            r#""reviews":[{{"id":1,"request":"r-00000001","verdict":"request-changes","words":{{"spoken":"Not yet."}},"base":"{0}","head":"{1}","diff":{{"kept":"{state}"}},"comments":[1,3],"finished_at":"2026-12-29T14:05:11Z"}},{{"id":2,"request":"r-00000002","verdict":"approve","base":"{0}","head":"{1}","diff":{{"too-large":20000000}},"comments":[],"finished_at":"2026-12-29T15:05:11Z"}}],"sending""#,
+            "0".repeat(40),
+            "1".repeat(40),
+        );
+        let document =
+            document()
+                .replacen(r#""threads""#, reviews, 1)
+                .replacen(r#""sending""#, &finished, 1);
+        let log = read(change(), &document).expect("it reads");
+
+        assert_eq!(write(&log), Ok(document.clone()));
+        assert_eq!(log.reviews().count(), 2);
+        for (right, wrong) in [
+            (r#""approve""#, r#""merge""#),
+            (state.as_str(), "no state"),
+            ("r-00000002", "r-00000001"),
+            (r#""comments":[1,3]"#, r#""comments":[1,9]"#),
+            (r#""last_review":2"#, r#""last_review":1"#),
+        ] {
+            let wrong = document.replacen(right, wrong, 1);
+            assert!(read(change(), &wrong).is_err(), "{right}");
+        }
     }
 
     #[test]

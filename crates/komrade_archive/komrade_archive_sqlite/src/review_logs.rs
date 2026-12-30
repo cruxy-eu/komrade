@@ -2,7 +2,8 @@
 
 use chrono::{DateTime, Utc};
 use komrade_review::{
-    ChangeId, KeptReviewLog, ListedReviewLog, ReviewLog, ReviewStore, ReviewStoreError,
+    ChangeId, KeptReviewLog, ListedReviewLog, ListedReviewLogs, ReviewLog, ReviewLogSummary,
+    ReviewStore, ReviewStoreError,
 };
 use turso::{Row, Value};
 
@@ -44,7 +45,7 @@ impl SqliteReviewStore {
 
 /// The log that `row` names.
 ///
-/// One whose root cannot be read is listed too, as one that nothing waits in: whoever loads it hears of that.
+/// One whose root cannot be read is listed too, without what it says: whoever loads it hears of that.
 fn listed(row: &Row) -> Option<ListedReviewLog> {
     let text = |index| row.get_value(index).ok();
     let gone_since = match text(2)? {
@@ -59,13 +60,13 @@ fn listed(row: &Row) -> Option<ListedReviewLog> {
     let log = root
         .as_text()
         .map(|root| kept_review_log::read(change.clone(), root));
-    let answered = log.and_then(Result::ok).map(|log| log.answered_threads());
+    let log = log.and_then(Result::ok);
     Some(ListedReviewLog {
         log: KeptReviewLog {
             change,
             gone_since: gone_since.map(|since| since.with_timezone(&Utc)),
         },
-        answered: answered.unwrap_or_default(),
+        says: log.as_ref().map(ReviewLogSummary::of),
     })
 }
 
@@ -76,8 +77,8 @@ fn failed(error: impl std::fmt::Display) -> ReviewStoreError {
 }
 
 impl ReviewStore for SqliteReviewStore {
-    /// A row whose change or moment this build cannot read is left out, and logged. It stays.
-    async fn list(&self) -> Result<Vec<ListedReviewLog>, ReviewStoreError> {
+    /// A row whose change or moment this build cannot read is only counted, and logged. It stays.
+    async fn list(&self) -> Result<ListedReviewLogs, ReviewStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let mut rows = connection
             .query(
@@ -86,14 +87,17 @@ impl ReviewStore for SqliteReviewStore {
             )
             .await
             .map_err(failed)?;
-        let mut logs = Vec::new();
+        let mut listed_logs = ListedReviewLogs::default();
         while let Some(row) = rows.next().await.map_err(failed)? {
             match listed(&row) {
-                Some(log) => logs.push(log),
-                None => tracing::warn!("a review log of a change that cannot be read is left out"),
+                Some(log) => listed_logs.logs.push(log),
+                None => {
+                    listed_logs.nameless += 1;
+                    tracing::warn!("a review log of a change that cannot be read is left out");
+                }
             }
         }
-        Ok(logs)
+        Ok(listed_logs)
     }
 
     async fn note_gone(&self, log: &KeptReviewLog) -> Result<(), ReviewStoreError> {
@@ -179,7 +183,9 @@ mod tests {
             },
             last_thread: last_comment,
             last_comment,
+            last_review: 0,
             threads: Vec::new(),
+            reviews: Vec::new(),
             sending: None,
             ended: None,
         })
@@ -205,11 +211,11 @@ mod tests {
         store.note_gone(&gone).await.expect("noted");
         // Saving leaves that as it is.
         store.save(&last).await.expect("saved");
-        let listed = store.list().await.expect("listed");
+        let listed = store.list().await.expect("listed").logs;
         assert_eq!(listed.len(), 2);
         let nothing_waits = |log: &KeptReviewLog| ListedReviewLog {
             log: log.clone(),
-            answered: 0,
+            says: Some(ReviewLogSummary::default()),
         };
         assert!(listed.contains(&nothing_waits(&gone)));
         let back = KeptReviewLog {
@@ -222,6 +228,7 @@ mod tests {
                 .list()
                 .await
                 .expect("listed")
+                .logs
                 .contains(&nothing_waits(&back))
         );
         store.note_gone(&gone).await.expect("noted");
@@ -232,6 +239,7 @@ mod tests {
                 .list()
                 .await
                 .expect("listed")
+                .logs
                 .contains(&nothing_waits(&back)),
             "a branch that comes back begins again"
         );
@@ -245,9 +253,19 @@ mod tests {
         connection.execute(answer, [answered]).await.expect("kept");
         let one_waits = ListedReviewLog {
             log: back.clone(),
-            answered: 1,
+            says: Some(ReviewLogSummary {
+                answered: 1,
+                ..ReviewLogSummary::default()
+            }),
         };
-        assert!(store.list().await.expect("listed").contains(&one_waits));
+        assert!(
+            store
+                .list()
+                .await
+                .expect("listed")
+                .logs
+                .contains(&one_waits)
+        );
         drop(connection);
         store.empty(first.change()).await.expect("emptied");
         let emptied = store.load(first.change()).await.expect("it reads");
@@ -256,17 +274,22 @@ mod tests {
         assert_eq!(emptied.threads, []);
 
         let connection = store.database.connect_to_write().await.expect("open");
+        let not_read = ListedReviewLog {
+            log: back.clone(),
+            says: None,
+        };
         let damage = "UPDATE review_logs SET root = '{}'";
         connection.execute(damage, ()).await.expect("damaged");
         drop(connection);
         assert!(store.load(first.change()).await.is_err());
-        assert!(
-            store
-                .list()
-                .await
-                .expect("listed")
-                .contains(&nothing_waits(&back))
-        );
+        assert!(store.list().await.expect("listed").logs.contains(&not_read));
+        // One that names no change is counted: what it names is not known, so nothing of that is removed.
+        let connection = store.database.connect_to_write().await.expect("open");
+        let nameless = "INSERT INTO review_logs (repository, branch, root) VALUES ('', '', '{}')";
+        connection.execute(nameless, ()).await.expect("damaged");
+        drop(connection);
+        let listed = store.list().await.expect("listed");
+        assert_eq!((listed.logs.len(), listed.nameless), (2, 1));
         store.empty(first.change()).await.expect("removed");
         assert_eq!(store.load(first.change()).await, Ok(None));
     }

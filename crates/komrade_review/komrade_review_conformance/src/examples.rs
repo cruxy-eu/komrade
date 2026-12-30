@@ -1,11 +1,14 @@
+use std::collections::BTreeSet;
+
 use chrono::TimeDelta;
 use komrade_kernel::RequestId;
 use komrade_review::{
     BranchName, ChangeHead, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId,
-    CommitId, CommitRange, Concern, FetchSource, FileHash, ForgeCheck, ForgeChecks, ForgeContent,
-    ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText, Opened, PatchHash,
-    PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy, Resolved, ResolvedBy, Says,
-    Sending, Sent, Shown, Thread, ThreadId, Timeline, TimelineEntry, Timestamp, Words,
+    CommitId, CommitRange, Concern, DiffState, FetchSource, FileHash, FinishedReview, ForgeCheck,
+    ForgeChecks, ForgeContent, ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText,
+    Opened, PatchHash, PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy, Resolved,
+    ResolvedBy, ReviewId, ReviewedDiff, Says, Sending, Sent, Shown, Thread, ThreadId, Timeline,
+    TimelineEntry, Timestamp, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -109,6 +112,7 @@ pub(crate) fn marks(branch: &str, read: char) -> ChangeMarks {
     let viewed = [("src/lib.rs".to_owned(), PatchHash::of("a patch"))];
     ChangeMarks::new(change(branch), Some(commit(read)), Some(moment(0)))
         .with_seen(Some(seen))
+        .with_reviewed(Some(ReviewId(2)))
         .with_viewed(viewed.into())
 }
 
@@ -241,4 +245,40 @@ pub(crate) fn sending() -> Sending {
         text: "1 comment".to_owned(),
         comments: [CommentId(2)].into(),
     }
+}
+
+/// The diff that the first of [`reviews`] was made on.
+pub(crate) fn state() -> DiffState {
+    DiffState::new(&"cd".repeat(32)).expect("a state")
+}
+
+/// Two reviews with every verdict but one, both kinds of diff, with words and without.
+pub(crate) fn reviews() -> Vec<FinishedReview> {
+    let review = |id, verdict, diff| FinishedReview {
+        id: ReviewId(id),
+        request: request(id),
+        verdict,
+        words: None,
+        on: CommitRange {
+            base: commit('0'),
+            head: commit('1'),
+        },
+        diff,
+        comments: BTreeSet::new(),
+        finished_at: moment(4),
+    };
+    vec![
+        FinishedReview {
+            words: Some(Words::new("Not \"yet\".\nSee below.", Given::Spoken).expect("words")),
+            comments: [CommentId(1)].into(),
+            ..review(1, Verdict::RequestChanges, ReviewedDiff::Kept(state()))
+        },
+        review(
+            3,
+            Verdict::Approve,
+            ReviewedDiff::TooLarge {
+                most_bytes: 16_000_000,
+            },
+        ),
+    ]
 }

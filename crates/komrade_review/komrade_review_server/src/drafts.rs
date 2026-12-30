@@ -8,8 +8,8 @@ use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
     BranchName, Caller, ChangeHead, ChangeId, ChangeThreads, Changed, Comment, CommentError,
     CommentId, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash,
-    Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp,
-    StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, ThreadNow, Words,
+    FinishError, Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, Says, Sending, SendingEnded,
+    Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId, ThreadNow, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -37,6 +37,8 @@ pub(crate) enum Answer {
     Thread(Box<api::Thread>),
     Sending(api::Sending),
     Threads(Vec<api::Thread>),
+    /// No operation asks for it yet.
+    Finished,
 }
 
 impl Answer {
@@ -47,6 +49,7 @@ impl Answer {
             Ok(Self::Thread(thread)) => Reply::of::<api::DeleteComment>(Ok(*thread)),
             Ok(Self::Sending(sending)) => Reply::of::<api::TakeCommentsToSend>(Ok(sending)),
             Ok(Self::Threads(threads)) => Reply::of::<api::EndSending>(Ok(threads)),
+            Ok(Self::Finished) => Reply::unavailable(),
             Err(error) => Reply::of::<api::AddComment>(Err(error)),
         }
     }
@@ -167,17 +170,19 @@ pub(crate) fn answer(
         }
         DraftAnswer::Deleted(gone) => Answer::Thread(Box::new(thread(&gone))),
         DraftAnswer::Resolved(resolved) => Answer::Thread(Box::new(thread(&resolved))),
-        DraftAnswer::Taken(taken) => Answer::Sending(sending(taken)),
+        DraftAnswer::Taken { sending, left } => Answer::Sending(self::sending(sending, left)),
         DraftAnswer::Ended(threads) => Answer::Threads(threads.iter().map(thread).collect()),
+        DraftAnswer::Finished(_) => Answer::Finished,
     })
 }
 
-fn sending(sending: Sending) -> api::Sending {
+fn sending(sending: Sending, left: usize) -> api::Sending {
     api::Sending {
         request: sending.request.to_string(),
         address: sending.to,
         text: api::WrittenText::new(sending.text),
         comments: sending.comments.into_iter().map(|it| it.0).collect(),
+        left: u32::try_from(left).unwrap_or(u32::MAX),
     }
 }
 
@@ -188,7 +193,13 @@ fn error(error: DraftError) -> api::DraftError {
             branch: change.branch.to_string(),
         },
         DraftError::NotLoaded { .. } => api::DraftError::NotRead,
-        DraftError::NotSaved { .. } => api::DraftError::NotSaved,
+        DraftError::NotSaved { .. } | DraftError::DiffNotSaved => api::DraftError::NotSaved,
+        DraftError::NotFinished { error } => match error {
+            FinishError::SaysNothing => api::DraftError::SaysNothing,
+        },
+        DraftError::DiffNotRead { head, .. } => api::DraftError::DiffNotRead {
+            head: head.to_string(),
+        },
         DraftError::NoFiles { .. } => api::DraftError::NoFiles,
         DraftError::AnotherHead { head, now } => api::DraftError::AnotherHead {
             head: head.to_string(),
@@ -236,6 +247,7 @@ fn comment_error(error: CommentError) -> api::DraftError {
         }
         CommentError::NoSuchThread { thread } => api::DraftError::NoSuchThread { thread: thread.0 },
         CommentError::OnItsWay { comment } => api::DraftError::OnItsWay { comment: comment.0 },
+        CommentError::IsFinished { comment } => api::DraftError::IsFinished { comment: comment.0 },
         CommentError::WasSent { comment } => api::DraftError::WasSent { comment: comment.0 },
         CommentError::NotSent { comment } => api::DraftError::NotSent { comment: comment.0 },
         CommentError::SentToAnother { comment } => {

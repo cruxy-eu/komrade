@@ -4,6 +4,7 @@ use crate::asked::ForgeAsked;
 use crate::change::ChangeId;
 use crate::commits::CommitRange;
 use crate::pull_request::Checks;
+use crate::review_log::{ReviewId, Verdict};
 use crate::source::SourceStatus;
 use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Timestamp};
 
@@ -129,6 +130,16 @@ pub enum ReviewEvent {
     ChangeSeen { change: ChangeId, seen: CommitRange },
     /// I took the seen mark of the change away, which was at `seen`: everything in it is new again.
     ChangeMarkedUnseen { change: ChangeId, seen: CommitRange },
+    /// I finished a review of the change, made on `head`, `at` that moment. It is kept before this is said, and it is said
+    /// once.
+    ChangeReviewed {
+        change: ChangeId,
+        /// Its number in the review log of the change, which has the review itself.
+        review: ReviewId,
+        head: CommitId,
+        verdict: Verdict,
+        at: Timestamp,
+    },
     /// So many threads of the change wait for me now, `answered` by a session and not resolved. It says so once each time
     /// the number is another one, also for what was kept in a run before.
     ThreadsAnswered { change: ChangeId, answered: usize },

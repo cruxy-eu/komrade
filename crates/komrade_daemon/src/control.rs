@@ -606,6 +606,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ChangeSeen { .. }
             | ReviewEvent::ChangeMarkedUnseen { .. }
             | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::ChangeReviewed { .. }
             | ReviewEvent::ThreadsAnswered { .. }
             | ReviewEvent::FileMarkedUnviewed { .. },
         ) => {}

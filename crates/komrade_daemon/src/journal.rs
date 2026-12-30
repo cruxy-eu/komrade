@@ -211,6 +211,8 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::HeadFetched { .. } => None,
         // Said each time I look at a change.
         ReviewEvent::ChangeRead { .. } | ReviewEvent::ChangeMarkedUnread { .. } => None,
+        // Nothing finishes a review yet.
+        ReviewEvent::ChangeReviewed { .. } => None,
         // How far I am in it, file by file.
         ReviewEvent::ChangeSeen { .. }
         | ReviewEvent::ChangeMarkedUnseen { .. }

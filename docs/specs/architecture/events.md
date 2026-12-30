@@ -109,7 +109,7 @@ What I decided:
 
 | Event | Carries | Says | Review says it when | Who listens |
 |---|---|---|---|---|
-| `ChangeReviewed` | The change, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The inbox shows my last verdict on the item. Over the bus, once it exists: `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
+| `ChangeReviewed` | The change, the number of the review, the head, the verdict, and when. | I finished a review of it. | HQ sends `finish-review`. Never for a draft or a single comment. | The inbox shows my last verdict on the item. Over the bus, once it exists: `orchestration` completes the task of the change, or dispatches it again with my review as its brief, on the [verdict](#verdicts). |
 
 - **A head that moves past my read mark has no event of its own.**
   It is `ChangeMoved`.
@@ -119,7 +119,8 @@ What I decided:
 - **`ChangeMoved` names the head as a value**: local or pushed.
   A listener that does not care matches once, and a third kind of head, on another machine, would be a value and no new event.
 - **An event arrives with the [step](../plan.md) that builds what it says.**
-  All of them are built but `ChangeReviewed`, which comes with step 23.
+  All of them are built.
+  No operation finishes a review yet, so nobody hears `ChangeReviewed` before [the next part of step 23](../plan.md#23-reviews).
 
 ### What was there before the start
 
@@ -302,7 +303,7 @@ So it tells the mail that the addresses changed: the mail forgets for whom nothi
 
 ### Verdicts
 
-A finished review is one fact, and review states it as one event: `ChangeReviewed`, with the change, the head it was made on, the verdict and the moment.
+A finished review is one fact, and review states it as one event: `ChangeReviewed`, with the change, the number of the review in its log, the head it was made on, the verdict and the moment.
 Review does not know who hears it.
 The host routes it to orchestration, which finds the task whose dispatch made the change.
 
@@ -320,7 +321,12 @@ The host routes it to orchestration, which finds the task whose dispatch made th
 - **It names a change, and never a task or a factory.**
   The change leads to its task through its workspace, and a verdict on a change that no task made goes nowhere.
 - **The review is kept before the event goes out.**
-  Review saves the review log in the same step, so whoever hears the event can ask for the review itself.
+  Review says it once it is known that the review log is kept, so whoever hears the event can ask for the review itself.
+- **Orchestration does not hang on the event alone.**
+  It is said once, and a daemon that ends right after the review was kept never says it.
+  So orchestration reads the last review of each change that it waits for as it starts, and knows by the number which one it acted on.
+- *Assumed*: **the journal can miss a verdict** in the same way, and reads nothing back.
+  It says what went on, and the review log has every review.
 - **Finishing a review is not undone**, because the event tells others.
 
 Nothing listens today, and nothing states it before [step 23](../plan.md#23-reviews).

@@ -1277,10 +1277,13 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    5. Writing a suggestion in HQ.
 10. **`KeptDiff`** and its store.
     This is built, in memory and in the archive.
-    Nothing keeps a diff yet: finishing a review does, with 11, and removes those that no review names any more.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
     It needs step 18, because finishing sets the seen mark.
     That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.
+    1. The core and the stores: a finished review with its verdict, its text and its diff, the order in which all that is kept, and the diffs that go because no review names them.
+       This is built, and nothing asks for it yet.
+    2. Served: `finish-review` and `review-as-text`, my last verdict in the live state of a change and in the inbox, and `verdict-given` in the journal.
+    3. In HQ: `R` with the three verdicts and a text, and the verdict on the row.
 12. **Outdated threads in the overview.**
     It needs step 21, which builds the overview.
 13. **Voice**: what it hears as sans-IO state in `komrade_hq_change`, over a contract that a crate of its own for macOS fills, and a script in tests.

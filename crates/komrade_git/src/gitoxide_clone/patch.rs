@@ -24,12 +24,13 @@ const INDEX_DIGITS: usize = 7;
 /// What stands in the place of a file that is not there on one side.
 const NOWHERE: &str = "/dev/null";
 
-/// What changes from the tree `old` to the tree `new`, as one patch.
+/// What changes from the tree `old` to the tree `new`, as one patch, or `None` once that has more than `most_bytes`.
 pub(super) fn between(
     repo: &Repository,
     old: &Tree<'_>,
     new: &Tree<'_>,
-) -> Result<String, Gitoxide> {
+    most_bytes: usize,
+) -> Result<Option<String>, Gitoxide> {
     let mut options = gix::diff::Options::default();
     options.track_rewrites(Some(gix::diff::Rewrites::default()));
     let changes = repo.diff_tree_to_tree(old, new, options).map_err(said)?;
@@ -42,10 +43,13 @@ pub(super) fn between(
     cache.options.skip_internal_diff_if_external_is_configured = false;
     let mut patch = Vec::new();
     for file in &files {
-        file.write(repo, &mut cache, &mut patch)?;
+        file.write(repo, &mut cache, &mut patch, most_bytes)?;
+        if patch.len() > most_bytes {
+            return Ok(None);
+        }
         cache.clear_resource_cache_keep_allocation();
     }
-    Ok(String::from_utf8_lossy(&patch).into_owned())
+    Ok(Some(String::from_utf8_lossy(&patch).into_owned()))
 }
 
 /// One side of a file: where it is, what kind of entry it is, and its content by name.
@@ -153,12 +157,13 @@ impl<'a> File<'a> {
         }
     }
 
-    /// Writes the header of the file, and then how its content changed.
+    /// Writes the header of the file, and then how its content changed. It stops once `patch` has more than `most_bytes`.
     fn write(
         &self,
         repo: &Repository,
         cache: &mut Platform,
         patch: &mut Vec<u8>,
+        most_bytes: usize,
     ) -> Result<(), Gitoxide> {
         let old_path = self
             .old
@@ -245,12 +250,15 @@ impl<'a> File<'a> {
                     InternedInput::new(prepared.old.intern_source(), prepared.new.intern_source());
                 let diff = gix::diff::blob::diff_with_slider_heuristics(algorithm, &input);
                 let hunks = Hunks {
-                    patch,
+                    patch: &mut *patch,
+                    most_bytes,
                     sides: Some(sides),
                 };
-                UnifiedDiff::new(&diff, &input, hunks, ContextSize::symmetrical(3))
-                    .consume()
-                    .map_err(said)?;
+                let written =
+                    UnifiedDiff::new(&diff, &input, hunks, ContextSize::symmetrical(3)).consume();
+                if patch.len() <= most_bytes {
+                    written.map_err(said)?;
+                }
             }
             Operation::SourceOrDestinationIsBinary => {
                 line(
@@ -311,6 +319,7 @@ impl Sides {
 /// Takes each hunk of one file, and writes it to the patch.
 struct Hunks<'a> {
     patch: &'a mut Vec<u8>,
+    most_bytes: usize,
     /// The sides of the file, until they are written: before its first hunk, and not at all for a file with none.
     sides: Option<Sides>,
 }
@@ -333,6 +342,9 @@ impl ConsumeHunk for Hunks<'_> {
         );
         line(self.patch, &[ranges.as_bytes()]);
         for &(kind, content) in lines {
+            if self.patch.len() > self.most_bytes {
+                return Err(std::io::Error::other("the patch is long enough"));
+            }
             self.patch.push(match kind {
                 DiffLineKind::Context => b' ',
                 DiffLineKind::Add => b'+',

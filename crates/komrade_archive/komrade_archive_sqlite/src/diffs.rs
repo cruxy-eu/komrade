@@ -26,6 +26,20 @@ fn failed(error: impl std::fmt::Display) -> DiffStoreError {
 }
 
 impl DiffStore for SqliteDiffStore {
+    /// A row that names no state is left out: nothing could ask for it, or have it removed.
+    async fn list(&self) -> Result<Vec<DiffState>, DiffStoreError> {
+        let connection = self.database.connect().map_err(failed)?;
+        let every_row = "SELECT state FROM review_kept_diffs";
+        let mut rows = connection.query(every_row, ()).await.map_err(failed)?;
+        let mut states = Vec::new();
+        while let Some(row) = rows.next().await.map_err(failed)? {
+            let state = row.get_value(0).map_err(failed)?;
+            let state = state.as_text().and_then(|state| state.parse().ok());
+            states.extend::<Option<DiffState>>(state);
+        }
+        Ok(states)
+    }
+
     async fn load(&self, state: &DiffState) -> Result<Option<KeptDiff>, DiffStoreError> {
         let connection = self.database.connect().map_err(failed)?;
         let one_row = "SELECT root FROM review_kept_diffs WHERE state = ?1";

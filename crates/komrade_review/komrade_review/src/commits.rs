@@ -57,6 +57,15 @@ pub struct Commit {
     pub authored_at: Timestamp,
 }
 
+/// What a change does between two commits, as far as it was to be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatchUpTo {
+    /// One patch in the unified format, as git writes it.
+    Whole(String),
+    /// It has more bytes than were asked for, and was not read to its end.
+    TooLarge,
+}
+
 /// What a change holds between two commits, as git reads it in review's clone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangeDiff {

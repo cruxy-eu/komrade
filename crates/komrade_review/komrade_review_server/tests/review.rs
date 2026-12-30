@@ -756,6 +756,55 @@ async fn review_that_starts_again_opens_with_what_its_forge_last_delivered_as_of
 }
 
 #[tokio::test]
+async fn a_start_sets_the_seen_mark_of_a_finished_review_and_removes_the_diffs_that_none_names() {
+    use komrade_kernel::RequestId;
+    use komrade_review::{
+        ChangeMarksStore, DiffStore, KeptDiff, ReviewLog, ReviewStore, ReviewStores, ReviewedDiff,
+        Verdict,
+    };
+
+    let change = ChangeId {
+        repository: widgets(),
+        branch: BranchName::new(BRANCH).unwrap(),
+    };
+    let named = KeptDiff::new(vec!["+named\n".to_owned()]);
+    let other = KeptDiff::new(vec!["+other\n".to_owned()]);
+    let on = CommitRange {
+        base: CommitId::new(NEXT_HEAD).unwrap(),
+        head: CommitId::new(HEAD).unwrap(),
+    };
+    let mut log = ReviewLog::new(change.clone());
+    let diff = ReviewedDiff::Kept(named.state().clone());
+    let request = RequestId::new("r-00000001").unwrap();
+    log.finish(request, Verdict::Approve, None, (on.clone(), diff), at(1))
+        .unwrap();
+    let stores = MemoryStores::new();
+    stores.review_logs().save(&log).await.unwrap();
+    stores.kept_diffs().save(&named).await.unwrap();
+    stores.kept_diffs().save(&other).await.unwrap();
+
+    // Nobody looks at the change.
+    let (rows, feed) = (MemoryRows::silent(), MemoryFeed::silent(forge()));
+    let served = Served::start(Memory::of(&rows, &feed).with_stores(&stores)).await;
+    let done = async {
+        loop {
+            let marks = stores.change_marks().load().await.unwrap().marks;
+            let kept = stores.kept_diffs().list().await.unwrap();
+            if !marks.is_empty() && kept.len() == 1 {
+                return kept;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    let kept = tokio::time::timeout(std::time::Duration::from_secs(20), done).await;
+    assert_eq!(kept.expect("both are done"), [named.state().clone()]);
+    let marks = stores.change_marks().load().await.unwrap().marks;
+    let seen: Vec<_> = marks.iter().map(|it| it.seen()).collect();
+    assert_eq!(seen, [Some(&on)]);
+    served.server.stop().await;
+}
+
+#[tokio::test]
 async fn a_merge_that_the_forge_tells_is_an_event_and_is_known_to_the_next_run() {
     let stores = MemoryStores::new();
     let change = ChangeId {
