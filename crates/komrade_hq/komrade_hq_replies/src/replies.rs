@@ -67,7 +67,7 @@ pub enum Outcome {
 /// Whether what I sent is what it was sent as.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Came {
-    /// [`komrade_hq_shell::words::nobody_reads`] says when nobody reads it now.
+    /// With who reads it now, if anybody does.
     AsSent { reaches: Reaches },
     /// It was on its way when I [let go](ReplyCommand::LetGo) of it.
     AfterILetGo,
