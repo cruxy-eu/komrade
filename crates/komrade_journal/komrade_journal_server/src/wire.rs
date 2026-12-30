@@ -202,6 +202,10 @@ fn question(question: &core::ForgeQuestion) -> api::ForgeQuestion {
             number: *number,
             repository: repository.clone(),
         },
+        core::ForgeQuestion::Content { number, repository } => api::ForgeQuestion::Content {
+            number: *number,
+            repository: repository.clone(),
+        },
     }
 }
 

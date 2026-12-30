@@ -9,6 +9,7 @@ mod diff;
 mod files;
 mod head;
 mod list;
+pub mod overview;
 mod stamps;
 
 use std::cell::{Cell, RefCell};

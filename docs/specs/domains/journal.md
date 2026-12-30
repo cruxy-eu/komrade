@@ -70,7 +70,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 
 | Kind | Class | Its fields | Stated by |
 |---|---|---|---|
-| `forge-asked` | traffic | The host, the question, why (the feed began to work, somebody looks at a pull request, the feed was told to ask, checkouts have new branches, or somebody waits for the answer), the outcome, how long, and when the forge says so the cost, the budget left, its limit and when it resets | `komrade_review`, from what the feed of each forge says |
+| `forge-asked` | traffic | The host, the question (the open pull requests, what was merged, what has a number, titles, the text of a number, or all that a pull request says), why (the feed began to work, somebody looks at a pull request, the feed was told to ask, checkouts have new branches, or somebody waits for the answer), the outcome, how long, and when the forge says so the cost, the budget left, its limit and when it resets | `komrade_review`, from what the feed of each forge says |
 | `source-stated` | traffic | The source, how many rows, as of when | `komrade_review` |
 | `change-appeared`, `change-moved`, `change-left` | fact | The change, and the commit it moved to | `komrade_review` |
 | `pull-request-changed` | fact | The pull request, and what became of it: it came, it went, it was merged, or its checks ended | `komrade_review` |

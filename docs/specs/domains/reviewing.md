@@ -138,6 +138,8 @@ The content of a change is everything about it that the inbox leaves out.
 - **Git's parts are there once the head was fetched** into [review's own clone](changes.md#reviews-own-clone), and from then on without the internet.
   A [local head](changes.md#heads) is the branch of a worktree, as [the clone on this machine](changes.md#a-branch-with-no-pull-request) has it.
   The forge's parts are there when the forge has been asked, and they say how old they are.
+  What the forge said last stays until it says more: while it is asked again, when it does not answer, while it is switched off, and in the next run of the daemon.
+  A pull request that I look at is read again when its forge delivers it as another one, also when somebody only wrote a comment, and once for each delivery.
 - **Content belongs to a state.**
   Review keeps it under the change and the state of its diff.
   Content of an older state is of no use for the files and is dropped.
@@ -153,7 +155,7 @@ The content of a change is everything about it that the inbox leaves out.
   A local head costs no network, and does not count against that number.
   It does so only while someone follows the inbox.
   [Where that setting is set](../open-questions.md#where-fetch_ahead-is-set) is open.
-- **Review keeps the content of a bounded number of changes**, the ones opened last.
+- **Review keeps the content of a bounded number of changes**, the ones read last.
 
 What others wrote on a forge is part of its timeline: review shows it, and never answers it there.
 
@@ -648,6 +650,8 @@ An archive with no version, which counts as 0, is what [`v0.1.0`](../plan.md#a0-
 | 13 | [What I wrote about each change](#review-log), with since when the change is gone. |
 | 14 | Questions that are over can have [another answer](questions.md#another-answer). Nothing that is there changes. |
 | 15 | [What I have seen of a change and which files I viewed](#marks-of-a-change), in the document of its marks. No table changed: a build from before would read such a document and write it back without them. |
+| 16 | [What a forge last said of a pull request in full](changes.md#known-content), and the word of the journal for the question about it. Nothing that is there changes. |
+| 17 | [The diffs that my reviews name](#kept-diff). Nothing that is there changes. |
 | 18 | When the first agent ran in [a session](sessions.md#session) and when I named it the main one, in the document of its record, and an entry of the journal for the second. No table changed, for the same reason as 15. |
 
 - **A daemon brings an earlier archive up to date in steps, one for each version.**
@@ -725,6 +729,9 @@ Invariants:
 - It never changes: another diff has another state, and is another root.
 - Its identifier is the hash of its patches, so the same diff is kept once, whoever names it.
 - It is dropped when no review names it.
+  The review logs say which are named, and the diff itself does not.
+- What is kept is read back only when its patches still have that hash.
+  Anything else was damaged, and saving the same diff again mends it.
 
 A diff is a root of its own because it is large and shared.
 A review log that held its diffs would write megabytes to add one comment, and two reviews of one state would keep it twice.

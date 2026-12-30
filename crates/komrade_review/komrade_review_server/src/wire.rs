@@ -1,5 +1,7 @@
 //! The types of review and of the inbox as the wire's: what `komrade_review_api` carries of each.
 
+mod content;
+
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
@@ -294,6 +296,7 @@ pub(crate) fn change_name(change: &ChangeId, unread: ChangeHead) -> api::ChangeN
 pub(crate) fn content(content: &ChangeContent) -> api::ChangeContent {
     api::ChangeContent {
         summary: summary(&content.summary),
+        content: content::content(content.on_forge.as_ref()),
         heads: heads(&content.heads),
         state: content.state.map(read_state),
         files: files(&content.files, &content.marks),
@@ -323,6 +326,10 @@ pub(crate) fn content_change(update: &ChangeUpdate) -> api::ContentChange {
     match update {
         ChangeUpdate::Summary(now) => {
             api::ContentChange::PullRequestChanged(Box::new(summary(now)))
+        }
+        ChangeUpdate::OnForge { now, last } => {
+            let now = content::content_now(now.as_ref(), *last);
+            api::ContentChange::ContentChanged(Box::new(now))
         }
         ChangeUpdate::Files { files, marks } => {
             api::ContentChange::FilesChanged(self::files(files, marks))

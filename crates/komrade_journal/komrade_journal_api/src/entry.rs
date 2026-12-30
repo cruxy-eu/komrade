@@ -199,6 +199,11 @@ pub enum ForgeQuestion {
         number: ItemNumber,
         repository: Repository,
     },
+    /// What one pull request says in full: its description, its checks and its timeline.
+    Content {
+        number: ItemNumber,
+        repository: Repository,
+    },
     #[serde(other)]
     Unknown,
 }

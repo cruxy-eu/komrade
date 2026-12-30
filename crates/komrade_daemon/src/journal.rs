@@ -248,6 +248,10 @@ fn of_a_question(asked: &ForgeAsked) -> Happened {
             number: *number,
             repository: repository.clone(),
         },
+        review::ForgeQuestion::Content { number, repository } => ForgeQuestion::Content {
+            number: *number,
+            repository: repository.clone(),
+        },
     };
     let because = match because {
         review::AskedBecause::BeganToWork => AskedBecause::BeganToWork,
@@ -1043,14 +1047,14 @@ mod tests {
                 ),
             ),
             (
-                review::ForgeQuestion::Text {
+                review::ForgeQuestion::Content {
                     number: thirteen(),
                     repository: change().repository,
                 },
                 review::AskedBecause::PullRequestLookedAt,
                 review::AskOutcome::Answered { points: None },
                 (
-                    ForgeQuestion::Text {
+                    ForgeQuestion::Content {
                         number: thirteen(),
                         repository: change().repository,
                     },

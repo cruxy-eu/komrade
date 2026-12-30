@@ -1193,12 +1193,18 @@ Depends on: 18.
 Delivers:
 
 - `komrade_github` reads the description, the checks one by one and the timeline of one pull request.
+  *Built.*
 - In `komrade_review`: the contract `PullRequestContent`, with its errors, and the forge's part of the [content](domains/reviewing.md#content) in the live state of a change, with how old it is.
-  It is read when a change with a pull request gets its first follower, when its head moves while it is followed, and when I refresh while it is followed.
+  It is read when a change with a pull request gets its first follower, when its forge delivers it as another one while it is followed, and when I refresh while it is followed.
+  *Built.*
 - `komrade_review_github` fills `PullRequestContent`.
+  *Built.* The app shows none of it yet.
 - The aggregate `KnownContent` and its contract `KnownContentStore`, filled by `komrade_archive_sqlite` and `komrade_review_memory`.
-  The content of the pull requests I opened last is kept, as many as a setting of `[review]` says.
+  The content of the pull requests that were read last is kept, as many as a setting of `[review]` says.
+  *Built*, as `keep_content`.
 - In the app: the real overview, with the description, the stack, the checks and the timeline, and what it says while the forge's part is on its way, old or missing.
+  *Built in `komrade_hq_change`*: what it shows, its keys and its parts, but for the rows of the stack. It has no place on the screen yet, so nothing opens it.
+- *Built.* `komrade_review_conformance` for the stores of review, all of them together, which those in memory and those of `komrade_archive_sqlite` pass.
 
 A change with no pull request has an overview with its stack, and says that no forge knows it.
 
@@ -1306,6 +1312,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
       It comes after the screen of step 18.
    5. Writing a suggestion in HQ.
 10. **`KeptDiff`** and its store.
+    This is built, in memory and in the archive.
+    Nothing keeps a diff yet: finishing a review does, with 11, and removes those that no review names any more.
 11. **Finishing a review** with a verdict, `ChangeReviewed`, and my last verdict on the row.
     It needs step 18, because finishing sets the seen mark.
     That is set only after the review log is saved, or a review that was not kept would leave its change marked as seen.

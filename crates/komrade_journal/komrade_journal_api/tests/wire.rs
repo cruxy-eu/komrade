@@ -105,6 +105,7 @@ fn each_value_in_a_kind() -> Vec<Kind> {
             ForgeQuestion::Number { .. } => ForgeQuestion::Number { number: item(13), repositories: 2 },
             ForgeQuestion::Titles { .. } => ForgeQuestion::Titles { repositories: 3 },
             ForgeQuestion::Text { .. } => ForgeQuestion::Text { number: item(14), repository: repository() },
+            ForgeQuestion::Content { .. } => ForgeQuestion::Content { number: item(15), repository: repository() },
             ForgeQuestion::Unknown => ForgeQuestion::Unknown,
         ]
         .map(|question| asked(question, because, AskOutcome::NotSignedIn)),
@@ -390,7 +391,21 @@ fn a_question_to_a_forge() {
         number: item(1234),
         repositories: 3,
     };
+    let content = ForgeQuestion::Content {
+        number: item(1235),
+        repository: "github.com/acme/widgets".parse().expect("a repository"),
+    };
     for (kind, question, because, outcome) in [
+        (
+            asked(
+                content,
+                AskedBecause::PullRequestLookedAt,
+                AskOutcome::NotSignedIn,
+            ),
+            json!({ "about": "content", "number": 1235, "repository": "github.com/acme/widgets" }),
+            "pull-request-looked-at",
+            json!({ "is": "not-signed-in" }),
+        ),
         (
             asked(
                 ForgeQuestion::PullRequests,

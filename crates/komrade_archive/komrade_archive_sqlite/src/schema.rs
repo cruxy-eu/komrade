@@ -139,6 +139,16 @@ pub(crate) const STEPS: &[Step] = &[
         statements: &[],
     },
     Step {
+        version: 16,
+        // The journal has a question of its own for what a pull request says in full from here on, which a build from before
+        // cannot read.
+        statements: &[KNOWN_CONTENT],
+    },
+    Step {
+        version: 17,
+        statements: &[KEPT_DIFFS],
+    },
+    Step {
         version: 18,
         // A session says when its first agent ran and when I named it the main one, in the document it had. A build from
         // before would write that document back without them. The journal has an entry of its own for the second.
@@ -300,6 +310,22 @@ const REVIEW_LOGS: &str = "CREATE TABLE review_logs (
     gone_since TEXT,
     root TEXT NOT NULL,
     PRIMARY KEY (repository, branch)
+)";
+
+/// The document of what a forge last said of each pull request in full, under its repository and its number, with when it
+/// was read.
+const KNOWN_CONTENT: &str = "CREATE TABLE review_known_content (
+    repository TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    read_at TEXT NOT NULL,
+    root TEXT NOT NULL,
+    PRIMARY KEY (repository, number)
+)";
+
+/// The document of each diff that a review names, under the hash of what it holds.
+const KEPT_DIFFS: &str = "CREATE TABLE review_kept_diffs (
+    state TEXT PRIMARY KEY,
+    root TEXT NOT NULL
 )";
 
 #[cfg(test)]

@@ -22,7 +22,9 @@ use turso::{Builder, Connection};
 const BACK_FROM: &[(i64, &[&str])] = &[
     // It says that a document may hold more.
     (18, &[]),
-    // The same.
+    (17, &["DROP TABLE review_kept_diffs"]),
+    (16, &["DROP TABLE review_known_content"]),
+    // The same as 18.
     (15, &[]),
     // It changed nothing that is there.
     (14, &[]),

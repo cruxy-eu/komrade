@@ -4,6 +4,7 @@ use crate::changes::StackPlace;
 use crate::commits::CommitRange;
 use crate::event::ChangeHead;
 use crate::files::ChangeFiles;
+use crate::forge_content::{ContentNow, LastSaid};
 use crate::marks::{FileMarks, ReadState};
 use crate::pull_request::PullRequestSummary;
 use crate::review_log::{ReplyWaits, Sits, Stands, Thread};
@@ -16,6 +17,8 @@ use crate::vocabulary::{BranchName, CommitId, Timestamp};
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ChangeContent {
     pub summary: ChangeSummary,
+    /// What the forge says of its pull request in full. None when it has none.
+    pub on_forge: Option<ContentNow>,
     /// The heads of the change: the commit that each place it is at says.
     pub heads: ChangeHeads,
     /// How I stand with the change, for the head that its follower counts.
@@ -70,6 +73,12 @@ pub struct ChangeSummary {
 pub enum ChangeUpdate {
     /// What review knows of it now. It is by far the largest of them, so it is kept apart.
     Summary(Box<ChangeSummary>),
+    /// How the forge's part of its content stands now, and whether its follower holds already what the forge said last.
+    /// None when it has no pull request.
+    OnForge {
+        now: Option<ContentNow>,
+        last: LastSaid,
+    },
     /// What its heads are now, and how I stand with it for the head that its follower counts.
     Heads {
         heads: ChangeHeads,

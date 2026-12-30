@@ -3,6 +3,7 @@
 mod comparing;
 mod held_heads;
 mod marking;
+mod reading;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -18,7 +19,7 @@ use crate::commits::{ChangeDiff, CommitRange, HeadToFetch};
 use crate::content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt,
 };
-use crate::contracts::{FeedError, FetchError, ReadError};
+use crate::contracts::{ContentError, FeedError, FetchError, ReadError};
 use crate::drafts::{
     About, DraftAnswer, DraftError, DraftRequest, Drafts, FileOf, FilesRead, KeptReviewLog,
     KnownChange, ListedReviewLog, ReviewLogNotLoaded, ReviewLogNotSaved, WithoutFiles,
@@ -26,6 +27,7 @@ use crate::drafts::{
 use crate::event::{ChangeHead, KnownSince, PullRequestNews, ReviewEvent};
 use crate::files::{ChangeFiles, FilesAtHead};
 use crate::forge::KnownPullRequests;
+use crate::forge_content::{ForgeContent, KeptContent, KnownContent, LastSaid, TextLimits};
 use crate::gone::{Found, Gone, Keeping};
 use crate::item::{
     AskForge, Extent, ForgeItem, FoundTitles, ItemText, ItemTextError, LookUp, LookedUp,
@@ -44,12 +46,15 @@ use crate::vocabulary::{CommitId, ForgeHost, PullRequestNumber, SourceId, Timest
 
 use self::comparing::Comparison;
 use self::marking::{AboutSeen, KeptMarks};
+use self::reading::Contents;
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
 #[derive(Debug, Clone)]
 pub struct ReviewConfig {
     forges: BTreeMap<ForgeHost, String>,
     kept_changes: usize,
+    kept_contents: usize,
+    texts: TextLimits,
     keep_marks: chrono::TimeDelta,
     longest_message: usize,
 }
@@ -58,6 +63,10 @@ impl ReviewConfig {
     /// Of how many changes review keeps the commits and the files after their last follower left,
     /// until someone sets it.
     pub const KEPT_CHANGES: usize = 16;
+
+    /// Of how many pull requests review keeps what their forge says in full, the ones that were read last, until someone sets
+    /// it. Those that somebody looks at are kept besides.
+    pub const KEPT_CONTENTS: usize = 50;
 
     /// For how many days review keeps the marks of a change that is gone, until someone sets it.
     pub const KEEP_MARKS_DAYS: i64 = 30;
@@ -75,6 +84,8 @@ impl ReviewConfig {
         Self {
             forges: forges.into_iter().collect(),
             kept_changes: Self::KEPT_CHANGES,
+            kept_contents: Self::KEPT_CONTENTS,
+            texts: TextLimits::default(),
             keep_marks: chrono::TimeDelta::days(Self::KEEP_MARKS_DAYS),
             longest_message: usize::MAX,
         }
@@ -85,6 +96,20 @@ impl ReviewConfig {
     #[must_use]
     pub fn keeping(mut self, changes: usize) -> Self {
         self.kept_changes = changes;
+        self
+    }
+
+    /// The same, keeping what a forge says in full of the last `pull_requests` pull requests.
+    #[must_use]
+    pub fn keeping_contents(mut self, pull_requests: usize) -> Self {
+        self.kept_contents = pull_requests;
+        self
+    }
+
+    /// The same, with no text of a forge that is longer than `limits` say.
+    #[must_use]
+    pub fn with_texts_up_to(mut self, limits: TextLimits) -> Self {
+        self.texts = limits;
         self
     }
 
@@ -244,6 +269,18 @@ pub enum Input {
         number: ItemNumber,
         answer: Result<Option<ItemText>, FeedError>,
     },
+    /// The forge answered what `pull_request` says in full, as it was [asked](Output::ReadContent), or gave no answer.
+    ContentRead {
+        pull_request: PullRequestId,
+        answer: Result<ForgeContent, ContentError>,
+    },
+    /// Of which pull requests a store keeps what a forge said, once at the start.
+    KnownContentListed { kept: Vec<KeptContent> },
+    /// What a store keeps of `pull_request`, as it was [asked](Output::LoadKnownContent). None when it could not be read.
+    KnownContentLoaded {
+        pull_request: PullRequestId,
+        content: Option<Box<KnownContent>>,
+    },
     /// Someone does something with my draft on `change`, under a number that the [answer](Output::AnswerDraft) names.
     DraftAsked {
         id: Ticket,
@@ -351,6 +388,20 @@ pub enum Output {
         repository: Repository,
         number: ItemNumber,
     },
+    /// Ask the forge of `host` at once what `pull_request`, which somebody looks at, says in full, and hand the answer back
+    /// as [`Input::ContentRead`]: one for each question, also when there is none.
+    ReadContent {
+        host: ForgeHost,
+        pull_request: PullRequestId,
+    },
+    /// Load what a store keeps of `pull_request`, and hand it back as [`Input::KnownContentLoaded`].
+    LoadKnownContent { pull_request: PullRequestId },
+    /// Keep this in place of what was kept of its pull request.
+    SaveKnownContent(Arc<KnownContent>),
+    /// Note that the forge said at `now` what is kept of its pull request already, without writing all of that again.
+    NoteSaidAgain { kept: KeptContent, now: Timestamp },
+    /// Remove what is kept of this pull request.
+    RemoveKnownContent(PullRequestId),
     /// Answer the one who asked what has a number, under theirs: for each repository that they asked about.
     AnswerLookUp {
         id: Ticket,
@@ -448,6 +499,9 @@ pub enum Output {
 ///
 /// A client looks at a change by following it, and review says what [became](ChangeUpdate) of each followed change,
 /// and tells each forge which of its pull requests someone looks at.
+/// What a forge says of such a pull request in full is [read](Output::ReadContent) when its change gets its first
+/// follower, when its forge says that it is another one than it was, on the first delivery after it was not read, and on a
+/// refresh.
 /// While a change with a pull request is followed, review asks its clones for the head of that pull request:
 /// when the change gets its first follower, and when its head moves.
 /// It keeps what they read after the last follower left, for as many changes as its configuration says.
@@ -520,6 +574,8 @@ pub struct Review {
     compared: BTreeMap<ChangeId, Comparison>,
     /// The changes whose files are held and that nobody follows any more, the one that was let go last at the end.
     let_go: VecDeque<ChangeId>,
+    /// What the forges say of the pull requests in full.
+    on_forge: Contents,
     /// What I wrote about each change.
     drafts: Drafts,
 }
@@ -682,6 +738,7 @@ impl Review {
             files: BTreeMap::new(),
             compared: BTreeMap::new(),
             let_go: VecDeque::new(),
+            on_forge: Contents::default(),
             drafts: Drafts::default(),
         }
     }
@@ -725,6 +782,7 @@ impl Review {
                 self.told_by(&host, &mut outputs, |known| {
                     known.delivered(pull_requests, now);
                 });
+                self.ask_after_a_failure(&host);
                 self.delivered.insert(host);
             }
             Input::MergesFound(MergesFound { host, branches }) => {
@@ -789,6 +847,15 @@ impl Review {
                 let answer = Answer::ItemTextRead(read);
                 outputs.push(Output::Answer { id, answer });
             }
+            Input::ContentRead {
+                pull_request,
+                answer,
+            } => self.content_was_read(&pull_request, answer, now, &mut outputs),
+            Input::KnownContentListed { kept } => self.on_forge.are_kept(kept),
+            Input::KnownContentLoaded {
+                pull_request,
+                content,
+            } => self.on_forge.loaded(&pull_request, content),
             Input::ForgeAsked(asked) => {
                 return vec![Output::Emit(ReviewEvent::ForgeAsked(asked))];
             }
@@ -929,11 +996,12 @@ impl Review {
                             self.drafts.list_again(&mut outputs);
                             let refreshed = self.refresh(repository.clone(), &mut outputs);
                             if refreshed.is_ok() {
-                                self.ask_again_for_missing_files(|change| {
-                                    repository
-                                        .as_ref()
-                                        .is_none_or(|repository| change.repository == *repository)
-                                });
+                                let is_meant = |change: &ChangeId| {
+                                    let mut asked = repository.iter();
+                                    asked.all(|it| change.repository == *it)
+                                };
+                                self.ask_again_for_missing_files(is_meant);
+                                self.read_contents_again(is_meant);
                             }
                             Some(Answer::Refreshed(refreshed))
                         }
@@ -1069,6 +1137,7 @@ impl Review {
                     self.files.remove(&change);
                 }
                 self.compare_again(|compared| *compared == change);
+                self.read_contents_again(|read| *read == change);
                 self.counted
                     .retain(|(counted, _), (_, since)| *counted != change || since.is_some());
             }
@@ -1138,9 +1207,9 @@ impl Review {
                     0 => Output::AskNow { host: host.clone() },
                     _ => Output::FeedWorks { host: host.clone() },
                 });
-                self.ask_again_for_missing_files(|change| {
-                    ForgeHost::of(&change.repository) == host
-                });
+                let is_its = |change: &ChangeId| ForgeHost::of(&change.repository) == host;
+                self.ask_again_for_missing_files(is_its);
+                self.read_contents_again(is_its);
             }
             ForgeSwitch::On | ForgeSwitch::Off => {}
         }
@@ -1350,13 +1419,22 @@ impl Review {
     /// says what became of each change to the ones that follow it, part by part, and holds what every change is now.
     fn follow_up_changes(&mut self, outputs: &mut Vec<Output>) {
         let mut contents = self.contents();
+        let mut looked_at = BTreeSet::new();
         for change in self.followed() {
             let Some(content) = contents.get_mut(&change) else {
                 continue;
             };
             self.ask_for_the_pushed_head(&change, content, outputs);
+            if let Some(pull_request) = &content.summary.pull_request {
+                self.ask_for_the_content(pull_request, outputs);
+                looked_at.insert(pull_request.id());
+            }
             self.ask_for_the_local_head(&change, &content.summary, outputs);
             self.ask_what_is_new(&change, &content.files, outputs);
+        }
+        self.let_go_of_contents(&looked_at, outputs);
+        for content in contents.values_mut() {
+            content.on_forge = self.content_now(&content.summary);
         }
         self.contents = contents;
         self.let_go_of_comparisons();
@@ -1383,6 +1461,16 @@ impl Review {
                 Some(now) => {
                     if was.map(|was| &was.summary) != Some(&now.summary) {
                         updates.push(ChangeUpdate::Summary(Box::new(now.summary.clone())));
+                    }
+                    let on_forge = was.map(|was| &was.on_forge);
+                    if on_forge != Some(&now.on_forge) {
+                        updates.push(ChangeUpdate::OnForge {
+                            now: now.on_forge.clone(),
+                            last: LastSaid::between(
+                                on_forge.and_then(Option::as_ref),
+                                now.on_forge.as_ref(),
+                            ),
+                        });
                     }
                     if was.map(|was| (&was.heads, was.state)) != Some((&now.heads, now.state)) {
                         updates.push(ChangeUpdate::Heads {
@@ -2116,7 +2204,7 @@ impl Review {
         }
     }
 
-    /// What each known change is now, with no head that counts, so with no read state.
+    /// What each known change is now, with no head that counts, so with no read state, and without what its forge says in full.
     fn contents(&self) -> BTreeMap<ChangeId, ChangeContent> {
         self.changes
             .iter()
@@ -2145,6 +2233,7 @@ impl Review {
                 let files = self.files.get(change).cloned().unwrap_or_default();
                 let content = ChangeContent {
                     summary,
+                    on_forge: None,
                     heads,
                     state: None,
                     files,

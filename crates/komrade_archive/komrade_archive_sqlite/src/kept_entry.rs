@@ -273,6 +273,10 @@ enum KeptForgeQuestion {
         number: ItemNumber,
         repository: Repository,
     },
+    Content {
+        number: ItemNumber,
+        repository: Repository,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

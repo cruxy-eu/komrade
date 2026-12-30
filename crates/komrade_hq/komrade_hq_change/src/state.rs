@@ -21,6 +21,7 @@ use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, ReadFiles, UnseenLines};
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::options::{ChangeOptions, DiffScope, FileTree};
+use crate::overview::{Overview, OverviewCommand, OverviewEvent, OverviewView};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, outlasts_the_opening};
 use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
@@ -387,6 +388,7 @@ struct Held {
     unseen: Vec<UnseenLines>,
     /// Its heads, and how I stand with it for the head that counts, as its stream last said them.
     heads: HeadsNow,
+    overview: Overview,
 }
 
 /// How the files of a change stand, with the ones that are there read once.
@@ -438,6 +440,7 @@ impl Held {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
                 self.summary = snapshot.state.summary;
+                self.overview.begin(snapshot.state.content, &self.summary);
                 self.heads = HeadsNow {
                     heads: snapshot.state.heads,
                     state: snapshot.state.state,
@@ -461,6 +464,10 @@ impl Held {
                         self.summary = *summary;
                         false
                     }
+                    ContentChange::ContentChanged(now) => {
+                        self.overview.take(*now, &self.summary);
+                        false
+                    }
                     ContentChange::HeadsChanged(heads) => {
                         self.heads = heads;
                         false
@@ -475,6 +482,7 @@ impl Held {
                         self.unseen.clear();
                         self.summary = ChangeSummary::default();
                         self.heads = HeadsNow::default();
+                        self.overview = Overview::default();
                         heard.hear(Threads::default());
                         std::mem::take(&mut self.files) != HeldFiles::NotSaid
                     }
@@ -1092,6 +1100,21 @@ impl ChangeState {
     /// The change I am at.
     pub fn on(&self) -> Option<&ChangeRef> {
         self.on.as_ref()
+    }
+
+    /// The overview of the change I am at, when I am at one.
+    pub fn overview(&self) -> Option<OverviewView> {
+        let held = self.held.get(self.on.as_ref()?);
+        Some(held.map_or_else(
+            || Overview::default().view(&ChangeSummary::default()),
+            |held| held.overview.view(&held.summary),
+        ))
+    }
+
+    /// Does something in the overview of the change I am at.
+    pub fn run_in_the_overview(&mut self, command: OverviewCommand) -> Option<OverviewEvent> {
+        let held = self.held.get_mut(self.on.as_ref()?)?;
+        held.overview.run(command, &held.summary)
     }
 
     /// What heads the change I am at, when I am at one.

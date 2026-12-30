@@ -28,6 +28,8 @@
 //! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
+//! | [`overview`] | What a forge says of a pull request in full, and where I am in it: its state, its commands and its words. |
+//! | [`prose`] | What somebody wrote in Markdown, as blocks to draw. |
 //! | [`fixtures`] | What changes hold, to show without a daemon. |
 //! | `ui` | The view, drawn with gpui, behind the feature `ui`. |
 //!
@@ -69,6 +71,8 @@ pub mod fixtures;
 mod generated;
 mod list;
 mod options;
+pub mod overview;
+pub mod prose;
 mod selection;
 mod sending;
 mod side;
