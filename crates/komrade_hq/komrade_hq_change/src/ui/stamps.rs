@@ -15,10 +15,11 @@ use komrade_hq_theme::Theme;
 use super::Run;
 use super::code::PaintedCell;
 use super::diff::Drawing;
+use super::ring;
 use crate::selection::{self, Side};
 pub(super) use crate::stamps::asks;
 use crate::stamps::{Asks, Covers, OnLine, StampView, Strength, at_the_numbers, on_line};
-use crate::state::ChangeCommand;
+use crate::state::{ChangeCommand, RingOn};
 use crate::view::WordsField;
 use crate::words;
 
@@ -84,14 +85,19 @@ impl<'a> OnFile<'a> {
     }
 }
 
-/// The colour that says what `stamp` asks for.
-fn colour(stamp: &StampView, theme: &Theme) -> Hsla {
-    let colour = match stamp.asks() {
+/// The colour that says what something `asks` for.
+pub(super) fn colour_of(asks: Asks, theme: &Theme) -> Hsla {
+    match asks {
         Asks::Change => theme.orange,
         Asks::Answer => theme.blue,
         Asks::Nothing => theme.green,
         Asks::MyWords => theme.accent,
-    };
+    }
+}
+
+/// The colour of `stamp`, as strong as that is.
+fn colour(stamp: &StampView, theme: &Theme) -> Hsla {
+    let colour = colour_of(stamp.asks(), theme);
     match stamp.strength {
         Strength::Full => colour,
         Strength::Faint => colour.opacity(FAINT),
@@ -150,7 +156,7 @@ pub(super) fn letter(stamps: &[OnLine<'_>], drawing: &Drawing, run: &Run) -> Opt
         .text_size(size * 0.7)
         .line_height(size)
         .child(letter);
-    Some(chooses(square, "letter", it.stamp, run).into_any_element())
+    Some(chooses(square, "letter", it.stamp, drawing, run).into_any_element())
 }
 
 /// What stands at the end of a line that is the first one of `stamps`: the word of each, the part of `text` it is on and my
@@ -196,7 +202,7 @@ pub(super) fn said(stamps: &[OnLine<'_>], text: &str, drawing: &Drawing, run: &R
                 let mine = div().min_w_0().truncate().child(mine);
                 mine.text_color(theme.text.opacity(quiet))
             }));
-        chooses(said, "word", it.stamp, run)
+        chooses(said, "word", it.stamp, drawing, run)
     });
     said.collect()
 }
@@ -211,11 +217,20 @@ pub(super) fn cut(text: &str, longest: usize) -> SharedString {
 }
 
 /// `this`, a `part` of what is drawn of `stamp`: a press on it chooses the stamp, and does nothing to the line behind it.
-fn chooses(this: Div, part: &'static str, stamp: &StampView, run: &Run) -> Div {
+/// The right button opens the ring there too.
+fn chooses(this: Div, part: &'static str, stamp: &StampView, drawing: &Drawing, run: &Run) -> Div {
+    let of_the_stamp = RingOn::Stamp {
+        change: stamp.change.clone(),
+        number: stamp.number,
+    };
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |_| {
+        of_the_stamp.clone()
+    });
     let run = Rc::clone(run);
     let (change, number) = (stamp.change.clone(), stamp.number);
     this.debug_selector(move || format!("{part}:{number}"))
         .cursor_pointer()
+        .on_mouse_down(MouseButton::Right, opens)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             cx.stop_propagation();
             if event.first_mouse {

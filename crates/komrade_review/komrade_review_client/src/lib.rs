@@ -35,15 +35,16 @@ pub use komrade_review_api::{
     FileSince, FileStatus, FileText, FilesAtHead, FilesMarked, FinishReview, FinishedReview,
     ForgeError, ForgeVerdict, Given, Group, Happened, HeadAt, HeadChecks, Heads, HeadsNow, Inbox,
     InboxChange, InboxName, ItemText, LastSaid, LastVerdict, LineRange, LongText, MarkError,
-    MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MergedDetails,
-    NamedThread, Place, PullRequest, PullRequestContent, Pushed, ReadContent, ReadFile,
-    ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread,
-    Reply, ReplyBy, ReplyStands, ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review,
-    ReviewAsText, ReviewedDiff, Row, Says, SeenMark, Sending, SendingEnded, Shown, SinceSeen,
-    SinceVerdict, Sits, Source, SourceStatus, Span, StackPlace, Stamp, StampKind, Stands,
-    TakeCommentsToSend, Thread, ThreadNow, Threads, Timeline, TimelineEntry, Timestamp, UnmarkSeen,
-    UnmarkViewed, UnmergedState, Unread, Verdict, ViewState, WhyNotRead, Words, Written,
-    WrittenLines, WrittenText,
+    MarkMoves, MarkRead, MarkSeen, MarkSeenError, MarkUnread, MarkViewed, MarkViewedError,
+    MarkedRead, MergedDetails, NamedThread, Opened, Place, PullRequest, PullRequestContent, Pushed,
+    ReadContent, ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh,
+    RefreshError, ReopenThread, Reply, ReplyBy, ReplyStands, ReplyToThread, ResolveThread,
+    ResolvedBy, RestoreComment, Review, ReviewAsText, ReviewedDiff, Row, Says, SeenMark, Sending,
+    SendingEnded, Shown, SinceSeen, SinceVerdict, Sits, Source, SourceStatus, Span, StackPlace,
+    StackedChange, StackedPullRequest, Stamp, StampKind, Stands, TakeCommentsToSend, Thread,
+    ThreadNow, Threads, Timeline, TimelineEntry, Timestamp, UnmarkSeen, UnmarkViewed,
+    UnmergedState, Unread, Verdict, ViewState, WhyNotRead, Words, Written, WrittenLines,
+    WrittenText,
 };
 
 /// The live stream of review: a snapshot of the inbox, then what its sources and each of its groups are now.
@@ -86,7 +87,7 @@ impl ReviewClient {
     }
 
     /// Sets the read mark of a change to the head that was on the screen.
-    /// The answer is the read mark it replaced.
+    /// The answer is the read mark that it replaced, and the one that is there now.
     ///
     /// # Errors
     ///
@@ -94,7 +95,7 @@ impl ReviewClient {
     pub async fn mark_read(
         &self,
         mark: MarkRead,
-    ) -> exn::Result<Result<Option<String>, MarkError>, SendError> {
+    ) -> exn::Result<Result<MarkedRead, MarkError>, SendError> {
         self.control.send(mark).await
     }
 

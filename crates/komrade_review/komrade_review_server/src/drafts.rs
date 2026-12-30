@@ -6,10 +6,10 @@ use komrade_control_api::Actor;
 use komrade_control_server::Reply;
 use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
-    BranchName, Caller, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId,
-    CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, FinishError,
-    Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, ReviewId, ReviewedDiff, Says, Sending,
-    SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
+    BranchName, Caller, ChangeHead, ChangeId, ChangeThreads, Changed, Comment, CommentError,
+    CommentId, CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash,
+    FinishError, Given, NamedThread, ReplyBy, ReplyWaits, ResolvedBy, ReviewId, ReviewedDiff, Says,
+    Sending, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
     ThreadNow, Verdict, Words,
 };
 use komrade_review_api as api;
@@ -250,6 +250,10 @@ fn error(error: DraftError) -> api::DraftError {
             head: head.to_string(),
             now: now.to_string(),
         },
+        DraftError::OtherHead { head, now } => api::DraftError::OtherHead {
+            head: head.to_string(),
+            now: now.to_string(),
+        },
         DraftError::NoSuchFile { path } => api::DraftError::NoSuchFile { path },
         DraftError::FileNotRead { path } => api::DraftError::FileNotRead { path },
         DraftError::NoPlace { error } => no_place(error),
@@ -443,6 +447,10 @@ fn written(thread: &Thread) -> api::Written {
     };
     api::Written {
         head: thread.written_on.head.to_string(),
+        of_head: match thread.of_head {
+            ChangeHead::Pushed => api::ChangeHead::Pushed,
+            ChangeHead::Local => api::ChangeHead::Local,
+        },
         base: thread.written_on.base.to_string(),
         path: parts.path.clone(),
         at_base: match &parts.at_base {
@@ -615,6 +623,10 @@ fn read_thread(thread: api::Thread) -> Result<Thread, api::DraftError> {
         written_on: CommitRange {
             base: commit(&written.base)?,
             head: commit(&written.head)?,
+        },
+        of_head: match written.of_head {
+            api::ChangeHead::Pushed => ChangeHead::Pushed,
+            api::ChangeHead::Local => ChangeHead::Local,
         },
         written_in,
         comment: Comment {

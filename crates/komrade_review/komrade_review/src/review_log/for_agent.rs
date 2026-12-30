@@ -6,7 +6,9 @@ use std::fmt::{self, Write as _};
 use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sided, Span};
 use komrade_text::several_lines;
 
-use super::{CommentId, FinishedReview, OldLines, Reply, ReplyBy, Sits, Thread, ToSend, Verdict};
+use super::{
+    CommentId, FinishedReview, OldLines, PlacedAt, Reply, ReplyBy, Sits, Thread, ToSend, Verdict,
+};
 use crate::change::ChangeId;
 use crate::stamp::{AsksFor, Given, Says, StampKind, Suggestion, Words};
 use crate::vocabulary::CommitId;
@@ -103,7 +105,7 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
     }
     for (thread, sits) in threads {
         text.line("");
-        text.thread(thread, sits, thread.waiting_reply());
+        text.thread(thread, sits, thread.waiting_reply(), send.placed_at);
     }
     text.0
 }
@@ -156,7 +158,8 @@ pub(super) fn review_text(
         let comment = comments.contains(&thread.comment.id).then_some(None);
         for reply in comment.into_iter().chain(replies) {
             text.line("");
-            text.thread(thread, &sits, reply);
+            let placed_at = PlacedAt::Head(thread.of_head);
+            text.thread(thread, &sits, reply, placed_at);
             if head != Some(&thread.written_on.head) {
                 text.indented(format_args!(
                     "I wrote this at {}, and the lines are those of that commit.",
@@ -213,7 +216,7 @@ impl Text {
     }
 
     /// `reply` is what is new in it, when that is not its comment.
-    fn thread(&mut self, thread: &Thread, sits: &Sits, reply: Option<&Reply>) {
+    fn thread(&mut self, thread: &Thread, sits: &Sits, reply: Option<&Reply>, placed_at: PlacedAt) {
         let says = &thread.comment.says;
         let name = match says {
             Says::Stamp(stamp) | Says::Both { stamp, .. } => stamp.kind.name(),
@@ -240,8 +243,12 @@ impl Text {
         ));
         if !is_there {
             let commit = short(&thread.written_on.head);
+            let why = match placed_at.is_behind(thread) {
+                true => "This is not in what was pushed.",
+                false => "This is not there any more.",
+            };
             self.indented(format_args!(
-                "This is not there any more. The lines and the code are those of {commit}, where I wrote this."
+                "{why} The lines and the code are those of {commit}, where I wrote this."
             ));
         }
         self.code(&thread.anchor, place, sits.line.as_deref());

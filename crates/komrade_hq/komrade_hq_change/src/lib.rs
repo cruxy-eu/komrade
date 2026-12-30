@@ -22,10 +22,14 @@
 //! | [`GENERATED`], [`is_generated`] | Which files a tool wrote, by their path: their diff starts collapsed. |
 //! | [`HIGHLIGHTED_UP_TO_LINES`] | How long a diff may be and still get the colours of its syntax. |
 //! | [`Selection`], [`CodePoint`], [`Side`], [`Press`], [`Gesture`] | What I selected of the code: from one row and column to another, on one side, and the text it holds, which [`ChangeEvent::Copied`] carries. [`bytes`] and [`column`] go between the columns of a line and its bytes. |
-//! | [`UnseenLines`], [`DiffStyle`] | The lines of a file that are new since my last look, and how I want a diff laid out. |
+//! | [`DiffStyle`] | How I want a diff laid out. |
+//! | [`Shows`], [`MarksView`], [`FileStands`], [`NthNew`] | Which files are listed, the new ones or all, and how I stand with them: which are new since my last look, and which I viewed. |
+//! | [`ChangeMark`], [`NotMarked`] | What I mark on a change, for review to keep, and why it did not. |
+//! | [`StepNews`], [`Operation`], [`Marks`], [`MarkWas`] | What of all that is a step that I can take back, what an undo asks of review, and what an answer says was there before. |
 //! | [`StampView`], [`OnLine`], [`on_line`], [`at_the_numbers`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
 //! | [`Write`], [`Wrote`], [`NotWritten`] | What review is asked to do with that, one thing after the other, and what came of it. |
 //! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
+//! | [`ring`], [`RingOn`] | The ring of the stamps: where its parts are, what a move of the mouse on it means, and what I open it on. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
 //! | [`overview`] | What a forge says of a pull request in full, and where I am in it: its state, its commands and its words. |
@@ -67,19 +71,24 @@ mod commands;
 mod drafting;
 mod every;
 mod files;
+mod finding;
 pub mod fixtures;
 mod generated;
 mod list;
+mod marking;
 mod options;
 pub mod overview;
 pub mod prose;
+pub mod ring;
 mod selection;
 mod sending;
 mod side;
+mod since;
 mod stamping;
 mod stamps;
 mod state;
 mod tree;
+mod undoing;
 mod view;
 pub mod words;
 
@@ -89,26 +98,30 @@ pub mod ui;
 pub use all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Jump, Part, Place, StuckHead};
 pub use commands::{COMMANDS, STAMPS};
 pub use drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
-pub use files::{DiffStyle, SPLIT_FROM_COLUMNS, UnseenLines};
+pub use files::{DiffStyle, SPLIT_FROM_COLUMNS};
+pub use finding::{FOUND_AT_MOST, Found, FoundFile, FoundFiles, FoundNote};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use list::{
     Agents, ListAt, ListCommand, ListRow, ListWords, Picked, RowPlace, RowStands, StampList,
     StampRow, StampedFile, StampsView,
 };
-pub use options::{ChangeOptions, DiffScope, FileTree};
+pub use marking::{ChangeMark, NotMarked};
+pub use options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
 pub use selection::{
     CodePoint, DRAGS_FROM, Gesture, Press, Selection, Side, bytes, column, is_a_drag,
 };
 pub use side::{ChangedView, FilesMessage, Listing, SideNote, SideView};
+pub use since::{FileStands, MarksNote, MarksView, NthNew, Shows, WhyAllNew};
 pub use stamps::{Asks, Covers, NoPlace, OnLine, StampView, Strength, at_the_numbers, on_line};
 pub use state::{
-    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, Subject,
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeState, NotRead, RingOn, Subject,
 };
 pub use tree::{FolderPath, FolderView, Holds, TreeRow, TreeView, UnchangedFile};
+pub use undoing::{MarkWas, Marks, Operation, StepNews};
 pub use view::{
     About, Acted, ChangeHead, ChangePart, ChangeView, ChecksMark, ClickedLine, Code, CodeCell,
     CodeRow, DEFAULT_BRANCHES, DiffKey, DiffView, Extent, FileHead, FileView, FilesView, Fold,
-    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, Syntax, WordsField,
+    Gutter, HIGHLIGHTED_UP_TO_LINES, HunkView, InSight, Missing, NoFiles, Syntax, WordsField,
 };
 
 /// The words of a diff that the view is made of: they are `komrade_review_diff`'s.

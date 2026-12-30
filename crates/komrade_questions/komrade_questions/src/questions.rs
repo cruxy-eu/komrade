@@ -245,6 +245,8 @@ pub enum Input {
     AgentsChanged,
     /// What [`Output::WakeIn`] asked for.
     TimePassed,
+    /// This one is in the store, and the daemon does not know it any more. It takes another answer again.
+    Recalled(Box<Over>),
     /// The question of the last [`Output::Save`] is kept.
     Saved,
     /// It is not known to be kept.
@@ -441,11 +443,20 @@ enum Mail {
     /// It does once it is kept: its agent is gone, and with it the command that would take the answer.
     AtOnce,
     /// Whoever waits meanwhile is told nothing, so the answer comes once.
-    OnItsWay,
-    /// It was not sent, or that is not known, and is tried again once nobody took the answer for long enough since then.
+    OnItsWay(Earlier),
+    /// Nobody has it. It is tried again once nobody took the answer for long enough since then.
+    NotSent(Duration),
+    /// The same, and nobody knows whether it arrived.
     MayHaveArrived(Duration),
     /// Its session has no mail, so the answer waits for a command that asks for it.
-    NoMailbox,
+    NoMailbox(Earlier),
+}
+
+/// What is known of the tries before this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Earlier {
+    NoneArrived,
+    OneMayHaveArrived,
 }
 
 /// Whether the dialog of a question waits for its answer.
@@ -545,6 +556,16 @@ impl Questions {
         !self.keeper.is_unsaved(id)
     }
 
+    /// The question `id` while it is open.
+    pub fn open_one(&self, id: &QuestionId) -> Option<&OpenQuestion> {
+        self.open().find(|it| it.question.id == *id)
+    }
+
+    /// The question `id` when it is one of the last that are over.
+    pub fn over_one(&self, id: &QuestionId) -> Option<&Over> {
+        self.over.by_id.get(id)
+    }
+
     /// Whether `id` is open, or one of the last that are over.
     pub fn knows(&self, id: &QuestionId) -> bool {
         self.over.by_id.contains_key(id) || self.open().any(|it| it.question.id == *id)
@@ -572,6 +593,7 @@ impl Questions {
         let mut out = Vec::new();
         match input {
             Input::Loaded(kept) => self.load(kept, now, &mut out),
+            Input::Recalled(over) => self.recall(*over),
             Input::Ask(ask) => {
                 let asked = self.ask(*ask, now, &mut out);
                 out.push(Output::Reply(Replied::Asked(asked)));
@@ -784,9 +806,17 @@ impl Questions {
         over.sort_by_key(|it| it.at);
         for over in over {
             self.telling.begin(&over, now.awake);
-            self.over.keep(over, self.config.over_known, |_| false);
+            self.knows_from_now_on(over);
         }
         self.look(now, out);
+    }
+
+    fn recall(&mut self, over: Over) {
+        // What is known here may be newer than what was read.
+        if self.knows(&over.question.id) {
+            return;
+        }
+        self.knows_from_now_on(over);
     }
 
     fn came_of_a_save(&self, changed: Changed, out: &mut Vec<Output>) {
@@ -960,10 +990,12 @@ impl Questions {
             let Some(sent) = &held.open.sent else {
                 return Waited::Open;
             };
-            if self.keeper.holds_back(id) || held.mail == Mail::OnItsWay {
+            if self.keeper.holds_back(id) || matches!(held.mail, Mail::OnItsWay(_)) {
                 return Waited::Open;
             }
-            if let Mail::Since(since) | Mail::MayHaveArrived(since) = &mut held.mail {
+            if let Mail::Since(since) | Mail::NotSent(since) | Mail::MayHaveArrived(since) =
+                &mut held.mail
+            {
                 *since = now.awake;
             }
             held.hand_over = HandOver::Done;
@@ -1010,10 +1042,22 @@ impl Questions {
             Mailed::NobodyReads => self.end(id, How::InItsMailbox, now.at, out),
             Mailed::SessionEnded => self.end(id, How::AskerGone, now.at, out),
             Mailed::NoMailbox => {
-                held.mail = Mail::NoMailbox;
+                // As below.
+                held.mail = Mail::NoMailbox(match held.mail {
+                    Mail::OnItsWay(earlier) => earlier,
+                    _ => Earlier::NoneArrived,
+                });
                 out.push(Output::LookAgain);
             }
-            Mailed::NotNow => {
+            Mailed::NotSent => {
+                // This try says nothing of an earlier one.
+                held.mail = match held.mail {
+                    Mail::OnItsWay(Earlier::OneMayHaveArrived) => Mail::MayHaveArrived(now.awake),
+                    _ => Mail::NotSent(now.awake),
+                };
+                out.push(Output::LookAgain);
+            }
+            Mailed::NotKnown => {
                 held.mail = Mail::MayHaveArrived(now.awake);
                 out.push(Output::LookAgain);
             }
@@ -1109,8 +1153,14 @@ impl Questions {
             return self.change(id, given, instead_of, now, out);
         };
         let hand_over = match held.mail {
-            Mail::OnItsWay | Mail::MayHaveArrived(_) => HandOver::Done,
-            Mail::No | Mail::Since(_) | Mail::AtOnce | Mail::NoMailbox => held.hand_over,
+            Mail::OnItsWay(_)
+            | Mail::MayHaveArrived(_)
+            | Mail::NoMailbox(Earlier::OneMayHaveArrived) => HandOver::Done,
+            Mail::No
+            | Mail::Since(_)
+            | Mail::AtOnce
+            | Mail::NotSent(_)
+            | Mail::NoMailbox(Earlier::NoneArrived) => held.hand_over,
         };
         let open = &mut held.open;
         match (&open.sent, hand_over, open.answered) {
@@ -1200,18 +1250,21 @@ impl Questions {
         if let Some(held) = of_it {
             match (held.mail, asker) {
                 // What came of the mail says how it ended.
-                (Mail::OnItsWay, _) => return,
+                (Mail::OnItsWay(_), _) => return,
                 // I answered, so its session is told, whoever runs in it next.
                 (Mail::Since(_), StillAsks::Gone) => {
                     held.mail = Mail::AtOnce;
                     return;
                 }
-                (Mail::AtOnce | Mail::MayHaveArrived(_), StillAsks::Gone) => return,
+                (Mail::AtOnce | Mail::NotSent(_) | Mail::MayHaveArrived(_), StillAsks::Gone) => {
+                    return;
+                }
                 (
                     Mail::No
-                    | Mail::NoMailbox
+                    | Mail::NoMailbox(_)
                     | Mail::Since(_)
                     | Mail::AtOnce
+                    | Mail::NotSent(_)
                     | Mail::MayHaveArrived(_),
                     _,
                 ) => {}
@@ -1263,7 +1316,10 @@ impl Questions {
                     },
                     letter: Letter::of(question, &sent.given),
                 });
-                held.mail = Mail::OnItsWay;
+                held.mail = Mail::OnItsWay(match held.mail {
+                    Mail::MayHaveArrived(_) => Earlier::OneMayHaveArrived,
+                    _ => Earlier::NoneArrived,
+                });
             }
         }
         for id in self.telling.all() {
@@ -1307,6 +1363,10 @@ impl Questions {
         };
         out.push(Output::Left(Box::new(over.clone())));
         self.keeper.save(id);
+        self.knows_from_now_on(over);
+    }
+
+    fn knows_from_now_on(&mut self, over: Over) {
         let (keeper, telling) = (&self.keeper, &self.telling);
         let is_needed = |id: &QuestionId| keeper.is_unsaved(id) || telling.is_of(id);
         self.over.keep(over, self.config.over_known, is_needed);
@@ -1369,9 +1429,11 @@ impl Held {
     /// When what I answered goes out as mail, unless somebody takes it before.
     fn is_mailed_at(&self, after: Duration) -> Option<Duration> {
         match self.mail {
-            Mail::Since(since) | Mail::MayHaveArrived(since) => since.checked_add(after),
+            Mail::Since(since) | Mail::NotSent(since) | Mail::MayHaveArrived(since) => {
+                since.checked_add(after)
+            }
             Mail::AtOnce => Some(Duration::ZERO),
-            Mail::No | Mail::OnItsWay | Mail::NoMailbox => None,
+            Mail::No | Mail::OnItsWay(_) | Mail::NoMailbox(_) => None,
         }
     }
 
@@ -1470,7 +1532,7 @@ mod tests {
 
     use super::*;
     use crate::asked::{Choice, Part, Pick};
-    use crate::asker::AgentStart;
+    use crate::asker::{AgentStart, WantsToRun};
     use crate::changing::{Reached, Reaches};
     use crate::given::OwnWords;
 
@@ -1831,7 +1893,7 @@ mod tests {
         let first = questions.handle(Input::TimePassed, at(10));
         assert_eq!(id_of(&first), Some(id_with(moments[0].sent.at)));
         assert_eq!(id_of(&questions.handle(Input::TimePassed, at(11))), None);
-        questions.handle(change_mailed(10, Mailed::NotNow), at(12));
+        questions.handle(change_mailed(10, Mailed::NotKnown), at(12));
         assert_eq!(id_of(&questions.handle(Input::TimePassed, at(56))), None);
         let again = questions.handle(Input::TimePassed, at(57));
         assert_eq!(id_of(&again), id_of(&first));
@@ -2047,6 +2109,55 @@ mod tests {
     }
 
     #[test]
+    fn a_change_that_waited_when_the_daemon_stopped_goes_out_however_many_ended_since() {
+        let mut before = answered_in_a_dialog();
+        before.handle(instead(1, 1), at(10));
+        let waits = before.over_one(&id('a')).unwrap().clone();
+        let newer = |character, second| {
+            let mut newer = waits.clone();
+            newer.question.id = id(character);
+            newer.changes.clear();
+            newer.at = at(second).at;
+            KeptQuestion::Over(newer)
+        };
+        let kept = vec![
+            newer('b', 20),
+            newer('c', 21),
+            KeptQuestion::Over(waits.clone()),
+        ];
+
+        let mut questions = Questions::new(QuestionsConfig {
+            over_known: 1,
+            ..QuestionsConfig::default()
+        });
+        questions.handle(loads(kept), at(30));
+        let out = questions.handle(Input::TimePassed, at(30));
+        assert!(letter(&out).is_some_and(|it| it.body().contains("red")));
+        questions.handle(change_mailed(10, Mailed::Sent), at(31));
+        let told = questions
+            .over_one(&id('a'))
+            .expect("it is known until then");
+        assert!(!told.has_a_change_to_tell());
+    }
+
+    #[test]
+    fn a_question_that_is_recalled_takes_another_answer_and_one_that_is_known_stays() {
+        let first = answered_in_a_dialog().over_one(&id('a')).unwrap().clone();
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(Input::Recalled(Box::new(first.clone())), at(9));
+        let out = questions.handle(instead(1, 1), at(10));
+        let Replied::Answered(Ok(Answered::Changed(changed))) = replied(&out) else {
+            panic!("{out:?}")
+        };
+        assert_eq!(changed.changes.len(), 1);
+        assert!(goes_out(&mut questions, 11).contains("red"));
+
+        questions.handle(Input::Recalled(Box::new(first)), at(12));
+        let known = questions.over_one(&id('a')).unwrap();
+        assert_eq!(known.changes.len(), 1, "what was read is older");
+    }
+
+    #[test]
     fn an_open_question_takes_an_answer_in_the_place_of_its_last_one_alone() {
         let mut questions = with_one_that_works_on();
         questions.handle(answer(2), at(1));
@@ -2181,10 +2292,10 @@ mod tests {
     fn mail_that_cannot_go_out_now_is_tried_again_and_whoever_waits_is_told_meanwhile() {
         let mut questions = answered_one_that_works_on();
         assert!(letter(&questions.handle(Input::TimePassed, at(46))).is_some());
-        questions.handle(mailed(Mailed::NotNow), at(47));
+        questions.handle(mailed(Mailed::NotKnown), at(47));
         assert_eq!(letter(&questions.handle(Input::TimePassed, at(91))), None);
         assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
-        questions.handle(mailed(Mailed::NotNow), at(93));
+        questions.handle(mailed(Mailed::NotKnown), at(93));
         let out = questions.handle(answer(1), at(93));
         let refused = matches!(
             replied(&out),
@@ -2194,6 +2305,53 @@ mod tests {
         let out = questions.handle(wait(), at(94));
         let told = Replied::Waited(Waited::Answered(given(2)));
         assert_eq!(replied(&out), &told);
+    }
+
+    #[test]
+    fn an_answer_that_was_not_sent_can_be_corrected_unless_an_earlier_try_may_have_arrived() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(Input::TimePassed, at(46));
+        questions.handle(mailed(Mailed::NotSent), at(47));
+        let out = questions.handle(answer(1), at(48));
+        assert!(matches!(replied(&out), Replied::Answered(Ok(_))));
+        questions.handle(Input::Saved, at(48));
+        let out = questions.handle(Input::TimePassed, at(93));
+        assert!(letter(&out).is_some_and(|it| it.body().contains("red")));
+
+        questions.handle(mailed(Mailed::NotKnown), at(94));
+        assert!(letter(&questions.handle(Input::TimePassed, at(139))).is_some());
+        questions.handle(mailed(Mailed::NotSent), at(140));
+        let out = questions.handle(answer(2), at(141));
+        assert!(matches!(
+            replied(&out),
+            Replied::Answered(Err(AnswerError::Answered { .. }))
+        ));
+    }
+
+    #[test]
+    fn an_answer_that_may_have_arrived_is_not_replaced_once_its_session_has_no_mailbox() {
+        for (first, is_replaced) in [(Mailed::NotKnown, false), (Mailed::NotSent, true)] {
+            let mut questions = answered_one_that_works_on();
+            questions.handle(Input::TimePassed, at(46));
+            questions.handle(mailed(first), at(47));
+            assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
+            questions.handle(mailed(Mailed::NoMailbox), at(93));
+            let out = questions.handle(answer(1), at(94));
+            let Replied::Answered(answered) = replied(&out) else {
+                panic!("{out:?}")
+            };
+            assert_eq!(answered.is_ok(), is_replaced, "after {first:?}");
+        }
+    }
+
+    #[test]
+    fn mail_that_was_not_sent_is_tried_again_in_its_time_when_its_agent_is_gone() {
+        let mut questions = answered_one_that_works_on();
+        questions.handle(Input::TimePassed, at(46));
+        questions.handle(mailed(Mailed::NotSent), at(47));
+        questions.handle(looked(StillAsks::Gone), at(48));
+        assert_eq!(letter(&questions.handle(Input::TimePassed, at(49))), None);
+        assert!(letter(&questions.handle(Input::TimePassed, at(92))).is_some());
     }
 
     #[test]
@@ -2270,7 +2428,7 @@ mod tests {
     fn mail_that_may_have_arrived_is_tried_again_in_its_time_when_its_agent_is_gone() {
         let mut questions = answered_one_that_works_on();
         questions.handle(Input::TimePassed, at(46));
-        questions.handle(mailed(Mailed::NotNow), at(47));
+        questions.handle(mailed(Mailed::NotKnown), at(47));
         let out = questions.handle(looked(StillAsks::Gone), at(48));
         assert_eq!((how(&out), questions.open().count()), (None, 1));
         assert_eq!(letter(&questions.handle(Input::TimePassed, at(49))), None);
@@ -2283,7 +2441,7 @@ mod tests {
         questions.handle(looked(StillAsks::Gone), at(2));
         assert!(letter(&questions.handle(Input::TimePassed, at(2))).is_some());
         // It may have arrived, and the session ends before that is known.
-        questions.handle(mailed(Mailed::NotNow), at(3));
+        questions.handle(mailed(Mailed::NotKnown), at(3));
         assert!(letter(&questions.handle(Input::TimePassed, at(48))).is_some());
         let out = questions.handle(mailed(Mailed::SessionEnded), at(49));
         let over = out.iter().find_map(|it| match it {
@@ -3186,6 +3344,7 @@ mod tests {
             address: None,
             helper: helper.map(str::to_owned),
             on,
+            wants: None,
             since,
         }
     }
@@ -3242,6 +3401,24 @@ mod tests {
 
         questions.handle(looked(StillAsks::WentOn), at(5));
         assert_eq!(questions.stand_still().all, mail);
+    }
+
+    #[test]
+    fn who_wants_to_run_another_command_since_the_same_moment_is_said_again_and_waits_no_longer_for_it()
+     {
+        let wants = |command| InTerminal {
+            wants: WantsToRun::new(command),
+            ..stands(None, StandsStillOn::Permission, at(0).at)
+        };
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(sees(&[wants("cargo test")]), at(3));
+        let told = questions.handle(sees(&[wants("git \u{202e}push\u{1b}[31m")]), at(4));
+
+        let expected = [wants("git push[31m")];
+        assert_eq!(questions.stand_still().all, expected);
+        let is_said = |it: &Output| matches!(it, Output::StandStill(it) if it.all == expected);
+        assert!(told.iter().any(is_said));
+        assert_eq!(WantsToRun::new(" \u{200b}\n"), None);
     }
 
     #[test]

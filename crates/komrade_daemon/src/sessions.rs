@@ -1924,6 +1924,7 @@ pub(crate) mod tests {
             at: chrono::DateTime::from_timestamp(second, 0).unwrap(),
             order: u64::try_from(second).unwrap(),
             conversation: None,
+            wants: None,
             event,
         };
         assert_eq!(sessions.list().await.unwrap().sessions[0].agent, None);
@@ -2018,6 +2019,7 @@ pub(crate) mod tests {
             at: chrono::DateTime::UNIX_EPOCH,
             order,
             conversation: Some("7c41e0b2".to_owned()),
+            wants: None,
             event,
         }
     }
@@ -2202,6 +2204,7 @@ pub(crate) mod tests {
                 at: api::Timestamp::UNIX_EPOCH,
                 order,
                 conversation: conversation.map(str::to_owned),
+                wants: None,
                 event,
             };
             sessions.report_agent(report).await.unwrap();
@@ -2252,6 +2255,7 @@ pub(crate) mod tests {
             at: api::Timestamp::UNIX_EPOCH,
             order,
             conversation: conversation.map(str::to_owned),
+            wants: None,
             event,
         };
         for report in [
@@ -2374,6 +2378,7 @@ pub(crate) mod tests {
             at: api::Timestamp::UNIX_EPOCH,
             order,
             conversation: None,
+            wants: None,
             event,
         };
         let done = |order| {

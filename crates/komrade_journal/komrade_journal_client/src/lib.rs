@@ -20,9 +20,14 @@
 //! # }
 //! ```
 //!
+//! Whoever follows the journal over streams that break off holds a [`Following`](following::Following), which says what
+//! to show and what to [read](JournalClient::read) first.
+//!
 //! # IO
 //!
-//! It does none of its own: it calls `komrade_control_client`.
+//! It does none of its own: it calls `komrade_control_client`. [`following`] is sans-IO.
+
+pub mod following;
 
 use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 

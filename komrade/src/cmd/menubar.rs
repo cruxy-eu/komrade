@@ -36,7 +36,7 @@ impl MenubarArgs {
         let program = komrade.with_file_name(Self::PROGRAM);
         if !program.is_file() {
             bail!(CmdError::failed(format!(
-                "{} is not installed; install it with `cargo install --path komrade_menubar`",
+                "{} is not there: copy it from the archive of the release, or build it with `cargo install --path komrade_menubar`",
                 program.display()
             )));
         }

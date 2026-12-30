@@ -109,7 +109,7 @@ pub(crate) fn number(answer: usize) -> PartGiven {
     }
 }
 
-fn words(answers: &[usize], words: &str) -> PartGiven {
+pub(crate) fn words(answers: &[usize], words: &str) -> PartGiven {
     PartGiven {
         answers: answers.iter().copied().collect(),
         words: Some(OwnWords::new(words).expect("words")),

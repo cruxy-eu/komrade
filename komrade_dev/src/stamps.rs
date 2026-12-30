@@ -2,9 +2,9 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    Caller, ChangeId, CommentError, CommitRange, FileHash, Given, KeptDiff, NamedThread,
-    NewComment, Places, ReviewLog, ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind,
-    Thread, Timestamp, ToSend, Verdict, Words,
+    Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, KeptDiff,
+    NamedThread, NewComment, PlacedAt, Places, ReviewLog, ReviewedDiff, Says, SendingEnded, Sits,
+    Stamp, StampKind, Thread, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -123,6 +123,7 @@ impl Stamped<'_> {
             sits: Sits::of(&anchor, written_in, self.patch, texts),
             anchor,
             written_on: self.range.clone(),
+            of_head: ChangeHead::Pushed,
             written_in,
             says,
         }
@@ -136,12 +137,13 @@ impl Stamped<'_> {
             to: "claude@widgets/auth".parse().expect("an address"),
             title: "widgets#12".to_owned(),
             head: self.range.head.clone(),
+            placed_at: PlacedAt::BothHeads,
             most: usize::MAX,
         };
         log.take_to_send(send, places).expect("stamps to send");
         let message = Some("msg-5eed00-1".parse().expect("the ID of a message"));
         let how = SendingEnded::Sent { message };
-        log.end_sending(&request, how, places, self.at)
+        log.end_sending(&request, how, places, PlacedAt::BothHeads, self.at)
             .expect("it was on its way");
     }
 

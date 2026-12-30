@@ -61,7 +61,7 @@ use komrade_sessions_api::{
     StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
     StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart,
     TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd,
-    TerminalName, TerminalView, Timestamp, WhoAmI, WorkspaceAddress,
+    TerminalName, TerminalView, Timestamp, WantsToRun, WhoAmI, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -172,6 +172,8 @@ pub struct WaitsForMe {
     pub address: Option<SessionAddress>,
     pub helper: Option<String>,
     pub on: Option<BlockedOn>,
+    /// What it asks me to allow.
+    pub wants: Option<WantsToRun>,
     pub since: Timestamp,
 }
 

@@ -45,9 +45,9 @@ mod whole_file;
 
 pub use asked::{AskOutcome, AskedBecause, ForgeAsked, ForgeQuestion, Points};
 pub use change::ChangeId;
-pub use changes::StackPlace;
+pub use changes::{StackPlace, StackedChange, StackedPullRequest};
 pub use checkout::{BranchesStated, LocalHead, Looked, StatedBranch};
-pub use commits::{ChangeDiff, Commit, CommitRange, HeadToFetch, PatchUpTo};
+pub use commits::{BaseRead, ChangeDiff, Commit, CommitRange, FetchedHead, HeadToFetch, PatchUpTo};
 pub use content::{
     ChangeContent, ChangeHeads, ChangeSummary, ChangeThreads, ChangeUpdate, HeadAt, ThreadNow,
     VerdictNow,
@@ -64,7 +64,7 @@ pub use files::{ChangeFiles, ChangedFile, FilesAtHead};
 pub use forge::{KnownMerges, KnownPullRequests};
 pub use forge_content::{
     CheckState, ContentNow, ForgeCheck, ForgeChecks, ForgeContent, ForgeVerdict, Happened,
-    KeptContent, KnownContent, LastSaid, LongText, Pushed, Shown, TextLimits, Timeline,
+    KeptContent, KnownContent, LastSaid, LongText, Opened, Pushed, Shown, TextLimits, Timeline,
     TimelineEntry,
 };
 pub use item::{
@@ -87,15 +87,16 @@ pub use pull_request::{
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{
-    Answer, MarkError, MarkSeenError, MarkViewedError, RefreshError, Request, Ticket,
+    Answer, MarkError, MarkMoves, MarkSeenError, MarkViewedError, MarkedRead, RefreshError,
+    Request, Ticket,
 };
 pub use review::{Changes, FetchFrom, ForgeSwitch, Input, Output, Review, ReviewConfig};
 pub use review_log::{
     Caller, Changed, Comment, CommentError, CommentId, EndError, Ended, FileHash, FileHashError,
-    FinishError, FinishedReview, LastVerdict, NamedThread, NewComment, OldLines, Places, Reply,
-    ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
-    ReviewText, ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError, Thread,
-    ThreadId, ToSend, Verdict,
+    FinishError, FinishedReview, LastVerdict, NamedThread, NewComment, OldLines, PlacedAt, Places,
+    Reply, ReplyBy, ReplyWaits, Resolved, ResolvedBy, ReviewId, ReviewLog, ReviewLogError,
+    ReviewLogParts, ReviewText, ReviewedDiff, Sending, SendingEnded, Sent, Sits, Stands, TakeError,
+    Thread, ThreadId, ToSend, Verdict,
 };
 pub use source::{Source, SourceStatus};
 pub use stamp::{

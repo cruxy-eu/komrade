@@ -70,7 +70,7 @@ pub(super) fn table(
     leave: Leave,
 ) -> Div {
     let columns = Columns::of(view.filter, around.width);
-    let children = lines(view, around.now, around.zone).into_iter();
+    let children = lines(view, around.clock.now, around.clock.zone).into_iter();
     let children = children.map(|child| match child {
         Line::Group(section, waits) => {
             let says = words::section(section).to_owned();
@@ -131,8 +131,8 @@ fn head(view: &QuestionsView, around: &Around, theme: &Theme, run: &Run, leave: 
         .child(list::filters(view, theme, run))
         .child(super::leaves::between(
             view.leaves.as_ref(),
-            around.now,
-            around.zone,
+            around.clock.now,
+            around.clock.zone,
             theme,
             run,
         ))
@@ -273,12 +273,27 @@ fn kind(row: &RowView, theme: &Theme) -> gpui::Svg {
 fn asks(row: &RowView, theme: &Theme) -> Div {
     let more = words::more_parts(&row.question);
     let is_final = row.question.kind() == Kind::Final;
+    let says = div().child(words::asks(&row.question));
+    let wants = words::wants(&row.question);
     div()
         .flex()
         .items_center()
         .gap(px(9.))
         .text_color(theme.text)
-        .child(div().min_w_0().truncate().child(words::asks(&row.question)))
+        .child(match wants {
+            // The command alone is cut.
+            Some(_) => says.flex_none(),
+            None => says.min_w_0().truncate(),
+        })
+        .children(wants.map(|it| {
+            div()
+                .min_w_0()
+                .truncate()
+                .font_family(theme.mono.clone())
+                .text_size(theme.code_size)
+                .text_color(theme.muted)
+                .child(it)
+        }))
         .children(more.map(|it| div().flex_none().text_color(theme.faint).child(it)))
         .children(is_final.then(|| Icon::Lock.in_colour(theme.muted)))
 }
@@ -345,14 +360,10 @@ fn answer_and_when(
     run: &Run,
 ) -> (Div, Option<String>) {
     let quiet = div().truncate().text_color(theme.muted);
-    let (says, when) = words::answer_and_when(row, around.now, around.zone);
+    let (says, when) = words::answer_and_when(row, around.clock.now, around.clock.zone);
     let cell = match says {
         InTheAnswer::Nothing => div(),
         InTheAnswer::Recommended(says) => quiet.child(says),
-        InTheAnswer::Command(says) => quiet
-            .font_family(theme.mono.clone())
-            .text_size(theme.code_size)
-            .child(says),
         InTheAnswer::Mine(mine, says) => {
             let undo = row::undo(row, mine, theme, run);
             answer(None, says, colour_of(mine, theme))

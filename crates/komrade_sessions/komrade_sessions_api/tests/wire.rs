@@ -16,7 +16,7 @@ use komrade_sessions_api::{
     StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
     TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
     TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError,
-    TerminalState, TerminalView, WhoAmI, Window, WorkToLose,
+    TerminalState, TerminalView, WantsToRun, WhoAmI, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -183,6 +183,7 @@ fn report(event: AgentEvent) -> ReportAgent {
         at: "2026-12-28T09:15:00Z".parse().unwrap(),
         order: 81_250_000,
         conversation: None,
+        wants: None,
         event,
     }
 }
@@ -219,6 +220,29 @@ fn a_report_says_what_happened_to_the_agent_of_a_session() {
             "order": 81_250_000,
             "conversation": "7c41e0b2",
             "event": { "kind": "opened" },
+        }),
+    );
+    let asks = ReportAgent {
+        wants: Some(WantsToRun::new("git push SECRET")),
+        ..report(AgentEvent::Became {
+            status: AgentState::Blocked {
+                on: Some(BlockedOn::Permission),
+            },
+            who: Speaker::Agent,
+        })
+    };
+    assert!(!format!("{asks:?}").contains("SECRET"));
+    is_written_as(
+        asks,
+        json!({
+            "session": SESSION,
+            "cli": "claude",
+            "run": "1f-65a0",
+            "process": 31,
+            "at": "2026-12-28T09:15:00Z",
+            "order": 81_250_000,
+            "wants": "git push SECRET",
+            "event": { "kind": "became", "status": { "state": "blocked", "on": "permission" }, "who": "agent" },
         }),
     );
     is_written_as(Speaker::Agent, json!("agent"));

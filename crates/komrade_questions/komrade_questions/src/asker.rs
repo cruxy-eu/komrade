@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
+use std::fmt;
 
 use chrono::{DateTime, Utc};
 use komrade_kernel::{SessionAddress, SessionId};
+use komrade_text::{is_blank, several_lines};
 
 use crate::asked::QuestionRef;
 
@@ -95,7 +97,32 @@ pub struct InTerminal {
     pub address: Option<SessionAddress>,
     pub helper: Option<String>,
     pub on: StandsStillOn,
+    /// What it asks me to allow, when it says that.
+    pub wants: Option<WantsToRun>,
     pub since: DateTime<Utc>,
+}
+
+/// The command that an agent wants to run, or the tool that it wants to use and on what, without the characters that show as
+/// nothing. It is never kept. A command may hold a secret, so its `Debug` says only how long it is.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WantsToRun(String);
+
+impl WantsToRun {
+    /// `None` when there is nothing to see in it.
+    pub fn new(text: &str) -> Option<Self> {
+        let text = several_lines(text);
+        (!is_blank(&text)).then_some(Self(text))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for WantsToRun {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "WantsToRun({} bytes)", self.0.len())
+    }
 }
 
 /// Who stands still, as far as that could be read.

@@ -1,8 +1,8 @@
 //! The list of the stamps, and sending them.
 
 use komrade_hq_change::{
-    Agents, Fold, ListAt, ListCommand, ListRow, Mailed, Picked, RowPlace, RowStands, Since,
-    StampList, StampRow, TreeRow, Wrote,
+    Agents, Fold, ListAt, ListCommand, ListRow, Mailed, OpensOn, Picked, RowPlace, RowStands,
+    Since, StampList, StampRow, TreeRow, Wrote,
 };
 use komrade_hq_shell::SessionName;
 use komrade_kernel::SessionId;
@@ -12,7 +12,7 @@ use super::*;
 
 const ROW: &str = "worktree:/work/greeting";
 
-fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
+pub(super) fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
     let sessions = sessions.iter().map(|(id, name)| SessionName {
         id: SessionId::from(*id),
         name: (*name).to_owned(),
@@ -85,7 +85,7 @@ fn sending(comments: &[u32], request: &str) -> Sending {
     }
 }
 
-fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
+pub(super) fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
     Ok(Wrote::Taken {
         sending: Box::new(sending(comments, request)),
         since,
@@ -835,6 +835,140 @@ fn without_a_workspace_i_am_told_so_when_nothing_is_on_its_way_after_all() {
     assert!(toast.reason.starts_with("No workspace"), "{toast:?}");
 }
 
+/// The right button goes down on the row of `thread`.
+fn opens_on_the_row(desktop: &mut Desktop, thread: u32) {
+    let on = RingOn::Row {
+        change: change_of(),
+        thread,
+    };
+    opens(desktop, on);
+}
+
+#[test]
+fn every_way_of_the_ring_on_a_row_changes_the_stamp_of_that_row_alone() {
+    let threads = [
+        not_sent(1, StampKind::ProveIt, 5),
+        not_sent(2, StampKind::ProveIt, 6),
+    ];
+    for way in Way::ALL {
+        let mut desktop = with(&threads);
+        // What is marked in the code has nothing to do with it.
+        desktop.clicks(unified(8, 6));
+        in_the_list(&mut desktop, ListCommand::Toggle);
+        opens_on_the_row(&mut desktop, 2);
+        assert_eq!(here(&desktop).number, 2, "I am at that row");
+        let (across, down) = way.direction();
+        let at = spot((across * 60.) as i32, (down * 60.) as i32);
+        let events = desktop.run(ChangeCommand::Ring(RingInput::Released { at }));
+        let writes = asked(&events);
+        let [Write::Change(change)] = writes.as_slice() else {
+            panic!("its comment changes, and not {writes:?}");
+        };
+        assert_eq!((change.comment, change.says.stamp), (2, Some(way.stamp())));
+        assert_eq!(desktop.change.stamps().ring, None);
+        assert_eq!(numbers(&desktop), [1, 2], "the list stays open");
+    }
+}
+
+#[test]
+fn a_letter_on_the_ring_of_a_row_is_for_the_ring_and_not_for_the_list() {
+    let mut desktop = with(&[not_sent(1, StampKind::Why, 5)]);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    opens_on_the_row(&mut desktop, 1);
+    let events = key(&mut desktop, "b");
+    let [Write::Change(change)] = asked(&events)[..] else {
+        panic!("its stamp changes, and not {events:?}");
+    };
+    assert_eq!(change.says.stamp, Some(StampKind::Bad));
+    desktop.answered(events);
+
+    opens_on_the_row(&mut desktop, 1);
+    let events = key(&mut desktop, "u");
+    assert!(matches!(asked(&events)[..], [Write::Delete(_)]));
+
+    let mut desktop = with(&[not_sent(1, StampKind::Why, 5)]);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    opens_on_the_row(&mut desktop, 1);
+    key(&mut desktop, "c");
+    assert!(list(&desktop).words.is_some(), "the field is in the row");
+    assert_eq!(desktop.change.stamps().ring, None);
+
+    in_the_list(&mut desktop, ListCommand::Close);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    for closes in ["escape", "down", "enter", "shift-t"] {
+        opens_on_the_row(&mut desktop, 1);
+        assert_eq!(key(&mut desktop, closes), [], "{closes}");
+        assert_eq!(desktop.change.stamps().ring, None);
+        assert!(desktop.change.stamps().list.is_some(), "the list is next");
+    }
+}
+
+#[test]
+fn what_i_take_off_on_the_ring_of_a_row_leaves_the_keys_to_the_next_one() {
+    let threads = [
+        not_sent(1, StampKind::Why, 5),
+        not_sent(2, StampKind::Bad, 6),
+    ];
+    let mut desktop = with(&threads);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    opens_on_the_row(&mut desktop, 1);
+    key(&mut desktop, "u");
+    let gone = Box::new(threads[0].thread.clone());
+    answer(&mut desktop, Ok(Wrote::Deleted(gone)));
+    assert_eq!(here(&desktop).number, 2);
+    let events = key(&mut desktop, "u");
+    assert!(
+        matches!(asked(&events)[..], [Write::Delete(_)]),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn a_ring_closes_with_the_code_and_that_is_nothing_that_i_did() {
+    let mut desktop = with(&[not_sent(1, StampKind::Why, 5)]);
+    in_the_list(&mut desktop, ListCommand::Toggle);
+    opens_on_the_row(&mut desktop, 1);
+    assert_eq!(desktop.change.handle(ChangeInput::CodeLeft), []);
+    assert_eq!(desktop.change.stamps().ring, None);
+    assert_eq!(here(&desktop).number, 1, "the list stays as it was");
+}
+
+#[test]
+fn no_ring_opens_on_a_row_whose_stamp_does_not_change() {
+    let sent = Stands::Sent { message: None };
+    for stands in [Stands::OnItsWay, sent] {
+        let mut threads = [
+            not_sent(1, StampKind::Why, 5),
+            not_sent(2, StampKind::Bad, 6),
+        ];
+        threads[1].thread.stands = stands;
+        let mut desktop = with(&threads);
+        in_the_list(&mut desktop, ListCommand::Toggle);
+        opens_on_the_row(&mut desktop, 2);
+        assert_eq!(desktop.change.stamps().ring, None);
+        assert_eq!(here(&desktop).number, 1, "I stay where I was");
+    }
+}
+
+#[test]
+fn the_ring_of_a_row_closes_when_that_goes_or_is_sent_and_not_with_another_one() {
+    let mine = not_sent(1, StampKind::Why, 5);
+    let other = not_sent(2, StampKind::Bad, 6);
+    let mut on_its_way = mine.clone();
+    on_its_way.thread.stands = Stands::OnItsWay;
+    for (now, stays) in [
+        (vec![mine.clone()], true),
+        (vec![other.clone()], false),
+        (vec![on_its_way, other.clone()], false),
+    ] {
+        let mut desktop = with(&[mine.clone(), other.clone()]);
+        in_the_list(&mut desktop, ListCommand::Toggle);
+        opens_on_the_row(&mut desktop, 1);
+        desktop.arrives(message(GREETING, &now));
+        assert_eq!(desktop.change.stamps().ring.is_some(), stays, "{now:?}");
+    }
+}
+
 #[test]
 fn what_may_have_been_sent_is_not_said_any_more_once_another_window_ended_it() {
     let stands = |stands| thread(1, StampKind::Bad, new(lines(5, 1)), stands);
@@ -878,4 +1012,31 @@ fn nor_once_nothing_is_left_that_could_be_on_its_way() {
     let sent = message(GREETING, &[stands(Stands::Sent { message: None })]);
     let events = desktop.change.handle(content(sent));
     assert!(events.contains(&gone));
+}
+
+#[test]
+fn what_a_toast_shows_me_is_on_the_code_when_changes_open_on_the_overview() {
+    let threads = [ThreadNow {
+        sits: Sits::NotKnown,
+        ..not_sent(2, StampKind::Why, 6)
+    }];
+    let mut desktop = with(&threads);
+    desktop.run(ChangeCommand::Send);
+    let events = answer(&mut desktop, refused(DraftError::NotPlaced { comment: 2 }));
+    let toast = said(&events).expect("I am told");
+    let opens_on = OpensOn::Overview;
+    desktop.run(ChangeCommand::OpenChangesOn { opens_on });
+    let on = desktop.change.on().cloned().expect("I am at a change");
+    let show = |row: &str| ChangeInput::Show {
+        subject: Subject::one(RowId::new(row), on.clone()),
+        by: SelectedBy::Me,
+    };
+    desktop.change.handle(show("row:another"));
+    assert!(desktop.change.overview().is_some());
+
+    let press = ChangeInput::ShowWhatIsSaid(toast.about.clone());
+    desktop.change.handle(press);
+    desktop.change.handle(show(ROW));
+    assert!(desktop.change.overview().is_none());
+    assert!(desktop.change.stamps().list.is_some());
 }
