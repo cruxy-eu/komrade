@@ -40,7 +40,8 @@ pub mod words;
 mod writing;
 
 pub use answers::{
-    AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, LookedUp, MyAnswer, TOO_LATE_FOR,
+    AnswerIs, AnswerOutcome, Holds, LATER_IS, LEAVES_AFTER, LookedUp, MyAnswer, Stands,
+    TOO_LATE_FOR,
 };
 pub use commands::COMMANDS;
 pub use komrade_kernel::QuestionId;

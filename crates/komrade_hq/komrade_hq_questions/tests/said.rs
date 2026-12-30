@@ -4,9 +4,9 @@ use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_questions::{
     AnsweredWhere, Asked, ItemId, Kind, QuestionsCommand, QuestionsEvent, QuestionsInput,
-    QuestionsMessage, QuestionsState, RowIs, RowView, Shown, Terminals, fixtures, words,
+    QuestionsMessage, QuestionsState, RowIs, RowView, Shown, Stands, Terminals, fixtures, words,
 };
-use komrade_hq_shell::Timestamp;
+use komrade_hq_shell::{Connection, Timestamp};
 use komrade_kernel::SessionId;
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, PartGiven, QuestionText, QuestionsChange};
@@ -103,6 +103,15 @@ fn standing_of(row: &RowView) -> Option<(&'static str, String)> {
 }
 
 /// The list in front, once the daemon said that.
+/// The stream ended at `now`.
+fn is_cut_off(questions: &mut QuestionsState, now: i64) {
+    let stands = Stands {
+        connection: Connection::Connecting,
+        live_at: Some(at(now)),
+    };
+    questions.handle(QuestionsInput::Stands(stands), at(now));
+}
+
 fn with(state: OpenQuestions) -> QuestionsState {
     let mut questions = QuestionsState::default();
     questions.handle(QuestionsInput::Shown(Shown::List), at(0));
@@ -368,7 +377,7 @@ fn an_answer_that_never_left_is_told_when_its_question_ended_while_hq_was_cut_of
     let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
     questions.handle(give, at(2));
     questions.handle(QuestionsInput::Shown(Shown::Away), at(3));
-    questions.handle(QuestionsInput::Away, at(3));
+    is_cut_off(&mut questions, 3);
     questions.handle(QuestionsInput::TimePassed, at(10));
 
     // The daemon does not tell any more what ended then.
@@ -411,7 +420,7 @@ fn a_daemon_that_starts_again_with_an_empty_list_drops_no_answer_of_mine() {
     let mut questions = with(all(vec![asked("a", 0)]));
     let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
     questions.handle(give, at(2));
-    questions.handle(QuestionsInput::Away, at(3));
+    is_cut_off(&mut questions, 3);
     let events = questions.handle(QuestionsInput::Said(snapshot(all(Vec::new()))), at(4));
     let is_told = |it: &QuestionsEvent| matches!(it, QuestionsEvent::NotAnswered { .. });
     assert!(!events.iter().any(is_told));

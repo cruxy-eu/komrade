@@ -459,23 +459,22 @@ pub fn time(at: Timestamp, zone: FixedOffset) -> String {
 
 /// That nobody can say that nothing is open, and a quieter line under it.
 pub fn not_known(what: NotKnown, now: Timestamp, zone: FixedOffset) -> (&'static str, String) {
+    let since = |as_of: Option<Timestamp>| match as_of {
+        Some(at) => format!("What came since {} is not known.", moment(at, now, zone)),
+        None => "What waits for you is not known.".to_owned(),
+    };
     match what {
         NotKnown::NotSaidYet => ("Asking what waits for you…", String::new()),
         NotKnown::NotServed => ("This daemon does not serve questions yet.", String::new()),
-        NotKnown::NotHeard { since } => (
-            "No daemon answers now.",
-            format!(
-                "Whether something waits for you is not known since {}.",
-                moment(since, now, zone)
-            ),
-        ),
+        NotKnown::Connecting { as_of } => ("Connecting to the daemon.", since(as_of)),
+        NotKnown::NoDaemon { as_of } => ("No daemon answers now.", since(as_of)),
     }
 }
 
-/// That no daemon is heard since `since`, over what was known then.
-pub fn is_as_of(since: Timestamp, now: Timestamp, zone: FixedOffset) -> String {
-    let since = moment(since, now, zone);
-    format!("No daemon answers now. This is as of {since}.")
+/// The same over what is shown, which may have changed.
+pub fn may_be_old(why: NotKnown, now: Timestamp, zone: FixedOffset) -> String {
+    let (says, under) = not_known(why, now, zone);
+    format!("{says} {under}")
 }
 
 /// How many came since nothing was open any more.

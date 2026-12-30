@@ -60,13 +60,13 @@ pub(super) fn screen(
         div().absolute().left_0().w_full().h_full().child(shown)
     };
     let here = card(view.selected.as_ref(), "question", &pane.question);
-    let is_as_of = view.is_as_of().map(|since| {
+    let may_be_old = view.may_be_old().map(|why| {
         div()
             .flex_none()
             .px(px(LIGHTS + 8.))
             .text_size(px(12.))
             .text_color(theme.orange)
-            .child(words::is_as_of(since, around.clock.now, around.clock.zone))
+            .child(words::may_be_old(why, around.clock.now, around.clock.zone))
     });
     div()
         .size_full()
@@ -94,7 +94,7 @@ pub(super) fn screen(
                 .children(answered_last(view, around, theme, run)),
         )
         .child(bars(view, theme, run))
-        .children(is_as_of)
+        .children(may_be_old)
         .child(
             div()
                 .id("briefing")

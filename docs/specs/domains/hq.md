@@ -847,8 +847,9 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
   A second `⏎` within a second of the one that went back does nothing, because the keys may be in a session again.
 - **It says so only when that is known.**
   A daemon that serves no questions says nothing of them.
-  While no daemon answers, it says that in place of the silence, and since when.
+  While the stream of the questions is opened again, or no daemon answers, it says that in place of the silence, and since when what came is not known.
   Over the questions that were open then, a line says it.
+  The line moves the question, so nothing answers for a moment when it comes or goes.
   While something is for later, the last page says that in place of the silence, and `⏎` brings it back.
 
 ### What is answered in its terminal

@@ -2917,8 +2917,6 @@ fn an_older_daemon_serves_no_questions_and_nobody_keeps_what_was_decided() {
     hq.handle(Input::WindowOpened, morning());
     let not_known = |hq: &Hq| hq.view().questions.not_known;
     assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
-    hq.handle(Input::QuestionsRefused(Refusal::Unreachable), morning());
-    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
     hq.handle(Input::QuestionsRefused(Refusal::NotServed), morning());
     assert_eq!(not_known(&hq), Some(NotKnown::NotServed));
     let made_up = &mut fixtures::MadeUp::default();
@@ -3019,6 +3017,18 @@ fn an_answer_waits_while_the_daemon_is_away_and_leaves_once_it_says_that_the_que
 }
 
 #[test]
+fn a_window_that_never_heard_a_daemon_says_that_none_answers_and_not_that_it_asks() {
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    let not_known = |hq: &Hq| hq.view().questions.not_known;
+    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet));
+    hq.handle(Input::QuestionsRefused(Refusal::Unreachable), morning());
+    assert_eq!(not_known(&hq), Some(NotKnown::NoDaemon { as_of: None }));
+    hq.handle(Input::QuestionsRefused(Refusal::Closed), morning());
+    assert_eq!(not_known(&hq), Some(NotKnown::NotSaidYet), "one answers");
+}
+
+#[test]
 fn the_hotline_and_the_briefing_say_no_silence_while_no_daemon_answers() {
     for place in ["h", "b"] {
         let made_up = &mut fixtures::MadeUp::default();
@@ -3030,9 +3040,15 @@ fn the_hotline_and_the_briefing_say_no_silence_while_no_daemon_answers() {
         assert_eq!(not_known(&hq), None, "{place}");
 
         hq.handle(Input::QuestionsEnded, noon());
-        assert!(not_known(&hq).is_some(), "{place}");
-        hq.handle(Input::QuestionsRefused(Refusal::Unreachable), noon());
-        assert!(not_known(&hq).is_some(), "{place}");
+        let as_of = Some(noon());
+        let connecting = Some(NotKnown::Connecting { as_of });
+        assert_eq!(not_known(&hq), connecting, "{place}");
+        let later = noon() + TimeDelta::minutes(5);
+        hq.handle(Input::QuestionsRefused(Refusal::Closed), later);
+        assert_eq!(not_known(&hq), connecting, "{place}");
+        hq.handle(Input::QuestionsRefused(Refusal::Unreachable), later);
+        let no_daemon = Some(NotKnown::NoDaemon { as_of });
+        assert_eq!(not_known(&hq), no_daemon, "{place}");
 
         hq.handle(says_open(&[]), noon());
         assert_eq!(not_known(&hq), None, "{place}");
