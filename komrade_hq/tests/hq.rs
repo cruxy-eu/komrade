@@ -3414,6 +3414,25 @@ fn an_answer_that_a_sleeping_machine_held_leaves_with_a_new_word_of_the_daemon()
 }
 
 #[test]
+fn after_a_sleep_a_snapshot_that_comes_first_sends_what_was_held_once_and_opens_no_stream() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = Hq::new();
+    hq.handle(Input::WindowOpened, morning());
+    hq.handle(says_open(&["a"]), morning());
+    keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
+    keys(&mut hq, &["1"], noon(), made_up);
+
+    let awake = noon() + TimeDelta::hours(1);
+    let said = hq.handle(says_open(&["a"]), awake);
+    assert!(
+        matches!(said.as_slice(), [Effect::Answer { .. }]),
+        "{said:?}"
+    );
+    let after = hq.handle(Input::TimePassed, awake + TimeDelta::seconds(1));
+    assert_eq!(after, []);
+}
+
+#[test]
 fn after_a_sleep_a_stream_that_is_being_opened_is_not_opened_again_and_its_first_word_sends_once() {
     for refused in [None, Some(Refusal::Unreachable)] {
         let made_up = &mut fixtures::MadeUp::default();

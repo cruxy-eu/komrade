@@ -757,7 +757,7 @@ fn a_branch_that_was_never_fetched_is_fetched_before_it_is_checked_out() {
     assert!(matches!(other.as_slice(), [Output::FindTitles { .. }]));
     assert!(matches!(looks_again.as_slice(), [Output::ReadTaken { .. }]));
     assert!(
-        matches!(kept.as_slice(), [Output::Save { workspace, .. }] if workspace.address == at("kp/uploads")),
+        matches!(kept.as_slice(), [Output::Save { workspace, .. }] if workspace.parts().address == at("kp/uploads")),
         "{kept:?}"
     );
 }

@@ -1006,7 +1006,7 @@ where
 
     fn cut_off(&self) -> Option<WorkspaceAddress> {
         let workspace = self.workspaces.unfinished().next()?;
-        Some(workspace.address.clone())
+        Some(workspace.parts().address.clone())
     }
 
     fn hand_over(&mut self, input: Input) {
@@ -1049,7 +1049,7 @@ where
             Output::Save { id, workspace } => self.spawn(async move {
                 let saved = context.stores().workspaces().save(&workspace).await;
                 if let Err(error) = &saved {
-                    tracing::error!(workspace = %workspace.address, %error, "the workspace was not kept");
+                    tracing::error!(workspace = %workspace.parts().address, %error, "the workspace was not kept");
                 }
                 Input::Saved { id, saved }
             }),
@@ -1336,7 +1336,7 @@ where
                 Answer::Started(Ok(workspace))
                 | Answer::RepositoryAdded(Ok(workspace))
                 | Answer::Ended(Ok(workspace)) => {
-                    tracing::info!(workspace = %workspace.address, "the workspace is finished");
+                    tracing::info!(workspace = %workspace.parts().address, "the workspace is finished");
                 }
                 Answer::Adopted(_)
                 | Answer::Proposed(_)
@@ -1386,7 +1386,7 @@ where
                 left,
             } => {
                 if !nothing_at.is_empty() {
-                    tracing::warn!(workspace = %workspace.address, ?nothing_at, "the workspace ended, and nothing was found there");
+                    tracing::warn!(workspace = %workspace.parts().address, ?nothing_at, "the workspace ended, and nothing was found there");
                 }
                 Reply::of::<RemoveWorkspace>(Ok(Ended {
                     workspace: listed(workspace),

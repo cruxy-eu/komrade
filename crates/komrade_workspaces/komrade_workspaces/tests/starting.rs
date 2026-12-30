@@ -246,8 +246,8 @@ fn refused(hub: &mut Workspaces, asked: StartWorkspace) -> StartWorkspaceError {
 /// The address of a workspace and its one branch.
 fn names(workspace: &Workspace) -> (String, String) {
     (
-        workspace.address.to_string(),
-        workspace.repositories[0].branches[0].to_string(),
+        workspace.parts().address.to_string(),
+        workspace.parts().repositories[0].branches[0].to_string(),
     )
 }
 
@@ -434,7 +434,7 @@ fn a_prompt_with_no_words_needs_a_name_which_is_the_branch_then() {
 
     assert_eq!(unnamed, StartWorkspaceError::NoName);
     assert_eq!(names(&named), ("kp/spike".into(), "spike".into()));
-    assert_eq!(named.title, "spike");
+    assert_eq!(named.parts().title, "spike");
 }
 
 #[test]
@@ -708,7 +708,7 @@ fn the_directory_of_a_workspace_holds_its_worktrees_when_its_project_has_several
         )
         .expect("a workspace");
         let worktrees = kept.worktrees(Path::new("/git/kp"));
-        (kept.layout, worktrees)
+        (kept.parts().layout, worktrees)
     };
     let platform = || clone("/git/kp/main", PLATFORM);
     let itself = (Layout::IsWorktree, vec![PathBuf::from("/git/kp/fix-links")]);
@@ -753,10 +753,16 @@ fn a_child_starts_from_the_top_branch_of_its_parent_and_a_base_finds_the_parent_
     let gone = placed(&mut authz(), of_parent, &["main"], &[]);
     let nowhere = placed(&mut authz(), of_base("feat/gone"), there, &[]);
 
-    assert_eq!(child.parent, Some(at("kp/authz")));
-    assert_eq!(child.repositories[0].base, Some(branch("feat/authz-ui")));
-    assert_eq!(based.parent, Some(at("kp/authz")));
-    assert_eq!(based.repositories[0].base, Some(branch("feat/authz")));
+    assert_eq!(child.parts().parent, Some(at("kp/authz")));
+    assert_eq!(
+        child.parts().repositories[0].base,
+        Some(branch("feat/authz-ui"))
+    );
+    assert_eq!(based.parts().parent, Some(at("kp/authz")));
+    assert_eq!(
+        based.parts().repositories[0].base,
+        Some(branch("feat/authz"))
+    );
     assert_eq!(
         gone,
         Err(StartWorkspaceError::NoBase {
@@ -801,6 +807,7 @@ fn a_base_that_one_repository_has_leaves_the_others_on_their_default_branch() {
         panic!("not kept: {saving:?}");
     };
     let bases: Vec<_> = workspace
+        .parts()
         .repositories
         .iter()
         .map(|touched| touched.base.clone())
@@ -815,7 +822,7 @@ fn removing_a_parent_leaves_its_children_with_none() {
     });
     let parents = |hub: &Workspaces| {
         hub.of_project(&kp())
-            .map(|workspace| workspace.parent.clone())
+            .map(|workspace| workspace.parts().parent.clone())
             .collect::<Vec<_>>()
     };
     let mut removing = hub(
@@ -910,12 +917,15 @@ fn a_workspace_whose_worktree_was_not_made_is_withdrawn_and_can_be_asked_for_aga
     else {
         panic!("not withdrawn: {answered:?}");
     };
-    assert_eq!(workspace.address, at("kp/fix-inbox"));
+    assert_eq!(workspace.parts().address, at("kp/fix-inbox"));
     let error = disk_is_full();
     let taken_back = StartWorkspaceError::TakenBack { error };
     assert_eq!(*answer, Answer::Started(Err(taken_back)));
     assert_eq!(of_project, 0);
-    assert_eq!(again.expect("the name is free").address, at("kp/fix-inbox"));
+    assert_eq!(
+        again.expect("the name is free").parts().address,
+        at("kp/fix-inbox")
+    );
 }
 
 #[test]
@@ -1780,9 +1790,12 @@ fn what_is_proposed_is_what_is_started_and_not_a_second_time() {
 
     let made = placed(&mut hub, asked.clone(), &["main"], &["main"]).expect("started");
 
-    assert_eq!(made.address, at("kp/partition-metrics"));
-    assert_eq!(made.repositories[0].branches, [branch("partition-metrics")]);
-    assert_eq!(made.title, "partition metrics");
+    assert_eq!(made.parts().address, at("kp/partition-metrics"));
+    assert_eq!(
+        made.parts().repositories[0].branches,
+        [branch("partition-metrics")]
+    );
+    assert_eq!(made.parts().title, "partition metrics");
     hears(
         &mut hub,
         Input::Saved {

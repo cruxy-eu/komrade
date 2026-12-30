@@ -44,7 +44,7 @@ impl MemoryWorkspaceStore {
     pub fn holding(workspaces: impl IntoIterator<Item = Workspace>) -> Self {
         let kept = workspaces
             .into_iter()
-            .map(|workspace| (workspace.address.clone(), Some(workspace)));
+            .map(|workspace| (workspace.parts().address.clone(), Some(workspace)));
         Self {
             kept: Mutex::new(kept.collect()),
             ..Self::default()
@@ -135,7 +135,7 @@ impl WorkspaceStore for MemoryWorkspaceStore {
     }
 
     async fn save(&self, workspace: &Workspace) -> Result<(), WorkspaceStoreError> {
-        self.keep(workspace.address.clone(), Some(workspace.clone()));
+        self.keep(workspace.parts().address.clone(), Some(workspace.clone()));
         Ok(())
     }
 

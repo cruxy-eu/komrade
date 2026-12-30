@@ -24,25 +24,28 @@ pub(crate) struct KeptWorkspaceError {
 /// The document of `workspace`: everything of it but its address.
 pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError> {
     let error = |reason: String| KeptWorkspaceError {
-        address: workspace.address.to_string(),
+        address: workspace.parts().address.to_string(),
         reason,
     };
     let directory = workspace
+        .parts()
         .directory
         .as_path()
         .to_str()
         .ok_or_else(|| error("its directory is not UTF-8".into()))?;
     let document = KeptWorkspace {
-        placed_at: workspace.placed_at,
-        deletion_requested_at: workspace.metadata.deletion_timestamp,
+        placed_at: workspace.parts().placed_at,
+        deletion_requested_at: workspace.parts().metadata.deletion_timestamp,
         finalizers: workspace
+            .parts()
             .metadata
             .finalizers
             .iter()
             .map(ToString::to_string)
             .collect(),
-        archived_at: workspace.archived_at,
+        archived_at: workspace.parts().archived_at,
         unfinished: workspace
+            .parts()
             .unfinished
             .as_ref()
             .map(|unfinished| match unfinished {
@@ -55,23 +58,27 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
                     if_work_is_lost: IfWorkIsLost::LoseIt,
                 } => KeptUnfinished::EndingLosingWork,
             }),
-        title: workspace.title.clone(),
-        prompt: workspace.prompt.clone(),
-        placement: match &workspace.placement {
+        title: workspace.parts().title.clone(),
+        prompt: workspace.parts().prompt.clone(),
+        placement: match &workspace.parts().placement {
             Placement::Anywhere => KeptPlacement::Anywhere,
             Placement::Machine { machine } => KeptPlacement::Machine(machine.to_string()),
         },
-        parent: workspace.parent.as_ref().map(ToString::to_string),
-        first_session: workspace.first_session.map(|session| match session {
-            FirstSession::Shell => KeptFirstSession::Shell,
-        }),
-        machine: workspace.machine.to_string(),
+        parent: workspace.parts().parent.as_ref().map(ToString::to_string),
+        first_session: workspace
+            .parts()
+            .first_session
+            .map(|session| match session {
+                FirstSession::Shell => KeptFirstSession::Shell,
+            }),
+        machine: workspace.parts().machine.to_string(),
         directory: directory.to_owned(),
-        layout: match workspace.layout {
+        layout: match workspace.parts().layout {
             Layout::IsWorktree => KeptLayout::IsWorktree,
             Layout::HoldsWorktrees => KeptLayout::HoldsWorktrees,
         },
         repositories: workspace
+            .parts()
             .repositories
             .iter()
             .map(|touched| KeptRepository {
@@ -299,7 +306,7 @@ mod tests {
         let workspace = read(at.clone(), &document().to_string()).expect("it reads");
         let written = write(&workspace).expect("it is written");
 
-        assert_eq!(workspace.address, at);
+        assert_eq!(workspace.parts().address, at);
         assert_eq!(
             serde_json::from_str::<Value>(&written).expect("JSON"),
             document()
@@ -347,7 +354,7 @@ mod tests {
             let mut document = document();
             document["unfinished"] = kept;
             let workspace = read(at.clone(), &document.to_string()).expect("it reads");
-            assert_eq!(workspace.unfinished, unfinished);
+            assert_eq!(workspace.parts().unfinished, unfinished);
             let written = write(&workspace).expect("it is written");
             assert_eq!(
                 serde_json::from_str::<Value>(&written).expect("JSON"),
@@ -365,7 +372,7 @@ mod tests {
         let workspace = read(at, &document.to_string()).expect("it reads");
         let written = write(&workspace).expect("it is written");
 
-        assert_eq!(workspace.layout, Layout::IsWorktree);
+        assert_eq!(workspace.parts().layout, Layout::IsWorktree);
         assert_eq!(
             serde_json::from_str::<Value>(&written).expect("JSON"),
             document
@@ -388,8 +395,8 @@ mod tests {
         let at = address("kp/main").expect("an address");
         let workspace = read(at, &earlier.to_string()).expect("it reads");
 
-        assert_eq!(workspace.unfinished, None);
-        assert_eq!(workspace.placed_at, None);
+        assert_eq!(workspace.parts().unfinished, None);
+        assert_eq!(workspace.parts().placed_at, None);
         assert!(!workspace.is_ending());
     }
 

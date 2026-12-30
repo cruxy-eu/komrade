@@ -709,7 +709,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 // Its sessions ended before its worktrees went: these are the ones that were started meanwhile.
                 WorkspacesEvent::WorkspaceArchived { workspace, .. }
                 | WorkspacesEvent::WorkspaceRemoved { workspace, .. } => {
-                    sessions.workspace_ended(workspace.address);
+                    sessions.workspace_ended(workspace.into_parts().address);
                 }
                 WorkspacesEvent::CheckoutRemoved { path } => sessions.directory_gone(path),
                 // For whoever tells me of it: its directory is in the tree, and nothing runs there yet.
