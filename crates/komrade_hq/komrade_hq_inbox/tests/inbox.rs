@@ -5148,6 +5148,26 @@ fn a_change_that_two_workspaces_have_is_the_one_of_mine() {
 }
 
 #[test]
+fn a_change_that_my_workspace_has_at_another_repository_is_the_one_of_mine() {
+    let gizmos = repository_of_links("gizmos", Some(20), READ);
+    let widgets = repository_of_links("widgets", Some(21), READ);
+    let change = ChangeRef {
+        repository: "example.com/acme/widgets".parse().expect("a repository"),
+        branch: "fix/links".to_owned(),
+    };
+    let elsewhere = Row {
+        attachments: widgets.attachments.clone(),
+        ..row("elsewhere")
+    };
+    let rows = vec![elsewhere, links(vec![gizmos, widgets])];
+    let mut inbox = holding(vec![group("project:platform", "platform", rows)]);
+
+    command(&mut inbox, select(GIZMOS_OF_LINKS));
+    let events = command(&mut inbox, InboxCommand::GoToChange { change });
+    assert_eq!(came_to(&events), Some((WIDGETS_OF_LINKS, SelectedBy::Me)));
+}
+
+#[test]
 fn a_change_without_a_row_says_so_and_leaves_the_selection() {
     let mut inbox = holding(Vec::new());
     let change = ChangeRef {
