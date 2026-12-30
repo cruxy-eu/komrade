@@ -656,9 +656,10 @@ I merge the open pull request of a change through its forge.
 - **A refusal does not say that it is not merged**: an earlier merge may still go through.
   So a forge that refused or did not answer is asked once more whether it is merged by now.
   When it still says that it is open, that proves nothing, and what came of the merge stays as it was.
-- **When the forge asks to wait, nothing is asked about a merge until that moment**, whether it said it to the feed or to a question about a merge, and whoever asked is told until when.
-  The feed does not hear of the second: it asks once, and is told itself.
-- **What the forge says otherwise than review knows has the feed ask at once**: another head or another base in the answer to whether it can be merged.
+- **When the forge asks to wait, nothing is asked about a merge until that moment**, and whoever asked is told until when.
+  Known is what it said to a question about a merge, also to the one after a merge that it refused, and what ended the last round of the feed.
+  The feed does not hear of what a question about a merge was told: it asks once, and is told itself.
+- **What the forge says otherwise than review knows has the feed ask at once**: another head, another base, or that it is merged or closed, in the answer to whether it can be merged.
 - **These questions do not say what they cost.**
   That needs a new kind of question in the [journal](journal.md), which comes with a version of the archive.
 - **That it is merged is said by the feed**, as of every other merge: review sets nothing itself, and has the feed ask at once.

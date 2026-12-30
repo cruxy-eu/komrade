@@ -35,8 +35,8 @@ use crate::item::{
 };
 use crate::marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark};
 use crate::merging::{
-    self, CanMergeError, Ended, MergeError, MergeWhat, Mergeable, MergeableError, Merges, Merging,
-    NotMerged,
+    self, CanMergeError, Ended, MergeEnded, MergeError, MergeStands, MergeWhat, Mergeable,
+    MergeableError, Merges, Merging, NotMerged, StopsMerge,
 };
 use crate::pull_request::{
     CheckedBranch, CheckedPullRequest, Delivery, MergedAt, MergedBranch, MergedPullRequest,
@@ -283,10 +283,7 @@ pub enum Input {
     /// on.
     MergeIsLate { id: Ticket, reason: String },
     /// What came of the [merge](Output::Merge) for the request `id`, once it ended.
-    MergeAnswered {
-        id: Ticket,
-        answer: Result<(), NotMerged>,
-    },
+    MergeAnswered { id: Ticket, answer: MergeEnded },
     /// The forge answered what `pull_request` says in full, as it was [asked](Output::ReadContent), or gave no answer.
     ContentRead {
         pull_request: PullRequestId,
@@ -1937,8 +1934,16 @@ impl Review {
         let host = ForgeHost::of(&change.repository);
         let is_known = match &answer {
             Ok(said) => {
+                let is_open = match said.stands {
+                    MergeStands::Merged
+                    | MergeStands::Stopped {
+                        by: StopsMerge::Closed,
+                    } => false,
+                    MergeStands::Ready { .. } | MergeStands::Stopped { .. } => true,
+                };
                 let known = self.changes.pull_request(&change);
-                known.is_none_or(|it| it.head_commit == said.head && it.base == said.base)
+                known
+                    .is_none_or(|it| is_open && it.head_commit == said.head && it.base == said.base)
             }
             Err(MergeableError::NoPullRequest) => false,
             Err(MergeableError::CannotMerge) => true,
@@ -1970,12 +1975,11 @@ impl Review {
 
     /// The forge merged, or did not. When what review knows of the pull request may be old now, the feed asks: that it is
     /// merged is said by the forge alone.
-    fn merge_answered(
-        &mut self,
-        id: Ticket,
-        answer: Result<(), NotMerged>,
-        outputs: &mut Vec<Output>,
-    ) {
+    fn merge_answered(&mut self, id: Ticket, answer: MergeEnded, outputs: &mut Vec<Output>) {
+        let MergeEnded {
+            came_to: answer,
+            wait_until,
+        } = answer;
         let Some(ended) = self.merging.ended(id) else {
             return;
         };
@@ -1983,6 +1987,9 @@ impl Review {
             Ended::InTime(merges) => &merges.pull_request.repository,
             Ended::Late(pull_request) => &pull_request.repository,
         });
+        if let Some(until) = wait_until {
+            self.merging.wait_until(&host, until);
+        }
         let is_old = match &answer {
             Ok(())
             | Err(

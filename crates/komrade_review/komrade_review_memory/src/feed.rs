@@ -9,10 +9,10 @@ use komrade_kernel::{ItemNumber, Repository};
 use komrade_review::{
     AskOutcome, AskedBecause, ChangeId, ChecksAtMerge, CommitId, ContentError, Delivery, Extent,
     FeedError, FeedNews, ForgeAsked, ForgeContent, ForgeHost, ForgeItem, ForgeQuestion,
-    FoundTitles, ItemText, MergeMethod, MergeStands, MergeWhat, Mergeable, MergeableError,
-    MergedBranch, MergedDetails, MergedPullRequest, MergesFound, NotMerged, PullRequestContent,
-    PullRequestFeed, PullRequestId, PullRequestMerge, PullRequestSummary, ReviewsAtMerge,
-    TitleWords, Unmerged,
+    FoundTitles, ItemText, MergeEnded, MergeMethod, MergeStands, MergeWhat, Mergeable,
+    MergeableError, MergedBranch, MergedDetails, MergedPullRequest, MergesFound, NotMerged,
+    PullRequestContent, PullRequestFeed, PullRequestId, PullRequestMerge, PullRequestSummary,
+    ReviewsAtMerge, TitleWords, Unmerged,
 };
 
 use tokio::sync::watch;
@@ -513,7 +513,17 @@ impl PullRequestMerge for MemoryFeed {
         })
     }
 
-    async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> Result<(), NotMerged> {
+    async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> MergeEnded {
+        self.merge_as_seen(pull_request, what).await.into()
+    }
+}
+
+impl MemoryFeed {
+    async fn merge_as_seen(
+        &self,
+        pull_request: PullRequestId,
+        what: MergeWhat,
+    ) -> Result<(), NotMerged> {
         let forge_says = self.mergeable(pull_request.clone()).await;
         what.may_be_merged(&forge_says.map_err(|error| match error {
             MergeableError::CannotMerge => NotMerged::CannotMerge,

@@ -9,8 +9,9 @@ mod common;
 use common::{DEFAULT_BRANCH, HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, BranchName, CanMergeError, ChangeId, ChecksAtMerge, CommitId, FailedChecks, FeedError,
-    ForgeSwitch, Input, MergeError, MergeMethod, MergeStands, MergeWhat, Mergeable, MergeableError,
-    NotMerged, Output, PullRequestId, Request, Review, ReviewsAtMerge, StopsMerge, Ticket,
+    ForgeSwitch, Input, MergeEnded, MergeError, MergeMethod, MergeStands, MergeWhat, Mergeable,
+    MergeableError, NotMerged, Output, PullRequestId, Request, Review, ReviewsAtMerge, StopsMerge,
+    Ticket,
 };
 
 const ID: Ticket = Ticket::new(7);
@@ -95,7 +96,7 @@ fn a_merge_is_sent_as_i_saw_it_and_that_it_is_merged_is_told_by_the_feed() {
     assert_eq!(sent, [sends(ID, &scene)]);
     let answer = Input::MergeAnswered {
         id: ID,
-        answer: Ok(()),
+        answer: Ok(()).into(),
     };
     let answered = review.handle(answer, scene.at(2));
     assert_eq!(answered, [merged(ID, Ok(())), asks_now()]);
@@ -237,7 +238,7 @@ fn what_came_of_a_merge_is_a_case_each_and_the_forge_is_asked_again_when_it_may_
         review.handle(merge(ID, change(&scene), HEAD), scene.at(2));
         let answer = Input::MergeAnswered {
             id: ID,
-            answer: Err(answer),
+            answer: Err(answer).into(),
         };
         let mut outputs = vec![merged(ID, Err(expected))];
         outputs.extend(asks_again);
@@ -255,7 +256,7 @@ fn a_second_merge_while_one_is_on_its_way_is_refused_and_one_after_it_is_not() {
     let second = review.handle(merge(OTHER, change(&scene), HEAD), scene.at(2));
     assert_eq!(second, refused);
 
-    let answer = Err(NotMerged::CannotMerge);
+    let answer = Err(NotMerged::CannotMerge).into();
     review.handle(Input::MergeAnswered { id: ID, answer }, scene.at(2));
     let later = review.handle(merge(OTHER, change(&scene), HEAD), scene.at(2));
     assert_eq!(later, [sends(OTHER, &scene)]);
@@ -282,7 +283,7 @@ fn a_merge_that_is_late_is_not_known_and_stays_on_its_way_until_it_ends() {
     // I have my answer, so its end is for the feed alone.
     let ends = Input::MergeAnswered {
         id: ID,
-        answer: Ok(()),
+        answer: Ok(()).into(),
     };
     assert_eq!(review.handle(ends, scene.at(4)), [asks_now()]);
     let later = review.handle(merge(OTHER, change(&scene), HEAD), scene.at(4));
@@ -318,11 +319,22 @@ fn whether_it_can_be_merged_is_what_the_forge_says_and_merges_nothing() {
         forge_says(NEXT_HEAD, DEFAULT_BRANCH),
         forge_says(HEAD, "release"),
     );
+    let is_merged = Mergeable {
+        stands: MergeStands::Merged,
+        ..known.clone()
+    };
+    let by = StopsMerge::Closed;
+    let is_closed = Mergeable {
+        stands: MergeStands::Stopped { by },
+        ..known.clone()
+    };
     // A merge of what review does not know is refused here, so its feed asks when the forge says something else.
     for (answer, expected, asks_again) in [
         (Ok(known.clone()), Ok(known), vec![]),
         (Ok(pushed.clone()), Ok(pushed), vec![asks_now()]),
         (Ok(moved.clone()), Ok(moved), vec![asks_now()]),
+        (Ok(is_merged.clone()), Ok(is_merged), vec![asks_now()]),
+        (Ok(is_closed.clone()), Ok(is_closed), vec![asks_now()]),
         (
             Err(MergeableError::CannotMerge),
             Err(CanMergeError::ForgeCannotMerge),
@@ -370,16 +382,30 @@ fn while_its_forge_asks_to_wait_nothing_is_asked_and_i_am_told_until_when() {
     };
     let told_a_merge = Input::MergeAnswered {
         id: OTHER,
-        answer: Err(NotMerged::NotAnswered { error: error() }),
+        answer: Err(NotMerged::NotAnswered { error: error() }).into(),
     };
-    for told in [told_the_feed, told_a_question, told_a_merge] {
+    let told_after_a_merge = Input::MergeAnswered {
+        id: OTHER,
+        answer: MergeEnded {
+            came_to: Err(NotMerged::Refused {
+                reason: "it said so".into(),
+            }),
+            wait_until: Some(until),
+        },
+    };
+    for told in [
+        told_the_feed,
+        told_a_question,
+        told_a_merge,
+        told_after_a_merge,
+    ] {
         let mut review = review(&scene);
         review.handle(ask(&scene), scene.at(2));
         review.handle(merge(OTHER, change(&scene), HEAD), scene.at(2));
         review.handle(told, scene.at(3));
         let ended = Input::MergeAnswered {
             id: OTHER,
-            answer: Err(NotMerged::CannotMerge),
+            answer: Err(NotMerged::CannotMerge).into(),
         };
         review.handle(ended, scene.at(3));
 

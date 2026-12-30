@@ -2,8 +2,8 @@
 
 use komrade_github::{FullCommitId, GitHubMerges, HeadChecksAre, Merge, MergeError, ReviewsAre};
 use komrade_review::{
-    BranchName, ChecksAtMerge, CommitId, FailedChecks, FeedError, MergeMethod, MergeStands,
-    MergeWhat, Mergeable, MergeableError, NotMerged, PullRequestId, PullRequestMerge,
+    BranchName, ChecksAtMerge, CommitId, FailedChecks, FeedError, MergeEnded, MergeMethod,
+    MergeStands, MergeWhat, Mergeable, MergeableError, NotMerged, PullRequestId, PullRequestMerge,
     ReviewsAtMerge, StopsMerge,
 };
 
@@ -37,16 +37,19 @@ impl<G: GitHubMerges> GitHubMerging<G> {
         })?;
         found.ok_or(MergeableError::NoPullRequest)
     }
-}
 
-impl<G: GitHubMerges> PullRequestMerge for GitHubMerging<G> {
-    async fn mergeable(&self, pull_request: PullRequestId) -> Result<Mergeable, MergeableError> {
-        mergeable(self.ask(&pull_request).await?)
-    }
-
-    async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> Result<(), NotMerged> {
+    /// Sends the merge, once, when it is still `what` I saw. What GitHub said to it.
+    ///
+    /// # Errors
+    ///
+    /// Nothing was sent.
+    async fn send(
+        &self,
+        pull_request: &PullRequestId,
+        what: &MergeWhat,
+    ) -> Result<Result<(), MergeError>, NotMerged> {
         let repository = items::name_of(&pull_request.repository);
-        let found = self.ask(&pull_request).await.map_err(not_asked)?;
+        let found = self.ask(pull_request).await.map_err(not_asked)?;
         let is_called = found.repository.clone();
         what.may_be_merged(&mergeable(found).map_err(not_asked)?)?;
         // GitHub answers a question to an older name too, and takes no merge to one.
@@ -71,17 +74,34 @@ impl<G: GitHubMerges> PullRequestMerge for GitHubMerging<G> {
                 MergeMethod::Rebase => komrade_github::MergeMethod::Rebase,
             },
         };
-        let Err(error) = self.github.merge(&merge).await else {
-            return Ok(());
+        Ok(self.github.merge(&merge).await)
+    }
+}
+
+impl<G: GitHubMerges> PullRequestMerge for GitHubMerging<G> {
+    async fn mergeable(&self, pull_request: PullRequestId) -> Result<Mergeable, MergeableError> {
+        mergeable(self.ask(&pull_request).await?)
+    }
+
+    async fn merge(&self, pull_request: PullRequestId, what: MergeWhat) -> MergeEnded {
+        let error = match self.send(&pull_request, &what).await {
+            Ok(Ok(())) => return Ok(()).into(),
+            Ok(Err(error)) => not_merged(error),
+            Err(not_sent) => return Err(not_sent).into(),
         };
-        let error = not_merged(error);
         if !error.leaves_open_whether_it_is_merged() {
-            return Err(error);
+            return Err(error).into();
         }
         match self.mergeable(pull_request).await {
-            Ok(after) => what.came_to(error, &after),
+            Ok(after) => what.came_to(error, &after).into(),
             // Without an answer it stays with what is known.
-            Err(_) => Err(error),
+            Err(MergeableError::NotAnswered {
+                error: FeedError::AskedToWait { until },
+            }) => MergeEnded {
+                came_to: Err(error),
+                wait_until: Some(until),
+            },
+            Err(_) => Err(error).into(),
         }
     }
 }
@@ -335,7 +355,7 @@ mod tests {
             let github = GitHub::new([found], Ok(()));
             let merging = GitHubMerging::new(&github);
             let merged = merging.merge(pull_request(), what()).await;
-            assert_eq!(merged, Err(expected));
+            assert_eq!(merged, Err(expected).into());
             assert_eq!(*github.merges.lock().unwrap(), []);
         }
     }
@@ -396,7 +416,7 @@ mod tests {
 
             let merged = merging.merge(pull_request(), what()).await;
 
-            assert_eq!(merged, expected);
+            assert_eq!(merged, expected.into());
             assert_eq!(*github.found.lock().unwrap(), [], "each was asked");
             let sent = Merge {
                 repository: RepositoryName {
@@ -409,5 +429,25 @@ mod tests {
             };
             assert_eq!(*github.merges.lock().unwrap(), [sent]);
         }
+    }
+    #[tokio::test]
+    async fn that_github_asks_to_wait_after_a_refused_merge_goes_along_with_the_refusal() {
+        let until = chrono::DateTime::UNIX_EPOCH;
+        let refused = MergeError::Refused {
+            reason: "it said so".into(),
+        };
+        let found = [Ok(Some(said(HEAD))), Err(AskError::AskedToWait { until })];
+        let github = GitHub::new(found, Err(refused));
+
+        let merging = GitHubMerging::new(&github);
+        let ended = merging.merge(pull_request(), what());
+
+        let expected = MergeEnded {
+            came_to: Err(NotMerged::Refused {
+                reason: "it said so".into(),
+            }),
+            wait_until: Some(until),
+        };
+        assert_eq!(ended.await, expected);
     }
 }

@@ -79,8 +79,8 @@ pub use komrade_review_diff::{FileSince, LineRange, NewLines, NewSince};
 pub use komrade_review_diff::{PatchHash, PatchHashError};
 pub use marks::{ChangeMarks, CommitsSince, FileMarks, ReadState, SinceMark, SinceSeen, ViewState};
 pub use merging::{
-    CanMergeError, ChecksAtMerge, FailedChecks, MergeError, MergeMethod, MergeStands, MergeWhat,
-    Mergeable, MergeableError, NotMerged, ReviewsAtMerge, StopsMerge,
+    CanMergeError, ChecksAtMerge, FailedChecks, MergeEnded, MergeError, MergeMethod, MergeStands,
+    MergeWhat, Mergeable, MergeableError, NotMerged, ReviewsAtMerge, StopsMerge,
 };
 pub use pull_request::{
     CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,

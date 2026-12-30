@@ -16,11 +16,12 @@ use komrade_review::{
     Answer, AskForge, ChangeHead, ChangeId, ChangeMarksStore, Clones, CommitId, CommitRange,
     ContentError, DraftRequest, FeedError, FeedNews, FetchError, FetchFrom, FileOf, FilesAtHead,
     FilesRead, ForgeContent, ForgeHost, ForgeSwitch, FoundTitles, HeadToFetch, Input,
-    KnownContentStore, KnownPullRequestsStore, LookedUp, MarkError, MergeWhat, Mergeable,
-    MergeableError, MergedAt, MergedBranch, NewSince, NotMerged, Output, PullRequestContent,
-    PullRequestFeed, PullRequestId, PullRequestMerge, PullRequestNumber, ReadError, Request,
-    Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved, ReviewStore,
-    ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords, TitlesKnown,
+    KnownContentStore, KnownPullRequestsStore, LookedUp, MarkError, MergeEnded, MergeWhat,
+    Mergeable, MergeableError, MergedAt, MergedBranch, NewSince, NotMerged, Output,
+    PullRequestContent, PullRequestFeed, PullRequestId, PullRequestMerge, PullRequestNumber,
+    ReadError, Request, Review, ReviewConfig, ReviewEvent, ReviewLogNotLoaded, ReviewLogNotSaved,
+    ReviewStore, ReviewStores, SinceMark, SourceId, Stands, Thread, Ticket, TitleWords,
+    TitlesKnown,
 };
 use komrade_review_api::{
     self as api, ChangeContent, ChangeName, CheckPullRequests, Inbox, InboxChange, InboxName,
@@ -1101,7 +1102,9 @@ impl<C: ReviewContext> Task<C> {
                             let _ = messages.send(Message::Input(input));
                         }
                     };
-                    // And one more, so that a fault in an adapter ends the merge, and not what tells its end.
+                    // And one more, for a build that goes on after a panic: there a fault in an adapter ends the merge,
+                    // and not what tells its end. The daemon as it is released ends with any panic. That is safe too: a
+                    // merge is on no disk, so none is sent again, and the feed says what came of it.
                     let mut merge =
                         tokio::spawn(
                             async move { merge(&*context, &host, pull_request, what).await },
@@ -1122,6 +1125,7 @@ impl<C: ReviewContext> Task<C> {
                         Err(NotMerged::NotKnown {
                             reason: "komrade failed as it merged".into(),
                         })
+                        .into()
                     });
                     say(Input::MergeAnswered { id, answer });
                 });
@@ -1787,9 +1791,11 @@ async fn merge<C: ReviewContext>(
     host: &ForgeHost,
     pull_request: PullRequestId,
     what: MergeWhat,
-) -> Result<(), NotMerged> {
-    let merging = context.merging(host).ok_or(NotMerged::CannotMerge)?;
-    merging.merge(pull_request, what).await
+) -> MergeEnded {
+    match context.merging(host) {
+        Some(merging) => merging.merge(pull_request, what).await,
+        None => Err(NotMerged::CannotMerge).into(),
+    }
 }
 
 /// What the forge of `host` says of `pull_request` in full. One that takes longer than the limit gave no answer.

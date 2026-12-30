@@ -36,6 +36,23 @@ pub struct MergeWhat {
     pub reviews: ReviewsAtMerge,
 }
 
+/// How a merge ended at its forge.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeEnded {
+    pub came_to: Result<(), NotMerged>,
+    /// Until when the forge asked to wait as it was asked what came of the merge. That says nothing of the merge itself.
+    pub wait_until: Option<Timestamp>,
+}
+
+impl From<Result<(), NotMerged>> for MergeEnded {
+    fn from(came_to: Result<(), NotMerged>) -> Self {
+        Self {
+            came_to,
+            wait_until: None,
+        }
+    }
+}
+
 impl NotMerged {
     /// Whether it was sent to its forge and may be merged by now all the same, by it or by another merge.
     pub fn leaves_open_whether_it_is_merged(&self) -> bool {
@@ -414,9 +431,13 @@ impl Merging {
     /// The forge of `host` said `error`, which may be that it asks to wait.
     pub(crate) fn heard(&mut self, host: &ForgeHost, error: &FeedError) {
         if let FeedError::AskedToWait { until } = error {
-            let waits = self.waits.entry(host.clone()).or_insert(*until);
-            *waits = (*waits).max(*until);
+            self.wait_until(host, *until);
         }
+    }
+
+    pub(crate) fn wait_until(&mut self, host: &ForgeHost, until: Timestamp) {
+        let waits = self.waits.entry(host.clone()).or_insert(until);
+        *waits = (*waits).max(until);
     }
 
     /// Until when the forge of `host` asked to wait, when that is after `now`.
