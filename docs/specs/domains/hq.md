@@ -421,6 +421,8 @@ The main area is the open workspace, as tabs.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
   When its session ended by itself, the keys go to the list, so that nothing I type reaches another session.
+  *Assumed*: the rest of the line that I was typing runs no command there: a key within a second of the one before it does nothing.
+  A chord with `⌘` works all the same, and after a pause every key is a command again.
   When it ends behind the Hotline, the Briefing or the Walkie Talkie, the keys are in the list once I leave that.
 
 ### The sign of an agent

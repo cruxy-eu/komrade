@@ -573,6 +573,9 @@ fn place_of_the_tab(key: &str) -> Option<usize> {
 /// How long after the first of two keys the second one counts as pressed after it.
 pub const NEXT_KEY_WITHIN: chrono::TimeDelta = chrono::TimeDelta::milliseconds(1200);
 
+/// How long after the last key of a line that I type in a session the next one still belongs to it.
+pub const TYPES_ON_WITHIN: chrono::TimeDelta = chrono::TimeDelta::seconds(1);
+
 /// How long a refresh shows as asking when the sources say nothing.
 /// A forge that fails as it failed before changes nothing on the stream, so the window cannot tell it answered.
 pub const REFRESH_SHOWN_FOR: chrono::TimeDelta = chrono::TimeDelta::seconds(15);
@@ -644,6 +647,8 @@ pub enum ShellInput {
     /// I typed, in the session in front or in a field. One that I started before does not come to the front any more: it
     /// would get the rest of what I type.
     Typed,
+    /// I did something else than typing, so the line that I typed in a session is over.
+    DidSomethingElse,
     /// What came of [`TabsEvent::EndAsked`]: it ended, or why it did not.
     EndAnswered {
         session: SessionName,
@@ -726,6 +731,8 @@ pub struct Shell {
     tabs: AllTabs,
     /// The key I pressed last, while it waits for the one after it.
     first_key: Option<FirstKey>,
+    /// When the last key came of the line that I type in a session, while I did nothing else since.
+    line_typed_at: Option<Timestamp>,
     inbox: Followed,
     sessions: Followed,
     fleet: Followed,
@@ -779,6 +786,7 @@ impl Shell {
             list: Panel::Shown,
             tabs: AllTabs::default(),
             first_key: None,
+            line_typed_at: None,
             inbox: OPENING,
             sessions: OPENING,
             fleet: OPENING,
@@ -985,6 +993,11 @@ impl Shell {
             }
             ShellInput::Typed => {
                 self.tabs.stay_here();
+                self.line_typed_at = (self.focus == Focus::Session).then_some(now);
+                Vec::new()
+            }
+            ShellInput::DidSomethingElse => {
+                self.line_typed_at = None;
                 Vec::new()
             }
             ShellInput::SessionComes(session) => {
@@ -1549,6 +1562,19 @@ impl Shell {
     /// Whether the list at the left is drawn.
     pub fn list(&self) -> Panel {
         self.list
+    }
+
+    /// Whether `key`, which I press or hold at `now`, belongs to the line that I was typing when its session lost the keys
+    /// by itself. It runs no command then, and the one after it belongs to that line as well.
+    pub fn is_typed_on(&mut self, key: &str, now: Timestamp) -> bool {
+        let is_a_chord = key.split('-').any(|it| it == "cmd");
+        let follows = |last: Timestamp| now - last <= TYPES_ON_WITHIN;
+        let is_typed_on =
+            self.focus != Focus::Session && !is_a_chord && self.line_typed_at.is_some_and(follows);
+        if is_typed_on {
+            self.line_typed_at = Some(now);
+        }
+        is_typed_on
     }
 
     /// The key that waits for the one I press at `now`. It waits no longer.

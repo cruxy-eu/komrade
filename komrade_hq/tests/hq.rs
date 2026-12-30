@@ -956,6 +956,125 @@ fn a_workspace_that_ended_takes_its_tabs_its_terminal_and_the_keys_out_of_the_ma
     );
 }
 
+/// The first session with the keys, and another one beside it. The last thing I did was to type in it, at `morning`.
+fn typing_beside_another_session() -> Hq {
+    let another = another_session();
+    let mut hq = that_lays_out_itself();
+    hq.handle(Input::Review(with_another_session(&another)), morning());
+    has_room(&mut hq);
+    let first = attached(&mut hq, &first_session());
+    hq.handle(says(first, StreamSaid::Opened), morning());
+    press(&mut hq, "cmd-1");
+    assert_eq!(typed_to(&mut hq, "a"), Some(first));
+    hq
+}
+
+fn without_the_first(rows: &mut [Row]) {
+    let is_first =
+        |it: &Attachment| matches!(it, Attachment::Session { id, .. } if *id == first_session());
+    for row in rows {
+        row.attachments.retain(|it| !is_first(it));
+        without_the_first(&mut row.children);
+    }
+}
+
+/// The first session is over at `now`, and the other one has its place.
+fn first_session_ends(hq: &mut Hq, now: Timestamp) {
+    let StreamMessage::Snapshot(mut sessions) = fixtures::sessions_at(morning()) else {
+        panic!("it is a snapshot");
+    };
+    sessions
+        .state
+        .sessions
+        .retain(|it| it.id != first_session());
+    hq.handle(Input::Sessions(StreamMessage::Snapshot(sessions)), now);
+    let StreamMessage::Snapshot(mut snapshot) = with_another_session(&another_session()) else {
+        panic!("it is a snapshot");
+    };
+    snapshot.revision = snapshot.revision.next();
+    for group in &mut snapshot.state.groups {
+        without_the_first(&mut group.rows);
+    }
+    hq.handle(Input::Review(StreamMessage::Snapshot(snapshot)), now);
+    assert_eq!(hq.focus(), Focus::Commands);
+    assert_eq!(
+        hq.view().tabs.front(),
+        Some(&Tab::Session(another_session()))
+    );
+}
+
+fn after(millis: i64) -> Timestamp {
+    morning() + TimeDelta::milliseconds(millis)
+}
+
+#[test]
+fn the_rest_of_a_line_runs_nothing_when_its_session_ends_and_after_a_pause_a_key_is_a_command() {
+    let mut hq = typing_beside_another_session();
+    first_session_ends(&mut hq, after(200));
+
+    // The line goes on for longer than a pause is.
+    let line = ["t", "h", "e", "space", "n", "/", "shift-g", "j", "enter"];
+    let mut now = after(200);
+    for key in line {
+        now += TimeDelta::milliseconds(400);
+        assert_eq!(hq.key(key, now), Pressed::Done, "{key}");
+    }
+    now += TimeDelta::milliseconds(400);
+    assert_eq!(hq.held("j", now), Pressed::Done, "I hold it down");
+    assert_eq!(hq.focus(), Focus::Commands);
+
+    now += TimeDelta::milliseconds(1100);
+    assert!(matches!(hq.key("t", now), Pressed::Runs(_)));
+}
+
+#[test]
+fn the_rest_of_a_line_runs_nothing_when_the_workspace_of_its_session_goes() {
+    let mut hq = typing_beside_another_session();
+    let StreamMessage::Snapshot(mut without) = with_another_session(&another_session()) else {
+        panic!("it is a snapshot");
+    };
+    without.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Snapshot(without)), after(100));
+    let mut gone_at = after(100);
+    while hq.focus() == Focus::Session {
+        gone_at = hq.wakes_at().expect("it is gone some time");
+        hq.handle(Input::TimePassed, gone_at);
+    }
+    let next = gone_at + TimeDelta::milliseconds(100);
+    assert!(next <= after(1000), "I type on: {next}");
+    for key in ["n", "u", "enter"] {
+        assert_eq!(hq.key(key, next), Pressed::Done, "{key}");
+    }
+}
+
+#[test]
+fn a_key_after_a_session_that_ended_while_i_typed_nothing_is_a_command_at_once() {
+    let mut hq = typing_beside_another_session();
+    first_session_ends(&mut hq, after(3000));
+    assert!(matches!(hq.key("t", after(3100)), Pressed::Runs(_)));
+}
+
+#[test]
+fn a_chord_works_while_i_type_on_and_what_i_press_after_it_is_a_command() {
+    let mut hq = typing_beside_another_session();
+    first_session_ends(&mut hq, after(200));
+    assert_eq!(hq.key("t", after(300)), Pressed::Done);
+
+    let Pressed::Runs(command) = hq.key("cmd-l", after(400)) else {
+        panic!("it goes to the list");
+    };
+    hq.handle(Input::Command(command), after(400));
+    assert!(matches!(hq.key("t", after(500)), Pressed::Runs(_)));
+}
+
+#[test]
+fn a_key_right_after_i_left_the_session_myself_is_a_command() {
+    let mut hq = typing_beside_another_session();
+    press(&mut hq, "cmd-l");
+    assert_eq!(hq.focus(), Focus::Commands);
+    assert!(matches!(hq.key("j", after(100)), Pressed::Runs(_)));
+}
+
 #[test]
 fn a_daemon_that_starts_again_leaves_the_keys_in_the_session() {
     let mut hq = over_the_fixtures();

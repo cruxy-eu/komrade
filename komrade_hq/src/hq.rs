@@ -1269,6 +1269,7 @@ impl Hq {
     }
 
     /// Who hears that I type with `input`, before what it does: nothing that I asked for before takes the keys from there.
+    /// The shell hears of anything else that I do too.
     fn typed(&self, input: &Input) -> Vec<Routed> {
         let is_typing = match input {
             Input::Command(command) => command.is_typing(),
@@ -1276,7 +1277,9 @@ impl Hq {
             _ => false,
         };
         if !is_typing {
-            return Vec::new();
+            let is_mine = matches!(input, Input::Command(_));
+            let did = Routed::Shell(ShellInput::DidSomethingElse);
+            return is_mine.then_some(did).into_iter().collect();
         }
         // The inbox works its view out again for each input, so it only hears of a key that matters to it.
         let stays = self.inbox.is_to_select();
@@ -2035,7 +2038,10 @@ impl Hq {
     /// What `key` does each time that it comes again because I hold it down. A command that goes one further goes on.
     /// Any other was done when I pressed the key, which does nothing more: it types nothing, and reaches nothing that
     /// its own command brought up. In the Briefing the next question comes in before a further one does.
-    pub fn held(&self, key: &str, now: Timestamp) -> Pressed {
+    pub fn held(&mut self, key: &str, now: Timestamp) -> Pressed {
+        if self.shell.is_typed_on(key, now) {
+            return Pressed::Done;
+        }
         if self.last_key == LastKey::Left {
             return Pressed::Nothing;
         }
@@ -2047,6 +2053,9 @@ impl Hq {
     }
 
     fn pressed(&mut self, key: &str, now: Timestamp) -> Pressed {
+        if self.shell.is_typed_on(key, now) {
+            return Pressed::Done;
+        }
         if key == "enter" && self.enter_rests_until.is_some_and(|it| now < it) {
             return Pressed::Done;
         }
