@@ -1,6 +1,6 @@
 //! The questions as the wire has them.
 
-use komrade_kernel::{SessionAddress, SessionId};
+use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions as core;
 use komrade_questions_api as api;
 
@@ -43,6 +43,30 @@ pub(crate) fn log_page(page: core::LogPage, keeping: api::Keeping) -> api::LogPa
     }
 }
 
+/// The question `id` as it is known without its store.
+pub(crate) fn one_question(
+    questions: &core::Questions,
+    id: &QuestionId,
+) -> Option<api::OneQuestion> {
+    let open = questions.open_one(id).map(|it| api::OneQuestion::Open {
+        question: Box::new(open_question(it)),
+    });
+    open.or_else(|| {
+        questions.over_one(id).map(|it| api::OneQuestion::Over {
+            over: Box::new(over(it)),
+        })
+    })
+}
+
+pub(crate) fn one_of_the_log(row: core::LogRow) -> api::OneQuestion {
+    match row {
+        core::LogRow::Over(it) => api::OneQuestion::Over {
+            over: Box::new(over(&it)),
+        },
+        core::LogRow::Unreadable { reason, .. } => api::OneQuestion::Unreadable { reason },
+    }
+}
+
 pub(crate) fn terminals(terminals: core::Terminals) -> api::Terminals {
     match terminals {
         core::Terminals::Known => api::Terminals::Known,
@@ -61,6 +85,7 @@ pub(crate) fn in_terminals(all: &[core::InTerminal]) -> Vec<api::InTerminal> {
             core::StandsStillOn::Question => api::StandsStillOn::Question,
             core::StandsStillOn::Permission => api::StandsStillOn::Permission,
             core::StandsStillOn::Login => api::StandsStillOn::Login,
+            core::StandsStillOn::Mail => api::StandsStillOn::Mail,
             core::StandsStillOn::NotSaid => api::StandsStillOn::NotSaid,
         },
         since: it.since,
@@ -85,6 +110,30 @@ pub(crate) fn over(over: &core::Over) -> api::Over {
         sent: over.sent.as_ref().map(sent),
         how: how(&over.how),
         at: over.at,
+        changes: over.changes.iter().map(change).collect(),
+    }
+}
+
+fn change(change: &core::Change) -> api::Change {
+    api::Change {
+        sent: sent(&change.sent),
+        reached: match change.reached {
+            core::Reached::NotYet => api::Reached::NotYet,
+            core::Reached::ItsSession => api::Reached::ItsSession,
+            core::Reached::ItsMailbox => api::Reached::ItsMailbox,
+            core::Reached::Nobody => api::Reached::Nobody,
+        },
+    }
+}
+
+pub(crate) fn answered(answered: &core::Answered) -> api::Answered {
+    match answered {
+        core::Answered::Open(question) => api::Answered::Open {
+            question: Box::new(open_question(question)),
+        },
+        core::Answered::Changed(it) => api::Answered::Changed {
+            over: Box::new(over(it)),
+        },
     }
 }
 
@@ -170,6 +219,7 @@ fn sent(sent: &core::Sent) -> api::Sent {
 fn how(how: &core::How) -> api::How {
     match how {
         core::How::Answered => api::How::Answered,
+        core::How::InItsMailbox => api::How::InItsMailbox,
         core::How::InItsTerminal { given: ended } => api::How::InItsTerminal {
             given: ended.as_ref().map(given),
         },
@@ -415,6 +465,13 @@ pub(crate) fn answer_error(error: core::AnswerError) -> api::AnswerError {
             id,
             how: how(&ended),
         },
+        core::AnswerError::NotTheLast { id, last } => api::AnswerError::NotTheLast {
+            id,
+            last: last.as_ref().map(sent),
+        },
+        core::AnswerError::Final { id } => api::AnswerError::Final { id },
+        core::AnswerError::SessionEnded { id } => api::AnswerError::SessionEnded { id },
+        core::AnswerError::NoMailbox { id } => api::AnswerError::NoMailbox { id },
         core::AnswerError::NotGiven { id, error } => api::AnswerError::NotGiven {
             id,
             reason: error.to_string(),

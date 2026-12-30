@@ -11,11 +11,12 @@ use komrade_control_client::{ControlClient, LiveStream, SendError, StreamError};
 
 pub use komrade_kernel::{QuestionId, QuestionIdError};
 pub use komrade_questions_api::{
-    Advice, Answer, AnswerError, AnsweredWhere, Ask, AskError, Asked, Asker, Choice, DialogEnded,
-    DialogError, DialogOpened, EndedWith, Facts, FindQuestion, FindQuestionError, Found, How,
-    InTerminal, Keeping, LeftDialog, LogPage, OpenQuestion, OpenQuestions, Opened, Over, Part,
-    PartGiven, Pick, Question, QuestionRef, QuestionText, Questions, QuestionsChange, ReadLog,
-    ReadLogError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer,
+    Advice, Answer, AnswerError, Answered, AnsweredWhere, Ask, AskError, Asked, Asker, Change,
+    Choice, DialogEnded, DialogError, DialogOpened, EndedWith, Facts, FindQuestion,
+    FindQuestionError, Found, How, InTerminal, Keeping, LeftDialog, LogPage, OneQuestion,
+    OpenQuestion, OpenQuestions, Opened, Over, Part, PartGiven, Pick, Question, QuestionRef,
+    QuestionText, Questions, QuestionsChange, Reached, ReadLog, ReadLogError, ReadQuestion,
+    ReadQuestionError, Sent, Speaker, Standing, StandsStillOn, Terminals, Timestamp, TookAnswer,
     TookAnswerError, Undoing, UnreadableQuestion, WaitForAnswer, WaitForAnswerError, Waited,
     Waiting, question_of_dialog,
 };
@@ -53,17 +54,28 @@ impl QuestionsClient {
         list.map_err(|error| (*error).clone())
     }
 
-    /// Answers a question. Its agent has the answer once [the list](Self::follow) says that the question left.
+    /// Answers a question. Its agent has the answer once [the list](Self::follow) says that the question left, or that the
+    /// answer that takes the place of another one [reached its session](Reached::ItsSession).
     ///
     /// # Errors
     ///
     /// The inner error when the answer was not taken.
-    pub async fn answer(
-        &self,
-        answer: Answer,
-    ) -> Result<Result<OpenQuestion, AnswerError>, SendError> {
+    pub async fn answer(&self, answer: Answer) -> Result<Result<Answered, AnswerError>, SendError> {
         let answered = self.control.send(answer).await;
         answered.map_err(|error| (*error).clone())
+    }
+
+    /// The question `id`, open or over, however long ago.
+    ///
+    /// # Errors
+    ///
+    /// The inner error when there is none, or it was not read.
+    pub async fn read_question(
+        &self,
+        id: QuestionId,
+    ) -> Result<Result<OneQuestion, ReadQuestionError>, SendError> {
+        let read = self.control.send(ReadQuestion { id }).await;
+        read.map_err(|error| (*error).clone())
     }
 
     /// The questions of the decision log, the one that ended last first: the last ones, or those before the one that `read`

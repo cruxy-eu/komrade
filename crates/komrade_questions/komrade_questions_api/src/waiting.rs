@@ -6,6 +6,8 @@ pub struct Waiting {
     pub questions: usize,
     pub permissions: usize,
     pub logins: usize,
+    /// Those that have mail and could not be woken for it.
+    pub not_woken: usize,
     /// What their agent CLI does not say.
     pub others: usize,
 }
@@ -16,9 +18,10 @@ impl Waiting {
             questions,
             permissions,
             logins,
+            not_woken,
             others,
         } = self;
-        questions + permissions + logins + others
+        questions + permissions + logins + not_woken + others
     }
 }
 
@@ -41,6 +44,7 @@ impl OpenQuestions {
                 StandsStillOn::Question => &mut waiting.questions,
                 StandsStillOn::Permission => &mut waiting.permissions,
                 StandsStillOn::Login => &mut waiting.logins,
+                StandsStillOn::Mail => &mut waiting.not_woken,
                 StandsStillOn::NotSaid | StandsStillOn::Unknown => &mut waiting.others,
             } += 1;
         }
@@ -85,6 +89,7 @@ mod tests {
                 on("question"),
                 on("permission"),
                 on("login"),
+                on("mail"),
                 on("not-said"),
                 on("a later one"),
             ]))
@@ -98,8 +103,9 @@ mod tests {
             questions: 2,
             permissions: 1,
             logins: 1,
+            not_woken: 1,
             others: 2,
         };
-        assert_eq!((waiting, waiting.total()), (expected, 6));
+        assert_eq!((waiting, waiting.total()), (expected, 7));
     }
 }

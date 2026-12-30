@@ -3,8 +3,8 @@ use komrade_kernel::{QuestionId, TicketKey};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    AnsweredWhere, Asked, Facts, How, OpenQuestion, Part, PartGiven, Question, Questions, ReadLog,
-    Standing, Timestamp,
+    AnsweredWhere, Asked, Facts, How, OpenQuestion, Over, Part, PartGiven, Question, Questions,
+    ReadLog, ReadQuestion, Sent, Standing, Timestamp,
 };
 
 /// Any operation of the questions, as one value: what a server reads.
@@ -19,6 +19,7 @@ pub enum QuestionsOperation {
     DialogEnded(DialogEnded),
     Answer(Answer),
     ReadLog(ReadLog),
+    ReadQuestion(ReadQuestion),
 }
 
 impl AnyOperation for QuestionsOperation {
@@ -31,6 +32,7 @@ impl AnyOperation for QuestionsOperation {
         DialogEnded::NAME,
         Answer::NAME,
         ReadLog::NAME,
+        ReadQuestion::NAME,
     ];
 }
 
@@ -284,9 +286,13 @@ pub enum DialogError {
 }
 
 /// `answer`: answers a question. It is refused to a session. It takes the place of an earlier one that the agent
-/// was not given yet, and is refused after that.
+/// was not given yet.
 ///
 /// `{ "operation": "answer", "id": "q-4k2m9x7a…", "given": [{ "answers": [2] }] }`
+///
+/// One to a question that is over names the answer that it takes the place of, by its moment, and is refused when that is
+/// not the last one: `"instead_of": "2026-12-29T14:02:11Z"`. Its agent went on with that one, so it gets this one as mail
+/// that has both.
 ///
 /// Its answer is the question as it is then: its agent does not have the answer yet. That it does,
 /// [`QuestionsChange::QuestionLeft`](crate::QuestionsChange::QuestionLeft) says.
@@ -295,13 +301,30 @@ pub struct Answer {
     pub id: QuestionId,
     /// For each part, in their order.
     pub given: Vec<PartGiven>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instead_of: Option<Timestamp>,
 }
 
 impl Operation for Answer {
     type Feature = Questions;
     const NAME: &'static str = "answer";
-    type Answer = OpenQuestion;
+    type Answer = Answered;
     type Error = AnswerError;
+}
+
+/// The question that I answered: `{ "is": "open", "question": { … } }`, or `{ "is": "changed", "over": { … } }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "is", rename_all = "kebab-case")]
+pub enum Answered {
+    Open {
+        question: Box<OpenQuestion>,
+    },
+    /// It was over, and has another answer now.
+    Changed {
+        over: Box<Over>,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 /// Why an answer was not taken.
@@ -321,8 +344,24 @@ pub enum AnswerError {
     },
     #[error("`{id}` is over")]
     Over { id: QuestionId, how: How },
+    #[error("`{id}` has another answer than the one that this takes the place of")]
+    NotTheLast {
+        id: QuestionId,
+        /// The one that counts.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last: Option<Sent>,
+    },
+    #[error("what `{id}` was about cannot be undone")]
+    Final { id: QuestionId },
+    #[error("the session that asked `{id}` has ended")]
+    SessionEnded { id: QuestionId },
+    #[error("the session that asked `{id}` takes no mail")]
+    NoMailbox { id: QuestionId },
     #[error("that does not answer `{id}`: {reason}")]
     NotGiven { id: QuestionId, reason: String },
+    /// It ended long ago, and what is kept of it could not be read now.
+    #[error("`{id}` could not be read: {reason}")]
+    NotRead { id: QuestionId, reason: String },
     #[error("the daemon refused the answer, for a reason that this komrade does not know")]
     #[serde(other)]
     Unknown,

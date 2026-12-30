@@ -34,133 +34,22 @@ use komrade_workspaces::WorkspaceStores;
 ///
 /// ```
 /// use komrade_archive::ArchiveContext;
-/// use komrade_fleet::{DirectoryStore, FleetStores, PollingStore};
-/// use komrade_journal::{JournalStore, JournalStores};
-/// use komrade_questions::{QuestionStore, QuestionStores};
-/// use komrade_review::{ChangeMarksStore, KnownPullRequestsStore, ReviewStores};
-/// use komrade_session::{SessionStore, SessionStores, TokenKeyStore};
-/// use komrade_walkie_talkie::{MailStore, MailStores};
-/// use komrade_workspaces::{LayoutStore, WorkspaceStore, WorkspaceStores};
+/// use komrade_review::ReviewStores;
+/// use komrade_walkie_talkie::MailStores;
 ///
-/// /// The context of a daemon: the stores it was started with.
-/// struct Started<K, M, D, P, W, L, S, T, B, J, Q> {
-///     known_pull_requests: K,
-///     change_marks: M,
-///     directory: D,
-///     polling: P,
-///     workspaces: W,
-///     layouts: L,
-///     sessions: S,
-///     token_key: T,
-///     mail: B,
-///     journal: J,
-///     questions: Q,
+/// /// Whoever starts a daemon hands each feature the whole archive.
+/// fn start(archive: &impl ArchiveContext) {
+///     start_review(archive);
+///     start_mail(archive);
 /// }
 ///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: Send + Sync,
-///     P: Send + Sync, W: Send + Sync, L: Send + Sync, S: Send + Sync, T: Send + Sync, B: Send + Sync, J: Send + Sync, Q: Send + Sync> ReviewStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type KnownPullRequestsStore = K;
-///     type ChangeMarksStore = M;
-///
-///     fn known_pull_requests(&self) -> &K {
-///         &self.known_pull_requests
-///     }
-///
-///     fn change_marks(&self) -> &M {
-///         &self.change_marks
-///     }
+/// /// Review sees its own stores, and not those of the mail.
+/// fn start_review(stores: &impl ReviewStores) {
+///     let _marks = stores.change_marks();
 /// }
 ///
-/// impl<K: Send + Sync, M: Send + Sync, D: DirectoryStore,
-///     P: PollingStore, W: Send + Sync, L: Send + Sync, S: Send + Sync, T: Send + Sync, B: Send + Sync, J: Send + Sync, Q: Send + Sync> FleetStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type DirectoryStore = D;
-///     type PollingStore = P;
-///
-///     fn directory(&self) -> &D {
-///         &self.directory
-///     }
-///
-///     fn polling(&self) -> &P {
-///         &self.polling
-///     }
-/// }
-///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
-///     P: Send + Sync, W: WorkspaceStore, L: LayoutStore, S: Send + Sync, T: Send + Sync, B: Send + Sync, J: Send + Sync, Q: Send + Sync> WorkspaceStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type WorkspaceStore = W;
-///     type LayoutStore = L;
-///
-///     fn workspaces(&self) -> &W {
-///         &self.workspaces
-///     }
-///
-///     fn layouts(&self) -> &L {
-///         &self.layouts
-///     }
-/// }
-///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
-///     P: Send + Sync, W: Send + Sync, L: Send + Sync, S: SessionStore, T: TokenKeyStore, B: Send + Sync, J: Send + Sync, Q: Send + Sync> SessionStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type SessionStore = S;
-///     type TokenKeyStore = T;
-///
-///     fn sessions(&self) -> &S {
-///         &self.sessions
-///     }
-///
-///     fn token_key(&self) -> &T {
-///         &self.token_key
-///     }
-/// }
-///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
-///     P: Send + Sync, W: Send + Sync, L: Send + Sync, S: Send + Sync, T: Send + Sync, B: MailStore, J: Send + Sync, Q: Send + Sync> MailStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type MailStore = B;
-///
-///     fn mail(&self) -> &B {
-///         &self.mail
-///     }
-/// }
-///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
-///     P: Send + Sync, W: Send + Sync, L: Send + Sync, S: Send + Sync, T: Send + Sync, B: Send + Sync,
-///     J: JournalStore, Q: Send + Sync> JournalStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type JournalStore = J;
-///
-///     fn journal(&self) -> &J {
-///         &self.journal
-///     }
-/// }
-///
-/// impl<K: Send + Sync, M: Send + Sync, D: Send + Sync,
-///     P: Send + Sync, W: Send + Sync, L: Send + Sync, S: Send + Sync, T: Send + Sync, B: Send + Sync, J: Send + Sync,
-///     Q: QuestionStore> QuestionStores
-///     for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
-///     type QuestionStore = Q;
-///
-///     fn questions(&self) -> &Q {
-///         &self.questions
-///     }
-/// }
-///
-/// impl<K: KnownPullRequestsStore, M: ChangeMarksStore, D: DirectoryStore,
-///     P: PollingStore, W: WorkspaceStore, L: LayoutStore, S: SessionStore, T: TokenKeyStore, B: MailStore,
-///     J: JournalStore, Q: QuestionStore>
-///     ArchiveContext for Started<K, M, D, P, W, L, S, T, B, J, Q>
-/// {
+/// fn start_mail(stores: &impl MailStores) {
+///     let _mail = stores.mail();
 /// }
 /// ```
 pub trait ArchiveContext:

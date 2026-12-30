@@ -125,6 +125,12 @@
             "type": "command",
             "command": "\"$KOMRADE_BIN\" hook claude 2>/dev/null || true",
             "timeout": 2
+          },
+          {
+            "type": "command",
+            "command": "text=$(\"$KOMRADE_BIN\" hook claude --wakes 2>/dev/null) && [ -n \"$text\" ] || exit 0; printf '%s\\n' \"$text\" >&2; exit 2",
+            "asyncRewake": true,
+            "timeout": 604800
           }
         ]
       }

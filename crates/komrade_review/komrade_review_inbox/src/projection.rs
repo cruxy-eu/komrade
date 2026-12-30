@@ -108,13 +108,19 @@ impl InboxProjection {
             // How I stand with a change is on each row that names its branch, wherever that is.
             ReviewEvent::HeadFetched { .. }
             | ReviewEvent::ChangeRead { .. }
-            | ReviewEvent::ChangeMarkedUnread { .. } => self.stale = true,
+            | ReviewEvent::ChangeMarkedUnread { .. }
+            | ReviewEvent::ThreadsAnswered { .. } => self.stale = true,
             // A row names the pull request that merged its branch, or the one that was not merged.
             ReviewEvent::PullRequestMerged { .. }
             | ReviewEvent::MergeDescribed { .. }
             | ReviewEvent::UnmergedChanged { .. } => {
                 self.stale = true;
             }
+            // A row says how far I read a change, and not what in it is new or which files I viewed.
+            ReviewEvent::ChangeSeen { .. }
+            | ReviewEvent::ChangeMarkedUnseen { .. }
+            | ReviewEvent::FileViewed { .. }
+            | ReviewEvent::FileMarkedUnviewed { .. } => {}
             // The inbox says how current a forge is, and not what it was asked.
             ReviewEvent::ForgeAsked(_) => {}
         }

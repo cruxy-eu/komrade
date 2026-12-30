@@ -16,6 +16,7 @@ mod names;
 mod question;
 mod remote_url;
 mod repository;
+mod request;
 mod session;
 mod ticket;
 
@@ -39,5 +40,6 @@ pub use names::{
 pub use question::{QuestionId, QuestionIdError};
 pub use remote_url::{RemoteUrl, RemoteUrlError};
 pub use repository::{Repository, RepositoryError};
+pub use request::{RequestId, RequestIdError};
 pub use session::SessionId;
 pub use ticket::{TicketKey, TicketKeyError};

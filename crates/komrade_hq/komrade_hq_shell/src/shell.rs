@@ -19,7 +19,7 @@ use crate::tabs::{
     AllTabs, DragCommand, Failure, KeysGo, Loading, NewSession, OpenWorkspace, SessionName,
     SessionStart, StartAnswer, Tab, TabCommand, TabsEvent, TabsView,
 };
-use crate::toasts::{ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
+use crate::toasts::{Asks, ShownToast, Toast, ToastCommand, ToastId, ToastSubject, Toasts};
 use crate::words;
 
 /// A moment. Review writes its moments as the same type.
@@ -254,7 +254,7 @@ impl ShellCommand {
     fn is_about_what_the_tabs_show(&self) -> bool {
         match self {
             Self::Tabs(command) => command.is_about_what_is_in_sight(),
-            Self::Open(page) => *page == Page::NEW_TAB,
+            Self::Open(page) => [Page::NEW_TAB, Page::FILES].contains(page),
             Self::OpenNewTabIn(_) | Self::OpenSessionMenu { .. } | Self::AskToEnd => true,
             // No key drags, and the menu of a session has keys of its own.
             Self::Drag(_)
@@ -329,6 +329,16 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
     )
     .with_symbol(Symbol::New)
     .with_keys("⌘T", &["cmd-t"])
+    .in_fields_too(),
+    Named::new(
+        "Go to a file",
+        Group::GoTo,
+        Kind::Often,
+        ShellCommand::Open(Page::FILES),
+        Shell::has_files,
+    )
+    .with_symbol(Symbol::File)
+    .with_keys("⌘P", &["cmd-p"])
     .in_fields_too(),
     Named::new(
         "Go to its session",
@@ -601,6 +611,8 @@ pub enum ShellInput {
     Ended(Stream),
     /// The keys went to `focus`.
     Focused(Focus),
+    /// The field in the main area that had the keys is gone. They go to what is there, unless they are elsewhere by now.
+    FieldLeft,
     /// I went to a line of the list, which takes the keys out of the main area.
     WentToTheList,
     /// The main area is this large now.
@@ -667,6 +679,10 @@ pub enum ShellEffect {
     LookAt(Vec<ChangeRef>),
     /// Put `text` on the clipboard.
     Copy { text: String },
+    /// Go to what a toast about this says. Whoever said it knows where that is.
+    ShowWhatIsSaid(ToastSubject),
+    /// I took the toast about this away.
+    Dismissed(ToastSubject),
     /// Tell the features whose views the tabs show.
     Tell(TabsEvent),
     /// Another screen came to the front.
@@ -830,11 +846,13 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Command(ShellCommand::Toast { id, command }) => {
-                let copied = self.toasts.run(id, command, now);
-                copied
-                    .map(|text| ShellEffect::Copy { text })
-                    .into_iter()
-                    .collect()
+                let asks = self.toasts.run(id, command, now);
+                let asked = asks.map(|asks| match asks {
+                    Asks::Seen(about) => ShellEffect::Dismissed(about),
+                    Asks::Copy(text) => ShellEffect::Copy { text },
+                    Asks::Show(about) => ShellEffect::ShowWhatIsSaid(about),
+                });
+                asked.into_iter().collect()
             }
             ShellInput::Command(ShellCommand::Show(screen)) => self.show(screen),
             ShellInput::Command(ShellCommand::GoToOrLeave(screen)) => {
@@ -1032,6 +1050,11 @@ impl Shell {
             {
                 Vec::new()
             }
+            ShellInput::Command(ShellCommand::Open(page))
+                if page == Page::FILES && !self.has_files() =>
+            {
+                Vec::new()
+            }
             ShellInput::Command(ShellCommand::Open(page)) => {
                 match &self.over {
                     Over::Palette(palette) if *palette.page() == page => self.close(),
@@ -1184,6 +1207,20 @@ impl Shell {
                 self.put_the_keys(focus);
                 Vec::new()
             }
+            ShellInput::FieldLeft => {
+                let is_there = match self.over {
+                    Over::Nothing => self.focus,
+                    Over::Palette(_)
+                    | Over::SessionMenu(_)
+                    | Over::Keys
+                    | Over::Factories
+                    | Over::Dialog => self.beneath,
+                };
+                if is_there == Focus::TextInPlace {
+                    self.put_the_keys(self.focus_of_the_tab());
+                }
+                Vec::new()
+            }
             ShellInput::Looked(changes) => {
                 if changes == self.changes_looked_at() {
                     return Vec::new();
@@ -1229,6 +1266,11 @@ impl Shell {
 
     fn shows_tabs(&self) -> bool {
         !self.front.is_a_place()
+    }
+
+    /// Whether there is something open whose files I can go to.
+    fn has_files(&self) -> bool {
+        self.shows_tabs() && self.tabs.view().open.is_some()
     }
 
     fn uncovers_the_tabs(&mut self) {
@@ -1421,12 +1463,13 @@ impl Shell {
     }
 
     /// What the window shows of the palette over `offers`, everything that its page has now. A page with nothing left
-    /// in it closes.
+    /// in it closes. The files are only those that have the words I typed, so that none is left closes nothing.
     pub fn palette_over<C>(&mut self, offers: Vec<Offer<C>>) -> Option<PaletteView<C>> {
+        let has_files = self.has_files();
         let Over::Palette(palette) = &mut self.over else {
             return None;
         };
-        if offers.is_empty() {
+        if offers.is_empty() && !(has_files && *palette.page() == Page::FILES) {
             self.close();
             return None;
         }
@@ -1575,7 +1618,11 @@ impl Shell {
             Over::Palette(palette) if *palette.page() == Page::NEW_TAB => {
                 named(Focus::Commands).filter(|command| matches!(command, ShellCommand::Open(_)))
             }
-            Over::Palette(_) | Over::Dialog => None,
+            // The files close by their own key, which opens them from every other page too.
+            Over::Palette(_) => {
+                named(Focus::Commands).filter(|command| *command == ShellCommand::Open(Page::FILES))
+            }
+            Over::Dialog => None,
             Over::Keys if key == "escape" => Some(ShellCommand::ToggleKeys),
             Over::Factories if key == "escape" => Some(ShellCommand::ToggleFactories),
             Over::SessionMenu(_) if let Some(command) = MenuCommand::of_key(key) => {

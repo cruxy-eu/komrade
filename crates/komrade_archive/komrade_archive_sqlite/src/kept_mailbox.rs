@@ -1,7 +1,7 @@
 //! What the database keeps of a mailbox, as a document of its own, and how it is read back.
 
 use komrade_kernel::{Address, MessageId, SafehouseId};
-use komrade_walkie_talkie::{Entry, Handed, Holder, Mailbox, RequestId};
+use komrade_walkie_talkie::{Entry, Handed, Holder, Mailbox, RequestId, Wakes};
 use serde::{Deserialize, Serialize};
 
 use crate::kept_message::{KeptMessageError, read_writer, write_writer};
@@ -30,7 +30,16 @@ struct KeptEntry {
     from: Address,
     /// Whoever wrote it, as a message has it in its column.
     by: String,
+    /// Missing when it waits for the next turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wakes: Option<KeptWakes>,
     position: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptWakes {
+    AnIdleAgent,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,6 +55,10 @@ pub(crate) fn write(mailbox: &Mailbox) -> Result<String, KeptMailboxError> {
         safehouse: entry.safehouse.clone(),
         from: entry.from.clone(),
         by: write_writer(&entry.by),
+        wakes: match entry.wakes {
+            Wakes::AnIdleAgent => Some(KeptWakes::AnIdleAgent),
+            Wakes::Nobody => None,
+        },
         position: entry.position,
     });
     let checks = mailbox.checks().map(|handed| KeptCheck {
@@ -71,6 +84,10 @@ pub(crate) fn read(holder: Holder, document: &str) -> Result<Mailbox, KeptMailbo
             safehouse: entry.safehouse,
             from: entry.from,
             by: read_writer(&entry.by)?,
+            wakes: match entry.wakes {
+                Some(KeptWakes::AnIdleAgent) => Wakes::AnIdleAgent,
+                None => Wakes::Nobody,
+            },
             position: entry.position,
         })
     });
@@ -103,7 +120,7 @@ mod tests {
         r#"{"unread":[{"message":"msg-7f3a9c-813","safehouse":"sh-7f3a9c-813","#,
         r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":813},"#,
         r#"{"message":"msg-7f3a9c-815","safehouse":"sh-7f3a9c-815","#,
-        r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","position":815}],"#,
+        r#""from":"claude@kp/0.19/api","by":"session:a1b2c3d4","wakes":"an-idle-agent","position":815}],"#,
         r#""checks":[{"request":"r-0d4f7b12","messages":["msg-7f3a9c-809"]}]}"#
     );
 
@@ -116,9 +133,14 @@ mod tests {
             by: Writer::Session {
                 id: "a1b2c3d4".into(),
             },
+            wakes: Wakes::Nobody,
             position: number,
         };
-        let entries = vec![entry(813), entry(815)];
+        let reply = Entry {
+            wakes: Wakes::AnIdleAgent,
+            ..entry(815)
+        };
+        let entries = vec![entry(813), reply];
         let checks = vec![Handed {
             request: RequestId::new("r-0d4f7b12").unwrap(),
             messages: vec!["msg-7f3a9c-809".parse().unwrap()],
