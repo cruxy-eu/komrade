@@ -191,6 +191,7 @@ fn free(
         started_at,
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     }
 }
 

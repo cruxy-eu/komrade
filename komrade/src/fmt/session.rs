@@ -243,6 +243,7 @@ mod tests {
                     since: "2026-06-25T14:33:00Z".parse().unwrap(),
                 }),
                 conversation: None,
+                role: komrade_sessions_client::SessionRole::Other,
             }],
             checks: Checks::Shown,
             names: Names::Shown,

@@ -614,6 +614,7 @@ fn session(id: &str, name: &str, prompt: Option<&str>) -> Session {
         started_at: an_hour_ago(),
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     }
 }
 

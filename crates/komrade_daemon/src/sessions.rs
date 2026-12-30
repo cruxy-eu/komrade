@@ -14,14 +14,15 @@ use komrade_machine::attached::AttachedPty;
 use komrade_machine::{
     Caller, Client, Context, EndAllOpts, EndSessionError, KeptSession, Lobby, OpenSessionError,
     OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
-    RunningSession, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    RunningSession, SetMainSessionError, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
 };
 use komrade_session::{
     AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
-    ForgetSessionsError, FromTerminal, OpenSessionError as Refusal, OpenShellError as ShellRefusal,
-    OpenTerminalError as TerminalRefusal, OpenedShell, Place, ReadTerminalError,
-    RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _, SessionStoreError,
-    Sessions, Sizing, StartedBy, TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    ForgetSessionsError, FromTerminal, KnownMains, OpenSessionError as Refusal,
+    OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
+    ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
+    SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing, StartedBy,
+    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -78,6 +79,8 @@ pub struct MachineSessions<C: Context, K> {
     token_key: Option<TokenKey>,
     /// The features next to the sessions.
     mounted: Arc<Mounted>,
+    /// Held while I name a main session, so that whoever hears of it reads that one.
+    mains: Arc<Mutex<KnownMains>>,
 }
 
 /// The worktree that goes with its session now, in which none starts meanwhile.
@@ -257,6 +260,7 @@ impl<C: Context, K: Checkouts> MachineSessions<C, K> {
             komrade: None,
             token_key: None,
             mounted: Arc::default(),
+            mains: Arc::default(),
         }
     }
 
@@ -550,13 +554,22 @@ where
     type Attached = MachineTerminal;
 
     async fn list(&self) -> Result<SessionsSeen, ListSessionsError> {
-        let agents = Arc::clone(&self.agents);
+        let (agents, mains) = (Arc::clone(&self.agents), Arc::clone(&self.mains));
         let (seen, unkept) = self
             .carry_out(move |client| async move {
-                let sessions = client.sessions_now().await;
-                let mut seen = seen(&sessions.map_err(|error| ListSessionsError {
+                let not_listed = |error: SessionStoreError| ListSessionsError {
                     reason: error.reason,
-                })?);
+                };
+                let sessions = client.sessions_now().await.map_err(not_listed)?;
+                let kept = client.context().sessions().ids().await;
+                let mut addresses = sessions.addresses(kept.map_err(not_listed)?);
+                read_with(&mains, &client, &mut addresses).await;
+                let mut seen = seen(&sessions);
+                for session in &mut seen.sessions {
+                    if addresses.mains.values().any(|main| *main == session.id) {
+                        session.role = api::SessionRole::Main;
+                    }
+                }
                 let unkept = agents.of_all(&mut seen.sessions, now());
                 Ok((seen, unkept))
             })
@@ -569,7 +582,12 @@ where
     }
 
     async fn addresses(&self) -> Result<SessionAddresses, ListSessionsError> {
-        let kept = self.carry_out(|client| async move { client.addresses_kept().await });
+        let mains = Arc::clone(&self.mains);
+        let kept = self.carry_out(|client| async move {
+            let mut kept = client.addresses_kept().await?;
+            read_with(&mains, &client, &mut kept).await;
+            Ok::<_, SessionStoreError>(kept)
+        });
         let kept = kept.await.map_err(|reason| ListSessionsError { reason })?;
         let kept = kept.map_err(|error| ListSessionsError {
             reason: error.reason,
@@ -813,6 +831,33 @@ where
                 other => not_renamed(other.to_string()),
             })?;
         Ok(listed(&renamed.sessions, &renamed.session))
+    }
+
+    async fn set_main(&self, id: SessionId) -> Result<api::Session, api::SetMainSessionError> {
+        let not_saved = |reason| api::SetMainSessionError::NotSaved { reason };
+        let mains = Arc::clone(&self.mains);
+        self.change(|client| async move {
+            let mut mains = mains.lock().await;
+            let named = client.set_main_session(id).await?;
+            if let Some(address) = named.sessions.address_of(&named.session) {
+                mains.named(address.workspace, named.session.id.clone());
+            }
+            Ok(api::Session {
+                role: api::SessionRole::Main,
+                ..listed(&named.sessions, &named.session)
+            })
+        })
+        .await
+        .map_err(not_saved)?
+        .map_err(|error| match error {
+            SetMainSessionError::Refused {
+                error: MainRefusal::NotKnown { .. },
+            } => api::SetMainSessionError::UnknownSession,
+            SetMainSessionError::Refused {
+                error: MainRefusal::InNoWorkspace { .. },
+            } => api::SetMainSessionError::InNoWorkspace,
+            other => not_saved(other.to_string()),
+        })
     }
 
     async fn end(
@@ -1236,6 +1281,18 @@ fn caller_from(caller: Option<api::Caller>) -> Caller {
     })
 }
 
+/// Puts what is `known` of the main sessions into `addresses`, which were just read, and tells when others cannot be read
+/// than before.
+async fn read_with<C: Context>(
+    known: &Mutex<KnownMains>,
+    client: &Client<C>,
+    addresses: &mut komrade_session::SessionAddresses,
+) {
+    if let Some(event) = known.lock().await.read(addresses) {
+        client.context().tell(event);
+    }
+}
+
 /// What `sessions` say of the machine, in the words of the wire.
 fn seen(sessions: &Sessions) -> SessionsSeen {
     let mut listed: Vec<api::Session> = sessions
@@ -1371,6 +1428,7 @@ fn listed(sessions: &Sessions, session: &Session) -> api::Session {
         started_at: session.created_at,
         agent: None,
         conversation: session.conversation.as_ref().map(conversation_to),
+        role: api::SessionRole::Other,
     }
 }
 
@@ -1585,7 +1643,9 @@ pub(crate) mod tests {
     };
     use komrade_pty::PtyName;
     use komrade_pty::{MockPtyBackend, MockPtyCall};
-    use komrade_session::{Lobby, MemorySeat, SeatCall, Show, TerminalName};
+    use komrade_session::{
+        Lobby, MemorySeat, MemorySessionStore, SeatCall, SessionsEvent, Show, TerminalName,
+    };
     use komrade_session_files::SessionFiles;
     use komrade_workspaces::MemoryCheckouts;
 
@@ -1712,6 +1772,64 @@ pub(crate) mod tests {
         };
         let client = Arc::new(Client::new(context));
         MachineSessions::new(client, in_no_repository(), MemoryCheckouts::default())
+    }
+
+    #[tokio::test]
+    async fn the_main_session_is_the_one_i_named_and_stays_it_while_its_record_cannot_be_read() {
+        let in_workspace = |id: &str, first_agent_at| Session {
+            place: Place::Workspace {
+                workspace: "komrade/one".parse().unwrap(),
+            },
+            name: Some(name(id)),
+            first_agent_at,
+            ..Session::builder()
+                .id(id)
+                .path("/git/komrade/one")
+                .branch("")
+                .created_at(chrono::DateTime::UNIX_EPOCH)
+                .terminal(format!("komrade/one/{id}").as_str())
+                .build()
+        };
+        let agent = Some(chrono::DateTime::UNIX_EPOCH);
+        let kept =
+            MemorySessionStore::with([in_workspace("one", agent), in_workspace("two", None)]);
+        let (told, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let context = Sessions {
+            told: Some(told),
+            ..Sessions::kept_in(kept)
+        };
+        let nowhere: ClientIn<Sessions<MemorySessionStore>> =
+            Arc::new(|_| Err("no repository in this test".to_owned()));
+        let client = Arc::new(Client::new(context));
+        let sessions =
+            MachineSessions::new(Arc::clone(&client), nowhere, MemoryCheckouts::default());
+        let main = async || {
+            let mains = sessions.addresses().await.unwrap().mains;
+            let listed = sessions.list().await.unwrap().sessions;
+            let mut listed = listed.into_iter();
+            let listed = listed.find(|it| it.role == api::SessionRole::Main);
+            (mains.into_values().next(), listed.map(|it| it.id))
+        };
+        let both = |id: &str| (Some(SessionId::from(id)), Some(SessionId::from(id)));
+        assert_eq!(main().await, both("one"));
+
+        let named = sessions.set_main("two".into()).await.unwrap();
+        assert_eq!(named.role, api::SessionRole::Main);
+        assert_eq!(main().await, both("two"));
+        let event = events.try_recv().unwrap();
+        assert!(matches!(event, SessionsEvent::MainSessionNamed { .. }));
+
+        client.context().registry.make_unreadable("two".into());
+        assert_eq!(main().await, (Some("two".into()), None), "its mail waits");
+        assert_eq!(events.try_recv().unwrap(), SessionsEvent::RecordsReadable);
+        assert!(events.try_recv().is_err(), "it is told once");
+
+        sessions.set_main("one".into()).await.unwrap();
+        assert_eq!(main().await, both("one"));
+        assert_eq!(
+            sessions.set_main(unknown()).await,
+            Err(api::SetMainSessionError::UnknownSession)
+        );
     }
 
     /// Opening the session `id` in the client that I used last.
@@ -2639,6 +2757,7 @@ pub(crate) mod tests {
                 started_at: api::Timestamp::UNIX_EPOCH,
                 agent: None,
                 conversation: None,
+                role: komrade_sessions_api::SessionRole::Other,
             }]
         );
         assert_eq!(list.terminals, TerminalsSeen::Listed(Vec::new()));

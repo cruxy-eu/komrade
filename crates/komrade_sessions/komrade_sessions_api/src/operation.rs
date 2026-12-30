@@ -23,6 +23,7 @@ pub enum SessionsOperation {
     StartSessionInWorktree(StartSessionInWorktree),
     StartSessionWithAgent(StartSessionWithAgent),
     RenameSession(RenameSession),
+    SetMainSession(SetMainSession),
     EndSession(EndSession),
     EndSessionWithWorktree(EndSessionWithWorktree),
     PruneSessions(PruneSessions),
@@ -42,6 +43,7 @@ impl AnyOperation for SessionsOperation {
         StartSessionInWorktree::NAME,
         StartSessionWithAgent::NAME,
         RenameSession::NAME,
+        SetMainSession::NAME,
         EndSession::NAME,
         EndSessionWithWorktree::NAME,
         PruneSessions::NAME,
@@ -103,6 +105,22 @@ impl Operation for RenameSession {
     const NAME: &'static str = "rename-session";
     type Answer = Session;
     type Error = RenameSessionError;
+}
+
+/// `set-main-session`: name the session `id` the main one of its workspace, which gets the mail to that. It is refused to
+/// a session. Answered with the session as it is now.
+///
+/// `{ "operation": "set-main-session", "id": "a1b2c3d4" }`
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetMainSession {
+    pub id: SessionId,
+}
+
+impl Operation for SetMainSession {
+    type Feature = Sessions;
+    const NAME: &'static str = "set-main-session";
+    type Answer = Session;
+    type Error = SetMainSessionError;
 }
 
 /// `end-session`: end the session `id`, with what runs in it. Its directory stays.
@@ -334,6 +352,24 @@ pub enum RenameSessionError {
     /// tmux did not rename its tmux session, or the session could not be kept. It has the name it had.
     #[error("the session was not renamed: {reason}")]
     NotRenamed { reason: String },
+}
+
+/// Why a session was not named the main one of its workspace.
+///
+/// With `serde`: `{ "error": "in-no-workspace" }`.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
+#[serde(tag = "error", rename_all = "kebab-case")]
+pub enum SetMainSessionError {
+    #[error("the user alone names the main session of a workspace")]
+    NotYours,
+    /// No session of this machine has that ID.
+    #[error("no session has that ID")]
+    UnknownSession,
+    #[error("the session is in no workspace")]
+    InNoWorkspace,
+    /// The main session is the one that it was.
+    #[error("the session was not named the main one: {reason}")]
+    NotSaved { reason: String },
 }
 
 /// Why a session did not end.

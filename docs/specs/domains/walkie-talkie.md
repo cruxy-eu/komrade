@@ -127,7 +127,7 @@ Each has one, and an address is what they are called now.
 - **When another session becomes the main one, that one reads it from then on.**
   What the one before read does not come again.
   It no longer lists or reads the safehouses of the workspace, but for those that it wrote in.
-- **What nobody read stays with a session that may be the main one again**: one whose record cannot be read, or that has no address now.
+- **What nobody read stays with a session that may be the main one again**: one whose record cannot be read, which stays the main one meanwhile, or one that has no address now.
 - **Nobody is handed what they wrote themselves**, by a check, a wait or a hook.
   A session that wrote to its workspace and then became the main one there leaves that to the next one, and its list shows it as sent.
 - **A mailbox belongs to its workspace, and not to the address of it.**
@@ -616,7 +616,7 @@ An agent that works is handed its mail by its hooks, at a tool boundary and with
 | `safehouses` | Whole. I also list those of any other address: the mail of everybody who had it, and all that whoever has it now holds. An address that is gone still has its mail. By a scope, such as a workspace, I list each safehouse with a message in it, and what is unread there is what is unread for me. |
 | `read` | Whole. I read every safehouse, because every address of this daemon is mine. |
 | The live state | My own mailbox: how much is unread, and each safehouse with something unread, with the 50 newest of the others, by their subjects and the first 200 characters of their last message. It is worked out again only after a request that changed something of it. A session that follows it is refused. HQ shows it as [the list of the Walkie Talkie](hq.md#the-safehouses-in-a-list). |
-| Mail to a workspace | Whole: its main session gets it. That is the one that was started first, of the sessions there that an agent ran in; I cannot name another yet. |
+| Mail to a workspace | Whole: its [main session](sessions.md#session) gets it, the one that I named, or else the first one there that an agent ran in. |
 | `reply` | Whole. |
 | `wait-for-mail` | Whole, as `--wait` of `send` and `check`. |
 | `messages`, and its stream | Whole, as `komrade radio listen`, and in HQ as the messages of [the safehouse that is open](hq.md#reading-a-safehouse). |

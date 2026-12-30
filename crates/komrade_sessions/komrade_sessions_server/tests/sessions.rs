@@ -17,11 +17,11 @@ use komrade_sessions_client::{
     Lobby, OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError,
     Pruned, ReadTerminal, ReadTerminalError, Received, RenameSession, RenameSessionError,
     ReportAgent, ReportAgentError, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionName, SessionsClient, Sizing, Speaker, StartSession,
-    StartSessionError, StartShell, StartShellError, StartTerminal, StartTerminalError, StartedBy,
-    StartedShell, StartedTerminal, StreamMessage, SubjectStreamError, Terminal, TerminalEnd,
-    TerminalName, TerminalOf, TerminalOutcome, TerminalSize, TerminalState, TerminalView,
-    Timestamp, Window,
+    SessionListChange, SessionName, SessionRole, SessionsClient, SetMainSession,
+    SetMainSessionError, Sizing, Speaker, StartSession, StartSessionError, StartShell,
+    StartShellError, StartTerminal, StartTerminalError, StartedBy, StartedShell, StartedTerminal,
+    StreamMessage, SubjectStreamError, Terminal, TerminalEnd, TerminalName, TerminalOf,
+    TerminalOutcome, TerminalSize, TerminalState, TerminalView, Timestamp, Window,
 };
 use komrade_sessions_server::{
     AttachedTerminal, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses,
@@ -48,6 +48,7 @@ fn session(id: &str, name: &str) -> Session {
         started_at: Timestamp::UNIX_EPOCH,
         agent: None,
         conversation: None,
+        role: komrade_sessions_client::SessionRole::Other,
     }
 }
 
@@ -296,6 +297,18 @@ impl SessionsContext for Told {
             .ok_or(RenameSessionError::UnknownSession)?;
         let session = Session {
             name: rename.name.as_str().to_owned(),
+            ..held
+        };
+        self.change(SessionListChange::SessionChanged {
+            session: Box::new(session.clone()),
+        });
+        Ok(session)
+    }
+
+    async fn set_main(&self, id: SessionId) -> Result<Session, SetMainSessionError> {
+        let held = self.find(&id).ok_or(SetMainSessionError::UnknownSession)?;
+        let session = Session {
+            role: SessionRole::Main,
             ..held
         };
         self.change(SessionListChange::SessionChanged {
@@ -555,6 +568,10 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
         })
         .await
         .unwrap();
+    let named = client.set_main_session(SetMainSession { id: id() });
+    let named = named.await.unwrap();
+    let not_named = client.set_main_session(SetMainSession { id: unknown() });
+    let not_named = not_named.await.unwrap();
     let ended = client
         .end_session(EndSession {
             id: id(),
@@ -575,6 +592,8 @@ async fn each_operation_asks_the_context_and_answers_what_it_did_or_why_not() {
     assert_eq!(started, Ok(session(OTHER, "notes")));
     assert_eq!(renamed.unwrap().name, "two");
     assert_eq!(not_renamed, Err(RenameSessionError::UnknownSession));
+    assert_eq!(named.unwrap().role, SessionRole::Main);
+    assert_eq!(not_named, Err(SetMainSessionError::UnknownSession));
     assert_eq!(ended.unwrap().name, "two");
     assert_eq!(not_ended, Err(EndSessionError::UnknownSession));
     served.server.stop().await;

@@ -200,6 +200,7 @@ enum KeptKind {
     WorkspaceWithdrawn,
     SessionStarted,
     SessionEnded,
+    MainSessionNamed,
     SessionStatusChanged {
         #[serde(with = "KeptAgentStatus")]
         from: AgentStatus,

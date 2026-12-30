@@ -1016,6 +1016,7 @@ fn the_conversation_of_a_session_is_kept_with_it_when_it_is_another_one() {
     };
     let kept = Session {
         conversation: Some(conversation.clone()),
+        first_agent_at: Some(now()),
         ..plain
     };
 

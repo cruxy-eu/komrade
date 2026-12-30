@@ -92,6 +92,8 @@ pub fn read(text: &str) -> Result<Session, KeptError> {
         name: kept.name.and_then(|name| SessionName::new(&name).ok()),
         owner: kept.owner.map(Owner::from),
         conversation: None,
+        first_agent_at: None,
+        main_since: None,
     })
 }
 

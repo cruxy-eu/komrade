@@ -138,6 +138,12 @@ pub(crate) const STEPS: &[Step] = &[
         // from before reads that document too, and would write it back without them.
         statements: &[],
     },
+    Step {
+        version: 18,
+        // A session says when its first agent ran and when I named it the main one, in the document it had. A build from
+        // before would write that document back without them. The journal has an entry of its own for the second.
+        statements: &[],
+    },
 ];
 
 /// The version that has the sessions. The step to it also takes over those that were kept in files before, in the same

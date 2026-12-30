@@ -11,12 +11,12 @@ use komrade_sessions_api::{
     Place, PruneSessions, PruneSessionsError, Pruned, ReadTerminal, ReadTerminalError,
     RenameSession, RenameSessionError, ReportAgent, ReportAgentError, Reported, Screen, Session,
     SessionList, SessionListChange, SessionTerminal, SessionTerminalName, SessionToken,
-    SessionsOperation, Sizing, Speaker, StartSession, StartSessionError, StartSessionInWorktree,
-    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
-    StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError,
-    TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd, TerminalName, TerminalOf,
-    TerminalOutcome, TerminalSize, TerminalSizeError, TerminalState, TerminalView, WhoAmI, Window,
-    WorkToLose,
+    SessionsOperation, SetMainSession, SetMainSessionError, Sizing, Speaker, StartSession,
+    StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
+    TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
+    TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError,
+    TerminalState, TerminalView, WhoAmI, Window, WorkToLose,
 };
 use serde_json::json;
 
@@ -29,6 +29,7 @@ fn name(operation: &SessionsOperation) -> &'static str {
         SessionsOperation::StartSessionInWorktree(_) => StartSessionInWorktree::NAME,
         SessionsOperation::StartSessionWithAgent(_) => StartSessionWithAgent::NAME,
         SessionsOperation::RenameSession(_) => RenameSession::NAME,
+        SessionsOperation::SetMainSession(_) => SetMainSession::NAME,
         SessionsOperation::EndSession(_) => EndSession::NAME,
         SessionsOperation::EndSessionWithWorktree(_) => EndSessionWithWorktree::NAME,
         SessionsOperation::PruneSessions(_) => PruneSessions::NAME,
@@ -103,6 +104,10 @@ fn every_operation_reads_as_its_variant_and_every_variant_is_named() {
                 id: id(),
                 name: name_of("login"),
             })),
+        ),
+        (
+            SetMainSession::NAME,
+            serde_json::to_string(&OperationRequest::new(&SetMainSession { id: id() })),
         ),
         (
             EndSession::NAME,
@@ -396,6 +401,11 @@ fn rename_session_and_end_session_name_the_session_by_its_id() {
         serde_json::to_value(OperationRequest::new(&end)).unwrap(),
         json!({ "operation": "end-session", "id": SESSION })
     );
+    let id = SessionId::from(SESSION);
+    assert_eq!(
+        serde_json::to_value(OperationRequest::new(&SetMainSession { id })).unwrap(),
+        json!({ "operation": "set-main-session", "id": SESSION })
+    );
 }
 
 #[test]
@@ -573,6 +583,17 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
     is_written_as(
         RenameSessionError::NotRenamed { reason: reason() },
         json!({ "error": "not-renamed", "reason": "no server" }),
+    );
+    for (error, name) in [
+        (SetMainSessionError::NotYours, "not-yours"),
+        (SetMainSessionError::UnknownSession, "unknown-session"),
+        (SetMainSessionError::InNoWorkspace, "in-no-workspace"),
+    ] {
+        is_written_as(error, json!({ "error": name }));
+    }
+    is_written_as(
+        SetMainSessionError::NotSaved { reason: reason() },
+        json!({ "error": "not-saved", "reason": "no server" }),
     );
     is_written_as(
         EndSessionError::UnknownSession,
@@ -765,6 +786,7 @@ fn list() -> SessionList {
                     cli: AgentCli::Claude,
                     id: "7c41e0b2".to_owned(),
                 }),
+                role: komrade_sessions_api::SessionRole::Main,
             },
             Session {
                 id: SessionId::from("e5f6a7b8"),
@@ -778,6 +800,7 @@ fn list() -> SessionList {
                 started_at: "2026-12-22T17:00:00Z".parse().unwrap(),
                 agent: None,
                 conversation: None,
+                role: komrade_sessions_api::SessionRole::Other,
             },
         ],
         terminals: vec![Terminal {
@@ -820,6 +843,7 @@ fn the_list_says_where_each_session_lives_what_it_is_called_and_how_its_terminal
                         "since": "2026-12-23T09:20:00Z",
                     },
                     "conversation": { "cli": "claude", "id": "7c41e0b2" },
+                    "role": "main",
                 },
                 {
                     "id": "e5f6a7b8",

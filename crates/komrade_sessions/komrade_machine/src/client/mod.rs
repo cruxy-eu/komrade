@@ -26,7 +26,7 @@ mod handed;
 use handed::Places;
 pub use handed::{
     ChangedSession, EndAllError, EndAllOpts, EndSessionError, KeepPlacesError, RenameSessionError,
-    StartInDirectoryError, StartInDirectoryOpts,
+    SetMainSessionError, StartInDirectoryError, StartInDirectoryOpts,
 };
 
 mod open;
@@ -296,6 +296,14 @@ impl<C: Context> Client<C> {
         name: komrade_session::SessionName,
     ) -> std::result::Result<ChangedSession, RenameSessionError> {
         handed::rename(&self.context, self.places(), id, name).await
+    }
+
+    /// Name a session the main one of its workspace.
+    pub async fn set_main_session(
+        &self,
+        id: komrade_session::SessionId,
+    ) -> std::result::Result<ChangedSession, SetMainSessionError> {
+        handed::set_main(&self.context, self.places(), id).await
     }
 
     /// End a session and what runs in it. Its directory stays, also when it is a worktree that was made for it:

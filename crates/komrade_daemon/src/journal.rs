@@ -104,7 +104,14 @@ impl Entries {
                 had_started.then(|| about_session(actor, session, address, Kind::SessionEnded))
             }
             // Which conversation it is in, and which address it has now, are states of a session that goes on.
-            SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => None,
+            SessionsEvent::ConversationKept { .. }
+            | SessionsEvent::SessionsPlaced { .. }
+            | SessionsEvent::RecordsReadable => None,
+            SessionsEvent::MainSessionNamed { session, address } => {
+                let address = Some(address.clone());
+                let kind = Kind::MainSessionNamed;
+                Some(about_session(Some(Actor::Me), session, &address, kind))
+            }
             SessionsEvent::SessionStatusChanged {
                 session,
                 address,
@@ -701,6 +708,7 @@ mod tests {
             assert_eq!(kind(FeatureEvent::Review(event)), None);
         }
         let of_sessions = [
+            SessionsEvent::RecordsReadable,
             SessionsEvent::ConversationKept {
                 id: "a1b2c3d4".into(),
             },
@@ -847,6 +855,27 @@ mod tests {
                 assert_eq!(entry(event).unwrap().actor, actor);
             }
         }
+    }
+
+    #[test]
+    fn that_i_named_a_main_session_is_an_entry_of_mine() {
+        let address: SessionAddress = "claude@kp/api".parse().unwrap();
+        let named = SessionsEvent::MainSessionNamed {
+            session: session("a1b2c3d4"),
+            address: address.clone(),
+        };
+        let expected = Happened {
+            actor: Some(Actor::Me),
+            subject: Some(Subject::Session {
+                id: "a1b2c3d4".into(),
+                address: Some(address),
+            }),
+            kind: Kind::MainSessionNamed,
+        };
+        assert_eq!(
+            entry(FeatureEvent::Sessions(Box::new(named))),
+            Some(expected)
+        );
     }
 
     #[test]

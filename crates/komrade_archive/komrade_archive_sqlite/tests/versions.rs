@@ -21,6 +21,8 @@ use turso::{Builder, Connection};
 /// schema is a new line here, and no test needs to know of it.
 const BACK_FROM: &[(i64, &[&str])] = &[
     // It says that a document may hold more.
+    (18, &[]),
+    // The same.
     (15, &[]),
     // It changed nothing that is there.
     (14, &[]),

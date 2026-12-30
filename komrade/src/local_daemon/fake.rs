@@ -17,10 +17,10 @@ use komrade_review_api::{
 use komrade_sessions_api::{
     EndSession, EndSessionError, EndSessionWithWorktree, OpenTerminal, Opened, Place, ReadTerminal,
     RenameSession, ReportAgent, Reported, Screen, Session, SessionId, SessionList,
-    SessionListChange, SessionToken, Sessions, SessionsOperation, StartSession, StartSessionError,
-    StartSessionInWorktree, StartSessionWithAgent, StartTerminal, StartedTerminal, TakeAgentStart,
-    TakeAgentStartError, TakeSessionToken, TerminalOf, TerminalOutcome, TerminalState, Timestamp,
-    WhoAmI, WorkToLose,
+    SessionListChange, SessionRole, SessionToken, Sessions, SessionsOperation, SetMainSession,
+    StartSession, StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartTerminal,
+    StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken, TerminalOf,
+    TerminalOutcome, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
 use komrade_walkie_talkie_api::{
     Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
@@ -59,6 +59,7 @@ pub fn session_in(place: Place) -> Session {
         started_at: Timestamp::UNIX_EPOCH,
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     }
 }
 
@@ -281,6 +282,13 @@ impl FeatureServer for FakeSessions {
                 Reply::of::<RenameSession>(Ok(Session {
                     name: rename.name.to_string(),
                     ..of(&rename.id)
+                }))
+            }
+            SessionsOperation::SetMainSession(set) => {
+                self.0.ask(format!("name `{}` the main session", set.id));
+                Reply::of::<SetMainSession>(Ok(Session {
+                    role: SessionRole::Main,
+                    ..of(&set.id)
                 }))
             }
             SessionsOperation::ReadTerminal(read) => {

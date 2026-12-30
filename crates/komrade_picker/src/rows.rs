@@ -623,6 +623,7 @@ mod tests {
             started_at: Default::default(),
             agent: None,
             conversation: None,
+            role: komrade_sessions_api::SessionRole::Other,
         })
     }
 

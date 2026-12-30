@@ -15,6 +15,7 @@
 mod agent_is;
 mod contracts;
 mod lobby;
+mod mains;
 mod matcher;
 #[cfg(feature = "memory")]
 mod memory;
@@ -39,6 +40,7 @@ pub use contracts::{
 pub use komrade_agent_status::{AgentStatusChange, Conversation};
 pub use komrade_kernel::{AskedBy, SessionId, SessionName, WorkspaceAddress};
 pub use lobby::{Bulletin, Lobby, Shift};
+pub use mains::KnownMains;
 pub use matcher::SessionMatch;
 #[cfg(feature = "memory")]
 pub use memory::{
@@ -55,8 +57,8 @@ pub use sessions::{
     FindSessionError, ForgetSessionsError, FoundTerminal, Input, KeepConversationError,
     KeepPlacesError, LiveTerminals, OpenSessionError, OpenShellError, OpenTerminalError, Opened,
     OpenedShell, OrphanSessionError, Output, PlaceNotKept, RefusedRequest, RenameSessionError,
-    Request, SessionAddresses, Sessions, SessionsEvent, Sight, StartSession, StartSessionError,
-    TerminalState, Ticket,
+    Request, SessionAddresses, Sessions, SessionsEvent, SetMainSessionError, Sight, StartSession,
+    StartSessionError, TerminalState, Ticket,
 };
 pub use terminal::TerminalName;
 pub use token::{TokenKey, TokenRefused, proven_by};

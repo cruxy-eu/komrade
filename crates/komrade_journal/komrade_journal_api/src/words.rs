@@ -101,6 +101,7 @@ where
         Kind::WorkspaceWithdrawn => format!("{it} was taken back: its worktrees were not made"),
         Kind::SessionStarted => format!("{it} started{}", no_address(subject)),
         Kind::SessionEnded => format!("{it} ended{}", no_address(subject)),
+        Kind::MainSessionNamed => format!("{it} is the main session of its workspace"),
         // What it was before is in the JSON alone. The words are those of a card in HQ.
         Kind::SessionStatusChanged { to, became_at, .. } => {
             let became = match to {
