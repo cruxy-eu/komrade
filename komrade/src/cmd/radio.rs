@@ -1112,7 +1112,7 @@ mod tests {
         KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo};
+    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo, WAITS_WITHIN};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
@@ -1929,7 +1929,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_daemon_that_answers_a_wait_after_20_seconds_is_not_taken_for_one_that_gives_no_answer()
+    async fn a_daemon_that_holds_a_wait_as_long_as_it_may_is_not_taken_for_one_that_gives_no_answer()
      {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
@@ -1943,7 +1943,7 @@ mod tests {
         let waited = waited.wait_for_mail(&wait).await;
 
         assert!(matches!(waited, Err(Unsent::Unanswered { .. })));
-        assert!(began.elapsed() > Duration::from_secs(20));
+        assert!(began.elapsed() > WAITS_WITHIN);
     }
 
     #[tokio::test]

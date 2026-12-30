@@ -399,8 +399,8 @@ pub enum Writer {
 ///
 /// `{ "operation": "wait-for-mail", "replies_to": "msg-7f3a9c-820" }`
 ///
-/// It is answered once there is some, or with none after 20 seconds, which is sooner than a client gives up. Whoever
-/// waits longer asks again.
+/// It is answered once there is some, or with none after [`WAITS_WITHIN`](crate::WAITS_WITHIN), which is sooner than a
+/// client gives up. Whoever waits longer asks again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitForMail {
     /// The message of whoever asks to which a reply is waited for. Without it, anything unread is.

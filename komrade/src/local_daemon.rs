@@ -16,7 +16,7 @@ use komrade_machine::prelude::*;
 use komrade_questions_client::QuestionsClient;
 use komrade_review_client::{Inbox, Review, ReviewClient};
 use komrade_sessions_client::{SessionList, SessionsClient, Token};
-use komrade_walkie_talkie_client::WalkieTalkieClient;
+use komrade_walkie_talkie_client::{WAITS_WITHIN, WalkieTalkieClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
 use crate::error::CmdError;
@@ -78,6 +78,9 @@ const WORKTREES_TIMEOUT: Duration = Duration::from_hours(1);
 /// How long one try to send or to read mail may take. A command makes three, and an agent waits half a minute at most.
 const MAIL_TIMEOUT: Duration = Duration::from_secs(9);
 
+/// How long a request that waits for mail may take: as long as the daemon holds it, and the time to answer.
+const MAIL_WAIT_TIMEOUT: Duration = WAITS_WITHIN.saturating_add(Duration::from_secs(10));
+
 /// How long an open stream may bring nothing, not even the ping that a daemon sends every fifteen seconds, before the
 /// daemon counts as one that hangs.
 const SILENCE_LIMIT: Duration = Duration::from_secs(45);
@@ -90,6 +93,8 @@ pub struct ControlPlane {
     patient: ControlClient,
     /// Gives up early, because what it asks can be asked again.
     impatient: ControlClient,
+    /// Gives the daemon the time that it holds a request that waits for mail.
+    waiting: ControlClient,
     socket: PathBuf,
 }
 
@@ -122,11 +127,17 @@ impl ControlPlane {
             ..configuration.clone()
         })
         .or_raise(failed)?;
+        let waiting = ControlClient::new(ControlClientConfiguration {
+            request_timeout: MAIL_WAIT_TIMEOUT,
+            ..configuration.clone()
+        })
+        .or_raise(failed)?;
         let control = ControlClient::new(configuration).or_raise(failed)?;
         Ok(Self {
             control,
             patient,
             impatient,
+            waiting,
             socket,
         })
     }
@@ -160,9 +171,9 @@ impl ControlPlane {
         WalkieTalkieClient::new(self.impatient.clone())
     }
 
-    /// The mail, for whoever waits for some: the daemon answers such a request after 20 seconds when none came.
+    /// The mail, for whoever waits for some.
     pub fn walkie_talkie_that_waits(&self) -> WalkieTalkieClient {
-        WalkieTalkieClient::new(self.control.clone())
+        WalkieTalkieClient::new(self.waiting.clone())
     }
 
     /// Where the daemon listens.

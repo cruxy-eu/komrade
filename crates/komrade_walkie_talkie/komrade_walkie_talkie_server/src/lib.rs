@@ -48,7 +48,8 @@ use komrade_walkie_talkie::{
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
-    Messages, MyMail, MyMailChange, Newest, NewestChange, Scope, WalkieTalkieOperation,
+    Messages, MyMail, MyMailChange, Newest, NewestChange, Scope, WAITS_WITHIN,
+    WalkieTalkieOperation,
 };
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -71,9 +72,9 @@ pub trait WalkieTalkieContext: Send + Sync + 'static {
         MailConfig::default()
     }
 
-    /// How long one request waits for mail at most. A client asks again, and gives up a request after 30 seconds.
+    /// How long one request waits for mail at most, which is no longer than [`WAITS_WITHIN`]. A client asks again.
     fn waits_within(&self) -> Duration {
-        Duration::from_secs(20)
+        WAITS_WITHIN
     }
 }
 
