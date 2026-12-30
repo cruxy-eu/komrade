@@ -1410,13 +1410,22 @@ impl Hq {
                 Routed::Shell(ShellInput::Heard(Stream::Change(change.clone()))),
                 Routed::Change(ChangeInput::Content { change, message }),
             ],
-            Input::ChangeRefused { change, refusal } => vec![Routed::Shell(ShellInput::Refused {
-                stream: Stream::Change(change),
-                refusal,
-            })],
-            Input::ChangeEnded { change } => {
-                vec![Routed::Shell(ShellInput::Ended(Stream::Change(change)))]
-            }
+            // One that was open ends with a refusal too, when review does not know its change any more.
+            Input::ChangeRefused { change, refusal } => vec![
+                Routed::Change(ChangeInput::StreamEnded {
+                    change: change.clone(),
+                }),
+                Routed::Shell(ShellInput::Refused {
+                    stream: Stream::Change(change),
+                    refusal,
+                }),
+            ],
+            Input::ChangeEnded { change } => vec![
+                Routed::Change(ChangeInput::StreamEnded {
+                    change: change.clone(),
+                }),
+                Routed::Shell(ShellInput::Ended(Stream::Change(change))),
+            ],
             Input::Files { worktree, message } => {
                 vec![Routed::Change(ChangeInput::Files { worktree, message })]
             }

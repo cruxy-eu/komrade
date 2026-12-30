@@ -176,6 +176,8 @@ pub enum ChangeInput {
     CodeResized { columns: u32 },
     /// This head counts as unread from now on: the streams of the changes are followed with it.
     Counted(UnreadCounts),
+    /// The stream of this change ended, or did not open. Until it says something again, nobody knows how the change stands.
+    StreamEnded { change: ChangeRef },
     /// I look for a file by these words, or no longer by any. All that comes of it is in [`ChangeState::found`]: what else
     /// the window shows stays as it is until I choose a file.
     LooksFor(Option<String>),
@@ -355,6 +357,7 @@ impl ChangeInput {
             | Self::CodeLeft
             | Self::CodeResized { .. }
             | Self::Counted(_)
+            | Self::StreamEnded { .. }
             | Self::LooksFor(_) => SelectedBy::Itself,
         }
     }
@@ -538,11 +541,11 @@ struct Held {
 /// How old what is held of a change is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum HeldIs {
-    /// From before I came to the change, if anything is held at all. Its stream ended as I left it, so what happened to
-    /// the change since is not in it.
+    /// From a stream that ended, if anything is held at all: I left the change, the daemon went away, or the other head
+    /// counts now. What happened to the change since is not in it.
     #[default]
     FromBefore,
-    /// Said by the stream that opened as I came to it.
+    /// Said by the stream that is open.
     Current,
 }
 
@@ -982,7 +985,8 @@ impl ChangeState {
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
             | ChangeInput::Gone(_)
-            | ChangeInput::Counted(_) => KeysAre::MyWords,
+            | ChangeInput::Counted(_)
+            | ChangeInput::StreamEnded { .. } => KeysAre::MyWords,
             // The row that I am at has other changes now, as when another branch of its stack was pushed.
             ChangeInput::Show {
                 subject,
@@ -1136,7 +1140,19 @@ impl ChangeState {
                 self.keeping_the_layout(|change| change.code_columns = Some(columns));
                 self.select_what_i_write_on();
             }
-            ChangeInput::Counted(counting) => self.counting = counting,
+            // Each stream opens anew, and says how I stand with the other head.
+            ChangeInput::Counted(counting) if counting != self.counting => {
+                self.counting = counting;
+                for held in self.held.values_mut() {
+                    held.is = HeldIs::FromBefore;
+                }
+            }
+            ChangeInput::Counted(_) => {}
+            ChangeInput::StreamEnded { change } => {
+                if let Some(held) = self.held.get_mut(&change) {
+                    held.is = HeldIs::FromBefore;
+                }
+            }
             ChangeInput::LooksFor(query) => {
                 self.looks_for = query.as_deref().map(Words::of);
                 self.renew_the_side();
@@ -1453,11 +1469,17 @@ impl ChangeState {
     /// The changes I opened, each read up to its head, once its stream says how I stand with it: what is held from before
     /// may name an older head, or say that I read a change that has new commits.
     /// A change that is read already, or has no head to read, is read by opening it too: nothing is said then.
-    /// While I cannot see it, none is read.
+    /// While I cannot see it, none is read. One that I left before its stream spoke is opened anew when I come back to it.
     fn read_on_opening(&mut self) -> Vec<ChangeEvent> {
         let mut events = Vec::new();
         if !self.is_in_sight() {
             return events;
+        }
+        let (on, in_sight) = (&self.on, &self.in_sight);
+        let is_left =
+            |change: &ChangeRef| on.as_ref() != Some(change) && !in_sight.contains(change);
+        for left in self.opening.extract_if(.., is_left) {
+            self.opened.remove(&left);
         }
         let (held, counting) = (&self.held, self.counting);
         self.opening.retain(|change| {
