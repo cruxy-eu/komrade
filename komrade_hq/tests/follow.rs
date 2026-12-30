@@ -259,6 +259,23 @@ fn held_head() -> MemoryHead {
     }
 }
 
+/// Follows the daemon that listens on `socket`, and tries again at once.
+fn at_once(socket: &Path) -> FollowConfiguration {
+    FollowConfiguration {
+        first_wait: Duration::from_millis(1),
+        longest_wait: Duration::from_millis(1),
+        ..FollowConfiguration::new(socket)
+    }
+}
+
+/// The same, for which a daemon hangs that says nothing for a moment: the one of a test pings every 15 seconds.
+fn soon_silent(socket: &Path) -> FollowConfiguration {
+    FollowConfiguration {
+        silence_limit: Duration::from_millis(500),
+        ..at_once(socket)
+    }
+}
+
 /// The state of a window with the tasks that reach review for it, joined as the window joins them.
 struct App {
     hq: Hq,
@@ -269,11 +286,10 @@ struct App {
 impl App {
     /// An app whose window just opened, for the daemon that listens on `socket`. It tries again at once.
     fn open(socket: &Path) -> Self {
-        let configuration = FollowConfiguration {
-            first_wait: Duration::from_millis(1),
-            longest_wait: Duration::from_millis(1),
-            ..FollowConfiguration::new(socket)
-        };
+        Self::follow(at_once(socket))
+    }
+
+    fn follow(configuration: FollowConfiguration) -> Self {
         let (effects, inputs) = follow::start(configuration).unwrap();
         let mut app = Self {
             hq: Hq::new(),
@@ -340,6 +356,21 @@ async fn the_app_says_that_no_daemon_answers_and_goes_live_when_one_starts() {
     assert_eq!(view.connection, Connection::Live);
     assert_eq!(selected(&view), Some("one"));
 
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_daemon_that_says_nothing_with_its_socket_open_is_not_live_and_is_followed_again() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let rows = MemoryRows::new(stated(vec![row("one")]));
+    let server = serve(&socket, FIRST_RUN, &rows, &MemoryFeed::silent(forge()));
+    let mut app = App::follow(soon_silent(&socket));
+    app.until(|view| view.connection == Connection::Live).await;
+
+    let view = app.until(|view| view.connection != Connection::Live).await;
+    assert_eq!(titles(&view), ["one"], "it keeps what it held");
+    app.until(|view| view.connection == Connection::Live).await;
     server.stop().await;
 }
 
@@ -2337,6 +2368,44 @@ async fn the_files_of_a_worktree_are_asked_for_again_until_the_daemon_knows_it()
         panic!("a stream starts with a snapshot");
     };
     assert!(matches!(snapshot.state, FileList::Listed { .. }));
+    server.stop().await;
+}
+
+/// The files travel over the client that waits long for an answer, as the layouts do.
+#[tokio::test]
+async fn the_files_of_a_worktree_are_followed_again_when_the_daemon_says_nothing() {
+    let dir = TempDir::new().unwrap();
+    let socket = dir.path().join("daemon.sock");
+    let (made, _) = tokio::sync::mpsc::unbounded_channel();
+    let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
+    let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+    let workspaces = Making {
+        proposed,
+        made,
+        was_asked: false.into(),
+        changes: Publisher::new(),
+    };
+    plane.mount(workspaces).unwrap();
+    let files = Listing {
+        was_asked: true.into(),
+        changes: SubjectPublisher::new(),
+    };
+    plane.mount_subject(files).unwrap();
+    let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+    let (effects, mut inputs) = follow::start(soon_silent(&socket)).unwrap();
+    let worktrees = vec!["/work/one".to_owned()];
+    effects.run(Effect::FollowFiles { worktrees });
+
+    let twice = async {
+        for _ in 0..2 {
+            while !matches!(
+                inputs.next().await.expect("the tasks run").input,
+                Input::Files { .. }
+            ) {}
+        }
+    };
+    let twice = tokio::time::timeout(PATIENCE, twice).await;
+    twice.expect("it is opened a second time");
     server.stop().await;
 }
 

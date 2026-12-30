@@ -275,6 +275,7 @@ The terminal of a session needs no count: it travels to each follower for as lon
   A daemon that hangs keeps its socket open, and sends no ping.
   A client that sets a silence limit has its stream end when nothing came for that long, that of a feature as unanswered and that of a subject as unreachable; without one it waits.
   The menu bar item sets two ping intervals, and then shows the daemon as not running until it answers again.
+  HQ sets as many for each of its streams, and then opens the stream again.
 
 ## Over the network
 
