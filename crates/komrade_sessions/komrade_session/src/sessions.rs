@@ -41,6 +41,9 @@ pub struct SessionAddresses {
 pub struct Sessions {
     /// The newest first.
     records: Vec<Session>,
+    /// The terminal that the store has for a session, where [another one](Self::find_renamed) was found for it. Nobody else
+    /// gets that name: the session would take what has it for its own once it is loaded again.
+    kept_terminals: BTreeMap<SessionId, TerminalName>,
     live: LiveTerminals,
     gone: BTreeSet<PathBuf>,
     unreachable: BTreeMap<PathBuf, String>,
@@ -793,6 +796,7 @@ impl Sessions {
         match input {
             Input::Loaded { sessions } => {
                 self.records = sessions;
+                self.kept_terminals.clear();
                 self.records
                     .sort_by_key(|session| std::cmp::Reverse(session.created_at));
                 self.find_renamed();
@@ -1097,7 +1101,11 @@ impl Sessions {
                 session.terminal() == terminal
                     || (self.name_of(session) == name.as_str() && self.place_of(session) == *place)
             });
-        is_anothers || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
+        let mut kept = self.kept_terminals.iter();
+        let is_kept = kept.any(|(id, kept)| Some(id) != but && *kept == terminal);
+        is_anothers
+            || is_kept
+            || (self.live.knows(&terminal) == Some(true) && own.as_ref() != Some(&terminal))
     }
 
     /// The session that `owner` started, when it has a directory: one that is gone, or that cannot be reached while
@@ -1316,7 +1324,10 @@ impl Sessions {
     ) -> BTreeMap<TerminalName, ()> {
         let others = self.records.iter().filter(|it| Some(&it.id) != but);
         let of_sessions = others.map(Session::terminal);
-        let names = live.keys().cloned().chain(of_sessions);
+        let kept = self.kept_terminals.iter();
+        let kept = kept.filter(|(id, _)| Some(*id) != but);
+        let kept = kept.map(|(_, name)| name.clone());
+        let names = live.keys().cloned().chain(of_sessions).chain(kept);
         names.map(|name| (name, ())).collect()
     }
 
@@ -1385,7 +1396,10 @@ impl Sessions {
             if !live.contains_key(&session.terminal())
                 && let Some((name, _)) = live.iter().find(is_its_own)
             {
-                session.terminal = Some(name.clone());
+                let kept = session.found_in(name.clone());
+                self.kept_terminals
+                    .entry(session.id.clone())
+                    .or_insert(kept);
             }
         }
     }
@@ -1844,16 +1858,26 @@ impl Sessions {
         }
     }
 
+    fn replace(&mut self, session: &Session) {
+        self.records.retain(|kept| kept.id != session.id);
+        self.records.push(session.clone());
+        self.records
+            .sort_by_key(|session| std::cmp::Reverse(session.created_at));
+    }
+
     /// What a step that went well changes in what the sessions hold.
     fn apply(&mut self, step: &Step) {
         match step {
-            Step::Save(session) | Step::SavePlace { session, .. } => {
-                self.records.retain(|kept| kept.id != session.id);
-                self.records.push(session.clone());
-                self.records
-                    .sort_by_key(|session| std::cmp::Reverse(session.created_at));
+            Step::Save(session) => {
+                self.kept_terminals.remove(&session.id);
+                self.replace(session);
             }
-            Step::Remove(it) => self.records.retain(|kept| kept.id != it.session.id),
+            // The store has its terminal as before.
+            Step::SavePlace { session, .. } => self.replace(session),
+            Step::Remove(it) => {
+                self.kept_terminals.remove(&it.session.id);
+                self.records.retain(|kept| kept.id != it.session.id);
+            }
             Step::Start(start) => {
                 if let LiveTerminals::Listed(live) = &mut self.live {
                     live.insert(

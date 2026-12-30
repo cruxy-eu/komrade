@@ -593,6 +593,49 @@ fn a_session_keeps_its_terminal_when_its_renaming_was_cut_off() {
 }
 
 #[test]
+fn nobody_gets_the_terminal_name_that_a_cut_off_renaming_left_on_the_record() {
+    let mut sessions = cut_off_while_renaming(&session(ID, "fix-inbox"));
+
+    let Request::Start(mut another) = start("another", Place::Free, None) else {
+        panic!("it starts a session");
+    };
+    another.called = Called::AfterDirectory;
+    let outputs = ask(&mut sessions, Request::Start(another));
+    let [Output::Save { session, .. }] = outputs.as_slice() else {
+        panic!("it is kept first: {outputs:?}");
+    };
+    // On the next load the first session would take a terminal called `fix-inbox` for its own, and end it.
+    assert_eq!(session.terminal(), terminal("fix-inbox-2"));
+}
+
+#[test]
+fn a_name_that_a_cut_off_renaming_left_is_refused_to_others_until_the_session_is_kept() {
+    let kept = session(ID, "fix-inbox");
+    let other = Session {
+        path: PathBuf::from("/git/other"),
+        ..session("other", "other")
+    };
+    let mut sessions = cut_off_while_renaming(&kept);
+    let loaded = Input::Loaded {
+        sessions: vec![kept, other],
+    };
+    sessions.handle(loaded, now());
+
+    let outputs = ask(&mut sessions, rename("other", "fix-inbox"));
+    assert!(matches!(
+        answered(&mut sessions, outputs),
+        Answer::Renamed(Err(RenameSessionError::NameTaken { .. }))
+    ));
+    let outputs = ask(&mut sessions, rename(ID, "claude"));
+    answered(&mut sessions, outputs);
+    let outputs = ask(&mut sessions, rename("other", "fix-inbox"));
+    assert!(matches!(
+        answered(&mut sessions, outputs),
+        Answer::Renamed(Ok(_))
+    ));
+}
+
+#[test]
 fn a_session_that_runs_and_one_that_is_anothers_take_no_other_terminal() {
     let [kept, other] = [session(ID, "fix-inbox"), session("other", "claude")];
     let mut sessions = cut_off_while_renaming(&kept);

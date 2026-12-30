@@ -177,8 +177,8 @@ pub trait Pty: Debug {
     /// Let the keys in again that were kept out.
     fn let_keys_in(&self) -> Result<(), TypeError>;
 
-    /// Call this session `to`, and have it say that this was for `whom`: both, or neither. What runs in it and the
-    /// clients that show it stay. This handle has the old name.
+    /// Call this session `to`, and have it say that this was for `whom`. It never has the new name without saying so.
+    /// What runs in it and the clients that show it stay. This handle has the old name.
     fn rename(&self, to: &PtyName, whom: &str) -> Result<(), RenameError>;
 
     /// Check if the process is still alive.
