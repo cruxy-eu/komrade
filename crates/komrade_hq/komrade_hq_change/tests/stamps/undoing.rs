@@ -1,10 +1,11 @@
 //! Taking back what I wrote on the code, and setting it again.
 
+use komrade_control_api::{Change, Revision, StreamMessage};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, Mailed, NotWritten, Since, Write, Wrote,
 };
 use komrade_hq_shell::{ChangeRef, Toast, ToastButton, Undo};
-use komrade_review_api::{DraftError, StampKind, Stands, WrittenText};
+use komrade_review_api::{ContentChange, DraftError, StampKind, Stands, WrittenText};
 
 use super::list::taken;
 use super::{Desktop, GREETING, asked, change_of, lines, message, new, said, thread, unified};
@@ -247,6 +248,23 @@ fn an_undo_on_a_change_that_left_and_is_back_while_i_look_at_it_can_be_tried_onc
     let passes = toast.reason.ends_with(". ⌘Z tries it once more.");
     assert!(passes, "{toast:?}");
     assert!(hq.history.can_undo());
+}
+
+#[test]
+fn a_message_from_before_a_change_left_does_not_bring_it_back() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("d");
+    hq.takes(ChangeInput::Gone(vec![change_of()]));
+    hq.arrives(message(GREETING, &[]));
+    hq.arrives(StreamMessage::Change(Change {
+        revision: Revision::new(1000),
+        change: ContentChange::Left,
+    }));
+    takes_back(&mut hq);
+    let (toast, _) = told(&mut hq, is_not_known());
+    assert!(!toast.reason.contains("tries it once more"), "{toast:?}");
+    assert!(!hq.history.can_undo());
 }
 
 #[test]
