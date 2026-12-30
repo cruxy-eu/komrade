@@ -1141,11 +1141,15 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Heard(stream) => {
+                let opens = self.connection(&stream) != Connection::Live;
                 if let Some(followed) = self.followed_mut(&stream) {
                     followed.connection = Connection::Live;
                     followed.live_at = Some(now);
                 }
-                Vec::new()
+                match stream == Stream::Inbox && opens {
+                    true => self.look_again_at_what_was_not_known(),
+                    false => Vec::new(),
+                }
             }
             ShellInput::Refused { stream, refusal } => {
                 if stream == Stream::Inbox {
@@ -1717,6 +1721,21 @@ impl Shell {
     /// The changes that the window looks at.
     pub fn looking(&self) -> impl Iterator<Item = &ChangeRef> {
         self.looking.iter().map(|(change, _)| change)
+    }
+
+    /// A daemon that just started may have been asked for a change before it had read which branches are there.
+    fn look_again_at_what_was_not_known(&mut self) -> Vec<ShellEffect> {
+        let mut asks_again = false;
+        for (_, followed) in &mut self.looking {
+            if followed.connection == Connection::NotKnown {
+                followed.connection = Connection::Connecting;
+                asks_again = true;
+            }
+        }
+        match asks_again {
+            true => vec![ShellEffect::LookAt(self.changes_looked_at())],
+            false => Vec::new(),
+        }
     }
 
     fn changes_looked_at(&self) -> Vec<ChangeRef> {
