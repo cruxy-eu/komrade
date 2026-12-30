@@ -747,6 +747,49 @@ async fn whoever_waits_hears_of_mail_as_it_arrives_and_a_check_hands_it_over() {
     assert_eq!(checked.left, 3);
 }
 
+/// Each look asks once for the addresses, and so does each message that is sent.
+#[tokio::test]
+async fn only_those_look_again_for_whom_the_message_is() {
+    let served = Served::start();
+    let (me, main) = (served.me(), served.agent(MAIN));
+    let api = served.waiting(&served.agent(API), ANYTHING).await;
+    let reviewer = "reviewer@kp/api";
+    let other = served.waiting(&served.agent(reviewer), ANYTHING).await;
+    let waits = served.waiting(&main, ANYTHING).await;
+    let wakes = {
+        let mut asked = served.addresses.asked.subscribe();
+        asked.mark_unchanged();
+        let wakes = served.wakes(1, 1);
+        soon(asked.changed()).await.unwrap();
+        wakes
+    };
+    // Each has looked once a request after theirs is answered.
+    soon(me.check(&check("a"))).await.unwrap().unwrap();
+    let asked = || *served.addresses.asked.borrow();
+    let before = asked();
+
+    let to_workspace = Send {
+        kind: SendKind::Escalation,
+        ..message("1", "kp/main", SendKind::Note)
+    };
+    soon(me.send(&to_workspace)).await.unwrap().unwrap();
+    assert_eq!(soon(waits).await.unwrap(), ARRIVED);
+    assert!(matches!(soon(wakes).await.unwrap(), Ok(Wake::Now { .. })));
+    served.mail.agent_changed(MAIN.into());
+    soon(me.check(&check("b"))).await.unwrap().unwrap();
+    assert_eq!(asked(), before + 4, "the message, two looks and my check");
+    assert!(!api.is_finished() && !other.is_finished());
+
+    soon(me.send(&message("2", API, SendKind::Note)))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(soon(api).await.unwrap(), ARRIVED);
+    soon(me.check(&check("c"))).await.unwrap().unwrap();
+    assert_eq!(asked(), before + 7, "the message, one look and my check");
+    assert!(!other.is_finished());
+}
+
 #[tokio::test]
 async fn whoever_becomes_the_main_session_while_it_waits_hears_of_the_mail_of_its_workspace() {
     let served = Served::start();
@@ -941,7 +984,7 @@ async fn an_agent_is_woken_once_its_turn_is_over_and_not_while_it_works() {
     assert!(while_it_works.is_err(), "{while_it_works:?}");
 
     *served.addresses.works.lock().unwrap() = false;
-    served.mail.agents_changed();
+    served.mail.agent_changed(MAIN.into());
 
     let address = MAIN.parse().unwrap();
     assert_eq!(soon(waits).await.unwrap(), Ok(Wake::Now { address }));

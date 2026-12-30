@@ -645,13 +645,11 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             }
             // For whoever tells me of it: a window follows the sessions themselves.
             SessionsEvent::SessionStarted { .. } => {}
-            // When it is lost, whoever waits to wake the agent looks again within 20 seconds.
-            SessionsEvent::SessionStatusChanged { .. } => {
+            SessionsEvent::SessionStatusChanged { session, .. } => {
                 if let Some(mail) = mounted.mail.get() {
-                    mail.agents_changed();
+                    mail.agent_changed(session.id);
                 }
             }
-            // When it is lost, the session hears of mail to its workspace only once something else changes the addresses.
             // The tree tells of a workspace before the sessions are in it.
             SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => {
                 if let Some(mail) = mounted.mail.get() {
@@ -838,6 +836,10 @@ async fn follow_bus<S: Subscription<Event = FeatureEvent>>(
                 ReceiveError::Missed { events } => {
                     tracing::warn!(error = ?error, "the routing of events fell behind the bus");
                     mounted.record(Some(entries.missed(*events)));
+                    // Any of them may have changed who reads whose mail, or may have ended the turn of an agent.
+                    if let Some(mail) = mounted.mail.get() {
+                        mail.addresses_changed();
+                    }
                 }
                 ReceiveError::Ended => return,
             },
@@ -2551,11 +2553,17 @@ pub(crate) mod tests {
             in_time.expect("the mail hears of it");
         };
 
-        for event in [
-            SessionsEvent::ConversationKept { id: id.clone() },
-            SessionsEvent::SessionsPlaced {
+        enum Told {
+            Event(Box<SessionsEvent>),
+            /// More than one listener keeps up with, and nothing of what the mail hears.
+            TooMany,
+        }
+        for told in [
+            Told::Event(Box::new(SessionsEvent::ConversationKept { id: id.clone() })),
+            Told::Event(Box::new(SessionsEvent::SessionsPlaced {
                 ids: vec![id.clone()],
-            },
+            })),
+            Told::TooMany,
         ] {
             // The adoption may be told of still.
             in_time(Box::pin(async {
@@ -2568,7 +2576,18 @@ pub(crate) mod tests {
             }))
             .await;
 
-            served.machine.context().tell(event);
+            match told {
+                Told::Event(event) => served.machine.context().tell(*event),
+                Told::TooMany => {
+                    let bus = MemoryBus::new(std::num::NonZeroUsize::MIN);
+                    let subscription = bus.subscribe().await.unwrap();
+                    for _ in 0..3 {
+                        let left = ReviewEvent::ChangeLeft { change: change() };
+                        bus.publish(FeatureEvent::Review(left)).await.unwrap();
+                    }
+                    tokio::spawn(follow_bus(subscription, Arc::clone(&served.mounted)));
+                }
+            }
 
             in_time(Box::pin(async {
                 while take(another).await != Err(DeliveryError::NotItsAgent) {

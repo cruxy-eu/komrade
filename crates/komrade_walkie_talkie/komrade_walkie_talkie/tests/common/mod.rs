@@ -17,6 +17,7 @@ use komrade_walkie_talkie::{
     ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Scope,
     SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes, Then,
     Ticket, ToSend, Turn, WaitToWake, Wake, Wakes, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    Writer,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -186,6 +187,8 @@ pub struct Mail {
     pub events: Vec<WalkieTalkieEvent>,
     /// Where each message was filed.
     pub filed: Vec<(u64, Filed)>,
+    /// Who was to look again for each message.
+    pub look_again: Vec<Vec<Writer>>,
     /// How often my mail was said to be another one.
     pub mine_changed: usize,
     /// Fails to read what this says.
@@ -210,6 +213,7 @@ impl Mail {
             now: DateTime::UNIX_EPOCH,
             events: Vec::new(),
             filed: Vec::new(),
+            look_again: Vec::new(),
             mine_changed: 0,
             unreadable: |_| false,
             says_of_a_save: |saved| saved,
@@ -246,6 +250,10 @@ impl Mail {
                         reason: "the disk is gone".to_owned(),
                     }),
                 },
+                Output::LookAgain { who } => {
+                    self.look_again.push(who);
+                    continue;
+                }
                 Output::MyMailChanged => {
                     self.mine_changed += 1;
                     continue;

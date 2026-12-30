@@ -7,6 +7,7 @@ mod listing;
 mod marking;
 mod my_mail;
 mod sending;
+mod waiting;
 mod waking;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -38,6 +39,7 @@ use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
+use waiting::LookedAt;
 use waking::{Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
 
 /// How much there may be of what. I am held by none of the counts.
@@ -140,6 +142,11 @@ pub enum Output {
         position: u64,
         filed: Box<Filed>,
     },
+    /// A message was kept, or may have been although its save failed. Those of them who wait for mail look again, and
+    /// nobody else has to.
+    LookAgain {
+        who: Vec<Writer>,
+    },
     /// What [`Request::Mine`] is answered may be another one now.
     MyMailChanged,
 }
@@ -237,6 +244,7 @@ pub struct WalkieTalkie {
     cannot_be_woken: BTreeMap<SessionId, DateTime<Utc>>,
     /// The sessions for whom nothing is unread, each with whose mail it reads.
     nothing_for: BTreeMap<SessionId, BTreeSet<Holder>>,
+    looked_at: BTreeMap<SessionId, LookedAt>,
     addresses: AddressesAsOf,
     waiting: VecDeque<Asked>,
     doing: Option<(Ticket, Box<Stage>)>,
@@ -376,6 +384,7 @@ impl WalkieTalkie {
             heard: BTreeMap::new(),
             cannot_be_woken: BTreeMap::new(),
             nothing_for: BTreeMap::new(),
+            looked_at: BTreeMap::new(),
             addresses: AddressesAsOf::default(),
             waiting: VecDeque::new(),
             doing: None,
@@ -475,20 +484,28 @@ impl WalkieTalkie {
                 addresses,
             }),
             Request::Check(check) => begin_check(actor, addresses, check),
-            Request::LookFor(sought) => begin_look(actor, addresses, sought),
+            Request::LookFor(sought) => {
+                self.looks_at(&actor, &addresses);
+                begin_look(actor, addresses, sought)
+            }
             Request::Take {
                 take,
                 speaks,
                 addresses: as_of,
             } => {
                 outputs.extend(self.hears(&actor, &take, &speaks, now));
+                // Whoever waits to wake this agent does not look itself when this finds nothing.
+                self.looks_at(&actor, &addresses);
                 begin_delivery(actor, addresses, take, speaks, as_of)
             }
             Request::Printed(printed) => self.printed(&actor, &printed),
             Request::Wake {
                 wait,
                 addresses: as_of,
-            } => begin_waking(actor, addresses, wait, as_of),
+            } => {
+                self.looks_at(&actor, &addresses);
+                begin_waking(actor, addresses, wait, as_of)
+            }
             Request::IsWorthATurn => begin_whether_it_is_worth_a_turn(&actor, addresses),
             Request::List(list) => self.begin_list(actor, addresses, list),
             Request::Read(named) => begin_read(actor, addresses, named),
@@ -614,6 +631,13 @@ impl WalkieTalkie {
         now: DateTime<Utc>,
     ) -> Step {
         let mine = stage.mine();
+        let look_again = if let Stage::KeepSent { filed, .. } = &stage {
+            let [_, to] = &filed.ends;
+            let who = self.who_reads(to);
+            Some(Output::LookAgain { who })
+        } else {
+            None
+        };
         let step = match (stage, saved) {
             (
                 Stage::KeepSent {
@@ -688,13 +712,16 @@ impl WalkieTalkie {
                 reason: "something was kept that nobody asked to keep".to_owned(),
             })),
         };
-        match (step, mine) {
+        match step {
             // Also when the save failed: it may have been kept all the same, and the next try then finds nothing to change.
-            (Step::Done(answer, mut said), Mine::Changed) => {
-                said.push(Output::MyMailChanged);
+            Step::Done(answer, mut said) => {
+                said.extend(look_again);
+                if mine == Mine::Changed {
+                    said.push(Output::MyMailChanged);
+                }
                 Step::Done(answer, said)
             }
-            (step, _) => step,
+            step => step,
         }
     }
 }

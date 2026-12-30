@@ -631,7 +631,7 @@ It delivers:
   It is no refusal, and asks nothing.
 - The answer of the operation has it, and `komrade workspace` writes it.
 
-HQ says it in a toast once it can archive or remove a workspace, which no step has yet.
+HQ says it too when it archives or removes a workspace.
 
 Depends on: P3.
 
@@ -772,16 +772,17 @@ Delivers:
 - **Requests wait in one queue**, that of the core, and an answer finds whoever waits by its ticket.
   Built. A wait is none of them: it looks, and looks again when something arrived.
 - **Whoever waits is woken by the holder of what arrived**, before many agents wait at once.
-  Until then every message wakes everybody who waits, and each of them has the addresses worked out again.
+  Built: a message has only those look again [whose mail it is](domains/walkie-talkie.md#waiting-for-mail).
 - **An archive that is damaged for good is told from one that cannot be read now.**
   Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
   Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
   So does another session while the record of the main one cannot be read.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
-  Until then the mail only logs it.
-  When it misses that a session ended, it still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
-  The same happens when the record of a session becomes unreadable, or can be read again: no event says so, although another session may be the main one then.
+  Built for the mail: [it forgets for whom nothing is unread](architecture/events.md#after-missed-events), and whoever waits looks again.
+- **An event says that the record of a session became unreadable, or can be read again.**
+  Another session may be the main one then.
+  Until then the mail still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
 
 Depends on: A5.
 
@@ -794,10 +795,11 @@ Delivers:
 - An agent is [told at the start](architecture/agents.md#what-an-agent-is-told-at-the-start) what session it is in and what mail is.
   Built.
 - A session with no agent keeps its mail.
+  Built.
 - What [the skills](architecture/agents.md#the-skills) say of when to check changes with it: that nothing tells an agent of mail, and that an answer is there the next time it checks.
   Built.
 - A wait for mail looks at once when a message was kept although its save failed.
-  Until then it finds that message at its next look, 20 seconds later at most.
+  Built.
 - **An agent that could not be woken is said to me**, with who asks in a terminal: in HQ, in the menu bar and by `komrade questions`.
   Built, also after the daemon started again.
   - What was seen with Claude Code 2.1.358, in one or two tries each: after eight wakes that follow each other at once it seems to begin no other turn, and one 20 seconds later seems not to count.
@@ -1280,7 +1282,7 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
 Before the last one, a trial finds out [what has to be known first](domains/hq.md#voice).
 It is a small program that is never merged, so it is no pull request, and it needs none of the others.
 
-Until [B3](#b3-delivery) is whole, an agent reads stamps when it checks its mail.
+An agent is handed stamps as any other mail, [by its hooks](#b3-delivery).
 
 Depends on: 18, 20 and 21, each for the pull request that names it alone.
 
