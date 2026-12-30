@@ -1928,7 +1928,7 @@ fn the_head_has_the_code_of_the_repository_and_says_whose_it_is_and_where_it_goe
                 author: "robin".to_owned(),
                 draft: false,
                 head_commit: HEAD.to_owned(),
-                checks: Checks::default(),
+                checks: Some(Checks::default()),
                 updated_at: "2026-01-01T09:00:00Z".parse().unwrap(),
                 url: "https://example.com/acme/widgets/pull/12".to_owned(),
                 concern: Some(concern),

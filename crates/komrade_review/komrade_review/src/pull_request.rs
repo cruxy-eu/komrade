@@ -86,18 +86,40 @@ pub struct FetchSource {
 }
 
 /// How the checks of a pull request stand.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Checks {
-    pub passed: u32,
-    pub failed: u32,
-    pub running: u32,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Checks {
+    /// Every one of them. All three are 0 when it has none.
+    Counted(CheckCounts),
+    /// The forge did not say them, or not all of them, which is not that there are none.
+    NotSaid,
+}
+
+impl Default for Checks {
+    /// Those of a pull request that has none.
+    fn default() -> Self {
+        Self::Counted(CheckCounts::default())
+    }
 }
 
 impl Checks {
-    /// Whether they say how they end: one failed, or there are some and none runs any more.
-    pub(crate) fn have_ended(self) -> bool {
-        self.failed > 0 || (self.running == 0 && self.passed > 0)
+    /// Their counts, when they say how they end: one failed, or there are some and none runs any more.
+    pub(crate) fn ended(self) -> Option<CheckCounts> {
+        match self {
+            Self::Counted(counts) => {
+                let all_passed = counts.running == 0 && counts.passed > 0;
+                (counts.failed > 0 || all_passed).then_some(counts)
+            }
+            Self::NotSaid => None,
+        }
     }
+}
+
+/// How many checks stand how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CheckCounts {
+    pub passed: u32,
+    pub failed: u32,
+    pub running: u32,
 }
 
 /// What a feed brings.

@@ -6,9 +6,9 @@ mod merging;
 use komrade_kernel::Repository;
 use komrade_review::{
     BranchName, ChangeContent, ChangeFiles, ChangeHead, ChangeHeads, ChangeId, ChangeSummary,
-    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Commit, CommitId, CommitRange,
-    Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus, FilesAtHead,
-    HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
+    ChangeUpdate, ChangedFile, CheckedBranch, CheckedPullRequest, Checks, Commit, CommitId,
+    CommitRange, Concern, FeedError, FetchError, FileAtHead, FileMarks, FileSince, FileStatus,
+    FilesAtHead, HeadAt, ItemText, ItemTextError, LineRange, MarkError, MarkMoves, MarkSeenError,
     MarkViewedError, PullRequestSummary, ReadError, ReadState, RefreshError, Request, SinceSeen,
     SinceVerdict, Source, SourceStatus, StackPlace, StackedChange, Timestamp, UnmergedState,
     Verdict, VerdictNow, ViewState,
@@ -514,11 +514,15 @@ fn summary(summary: &ChangeSummary) -> api::ChangeSummary {
     }
 }
 
-fn checks(checks: komrade_review::Checks) -> api::Checks {
-    api::Checks {
-        passed: checks.passed,
-        failed: checks.failed,
-        running: checks.running,
+/// `None` for checks that the forge did not say, which are not the same as no checks.
+fn checks(checks: Checks) -> Option<api::Checks> {
+    match checks {
+        Checks::Counted(counts) => Some(api::Checks {
+            passed: counts.passed,
+            failed: counts.failed,
+            running: counts.running,
+        }),
+        Checks::NotSaid => None,
     }
 }
 
@@ -681,7 +685,31 @@ fn pull_request(pull_request: &PullRequestSummary) -> api::PullRequest {
 
 #[cfg(test)]
 mod tests {
+    use komrade_review::{CheckCounts, PullRequestNumber, StackedPullRequest};
+
     use super::*;
+
+    #[test]
+    fn checks_that_a_forge_did_not_say_of_a_change_in_a_stack_are_not_said_to_be_none() {
+        let in_a_stack = |checks| StackedChange {
+            branch: BranchName::new("feature/one").expect("a branch"),
+            pull_request: Some(StackedPullRequest {
+                number: PullRequestNumber::new(1).expect("a number"),
+                title: "the change of feature/one".to_owned(),
+                draft: false,
+                checks,
+            }),
+        };
+        let said = |checks| {
+            stacked(&in_a_stack(checks))
+                .pull_request
+                .map(|it| it.checks)
+        };
+
+        assert_eq!(said(Checks::NotSaid), Some(None));
+        let none = Checks::Counted(CheckCounts::default());
+        assert_eq!(said(none), Some(Some(api::Checks::default())));
+    }
 
     #[test]
     fn what_a_head_has_at_a_path_is_said_by_its_kind_or_why_it_was_not_read() {

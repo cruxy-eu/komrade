@@ -325,7 +325,8 @@ pub struct StackedPullRequest {
     pub number: u64,
     pub title: String,
     pub draft: bool,
-    pub checks: Checks,
+    /// `null` when its forge did not say them.
+    pub checks: Option<Checks>,
 }
 
 /// What one part of a change is now: a message of the stream of a change.

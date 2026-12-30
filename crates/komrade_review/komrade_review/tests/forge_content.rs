@@ -8,10 +8,10 @@ mod common;
 
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeHead, ChangeId, ChangeUpdate, CommitId, ContentError, ContentNow, FeedError, ForgeChecks,
-    ForgeContent, ForgeSwitch, Happened, Input, KeptContent, KnownContent, LastSaid, LongText,
-    Opened, Output, PullRequestId, PullRequestSummary, Request, Review, Shown, TextLimits, Ticket,
-    Timeline, TimelineEntry, Timestamp,
+    ChangeHead, ChangeId, ChangeUpdate, CheckCounts, Checks, CommitId, ContentError, ContentNow,
+    FeedError, ForgeChecks, ForgeContent, ForgeSwitch, Happened, Input, KeptContent, KnownContent,
+    LastSaid, LongText, Opened, Output, PullRequestId, PullRequestSummary, Request, Review, Shown,
+    TextLimits, Ticket, Timeline, TimelineEntry, Timestamp,
 };
 
 /// Review whose forge has pull request 1 of `feature/one` and 2 of `feature/two`.
@@ -198,9 +198,13 @@ fn a_moved_head_other_checks_a_comment_and_a_refresh_have_it_read_again_and_noth
     assert_eq!(last(reading.as_ref()), before, "it stays until then");
     stage.answer(1, Ok(says("It goes on.")));
 
-    now.checks.failed += 1;
+    let one_failed = Checks::Counted(CheckCounts {
+        failed: 1,
+        ..CheckCounts::default()
+    });
+    now.checks = one_failed;
     let mut other = two;
-    other.checks.failed += 1;
+    other.checks = one_failed;
     assert_eq!(asked(&stage.deliver(vec![now.clone(), other.clone()])), [1]);
     stage.answer(1, Ok(says("It goes on.")));
 

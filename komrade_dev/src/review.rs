@@ -22,11 +22,11 @@ use std::path::PathBuf;
 use chrono::TimeZone;
 use komrade_kernel::{Repository, SessionId};
 use komrade_review::{
-    BranchName, ChangeDiff, ChangeId, CheckState, Checks, Commit, CommitId, CommitRange, Concern,
-    DiffStore, FetchSource, FileAtHead, ForgeCheck, ForgeChecks, ForgeContent, ForgeHost, Happened,
-    KeptDiff, LocalHead, LongText, Looked, MergedDetails, MergedPullRequest, Opened,
-    PullRequestNumber, PullRequestSummary, ReviewStore, ReviewStores, SourceId, Timeline,
-    TimelineEntry, Timestamp, Unmerged, UnmergedState,
+    BranchName, ChangeDiff, ChangeId, CheckCounts, CheckState, Checks, Commit, CommitId,
+    CommitRange, Concern, DiffStore, FetchSource, FileAtHead, ForgeCheck, ForgeChecks,
+    ForgeContent, ForgeHost, Happened, KeptDiff, LocalHead, LongText, Looked, MergedDetails,
+    MergedPullRequest, Opened, PullRequestNumber, PullRequestSummary, ReviewStore, ReviewStores,
+    SourceId, Timeline, TimelineEntry, Timestamp, Unmerged, UnmergedState,
 };
 use komrade_review_inbox::{Attachment, GroupId, RowId, RowsStated, StatedGroup, StatedRow};
 use komrade_review_memory::{MemoryClones, MemoryFeed, MemoryHead, MemoryRows};
@@ -310,7 +310,7 @@ struct Seed {
     base: &'static str,
     /// The digit that its head commit is made of.
     head_commit: char,
-    checks: Checks,
+    checks: CheckCounts,
     /// What it changes, as the clones hold it. A pull request without it has a head that cannot be fetched.
     diff: Option<SeededDiff>,
 }
@@ -326,7 +326,7 @@ struct SeededDiff {
 /// The digit that the commit every seeded head is compared with is made of.
 const MERGE_BASE: char = '0';
 
-const ALL_PASSED: Checks = Checks {
+const ALL_PASSED: CheckCounts = CheckCounts {
     passed: 4,
     failed: 0,
     running: 0,
@@ -372,7 +372,7 @@ const SEEDS: [Seed; 6] = [
         head: "feat/remember-me",
         base: "feat/login",
         head_commit: 'e',
-        checks: Checks {
+        checks: CheckCounts {
             passed: 3,
             failed: 1,
             running: 0,
@@ -391,7 +391,7 @@ const SEEDS: [Seed; 6] = [
         head: "fix/api-timeout",
         base: "main",
         head_commit: 'b',
-        checks: Checks {
+        checks: CheckCounts {
             passed: 3,
             failed: 0,
             running: 1,
@@ -410,7 +410,7 @@ const SEEDS: [Seed; 6] = [
         head: "chore/cleanup",
         base: "main",
         head_commit: 'c',
-        checks: Checks {
+        checks: CheckCounts {
             passed: 0,
             failed: 0,
             running: 0,
@@ -585,7 +585,7 @@ fn pull_request(seed: &Seed) -> PullRequestSummary {
         head_commit: commit(seed.head_commit),
         base: BranchName::new(seed.base).expect("a branch name"),
         from_fork: false,
-        checks: seed.checks,
+        checks: Checks::Counted(seed.checks),
         updated_at: seeded_at(),
         url: format!("https://{repository}/pull/{number}"),
         concern: Some(if seed.author == ME {

@@ -318,7 +318,8 @@ pub struct PullRequest {
     pub draft: bool,
     /// The commit the forge has for its head.
     pub head_commit: String,
-    pub checks: Checks,
+    /// `null` when its forge did not say them, which is not that there are none.
+    pub checks: Option<Checks>,
     /// When it last changed on its forge.
     pub updated_at: Timestamp,
     /// Its page on its forge.

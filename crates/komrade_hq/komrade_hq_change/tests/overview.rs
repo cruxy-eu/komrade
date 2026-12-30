@@ -49,11 +49,11 @@ fn summary(head: &str) -> ChangeSummary {
             draft: false,
             head_commit: head.into(),
             // The forge's own count, with a run of before in it.
-            checks: Checks {
+            checks: Some(Checks {
                 passed: 2,
                 failed: 9,
                 running: 1,
-            },
+            }),
             updated_at: nine(),
             url: PAGE.into(),
             concern: Some(Concern::AsksMyReview),
@@ -70,7 +70,7 @@ fn summary(head: &str) -> ChangeSummary {
                     number: 105,
                     title: format!("feat: {branch}"),
                     draft: false,
-                    checks: Checks::default(),
+                    checks: Some(Checks::default()),
                 }),
             })
             .into(),
@@ -761,7 +761,9 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     assert_eq!(shown.notice, None);
     let said = shown.said.expect("the forge said it").said;
     assert!(!said.description.blocks().is_empty() && !said.entries.is_empty());
-    assert!(matches!(&said.checks, ChecksSaid::Known { counts, .. } if *counts == of_the_row));
+    assert!(
+        matches!(&said.checks, ChecksSaid::Known { counts, .. } if Some(*counts) == of_the_row)
+    );
     let old = of(fixtures::NOT_ANSWERED);
     assert!(matches!(old.notice, Some(Notice::NotRead(_))) && old.said.is_some());
     assert_eq!(of(fixtures::ON_ITS_WAY).notice, Some(Notice::Reading));

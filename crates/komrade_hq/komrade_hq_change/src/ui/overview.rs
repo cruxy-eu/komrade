@@ -357,7 +357,9 @@ fn stacked(nth: usize, look: &Look<'_>) -> Option<Div> {
         pull_request_sign(it.draft, theme)
     });
     let title = pull_request.map_or(&line.change.branch, |it| &it.title);
-    let checks = pull_request.map(|it| checks_sign(it.checks, theme));
+    // Of checks that the forge did not say there is no sign, and the one of no checks would say something else.
+    let checks = pull_request.and_then(|it| it.checks);
+    let checks = checks.map(|it| checks_sign(it, theme));
     let number = pull_request.map(|it| format!("#{}", it.number));
     let is_here = line.is == InStack::Here;
     // Between two signs, at their middle.

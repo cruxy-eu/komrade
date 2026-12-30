@@ -130,6 +130,7 @@ Each workspace is a card, always drawn as one, with a border.
   Nothing says yet whether a branch has commits of its own, so the line can be wrong: it is there until a pull request was opened, also when something was committed.
   So I see on the card that [a repository joined](workspaces.md#adding-a-repository).
 - **Checks are a sign at the end of that line**: a green check, a red cross, a yellow dashed ring that turns while they run, and a dash when there are none.
+  There is no sign when the forge did not say them.
   Today the ring stands still.
 - **In a card with several pull requests, a line is a shortcut**: it selects the same card, at that repository.
   Only the repository that I open is marked read.

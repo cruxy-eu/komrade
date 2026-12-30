@@ -1,0 +1,27 @@
+[package]
+name = "komrade_review_forgejo"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Forgejo as a forge of review: what it asks a Forgejo over its API"
+
+# The modules that hold values and decide, and never wait: `cargo xtask sans-io` holds them to that.
+[package.metadata.komrade]
+sans_io_modules = ["answer", "words"]
+
+[dependencies]
+chrono.workspace = true
+futures.workspace = true
+komrade_kernel.workspace = true
+komrade_review.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[dev-dependencies]
+axum.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt"] }

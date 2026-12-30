@@ -55,11 +55,11 @@ fn summary() -> ChangeSummary {
             author: "someone".into(),
             draft: true,
             head_commit: HEAD.into(),
-            checks: Checks {
+            checks: Some(Checks {
                 passed: 3,
                 failed: 0,
                 running: 1,
-            },
+            }),
             updated_at: nine_o_clock(),
             url: format!("https://{WIDGETS}/pull/1"),
             concern: Some(Concern::OpenedByMe),
@@ -76,11 +76,11 @@ fn summary() -> ChangeSummary {
                     number: 1,
                     title: "the change of feature/one".into(),
                     draft: true,
-                    checks: Checks {
+                    checks: Some(Checks {
                         passed: 3,
                         failed: 0,
                         running: 1,
-                    },
+                    }),
                 }),
             },
             StackedChange {

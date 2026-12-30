@@ -1038,7 +1038,7 @@ fn in_full(summary: &ChangeSummary) -> PullRequestContent {
                 _ => include_str!("../fixtures/description.md"),
             }),
             checks: HeadChecks::Known {
-                checks: checks(pull_request.checks, &pull_request.url),
+                checks: checks(pull_request.checks.unwrap_or_default(), &pull_request.url),
                 left_out: 0,
             },
             timeline: Timeline {

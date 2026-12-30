@@ -251,7 +251,7 @@ pub struct ChangeLine {
     pub number: Option<String>,
     pub title: String,
     pub unread: bool,
-    /// How the checks of its pull request stand, when it has one.
+    /// How the checks of its pull request stand, when it has one and its forge says them.
     pub checks: Option<ChecksMark>,
 }
 
@@ -833,7 +833,7 @@ fn change_line(row: &Row, tile: &Tile<'_>, opened: Option<&Row>) -> ChangeLine {
         number: pull_request.map(arrange::reference),
         title: line_title(row, tile),
         unread: arrange::is_unread(row),
-        checks: pull_request.map(|it| mark(it.checks)),
+        checks: pull_request.and_then(|it| it.checks).map(mark),
     }
 }
 

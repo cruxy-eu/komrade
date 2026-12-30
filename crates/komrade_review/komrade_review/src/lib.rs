@@ -88,8 +88,8 @@ pub use merging::{
     MergeWhat, Mergeable, MergeableError, NotMerged, ReviewsAtMerge, StopsMerge,
 };
 pub use pull_request::{
-    CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews, FetchSource,
-    ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
+    CheckCounts, CheckedBranch, CheckedPullRequest, Checks, Concern, Delivery, FeedNews,
+    FetchSource, ForgeStack, MergedAt, MergedBranch, MergedDetails, MergedPullRequest, MergesFound,
     PullRequestId, PullRequestSummary, Unmerged, UnmergedState,
 };
 pub use request::{

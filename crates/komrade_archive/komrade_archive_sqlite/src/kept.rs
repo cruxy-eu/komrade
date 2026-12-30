@@ -8,9 +8,10 @@ use chrono::{DateTime, Utc};
 use exn::{Result, ResultExt};
 use komrade_kernel::Repository;
 use komrade_review::{
-    BranchName, ChangeId, Checks, CommitId, Concern, FeedError, FetchSource, ForgeHost, ForgeStack,
-    KnownMerges, KnownPullRequests, MergedBranch, MergedDetails, MergedPullRequest,
-    PullRequestNumber, PullRequestSummary, SourceStatus, Unmerged, UnmergedState,
+    BranchName, ChangeId, CheckCounts, Checks, CommitId, Concern, FeedError, FetchSource,
+    ForgeHost, ForgeStack, KnownMerges, KnownPullRequests, MergedBranch, MergedDetails,
+    MergedPullRequest, PullRequestNumber, PullRequestSummary, SourceStatus, Unmerged,
+    UnmergedState,
 };
 use serde::{Deserialize, Serialize};
 
@@ -309,7 +310,8 @@ struct KeptPullRequest {
     head_commit: String,
     base: String,
     from_fork: bool,
-    checks: KeptChecks,
+    /// `null` when the forge did not say them.
+    checks: Option<KeptChecks>,
     updated_at: DateTime<Utc>,
     url: String,
     concern: Option<KeptConcern>,
@@ -356,10 +358,13 @@ impl KeptPullRequest {
             head_commit: summary.head_commit.as_str().to_owned(),
             base: summary.base.as_str().to_owned(),
             from_fork: summary.from_fork,
-            checks: KeptChecks {
-                passed: summary.checks.passed,
-                failed: summary.checks.failed,
-                running: summary.checks.running,
+            checks: match summary.checks {
+                Checks::Counted(counts) => Some(KeptChecks {
+                    passed: counts.passed,
+                    failed: counts.failed,
+                    running: counts.running,
+                }),
+                Checks::NotSaid => None,
             },
             updated_at: summary.updated_at,
             url: summary.url.clone(),
@@ -394,10 +399,13 @@ impl KeptPullRequest {
             head_commit: CommitId::new(&self.head_commit).or_raise(not_valid("head commit"))?,
             base: BranchName::new(&self.base).or_raise(not_valid("base branch"))?,
             from_fork: self.from_fork,
-            checks: Checks {
-                passed: self.checks.passed,
-                failed: self.checks.failed,
-                running: self.checks.running,
+            checks: match self.checks {
+                Some(checks) => Checks::Counted(CheckCounts {
+                    passed: checks.passed,
+                    failed: checks.failed,
+                    running: checks.running,
+                }),
+                None => Checks::NotSaid,
             },
             updated_at: self.updated_at,
             url: self.url,
@@ -447,11 +455,11 @@ mod tests {
             head_commit: CommitId::new(HEAD).expect("a commit"),
             base: BranchName::new("main").expect("a branch name"),
             from_fork: false,
-            checks: Checks {
+            checks: Checks::Counted(CheckCounts {
                 passed: 3,
                 failed: 1,
                 running: 2,
-            },
+            }),
             updated_at: at(8, 30),
             url: "https://example.com/acme/widgets/pull/104".to_owned(),
             concern: Some(Concern::OpenedByMe),
@@ -494,6 +502,19 @@ mod tests {
     fn written(known: &KnownPullRequests) -> Value {
         let document = write(known).expect("a root is written");
         serde_json::from_str(&document).expect("a document is JSON")
+    }
+
+    #[test]
+    fn checks_that_were_not_said_are_kept_as_that_and_not_as_none() {
+        let summary = PullRequestSummary {
+            checks: Checks::NotSaid,
+            ..pull_request()
+        };
+
+        let kept = serde_json::to_value(KeptPullRequest::of(&summary)).unwrap();
+        assert_eq!(kept["checks"], Value::Null);
+        let kept: KeptPullRequest = serde_json::from_value(kept).unwrap();
+        assert_eq!(kept.into_summary().unwrap(), summary);
     }
 
     #[test]

@@ -9,8 +9,9 @@ mod common;
 
 use common::{NEXT_HEAD, Scene};
 use komrade_review::{
-    ChangeHead, ChangeId, ChangeUpdate, CommitId, FeedError, Input, Output, PullRequestId,
-    PullRequestNumber, PullRequestSummary, Review, SourceStatus, StackPlace, StatedBranch,
+    ChangeHead, ChangeId, ChangeUpdate, CheckCounts, Checks, CommitId, FeedError, Input, Output,
+    PullRequestId, PullRequestNumber, PullRequestSummary, Review, SourceStatus, StackPlace,
+    StatedBranch,
 };
 
 /// What review said became of followed changes, among what it returned, in order: what the inbox says of each,
@@ -197,14 +198,18 @@ fn a_change_says_its_whole_stack_from_the_trunk_up_and_one_in_no_stack_says_none
     let two = scene.change(&widgets, "feature/two");
     review.handle(follow(&two, 1), scene.at(2));
     let mut failed = below;
-    failed.checks.failed = 1;
+    let one_failed = Checks::Counted(CheckCounts {
+        failed: 1,
+        ..CheckCounts::default()
+    });
+    failed.checks = one_failed;
     let said = review.handle(delivery(&failed), scene.at(2));
     let updates = updates(&said);
     let Some((_, ChangeUpdate::Summary(summary))) = updates.first() else {
         panic!("a summary: {updates:?}");
     };
     let first = summary.stack_changes[0].pull_request.as_ref();
-    assert_eq!(first.map(|it| it.checks.failed), Some(1));
+    assert_eq!(first.map(|it| it.checks), Some(one_failed));
 }
 
 #[test]

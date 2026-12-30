@@ -55,11 +55,11 @@ fn pull_request(number: u64, branch: &str, draft: bool) -> PullRequest {
         author: "someone".into(),
         draft,
         head_commit: HEAD.into(),
-        checks: Checks {
+        checks: Some(Checks {
             passed: 3,
             failed: 0,
             running: 1,
-        },
+        }),
         updated_at: nine_o_clock(),
         url: format!("https://{WIDGETS}/pull/{number}"),
         concern: Some(Concern::OpenedByMe),
@@ -78,6 +78,20 @@ fn pull_request_json(number: u64, branch: &str, draft: bool) -> Value {
         "url": format!("https://{WIDGETS}/pull/{number}"),
         "concern": "opened-by-me",
     })
+}
+
+#[test]
+fn checks_that_a_forge_did_not_say_are_null() {
+    let pull_request = PullRequest {
+        checks: None,
+        ..pull_request(4, "feature/login", false)
+    };
+    let mut json = pull_request_json(4, "feature/login", false);
+    json["checks"] = Value::Null;
+
+    assert_eq!(serde_json::to_value(&pull_request).unwrap(), json);
+    let read: PullRequest = serde_json::from_value(json).unwrap();
+    assert_eq!(read, pull_request);
 }
 
 /// The sessions, which stated their rows at nine, and the forge of `example.com`, which has said nothing.

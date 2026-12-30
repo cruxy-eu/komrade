@@ -175,11 +175,11 @@ fn pull_request(row: &Row, tile: &Tile<'_>) -> Option<Offer<InboxCommand>> {
         title: pull_request.title.clone(),
         beside: String::new(),
         right: called(row, pull_request),
-        mark: match view::mark(pull_request.checks) {
-            ChecksMark::Passed => Some(Mark::Passed),
-            ChecksMark::Running => Some(Mark::Running),
-            ChecksMark::Failed => Some(Mark::Failed),
-            ChecksMark::NoChecks => None,
+        mark: match pull_request.checks.map(view::mark) {
+            Some(ChecksMark::Passed) => Some(Mark::Passed),
+            Some(ChecksMark::Running) => Some(Mark::Running),
+            Some(ChecksMark::Failed) => Some(Mark::Failed),
+            Some(ChecksMark::NoChecks) | None => None,
         },
         words: format!("{branch} {author} {workspace}"),
         command: InboxCommand::GoToChanges {

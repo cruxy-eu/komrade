@@ -131,7 +131,7 @@ impl From<&ChangeSummary> for About {
                     .base
                     .clone()
                     .filter(|base| !DEFAULT_BRANCHES.contains(&base.as_str())),
-                checks: ChecksMark::of(pull_request.checks),
+                checks: pull_request.checks.and_then(ChecksMark::of),
             },
             None => Self::NoPullRequest {
                 base: summary.base.clone(),

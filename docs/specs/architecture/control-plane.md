@@ -750,6 +750,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 - **Each message says one part, whole.**
   `pull-request-changed` holds what the inbox says of the change: its pull request as a row carries it, or `null`, the branch it is compared with, its place in its stack, and the forge of its repository as the source of the inbox it is, with how current it is.
   `stack_changes` is that stack: every change of it that review knows, itself among them, from the trunk up, and empty when it is in none.
+  The `checks` of a pull request are `null` there too when its forge did not say them.
   The place counts them, but for a stack that the forge keeps, which can have more.
   The state holds the same keys, and one more for each part that a later step brings.
 - **`content` is the forge's part**: how it stands by its `state`, and in `last` what the forge said last, or `null`.
@@ -773,7 +774,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
 - **A long text is cut, and says so**: each text of the forge is `{ "text": "…", "shown": "whole" }`, or `cut` when it is only its beginning.
   A description has 64 KiB at most and a text of the timeline 16 KiB, so a change stays small enough for one message.
   All of it is on the page of the entry, or on that of the pull request.
-- **The numbers next to the checks are those of the checks**: the `checks` of `pull_request` are the forge's own count, as the row has them, with the older runs of a check that ran again.
+- **The numbers next to the checks are those of the checks**: the `checks` of `pull_request` are the forge's own count, as the row has them, with the older runs of a check that ran again, or `null` when the forge did not say them.
   A client that shows the checks one by one counts these.
 - **`files-changed` says how the commits and the files stand**, by its `state`.
 

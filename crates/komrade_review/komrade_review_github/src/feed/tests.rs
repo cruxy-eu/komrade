@@ -5,8 +5,8 @@ use komrade_github::{
     CommitChecks, Cursor, ListPage, MergedPullRequest, RepositoryName, UnmergedPullRequest,
 };
 use komrade_review::{
-    BranchName, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary, Unmerged,
-    UnmergedState,
+    BranchName, CheckCounts, Checks, CommitId, FetchSource, PullRequestNumber, PullRequestSummary,
+    Unmerged, UnmergedState,
 };
 
 use super::*;
@@ -68,7 +68,7 @@ impl GitHub {
             updated_at: self.start,
             url: format!("https://github.com/{repository}/pull/{number}"),
             clone_url: format!("https://github.com/{repository}.git"),
-            checks: CommitChecks::default(),
+            checks: Some(CommitChecks::default()),
             stack: None,
         }
     }
@@ -152,19 +152,23 @@ fn a_feed_that_starts_to_work_asks_for_both_lists_and_delivers_the_whole_set() {
     );
 
     let with_checks = OpenPullRequest {
-        checks: CommitChecks {
+        checks: Some(CommitChecks {
             passed: 3,
             failed: 1,
             running: 2,
-        },
+        }),
         ..github.pull_request(&widgets, 4)
+    };
+    let without_checks = OpenPullRequest {
+        checks: None,
+        ..github.pull_request(&gadgets, 9)
     };
     let answered = feed.handle(
         Event::Answered {
             question: 1,
             answer: Ok(FoundPullRequests {
                 opened: the_whole_list(vec![with_checks]),
-                asking_review: the_whole_list(vec![github.pull_request(&gadgets, 9)]),
+                asking_review: the_whole_list(vec![without_checks]),
             }),
         },
         github.at(0),
@@ -176,14 +180,17 @@ fn a_feed_that_starts_to_work_asks_for_both_lists_and_delivers_the_whole_set() {
             host: github.host(),
             pull_requests: vec![
                 PullRequestSummary {
-                    checks: Checks {
+                    checks: Checks::Counted(CheckCounts {
                         passed: 3,
                         failed: 1,
                         running: 2,
-                    },
+                    }),
                     ..github.summary(&widgets, 4, Concern::OpenedByMe)
                 },
-                github.summary(&gadgets, 9, Concern::AsksMyReview),
+                PullRequestSummary {
+                    checks: Checks::NotSaid,
+                    ..github.summary(&gadgets, 9, Concern::AsksMyReview)
+                },
             ],
         })]
     );

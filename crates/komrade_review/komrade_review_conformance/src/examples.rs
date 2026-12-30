@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 use chrono::TimeDelta;
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeHead, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId,
-    CommitId, CommitRange, Concern, DiffState, FetchSource, FileHash, FinishedReview, ForgeCheck,
-    ForgeChecks, ForgeContent, ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText,
-    Opened, PatchHash, PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy, Resolved,
-    ResolvedBy, ReviewId, ReviewedDiff, Says, Sending, Sent, Shown, Thread, ThreadId, Timeline,
-    TimelineEntry, Timestamp, Verdict, Words,
+    BranchName, ChangeHead, ChangeId, ChangeMarks, CheckCounts, CheckState, Checks, Comment,
+    CommentId, CommitId, CommitRange, Concern, DiffState, FetchSource, FileHash, FinishedReview,
+    ForgeCheck, ForgeChecks, ForgeContent, ForgeStack, ForgeVerdict, Given, Happened, ItemText,
+    LongText, Opened, PatchHash, PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy,
+    Resolved, ResolvedBy, ReviewId, ReviewedDiff, Says, Sending, Sent, Shown, Thread, ThreadId,
+    Timeline, TimelineEntry, Timestamp, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -146,11 +146,11 @@ pub(crate) fn whole_pull_request(host: &str, number: u64) -> PullRequestSummary 
     PullRequestSummary {
         draft: true,
         from_fork: true,
-        checks: Checks {
+        checks: Checks::Counted(CheckCounts {
             passed: 3,
             failed: 1,
             running: 2,
-        },
+        }),
         concern: Some(Concern::OpenedByMe),
         stack: Some(ForgeStack {
             id: "stack-7".to_owned(),
