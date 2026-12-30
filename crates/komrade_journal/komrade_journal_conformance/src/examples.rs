@@ -204,6 +204,7 @@ fn kinds() -> Vec<Kind> {
         Kind::WorkspaceWithdrawn => Kind::WorkspaceWithdrawn,
         Kind::SessionStarted => Kind::SessionStarted,
         Kind::SessionEnded => Kind::SessionEnded,
+        Kind::MainSessionNamed => Kind::MainSessionNamed,
         Kind::SessionStatusChanged { .. } => Kind::SessionStatusChanged {
             from: AgentStatus::Working,
             to: AgentStatus::Done,

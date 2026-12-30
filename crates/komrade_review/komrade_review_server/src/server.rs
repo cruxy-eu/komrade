@@ -1297,6 +1297,9 @@ impl<C: ReviewContext> Task<C> {
                     tracing::warn!(state = state.as_str(), %error, "a diff that no review names could not be removed");
                 }
             }
+            Output::ReviewLogNotOne { change, error } => {
+                tracing::error!(%change, %error, "a review log would have become one that cannot be read, so it stays as it was");
+            }
             Output::ListReviewLogs => {
                 let logs = self.list_review_logs().await;
                 self.next.push_back(logs);

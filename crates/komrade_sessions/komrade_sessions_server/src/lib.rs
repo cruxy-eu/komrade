@@ -57,11 +57,11 @@ use komrade_sessions_api::{
     OpenTerminal, OpenTerminalError, Opened, Place, PruneSessions, PruneSessionsError, Pruned,
     ReadTerminal, ReadTerminalError, RenameSession, RenameSessionError, ReportAgent,
     ReportAgentError, Reported, Screen, Session, SessionList, SessionListChange, SessionToken,
-    Sessions, SessionsOperation, StartSession, StartSessionError, StartSessionInWorktree,
-    StartSessionWithAgent, StartShell, StartShellError, StartTerminal, StartTerminalError,
-    StartedShell, StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken,
-    TakeSessionTokenError, Terminal, TerminalEnd, TerminalName, TerminalView, Timestamp, WhoAmI,
-    WorkspaceAddress,
+    Sessions, SessionsOperation, SetMainSession, SetMainSessionError, StartSession,
+    StartSessionError, StartSessionInWorktree, StartSessionWithAgent, StartShell, StartShellError,
+    StartTerminal, StartTerminalError, StartedShell, StartedTerminal, TakeAgentStart,
+    TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd,
+    TerminalName, TerminalView, Timestamp, WhoAmI, WorkspaceAddress,
 };
 use tokio::task::JoinHandle;
 
@@ -117,7 +117,7 @@ pub struct SessionAddresses {
     pub of: BTreeMap<SessionId, Option<SessionAddress>>,
     /// Those whose record cannot be read, which did not end.
     pub not_read: BTreeSet<SessionId>,
-    /// The main session of each workspace that has one: the one that was started first, of those that an agent ran in.
+    /// The main session of each workspace that has one, also while its record cannot be read.
     pub mains: BTreeMap<WorkspaceAddress, SessionId>,
 }
 
@@ -269,6 +269,16 @@ pub trait SessionsContext: Send + Sync + 'static {
         &self,
         rename: RenameSession,
     ) -> impl Future<Output = Result<Session, RenameSessionError>> + Send;
+
+    /// Names a session the main one of its workspace, for me.
+    ///
+    /// # Errors
+    ///
+    /// The case of [`SetMainSessionError`] that kept it from being named.
+    fn set_main(
+        &self,
+        id: SessionId,
+    ) -> impl Future<Output = Result<Session, SetMainSessionError>> + Send;
 
     /// Ends a session, and returns it as it was. Its directory stays. When the caller is in the terminal that ends, its
     /// clients go to the lobby first.
@@ -848,6 +858,13 @@ impl<C: SessionsContext, T: Ticks> FeatureServer for SessionsServer<C, T> {
             SessionsOperation::RenameSession(rename) => {
                 Reply::of::<RenameSession>(context.rename(rename).await)
             }
+            SessionsOperation::SetMainSession(SetMainSession { id }) => match actor {
+                Actor::Me => Reply::of::<SetMainSession>(context.set_main(id).await),
+                // An agent could draw the mail of a workspace to itself with it.
+                Actor::Session { .. } => {
+                    return Reply::of::<SetMainSession>(Err(SetMainSessionError::NotYours));
+                }
+            },
             SessionsOperation::EndSession(end) => {
                 Reply::of::<EndSession>(context.end(asked_by, end).await)
             }

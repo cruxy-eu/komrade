@@ -46,10 +46,16 @@ Its identity is its place and its name: `claude@komrade/fix-inbox`.
   A Komrade that sits in a workspace has a session under its own name: `yuri`.
 - **A session keeps its name when its agent changes.**
   A session started as `terminal` that later runs Claude Code is still `terminal@komrade/fix-inbox`.
-- **A workspace has a main session**: the one its dispatch started, or else the first one that an agent ran in, unless I name another.
+- **A workspace has a main session**: the one that I named last, else the one its dispatch started, and else the first one that an agent ran in.
+  The one its dispatch started comes with [orchestration](../plan.md#phase-d-orchestration).
   It takes the mail addressed to the workspace.
   `sessions` holds which one it is, on the machine of the workspace.
-  Today it is always the one that was started first, of those that an agent ran in.
+  `komrade session main <session>` names one, also one that no agent ran in: the mail waits there for its first agent.
+  When the one that I named ends, the one that I named before it is the main one again, and else the first one with an agent.
+  An older terminal that begins its first agent later takes over nothing.
+- **A main session stays the main one while its record cannot be read.**
+  The mail to its workspace waits then, and goes to no other session, unless I name one.
+  A daemon that starts in that state does not know of it, and takes the next one.
 - **It keeps running with nothing attached**, and with no daemon running: tmux holds it.
 
 How a session lives in tmux is in [the daemon, tmux and the mesh](../architecture/fleet.md#tmux).
@@ -334,10 +340,10 @@ Its crates are `komrade_sessions_api`, `komrade_sessions_server` and `komrade_se
 | Ending one, renaming one | `end-session`, `rename-session` | Yes. |
 | Forgetting the sessions whose directory is gone, of those I saw | `prune-sessions` | Yes. |
 | Starting an agent in a session | `start-agent` | Not yet. |
-| Naming the main session of a workspace | `set-main-session` | Not yet. |
+| Naming the main session of a workspace | `set-main-session`. It is refused to a session: an agent could draw the mail of a workspace to itself with it. | Yes. |
 | What a hook reports | `report-agent`, from `komrade hook` and `komrade agent`, with the session's token | Yes. |
 | What is on the screen of a session, or of a tmux session that komrade did not start | `read-terminal` | Yes. |
-| The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status | Its live state, followed. | Yes. Of its agent it says the CLI, the status and since when. |
+| The sessions of the machine, each with its place, its name, whether it is live, its branch, its prompt, when it started, its agent and its status, and whether it is the main one | Its live state, followed. | Yes. Of its agent it says the CLI, the status and since when. |
 | The tmux sessions of the machine that komrade did not start, each with its place, its directory, its windows and whether a client shows it | The same live state. | Yes. |
 | The terminal of one session | The subject `terminal`. | Yes. |
 
@@ -452,7 +458,7 @@ Those that are built are described in [the control plane](../architecture/contro
 | **Root** | `Session`, in `komrade_session`. |
 | **Identifier** | Its `SessionName` in its place: a workspace, by its `ProjectName`, its folders and its `WorkspaceName`, or a Komrade, by its `KomradeName`. A free session is identified by its `MachineName` and its `SessionName`. |
 | **Entities** | None. |
-| **Value objects** | Its place and its directory, what it was started with (an agent CLI, a model and a brief, or nothing), the agent CLI it last ran with the id of that agent's conversation, whether it is the main session of its workspace, and when it started. |
+| **Value objects** | Its place and its directory, what it was started with (an agent CLI, a model and a brief, or nothing), the agent CLI it last ran with the id of that agent's conversation, when its first agent ran, when I named it the main session of its workspace, and when it started. |
 | **Store** | `SessionStore`, a contract of `komrade_session`, on the machine of the session: load every root, save one, remove one. The [archive](reviewing.md#the-archive) of the daemon fills it: see [where the records are](#where-the-records-are). |
 
 Invariants:
@@ -460,6 +466,7 @@ Invariants:
 - Its name is there once in its place.
 - Its place never changes, but from none to a workspace, when its worktree is adopted.
 - A workspace has one main session at most.
+  Each session holds when it was named and when its first agent ran, and the main one is worked out of that, so naming one saves one record.
 - A free session has no address.
 
 ### The key of the tokens

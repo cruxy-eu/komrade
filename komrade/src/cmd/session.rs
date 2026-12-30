@@ -1,4 +1,4 @@
-//! `komrade session end`, `rename` and `read`: one operation each, on a session that I name.
+//! `komrade session end`, `rename`, `main` and `read`: one operation each, on a session that I name.
 
 pub(super) mod end_with_worktree;
 mod list;
@@ -14,7 +14,8 @@ use clap::Args;
 use komrade_machine::prelude::*;
 use komrade_session::Seat;
 use komrade_sessions_client::{
-    EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, TerminalName,
+    EndSession, ReadTerminal, ReadTerminalError, RenameSession, SessionName, SetMainSession,
+    TerminalName,
 };
 
 use crate::caller::Caller;
@@ -57,6 +58,13 @@ pub struct SessionRenameArgs {
 
     /// What to call it in its workspace, or on this machine
     pub name: SessionName,
+}
+
+/// Arguments for `komrade session main`.
+#[derive(Args)]
+pub struct SessionMainArgs {
+    #[command(flatten)]
+    pub session: SessionArg,
 }
 
 /// Arguments for `komrade session read`.
@@ -169,6 +177,48 @@ async fn rename(
             address(&session),
             address(&renamed),
             renamed.terminal
+        ),
+        Err(refused) => bail!(CmdError::failed(refused.to_string())),
+    }
+    Ok(())
+}
+
+/// Name a session the main one of its workspace.
+pub async fn session_main(args: SessionMainArgs) -> Result<(), CmdError> {
+    let daemon = as_proven(args.session.daemon).await?;
+    set_main(
+        &daemon,
+        &args.session.session,
+        &here()?,
+        prompt::in_terminal(),
+    )
+    .await
+}
+
+/// Names the session that `query` means in `here`. There is no `agree` where nobody can be asked.
+async fn set_main(
+    daemon: &ControlPlane,
+    query: &str,
+    here: &Path,
+    agree: Option<Agree<'_>>,
+) -> Result<(), CmdError> {
+    let session = match named(daemon, query, here).await? {
+        Named::Exactly(session) => session,
+        // It takes the mail of the workspace from another one, so a guess is asked about first.
+        Named::Loosely(session) => {
+            let question = ". Is it to get the mail of its workspace?";
+            if !prompt::agrees_to_guess(agree, query, &address(&session), question)? {
+                return Ok(());
+            }
+            session
+        }
+    };
+    let set = SetMainSession { id: session.id };
+    let set = daemon.sessions().set_main_session(set).await;
+    match set.map_err(|error| daemon.unsent(&error))? {
+        Ok(main) => println!(
+            "`{}` is the main session of its workspace now, and gets the mail to that.",
+            address(&main)
         ),
         Err(refused) => bail!(CmdError::failed(refused.to_string())),
     }
@@ -420,6 +470,19 @@ mod tests {
             daemon.asked(),
             ["rename `a1b2c3d4` to `claude`", "read `login`"]
         );
+    }
+
+    #[tokio::test]
+    async fn a_session_is_named_the_main_one_and_a_guess_is_asked_about_first() {
+        let daemon = daemon();
+        let session = of(&daemon, "login@login");
+
+        let named = soon(session_main(SessionMainArgs { session })).await;
+        let guessed = soon(set_main(&daemon.plane, "a1b2", Path::new("/"), None)).await;
+
+        assert!(named.is_ok(), "{named:?}");
+        assert!(guessed.is_err(), "nobody can be asked");
+        assert_eq!(daemon.asked(), ["name `a1b2c3d4` the main session"]);
     }
 
     #[test]

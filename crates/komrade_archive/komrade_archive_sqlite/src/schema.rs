@@ -150,6 +150,12 @@ pub(crate) const STEPS: &[Step] = &[
     },
     Step {
         version: 18,
+        // A session says when its first agent ran and when I named it the main one, in the document it had. A build from
+        // before would write that document back without them. The journal has an entry of its own for the second.
+        statements: &[],
+    },
+    Step {
+        version: 19,
         // A review log has the finished reviews from here on, in the document it had, which a build from before cannot read.
         statements: &[],
     },

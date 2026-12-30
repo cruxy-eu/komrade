@@ -11,9 +11,10 @@ use komrade_session::{TokenKey, proven_by};
 use komrade_sessions_api::{
     Caller, EndSession, EndSessionError, OpenTerminal, OpenTerminalError, Opened, Place,
     PruneSessionsError, Pruned, ReadTerminalError, RenameSession, RenameSessionError, Screen,
-    Session, SessionToken, StartSession, StartSessionError, StartShellError, StartTerminalError,
-    StartedBy, StartedShell, StartedTerminal, TakeSessionTokenError, Terminal, TerminalEnd,
-    TerminalName, TerminalOf, TerminalOutcome, TerminalState, TerminalView, Timestamp, Window,
+    Session, SessionToken, SetMainSessionError, StartSession, StartSessionError, StartShellError,
+    StartTerminalError, StartedBy, StartedShell, StartedTerminal, TakeSessionTokenError, Terminal,
+    TerminalEnd, TerminalName, TerminalOf, TerminalOutcome, TerminalState, TerminalView, Timestamp,
+    Window,
 };
 use komrade_sessions_server::{
     AgentIs, EndAllError, KeepPlacesError, ListSessionsError, SessionAddresses, SessionOfWorkspace,
@@ -116,6 +117,7 @@ fn seed(id: &str, branch: &str, prompt: &str, started_at: &str) -> Session {
         started_at: started_at.parse().unwrap_or(Timestamp::UNIX_EPOCH),
         agent: None,
         conversation: None,
+        role: komrade_sessions_api::SessionRole::Other,
     }
 }
 
@@ -218,6 +220,16 @@ impl SessionsContext for DevSessions {
             })
         } else {
             Err(RenameSessionError::UnknownSession)
+        }
+    }
+
+    async fn set_main(&self, id: SessionId) -> Result<Session, SetMainSessionError> {
+        if self.holds(&id) {
+            Err(SetMainSessionError::NotSaved {
+                reason: RUNS_NOTHING.to_owned(),
+            })
+        } else {
+            Err(SetMainSessionError::UnknownSession)
         }
     }
 

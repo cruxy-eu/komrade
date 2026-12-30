@@ -271,6 +271,11 @@ enum SessionCommands {
         #[command(flatten)]
         args: cmd::SessionRenameArgs,
     },
+    /// Name the main session of a workspace, which gets the mail that is addressed to the workspace
+    Main {
+        #[command(flatten)]
+        args: cmd::SessionMainArgs,
+    },
     /// Print what is on the screen of a session
     Read {
         #[command(flatten)]
@@ -530,6 +535,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
             SessionCommands::Start { args } => run(cmd::session_start(args, seat).await),
             SessionCommands::List { args } => run(cmd::list(args).await),
             SessionCommands::End { args } => run(cmd::session_end(args, seat).await),
+            SessionCommands::Main { args } => run(cmd::session_main(args).await),
             SessionCommands::Rename { args } => run(cmd::session_rename(args).await),
             SessionCommands::Read { args } => run(cmd::session_read(args).await),
             SessionCommands::Prune { args } => run(cmd::prune(args).await),

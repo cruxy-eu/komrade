@@ -41,7 +41,7 @@ use crate::pull_request::{
     MergesFound, PullRequestId, PullRequestSummary, Unmerged,
 };
 use crate::request::{Answer, RefreshError, Request, Ticket};
-use crate::review_log::{Caller, Places, ReviewLog};
+use crate::review_log::{Caller, Places, ReviewLog, ReviewLogError};
 use crate::source::{Source, SourceStatus};
 use crate::stores::LoadedChangeMarks;
 use crate::vocabulary::{CommitId, DiffState, ForgeHost, PullRequestNumber, SourceId, Timestamp};
@@ -477,6 +477,12 @@ pub enum Output {
     SaveChangeMarks(ChangeMarks),
     /// The change has no marks any more: remove the ones that are kept of it.
     RemoveChangeMarks(ChangeId),
+    /// What was asked would have made a log that nobody can read again, so it was not done. That is a fault of review's own:
+    /// say why.
+    ReviewLogNotOne {
+        change: ChangeId,
+        error: ReviewLogError,
+    },
     /// Say which review logs are kept, as [`Input::ReviewLogsListed`] or [`Input::ReviewLogsNotListed`].
     ListReviewLogs,
     /// Load what is kept of what I wrote about `change`, and hand it back as [`Input::ReviewLogLoaded`].

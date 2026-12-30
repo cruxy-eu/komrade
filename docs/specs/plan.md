@@ -776,13 +776,11 @@ Delivers:
 - **An archive that is damaged for good is told from one that cannot be read now.**
   Until then every error of the database counts as the second, so a wait asks again for as long as it lasts.
 - **The main session of a workspace is kept once I can name one** (`set-main-session`).
-  Until then it is worked out, so an older session that runs its first agent takes over the mail of the workspace.
-  So does another session while the record of the main one cannot be read.
+  Built, with `komrade session main <session>`: an older session that runs its first agent takes over nothing.
 - **What a feature does after the bus of the daemon dropped events** is one question for all of them.
   Built for the mail: [it forgets for whom nothing is unread](architecture/events.md#after-missed-events), and whoever waits looks again.
 - **An event says that the record of a session became unreadable, or can be read again.**
-  Another session may be the main one then.
-  Until then the mail still remembers that nothing is unread for an agent, so the hooks bring that agent nothing until the addresses change again, and `check` finds its mail.
+  Built: `RecordsReadable`, with the next reading of the records.
 
 Depends on: A5.
 

@@ -653,7 +653,10 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
                 }
             }
             // The tree tells of a workspace before the sessions are in it.
-            SessionsEvent::ConversationKept { .. } | SessionsEvent::SessionsPlaced { .. } => {
+            SessionsEvent::ConversationKept { .. }
+            | SessionsEvent::MainSessionNamed { .. }
+            | SessionsEvent::RecordsReadable
+            | SessionsEvent::SessionsPlaced { .. } => {
                 if let Some(mail) = mounted.mail.get() {
                     mail.addresses_changed();
                 }
@@ -1375,6 +1378,14 @@ pub(crate) mod tests {
         ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::RenameSessionError>
         {
             Err(komrade_sessions_api::RenameSessionError::UnknownSession)
+        }
+
+        async fn set_main(
+            &self,
+            _: SessionId,
+        ) -> Result<komrade_sessions_api::Session, komrade_sessions_api::SetMainSessionError>
+        {
+            Err(komrade_sessions_api::SetMainSessionError::UnknownSession)
         }
 
         async fn end(
@@ -2561,6 +2572,7 @@ pub(crate) mod tests {
         }
         for told in [
             Told::Event(Box::new(SessionsEvent::ConversationKept { id: id.clone() })),
+            Told::Event(Box::new(SessionsEvent::RecordsReadable)),
             Told::Event(Box::new(SessionsEvent::SessionsPlaced {
                 ids: vec![id.clone()],
             })),
