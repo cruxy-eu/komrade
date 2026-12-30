@@ -569,7 +569,8 @@ async fn serve(
                         repository: change.repository.clone(),
                         branch: change.branch.clone(),
                         head,
-                        moves: MarkMoves::Anywhere,
+                        // Another window may have read more since.
+                        moves: MarkMoves::Forward,
                     };
                     match review.mark_read(mark).await {
                         Ok(Ok(_)) => {}
