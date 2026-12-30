@@ -7,7 +7,7 @@ use komrade_text::several_lines;
 
 use super::{PlacedAt, Sits, Thread, ToSend};
 use crate::change::ChangeId;
-use crate::stamp::{Given, StampKind, Words};
+use crate::stamp::{AsksFor, Given, StampKind, Words};
 
 /// How many lines of a range are shown.
 const LINES_SHOWN: usize = 10;
@@ -17,6 +17,15 @@ const CHARACTERS_SHOWN: usize = 200;
 
 /// In place of the command, for a branch that has another name than the one that would be read here.
 const NO_COMMAND: &str = "Mark nothing as resolved, I do that myself: the name of the branch has a character that does not show, so no command for it can stand here.";
+
+/// What only an answer does: it is no change that I see in the code, so I resolve it when I read that.
+const ANSWERS_STAY_OPEN: &str =
+    "Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.";
+
+fn asks_for_an_answer(thread: &Thread) -> bool {
+    let kind = thread.comment.says.kind();
+    kind.is_some_and(|kind| kind.asks_for() == AsksFor::AnAnswer)
+}
 
 /// `threads` of `change` with where each is now.
 pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
@@ -46,6 +55,9 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
     });
     let resolve = named(change).map(|it| format!("komrade stamp resolve --change {it}"));
     match (threads, resolve) {
+        ([(thread, _)], _) if asks_for_an_answer(thread) => {
+            text.line("Answer it in a reply, and leave it open: I read the answer first.");
+        }
         ([_], None) => {
             text.line(format_args!("Commit what you change. {NO_COMMAND}"));
             text.line(
@@ -68,6 +80,9 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
                 "Commit what you change. Then mark each one that you did as resolved, and not before: `{resolve} <number>`."
             ));
             text.line("Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.");
+            if threads.iter().any(|(it, _)| asks_for_an_answer(it)) {
+                text.line(ANSWERS_STAY_OPEN);
+            }
         }
     }
     let mut words = threads.iter().filter_map(|(it, _)| it.comment.says.words());

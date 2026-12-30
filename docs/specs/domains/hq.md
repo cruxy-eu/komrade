@@ -1537,6 +1537,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
   The ring closes when the row goes, or when its stamp is sent.
 - **A row that was sent, or is on its way, has no ring**, as its stamp does not change: `U` takes it off and "Open again" is on the row.
 - **`⇧T` sends [all that were not sent](reviewing.md#sending-stamps)** in the open workspace, from the list and from Changes, and so does the button "Send" in the list.
+  They [wake an agent that is idle](walkie-talkie.md#who-is-woken).
   Caps lock does not count as `⇧`.
   When nothing can be sent, a toast says why.
 - *Assumed*: **they go to the workspace unless I pick a session of it in the list**, next to "Send".

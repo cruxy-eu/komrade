@@ -157,17 +157,21 @@ impl WalkieTalkie {
             request,
             sent_at: now,
         };
-        let wakes = match (&writes, &goes_on) {
-            (Writes::Message(message), _) => match message.kind {
+        let wakes = match (&by, &writes, &goes_on) {
+            // Nobody else begins that turn: I wrote it instead of typing it into the terminal.
+            (Writer::Me, _, _) => Wakes::AnIdleAgent,
+            (Writer::Session { .. }, Writes::Message(message), _) => match message.kind {
                 Kind::Escalation => Wakes::AnIdleAgent,
-                Kind::Note => message.wakes,
+                Kind::Note => Wakes::Nobody,
             },
             // One to a message of the sender goes to whoever that was sent to, who waits for nothing.
-            (Writes::Reply(_), Some((safehouse, to))) => match safehouse.message(to) {
-                Some(asked) if asked.by != by => Wakes::AnIdleAgent,
-                _ => Wakes::Nobody,
-            },
-            (Writes::Reply(_), None) => Wakes::Nobody,
+            (Writer::Session { .. }, Writes::Reply(_), Some((safehouse, to))) => {
+                match safehouse.message(to) {
+                    Some(asked) if asked.by != by => Wakes::AnIdleAgent,
+                    _ => Wakes::Nobody,
+                }
+            }
+            (Writer::Session { .. }, Writes::Reply(_), None) => Wakes::Nobody,
         };
         let message = match (writes, goes_on) {
             (Writes::Message(message), goes_on) => {

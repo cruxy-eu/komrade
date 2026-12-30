@@ -5,7 +5,7 @@ use std::sync::Arc;
 use komrade_kernel::{SessionAddress, SessionId};
 use komrade_questions::{Couriers, Letter, LetterId, Mailed, Reaches};
 use komrade_sessions_server::SessionAddresses;
-use komrade_walkie_talkie::{Body, Kind, RequestId, SendError, SendMessage, Subject, Wakes};
+use komrade_walkie_talkie::{Body, Kind, RequestId, SendError, SendMessage, Subject};
 
 use crate::control::Mounted;
 
@@ -45,8 +45,6 @@ impl Couriers for CouriersHere {
             kind: Kind::Note,
             subject,
             body,
-            // The agent asked for it, and nobody else tells it that the answer is there.
-            wakes: Wakes::AnIdleAgent,
             within: None,
         };
         match mail.send(message).await {

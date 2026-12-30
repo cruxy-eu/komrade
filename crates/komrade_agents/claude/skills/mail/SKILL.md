@@ -86,7 +86,7 @@ komrade stamp resolve --change github.com/acme/gadgets:fix-inbox 14
 
 The user sees the change in the code, so do not report it.
 Reply, once and at the end, only with what a stamp asks you to say, which ones you did not do and why, and which ones the command refused.
-Leave a stamp open that you did not do.
+Leave a stamp open that you did not do, and one that asks for an answer, as WHY? and PROVE IT do: the user reads the answer first.
 
 ## Ask another agent
 

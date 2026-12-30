@@ -2226,7 +2226,7 @@ pub(crate) mod tests {
         use komrade_control_server::FeatureServer as _;
         use komrade_sessions_client::{AgentCli, AgentEvent, AgentState, ReportAgent, Speaker};
         use komrade_walkie_talkie::{
-            AgentProcess, Kind, Moment, SendMessage, TakeDelivery, Takes, Turn, Wakes,
+            AgentProcess, Kind, Moment, SendMessage, TakeDelivery, Takes, Turn,
         };
 
         let dir = tempfile::tempdir().unwrap();
@@ -2265,7 +2265,6 @@ pub(crate) mod tests {
             kind: Kind::Note,
             subject: komrade_walkie_talkie::Subject::new("The build is green").unwrap(),
             body: komrade_walkie_talkie::Body::default(),
-            wakes: Wakes::AnIdleAgent,
             within: None,
         };
         mail.send(message).await.unwrap().unwrap();

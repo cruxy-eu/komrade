@@ -22,8 +22,8 @@ pub use komrade_walkie_talkie_api::{
     Newest, NewestChange, NotMarked, Only, Opener, Reaches, Read, ReadError, ReadSafehouse,
     RepliedTo, Reply, Rest, SafehouseId, Scope, Send, SendError, SendKind, Sent, SessionAddress,
     SessionId, Since, TakeDelivery, Takes, Then, Timestamp, ToMark, Turn, Unread, UnreadMessage,
-    WaitForMail, WaitToWake, Waited, WaitsForMain, Wake, WalkieTalkie, WorkspaceAddress,
-    WorkspaceNotKnown, Writer,
+    WAITS_WITHIN, WaitForMail, WaitToWake, Waited, WaitsForMain, Wake, WalkieTalkie,
+    WorkspaceAddress, WorkspaceNotKnown, Writer,
 };
 
 /// A client of the mail, over a client of the control plane. A clone shares its connections.
@@ -64,7 +64,8 @@ impl WalkieTalkieClient {
         self.carry_out(check).await
     }
 
-    /// Waits until there is mail for whoever asks, for some 20 seconds, and marks nothing. Who gives up took none.
+    /// Waits until there is mail for whoever asks, for at most [`WAITS_WITHIN`], and marks nothing. Who gives up took
+    /// none.
     ///
     /// # Errors
     ///
@@ -100,7 +101,8 @@ impl WalkieTalkieClient {
         self.carry_out(printed).await
     }
 
-    /// Waits until an agent that does nothing is to begin a turn for its mail, for some 20 seconds. It is for its hooks.
+    /// Waits until an agent that does nothing is to begin a turn for its mail, for at most [`WAITS_WITHIN`]. It is for
+    /// its hooks.
     ///
     /// # Errors
     ///

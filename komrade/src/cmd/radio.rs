@@ -390,7 +390,7 @@ impl Radio {
         until: Until,
         say_once: &mut impl FnMut(String),
     ) -> Result<(), CmdError> {
-        let client = self.daemon.walkie_talkie();
+        let client = self.daemon.walkie_talkie_that_waits();
         while !until.is_over() {
             let patience = Patience::Restart(until);
             let told = until_answered(BETWEEN_TRIES, patience, || client.wait_for_mail(wait));
@@ -1112,7 +1112,7 @@ mod tests {
         KnownWorkspaces, MailStores, MemoryMailStore, Placed, Rests, Speaks, Stands,
     };
     use komrade_walkie_talkie_api::{MyMail, MyMailChange, WalkieTalkie, WalkieTalkieOperation};
-    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo};
+    use komrade_walkie_talkie_client::{Kind, ListError, NotMarked, RepliedTo, WAITS_WITHIN};
     use komrade_walkie_talkie_server::{WalkieTalkieContext, WalkieTalkieServer};
 
     use super::*;
@@ -1926,6 +1926,24 @@ mod tests {
             "No reply after 1m 30s. When one comes, `komrade radio check` has it.\n\
              1 more unread: the next `komrade radio check` has them."
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_that_holds_a_wait_as_long_as_it_may_is_not_taken_for_one_that_gives_no_answer()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        // It takes the request, and never answers.
+        let _listens = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let (agent, _) = both_at(&socket);
+        let began = Instant::now();
+
+        let wait = WaitForMail { replies_to: None };
+        let waited = agent.daemon.walkie_talkie_that_waits();
+        let waited = waited.wait_for_mail(&wait).await;
+
+        assert!(matches!(waited, Err(Unsent::Unanswered { .. })));
+        assert!(began.elapsed() > WAITS_WITHIN);
     }
 
     #[tokio::test]

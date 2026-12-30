@@ -6,7 +6,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use common::{API, MAIN, Mail, agent, at, checking, note, process, replying};
 use komrade_walkie_talkie::{
     Actor, AgentProcess, Kind, KnownMail, KnownWake, Moment, Output, Request, Resting, SendMessage,
-    Speaks, WaitToWake, Wake, Wakes, WalkieTalkieEvent,
+    Speaks, WaitToWake, Wake, WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -59,14 +59,37 @@ async fn a_reply_to_what_the_agent_sent_wakes_it_and_a_note_waits() {
 }
 
 #[tokio::test]
-async fn my_reply_to_an_agent_wakes_it_too() {
+async fn whatever_i_write_to_an_agent_wakes_it() {
+    for to in [MAIN, WORKSPACE] {
+        let mut mail = Mail::new();
+        let sent = mail.send(Actor::Me, note("1", to, "Something")).await;
+        sent.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, now(), "{to}");
+
+        mail.check(agent(MAIN), checking("a")).await.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, Wake::NotYet);
+        let more = mail.reply(Actor::Me, replying("2", 1, "And this")).await;
+        more.unwrap();
+        assert_eq!(wake(&mut mail, 1).await, now(), "{to}: more of mine");
+    }
+
     let mut mail = Mail::new();
     let sent = mail.send(agent(MAIN), note("1", "tom", "Done?")).await;
     sent.unwrap();
     let replied = mail.reply(Actor::Me, replying("2", 1, "Yes")).await;
     replied.unwrap();
-
     assert_eq!(wake(&mut mail, 1).await, now());
+}
+
+#[tokio::test]
+async fn what_i_write_to_a_workspace_wakes_its_main_session_alone() {
+    let mut mail = Mail::new();
+    let sent = mail
+        .send(Actor::Me, note("1", WORKSPACE, "Something"))
+        .await;
+    sent.unwrap();
+    let other = mail.wait_to_wake(agent(API), waits(1)).await;
+    assert_eq!(other, Ok(Wake::NotYet));
 }
 
 #[tokio::test]
@@ -81,18 +104,11 @@ async fn what_somebody_adds_to_their_own_message_as_a_reply_wakes_nobody() {
 }
 
 #[tokio::test]
-async fn an_escalation_wakes_and_so_does_a_note_of_which_komrade_says_so() {
-    let answer = SendMessage {
-        wakes: Wakes::AnIdleAgent,
-        ..note("1", MAIN, "What you asked")
-    };
-    for message in [
-        escalation("1", MAIN),
-        escalation("1", WORKSPACE),
-        answer.clone(),
-    ] {
+async fn an_escalation_wakes() {
+    for to in [MAIN, WORKSPACE] {
         let mut mail = Mail::new();
-        mail.send(agent(API), message).await.unwrap();
+        let sent = mail.send(agent(API), escalation("1", to)).await;
+        sent.unwrap();
         assert_eq!(wake(&mut mail, 1).await, now());
     }
 }

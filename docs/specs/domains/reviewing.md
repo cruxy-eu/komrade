@@ -312,7 +312,7 @@ He named Delete, Move, Bad and Test with their letters, said what Test asks, and
 | **Overdone** | A change | This is more than the task needs. Do the same with less: fewer lines, no extra layer, no case that cannot happen. |
 | **Rename** | A change | The name here is wrong or unclear. Choose one that says what it is, and use it everywhere. |
 | **Test** | A change | Is this tested? If it is, name the test. If not, write one that fails without it. |
-| **Why?** | Words | Why is this here, and why in this way? Answer in a few sentences. Do not change it. |
+| **Why?** | Words | Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it. |
 | **Prove it** | Words | Show that this works. Run it, and say what you ran and what came out. Change nothing. |
 | **Keep** | Nothing | This is right. Leave it as it is while you change the rest. |
 
@@ -457,6 +457,7 @@ The comments of the draft that have no stamp go along.
 - *Assumed*: **those are the ones of every change of the workspace**, as with several repositories or a stack, in one message for each change.
 - *Assumed*: **it goes to the address of the workspace**, `komrade/fix-inbox`, so its main session gets it, also when that is another one than yesterday.
 - *Assumed*: **it is a [note](walkie-talkie.md#types)**, and asks the agent for [no report](#what-an-agent-does-with-stamps).
+  It [wakes an agent that is idle](walkie-talkie.md#who-is-woken), because I wrote it.
 - **It is text that needs nothing next to it**: each stamp has a number, its name, its file, its lines and columns, the code it is on, its sentence and my words.
 - **A part of a line is shown in its line**, with `^` under it.
   That line keeps the tabs of the code.
@@ -473,6 +474,7 @@ Read all of them before you begin. When a check shows only the start of this mes
 Do what each of them says, and change nothing else. Skip what is resolved already.
 Commit what you change. Then mark each one that you did as resolved, and not before: `komrade stamp resolve --change github.com/acme/komrade:fix-inbox <number>`.
 Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do or could not mark, and why. Leave those open that you did not do.
+Leave those open too that ask for an answer, as WHY? and PROVE IT do: I read it first.
 
 14. RENAME  komrade_control_server/src/stream.rs, line 47, columns 9 to 12
     | let data = self.feed.snapshot();
@@ -485,7 +487,7 @@ Reply only when there is something to say, once and at the end: what they ask yo
     | if self.waiting.len() == self.limit {
     |     return Err(BacklogFull);
     | }
-    Why is this here, and why in this way? Answer in a few sentences. Do not change it.
+    Why is this here, and why in this way? The reason may stand in the whole message of the commit that brought it (`git blame`, then `git show`), or in what calls it. Answer in a few sentences. Do not change it.
     I said: does anyone ever reach this
 ```
 
@@ -517,10 +519,11 @@ Reply only when there is something to say, once and at the end: what they ask yo
 
 ### What an agent does with stamps
 
-**It does what a stamp asks, and marks it resolved**, as any review comment.
+**It does what a stamp asks, and marks it resolved**, as any review comment, unless the stamp asks for an answer.
 I see that in the code, so a stamp has no answer of its own.
 
-- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and resolves the stamp.
+- *Assumed*: **"Why?" and "Prove it" ask for words**, so the agent writes those in the mail and leaves the stamp open.
+  I resolve it when I have read the answer.
   The sentence that Move, Bad or Test can ask for goes there too.
 - *Assumed*: **one that it did not do stays open**, and the mail says why.
 - *Assumed*: **all of that is one text**, the reply to that message.

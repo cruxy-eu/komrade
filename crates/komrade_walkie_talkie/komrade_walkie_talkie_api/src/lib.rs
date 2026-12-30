@@ -20,7 +20,10 @@
 //! | [`Mark`] | Marks what I was shown of a safehouse as read, for me alone. |
 //! | [`Messages`] | The kind of subject whose stream says that a scope has another message. |
 //! | [`MyMail`], [`MyMailChange`] | The live state, and what one part of it is now. |
+//! | [`WAITS_WITHIN`] | How long the daemon holds a request that waits. |
 //! | [`MailText`] | What somebody wrote, whose `Debug` never says it. |
+
+use std::time::Duration;
 
 mod delivery;
 mod messages;
@@ -52,6 +55,10 @@ pub use operation::{
 pub use text::{
     MailReference, MailReferenceError, MailText, MessageReference, MessageReferenceError,
 };
+
+/// How long the daemon holds a [`WaitForMail`] and a [`WaitToWake`] at most, before it answers that nothing came. A client
+/// gives such a request longer than that, or it takes a daemon that waits for one that gives no answer.
+pub const WAITS_WITHIN: Duration = Duration::from_secs(20);
 
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
