@@ -76,7 +76,7 @@ fn add_at(head: &str, start: u32) -> DraftRequest {
 fn send() -> DraftRequest {
     DraftRequest::TakeCommentsToSend {
         request: RequestId::new("r-00000001").unwrap(),
-        to: "komrade/one".parse().unwrap(),
+        to: Some("komrade/one".parse().unwrap()),
     }
 }
 
@@ -494,6 +494,21 @@ fn a_new_head_places_the_threads_again_and_resolves_what_is_done() {
     let kept = desk.store.clone().unwrap().unwrap();
     let resolved: Vec<bool> = kept.threads().map(|it| it.resolved.is_some()).collect();
     assert_eq!(resolved, [false, true]);
+}
+
+#[test]
+fn without_an_address_i_only_hear_what_is_on_its_way() {
+    let mut desk = Desk::new();
+    desk.add(line(2), StampKind::Bad);
+    let ask = DraftRequest::TakeCommentsToSend {
+        request: RequestId::new("r-00000002").unwrap(),
+        to: None,
+    };
+    let error = TakeError::NothingToSend;
+    assert_eq!(desk.ask(ask.clone()), Err(DraftError::NotTaken { error }));
+
+    let taken = desk.ask(send()).unwrap();
+    assert_eq!(desk.ask(ask), Ok(taken), "as it was taken, and for whom");
 }
 
 #[test]

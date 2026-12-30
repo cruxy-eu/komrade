@@ -1653,7 +1653,7 @@ mod changes {
             repository: repository.clone(),
             branch: branch.clone(),
             request: "r-00000001".into(),
-            address: "claude@widgets/one".parse().unwrap(),
+            address: Some("claude@widgets/one".parse().unwrap()),
         };
         let taken = client.take_comments_to_send(take).await.unwrap().unwrap();
         assert_eq!(taken.comments, [number]);
@@ -1794,7 +1794,7 @@ mod changes {
             repository: widgets(),
             branch: BRANCH.to_owned(),
             request: "r-00000001".into(),
-            address: "widgets/one".parse().unwrap(),
+            address: Some("widgets/one".parse().unwrap()),
         };
         client.take_comments_to_send(take).await.unwrap().unwrap();
         let another = wire::DraftError::SentToAnother { comment: number };
@@ -1833,7 +1833,7 @@ mod changes {
             repository: widgets(),
             branch: "never-was".into(),
             request: "r-00000001".into(),
-            address: "claude@widgets/one".parse().unwrap(),
+            address: Some("claude@widgets/one".parse().unwrap()),
         };
         let refused = served.client.take_comments_to_send(take.clone()).await;
         let unknown = wire::DraftError::UnknownChange {
@@ -2213,7 +2213,7 @@ mod changes {
 /// that are kept from one run to the next.
 mod read {
     use komrade_review::ReviewStores;
-    use komrade_review_client::{CountedInboxStream, MarkRead, MarkUnread};
+    use komrade_review_client::{CountedInboxStream, MarkMoves, MarkRead, MarkUnread};
 
     use super::*;
 
@@ -2261,7 +2261,37 @@ mod read {
             repository: widgets(),
             branch: BRANCH.into(),
             head: head.into(),
+            moves: MarkMoves::Anywhere,
         }
+    }
+
+    #[tokio::test]
+    async fn a_mark_that_only_goes_forward_stays_when_the_clone_does_not_know_an_earlier_head() {
+        let rows = MemoryRows::silent();
+        let feed = MemoryFeed::new(forge(), [pull_request(HEAD)]);
+        let served = Served::start(Memory::of(&rows, &feed)).await;
+        let mut counted = CountedFollower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree()]));
+        counted
+            .until(|inbox| head_commit(inbox) == Some(HEAD))
+            .await;
+        served
+            .client
+            .mark_read(mark_read(HEAD))
+            .await
+            .unwrap()
+            .unwrap();
+
+        let earlier = MarkRead {
+            moves: MarkMoves::Forward,
+            ..mark_read(&"9".repeat(40))
+        };
+        let stays = served.client.mark_read(earlier).await.unwrap();
+        let after = served.client.mark_read(mark_read(HEAD)).await.unwrap();
+
+        assert_eq!(stays, Ok(Some(HEAD.to_owned())));
+        assert_eq!(after, Ok(Some(HEAD.to_owned())));
+        served.server.stop().await;
     }
 
     #[tokio::test]

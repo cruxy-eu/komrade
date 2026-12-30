@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use chrono::FixedOffset;
 use komrade_hq_shell::words::moment;
 use komrade_hq_shell::{
-    Connection, CopyButton, Failure, Timestamp, Toast, ToastSubject, ToastTone, UnreadCounts,
+    Connection, CopyButton, Failure, Timestamp, Toast, ToastButton, ToastSubject, ToastTone,
+    UnreadCounts,
 };
 use komrade_kernel::WorkspaceAddress;
 use komrade_review_api::{ForgeError, Source, SourceStatus};
@@ -225,7 +226,7 @@ pub(crate) fn name_taken(
         copies: format!("komrade workspace adopt {} --name ", quoted(directory)),
     };
     Toast {
-        button: Some(button),
+        button: Some(ToastButton::Copies(button)),
         ..not_adopted_because(about, worktree, reason)
     }
 }

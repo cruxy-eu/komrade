@@ -46,7 +46,7 @@ use crate::vocabulary::{BranchName, CommitId, ForgeHost, PullRequestNumber, Sour
 
 use self::comparing::Comparison;
 use self::fetching_ahead::{Became, FetchingAhead};
-use self::marking::{AboutSeen, KeptMarks};
+use self::marking::{AboutMark, KeptMarks};
 use self::shown::{FilesAnswer, HeldFiles, written_on};
 
 /// What review is set up with: its forges, each with what it is called, and how much it keeps.
@@ -206,12 +206,12 @@ pub enum Input {
     FetchAheadFailed { change: ChangeId, head: CommitId },
     /// The [wait](Output::WaitToFetchAhead) for `head` is over, so it can be asked for ahead again.
     WaitedToFetchAhead { change: ChangeId, head: CommitId },
-    /// Review's clone of `repository` was asked whether it [holds](Output::LookForCommits) both ends of `range`, and does
-    /// or not.
+    /// Review's clone of `repository` was asked whether it [holds](Output::LookForCommits) both ends of `range`: how many
+    /// commits the head has past the base, or why it cannot say.
     CommitsLookedFor {
         repository: Repository,
         range: CommitRange,
-        held: Result<(), ReadError>,
+        held: Result<CommitsSince, ReadError>,
     },
     /// The heads that review's clone of `repository` keeps, as it was [asked](Output::ListHeads).
     HeadsListed {
@@ -412,7 +412,8 @@ pub enum Output {
     /// Hand [`Input::WaitedToFetchAhead`] back after a while, since `head` could not be fetched ahead: longer each time for
     /// the same head. A change that is opened meanwhile has its head fetched at once.
     WaitToFetchAhead { change: ChangeId, head: CommitId },
-    /// Ask review's clone of `repository` whether it holds both ends of `range`, with no network, and hand the answer back
+    /// Ask review's clone of `repository` whether it holds both ends of `range`, with no network, and hand what it counts from
+    /// the one to the other back
     /// as [`Input::CommitsLookedFor`].
     LookForCommits {
         repository: Repository,
@@ -518,9 +519,9 @@ pub struct Review {
     marks: BTreeMap<ChangeId, ChangeMarks>,
     /// Whether the marks that are kept are known, and which could not be read.
     kept_marks: KeptMarks,
-    /// What was asked about the seen mark of each change and has no answer yet, in that order. None goes before another,
-    /// so the last one asked is the one that stays.
-    about_seen: BTreeMap<ChangeId, VecDeque<(Ticket, AboutSeen)>>,
+    /// What was asked about the read mark and the seen mark of each change and has no answer yet, in that order. None goes
+    /// before another, so the last one asked is the one that stays.
+    about_marks: BTreeMap<ChangeId, VecDeque<(Ticket, AboutMark)>>,
     /// The repositories whose clone was asked in this run which heads it keeps.
     heads_asked: BTreeSet<Repository>,
     /// What the clones counted from a read mark to a head, by the change and the head: the mark it was counted
@@ -705,7 +706,7 @@ impl Review {
             marks: BTreeMap::new(),
             kept_marks: KeptMarks::default(),
             heads_asked: BTreeSet::new(),
-            about_seen: BTreeMap::new(),
+            about_marks: BTreeMap::new(),
             counted: BTreeMap::new(),
             looked_at: BTreeMap::new(),
             looked_for: BTreeMap::new(),
@@ -1002,61 +1003,68 @@ impl Review {
                 since,
             } => self.was_compared(&change, &seen, &now, since),
             Input::Requested { id, request } => {
-                let answer =
-                    match request {
-                        Request::Refresh { repository } => {
-                            let refreshed = self.refresh(repository.clone(), &mut outputs);
-                            if refreshed.is_ok() {
-                                let is_meant = |change: &ChangeId| {
-                                    repository
-                                        .as_ref()
-                                        .is_none_or(|repository| change.repository == *repository)
-                                };
-                                self.ask_again_for_missing_files(is_meant);
-                                self.refreshed = self.followed();
-                                self.refreshed.retain(is_meant);
+                let answer = match request {
+                    Request::Refresh { repository } => {
+                        let refreshed = self.refresh(repository.clone(), &mut outputs);
+                        if refreshed.is_ok() {
+                            let is_meant = |change: &ChangeId| {
+                                repository
+                                    .as_ref()
+                                    .is_none_or(|repository| change.repository == *repository)
+                            };
+                            self.ask_again_for_missing_files(is_meant);
+                            self.refreshed = self.followed();
+                            self.refreshed.retain(is_meant);
+                        }
+                        Some(Answer::Refreshed(refreshed))
+                    }
+                    Request::MarkRead {
+                        change,
+                        head,
+                        moves,
+                    } => {
+                        let asked = AboutMark::Read { head, moves };
+                        self.asked_about_a_mark(id, change, asked, &mut outputs);
+                        None
+                    }
+                    Request::MarkUnread { change } => {
+                        self.asked_about_a_mark(id, change, AboutMark::NotRead, &mut outputs);
+                        None
+                    }
+                    Request::MarkSeen { change, seen } => {
+                        let asked = AboutMark::Seen(seen);
+                        self.asked_about_a_mark(id, change, asked, &mut outputs);
+                        None
+                    }
+                    Request::UnmarkSeen { change } => {
+                        self.asked_about_a_mark(id, change, AboutMark::NotSeen, &mut outputs);
+                        None
+                    }
+                    Request::MarkViewed { change, at, path } => Some(Answer::MarkedViewed(
+                        self.mark_viewed(change, &at, path, &mut outputs),
+                    )),
+                    Request::UnmarkViewed { change, path } => Some(Answer::UnmarkedViewed(
+                        self.unmark_viewed(change, path, &mut outputs),
+                    )),
+                    Request::CheckPullRequests { branches } => {
+                        self.asked_to_check(id, branches, &mut outputs);
+                        None
+                    }
+                    Request::ReadItemText { repository, number } => {
+                        match self.forge_to_ask(&repository) {
+                            Ok(host) => {
+                                outputs.push(Output::AskItemText {
+                                    id,
+                                    host,
+                                    repository,
+                                    number,
+                                });
+                                None
                             }
-                            Some(Answer::Refreshed(refreshed))
+                            Err(error) => Some(Answer::ItemTextRead(Err(error))),
                         }
-                        Request::MarkRead { change, head } => Some(Answer::MarkedRead(
-                            self.mark_read(change, head, &mut outputs),
-                        )),
-                        Request::MarkUnread { change } => {
-                            Some(Answer::MarkedUnread(self.mark_unread(change, &mut outputs)))
-                        }
-                        Request::MarkSeen { change, seen } => {
-                            self.asked_about_seen(id, change, AboutSeen::Mark(seen), &mut outputs);
-                            None
-                        }
-                        Request::UnmarkSeen { change } => {
-                            self.asked_about_seen(id, change, AboutSeen::Unmark, &mut outputs);
-                            None
-                        }
-                        Request::MarkViewed { change, at, path } => Some(Answer::MarkedViewed(
-                            self.mark_viewed(change, &at, path, &mut outputs),
-                        )),
-                        Request::UnmarkViewed { change, path } => Some(Answer::UnmarkedViewed(
-                            self.unmark_viewed(change, path, &mut outputs),
-                        )),
-                        Request::CheckPullRequests { branches } => {
-                            self.asked_to_check(id, branches, &mut outputs);
-                            None
-                        }
-                        Request::ReadItemText { repository, number } => {
-                            match self.forge_to_ask(&repository) {
-                                Ok(host) => {
-                                    outputs.push(Output::AskItemText {
-                                        id,
-                                        host,
-                                        repository,
-                                        number,
-                                    });
-                                    None
-                                }
-                                Err(error) => Some(Answer::ItemTextRead(Err(error))),
-                            }
-                        }
-                    };
+                    }
+                };
                 outputs.extend(answer.map(|answer| Output::Answer { id, answer }));
             }
         }

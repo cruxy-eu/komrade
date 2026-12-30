@@ -266,6 +266,7 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
   That fetch is from one directory of the machine into another, and needs no network.
 - **Its diff is against the base that its workspace states.**
   A branch that has no base stated says that there is nothing to compare its branch with.
+- **Its files are as of the moment that review fetched them**, and [HQ says when](hq.md#changes).
 - **Review reads commits, and no working tree.**
   An edit that is not committed is in no diff, and nothing is written into a clone of mine.
 - **Such a change is unread like any other.**
@@ -282,8 +283,6 @@ Its change is known all the same, with a [local head](#heads), and shows its dif
   Each stamp keeps which head it was written at, and [only that one settles it](reviewing.md#where-a-thread-sits).
 - **A local commit that was amended while it was fetched is no failure.**
   The code stays as it was until the checkout states the commit that took its place.
-
-[Step 22](../plan.md#22-a-branch-with-no-pull-request) builds this, and says what of it is there.
 
 ## Stack
 

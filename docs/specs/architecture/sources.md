@@ -419,7 +419,7 @@ Tom decided that it shows its diff too.
   Since 2026-12-07 it is unread like any other, because its source states its head, and with a pull request the screen shows the [head](../domains/changes.md#heads) that HQ follows with.
 
 This revises "nothing reads the git state of a worktree", for commits alone.
-[Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and [step 22](../plan.md#22-a-branch-with-no-pull-request) of the plan builds it.
+[Changes](../domains/changes.md#a-branch-with-no-pull-request) has it in full, and it is [built](../plan.md#what-is-built).
 
 ## 5. What changes in what is merged
 
