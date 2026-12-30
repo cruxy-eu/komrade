@@ -30,7 +30,7 @@
 //! wrote every line when I changed one, and in which "Changed in" started on the last week: that value was not chosen in it.
 
 use exn::ResultExt;
-use komrade_hq_change::{ChangeOptions, DiffScope, FileTree, OverviewLayout};
+use komrade_hq_change::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
 use komrade_hq_inbox::{ChangedIn, DisplayOptions, Show};
 use komrade_hq_shell::{UnreadCounts, Zoom, ZoomError};
 use komrade_hq_start::{FirstSession, Model, StartPreferences, Told};
@@ -101,6 +101,11 @@ impl Settings {
                     KeptFiles::OneFile => DiffScope::OneFile,
                     KeptFiles::AllFiles => DiffScope::AllFiles,
                 },
+                opens_on: match kept.change.open_on {
+                    KeptOpenOn::SinceMyLastLook => OpensOn::SinceMyLastLook,
+                    KeptOpenOn::AllFiles => OpensOn::AllFiles,
+                    KeptOpenOn::Overview => OpensOn::Overview,
+                },
                 overview: match kept.change.overview {
                     KeptOverview::OverTheCode => OverviewLayout::OverTheCode,
                     KeptOverview::InPlaceOfTheCode => OverviewLayout::InPlaceOfTheCode,
@@ -144,6 +149,11 @@ impl Settings {
                 files: match self.change.scope {
                     DiffScope::OneFile => KeptFiles::OneFile,
                     DiffScope::AllFiles => KeptFiles::AllFiles,
+                },
+                open_on: match self.change.opens_on {
+                    OpensOn::SinceMyLastLook => KeptOpenOn::SinceMyLastLook,
+                    OpensOn::AllFiles => KeptOpenOn::AllFiles,
+                    OpensOn::Overview => KeptOpenOn::Overview,
                 },
                 overview: match self.change.overview {
                     OverviewLayout::OverTheCode => KeptOverview::OverTheCode,
@@ -210,6 +220,9 @@ struct KeptChange {
     file_tree: KeptFileTree,
     #[serde(deserialize_with = "or_default")]
     files: KeptFiles,
+    /// What a change opens on.
+    #[serde(deserialize_with = "or_default")]
+    open_on: KeptOpenOn,
     /// Where the overview of a change opens.
     #[serde(deserialize_with = "or_default")]
     overview: KeptOverview,
@@ -361,6 +374,15 @@ enum KeptFiles {
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+enum KeptOpenOn {
+    #[default]
+    SinceMyLastLook,
+    AllFiles,
+    Overview,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 enum KeptOverview {
     #[default]
     OverTheCode,
@@ -407,6 +429,7 @@ mod tests {
             change: ChangeOptions {
                 file_tree: FileTree::Hidden,
                 scope: DiffScope::AllFiles,
+                opens_on: OpensOn::Overview,
                 overview: OverviewLayout::InPlaceOfTheCode,
                 zoom: Zoom::try_from(ZOOMED).unwrap(),
             },
@@ -432,7 +455,7 @@ mod tests {
         assert_eq!(
             text,
             "version = 2\n\n[display]\nchanged_in = \"last-month\"\nunread_counts = \"here\"\nshow = \"with-pull-request\"\n\n\
-             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\noverview = \"in-place-of-the-code\"\nzoom = 125\n\n\
+             [change]\nfile_tree = \"hidden\"\nfiles = \"all-files\"\nopen_on = \"overview\"\noverview = \"in-place-of-the-code\"\nzoom = 125\n\n\
              [terminal]\nzoom = 90\n\n\
              [start]\nfirst_session = \"none\"\nmodel = \"largest\"\nfirst_message = \"nothing\"\ncommand = \"npm run dev\"\n"
         );

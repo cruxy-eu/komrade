@@ -153,14 +153,16 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
             row: login(),
             tile: login(),
             changes: change.iter().cloned().collect(),
-            change,
+            change: change.clone(),
             layout: WorkspaceLayout::HoldsWorktrees,
             worktrees: Vec::new(),
             codes: codes(),
+            without_pull_request: change.iter().cloned().collect(),
             by: SelectedBy::Me,
         })))
     };
-    let shown = |codes, subject: Subject, by, looked| {
+    let shown = |codes, subject: Subject, by, looked: Vec<ChangeRef>| {
+        let without = looked.clone();
         let of_the_row = subject.row().cloned().map(|row| {
             Routed::Change(ChangeInput::Worktrees {
                 row,
@@ -170,6 +172,7 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
         });
         let shown = [
             Routed::Change(ChangeInput::Coded(codes)),
+            Routed::Change(ChangeInput::WithoutPullRequest(without)),
             Routed::Change(ChangeInput::Show { subject, by }),
             Routed::Shell(ShellInput::Looked(looked)),
         ];
@@ -212,6 +215,7 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
         layout: WorkspaceLayout::HoldsWorktrees,
         worktrees: Vec::new(),
         codes: codes(),
+        without_pull_request: vec![its_change()],
         by: SelectedBy::Me,
     })));
     let the_others = Subject::Changes {
@@ -1376,6 +1380,7 @@ fn display_options_open_in_the_palette_which_stays_open_while_i_change_them() {
             "Show",
             "Files at the side",
             "Files",
+            "Open a change on",
             "Overview",
             "Code size"
         ]

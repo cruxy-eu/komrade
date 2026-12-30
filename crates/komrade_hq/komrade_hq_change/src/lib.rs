@@ -106,7 +106,7 @@ pub use list::{
     StampRow, StampedFile, StampsView,
 };
 pub use marking::{ChangeMark, NotMarked};
-pub use options::{ChangeOptions, DiffScope, FileTree, OverviewLayout};
+pub use options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
 pub use selection::{
     CodePoint, DRAGS_FROM, Gesture, Press, Selection, Side, bytes, column, is_a_drag,
 };

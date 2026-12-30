@@ -23,7 +23,7 @@ use crate::files::{DiffStyle, Files, Listings, ReadFiles};
 use crate::finding::{FoundFiles, Words};
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::marking::{ChangeMark, Marking, NotMarked};
-use crate::options::{ChangeOptions, DiffScope, FileTree, OverviewLayout};
+use crate::options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
 use crate::overview::{Overview, OverviewCommand, OverviewEvent, OverviewView};
 use crate::prose::WebPage;
 use crate::ring::{Opens, RingInput};
@@ -123,6 +123,8 @@ pub enum ChangeInput {
     /// These repositories of the shown row have a code. Review says it with the rows of the inbox, and not on the stream
     /// of a change.
     Coded(BTreeMap<Repository, RepositoryCode>),
+    /// Which changes of the row that is shown next are known to have no pull request, so no overview to open on.
+    WithoutPullRequest(Vec<ChangeRef>),
     /// The stream of `change` brought a message. A message is far larger than any other input, so it is kept
     /// apart.
     Content {
@@ -299,6 +301,8 @@ pub enum ChangeCommand {
     InTheOverview(OverviewCommand),
     /// Open the overview over the code from now on, or in the place of it.
     LayOutTheOverview { layout: OverviewLayout },
+    /// Open the changes that I come to on `opens_on`, from now on. The one I am at stays as it is.
+    OpenChangesOn { opens_on: OpensOn },
 }
 
 /// Why no ring opens.
@@ -338,6 +342,7 @@ impl ChangeInput {
             | Self::TakeBack(_) => SelectedBy::Me,
             Self::Window(_)
             | Self::Coded(_)
+            | Self::WithoutPullRequest(_)
             | Self::Content { .. }
             | Self::Worktrees { .. }
             | Self::Files { .. }
@@ -365,6 +370,24 @@ impl ChangeInput {
 }
 
 impl ChangeCommand {
+    /// Whether I did something among the files with it, so that they stay as they are from then on.
+    fn is_mine_among_the_files(&self) -> bool {
+        !matches!(
+            self,
+            // These the view says by itself.
+            Self::InView { .. }
+                | Self::ChangeInView { .. }
+                | Self::WholeInSight { .. }
+                // These are about the overview, which covers the files.
+                | Self::ToggleOverview
+                | Self::LeaveTheOverview
+                | Self::GoToTheStack
+                | Self::InTheOverview(_)
+                | Self::LayOutTheOverview { .. }
+                | Self::OpenChangesOn { .. }
+        )
+    }
+
     fn says_that_i_look(&self) -> bool {
         match self {
             // The window says these as it scrolls.
@@ -421,6 +444,7 @@ impl ChangeCommand {
             | Self::GoToTheStack
             | Self::InTheOverview(_)
             | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. }
             | Self::Send => true,
         }
     }
@@ -827,6 +851,8 @@ pub struct ChangeState {
     tab: Option<(RowId, Attention)>,
     /// The changes whose whole is in sight in the code as it is laid out now.
     in_sight: Vec<ChangeRef>,
+    /// The changes of the shown row that had no pull request when it was selected, as far as that was known.
+    without_pull_request: Vec<ChangeRef>,
     /// The change that I came to among the files while the window was behind another one.
     came_to_behind: Option<ChangeRef>,
     /// How I want the files shown.
@@ -908,6 +934,7 @@ impl ChangeState {
             attention: Attention::default(),
             tab: None,
             in_sight: Vec::new(),
+            without_pull_request: Vec::new(),
             came_to_behind: None,
             options,
             shows: InChanges::default(),
@@ -936,6 +963,7 @@ impl ChangeState {
             | ChangeInput::FilesRefused { .. }
             | ChangeInput::FileRead { .. }
             | ChangeInput::Coded(_)
+            | ChangeInput::WithoutPullRequest(_)
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
             | ChangeInput::Gone(_)
@@ -973,7 +1001,8 @@ impl ChangeState {
         }
         let was_writing = self.stamping.field();
         let was_listed = self.stamping.is_listed();
-        let showed = self.shows;
+        let mut showed = self.shows;
+        let was_covered = self.shows == InChanges::TheOverview;
         match input {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
@@ -1001,7 +1030,10 @@ impl ChangeState {
                 match arrives {
                     Some(Going { from, .. }) => self.came_from.extend(from),
                     None if subject.row() != self.subject.row() => {
-                        self.shows = InChanges::TheCode;
+                        self.came_from.clear();
+                        self.shows = self.opens_on(&subject);
+                        // That it opens on the overview takes the keys from nowhere: only my command does.
+                        showed = self.shows;
                     }
                     None => {}
                 }
@@ -1016,6 +1048,7 @@ impl ChangeState {
             }
             ChangeInput::Tab { row, tab, by } => self.tab_is(row, tab, by),
             ChangeInput::Coded(codes) => self.codes = codes,
+            ChangeInput::WithoutPullRequest(changes) => self.without_pull_request = changes,
             ChangeInput::Content { change, message } => {
                 let is_shown = self.subject.changes().contains(&change);
                 let before = is_shown.then(|| self.before());
@@ -1105,14 +1138,7 @@ impl ChangeState {
                 self.goes_to = None;
                 self.going = None;
                 self.stamping.want_to_see_nothing();
-                // These the view says by itself.
-                let is_mine = !matches!(
-                    command,
-                    ChangeCommand::InView { .. }
-                        | ChangeCommand::ChangeInView { .. }
-                        | ChangeCommand::WholeInSight { .. }
-                );
-                if is_mine {
+                if command.is_mine_among_the_files() {
                     self.narrowing.did_something();
                 }
                 events.extend(self.run(command));
@@ -1120,6 +1146,9 @@ impl ChangeState {
                     events.extend(self.came_to_another());
                 }
             }
+        }
+        if was_covered {
+            self.come_in_sight();
         }
         events.extend(self.read_again());
         self.let_go_of_whole_files();
@@ -1299,7 +1328,7 @@ impl ChangeState {
         self.subject = subject;
         self.list_what_was_not_sent();
         if !same_row {
-            self.open_on_what_is_new();
+            self.open_on_its_files();
             self.renew(Jumping::ToTheFile);
             return;
         }
@@ -1325,6 +1354,11 @@ impl ChangeState {
     /// Whether the code is what the main area shows, and not the overview.
     pub fn code_is_in_front(&self) -> bool {
         self.is_in_front() && self.shows == InChanges::TheCode
+    }
+
+    /// Whether I can see the code: nothing covers it, and the window is in front.
+    fn code_is_in_sight(&self) -> bool {
+        self.is_in_sight() && self.code_is_in_front()
     }
 
     /// Whether I can see it: its tab is in front, and so is the window.
@@ -1359,10 +1393,10 @@ impl ChangeState {
         self.come_in_sight();
     }
 
-    /// What came in sight, or what I came to, while the window was behind another one or the tab behind another is
-    /// opened when both are in front again, as far as that is still so.
+    /// What came in sight, or what I came to, while the window was behind another one, the tab behind another or the
+    /// code under the overview is opened when I see it again, as far as that is still so.
     fn come_in_sight(&mut self) {
-        if !self.is_in_sight() {
+        if !self.code_is_in_sight() {
             return;
         }
         let came_to = self.came_to_behind.take();
@@ -1428,7 +1462,7 @@ impl ChangeState {
             return None;
         }
         *at = Some(on.clone());
-        match self.is_in_sight() {
+        match self.code_is_in_sight() {
             true => self.see(on.clone()),
             false => self.came_to_behind = Some(on.clone()),
         }
@@ -1491,6 +1525,19 @@ impl ChangeState {
         let change = to.clone();
         self.going = Some(Going { to, from });
         ChangeEvent::GoesToChange { change }
+    }
+
+    /// What `subject`, another row, opens on. What a toast shows me is on the code. While it is not known whether there is
+    /// a pull request the overview opens, and stays when there is none.
+    fn opens_on(&self, subject: &Subject) -> InChanges {
+        let change = subject.at().or(subject.changes().first());
+        let has_none = change.is_some_and(|it| self.without_pull_request.contains(it));
+        match self.options.opens_on {
+            OpensOn::Overview if !has_none && !self.stamping.wants_to_show() => {
+                InChanges::TheOverview
+            }
+            OpensOn::Overview | OpensOn::SinceMyLastLook | OpensOn::AllFiles => InChanges::TheCode,
+        }
     }
 
     /// Opens the overview. What was open over the code closes, and words that I write there are kept.
@@ -2246,7 +2293,7 @@ impl ChangeState {
             ChangeCommand::ChangeInView { change } => self.come_to_no_files(change),
             ChangeCommand::WholeInSight { changes } => {
                 self.in_sight = changes;
-                if self.is_in_sight() {
+                if self.code_is_in_sight() {
                     self.see_what_is_in_sight();
                 }
             }
@@ -2343,6 +2390,12 @@ impl ChangeState {
             ChangeCommand::LayOutTheOverview { layout } => {
                 if self.options.overview != layout {
                     self.options.overview = layout;
+                    return Some(ChangeEvent::OptionsChanged(self.options));
+                }
+            }
+            ChangeCommand::OpenChangesOn { opens_on } => {
+                if self.options.opens_on != opens_on {
+                    self.options.opens_on = opens_on;
                     return Some(ChangeEvent::OptionsChanged(self.options));
                 }
             }
@@ -2793,6 +2846,8 @@ impl ChangeState {
         if jumping == Jumping::ToTheFile {
             all.jump_to_at(jumps);
             self.jumps = jumps;
+            // The view says what is in sight there.
+            self.in_sight.clear();
         }
     }
 

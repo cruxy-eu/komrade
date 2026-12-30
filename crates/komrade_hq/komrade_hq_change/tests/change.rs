@@ -661,6 +661,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
         [
             line("Files at the side", "Shown"),
             line("Files", "One at a time"),
+            line("Open a change on", "The files since my last look"),
             line("Overview", "Slides over the code"),
             line("Code size", "100%"),
         ]
@@ -676,6 +677,7 @@ fn display_options_have_a_line_for_each_of_the_files_and_choosing_one_goes_to_it
         [
             line("Files at the side", "Hidden"),
             line("Files", "All, one after the other"),
+            line("Open a change on", "All files"),
             line("Overview", "Replaces the code"),
             line("Code size", "110%"),
         ]
@@ -1951,6 +1953,42 @@ fn the_head_has_the_code_of_the_repository_and_says_whose_it_is_and_where_it_goe
     assert_eq!(code.map(|it| it.to_string()).as_deref(), Some("w"));
 }
 
+/// The workspace opens on the overview of `gizmos`, and the code under it has both repositories whole in sight.
+fn with_two_under_the_overview() -> ChangeState {
+    let mut change = with_two_unread();
+    assert_eq!(command(&mut change, ChangeCommand::ToggleOverview).len(), 1);
+    let covered = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    assert_eq!(read_in(&covered), [], "I do not see it");
+    change
+}
+
+#[test]
+fn a_repository_under_the_overview_is_read_once_the_overview_closes() {
+    for closes in [
+        ChangeCommand::ToggleOverview,
+        ChangeCommand::LeaveTheOverview,
+    ] {
+        let mut change = with_two_under_the_overview();
+        window_is(&mut change, Attention::Behind);
+        let back = window_is(&mut change, Attention::InFront);
+        assert_eq!(read_in(&back), [], "it is still covered");
+
+        let events = command(&mut change, closes);
+        assert_eq!(read_in(&events), [change_in("widgets")]);
+    }
+}
+
+#[test]
+fn a_repository_that_the_covered_code_comes_to_is_read_once_the_overview_closes() {
+    let mut change = with_two_unread();
+    command(&mut change, ChangeCommand::ToggleOverview);
+    let path = FilePath::new(GOODBYE);
+    let events = command(&mut change, ChangeCommand::InView { path });
+    assert_eq!(read_in(&events), []);
+    let events = command(&mut change, ChangeCommand::ToggleOverview);
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+}
+
 fn window_is(change: &mut ChangeState, attention: Attention) -> Vec<ChangeEvent> {
     change.handle(ChangeInput::Window(attention))
 }
@@ -2007,6 +2045,26 @@ fn whole_in_sight(changes: &[&str]) -> ChangeCommand {
     ChangeCommand::WholeInSight {
         changes: changes.iter().map(|it| change_in(it)).collect(),
     }
+}
+
+#[test]
+fn what_the_overview_covered_is_not_read_when_i_choose_a_file_somewhere_else() {
+    let mut change = ChangeState::with_options(every_file());
+    said_in(&mut change, "gears", unread_at(HEAD, LOCKED_PATCH));
+    said_in(&mut change, "gizmos", unread_at(HEAD, GREETING_PATCH));
+    said_in(&mut change, "widgets", unread_at(HEAD, FAREWELL_PATCH));
+    let three = workspace_of(&["gears", "gizmos", "widgets"], Some("gears"));
+    let events = show(&mut change, three);
+    assert_eq!(read_in(&events), [change_in("gears")]);
+    command(&mut change, ChangeCommand::ToggleOverview);
+    let covered = command(&mut change, whole_in_sight(&["gears", "gizmos"]));
+    assert_eq!(read_in(&covered), []);
+
+    let path = FilePath::new(GOODBYE);
+    let events = command(&mut change, ChangeCommand::SelectFile { path });
+    assert_eq!(read_in(&events), [change_in("widgets")]);
+    let there = command(&mut change, whole_in_sight(&["gizmos", "widgets"]));
+    assert_eq!(read_in(&there), [change_in("gizmos")]);
 }
 
 /// `gizmos` alone, which I selected and read, and then the window goes behind another one and `widgets` joins.

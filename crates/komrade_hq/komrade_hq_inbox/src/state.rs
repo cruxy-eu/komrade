@@ -294,6 +294,9 @@ pub struct SelectedRow {
     pub worktrees: Vec<ShownWorktree>,
     /// The code of each repository of the tile that has one, as its pull request says it.
     pub codes: BTreeMap<Repository, RepositoryCode>,
+    /// The changes of the tile that have no pull request. One whose forge said nothing yet is not among them. It is as of
+    /// the moment that the row was selected: when only this is another one, nothing is said.
+    pub without_pull_request: Vec<ChangeRef>,
     pub by: SelectedBy,
 }
 
@@ -583,6 +586,10 @@ impl InboxState {
         {
             self.chosen = Chosen::ByItself;
             now.by = SelectedBy::Itself;
+        }
+        if let (Some(now), Some(before)) = (&selected, &mut self.said) {
+            let has_none = &now.without_pull_request;
+            before.without_pull_request.clone_from(has_none);
         }
         if selected != self.said {
             self.said.clone_from(&selected);

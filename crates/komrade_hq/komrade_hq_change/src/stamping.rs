@@ -733,6 +733,11 @@ impl Stamping {
         }
     }
 
+    /// Whether I am on my way to something on the code.
+    pub(crate) fn wants_to_show(&self) -> bool {
+        self.shows.is_some()
+    }
+
     /// I did something else.
     pub(crate) fn want_to_see_nothing(&mut self) {
         self.shows = None;

@@ -14,7 +14,7 @@ use crate::drafting::{Does, NotWritten};
 use crate::finding::{FOUND_AT_MOST, Found, FoundNote};
 use crate::list::{RowPlace, RowStands, StampRow};
 use crate::marking::{Answered, ChangeMark, NotMarked};
-use crate::options::{DiffScope, FileTree, OverviewLayout};
+use crate::options::{DiffScope, FileTree, OpensOn, OverviewLayout};
 use crate::ring::InRow;
 use crate::sending::{Behind, CannotSend};
 use crate::side::{Listing, SideNote};
@@ -357,6 +357,15 @@ pub fn scope(scope: DiffScope) -> &'static str {
     match scope {
         DiffScope::OneFile => "One at a time",
         DiffScope::AllFiles => "All, one after the other",
+    }
+}
+
+/// A value of the line "Open a change on" of Display options.
+pub fn opens_on(opens_on: OpensOn) -> &'static str {
+    match opens_on {
+        OpensOn::SinceMyLastLook => "The files since my last look",
+        OpensOn::AllFiles => "All files",
+        OpensOn::Overview => "The overview",
     }
 }
 

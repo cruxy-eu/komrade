@@ -1165,8 +1165,8 @@ Delivers:
 - It works for the seen mark with the read mark that `R` sets, the viewed marks, the stamps and my answers.
   Built.
   Reading and unreading a change by a key of its own, and the settings, join it as they come.
-- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on the overview once [step 21](#21-the-overview-of-a-pull-request) has built that.
-  Until then it opens on the files since my last look.
+- The setting [Open a change on](domains/hq.md#settings), with the other settings: Changes opens on the files since my last look, on all files, or on [the overview](#21-the-overview-of-a-pull-request).
+  This is built.
 
 Depends on: 18.
 
