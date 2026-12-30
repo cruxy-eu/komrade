@@ -652,8 +652,8 @@ fn seeded_at() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use komrade_review::{
-        ChangeFiles, ChangeHead, Clones, Delivery, HeadToFetch, Input, MergedBranch, MergesFound,
-        Output, Review, ReviewConfig, ReviewStores, Stands,
+        ChangeFiles, ChangeHead, Clones, Delivery, FetchedHead, HeadToFetch, Input, MergedBranch,
+        MergesFound, Output, Review, ReviewConfig, ReviewStores, Stands,
     };
     use komrade_review_inbox::{CheckoutAt, InboxProjection, Row};
 
@@ -730,14 +730,12 @@ mod tests {
             let wanted = HeadToFetch {
                 repository: summary.repository.clone(),
                 source: summary.fetch.clone(),
+                which: ChangeHead::Pushed,
                 head: summary.head_commit.clone(),
                 base: summary.base.clone(),
             };
-            let range = seeded
-                .clones
-                .fetch(&wanted)
-                .await
-                .expect("the head is held");
+            let fetched = seeded.clones.fetch(&wanted).await;
+            let FetchedHead { range, base } = fetched.expect("the head is held");
             let diff = seeded
                 .clones
                 .read(&summary.repository, &range)
@@ -746,7 +744,10 @@ mod tests {
             review.handle(
                 Input::Fetched {
                     change: change.clone(),
+                    which: ChangeHead::Pushed,
+                    against: summary.base.clone(),
                     range,
+                    base,
                     diff,
                     counted: None,
                 },

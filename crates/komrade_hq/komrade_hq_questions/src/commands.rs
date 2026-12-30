@@ -96,14 +96,6 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
     )
     .with_keys("C", &["c"]),
     Named::new(
-        "Take my last answer back",
-        Group::Questions,
-        Kind::Often,
-        QuestionsCommand::TakeBackTheLast,
-        QuestionsState::takes_something_back,
-    )
-    .with_keys("⌘Z", &["cmd-z"]),
-    Named::new(
         "Go to the session that asks",
         Group::Questions,
         Kind::Often,
@@ -155,11 +147,6 @@ impl QuestionsState {
                 let number = number_of(key).filter(|_| focus == Focus::Tab);
                 let number = number.map(QuestionsCommand::Choose);
                 number.or_else(|| command_for(COMMANDS, key, focus))
-            }
-            // An answer that did not leave yet can be taken back from anywhere.
-            (Shown::BehindAnotherPlace | Shown::Away, Focus::Commands | Focus::Tab) => {
-                let is_it = key == "cmd-z" && self.takes_an_answer_back();
-                is_it.then_some(QuestionsCommand::TakeBackTheLast)
             }
             (Shown::BehindAnotherPlace | Shown::Away, _) => None,
         }

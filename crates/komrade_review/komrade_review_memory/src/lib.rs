@@ -4,7 +4,7 @@
 //! |---|---|---|
 //! | [`MemoryFeed`] | `PullRequestFeed` | The open pull requests of one forge that concern me, from a list, or nothing at all. |
 //! | [`MemoryRows`] | `RowSource` | The rows it is told to state, each set in turn. |
-//! | [`MemoryClones`] | `Clones` | The heads it is told to hold, each with its commits and its patch, and counts in their commits. It fetches nothing. |
+//! | [`MemoryClones`] | `Clones` | The heads it is told to hold, each with its commits and its patch, and counts in their commits. It fetches nothing, and can be told that it does. |
 //! | [`MemoryStores`] | `ReviewStores` | A store in memory for each kind of root that review keeps. |
 //! | [`MemoryKnownPullRequestsStore`] | `KnownPullRequestsStore` | What each forge last said, for as long as the store lives. |
 //! | [`MemoryKnownContentStore`] | `KnownContentStore` | What a forge last said of each pull request in full, for as long as the store lives. |
@@ -20,7 +20,7 @@ mod queue;
 mod rows;
 mod stores;
 
-pub use clones::{MemoryClones, MemoryHead};
+pub use clones::{AnotherFetch, MemoryClones, MemoryHead};
 pub use feed::MemoryFeed;
 pub use rows::MemoryRows;
 pub use stores::{

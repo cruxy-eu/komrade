@@ -31,10 +31,12 @@
 //! | [`Named`], [`Group`] | A command of a feature with its name, its keys and when it can be done: the table that its keys, the palette and the list of every key are made of. |
 //! | [`command_for`], [`offered`], [`key_lines`] | What a key runs in such a table, what the palette offers of it, and its lines in the list of every key. |
 //! | [`Binding`], [`bound_to`] | One key that works in a field alone, and the command a key runs there. |
+//! | [`History`], [`Step`], [`AnswerStep`], [`Undo`] | What I set in the window and can take back, one step of it, an answer that did not leave yet, and what an undo does. |
 //! | [`Palette`], [`Page`], [`Offer`], [`PaletteView`] | The command palette, what it is open on, one line that a feature offers, and what the window shows of it. |
 //! | [`Toast`], [`ShownToast`] | What the window says for a while in a card over it, and one that is shown. |
 //! | [`by_path`], [`by_number`] | The order of paths and of names, in which `0.9` comes before `0.19`. |
 //! | [`Zoom`] | How large the text of a tab is drawn. |
+//! | [`Clock`] | What time it is, and the zone in which the window writes a moment: every view that says one is handed it. |
 //! | [`words`] | What the window says of a stream, and how it writes a moment. |
 //!
 //! ```
@@ -57,7 +59,9 @@
 //! ```
 
 mod called;
+mod clock;
 mod commands;
+mod history;
 mod keymap;
 mod layout;
 mod menu;
@@ -73,8 +77,13 @@ pub mod words;
 mod zoom;
 
 pub use called::Names;
+pub use clock::Clock;
 pub use commands::{
     Group, KeyLine, Kind, Named, command_for, is_a_first_key, key_lines, offered, repeats,
+};
+pub use history::{
+    AnswerStands, AnswerStep, Goes, History, HistoryConfig, Sends, Sight, Step, StepId,
+    StepOutcome, Undo,
 };
 pub use keymap::{Binding, Focus, bound_to};
 pub use layout::{InFront, LayoutAnswer, LayoutMessage, LayoutRequest};
@@ -101,7 +110,7 @@ pub use tabs::{
     WorkspaceKind,
 };
 pub use toasts::{
-    CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastCommand, ToastId, ToastSubject, ToastTone,
-    WARNING_SHOWN_FOR,
+    Copied, CopyButton, ShownToast, TOASTS_IN_SIGHT, Toast, ToastButton, ToastCommand, ToastId,
+    ToastSubject, ToastTone, WARNING_SHOWN_FOR,
 };
 pub use zoom::{Zoom, ZoomError};
