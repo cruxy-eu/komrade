@@ -234,13 +234,23 @@ pub enum DraftError {
     OnItsWay { comment: u32 },
     #[error("comment {comment} was sent, so it does not change any more")]
     WasSent { comment: u32 },
-    #[error("comment {comment} was not sent, so there is nothing to resolve")]
+    #[error("comment {comment} was not sent, so nobody resolves it or replies to it")]
     NotSent { comment: u32 },
-    /// A session asked to resolve it.
-    #[error("comment {comment} was sent to somebody else, so it is not yours to resolve")]
+    /// A session asked to resolve it, or to reply.
+    #[error(
+        "comment {comment} was sent to somebody else, so it is not yours to resolve or to answer"
+    )]
     SentToAnother { comment: u32 },
     #[error("comment {comment} is not resolved")]
     NotResolved { comment: u32 },
+    #[error("comment {comment} is resolved, so it takes no reply. Ask for it again instead")]
+    IsResolved { comment: u32 },
+    #[error("comment {comment} is a reply, which changes by replying again")]
+    IsAReply { comment: u32 },
+    #[error("your reply {comment} there was not sent yet. Send it or take it off first")]
+    ReplyWaits { comment: u32 },
+    #[error("a thread has at most {most} replies, and that of comment {comment} has them")]
+    TooManyReplies { comment: u32, most: u32 },
     #[error("comment {comment} did not go from this change, so it cannot come back")]
     NeverWent { comment: u32 },
     #[error("the file of comment {comment} could not be read, so it is not known where it is now")]

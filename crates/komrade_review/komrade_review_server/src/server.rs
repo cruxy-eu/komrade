@@ -456,7 +456,7 @@ impl FeatureServer for ReviewServer {
                 self.draft(&actor, Draft::Restore(restore)).await
             }
             ReviewOperation::ResolveThread(resolve) => {
-                self.on_draft(Draft::Resolve(resolve, drafts::resolver(actor)))
+                self.on_draft(Draft::Resolve(resolve, drafts::caller(actor)))
                     .await
             }
             ReviewOperation::ReopenThread(reopen) => {

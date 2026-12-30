@@ -1346,6 +1346,25 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
             json!({ "error": "no-such-thread", "thread": 4 }),
         ),
         (
+            DraftError::IsResolved { comment: 4 },
+            json!({ "error": "is-resolved", "comment": 4 }),
+        ),
+        (
+            DraftError::IsAReply { comment: 4 },
+            json!({ "error": "is-a-reply", "comment": 4 }),
+        ),
+        (
+            DraftError::ReplyWaits { comment: 4 },
+            json!({ "error": "reply-waits", "comment": 4 }),
+        ),
+        (
+            DraftError::TooManyReplies {
+                comment: 4,
+                most: 100,
+            },
+            json!({ "error": "too-many-replies", "comment": 4, "most": 100 }),
+        ),
+        (
             DraftError::TooLong { most: 1, given: 2 },
             json!({ "error": "too-long", "most": 1, "given": 2 }),
         ),

@@ -12,9 +12,9 @@ use std::collections::BTreeMap;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_kernel::RequestId;
 use komrade_review::{
-    ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError, CommitId,
+    Caller, ChangeDiff, ChangeHead, ChangeId, ChangeThreads, ChangeUpdate, CommentError, CommitId,
     CommitRange, DraftAnswer, DraftError, DraftRequest, FileAtHead, FileOf, Input, KeptReviewLog,
-    Looked, NamedThread, Output, ReadError, Request, Resolver, Review, ReviewConfig, ReviewLog,
+    Looked, NamedThread, Output, ReadError, Request, Review, ReviewConfig, ReviewLog,
     ReviewLogNotLoaded, ReviewLogNotSaved, Says, SendingEnded, Stamp, StampKind, TakeError, Thread,
     ThreadId, Ticket,
 };
@@ -843,7 +843,7 @@ fn a_change_that_nobody_knows_and_nothing_is_kept_of_leaves_no_log() {
     };
     let resolve = DraftRequest::ResolveThread {
         thread: NamedThread::Thread(ThreadId(1)),
-        by: Resolver::Me,
+        by: Caller::Me,
     };
     for request in [end, resolve, send()] {
         let unknown = DraftError::UnknownChange {

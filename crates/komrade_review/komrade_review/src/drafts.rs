@@ -15,10 +15,10 @@ use crate::gone::{Gone, Keeping};
 use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
-    Changed, CommentError, CommentId, EndError, FileHash, NewComment, Places, Resolver, ReviewLog,
-    Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
+    Caller, Changed, CommentError, CommentId, EndError, FileHash, NamedThread, NewComment, Places,
+    ReviewLog, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
 };
-use crate::stamp::Says;
+use crate::stamp::{Says, Words};
 use crate::vocabulary::{CommitId, Timestamp};
 use crate::whole_file::FileAtHead;
 
@@ -43,9 +43,15 @@ pub enum DraftRequest {
     RestoreComment {
         thread: Box<Thread>,
     },
+    /// Say `words` under the comment of a thread that was sent.
+    Reply {
+        thread: NamedThread,
+        by: Caller,
+        words: Words,
+    },
     ResolveThread {
         thread: NamedThread,
-        by: Resolver,
+        by: Caller,
     },
     /// Ask again for what the comment of a resolved thread asked for.
     AskAgain {
@@ -60,14 +66,6 @@ pub enum DraftRequest {
         request: RequestId,
         how: SendingEnded,
     },
-}
-
-/// What names a thread.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NamedThread {
-    Thread(ThreadId),
-    /// The thread of a comment, whose number is the one that an agent reads.
-    OfComment(CommentId),
 }
 
 /// What became of a [`DraftRequest`].
@@ -802,6 +800,7 @@ impl Draft {
             DraftRequest::TakeCommentsToSend { .. } => files.map(|_| BTreeSet::new()),
             DraftRequest::ChangeComment { .. }
             | DraftRequest::DeleteComment { .. }
+            | DraftRequest::Reply { .. }
             | DraftRequest::ResolveThread { .. }
             | DraftRequest::AskAgain { .. }
             | DraftRequest::EndSending { .. } => Ok(BTreeSet::new()),
@@ -844,16 +843,12 @@ impl Draft {
                 let gone = log.delete(comment, places).map_err(not_done)?;
                 Ok(DraftAnswer::Deleted(Box::new(gone)))
             }
+            DraftRequest::Reply { thread, by, words } => {
+                let replied = log.reply(thread, &by, words, now);
+                replied.map(changed).map_err(not_done)
+            }
             DraftRequest::ResolveThread { thread, by } => {
-                let thread = match thread {
-                    NamedThread::Thread(thread) => Ok(thread),
-                    NamedThread::OfComment(comment) => {
-                        let thread = log.thread_of(comment).map(|it| it.id);
-                        thread.ok_or(CommentError::NoSuchComment { comment })
-                    }
-                };
-                let resolved = thread.and_then(|it| log.resolve(it, &by, now));
-                let resolved = resolved.map_err(not_done)?;
+                let resolved = log.resolve(thread, &by, now).map_err(not_done)?;
                 Ok(DraftAnswer::Resolved(Box::new(resolved)))
             }
             DraftRequest::AskAgain { thread } => {

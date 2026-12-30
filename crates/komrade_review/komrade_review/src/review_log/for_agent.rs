@@ -5,7 +5,7 @@ use std::fmt::{self, Write as _};
 use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sided, Span};
 use komrade_text::several_lines;
 
-use super::{Sits, Thread, ToSend};
+use super::{Reply, ReplyBy, Sits, Thread, ToSend};
 use crate::change::ChangeId;
 use crate::stamp::{AsksFor, Given, StampKind, Words};
 
@@ -27,10 +27,18 @@ fn asks_for_an_answer(thread: &Thread) -> bool {
     kind.is_some_and(|kind| kind.asks_for() == AsksFor::AnAnswer)
 }
 
+/// The number that `thread` has in this message, which an agent resolves it by: that of what is new in it.
+fn number(thread: &Thread) -> u32 {
+    let reply = thread.waiting_reply();
+    reply.map_or(thread.comment.id, |reply| reply.id).0
+}
+
 /// `threads` of `change` with where each is now.
 pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
     let mut text = Text(String::new());
-    let is_stamp = |(it, _): &(&Thread, &Sits)| it.comment.says.stamp().is_some();
+    let is_stamp = |(it, _): &(&Thread, &Sits)| {
+        it.comment.says.stamp().is_some() && it.waiting_reply().is_none()
+    };
     let what = match (threads.iter().all(is_stamp), threads.len()) {
         (true, 1) => "stamp",
         (true, _) => "stamps",
@@ -69,7 +77,7 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
             text.line("Reply only when there is something to say, once and at the end: what they ask you to say, and which ones you did not do, and why.");
         }
         ([(thread, _)], Some(resolve)) => {
-            let number = thread.comment.id.0;
+            let number = number(thread);
             text.line(format_args!(
                 "Commit what you change. Then mark it as resolved, and not before: `{resolve} {number}`."
             ));
@@ -85,7 +93,10 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
             }
         }
     }
-    let mut words = threads.iter().filter_map(|(it, _)| it.comment.says.words());
+    let mut words = threads.iter().flat_map(|(it, _)| {
+        let reply = it.waiting_reply().map(|reply| &reply.words);
+        it.comment.says.words().into_iter().chain(reply)
+    });
     if words.any(|words| words.given() == Given::Spoken) {
         text.line("What follows \"I said\" was spoken, so a name in it may be spelled wrong.");
     }
@@ -139,9 +150,13 @@ impl Text {
             Placed::At(place) => (place, true),
             Placed::Outdated | Placed::Gone => (thread.anchor.place(), false),
         };
-        let number = thread.comment.id.0;
+        let number = number(thread);
+        let reply = match thread.waiting_reply() {
+            Some(_) => format!("REPLY to {}, ", thread.comment.id.0),
+            None => String::new(),
+        };
         self.line(format_args!(
-            "{number}. {name}{again}  {}, {}",
+            "{number}. {reply}{name}{again}  {}, {}",
             in_one_line(&sits.path),
             Where(place)
         ));
@@ -158,6 +173,37 @@ impl Text {
         if let Some(words) = says.words() {
             self.words(words, says.kind());
         }
+        if let Some(reply) = thread.waiting_reply() {
+            self.replies(thread, reply);
+        }
+    }
+
+    /// What `reply` is an answer to, and what it says. The agent that reads it may be another one than the one that
+    /// answered.
+    fn replies(&mut self, thread: &Thread, reply: &Reply) {
+        let mut before = thread.replies.iter().filter(|it| !it.waits());
+        let last = before.next_back();
+        let more = before.count();
+        if more > 0 {
+            self.indented(format_args!("… and {more} more replies"));
+        }
+        if let Some(last) = last {
+            self.indented(match &last.by {
+                ReplyBy::Me { .. } => "I replied before:",
+                ReplyBy::Session(_) => "An agent answered, and these are no words of mine:",
+            });
+            // Whatever it wrote, no line of it reads as one of mine.
+            for line in last.words.as_str().lines() {
+                self.indented(format_args!("> {line}"));
+            }
+        }
+        self.said(
+            match reply.words.given() {
+                Given::Typed => "I reply",
+                Given::Spoken => "I said",
+            },
+            &reply.words,
+        );
     }
 
     fn words(&mut self, words: &Words, kind: Option<StampKind>) {
@@ -165,10 +211,16 @@ impl Text {
             self.indented(format_args!("Call it: {name}"));
             return;
         }
-        let said = match words.given() {
-            Given::Typed => "I wrote",
-            Given::Spoken => "I said",
-        };
+        self.said(
+            match words.given() {
+                Given::Typed => "I wrote",
+                Given::Spoken => "I said",
+            },
+            words,
+        );
+    }
+
+    fn said(&mut self, said: &str, words: &Words) {
         let mut lines = words.as_str().lines();
         self.indented(format_args!("{said}: {}", lines.next().unwrap_or_default()));
         for line in lines {

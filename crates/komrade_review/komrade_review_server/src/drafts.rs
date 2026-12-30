@@ -6,10 +6,10 @@ use komrade_control_api::Actor;
 use komrade_control_server::Reply;
 use komrade_kernel::{Repository, RequestId};
 use komrade_review::{
-    BranchName, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId, CommitId,
-    CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given, NamedThread,
-    ResolvedBy, Resolver, Says, Sending, SendingEnded, Sits, Stamp, StampKind, Stands, TakeError,
-    Thread, ThreadId, ThreadNow, Words,
+    BranchName, Caller, ChangeId, ChangeThreads, Changed, Comment, CommentError, CommentId,
+    CommitId, CommitRange, DraftAnswer, DraftError, DraftRequest, EndError, FileHash, Given,
+    NamedThread, ResolvedBy, Says, Sending, SendingEnded, Sits, Stamp, StampKind, Stands,
+    TakeError, Thread, ThreadId, ThreadNow, Words,
 };
 use komrade_review_api as api;
 use komrade_review_diff::{
@@ -23,7 +23,7 @@ pub(crate) enum Operation {
     Change(api::ChangeComment),
     Delete(api::DeleteComment),
     Restore(api::RestoreComment),
-    Resolve(api::ResolveThread, Resolver),
+    Resolve(api::ResolveThread, Caller),
     Reopen(api::ReopenThread),
     Take(api::TakeCommentsToSend),
     End(api::EndSending),
@@ -121,10 +121,10 @@ pub(crate) fn asked(operation: Operation) -> Result<(ChangeId, DraftRequest), ap
     })
 }
 
-pub(crate) fn resolver(actor: Actor) -> Resolver {
+pub(crate) fn caller(actor: Actor) -> Caller {
     match actor {
-        Actor::Me => Resolver::Me,
-        Actor::Session { id, address } => Resolver::Session { id, address },
+        Actor::Me => Caller::Me,
+        Actor::Session { id, address } => Caller::Session { id, address },
     }
 }
 
@@ -220,6 +220,13 @@ fn comment_error(error: CommentError) -> api::DraftError {
         CommentError::NotResolved { comment } => {
             api::DraftError::NotResolved { comment: comment.0 }
         }
+        CommentError::IsResolved { comment } => api::DraftError::IsResolved { comment: comment.0 },
+        CommentError::IsAReply { comment } => api::DraftError::IsAReply { comment: comment.0 },
+        CommentError::ReplyWaits { comment } => api::DraftError::ReplyWaits { comment: comment.0 },
+        CommentError::TooManyReplies { comment, most } => api::DraftError::TooManyReplies {
+            comment: comment.0,
+            most: u32::try_from(most).unwrap_or(u32::MAX),
+        },
         CommentError::NeverWent { comment } => api::DraftError::NeverWent { comment: comment.0 },
         CommentError::NotPlaced { comment } => api::DraftError::NotPlaced { comment: comment.0 },
     }
@@ -499,6 +506,7 @@ fn read_thread(thread: api::Thread) -> Result<Thread, api::DraftError> {
             written_at: comment.at,
             sent: None,
         },
+        replies: Vec::new(),
         again: thread.again.map(CommentId),
         resolved: None,
     })
