@@ -59,7 +59,9 @@ impl From<&api::Over> for DecidedQuestion {
 impl From<&api::InTerminal> for OpenQuestion {
     fn from(waits: &api::InTerminal) -> Self {
         let asked = match waits.on {
-            api::StandsStillOn::Permission => Asked::Permission { wants: None },
+            api::StandsStillOn::Permission => Asked::Permission {
+                wants: waits.wants.clone(),
+            },
             api::StandsStillOn::Login => Asked::Alarm {
                 title: api::QuestionText::new(words::LOGIN),
                 more: None,

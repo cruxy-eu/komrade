@@ -46,7 +46,7 @@ pub use komrade_kernel::{KomradeName, SessionId, SessionName, WorkspaceAddress};
 
 pub use agent::{
     Agent, AgentCli, AgentEvent, AgentState, BlockedOn, Conversation, ReportAgent,
-    ReportAgentError, Reported, Speaker,
+    ReportAgentError, Reported, Speaker, WantsToRun,
 };
 pub use agent_start::{
     AgentStartTaken, AgentToStart, FirstMessage, FirstMessageError, ModelName, ModelNameError,

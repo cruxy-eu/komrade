@@ -485,6 +485,7 @@ fn the_live_state_is_the_whole_list() {
                 helper: Some("a7".to_owned()),
             },
             on: StandsStillOn::Permission,
+            wants: Some(QuestionText::new("cargo test")),
             since: at(),
         }],
         terminals: Terminals::Known,
@@ -508,6 +509,7 @@ fn the_live_state_is_the_whole_list() {
             "in_terminals": [{
                 "asker": { "session": "b2c3d4e5", "helper": "a7" },
                 "on": "permission",
+                "wants": "cargo test",
                 "since": AT,
             }],
             "terminals": "known",

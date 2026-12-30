@@ -218,6 +218,7 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let on = |session: &str, on| api::InTerminal {
         asker: asker(session),
         on,
+        wants: None,
         since: at(0),
     };
     let mut helper = on("s1", api::StandsStillOn::Permission);
@@ -242,6 +243,61 @@ fn who_stands_still_in_a_terminal_has_a_row_too_and_all_are_counted() {
     let count = |kind| kinds.clone().filter(|it| *it == kind).count();
     assert_eq!(count(Kind::Permission), 2);
     assert_eq!((count(Kind::Alarm), count(Kind::SomethingElse)), (2, 2));
+}
+
+#[test]
+fn a_permission_is_shown_with_the_whole_command_that_waits_for_it() {
+    let command = "cargo test \\\n  --all";
+    let waits = |wants: Option<&str>| api::InTerminal {
+        asker: asker("s1"),
+        on: api::StandsStillOn::Permission,
+        wants: wants.map(api::QuestionText::new),
+        since: at(0),
+    };
+    for wants in [Some(command), None] {
+        let state = OpenQuestions {
+            in_terminals: vec![waits(wants)],
+            ..all(Vec::new())
+        };
+        let questions = with(state);
+        let expected = Asked::Permission {
+            wants: wants.map(api::QuestionText::new),
+        };
+        assert_eq!(questions.view().rows[0].question.asked, expected);
+    }
+}
+
+#[test]
+fn a_command_stands_next_to_the_question_with_a_mark_where_a_line_ended_and_nobody_recommends_it() {
+    let row = |wants: Option<&str>| {
+        let waits = api::InTerminal {
+            asker: asker("s1"),
+            on: api::StandsStillOn::Permission,
+            wants: wants.map(api::QuestionText::new),
+            since: at(0),
+        };
+        with(OpenQuestions {
+            in_terminals: vec![waits],
+            ..all(Vec::new())
+        })
+        .view()
+        .rows[0]
+            .clone()
+    };
+    for (command, expected) in [
+        ("echo ok\nrm -rf x\n", "echo ok ⏎ rm -rf x"),
+        ("echo ok\r\n\n\t rm  -rf x", "echo ok ⏎ rm -rf x"),
+        ("echo ok\rrm -rf x", "echo ok ⏎ rm -rf x"),
+        ("rm -rf x", "rm -rf x"),
+    ] {
+        let row = row(Some(command));
+        let wants = words::wants(&row.question);
+        assert_eq!(wants.as_deref(), Some(expected), "{command:?}");
+        let zone = chrono::FixedOffset::east_opt(0).expect("a zone");
+        let (answer, _) = words::answer_and_when(&row, at(60), zone);
+        assert_eq!(answer, words::InTheAnswer::Nothing);
+    }
+    assert_eq!(words::wants(&row(None).question), None);
 }
 
 #[test]

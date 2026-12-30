@@ -1532,7 +1532,7 @@ mod tests {
 
     use super::*;
     use crate::asked::{Choice, Part, Pick};
-    use crate::asker::AgentStart;
+    use crate::asker::{AgentStart, WantsToRun};
     use crate::changing::{Reached, Reaches};
     use crate::given::OwnWords;
 
@@ -3344,6 +3344,7 @@ mod tests {
             address: None,
             helper: helper.map(str::to_owned),
             on,
+            wants: None,
             since,
         }
     }
@@ -3400,6 +3401,24 @@ mod tests {
 
         questions.handle(looked(StillAsks::WentOn), at(5));
         assert_eq!(questions.stand_still().all, mail);
+    }
+
+    #[test]
+    fn who_wants_to_run_another_command_since_the_same_moment_is_said_again_and_waits_no_longer_for_it()
+     {
+        let wants = |command| InTerminal {
+            wants: WantsToRun::new(command),
+            ..stands(None, StandsStillOn::Permission, at(0).at)
+        };
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(sees(&[wants("cargo test")]), at(3));
+        let told = questions.handle(sees(&[wants("git \u{202e}push\u{1b}[31m")]), at(4));
+
+        let expected = [wants("git push[31m")];
+        assert_eq!(questions.stand_still().all, expected);
+        let is_said = |it: &Output| matches!(it, Output::StandStill(it) if it.all == expected);
+        assert!(told.iter().any(is_said));
+        assert_eq!(WantsToRun::new(" \u{200b}\n"), None);
     }
 
     #[test]

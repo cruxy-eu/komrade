@@ -857,13 +857,13 @@ Delivers:
 3. The Briefing, as a second view of the same crate, without code.
    Built of it: one question after the other, by the keys, the wheel and two fingers, with the same answers as the list.
 4. To change an answer that left, with "Change": built.
-5. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
+5. The command that a session wants to run, on its row and in the Briefing: built.
+   `komrade_agents` reads it from the hook, and the report of the hook carries it to the list of the questions.
+6. What a question is about, the files at a commit and the lines, with the [code in the Briefing](open-questions.md#code-in-the-briefing).
 
 Later:
 
-- The command that a session wants to run, on the row and in the Briefing: `komrade_agents` and `komrade_sessions_api` carry it.
-  Until then both say only that a session is blocked on a permission.
-  [Allowing it there](open-questions.md#allowing-a-command-without-its-terminal) is a question of its own.
+- [Allowing a command](open-questions.md#allowing-a-command-without-its-terminal) without its terminal, when that is settled.
 - Gates, with [step D4](#d4-the-board-in-hq).
 - A time at which an agent [goes on by itself](open-questions.md#an-agent-that-goes-on-by-itself), when that is settled.
 - [One question over everything](open-questions.md#one-question-over-everything), when it is missed.

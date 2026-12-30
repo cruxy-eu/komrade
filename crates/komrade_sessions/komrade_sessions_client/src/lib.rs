@@ -39,7 +39,7 @@ pub use komrade_sessions_api::{
     StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal, TakeAgentStart,
     TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal, TerminalEnd,
     TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize, TerminalSizeError,
-    TerminalState, TerminalView, Timestamp, WhoAmI, WhoAmIError, Window, WorkToLose,
+    TerminalState, TerminalView, Timestamp, WantsToRun, WhoAmI, WhoAmIError, Window, WorkToLose,
     WorkspaceAddress,
 };
 

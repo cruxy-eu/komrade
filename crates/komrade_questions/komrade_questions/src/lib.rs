@@ -41,7 +41,7 @@ pub use asked::{
 };
 pub use asker::{
     AgentStart, Asker, Askers, AskersError, InTerminal, SeenInTerminals, Standing, StandsStillOn,
-    StillAsks,
+    StillAsks, WantsToRun,
 };
 pub use changing::{Change, InsteadOf, Reached, Reaches};
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};

@@ -88,6 +88,10 @@ pub(crate) fn in_terminals(all: &[core::InTerminal]) -> Vec<api::InTerminal> {
             core::StandsStillOn::Mail => api::StandsStillOn::Mail,
             core::StandsStillOn::NotSaid => api::StandsStillOn::NotSaid,
         },
+        wants: it
+            .wants
+            .as_ref()
+            .map(|it| api::QuestionText::new(it.as_str())),
         since: it.since,
     };
     all.iter().map(one).collect()

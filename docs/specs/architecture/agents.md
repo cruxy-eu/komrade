@@ -256,8 +256,9 @@ It holds those to no `timeout`, so the second of `komrade hook` is the only limi
   The agent never waits on a daemon that is down.
 - **A hook leaves what is known in a file, before it tells the daemon.**
   The file is what a daemon reads that did not hear the hook, because it was down or started again since.
-  It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and never counts over something that the daemon heard later.
-  It is replaced whole, only I can read it, and it is removed when the daemon next lists its sessions after that session ended.
+  It is no state that komrade keeps: it lies in `agent-files` of the runtime directory, holds the state, its moments, the ID of the conversation and those of subagents, and the command that waits for a permission for as long as it does, and never counts over something that the daemon heard later.
+  It is replaced whole, and no other user can read it, but an agent runs as me and can.
+  It is removed when the daemon next lists its sessions after that session ended.
 - **What an agent asks me in a dialog, and what I answered there, is left in `dialogs` of the state directory.**
   The runtime directory may be memory, gone with the machine or my last login, and until a daemon has them they are nowhere else.
   There is one file for each session, in a directory that is only mine, with the texts until the decision log has how the dialog ended.
@@ -317,6 +318,10 @@ For Claude Code, the hook events set it so:
 | `Interrupt` | idle | I stopped it, so I know. What the agent itself asked me and still asks then [ends without an answer](../domains/questions.md#the-states). |
 | `Notification`, idle | unchanged | It says nothing that `Stop` did not. |
 
+- **What a `PermissionRequest` is for goes with its report**, next to the status and never in it: [the questions](../domains/questions.md#who-stands-still-in-a-terminal) alone show it.
+  It is known for the agent itself and for each subagent, until they go on, ask for something else or end.
+  A prompt that only a `Notification` tells of has none.
+  *Assumed*: when several tools of a turn wait, the one that was asked for last is shown.
 - **There is no hook on every `PreToolUse`.**
   A turn that runs is working already, and a hook that matches every tool changes what Claude Code does in plan mode.
 - **There is no hook at the end of a session**: the process next to the agent sees it exit.
