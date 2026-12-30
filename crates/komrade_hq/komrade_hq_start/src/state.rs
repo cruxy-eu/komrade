@@ -136,10 +136,30 @@ pub enum StartCommand {
 impl StartCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(
-            self,
-            Self::Type { .. } | Self::Search { .. } | Self::TypeCommand { .. }
-        )
+        match self {
+            Self::Type { .. } | Self::Search { .. } | Self::TypeCommand { .. } => true,
+            Self::Leave
+            | Self::Close
+            | Self::Create
+            | Self::Enter
+            | Self::Next
+            | Self::Previous
+            | Self::NextField
+            | Self::PreviousField
+            | Self::GoTo { .. }
+            | Self::ToggleMenu { .. }
+            | Self::ChooseLine { .. }
+            | Self::ChooseSession { .. }
+            | Self::Set(_)
+            | Self::GoToCommand
+            | Self::GoToSettings
+            | Self::GoToSessions
+            | Self::ChooseProposal { .. }
+            | Self::ToggleAdvanced
+            | Self::AskOnce
+            | Self::OpenWorkspace
+            | Self::CopyCommand => false,
+        }
     }
 }
 

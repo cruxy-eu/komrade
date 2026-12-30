@@ -850,7 +850,7 @@ It is a [place](#places) with a list of its own, so the list of the workspaces i
 - **It says so only when that is known.**
   A daemon that serves no questions says nothing of them.
   While the stream of the questions is opened again, or no daemon answers, it says that in place of the silence, and since when what came is not known.
-  Over the questions that were open then, a line says it.
+  Over the questions that were open then, a line says it, once that lasts for two seconds.
   The line moves the question, so nothing answers for a moment when it comes or goes.
   While something is for later, the last page says that in place of the silence, and `⏎` brings it back.
 
@@ -987,6 +987,7 @@ Both screens are two views of one state: an answer on one is there on the other.
 - **It leaves only while the daemon is heard, and only when it is known that its question still waits.**
   Until then it stays, and says why.
   *Assumed*: when HQ is more than two seconds late, the machine slept, and HQ waits for a word of the daemon first.
+  It asks for that word at once, since a daemon that slept as well has nothing new to say.
 - **When nobody knows whether its question waits, only I can say what becomes of it**, so the question counts as one that waits for me again.
   It has "Undo" and "Send all the same".
 - **An answer whose question is over is not sent**, and a [toast](#toasts) says so with what I said.

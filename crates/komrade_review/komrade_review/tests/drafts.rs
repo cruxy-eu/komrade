@@ -1003,6 +1003,28 @@ fn a_log_whose_time_is_over_stays_until_every_source_looked_everywhere() {
 }
 
 #[test]
+fn a_log_whose_time_is_over_stays_until_the_forge_answered_after_it() {
+    let scene = Scene::new();
+    let mut desk = Desk::new();
+    desk.add(line(2), StampKind::Bad);
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    desk.take(Input::Delivered(scene.delivery(Vec::new())));
+    desk.noted.clear();
+    desk.minute += chrono::TimeDelta::days(ReviewConfig::KEEP_MARKS_DAYS).num_minutes();
+
+    // Its pull request is open again, and nobody asked the forge since.
+    desk.take(scene.stated(desk.minute, Vec::new()));
+    assert_eq!(desk.noted, []);
+    desk.delivered(HEAD);
+
+    let back = KeptReviewLog {
+        change: desk.change.clone(),
+        gone_since: None,
+    };
+    assert_eq!(desk.noted, [Output::NoteReviewLogGone(back)]);
+}
+
+#[test]
 fn a_thread_that_asks_again_for_a_later_comment_does_not_come_back() {
     let mut desk = Desk::new();
     let comment = desk.add(line(2), StampKind::Bad).comment.id;

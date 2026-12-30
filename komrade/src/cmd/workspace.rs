@@ -749,7 +749,7 @@ mod tests {
     fn daemon_with_an_alias() -> FakeDaemon {
         FakeDaemon::with(Answers {
             tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
-            fleet: fleet_with("kp", "platform"),
+            fleet: Some(fleet_with("kp", "platform")),
             ..Answers::default()
         })
     }
@@ -842,6 +842,37 @@ mod tests {
                 ))
             );
             assert_eq!(daemon.asked(), Vec::<String>::new(), "{words}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_forced_removal_takes_an_alias_and_words_that_one_workspace_has() {
+        for words in [&["platform/login"][..], &["login", "feat"]] {
+            let ended = Ok(Ended {
+                workspace: workspace("kp/login"),
+                nothing_at: Vec::new(),
+                merged: Vec::new(),
+                left: None,
+            });
+            let has = Answers {
+                tree: tree_of(vec![workspace("kp/login"), workspace("kp/main")]),
+                fleet: Some(fleet_with("kp", "platform")),
+                ..Answers::default()
+            };
+            let daemon = FakeDaemon::serving(has, [], [ended]);
+            let args = WorkspaceRmArgs {
+                workspace: WorkspaceArg {
+                    workspace: words.iter().map(ToString::to_string).collect(),
+                    daemon: daemon.socket(),
+                },
+                force: true,
+            };
+
+            let nobody: HowIAmAsked<'_, MemorySeat> = HowIAmAsked::NobodyIsThere;
+            let removed = soon(remove_from(args, None, nobody)).await;
+
+            assert!(removed.is_ok(), "{words:?}: {removed:?}");
+            assert_eq!(daemon.asked(), ["remove `kp/login`"], "{words:?}");
         }
     }
 

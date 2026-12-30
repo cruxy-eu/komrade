@@ -780,6 +780,10 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::LooksUp { question }) => {
             vec![Routed::Task(Effect::LookUp(question))]
         }
+        // The stream begins with all that waits.
+        Event::Questions(QuestionsEvent::AsksWhatWaits) => {
+            vec![Routed::Task(Effect::FollowQuestions)]
+        }
         Event::Questions(QuestionsEvent::FieldEntered) => goes_to_a_field(Focus::TextInPlace),
         Event::Questions(QuestionsEvent::FieldLeft) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
@@ -2309,13 +2313,14 @@ pub mod fixtures {
     impl QuestionsScene {
         /// What the daemon says at `now`.
         pub fn at(self, now: Timestamp) -> Vec<Input> {
-            use komrade_hq_questions::fixtures::{not_kept, open_at};
+            use komrade_hq_questions::fixtures::{live_at, not_kept, open_at};
             let said = match self {
-                Self::EachKind => vec![QuestionsInput::Open(open_at(now))],
-                Self::Silence => vec![QuestionsInput::Open(Vec::new())],
-                Self::Faults => vec![QuestionsInput::Said(not_kept(now))],
+                Self::EachKind => QuestionsInput::Open(open_at(now)),
+                Self::Silence => QuestionsInput::Open(Vec::new()),
+                Self::Faults => QuestionsInput::Said(not_kept(now)),
             };
-            said.into_iter().map(Input::Questions).collect()
+            // No stream is behind them, from which the shell would know that it is live.
+            [said, live_at(now)].map(Input::Questions).into()
         }
 
         /// What comes of reading the decision log.

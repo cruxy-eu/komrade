@@ -9,12 +9,13 @@ use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
     EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
     FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
-    Input, KeptWorkspaces, Layout, LeftInError, MergedAt, Nested, Occupant, Output,
-    OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError,
-    RemoveWorktreeError, Removed, Request, RequestId, TreeSearch, UnreadableWorkspace,
-    WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
-    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
+    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
+    Removed, Request, RequestId, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt, WorkToLose,
+    Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToRemove,
 };
+use komrade_workspaces_conformance::a_workspace;
 
 const ID: RequestId = RequestId::new(1);
 
@@ -55,28 +56,15 @@ fn found(path: &str, kind: WorktreeKind) -> FoundWorktree {
 }
 
 fn workspace(address: &str) -> Workspace {
-    let address = at(address);
-    let name = address.name.to_string();
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address,
-        machine: laptop(),
-        title: name.clone(),
-        prompt: None,
-        placement: Placement::Machine { machine: laptop() },
-        parent: None,
-        first_session: None,
-        directory: WorkspaceDir::new(Path::new(&name)).expect("a directory"),
-        layout: Layout::IsWorktree,
-        repositories: vec![WorkspaceRepository {
+    a_workspace(address, |it| {
+        it.placement = Placement::Machine { machine: laptop() };
+        it.repositories = vec![WorkspaceRepository {
             repository: "github.com/acme/platform".parse().expect("a repository"),
-            branches: vec![name.parse().expect("a branch")],
+            branches: vec![it.title.parse().expect("a branch")],
             base: None,
-        }],
-        placed_at: Some(now()),
-        archived_at: None,
-        unfinished: None,
-    }
+        }];
+        it.placed_at = Some(now());
+    })
 }
 
 fn keeps(workspaces: Vec<Workspace>) -> KeptWorkspaces {

@@ -81,6 +81,22 @@ impl GitoxideBackend {
         Ok(Self::branch_name(&self.repo()?))
     }
 
+    /// The branch that is worked on where the backend was opened: what is [checked out](Self::checked_out), and during a
+    /// rebase, for which git detaches HEAD, the branch that is rebased. That stays at its commit until the rebase ends.
+    pub fn worked_on(&self) -> Result<Option<String>, GitError> {
+        let repo = self.repo()?;
+        Ok(Self::branch_name(&repo).or_else(|| Self::rebased(&repo)))
+    }
+
+    /// The branch that is rebased in `repo`, where git keeps its name for the end of the rebase. One that began on no
+    /// branch has a text there that is no ref.
+    fn rebased(repo: &gix::Repository) -> Option<String> {
+        ["rebase-merge", "rebase-apply"].iter().find_map(|way| {
+            let name = std::fs::read_to_string(repo.git_dir().join(way).join("head-name")).ok()?;
+            Some(name.trim_end().strip_prefix("refs/heads/")?.to_owned())
+        })
+    }
+
     /// The URL of the remote `origin`, as the configuration of the repository writes it.
     pub fn origin_url(&self) -> Result<Option<String>, GitError> {
         Ok(self

@@ -667,10 +667,8 @@ fn the_marks_of_a_change_that_went_are_kept_for_as_long_as_review_keeps_them() {
         gone_at + minutes_kept - 1,
         stage.scene.stated(gone_at + 1, Vec::new()),
     );
-    let let_go = stage.handle(
-        gone_at + minutes_kept,
-        stage.scene.stated(gone_at + 2, Vec::new()),
-    );
+    let nothing_open = stage.scene.delivery(Vec::new());
+    let let_go = stage.handle(gone_at + minutes_kept, Input::Delivered(nothing_open));
 
     assert_eq!(
         about_marks(&gone),
@@ -684,6 +682,31 @@ fn the_marks_of_a_change_that_went_are_kept_for_as_long_as_review_keeps_them() {
     assert_eq!(
         about_marks(&let_go),
         [Output::RemoveChangeMarks(stage.one.clone())]
+    );
+}
+
+#[test]
+fn marks_whose_time_is_over_stay_until_the_forge_answered_after_it() {
+    let mut stage = Stage::new();
+    stage.mark_read(1, HEAD);
+    stage.handle(2, Input::Delivered(stage.scene.delivery(Vec::new())));
+    stage.handle(2, stage.scene.stated(2, Vec::new()));
+    let late = TimeDelta::days(komrade_review::ReviewConfig::KEEP_MARKS_DAYS).num_minutes() + 10;
+
+    // Its pull request is open again, and nobody asked the forge since.
+    let stated = stage.handle(late, stage.scene.stated(late, Vec::new()));
+    let refreshed = stage.ask(late, Request::Refresh { repository: None });
+    let answered = stage.deliver(late, HEAD);
+
+    assert_eq!(about_marks(&stated), []);
+    assert_eq!(about_marks(&refreshed), []);
+    assert_eq!(
+        about_marks(&answered),
+        [Output::SaveChangeMarks(ChangeMarks::new(
+            stage.one.clone(),
+            Some(commit(HEAD)),
+            None,
+        ))]
     );
 }
 

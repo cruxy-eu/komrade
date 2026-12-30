@@ -76,6 +76,11 @@ pub struct FollowConfiguration {
     ///
     /// The longest the app waits between two tries.
     pub longest_wait: Duration,
+    /// Default: 30 seconds.
+    ///
+    /// How long an open stream may bring nothing at all before its daemon counts as one that hangs, and the app opens it
+    /// again: twice as long as a daemon waits between two pings.
+    pub silence_limit: Duration,
 }
 
 impl FollowConfiguration {
@@ -85,6 +90,7 @@ impl FollowConfiguration {
             socket: socket.into(),
             first_wait: Duration::from_millis(500),
             longest_wait: Duration::from_secs(5),
+            silence_limit: Duration::from_secs(30),
         }
     }
 
@@ -192,11 +198,15 @@ struct Clients {
 }
 
 fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
-    let control = ControlClient::new(ControlClientConfiguration::new(&configuration.socket))?;
+    let asks = ControlClientConfiguration {
+        silence_limit: Some(configuration.silence_limit),
+        ..ControlClientConfiguration::new(&configuration.socket)
+    };
     let patient = ControlClient::new(ControlClientConfiguration {
         request_timeout: MAKING_TIMEOUT,
-        ..ControlClientConfiguration::new(&configuration.socket)
+        ..asks.clone()
     })?;
+    let control = ControlClient::new(asks)?;
     let review = ReviewClient::new(control.clone());
     let sessions = SessionsClient::new(control.clone());
     let workspaces = WorkspacesClient::new(patient);
@@ -487,7 +497,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::QuestionsSaid,
-                        refused: |error| Input::QuestionsRefused(refusal_of_the_questions(error)),
+                        refused: |error| Input::QuestionsRefused(refusal_of_what_waits(error)),
                         ended: Input::QuestionsEnded,
                     },
                     configuration.clone(),
@@ -510,7 +520,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Mail,
-                        refused: |error| Input::MailRefused(refusal_of_the_mail(error)),
+                        refused: |error| Input::MailRefused(refusal_of_what_waits(error)),
                         ended: Input::MailEnded,
                     },
                     configuration.clone(),
@@ -1742,18 +1752,9 @@ fn state_refusal(error: &StreamError) -> Refusal {
     }
 }
 
-/// Why the stream of my mailbox did not open. A daemon that serves it and cannot read it now closes it: what waited for me
-/// does so still, as when no daemon answers.
-fn refusal_of_the_mail(error: &StreamError) -> Refusal {
-    match error {
-        StreamError::Closed { .. } => Refusal::Unreachable,
-        error => state_refusal(error),
-    }
-}
-
-/// Why the stream of the questions did not open. What is open is so still when a daemon cannot read it now, and the window
-/// does not say of such a one that none answers.
-fn refusal_of_the_questions(error: &StreamError) -> Refusal {
+/// Why the stream of the questions or of my mailbox did not open. What waited for me does so still when a daemon cannot read
+/// it now, and the window does not say of such a one that none answers.
+fn refusal_of_what_waits(error: &StreamError) -> Refusal {
     match error {
         StreamError::Closed { .. } => Refusal::Closed,
         error => state_refusal(error),
@@ -1798,11 +1799,10 @@ mod tests {
         let closed = StreamError::Closed {
             reason: "no snapshot".to_owned(),
         };
-        assert_eq!(refusal_of_the_mail(&closed), Refusal::Unreachable);
-        assert_eq!(refusal_of_the_questions(&closed), Refusal::Closed);
+        assert_eq!(refusal_of_what_waits(&closed), Refusal::Closed);
         assert_eq!(state_refusal(&closed), Refusal::NotServed);
         assert_eq!(
-            refusal_of_the_mail(&StreamError::Unreadable),
+            refusal_of_what_waits(&StreamError::Unreadable),
             Refusal::NotServed
         );
     }

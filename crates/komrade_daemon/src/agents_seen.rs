@@ -159,10 +159,19 @@ impl AgentsSeen {
         self.kept_ones().insert(session, conversation);
     }
 
-    /// What the agent of each of `sessions` does, which are all there are, at `now`, and its last conversation. Returns
-    /// those with which another conversation is kept, or none. It waits for the disk.
-    pub(crate) fn of_all(&self, sessions: &mut [api::Session], now: Moment) -> Vec<SessionId> {
-        let ids: BTreeSet<SessionId> = sessions.iter().map(|it| it.id.clone()).collect();
+    /// What the agent of each of `sessions` does at `now`, and its last conversation. Returns those with which another
+    /// conversation is kept, or none. It waits for the disk.
+    ///
+    /// They are all there are, next to those that are `not_read`: these did not end, so what is known of their agents
+    /// stays. What is known of any other is forgotten.
+    pub(crate) fn of_all(
+        &self,
+        sessions: &mut [api::Session],
+        not_read: &BTreeSet<SessionId>,
+        now: Moment,
+    ) -> Vec<SessionId> {
+        let read = sessions.iter().map(|it| &it.id);
+        let ids: BTreeSet<SessionId> = read.chain(not_read).cloned().collect();
         if let Some(files) = &self.files
             && let Err(error) = files.keep_only(&ids)
         {
@@ -920,7 +929,7 @@ mod tests {
 
         agents.take(id(), report(1, AgentEvent::Started));
         agents.take(id(), report(2, own(AgentState::Working)));
-        agents.of_all(&mut [], at(3));
+        agents.of_all(&mut [], &BTreeSet::new(), at(3));
         assert_eq!(state(&agents, 4), None);
     }
 }

@@ -196,6 +196,9 @@ pub enum AnswersEvent {
     LooksUp {
         question: QuestionId,
     },
+    /// An answer is held until somebody says anew what waits: the machine slept. Ask for it, as a daemon that slept as well
+    /// says nothing by itself.
+    AsksWhatWaits,
     /// It left, and was not taken. I can answer again.
     NotSent {
         question: QuestionId,
@@ -302,6 +305,8 @@ pub struct Answers {
     again_at: BTreeMap<QuestionId, Timestamp>,
     known: Known,
     stands: Stands,
+    /// When the daemon had said something last as it was asked anew what waits.
+    asked_after: Option<Timestamp>,
     /// Until when one that left has just left.
     just_left_until: Option<Timestamp>,
     /// Those of which the decision log was asked since the daemon is heard, and what it said of the ones that nobody could
@@ -393,11 +398,6 @@ impl Answers {
             AnswersInput::Heard(known) => {
                 self.asks_again(&known.waits);
                 self.known = known;
-                // Who says something is heard.
-                self.stands = Stands {
-                    connection: Connection::Live,
-                    live_at: Some(now),
-                };
                 self.looked_up
                     .retain(|_, said| *said != Some(LookedUp::NotSaid));
                 self.again_at.values_mut().for_each(|it| *it = now);
@@ -806,7 +806,12 @@ impl Answers {
                 Some(heard_at) if now <= leaves_at + LATE || heard_at >= leaves_at => {
                     return self.leaves(question, now);
                 }
-                Some(_) => Holds::NotKnown,
+                Some(heard_at) => {
+                    self.becomes(&question, AnswerIs::Held(Holds::NotKnown));
+                    // One word of the daemon is about every answer that is held.
+                    let asked_after = self.asked_after.replace(heard_at);
+                    return (asked_after != Some(heard_at)).then_some(AnswersEvent::AsksWhatWaits);
+                }
             }
         };
         self.becomes(&question, AnswerIs::Held(holds));
@@ -923,7 +928,18 @@ mod tests {
             waits,
             ..Known::default()
         };
-        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+        hears(answers, known, now)
+    }
+
+    /// The daemon says it, and is heard.
+    fn hears(answers: &mut Answers, known: Known, now: i64) -> Vec<AnswersEvent> {
+        let mut events = answers.handle(AnswersInput::Heard(known), at(now));
+        let stands = Stands {
+            connection: Connection::Live,
+            live_at: Some(at(now)),
+        };
+        events.extend(answers.handle(AnswersInput::Stands(stands), at(now)));
+        without_changes(events)
     }
 
     /// What the decision log says of the question `a`.
@@ -943,7 +959,7 @@ mod tests {
             over: BTreeMap::from([(id(name), counts)]),
             ..Known::default()
         };
-        without_changes(answers.handle(AnswersInput::Heard(known), at(now)))
+        hears(answers, known, now)
     }
 
     fn does(answers: &mut Answers, command: AnswerCommand, now: i64) -> Vec<AnswersEvent> {
@@ -1010,6 +1026,33 @@ mod tests {
         passes(&mut answers, 13);
         assert_eq!(answers.to_take_back(), []);
         assert_eq!(answers.wakes_at(), None);
+    }
+
+    #[test]
+    fn answers_that_a_sleeping_machine_held_ask_once_what_waits_and_leave_when_it_is_said() {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        gives(&mut answers, "b", 1);
+        assert_eq!(passes(&mut answers, 900), [AnswersEvent::AsksWhatWaits]);
+        assert_eq!(passes(&mut answers, 901), [], "it is asked for once");
+        let sent = waits(&mut answers, &["a", "b", "c"], 902);
+        assert_eq!(sent, [sends("a"), sends("b")]);
+
+        gives(&mut answers, "c", 903);
+        let asks = passes(&mut answers, 1800);
+        assert!(asks.contains(&AnswersEvent::AsksWhatWaits), "{asks:?}");
+    }
+
+    #[test]
+    fn after_a_sleep_a_stream_that_is_being_opened_is_asked_nothing_and_its_first_word_sends_once()
+    {
+        let mut answers = answers();
+        gives(&mut answers, "a", 0);
+        is_cut_off(&mut answers, 1);
+        assert_eq!(passes(&mut answers, 900), []);
+        assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotHeard)));
+        assert_eq!(waits(&mut answers, &["a", "b"], 901), [sends("a")]);
+        assert_eq!(passes(&mut answers, 902), []);
     }
 
     #[test]
@@ -1323,18 +1366,18 @@ mod tests {
         };
         let answered = |words| {
             let answered = BTreeMap::from([(id("a"), says(words))]);
-            AnswersInput::Heard(Known {
+            Known {
                 answered,
                 ..Known::default()
-            })
+            }
         };
         let mut answers = may_be_sent();
-        let events = without_changes(answers.handle(answered("Stop"), at(10)));
+        let events = hears(&mut answers, answered("Stop"), 10);
         assert!(matches!(events[..], [AnswersEvent::Dropped { .. }]));
         assert_eq!(passes(&mut answers, 30), []);
 
         let mut answers = may_be_sent();
-        let events = without_changes(answers.handle(answered("Go on"), at(10)));
+        let events = hears(&mut answers, answered("Go on"), 10);
         assert_eq!(events, []);
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
 
@@ -1370,7 +1413,7 @@ mod tests {
         let asleep = || {
             let mut answers = answers();
             gives(&mut answers, "a", 0);
-            assert_eq!(passes(&mut answers, 3_600), []);
+            assert_eq!(passes(&mut answers, 3_600), [AnswersEvent::AsksWhatWaits]);
             assert_eq!(is(&answers, "a"), Some(AnswerIs::Held(Holds::NotKnown)));
             answers
         };

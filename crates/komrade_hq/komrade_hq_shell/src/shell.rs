@@ -85,7 +85,7 @@ pub enum Refusal {
     /// Only the stream of a change is refused so, and the app does not try again by itself.
     NotKnown,
     /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
-    /// tries again. Only the stream of the questions is refused so.
+    /// tries again. Only the streams of the questions and of my mailbox are refused so.
     Closed,
 }
 

@@ -7,11 +7,12 @@ use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{AskedBy, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, Consent, Contents, End, EndWorkspaceError,
-    FoundCheckouts, FoundWorktree, HubProject, Input, KeptWorkspaces, Layout, Occupant, Output,
-    OutsideWorktree, Placement, Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError,
-    Request, RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
+    FoundCheckouts, FoundWorktree, HubProject, Input, KeptWorkspaces, Occupant, Output,
+    OutsideWorktree, Premises, ProjectStatus, ProjectUnavailable, RemoveWorktreeError, Request,
+    RequestId, Tree, Unfinished, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
+use komrade_workspaces_conformance::{a_workspace, changed};
 
 const AUTHZ: &str = "/git/kp/0.19/authz";
 const ID: RequestId = RequestId::new(1);
@@ -32,26 +33,14 @@ fn worktree(path: &str, branch: &str) -> FoundWorktree {
 /// The workspace `kp/0.19/authz`, whose worktree is at [`AUTHZ`].
 fn authz() -> Workspace {
     let repository: Repository = "github.com/acme/platform".parse().expect("a repository");
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: "kp/0.19/authz".parse().expect("an address"),
-        machine: "laptop".parse().expect("a machine name"),
-        directory: WorkspaceDir::new(Path::new("0.19/authz")).expect("a directory"),
-        layout: Layout::IsWorktree,
-        title: "authz".into(),
-        prompt: None,
-        placement: Placement::Anywhere,
-        parent: None,
-        first_session: None,
-        repositories: vec![WorkspaceRepository {
+    a_workspace("kp/0.19/authz", |it| {
+        it.repositories = vec![WorkspaceRepository {
             repository,
             branches: vec!["authz".parse().expect("a branch")],
             base: None,
-        }],
-        placed_at: Some(now()),
-        archived_at: None,
-        unfinished: None,
-    }
+        }];
+        it.placed_at = Some(now());
+    })
 }
 
 /// `kp`, also called `platform`, at `/git/kp`.
@@ -528,10 +517,7 @@ fn a_refusal_that_began_nothing_leaves_no_reason() {
 
 #[test]
 fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
-    let archived = Workspace {
-        archived_at: Some(now()),
-        ..authz()
-    };
+    let archived = changed(authz(), |it| it.archived_at = Some(now()));
     let again = worktree(AUTHZ, "again");
     let mut hub = hub_of(vec![archived.clone()], vec![again.clone()]);
 
@@ -598,10 +584,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
 
 #[test]
 fn an_alias_of_a_project_finds_it_in_a_request() {
-    let making = Workspace {
-        unfinished: Some(Unfinished::Making),
-        ..authz()
-    };
+    let making = changed(authz(), |it| it.unfinished = Some(Unfinished::Making));
     let mut hub = hub_of(vec![making], vec![worktree(AUTHZ, "authz")]);
     let workspace: WorkspaceAddress = "platform/0.19/authz".parse().expect("an address");
 

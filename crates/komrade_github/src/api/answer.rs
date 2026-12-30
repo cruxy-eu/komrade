@@ -359,6 +359,15 @@ impl GraphError {
         self.path.get(0).and_then(Value::as_str) == Some(RATE_LIMIT_NAME)
     }
 
+    /// Which of the lists of open pull requests it is about.
+    pub(super) fn list(&self) -> &'static str {
+        match self.path.get(0).and_then(Value::as_str) {
+            Some("opened") => "the pull requests that I opened",
+            Some("asking") => "the pull requests that ask for my review",
+            _ => "the lists of open pull requests",
+        }
+    }
+
     fn names_a_rate_limit(&self) -> bool {
         self.kind.as_deref() == Some(RATE_LIMITED)
             || self.message.to_lowercase().contains("rate limit")

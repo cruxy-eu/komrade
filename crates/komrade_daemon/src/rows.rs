@@ -606,12 +606,13 @@ fn leads_to(from: usize, to: usize, parents: &[Option<usize>]) -> bool {
 #[cfg(test)]
 mod tests {
     use chrono::TimeZone;
-    use komrade_kernel::{MachineName, RemoteUrl, SessionId};
+    use komrade_kernel::{RemoteUrl, SessionId};
     use komrade_review::{CommitId, Timestamp};
     use komrade_workspaces::{
-        Discovered, Folder, FoundWorktree, Layout, Placement, ProjectStatus, ProjectTree,
-        Workspace, WorkspaceDir, WorktreeKind,
+        Discovered, Folder, FoundWorktree, Layout, ProjectStatus, ProjectTree, Workspace,
+        WorkspaceDir, WorktreeKind,
     };
+    use komrade_workspaces_conformance::{a_workspace, changed};
 
     use super::*;
 
@@ -644,29 +645,15 @@ mod tests {
     /// The workspace `platform/<below>` on the branch that is called as it is, in `widgets`.
     fn workspace(below: &str) -> Workspace {
         let name = below.rsplit('/').next().unwrap();
-        Workspace {
-            metadata: Workspace::with_worktrees(),
-            address: format!("platform/{below}").parse().unwrap(),
-            machine: MachineName::new("laptop").unwrap(),
-            directory: WorkspaceDir::new(Path::new(below)).unwrap(),
-            layout: Layout::IsWorktree,
-            title: String::new(),
-            prompt: None,
-            placement: Placement::Anywhere,
-            parent: None,
-            first_session: None,
-            repositories: vec![touched(WIDGETS, &[name], None)],
-            placed_at: None,
-            archived_at: None,
-            unfinished: None,
-        }
+        a_workspace(&format!("platform/{below}"), |it| {
+            it.repositories = vec![touched(WIDGETS, &[name], None)]
+        })
     }
 
     fn started_from(parent: &str, workspace: Workspace) -> Workspace {
-        Workspace {
-            parent: Some(format!("platform/{parent}").parse().unwrap()),
-            ..workspace
-        }
+        changed(workspace, |it| {
+            it.parent = Some(format!("platform/{parent}").parse().unwrap())
+        })
     }
 
     fn listed(workspace: Workspace) -> ListedWorkspace {
@@ -937,10 +924,7 @@ mod tests {
 
     #[test]
     fn an_archived_workspace_has_no_row_and_its_child_is_where_it_would_be_without_it() {
-        let archived = Workspace {
-            archived_at: Some(nine()),
-            ..workspace("0.19/login")
-        };
+        let archived = changed(workspace("0.19/login"), |it| it.archived_at = Some(nine()));
         let child = || listed(started_from("0.19/login", workspace("0.19/form")));
         let tree = platform(
             vec![listed(archived), child(), listed(workspace("main"))],
@@ -963,10 +947,7 @@ mod tests {
 
     #[test]
     fn the_checkout_of_a_workspace_that_was_archived_or_removed_does_not_come_back() {
-        let archived = || Workspace {
-            archived_at: Some(nine()),
-            ..workspace("0.19/login")
-        };
+        let archived = || changed(workspace("0.19/login"), |it| it.archived_at = Some(nine()));
         let left = || vec![of_widgets("0.19/login"), of_widgets("elsewhere")];
         let titles = |rows: Vec<StatedRow>| -> Vec<String> {
             rows.into_iter().map(|row| row.title).collect()
@@ -1004,14 +985,13 @@ mod tests {
 
     #[test]
     fn a_workspace_of_several_repositories_has_a_row_under_it_for_each_with_its_own_branch() {
-        let links = Workspace {
-            repositories: vec![
+        let links = changed(workspace("0.19/links"), |it| {
+            it.repositories = vec![
                 touched(GIZMOS, &["fix/links"], None),
                 touched(WIDGETS, &["fix/links"], Some("release")),
-            ],
-            layout: Layout::HoldsWorktrees,
-            ..workspace("0.19/links")
-        };
+            ];
+            it.layout = Layout::HoldsWorktrees;
+        });
         let checkouts = vec![
             checkout(at("0.19/links/gizmos"), GIZMOS, "fix/links"),
             checkout(at("0.19/links/widgets"), WIDGETS, "fix/links"),
@@ -1047,10 +1027,7 @@ mod tests {
 
     #[test]
     fn a_workspace_with_one_worktree_in_its_directory_has_a_row_under_it_for_its_repository() {
-        let links = Workspace {
-            layout: Layout::HoldsWorktrees,
-            ..workspace("links")
-        };
+        let links = changed(workspace("links"), |it| it.layout = Layout::HoldsWorktrees);
         let checkouts = vec![checkout(at("links/widgets"), WIDGETS, "links")];
 
         let rows = with(checkouts, &[], &platform(vec![listed(links)], vec![]));
@@ -1066,10 +1043,9 @@ mod tests {
 
     #[test]
     fn a_workspace_whose_checkout_is_not_known_has_the_branch_of_its_record_and_no_head() {
-        let stacked = Workspace {
-            repositories: vec![touched(WIDGETS, &["login", "form"], Some("release"))],
-            ..workspace("login")
-        };
+        let stacked = changed(workspace("login"), |it| {
+            it.repositories = vec![touched(WIDGETS, &["login", "form"], Some("release"))]
+        });
         let tree = platform(vec![listed(stacked)], vec![]);
 
         let unknown = with(vec![], &[], &tree);
@@ -1089,10 +1065,9 @@ mod tests {
     fn a_workspace_that_is_not_finished_says_so() {
         let making = |not_finished: Option<&str>| ListedWorkspace {
             not_finished: not_finished.map(str::to_owned),
-            ..listed(Workspace {
-                unfinished: Some(Unfinished::Making),
-                ..workspace("login")
-            })
+            ..listed(changed(workspace("login"), |it| {
+                it.unfinished = Some(Unfinished::Making)
+            }))
         };
         let badges = |listed| {
             let rows = with(vec![], &[], &platform(vec![listed], vec![]));
@@ -1109,17 +1084,16 @@ mod tests {
         let joining = |not_finished: Option<&str>| ListedWorkspace {
             not_finished: not_finished.map(str::to_owned),
             can_join: vec![GIZMOS.parse().unwrap()],
-            ..listed(Workspace {
-                layout: Layout::HoldsWorktrees,
-                repositories: vec![
+            ..listed(changed(workspace("login"), |it| {
+                it.layout = Layout::HoldsWorktrees;
+                it.repositories = vec![
                     touched(WIDGETS, &["login"], None),
                     touched(GIZMOS, &["login"], None),
-                ],
-                unfinished: Some(Unfinished::Adding {
+                ];
+                it.unfinished = Some(Unfinished::Adding {
                     repository: GIZMOS.parse().unwrap(),
-                }),
-                ..workspace("login")
-            })
+                });
+            }))
         };
         let rows = |listed| with(vec![], &[], &platform(vec![listed], vec![]));
         let badges = |listed| -> Vec<Vec<String>> {
@@ -1237,10 +1211,9 @@ mod tests {
 
     #[test]
     fn a_checkout_inside_a_workspace_is_a_row_beside_it_that_says_where_it_is() {
-        let of_the_clone = Workspace {
-            directory: WorkspaceDir::new(Path::new("")).unwrap(),
-            ..workspace("root")
-        };
+        let of_the_clone = changed(workspace("root"), |it| {
+            it.directory = WorkspaceDir::new(Path::new("")).unwrap()
+        });
         let tree = platform(
             vec![listed(of_the_clone), listed(workspace("0.19/main"))],
             vec![discovered("0.19/main/nested"), discovered("0.19/other")],

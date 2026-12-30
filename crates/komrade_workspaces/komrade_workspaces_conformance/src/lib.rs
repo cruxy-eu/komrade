@@ -4,6 +4,8 @@
 //! ```ignore
 //! komrade_workspaces_conformance::check::<MyStoreUnderTest>().await;
 //! ```
+//!
+//! Beside it is how a test comes to a workspace, for the tests of every crate: [`a_workspace`] and [`changed`].
 
 use std::path::Path;
 
@@ -14,6 +16,10 @@ use komrade_workspaces::{
     Pane, PaneId, PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab,
     Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
 };
+
+mod workspace;
+
+pub use workspace::{a_workspace, changed};
 
 /// The stores to check, over one place, made empty for each part of the check.
 pub trait StoreUnderTest {
@@ -65,25 +71,19 @@ fn workspace(at: &str, directory: &str) -> Workspace {
             .first()
             .map(|_| "feat/users".parse().expect("a branch")),
     };
-    Workspace {
-        metadata: Workspace::with_worktrees(),
-        address: address(at),
-        machine: MachineName::new("laptop").expect("a machine name"),
-        directory: WorkspaceDir::new(Path::new(directory)).expect("a directory"),
-        layout: Layout::IsWorktree,
-        title: "authz".into(),
-        prompt: Some("authz\nfor the platform".into()),
-        placement: Placement::Anywhere,
-        parent: Some(address("kp/0.19/users")),
-        first_session: Some(FirstSession::Shell),
-        repositories: vec![
+    a_workspace(at, |it| {
+        it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
+        it.title = "authz".into();
+        it.prompt = Some("authz\nfor the platform".into());
+        it.parent = Some(address("kp/0.19/users"));
+        it.first_session = Some(FirstSession::Shell);
+        it.repositories = vec![
             touches("github.com/acme/platform", &["feat/authz", "feat/authz-ui"]),
             touches("gitlab.com/acme/tools/docs", &[]),
-        ],
-        placed_at: DateTime::from_timestamp(1_800_000_000, 0),
-        archived_at: None,
-        unfinished: Some(Unfinished::Making),
-    }
+        ];
+        it.placed_at = DateTime::from_timestamp(1_800_000_000, 0);
+        it.unfinished = Some(Unfinished::Making);
+    })
 }
 
 fn kept(workspaces: Vec<Workspace>, retired: &[&str]) -> KeptWorkspaces {
@@ -135,24 +135,21 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
     let at = |seconds| DateTime::from_timestamp(seconds, 0).expect("a moment");
-    let mut metadata = Workspace::with_worktrees();
-    metadata.delete(at(2_000_000_000));
-    let later = Workspace {
-        metadata,
-        title: "the main one".into(),
-        prompt: None,
-        placement: Placement::Machine {
+    let later = changed(workspace("kp/main", "main"), |it| {
+        it.metadata.delete(at(2_000_000_000));
+        it.title = "the main one".into();
+        it.prompt = None;
+        it.placement = Placement::Machine {
             machine: MachineName::new("laptop").expect("a machine name"),
-        },
-        parent: None,
-        first_session: None,
-        repositories: vec![],
-        archived_at: Some(at(1_900_000_000)),
-        unfinished: Some(Unfinished::Ending {
+        };
+        it.parent = None;
+        it.first_session = None;
+        it.repositories = vec![];
+        it.archived_at = Some(at(1_900_000_000));
+        it.unfinished = Some(Unfinished::Ending {
             if_work_is_lost: IfWorkIsLost::Refuse,
-        }),
-        ..workspace("kp/main", "main")
-    };
+        });
+    });
 
     store
         .save(&workspace("kp/main", "main"))
@@ -170,13 +167,12 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
 async fn a_repository_that_joins_is_kept<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let store = under_test.store();
-    let joined_by_the_docs = Workspace {
-        layout: Layout::HoldsWorktrees,
-        unfinished: Some(Unfinished::Adding {
+    let joined_by_the_docs = changed(workspace("kp/main", "main"), |it| {
+        it.layout = Layout::HoldsWorktrees;
+        it.unfinished = Some(Unfinished::Adding {
             repository: "gitlab.com/acme/tools/docs".parse().expect("a repository"),
-        }),
-        ..workspace("kp/main", "main")
-    };
+        });
+    });
 
     store.save(&joined_by_the_docs).await.expect("saved");
 
@@ -333,11 +329,10 @@ async fn a_layout_is_loaded_whole_and_replaces_the_one_before<T: StoreUnderTest>
 async fn a_layout_goes_with_its_workspace_and_with_nothing_else<T: StoreUnderTest>() {
     let under_test = T::new().await;
     let (store, kept) = (under_test.store(), under_test.layouts());
-    let archived = Workspace {
-        archived_at: Some(DateTime::from_timestamp(1_900_000_000, 0).expect("a moment")),
-        repositories: vec![],
-        ..workspace("kp/archived", "archived")
-    };
+    let archived = changed(workspace("kp/archived", "archived"), |it| {
+        it.archived_at = Some(DateTime::from_timestamp(1_900_000_000, 0).expect("a moment"));
+        it.repositories = vec![];
+    });
     for name in ["archived", "forgotten", "removed", "withdrawn"] {
         let at = format!("kp/{name}");
         store.save(&workspace(&at, name)).await.expect("saved");

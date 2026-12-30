@@ -569,6 +569,9 @@ impl HqWindow {
         // A click may have put the keys in a field that the state hears of next, so they are left alone otherwise.
         if self.hq.focus() != focus || self.hq.view().start.is_some() {
             self.show(window, cx);
+        } else if !self.questions.has_the_keys(window) {
+            // The one field stands under whichever question I am at, and the wheel or an answer that comes back changes that.
+            self.questions.show(self.hq.view().questions, window, cx);
         }
         if may_move_panes {
             self.measure(window, cx);
@@ -1611,6 +1614,85 @@ mod tests {
         cx.executor().advance_clock(MINUTE);
         cx.run_until_parked();
         assert_eq!(later(&mut cx), 0);
+    }
+
+    /// Turns the wheel over the question to the next one.
+    fn turns_to_the_next(cx: &mut VisualTestContext) {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(700.), px(400.)),
+            delta: ScrollDelta::Lines(point(0., -3.)),
+            ..ScrollEvent::default()
+        });
+        cx.run_until_parked();
+    }
+
+    /// Which question I am at in the Briefing, and what stands in the field.
+    fn at_and_in_the_field(
+        hq: &Entity<HqWindow>,
+        cx: &mut VisualTestContext,
+    ) -> (Option<usize>, String) {
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let window = hq.read(cx);
+            let words = window.questions.field().read(cx).value();
+            let at = window.hq.view().questions.place_of_the_selected();
+            (at, words.to_string())
+        })
+    }
+
+    #[gpui::test]
+    fn a_draft_stays_with_its_question_when_the_wheel_brings_the_next_one(cx: &mut TestAppContext) {
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g b m");
+        cx.run_until_parked();
+        cx.simulate_input("not yet");
+        cx.simulate_keystrokes("escape");
+        let draft = (Some(0), "not yet".to_owned());
+        assert_eq!(at_and_in_the_field(&hq, &mut cx), draft);
+
+        turns_to_the_next(&mut cx);
+        let next = (Some(1), String::new());
+        assert_eq!(at_and_in_the_field(&hq, &mut cx), next);
+        cx.simulate_keystrokes("k");
+        assert_eq!(at_and_in_the_field(&hq, &mut cx), draft);
+    }
+
+    #[gpui::test]
+    fn words_that_were_not_sent_are_back_in_the_field_of_their_question(cx: &mut TestAppContext) {
+        use komrade_hq_questions::AnswerOutcome;
+
+        let scene = fixtures::QuestionsScene::EachKind;
+        let (hq, mut cx) = window_over(Feed::FixturesQuestions(scene), KeptIn::Nowhere, cx);
+        cx.simulate_resize(size(px(1440.), px(860.)));
+        cx.simulate_keystrokes("g b m");
+        cx.run_until_parked();
+        cx.simulate_input("not yet");
+        std::thread::sleep(komrade_hq_questions::ANSWERS_REST_FOR.to_std().unwrap());
+        cx.simulate_keystrokes("enter k");
+        let sent = (Some(0), String::new());
+        assert_eq!(at_and_in_the_field(&hq, &mut cx), sent);
+
+        let left = Utc::now() + komrade_hq_questions::LEAVES_AFTER;
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let effects = hq.hq.handle(Input::TimePassed, left).into_iter();
+                let mut asked = effects.filter_map(|effect| match effect {
+                    Effect::Answer { question, .. } => Some(question),
+                    _ => None,
+                });
+                let came = QuestionsInput::Came {
+                    question: asked.next().expect("it leaves"),
+                    outcome: AnswerOutcome::NotAsked {
+                        reason: "no daemon answers".to_owned(),
+                    },
+                };
+                hq.arrive(Input::Questions(came), left, window, cx);
+            });
+        });
+        let back = (Some(0), "not yet".to_owned());
+        assert_eq!(at_and_in_the_field(&hq, &mut cx), back);
     }
 
     /// Where what is about to leave has little room, and where it has much.

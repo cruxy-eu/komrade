@@ -9,7 +9,7 @@ use komrade_kernel::{BranchName, RemoteUrl, Repository};
 use komrade_workspaces::{
     BranchNaming, Checkouts, FindOutsideError, FoundWorktree, InConfiguredProject, Layout,
     MemoryCheckouts, OutsideProjects, OutsideWorktree, Placement, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorktreeKind,
+    WorkspaceParts, WorkspaceRepository, WorktreeKind,
 };
 use komrade_workspaces_server::WorkspacesContext;
 
@@ -130,7 +130,7 @@ impl Seed {
             Origin::Started(prompt) => Some(prompt.to_owned()),
         };
         let address = format!("{}/{}", self.project, self.directory);
-        Some(Workspace {
+        let kept = WorkspaceParts {
             metadata: Workspace::with_worktrees(),
             address: address.parse().expect("an address"),
             machine: machine(),
@@ -149,7 +149,8 @@ impl Seed {
             placed_at: None,
             archived_at: None,
             unfinished: None,
-        })
+        };
+        Some(Workspace::from_parts(kept).expect("a workspace"))
     }
 }
 

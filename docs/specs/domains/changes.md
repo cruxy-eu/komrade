@@ -52,6 +52,7 @@ The same cases, one by one, for the repository `example.com/acme/widgets`:
 | A workspace on a branch with no pull request. | A change with a local head. It is unread until I read it, and again with each new commit. |
 | An agent commits in its workspace, and pushes nothing. | The workspaces state the new head, and review says `ChangeMoved`, for the local head. |
 | A workspace with no branch checked out. | Nothing. Its item has no change, and nothing to mark. |
+| A rebase in a workspace that stopped, or that takes long. | The change of the branch that is rebased, with its local head from before, until the rebase ends. git has no branch checked out meanwhile. |
 | A pull request from `feature/two` asks for my review, and I have no workspace on it. | A change like any other, with a pushed head. It [gets an item](#a-change-with-no-checkout). |
 | A pull request in the stack under my item, with no workspace of its own. | A change like any other. It is listed in that stack, and not a second time. |
 | I remove the workspace of `feature/one`, and its pull request stays open. | The change stays, and loses its local head. No event says that it left. |

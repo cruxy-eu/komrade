@@ -509,8 +509,8 @@ fn about_session(
 mod tests {
     use std::path::Path;
 
-    use komrade_kernel::MachineName;
-    use komrade_workspaces::{Layout, Placement, WorkspaceDir};
+    use komrade_workspaces::WorkspaceDir;
+    use komrade_workspaces_conformance::a_workspace;
 
     use super::*;
 
@@ -537,22 +537,11 @@ mod tests {
     }
 
     fn workspace() -> Workspace {
-        Workspace {
-            metadata: Workspace::with_worktrees(),
-            address: "kp/api".parse().unwrap(),
-            machine: MachineName::new("laptop").unwrap(),
-            directory: WorkspaceDir::new(Path::new(SECRET)).unwrap(),
-            layout: Layout::IsWorktree,
-            title: SECRET.to_owned(),
-            prompt: Some(SECRET.to_owned()),
-            placement: Placement::Anywhere,
-            parent: None,
-            first_session: None,
-            repositories: vec![],
-            placed_at: None,
-            archived_at: None,
-            unfinished: None,
-        }
+        a_workspace("kp/api", |it| {
+            it.directory = WorkspaceDir::new(Path::new(SECRET)).unwrap();
+            it.title = SECRET.to_owned();
+            it.prompt = Some(SECRET.to_owned());
+        })
     }
 
     fn session(id: &str) -> Session {

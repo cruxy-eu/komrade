@@ -873,6 +873,18 @@ fn only_what_i_do_says_that_i_went_somewhere() {
 }
 
 #[test]
+fn what_i_click_is_in_sight_already_and_nothing_is_scrolled_to_its_beginning() {
+    let mut stage = Stage::read();
+    let went = stage.view().went;
+    let place = Place::Description;
+    stage.runs(OverviewCommand::GoTo { place });
+    assert_eq!(
+        (stage.at().as_str(), stage.view().went),
+        ("description", went)
+    );
+}
+
+#[test]
 fn what_i_did_is_said_as_mine_where_the_pull_request_says_who_i_am() {
     let who = |concern| {
         let mut mine = summary(HEAD);

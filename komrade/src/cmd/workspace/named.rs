@@ -58,6 +58,16 @@ pub fn project_called(tree: &Tree, fleet: &Directory, called: &ProjectName) -> O
         .cloned()
 }
 
+/// `address` under the name of its project, which it may call by an alias. None where no project is called so.
+pub fn address_called(
+    tree: &Tree,
+    fleet: &Directory,
+    address: WorkspaceAddress,
+) -> Option<WorkspaceAddress> {
+    let project = project_called(tree, fleet, &address.project)?;
+    Some(WorkspaceAddress { project, ..address })
+}
+
 /// The workspace around `here`.
 pub fn workspace_around(tree: &Tree, here: &Path) -> Result<WorkspaceAddress, CmdError> {
     // One whose end is unfinished may still have its worktrees, and asking again there goes on with it.
@@ -84,9 +94,9 @@ pub fn named(tree: &Tree, fleet: &Directory, words: &str, here: &Path) -> Result
     }
     // A branch such as `fix/offset` reads like an address, and is one only where a project is called `fix`.
     if let Ok(address) = words.parse::<WorkspaceAddress>()
-        && let Some(project) = project_called(tree, fleet, &address.project)
+        && let Some(address) = address_called(tree, fleet, address)
     {
-        return Ok(Named::Exactly(WorkspaceAddress { project, ..address }));
+        return Ok(Named::Exactly(address));
     }
     let wanted: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
     let found: Vec<&Workspace> = workspaces_of(tree)
