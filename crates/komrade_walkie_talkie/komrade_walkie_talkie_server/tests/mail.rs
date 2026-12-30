@@ -872,13 +872,26 @@ async fn mail_to_a_session_whose_agent_exited_says_so_and_waits_there() {
         let reaches = sent.unwrap().unwrap().reaches;
         assert_eq!(reaches, Reaches::NoAgent { session }, "{to}");
     }
+    let from_the_host = komrade_walkie_talkie::SendMessage {
+        request: komrade_walkie_talkie::RequestId::new("request-4").unwrap(),
+        to: MAIN.to_owned(),
+        near: None,
+        kind: komrade_walkie_talkie::Kind::Note,
+        subject: komrade_walkie_talkie::Subject::new("Your answer").unwrap(),
+        body: komrade_walkie_talkie::Body::default(),
+        within: None,
+    };
+    let sent = soon(served.mail.send(from_the_host)).await;
+    let reaches = sent.unwrap().unwrap().reaches;
+    let no_agent = komrade_walkie_talkie::Reaches::NoAgent(MAIN.parse().unwrap());
+    assert_eq!(reaches, no_agent, "whoever hosts the mail hears it too");
     served.addresses.exited.lock().unwrap().clear();
     let sent = soon(api.send(&message("3", MAIN, SendKind::Note))).await;
     let session = MAIN.parse().unwrap();
     assert_eq!(sent.unwrap().unwrap().reaches, Reaches::Session { session });
 
     let checked = soon(main.check(&check("a"))).await.unwrap().unwrap();
-    assert_eq!(checked.messages.len(), 3, "it waits there");
+    assert_eq!(checked.messages.len(), 4, "it waits there");
 }
 
 #[tokio::test]

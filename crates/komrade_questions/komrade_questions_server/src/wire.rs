@@ -96,6 +96,7 @@ fn change(change: &core::Change) -> api::Change {
         reached: match change.reached {
             core::Reached::NotYet => api::Reached::NotYet,
             core::Reached::ItsSession => api::Reached::ItsSession,
+            core::Reached::ItsMailbox => api::Reached::ItsMailbox,
             core::Reached::Nobody => api::Reached::Nobody,
         },
     }
@@ -194,6 +195,7 @@ fn sent(sent: &core::Sent) -> api::Sent {
 fn how(how: &core::How) -> api::How {
     match how {
         core::How::Answered => api::How::Answered,
+        core::How::InItsMailbox => api::How::InItsMailbox,
         core::How::InItsTerminal { given: ended } => api::How::InItsTerminal {
             given: ended.as_ref().map(given),
         },

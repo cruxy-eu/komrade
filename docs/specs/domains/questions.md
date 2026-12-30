@@ -54,7 +54,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Open, here** | I can answer it from the list. |
 | **Open, in its terminal** | It asks in its terminal alone: nobody would take an answer from here now. |
 | **Answered** | I answered from here, and its agent does not have it yet. |
-| **Over** | It ended, with how: answered from here, in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
+| **Over** | It ended, with how: answered from here, answered from here [with no agent there to read it](#who-works-on-while-it-asks), in its terminal, its agent went on without an answer, its agent is gone, or its agent went on and nobody said whether I answered in its terminal. |
 
 What I answered and where the question can be answered are two facts, and the list says both.
 So one that I answered and whose asker is silent says my answer, and that it asks in its terminal.
@@ -113,6 +113,8 @@ One that asked with [`komrade ask`](../cli.md#what-agents-ask-me) works on, or e
   It ends when its agent has my answer, or when its agent is gone, also when the session stays.
   An answer that nobody has by then is first sent to the session as mail, at once, and the question ends as answered.
   When the session has ended too, nobody is left to have it: the question ends as one whose agent is gone, and [the log](#what-is-kept) has my answer.
+  When the session is there and no agent of komrade runs in it, the question ends as answered with nobody there to read it, and I am told: HQ says it in a [toast](hq.md#toasts), and the log says it for when I was away.
+  The mail stays, for an agent that starts there, and the log goes on saying how it was then.
   An agent that only ended its turn, or that I interrupted, is not gone, and one that was started again is another one, which asks again when it still wants to know.
 - **I can answer it from here at any time**, whether somebody waits for the answer or not.
 - **It hides nothing in a terminal**: a dialog or a permission of the same agent is in the list next to it.
@@ -158,6 +160,7 @@ The question stays over, and how it ended stays too.
 - **It is refused when it is too long for a message**, with how long it is.
 - **It is refused when it would reach nobody**: the session that asked has ended, or has no mail, as a free one.
   When the session ends before it has the mail, the log says that nobody was told.
+  When it goes to a session in which no agent of komrade runs, I am told as with a first answer.
 - **What cannot be undone takes none**, as its agent said when it asked.
 - *Assumed*: **an answer in the terminal cannot be changed from here.**
   It is what the agent says of its dialog, and has no answer from here that another one could name.

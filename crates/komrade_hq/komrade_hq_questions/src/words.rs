@@ -135,7 +135,11 @@ pub fn because(why: &str) -> String {
     format!("Because {}", on_one_line(why))
 }
 
-/// What is not known of a question that is over, or that nobody answered it.
+/// It says how it was then: an agent that started there since may have read it.
+const NOBODY_READ: &str =
+    "No agent of komrade ran in its session, so your answer went there as mail.";
+
+/// What is not known of a question that is over, or that nobody answered it, or that nobody read my answer.
 pub fn without_an_answer(ended: &Ended) -> Option<String> {
     if !ended.changes.is_empty() {
         return None;
@@ -144,6 +148,7 @@ pub fn without_an_answer(ended: &Ended) -> Option<String> {
         (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
             return None;
         }
+        (How::InItsMailbox, _) => NOBODY_READ,
         (How::InItsTerminal { given: None }, _) => NOT_KNOWN_WITH_WHAT,
         (How::WentOn, None) => "Not answered, it went on.",
         (How::WentOn, Some(_)) => "You answered, and its agent went on without it.",
@@ -194,6 +199,9 @@ pub fn before_that(
     );
     let reached = match ended.changes.last()?.reached {
         Reached::ItsSession | Reached::Unknown => "",
+        Reached::ItsMailbox => {
+            "\nNo agent of komrade ran in its session, so that went there as mail."
+        }
         Reached::NotYet => "\nIts agent was not told yet that you changed it.",
         Reached::Nobody => "\nIts agent was not told that you changed it: its session is gone.",
     };
@@ -356,7 +364,7 @@ pub fn outcome(question: &Question, ended: &Ended) -> Outcome {
         return Outcome::Answered(said_in_a_row(question, ended.given()));
     }
     match (&ended.how, &ended.sent) {
-        (How::Answered | How::InItsTerminal { given: Some(_) }, _) => {
+        (How::Answered | How::InItsMailbox | How::InItsTerminal { given: Some(_) }, _) => {
             let said = said_in_a_row(question, ended.given());
             Outcome::Answered(match said.is_empty() {
                 true => ended_by(ended).to_owned(),
@@ -401,7 +409,7 @@ fn ended_by(ended: &Ended) -> &'static str {
         return "You changed your answer";
     }
     match ended.how {
-        How::Answered => "Answered",
+        How::Answered | How::InItsMailbox => "Answered",
         How::InItsTerminal { .. } => "Answered in its terminal",
         How::WentOn | How::NotKnown => "It went on",
         How::AskerGone => "Its agent was gone",
@@ -535,6 +543,7 @@ pub fn not_changed(question: Option<&Question>, given: &[PartGiven], reason: &st
 pub fn left(over: Option<&Over>) -> &'static str {
     match over.map(|it| &it.how) {
         Some(api::How::Answered) => "It was answered, and its agent has that.",
+        Some(api::How::InItsMailbox) => "It was answered, and no agent ran there to read that.",
         Some(api::How::InItsTerminal { .. }) => "It was answered in its terminal.",
         Some(api::How::WentOn) => "Its agent went on without an answer.",
         Some(api::How::NotKnown) => "Its agent went on.",

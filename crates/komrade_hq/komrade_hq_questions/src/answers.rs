@@ -127,7 +127,8 @@ impl AnswerOutcome {
             // An earlier try was this one.
             AnswerError::Answered { given: other, .. } if is_the_same(given, other) => Self::Sent,
             AnswerError::Over {
-                how: How::Answered, ..
+                how: How::Answered | How::InItsMailbox,
+                ..
             } => Self::Over,
             AnswerError::Answered { given, .. } => Self::EndedOtherwise {
                 counts: Some(given.clone()),
