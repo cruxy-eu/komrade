@@ -40,6 +40,7 @@ pub mod recent;
 pub mod settings;
 mod starting;
 pub mod typed;
+pub mod undoing;
 
 #[cfg(target_os = "macos")]
 mod menu_bar;
@@ -71,7 +72,7 @@ mod app {
     use komrade_hq_theme::{icons, theme};
 
     use crate::follow::{self, FollowConfiguration, FollowError};
-    use komrade_hq_change::fixtures::SendingScene;
+    use komrade_hq_change::fixtures::{RestoringScene, SendingScene};
 
     use crate::hq::fixtures::{Adopting, Creating, Ending, QuestionsScene, TerminalScene};
     use crate::menu_bar;
@@ -105,6 +106,8 @@ mod app {
         FixturesQuestions(QuestionsScene),
         /// The inbox that the state holds itself, where this comes of sending what I wrote on the code.
         FixturesSending(SendingScene),
+        /// The inbox that the state holds itself, where this comes of putting back what I took off.
+        FixturesRestoring(RestoringScene),
     }
 
     /// The size the window opens at: the one of the mockup.
@@ -151,6 +154,7 @@ mod app {
             Source::FixturesOfThreeSessions => Ok(Feed::FixturesOfThreeSessions),
             Source::FixturesQuestions(scene) => Ok(Feed::FixturesQuestions(scene)),
             Source::FixturesSending(scene) => Ok(Feed::FixturesSending(scene)),
+            Source::FixturesRestoring(scene) => Ok(Feed::FixturesRestoring(scene)),
             Source::Daemon(configuration) => {
                 let socket = configuration.socket.clone();
                 let (effects, inputs) = follow::start(configuration)?;

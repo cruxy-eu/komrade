@@ -1,8 +1,8 @@
 //! The list of the stamps, and sending them.
 
 use komrade_hq_change::{
-    Agents, Fold, ListAt, ListCommand, ListRow, Mailed, Picked, RowPlace, RowStands, Since,
-    StampList, StampRow, TreeRow, Wrote,
+    Agents, Fold, ListAt, ListCommand, ListRow, Mailed, OpensOn, Picked, RowPlace, RowStands,
+    Since, StampList, StampRow, TreeRow, Wrote,
 };
 use komrade_hq_shell::SessionName;
 use komrade_kernel::SessionId;
@@ -12,7 +12,7 @@ use super::*;
 
 const ROW: &str = "worktree:/work/greeting";
 
-fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
+pub(super) fn agents(sessions: &[(&str, &str)]) -> ChangeInput {
     let sessions = sessions.iter().map(|(id, name)| SessionName {
         id: SessionId::from(*id),
         name: (*name).to_owned(),
@@ -84,7 +84,7 @@ fn sending(comments: &[u32], request: &str) -> Sending {
     }
 }
 
-fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
+pub(super) fn taken(comments: &[u32], request: &str, since: Since) -> Result<Wrote, NotWritten> {
     Ok(Wrote::Taken {
         sending: Box::new(sending(comments, request)),
         since,
@@ -942,4 +942,31 @@ fn nor_once_nothing_is_left_that_could_be_on_its_way() {
     let sent = message(GREETING, &[stands(Stands::Sent { message: None })]);
     let events = desktop.change.handle(content(sent));
     assert!(events.contains(&gone));
+}
+
+#[test]
+fn what_a_toast_shows_me_is_on_the_code_when_changes_open_on_the_overview() {
+    let threads = [ThreadNow {
+        sits: Sits::NotKnown,
+        ..not_sent(2, StampKind::Why, 6)
+    }];
+    let mut desktop = with(&threads);
+    desktop.run(ChangeCommand::Send);
+    let events = answer(&mut desktop, refused(DraftError::NotPlaced { comment: 2 }));
+    let toast = said(&events).expect("I am told");
+    let opens_on = OpensOn::Overview;
+    desktop.run(ChangeCommand::OpenChangesOn { opens_on });
+    let on = desktop.change.on().cloned().expect("I am at a change");
+    let show = |row: &str| ChangeInput::Show {
+        subject: Subject::one(RowId::new(row), on.clone()),
+        by: SelectedBy::Me,
+    };
+    desktop.change.handle(show("row:another"));
+    assert!(desktop.change.overview().is_some());
+
+    let press = ChangeInput::ShowWhatIsSaid(toast.about.clone());
+    desktop.change.handle(press);
+    desktop.change.handle(show(ROW));
+    assert!(desktop.change.overview().is_none());
+    assert!(desktop.change.stamps().list.is_some());
 }

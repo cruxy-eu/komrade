@@ -88,14 +88,18 @@ pub struct HeadsNow {
 
 /// How the commits and the files of a change stand.
 ///
-/// They are read with git, in a clone that review keeps, at the head of the pull request of the change.
+/// They are read with git, in a clone that review keeps, at the head that the stream was followed with, or at the other one
+/// when the change has only that.
 /// With `serde`, its `state` key names it: `{ "state": "fetching", "head": "9f86d081…" }`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "kebab-case")]
 pub enum ChangeFiles {
-    /// No forge knows a pull request of the change, so nobody names a head to read.
+    /// Nobody names a head to read: no forge knows a pull request of the change, and no checkout says the commit that it has
+    /// its branch at.
     #[default]
     NoPullRequest,
+    /// The change is at this head on the daemon's machine alone, and no checkout says which branch to compare it with.
+    NoBase { head: String },
     /// The commits of this head are on their way.
     Fetching { head: String },
     /// The commits and the files of the change at its head.
@@ -111,7 +115,7 @@ pub enum ChangeFiles {
 pub enum FetchFailure {
     /// Where git fetches the head from did not answer: there is no network, the forge is down, or it let nobody in.
     Unreachable,
-    /// The forge no longer has the ref of the head, or the branch it merges into.
+    /// The forge, or the clone of the checkout, no longer has the ref of the head, or the branch it merges into.
     RefNotFound,
     /// The forge has other commits under the ref by now: the branch was pushed again.
     /// The next delivery of the forge names the new head.
@@ -137,6 +141,11 @@ pub struct FilesAtHead {
     pub commits: Vec<Commit>,
     /// Each file that the change touches, in the order of the diff.
     pub files: Vec<ChangedFile>,
+    /// When the clones fetched the head from the checkout of the change. It is not there for a head that its forge has: how
+    /// old that is stands with the forge. Nor is it while the branch that the head is compared with still has to be read,
+    /// since the clones are busy with another fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
     /// How I stand with them.
     pub marks: FileMarks,
 }
@@ -198,12 +207,15 @@ pub struct LineRange {
     pub count: u32,
 }
 
-/// How I stand now with the files at a head: what `files-marked` says. The files are not in it, so a patch travels once.
+/// How I stand now with the files at a head, and when it was fetched: what `files-marked` says. The files are not in it, so a patch travels once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesMarked {
     /// The head that they are the files of, and the commit it is compared with: the ones of the last `files-changed`.
     pub head: String,
     pub base: String,
+    /// As the files say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetched_at: Option<Timestamp>,
     #[serde(flatten)]
     pub marks: FileMarks,
 }
@@ -333,10 +345,16 @@ impl ChangeContent {
             ContentChange::PullRequestChanged(summary) => self.summary = *summary,
             ContentChange::ContentChanged(now) => self.content.apply(*now),
             ContentChange::FilesChanged(files) => self.files = files,
-            ContentChange::FilesMarked(FilesMarked { head, base, marks }) => {
+            ContentChange::FilesMarked(FilesMarked {
+                head,
+                base,
+                fetched_at,
+                marks,
+            }) => {
                 if let ChangeFiles::Ready(files) = &mut self.files
                     && (&files.head, &files.base) == (&head, &base)
                 {
+                    files.fetched_at = fetched_at;
                     files.marks = marks;
                 }
             }

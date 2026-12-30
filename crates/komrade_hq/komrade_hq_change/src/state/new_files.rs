@@ -3,15 +3,17 @@
 use std::sync::Arc;
 
 use komrade_hq_shell::{ChangeRef, FilePath, Toast, ToastSubject, ToastTone};
-use komrade_review_api::{MarkSeen, MarkViewed, UnmarkViewed};
+use komrade_review_api::{MarkMoves, MarkRead, MarkSeen, MarkViewed, UnmarkViewed};
 
 use super::{ChangeEvent, ChangeState, Held, HeldFiles, Jumping};
 use crate::files::{Files, Listings, below};
-use crate::marking::{ChangeMark, NotMarked};
+use crate::marking::{Answered, ChangeMark, NotMarked};
+use crate::options::OpensOn;
 use crate::since::{
     Goes, Known, KnownOf, MarksNote, MarksView, MyFile, Narrowing, Shows, WhyAllNew, new_files,
 };
 use crate::tree::TreeRow;
+use crate::undoing::{InTheWay, MarkWas};
 use crate::view::ChangeView;
 use crate::words;
 
@@ -53,9 +55,13 @@ impl ChangeState {
         self.listings().map(of).collect()
     }
 
-    /// The row was opened. When it is known already which of its files are new, it opens on the first one of them.
-    pub(super) fn open_on_what_is_new(&mut self) {
-        self.narrowing = Narrowing::default();
+    /// The row was opened, on the files that I chose. When those are the new ones and it is known already which are, it opens
+    /// on the first one of them.
+    pub(super) fn open_on_its_files(&mut self) {
+        self.narrowing = Narrowing::opening_on(match self.options.opens_on {
+            OpensOn::SinceMyLastLook | OpensOn::Overview => Shows::New,
+            OpensOn::AllFiles => Shows::All,
+        });
         let known = self.known();
         let my_file = self.my_file(None);
         match self.narrowing.learns(Shows::All, &known, my_file) {
@@ -169,18 +175,31 @@ impl ChangeState {
     /// last may be an earlier head all the same.
     pub(super) fn mark_seen(&mut self) -> Option<()> {
         let on = self.on.as_ref()?;
-        let HeldFiles::At { head, base, files } = &self.held.get(on)?.files else {
+        let HeldFiles::At {
+            head, base, files, ..
+        } = &self.held.get(on)?.files
+        else {
             return None;
         };
         if matches!(files, Files::Unreadable) {
             return None;
         }
-        self.marking.push(ChangeMark::Seen(MarkSeen {
-            repository: on.repository.clone(),
-            branch: on.branch.clone(),
+        let ChangeRef { repository, branch } = on.clone();
+        let seen = ChangeMark::Seen(MarkSeen {
+            repository: repository.clone(),
+            branch: branch.clone(),
             head: head.clone(),
             base: base.clone(),
-        }));
+        });
+        // I have read as much. Review is asked also when the change counts as read: what the stream said last may be from
+        // before an undo of mine. It leaves a mark that is past what I saw.
+        let read = ChangeMark::Read(MarkRead {
+            repository,
+            branch,
+            head: head.clone(),
+            moves: MarkMoves::Forward,
+        });
+        self.marking.push(seen, Some(read), None);
         Some(())
     }
 
@@ -208,34 +227,55 @@ impl ChangeState {
             .will_be_viewed(change, path)
             .unwrap_or(is_viewed);
         let (repository, branch) = (change.repository.clone(), change.branch.clone());
-        let mark = match is_viewed {
-            true => ChangeMark::NotViewed(UnmarkViewed {
-                repository,
-                branch,
-                path: path.to_string(),
-            }),
-            false => ChangeMark::Viewed(MarkViewed {
-                repository,
-                branch,
-                head: head.clone(),
-                base: base.clone(),
-                path: path.to_string(),
-            }),
+        let viewed = MarkViewed {
+            repository: repository.clone(),
+            branch: branch.clone(),
+            head: head.clone(),
+            base: base.clone(),
+            path: path.to_string(),
         };
-        self.marking.push(mark);
+        match is_viewed {
+            true => {
+                let not_viewed = ChangeMark::NotViewed(UnmarkViewed {
+                    repository,
+                    branch,
+                    path: path.to_string(),
+                });
+                self.marking.push(not_viewed, None, Some(viewed));
+            }
+            false => self.marking.push(ChangeMark::Viewed(viewed), None, None),
+        }
         Some(())
     }
 
-    /// What the window says of a mark that review did or did not set.
-    pub(super) fn was_marked(answer: Result<(), NotMarked>) -> ChangeEvent {
+    /// What the window says of the mark that review did or did not set.
+    pub(super) fn was_marked(
+        &mut self,
+        asked: Option<&Answered>,
+        answer: Result<MarkWas, NotMarked>,
+    ) -> ChangeEvent {
+        let history = asked.and_then(|it| it.history);
+        let stands = history.zip(answer.as_ref().err());
+        let stands = stands.map(|(history, why)| self.refusals.of_marking(history, why));
+        if let Some(history) = history {
+            self.refusals.marked(history, answer.as_ref().map(|_| ()));
+        }
         let about = ToastSubject::new("marks");
         match answer {
-            Ok(()) => ChangeEvent::Unsay(about),
+            Ok(_) => ChangeEvent::Unsay(about),
             Err(why) => ChangeEvent::Say(Toast {
                 about,
                 tone: ToastTone::Failed,
-                title: words::NOT_MARKED.to_owned(),
-                reason: words::not_marked(&why),
+                title: words::nothing_marked(asked).to_owned(),
+                reason: {
+                    let reason = words::not_marked(&why);
+                    match (history, stands) {
+                        (Some(history), Some(InTheWay::ForNow)) => {
+                            words::not_now(history.goes, &reason)
+                        }
+                        (Some(_), Some(InTheWay::ForGood) | None) | (None, _) => reason,
+                    }
+                },
                 button: None,
             }),
         }
