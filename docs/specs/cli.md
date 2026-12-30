@@ -230,7 +230,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 - **A line of komrade starts with `-- ` in `listen`, and a line of a sender with `> `.**
   A message has the form that it has in `show`.
 - **`listen -o json` prints one document on each line**: a message with its `position`, or a `notice`, which is `listening`, `lost`, `back`, `older` or `renamed`.
-- Ctrl-C ends `listen` as it ends any command. It ends with 0 when whatever reads its lines is gone, and with 1 when no daemon runs as it starts.
+- Ctrl-C ends `listen` as it ends any command. It ends with 0 as soon as whatever reads its lines is gone, also when no message comes, and with 1 when no daemon runs as it starts.
 
 ## What agents ask me
 
@@ -239,6 +239,7 @@ The [skills](architecture/agents.md#the-skills) teach an agent these.
 | `komrade ask '<question>' [--body <text> \| --body-file <f>] [--option '<answer>: <what it leads to>']... [--recommend '<answer>: <why>' \| --no-recommendation '<why>'] [--holds-up '<what>'] [--without-an-answer '<what happens then>'] [--can-undo \| --final] [--ticket <key>]` | Asks me something, prints the ID of the question, waits, and prints my answer. |
 | `komrade ask --wait-for <question>` | Waits again for the answer to a question that the session asked, by its ID or the beginning of it. It asks nothing. |
 | `komrade questions [-o text\|json]` | Prints [the list](domains/questions.md): what agents ask me, who stands still in a terminal, and what ended in the last ten minutes. When it is not known of every agent, it says so, and never that nobody waits. |
+| `komrade questions <question> [-o text\|json]` | Prints one question alone, open or over, by its whole ID. |
 | `komrade questions --over [--before <question>] [-o text\|json]` | Prints [the decision log](domains/questions.md#the-decision-log) by day: the last 50 questions that are over, each with what was answered or that nothing was, or the 50 that ended before one of them, by its whole ID as the command prints it. |
 | `komrade answer <question> <answer>...` | Answers a question, with one answer for each part of it. |
 

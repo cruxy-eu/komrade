@@ -2,18 +2,22 @@
 //!
 //! Everything here is done with gitoxide, in this process: making the clone, fetching into it, keeping a commit
 //! under a ref, finding a merge base, walking commits, and writing a diff as a patch.
-//! This module starts no `git` command.
-//! gitoxide itself starts the programs that a transport is made of, as git does: `ssh` for an address over ssh,
-//! `git-upload-pack` for a repository on this machine, and the credential helpers that the configuration names.
+//! The one `git` command that is started is `git credential`, for the credentials of the user.
+//! gitoxide itself starts the programs that a transport is made of, as git does: `ssh` for an address over ssh, and
+//! `git-upload-pack` for a repository on this machine.
 
 mod patch;
+mod unattended;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
 
 use exn::{OptionExt, ResultExt};
 use gix::bstr::ByteSlice;
 use gix::objs::tree::EntryKind;
+use gix::protocol::transport::client::blocking_io::connect;
 use gix::refs::transaction::PreviousValue;
 use gix::remote::Direction;
 use gix::revision::walk::Sorting;
@@ -125,7 +129,7 @@ impl GitoxideClone {
             Access::Own(OwnAccess::SshKey { key, known_hosts }) => {
                 let ssh = format!(
                     "core.sshCommand=ssh -F /dev/null -i {} -o IdentitiesOnly=yes -o IdentityAgent=none \
-                     -o BatchMode=yes -o UserKnownHostsFile={} -o StrictHostKeyChecking=yes",
+                     -o UserKnownHostsFile={} -o StrictHostKeyChecking=yes",
                     key.display(),
                     known_hosts.display()
                 );
@@ -172,10 +176,14 @@ impl GitoxideClone {
             .is_some_and(|header| header.kind() == gix::object::Kind::Commit)
             .then_some(id))
     }
-}
 
-impl GitClone for GitoxideClone {
-    fn fetch(&self, address: &str, refs: &[FetchRef]) -> exn::Result<(), FetchError> {
+    /// Fetches as [`fetch`](GitClone::fetch) says, until `given_up` says that nobody waits for it any more.
+    fn fetch_until(
+        &self,
+        address: &str,
+        refs: &[FetchRef],
+        given_up: &AtomicBool,
+    ) -> exn::Result<(), FetchError> {
         let unreachable = || FetchError::Unreachable {
             address: address.to_owned(),
         };
@@ -210,10 +218,20 @@ impl GitClone for GitoxideClone {
             .with_refspecs(refspecs.iter().map(String::as_str), Direction::Fetch)
             .map_err(said)
             .or_raise(failed)?;
-        let connection = remote
-            .connect(Direction::Fetch)
+        let (url, version) = remote
+            .sanitized_url_and_version(Direction::Fetch)
             .map_err(said)
             .or_raise(unreachable)?;
+        let ssh = repo.ssh_connect_options().map_err(said).or_raise(failed)?;
+        let options = connect::Options {
+            version,
+            ssh: unattended::ssh(ssh),
+            trace: false,
+        };
+        let transport = connect::connect(url, options)
+            .map_err(said)
+            .or_raise(unreachable)?;
+        let connection = remote.to_connection_with_transport(transport);
         let connection = connection.with_credentials(move |action| match (&token, action) {
             (Some(token), gix::credentials::helper::Action::Get(context)) => {
                 Ok(Some(gix::credentials::protocol::Outcome {
@@ -227,7 +245,7 @@ impl GitClone for GitoxideClone {
             }
             // Nothing is stored and nothing is forgotten: the token is komrade's own to hold.
             (Some(_), _) => Ok(None),
-            (None, action) => gix::credentials::builtin(action),
+            (None, action) => unattended::credentials(action),
         });
         let prepared = connection
             .prepare_fetch(gix::progress::Discard, Default::default())
@@ -246,11 +264,54 @@ impl GitClone for GitoxideClone {
                 reference: missing.remote.clone(),
             });
         }
+        // Without a commit to bring, `receive` looks at nothing before it sets the refs.
+        if given_up.load(Ordering::Relaxed) {
+            exn::bail!(failed());
+        }
         prepared
-            .receive(gix::progress::Discard, &AtomicBool::new(false))
+            .receive(gix::progress::Discard, given_up)
             .map_err(said)
             .or_raise(failed)?;
         Ok(())
+    }
+}
+
+impl GitClone for GitoxideClone {
+    fn fetch(
+        &self,
+        address: &str,
+        refs: &[FetchRef],
+        limit: Duration,
+    ) -> exn::Result<(), FetchError> {
+        let failed = || FetchError::Failed {
+            path: self.path.clone(),
+        };
+        let given_up = Arc::new(AtomicBool::new(false));
+        let (send, fetched) = mpsc::channel();
+        // A read that waits for the other side cannot be interrupted, so it waits on a thread of its own.
+        let fetch = {
+            let (clone, given_up) = (self.clone(), Arc::clone(&given_up));
+            let (address, refs) = (address.to_owned(), refs.to_vec());
+            move || {
+                // When it took too long nobody waits for it any more.
+                let _ = send.send(clone.fetch_until(&address, &refs, &given_up));
+            }
+        };
+        std::thread::Builder::new()
+            .name("fetch".to_owned())
+            .spawn(fetch)
+            .or_raise(failed)?;
+        match fetched.recv_timeout(limit) {
+            Ok(fetched) => fetched,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                given_up.store(true, Ordering::Relaxed);
+                exn::bail!(FetchError::TookTooLong {
+                    address: address.to_owned(),
+                    limit,
+                })
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => exn::bail!(failed()),
+        }
     }
 
     fn keep(&self, commit: &str, reference: &str) -> exn::Result<(), GitCloneError> {
@@ -428,12 +489,19 @@ fn is_full_ref(reference: &FetchRef) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::{OpenOptions, Permissions};
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     use tempfile::TempDir;
 
     use super::*;
     use crate::{GitBackend, GitoxideBackend};
+
+    /// Far more than a fetch from a repository on this machine takes.
+    const LIMIT: Duration = Duration::from_secs(60);
 
     fn text(bytes: &[u8]) -> String {
         String::from_utf8_lossy(bytes).trim().to_owned()
@@ -534,6 +602,7 @@ mod tests {
             .fetch(
                 &remote.address(),
                 &[branch("main", Some("refs/komrade/main"))],
+                LIMIT,
             )
             .expect("fetched");
 
@@ -575,6 +644,7 @@ mod tests {
                     branch("main", Some("refs/komrade/bases/main")),
                     branch("feature", None),
                 ],
+                LIMIT,
             )
             .expect("fetched");
 
@@ -611,6 +681,7 @@ mod tests {
             .fetch(
                 &remote.address(),
                 &[branch("main", Some("refs/komrade/bases/main"))],
+                LIMIT,
             )
             .expect("fetched");
 
@@ -647,11 +718,12 @@ mod tests {
             .fetch(
                 &remote.address(),
                 &[branch("main", None), branch("gone", None)],
+                LIMIT,
             )
             .expect_err("no such ref");
         let nowhere = directory.path().join("nowhere").display().to_string();
         let unreachable = clone
-            .fetch(&nowhere, &[branch("main", None)])
+            .fetch(&nowhere, &[branch("main", None)], LIMIT)
             .expect_err("no such address");
 
         assert_eq!(
@@ -673,7 +745,7 @@ mod tests {
         let main = [branch("main", Some("refs/komrade/main"))];
 
         let unconfigured = open(&path, Access::Own(OwnAccess::NotConfigured))
-            .fetch(&remote.address(), &main)
+            .fetch(&remote.address(), &main, LIMIT)
             .expect_err("no access");
         assert_eq!(
             *unconfigured,
@@ -688,8 +760,82 @@ mod tests {
         };
         assert!(!format!("{token:?}").contains("a-secret"));
         let own = open(&path, Access::Own(token));
-        own.fetch(&remote.address(), &main).expect("fetched");
+        own.fetch(&remote.address(), &main, LIMIT).expect("fetched");
         assert_eq!(own.commit("refs/komrade/main").expect("asked"), Some(first));
+    }
+
+    #[test]
+    fn a_fetch_from_an_address_that_says_nothing_ends_at_its_limit() {
+        let directory = tempfile::tempdir().expect("a directory");
+        // It takes every connection, and never answers.
+        let silent = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = silent.local_addr().expect("an address").port();
+        let address = format!("http://127.0.0.1:{port}/widgets.git");
+        let limit = Duration::from_millis(100);
+
+        let failed = clone_in(&directory)
+            .fetch(&address, &[branch("main", None)], limit)
+            .expect_err("nothing was sent");
+
+        assert_eq!(*failed, FetchError::TookTooLong { address, limit });
+    }
+
+    #[test]
+    fn a_fetch_that_was_given_up_sets_no_ref_also_when_there_is_no_commit_to_bring() {
+        let remote = Remote::new();
+        remote.commit("one.txt", "one\n", "the first");
+        let directory = tempfile::tempdir().expect("a directory");
+        let clone = clone_in(&directory);
+        let into = |local| [branch("main", Some(local))];
+        clone
+            .fetch(&remote.address(), &into("refs/komrade/main"), LIMIT)
+            .expect("fetched");
+
+        let late = into("refs/komrade/late");
+        let given_up = AtomicBool::new(true);
+        clone
+            .fetch_until(&remote.address(), &late, &given_up)
+            .expect_err("it was given up");
+
+        assert_eq!(clone.commit("refs/komrade/late").expect("asked"), None);
+    }
+
+    #[test]
+    fn the_ssh_of_the_user_is_started_with_what_makes_it_end_and_ask_nothing() {
+        let directory = tempfile::tempdir().expect("a directory");
+        let told = directory.path().join("told");
+        let ssh = directory.path().join("ssh");
+        let script = format!("#!/bin/sh\necho \"$@\" > '{}'\nexit 1\n", told.display());
+        std::fs::write(&ssh, script).expect("the program is written");
+        std::fs::set_permissions(&ssh, Permissions::from_mode(0o755)).expect("it can be run");
+        let clone = clone_in(&directory);
+        clone.make().expect("a clone");
+        // The configuration of the clone counts as that of the user does.
+        let configured = format!("[core]\nsshCommand = {} -i mine\n", ssh.display());
+        let mut configuration = OpenOptions::new()
+            .append(true)
+            .open(clone.path().join("config"))
+            .expect("the configuration");
+        configuration
+            .write_all(configured.as_bytes())
+            .expect("it is written");
+
+        let failed = clone
+            .fetch(
+                "git@example.com:acme/widgets.git",
+                &[branch("main", None)],
+                LIMIT,
+            )
+            .expect_err("nobody answers");
+
+        assert!(
+            matches!(*failed, FetchError::Unreachable { .. }),
+            "{failed:?}"
+        );
+        let told = std::fs::read_to_string(told).expect("ssh was started");
+        assert!(told.starts_with("-i mine -o BatchMode=yes"), "{told}");
+        assert!(told.contains("-o ServerAliveInterval=15"), "{told}");
+        assert!(told.contains("git@example.com"), "{told}");
     }
 
     #[test]
@@ -700,14 +846,14 @@ mod tests {
         let clone = clone_in(&directory);
 
         let option = clone
-            .fetch("--upload-pack=true", &[branch("main", None)])
+            .fetch("--upload-pack=true", &[branch("main", None)], LIMIT)
             .expect_err("an option");
         let refspec = FetchRef {
             remote: "main".to_owned(),
             local: None,
         };
         let short = clone
-            .fetch(&remote.address(), &[refspec])
+            .fetch(&remote.address(), &[refspec], LIMIT)
             .expect_err("no ref in full");
 
         assert!(matches!(*option, FetchError::Unreachable { .. }));
@@ -729,7 +875,7 @@ mod tests {
         let third = remote.commit("new.txt", "new\n", "move the greeting");
         let clone = clone_in(&directory);
         clone
-            .fetch(&remote.address(), &[branch("main", None)])
+            .fetch(&remote.address(), &[branch("main", None)], LIMIT)
             .expect("fetched");
 
         let commits = clone.commits_between(&base, &third).expect("read");
@@ -790,7 +936,7 @@ mod tests {
         let head = remote.git(&["rev-parse", "HEAD"]);
         let clone = clone_in(&directory);
         clone
-            .fetch(&remote.address(), &[branch("main", None)])
+            .fetch(&remote.address(), &[branch("main", None)], LIMIT)
             .expect("fetched");
         let read = |commit: &str, path: &str| clone.file(commit, path, 8).expect("read");
 
@@ -885,7 +1031,7 @@ mod tests {
         let head = remote.commit("unended.txt", "one\ntwo\nthree", "second");
         let clone = clone_in(&directory);
         clone
-            .fetch(&remote.address(), &[branch("main", None)])
+            .fetch(&remote.address(), &[branch("main", None)], LIMIT)
             .expect("fetched");
 
         let ours = clone.diff(&base, &head).expect("read");
@@ -947,6 +1093,7 @@ mod tests {
             .fetch(
                 &remote.address(),
                 &[branch("main", None), branch("elsewhere", None)],
+                LIMIT,
             )
             .expect("fetched");
 

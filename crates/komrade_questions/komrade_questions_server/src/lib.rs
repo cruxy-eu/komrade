@@ -26,8 +26,8 @@ use komrade_control_server::{
 use komrade_kernel::{QuestionId, SessionAddress, SessionId};
 use komrade_questions::{
     Asker, Askers, Couriers, Input, InsteadOf, Keeping, KeptQuestion, Letter, LetterId, LogRow,
-    Mailed, Now, Output, QuestionRef, QuestionStoreError, QuestionStores, Questions,
-    QuestionsConfig, QuestionsEvent, Reaches, Replied, StillAsks, Waited, Watched,
+    Mailed, Now, Output, QuestionRef, QuestionStores, Questions, QuestionsConfig, QuestionsEvent,
+    Reaches, Replied, StillAsks, Waited, Watched,
 };
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, QuestionsChange, QuestionsOperation};
@@ -217,7 +217,7 @@ impl QuestionsServer {
         };
         if !self.knows(&id) {
             // One that was over long ago is in the log alone, which says more of it than this does.
-            match self.log.read(Some(id.clone())).await {
+            match self.log.one(id.clone()).await {
                 Ok(Some(_)) => return LeftIs::Done,
                 Ok(None) => {}
                 Err(_) => return LeftIs::NotKept,
@@ -329,10 +329,13 @@ impl QuestionsServer {
             Err(reason) => return Err(api::AnswerError::NotGiven { id, reason }),
         };
         let instead_of = match instead_of {
-            Some(at) => Some(InsteadOf {
-                at,
-                reaches: self.reaches_the_asker_of(&id).await,
-            }),
+            Some(at) => {
+                self.recalls(&id).await?;
+                Some(InsteadOf {
+                    at,
+                    reaches: self.reaches_the_asker_of(&id).await,
+                })
+            }
             None => None,
         };
         let answered = Input::Answer {
@@ -347,6 +350,45 @@ impl QuestionsServer {
         };
         self.shared.until(|it| !it.holds_back(&id)).await;
         Ok(wire::answered(&answered))
+    }
+
+    /// Has the questions know `id` again when it ended so long ago that the store alone has it.
+    async fn recalls(&self, id: &QuestionId) -> Result<(), api::AnswerError> {
+        if self.knows(id) {
+            return Ok(());
+        }
+        let not_read = |reason| api::AnswerError::NotRead {
+            id: id.clone(),
+            reason,
+        };
+        match self.log.one(id.clone()).await {
+            Ok(Some(LogRow::Over(over))) => {
+                self.shared.tell(Input::Recalled(over));
+                Ok(())
+            }
+            Ok(Some(LogRow::Unreadable { reason, .. })) => Err(not_read(reason)),
+            // Whoever takes the answer says that there is none.
+            Ok(None) => Ok(()),
+            Err(error) => Err(not_read(error.reason)),
+        }
+    }
+
+    async fn read_question(
+        &self,
+        id: QuestionId,
+    ) -> Result<api::OneQuestion, api::ReadQuestionError> {
+        // What is known here may not be kept yet.
+        if let Some(known) = wire::one_question(&self.shared.held().questions, &id) {
+            return Ok(known);
+        }
+        let read = self.log.one(id.clone()).await;
+        let read = read.map_err(|error| api::ReadQuestionError::NotRead {
+            reason: error.reason,
+        })?;
+        match read {
+            Some(row) => Ok(wire::one_of_the_log(row)),
+            None => Err(api::ReadQuestionError::NoSuchQuestion { id }),
+        }
     }
 
     /// Whether another answer to `id`, which is over, reaches whoever asked. It is not known of one that is not.
@@ -374,21 +416,6 @@ impl QuestionsServer {
             (Some(page), _) => Ok(wire::log_page(page, keeping)),
             (None, Some(id)) => Err(api::ReadLogError::NotInIt { id }),
             (None, None) => Err(api::ReadLogError::Unknown),
-        }
-    }
-
-    async fn read_question(
-        &self,
-        read: api::ReadQuestion,
-    ) -> Result<api::Over, api::ReadQuestionError> {
-        let api::ReadQuestion { id } = read;
-        match self.log.one(id.clone()).await {
-            Ok(Some(LogRow::Over(over))) => Ok(wire::over(&over)),
-            Ok(Some(LogRow::Unreadable { id, reason })) => {
-                Err(api::ReadQuestionError::Unreadable { id, reason })
-            }
-            Ok(None) => Err(api::ReadQuestionError::NotInIt { id }),
-            Err(QuestionStoreError { reason }) => Err(api::ReadQuestionError::NotRead { reason }),
         }
     }
 }
@@ -448,7 +475,7 @@ impl Post {
                 Box::pin(async move {
                     let mailed = couriers.mail(&session, &id, &letter);
                     let mailed = tokio::time::timeout(MAILS_WITHIN, mailed).await;
-                    mailed.unwrap_or(Mailed::NotNow)
+                    mailed.unwrap_or(Mailed::NotKnown)
                 })
             }),
         }
@@ -703,7 +730,7 @@ impl FeatureServer for QuestionsServer {
                 Reply::of::<api::ReadLog>(Err(api::ReadLogError::NotYours))
             }
             (QuestionsOperation::ReadQuestion(read), Actor::Me) => {
-                Reply::of::<api::ReadQuestion>(self.read_question(read).await)
+                Reply::of::<api::ReadQuestion>(self.read_question(read.id).await)
             }
             (QuestionsOperation::ReadQuestion(_), Actor::Session { .. }) => {
                 Reply::of::<api::ReadQuestion>(Err(api::ReadQuestionError::NotYours))

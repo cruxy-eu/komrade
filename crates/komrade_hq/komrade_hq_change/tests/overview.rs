@@ -1,17 +1,22 @@
 //! The overview of a change, with plain calls: what it shows of what the stream says, and where I am in it.
 
+use chrono::TimeDelta;
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_change::overview::{
-    Age, ChecksAre, ChecksSaid, Did, Notice, OverviewCommand, OverviewEvent, OverviewView, Passed,
-    Place, words,
+    Age, ChecksAre, ChecksSaid, Did, Notice, OverviewCommand, OverviewView, Part, Passed, Place,
+    Row, StackLine, words,
 };
-use komrade_hq_change::{ChangeInput, ChangeMessage, ChangeState, Subject, fixtures};
-use komrade_hq_shell::{ChangeRef, Focus, RowId, SelectedBy};
+use komrade_hq_change::prose::WebPage;
+use komrade_hq_change::{
+    ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState,
+    OverviewLayout, Subject, fixtures,
+};
+use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy};
 use komrade_review_api::{
     ChangeContent, ChangeSummary, Check, CheckState, Checks, Concern, ContentChange, ContentNow,
-    ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks, ItemText, LastSaid, LongText,
-    PullRequest, PullRequestContent, ReadContent, Shown, StackPlace, Timeline, TimelineEntry,
-    Timestamp, WhyNotRead,
+    ContentState, ForgeError, ForgeVerdict, Happened, HeadChecks, HeadsNow, ItemText, LastSaid,
+    LongText, Opened, PullRequest, PullRequestContent, ReadContent, Shown, StackPlace,
+    StackedChange, StackedPullRequest, Timeline, TimelineEntry, Timestamp, WhyNotRead,
 };
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
@@ -58,6 +63,17 @@ fn summary(head: &str) -> ChangeSummary {
             size: 4,
             id: None,
         }),
+        stack_changes: ["operations", &change().branch, "poll", "mount"]
+            .map(|branch| StackedChange {
+                branch: branch.into(),
+                pull_request: (branch != "mount").then(|| StackedPullRequest {
+                    number: 105,
+                    title: format!("feat: {branch}"),
+                    draft: false,
+                    checks: Checks::default(),
+                }),
+            })
+            .into(),
         forge: None,
     }
 }
@@ -96,6 +112,10 @@ fn said() -> ReadContent {
     ReadContent {
         at: nine(),
         head_commit: HEAD.into(),
+        opened: Opened {
+            by: Some("mira".into()),
+            at: nine() - TimeDelta::days(3),
+        },
         description: text("It **stops**."),
         checks: HeadChecks::Known {
             checks: vec![
@@ -146,6 +166,7 @@ impl Stage {
             subject: Subject::one(RowId::new("worktree:orders"), change()),
             by: SelectedBy::Me,
         });
+        state.handle(ChangeInput::Command(ChangeCommand::ToggleOverview));
         Self {
             state,
             revision: Revision::INITIAL,
@@ -188,9 +209,21 @@ impl Stage {
         self.state.overview().expect("I am at a change")
     }
 
-    fn press(&mut self, key: &str) -> Option<OverviewEvent> {
-        let command = self.view().command_for(key, Focus::Tab)?;
-        self.state.run_in_the_overview(command)
+    /// What `key` does while the keys are in Changes: the overview is asked first.
+    fn press(&mut self, key: &str) -> Option<ChangeEvent> {
+        let first = self.state.first_command_for(key, Focus::Tab);
+        let command = first.or_else(|| self.state.command_for(key, Focus::Tab))?;
+        self.does(command)
+    }
+
+    fn runs(&mut self, command: OverviewCommand) -> Option<ChangeEvent> {
+        self.does(ChangeCommand::InTheOverview(command))
+    }
+
+    fn does(&mut self, command: ChangeCommand) -> Option<ChangeEvent> {
+        let mut events = self.state.handle(ChangeInput::Command(command));
+        assert!(events.len() <= 1, "{events:?}");
+        events.pop()
     }
 
     /// Where I am after `key`, by the name of a check or what somebody did.
@@ -198,20 +231,35 @@ impl Stage {
         let view = self.view();
         match view.place.as_ref().expect("I am somewhere") {
             Place::Stack => "stack".into(),
+            Place::StackedChange { branch } => branch.clone(),
             Place::Check { name, .. } => name.clone(),
             Place::Passed => "passed".into(),
             Place::Description => "description".into(),
             Place::Entry(id) => {
                 let said = &view.said.as_ref().expect("said").said;
-                let entry = said.entries.iter().find(|it| it.id == *id);
-                words::did(&entry.expect("an entry").what)
+                words::did(&said.entry(id).expect("an entry").what)
             }
+        }
+    }
+
+    /// Goes to the last change of the stack: the checks are the next ones.
+    fn goes_to_the_end_of_the_stack(&mut self) {
+        assert_eq!(self.goes("s"), "stack");
+        for branch in ["operations", "poll", "mount"] {
+            assert_eq!(self.goes("down"), branch);
         }
     }
 
     fn goes(&mut self, key: &str) -> String {
         assert_eq!(self.press(key), None);
         self.at()
+    }
+}
+
+fn page_of(event: ChangeEvent) -> Option<WebPage> {
+    match event {
+        ChangeEvent::PageOpened { page } => Some(page),
+        _ => None,
     }
 }
 
@@ -271,7 +319,7 @@ fn what_happened_has_the_newest_first_and_commits_that_follow_each_other_are_one
     let entries = &view.said.as_ref().expect("said").said.entries;
     let did: Vec<_> = entries
         .iter()
-        .map(|it| format!("{} {}", words::who(it), words::did(&it.what)))
+        .map(|it| format!("{} {}", words::who(it, None), words::did(&it.what)))
         .collect();
     assert_eq!(
         did,
@@ -356,11 +404,14 @@ fn the_arrows_go_through_it_and_stop_at_its_ends() {
     let mut stage = Stage::read();
     assert_eq!(stage.view().place, None);
 
-    let down: Vec<_> = (0..8).map(|_| stage.goes("down")).collect();
+    let down: Vec<_> = (0..12).map(|_| stage.goes("down")).collect();
     assert_eq!(
         down,
         [
             "stack",
+            "operations",
+            "poll",
+            "mount",
             "test",
             "lint",
             "passed",
@@ -368,10 +419,11 @@ fn the_arrows_go_through_it_and_stop_at_its_ends() {
             "added 1 commit ccccccc",
             "commented",
             "added 2 commits bbbbbbb",
+            "opened it",
         ]
     );
-    assert_eq!(stage.goes("down"), "added 2 commits bbbbbbb");
-    assert_eq!(stage.goes("up"), "commented");
+    assert_eq!(stage.goes("down"), "opened it");
+    assert_eq!(stage.goes("up"), "added 2 commits bbbbbbb");
     assert_eq!(stage.goes("s"), "stack");
     assert_eq!(stage.goes("up"), "stack");
 }
@@ -397,9 +449,10 @@ fn the_arrows_get_past_checks_that_cannot_be_told_apart() {
     };
     let mut stage = Stage::new(summary(HEAD), content);
 
-    let way: Vec<String> = (0..5).map(|_| stage.goes("down")).collect();
+    stage.goes_to_the_end_of_the_stack();
+    let way: Vec<String> = (0..4).map(|_| stage.goes("down")).collect();
 
-    assert_eq!(way, ["stack", "test", "lint", "fmt", "description"]);
+    assert_eq!(way, ["test", "lint", "fmt", "description"]);
 }
 
 #[test]
@@ -409,8 +462,9 @@ fn enter_opens_the_page_of_where_i_am_and_lists_the_checks_that_passed() {
     stage.goes("s");
     assert_eq!(stage.view().command_for("enter", Focus::Tab), None);
 
+    stage.goes_to_the_end_of_the_stack();
     stage.goes("down");
-    let Some(OverviewEvent::PageOpened { page }) = stage.press("enter") else {
+    let Some(ChangeEvent::PageOpened { page }) = stage.press("enter") else {
         panic!("a check has a page");
     };
     assert_eq!(page.as_str(), "https://example.com/checks/test");
@@ -422,14 +476,14 @@ fn enter_opens_the_page_of_where_i_am_and_lists_the_checks_that_passed() {
     assert_eq!(stage.goes("down"), "docs");
 
     let toggle = OverviewCommand::TogglePassed;
-    assert_eq!(stage.state.run_in_the_overview(toggle), None);
+    assert_eq!(stage.runs(toggle), None);
     assert_eq!(stage.at(), "passed", "what I was at is not listed any more");
 }
 
 #[test]
 fn i_stay_where_i_am_when_the_forge_says_more_and_next_to_it_when_that_is_gone() {
     let mut stage = Stage::read();
-    (0..7).for_each(|_| drop(stage.press("down")));
+    (0..10).for_each(|_| drop(stage.press("down")));
     assert_eq!(stage.at(), "commented");
 
     let mut more = said();
@@ -452,9 +506,52 @@ fn i_stay_where_i_am_when_the_forge_says_more_and_next_to_it_when_that_is_gone()
 }
 
 #[test]
+fn its_stack_says_every_change_of_it_and_where_i_am() {
+    let mut stage = Stage::silent();
+    let mut summary = summary(HEAD);
+    summary.stack_changes[1].branch = change().branch;
+    stage.hear(fixtures::about(
+        fixtures::without_base(),
+        summary,
+        HeadsNow::default(),
+    ));
+
+    let stack = stage.view().stack.expect("it is in one");
+
+    assert_eq!(words::stack(&stack.place), "2 of 4");
+    let is = |it: &StackLine| words::in_stack(it.is, OverviewLayout::OverTheCode);
+    let marked: Vec<_> = stack.changes.iter().map(is).collect();
+    assert_eq!(marked, [None, Some("you are here"), None, None]);
+    let known = |it: &StackLine| it.change.pull_request.is_some();
+    let known: Vec<_> = stack.changes.iter().map(known).collect();
+    assert_eq!(known, [true, true, true, false]);
+}
+
+#[test]
+fn who_opened_it_and_when_is_in_the_head_and_under_all_that_happened() {
+    let mut stage = Stage::read();
+    let view = stage.view();
+    let line = view.pull_request.as_ref().expect("a pull request");
+    let opened = &view.said.as_ref().expect("said").said.opened;
+    assert_eq!(
+        words::by_whom(line, Some(opened), nine()),
+        "mira opened it 3 days ago, into operations"
+    );
+    assert_eq!(
+        words::by_whom(line, None, nine()),
+        "by mira, into operations"
+    );
+
+    (0..20).for_each(|_| drop(stage.press("down")));
+    assert_eq!(stage.at(), "opened it");
+    let page = stage.press("enter").and_then(page_of);
+    assert_eq!(page.expect("a page").as_str(), PAGE);
+}
+
+#[test]
 fn after_a_push_i_stay_at_the_check_of_the_same_name_and_with_it_when_it_passed() {
     let mut stage = Stage::read();
-    stage.press("down");
+    stage.goes_to_the_end_of_the_stack();
     assert_eq!(
         (stage.goes("down"), stage.goes("down")),
         ("test".into(), "lint".into())
@@ -480,9 +577,7 @@ fn after_a_push_i_stay_at_the_check_of_the_same_name_and_with_it_when_it_passed(
 
     stage.now(ContentState::Read, next(CheckState::Running));
     assert_eq!(stage.at(), "lint");
-    let page = stage
-        .press("enter")
-        .map(|OverviewEvent::PageOpened { page }| page);
+    let page = stage.press("enter").and_then(page_of);
     assert!(page.is_some_and(|it| it.as_str().ends_with("next/lint")));
 
     stage.now(ContentState::Read, next(CheckState::Passed));
@@ -492,7 +587,7 @@ fn after_a_push_i_stay_at_the_check_of_the_same_name_and_with_it_when_it_passed(
 #[test]
 fn a_place_is_remembered_for_each_change_until_it_leaves() {
     let mut stage = Stage::read();
-    stage.goes("s");
+    stage.goes_to_the_end_of_the_stack();
     stage.goes("down");
     let show = |subject| ChangeInput::Show {
         subject,
@@ -502,6 +597,8 @@ fn a_place_is_remembered_for_each_change_until_it_leaves() {
     assert_eq!(stage.state.overview(), None);
     let row = RowId::new("worktree:orders");
     stage.state.handle(show(Subject::one(row, change())));
+    assert_eq!(stage.state.overview(), None, "a change opens on its files");
+    stage.press("i");
     assert_eq!(stage.at(), "test");
 
     stage.says(ContentChange::Left);
@@ -510,9 +607,134 @@ fn a_place_is_remembered_for_each_change_until_it_leaves() {
 }
 
 #[test]
+fn one_key_opens_it_and_goes_back_to_the_code_which_is_as_it_was() {
+    let mut stage = Stage::read();
+    assert_eq!(stage.press("escape"), None);
+    let code = stage.state.view().clone();
+    assert!(stage.state.code_is_in_front());
+
+    assert_eq!(stage.press("i"), Some(ChangeEvent::OverviewOpened));
+    assert!(!stage.state.code_is_in_front() && stage.state.is_in_front());
+    for key in ["w", "x", "r", "v", "alt-a", "shift-t", "cmd-a", "cmd-c"] {
+        let state = &stage.state;
+        let first = state.first_command_for(key, Focus::Tab);
+        let command = first.or_else(|| state.command_for(key, Focus::Tab));
+        assert_eq!(command, None, "{key} is about code that I do not see");
+    }
+    assert_eq!(stage.press("i"), None);
+    assert_eq!((stage.state.overview(), stage.state.view()), (None, &code));
+}
+
+#[test]
+fn another_row_opens_on_its_files_and_the_same_one_leaves_the_overview_open() {
+    let mut stage = Stage::read();
+    let show = |row, by| ChangeInput::Show {
+        subject: Subject::one(RowId::new(row), change()),
+        by,
+    };
+    stage
+        .state
+        .handle(show("worktree:orders", SelectedBy::Itself));
+    assert!(stage.state.overview().is_some());
+    stage
+        .state
+        .handle(show("worktree:poll", SelectedBy::Itself));
+    assert_eq!(stage.state.overview(), None);
+}
+
+#[test]
+fn a_file_that_i_choose_comes_in_the_place_of_the_overview() {
+    let mut stage = Stage::read();
+    let path = FilePath::new("Cargo.toml");
+    stage
+        .state
+        .handle(ChangeInput::Command(ChangeCommand::SelectFile { path }));
+    assert_eq!(stage.state.overview(), None);
+}
+
+#[test]
+fn the_key_of_the_stack_opens_the_overview_there_and_does_nothing_without_one() {
+    let mut stage = Stage::read();
+    stage.press("i");
+    assert_eq!(stage.press("s"), Some(ChangeEvent::OverviewOpened));
+    assert_eq!(stage.at(), "stack");
+
+    let alone = ChangeSummary {
+        stack: None,
+        ..summary(HEAD)
+    };
+    stage.press("i");
+    stage.says(ContentChange::PullRequestChanged(Box::new(alone)));
+    assert_eq!(stage.press("s"), None);
+    assert_eq!(stage.does(ChangeCommand::GoToTheStack), None);
+    assert_eq!(stage.state.overview(), None);
+}
+
+#[test]
+fn it_is_kept_where_the_overview_opens() {
+    let mut stage = Stage::read();
+    let layout = OverviewLayout::InPlaceOfTheCode;
+    let command = ChangeCommand::LayOutTheOverview { layout };
+    let options = ChangeOptions {
+        overview: layout,
+        ..ChangeOptions::default()
+    };
+    let changed = Some(ChangeEvent::OptionsChanged(options));
+    assert_eq!(stage.does(command.clone()), changed);
+    assert_eq!(stage.does(command), None);
+}
+
+#[test]
+fn the_forge_is_asked_again_also_before_anything_is_said() {
+    let asked = Some(ChangeEvent::ForgeAsked);
+    assert_eq!(Stage::read().runs(OverviewCommand::AskAgain), asked);
+    assert_eq!(Stage::silent().runs(OverviewCommand::AskAgain), asked);
+}
+
+#[test]
+fn every_place_has_one_row_and_a_part_with_nothing_to_say_has_none() {
+    let mut stage = Stage::read();
+    stage.runs(OverviewCommand::TogglePassed);
+    let view = stage.view();
+    let all = [Part::Stack, Part::Checks, Part::Description, Part::Timeline];
+    let rows = view.rows(&all);
+    let places: Vec<_> = rows.iter().filter_map(|it| view.place_of(*it)).collect();
+    assert_eq!(places, view.places());
+    let beside = view.rows(&[Part::Checks, Part::Stack]);
+    assert_eq!(beside.first(), Some(&Row::ChecksHead));
+    assert_eq!(beside.last(), Some(&Row::StackChange(3)));
+
+    let silent = Stage::new(ChangeSummary::default(), PullRequestContent::default());
+    assert_eq!(silent.view().rows(&all), [Row::WhyNothing]);
+}
+
+#[test]
+fn an_entry_shows_the_beginning_of_a_text_that_never_ends() {
+    let mut long = said();
+    long.timeline.entries = vec![entry(
+        "lin",
+        Happened::Comment {
+            text: text(&"- a\n".repeat(16_000)),
+            url: format!("{PAGE}#comment-1"),
+        },
+    )];
+    let content = PullRequestContent {
+        state: ContentState::Read,
+        last: Some(long),
+    };
+    let view = Stage::new(summary(HEAD), content).view();
+    let text = &view.said.as_ref().expect("said").said.entries[0].text;
+    let (blocks, shown) = text.beginning();
+    assert_eq!((blocks.len(), shown), (60, Shown::Cut));
+    let short = Stage::read().view().said.expect("said");
+    let (blocks, shown) = short.said.entries[1].text.beginning();
+    assert_eq!((blocks.len(), shown), (1, Shown::Whole));
+}
+
+#[test]
 fn commits_that_come_to_others_are_the_entry_that_i_am_at() {
     let mut stage = Stage::read();
-    (0..6).for_each(|_| drop(stage.press("down")));
+    (0..9).for_each(|_| drop(stage.press("down")));
     assert_eq!(stage.at(), "added 1 commit ccccccc");
     let mut more = said();
     more.timeline.entries.push(entry("mira", commit("d")));
@@ -529,7 +751,7 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     let of = |number| {
         let mut summary = summary(HEAD);
         summary.pull_request.as_mut().expect("one").number = number;
-        let message = fixtures::about(fixtures::without_pull_request(), summary);
+        let message = fixtures::about(fixtures::without_base(), summary, HeadsNow::default());
         let mut stage = Stage::silent();
         stage.hear(message);
         stage.view()
@@ -543,8 +765,127 @@ fn the_made_up_changes_have_an_overview_in_each_of_its_ways() {
     let old = of(fixtures::NOT_ANSWERED);
     assert!(matches!(old.notice, Some(Notice::NotRead(_))) && old.said.is_some());
     assert_eq!(of(fixtures::ON_ITS_WAY).notice, Some(Notice::Reading));
-    let branch = fixtures::about(fixtures::without_pull_request(), ChangeSummary::default());
+    let branch = fixtures::about(
+        fixtures::without_base(),
+        ChangeSummary::default(),
+        HeadsNow::default(),
+    );
     let mut stage = Stage::silent();
     stage.hear(branch);
     assert_eq!(stage.view().notice, Some(Notice::NoPullRequest));
+}
+
+fn another(branch: &str) -> ChangeRef {
+    ChangeRef {
+        branch: branch.into(),
+        ..change()
+    }
+}
+
+fn shows(stage: &mut Stage, change: ChangeRef) -> Vec<ChangeEvent> {
+    stage.state.handle(ChangeInput::Show {
+        subject: Subject::one(RowId::new(format!("row:{}", change.branch)), change),
+        by: SelectedBy::Me,
+    })
+}
+
+#[test]
+fn enter_on_a_change_of_the_stack_goes_to_its_overview_and_escape_goes_back_to_this_one() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    let goes_to = |branch| {
+        let change = another(branch);
+        Some(ChangeEvent::GoesToChange { change })
+    };
+
+    assert_eq!(stage.press("enter"), goes_to("mount"));
+    shows(&mut stage, another("mount"));
+    assert!(stage.state.overview().is_some(), "it stays open");
+
+    let back = stage.press("escape");
+    assert_eq!(back, Some(ChangeEvent::GoesToChange { change: change() }));
+    shows(&mut stage, change());
+    assert_eq!(stage.at(), "mount", "where I was");
+    assert_eq!(stage.press("escape"), None);
+    assert!(stage.state.overview().is_none(), "then to the code");
+}
+
+#[test]
+fn the_overview_closes_when_another_row_comes_than_the_one_of_the_stack_that_i_went_to() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    stage.press("enter");
+    shows(&mut stage, another("elsewhere"));
+    assert!(stage.state.overview().is_none());
+
+    shows(&mut stage, another("mount"));
+    assert!(stage.state.overview().is_none(), "I am not on my way there");
+}
+
+#[test]
+fn the_key_that_opens_it_closes_it_at_once_and_then_there_is_no_way_back() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    stage.press("enter");
+    shows(&mut stage, another("mount"));
+    assert_eq!(stage.press("i"), None);
+    assert!(stage.state.overview().is_none());
+
+    assert_eq!(stage.press("i"), Some(ChangeEvent::OverviewOpened));
+    assert_eq!(stage.press("escape"), None);
+    assert!(stage.state.overview().is_none());
+}
+
+#[test]
+fn i_am_at_the_head_of_the_stack_when_the_change_i_was_at_leaves_it() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    let mut smaller = summary(HEAD);
+    smaller.stack_changes.pop();
+    stage.says(ContentChange::PullRequestChanged(Box::new(smaller)));
+    assert_eq!(stage.at(), "stack");
+    assert_eq!(stage.goes("down"), "operations");
+}
+
+#[test]
+fn only_what_i_do_says_that_i_went_somewhere() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    assert_eq!(stage.goes("down"), "test");
+    let went = stage.view().went;
+    let mut passed = said();
+    passed.checks = HeadChecks::Known {
+        checks: vec![check("test", CheckState::Passed)],
+        left_out: 0,
+    };
+    stage.now(ContentState::Read, LastSaid::Another(passed));
+    assert_eq!((stage.at().as_str(), stage.view().went), ("passed", went));
+
+    stage.goes("s");
+    let went = stage.view().went;
+    stage.goes("s");
+    assert!(
+        stage.view().went > went,
+        "it scrolls back when I press it again"
+    );
+}
+
+#[test]
+fn what_i_did_is_said_as_mine_where_the_pull_request_says_who_i_am() {
+    let who = |concern| {
+        let mut mine = summary(HEAD);
+        let pull_request = mine.pull_request.as_mut().expect("it has one");
+        pull_request.concern = Some(concern);
+        let content = PullRequestContent {
+            state: ContentState::Read,
+            last: Some(said()),
+        };
+        let view = Stage::new(mine, content).view();
+        let said = &view.said.as_ref().expect("said").said;
+        let entries = said.entries.iter().chain([&said.opened]);
+        let names = entries.map(|it| words::who(it, view.me()).to_owned());
+        names.collect::<Vec<_>>()
+    };
+    assert_eq!(who(Concern::OpenedByMe), ["you", "lin", "you", "you"]);
+    assert_eq!(who(Concern::AsksMyReview), ["mira", "lin", "mira", "mira"]);
 }

@@ -3,12 +3,12 @@ use std::collections::BTreeSet;
 use chrono::TimeDelta;
 use komrade_kernel::RequestId;
 use komrade_review::{
-    BranchName, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId, CommitId,
-    CommitRange, Concern, DiffState, FetchSource, FileHash, FinishedReview, ForgeCheck,
+    BranchName, ChangeHead, ChangeId, ChangeMarks, CheckState, Checks, Comment, CommentId,
+    CommitId, CommitRange, Concern, DiffState, FetchSource, FileHash, FinishedReview, ForgeCheck,
     ForgeChecks, ForgeContent, ForgeStack, ForgeVerdict, Given, Happened, ItemText, LongText,
-    PatchHash, PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy, Resolved, ResolvedBy,
-    ReviewId, ReviewedDiff, Says, Sending, Sent, Shown, Thread, ThreadId, Timeline, TimelineEntry,
-    Timestamp, Verdict, Words,
+    Opened, PatchHash, PullRequestNumber, PullRequestSummary, Pushed, Reply, ReplyBy, Resolved,
+    ResolvedBy, ReviewId, ReviewedDiff, Says, Sending, Sent, Shown, Thread, ThreadId, Timeline,
+    TimelineEntry, Timestamp, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, FileSides, LineRange, Patch, Sided, Span};
 
@@ -80,6 +80,10 @@ pub(crate) fn content() -> ForgeContent {
     });
     ForgeContent {
         head_commit: head,
+        opened: Opened {
+            by: Some("ada".into()),
+            at: moment(0),
+        },
         description: LongText::whole("It stops."),
         checks: ForgeChecks::Known {
             checks: vec![
@@ -170,8 +174,8 @@ fn request(number: u32) -> RequestId {
     RequestId::new(&format!("r-{number:08}")).expect("a request")
 }
 
-/// Three threads: one that was sent and is resolved, one that is on its way with [`sending`], and one that a session
-/// replied to, which waits for me.
+/// Three threads: one on the pushed head that was sent and is resolved, one on the local head that is on its way with
+/// [`sending`], and one that a session replied to, which waits for me. The last number in them is 4.
 pub(crate) fn threads() -> Vec<Thread> {
     let patch: Patch = PATCH.parse().expect("a patch");
     let texts = FileSides {
@@ -182,7 +186,7 @@ pub(crate) fn threads() -> Vec<Thread> {
         lines: LineRange { start: 1, count: 1 },
         columns: None,
     };
-    let thread = |number, place, says: &str| {
+    let thread = |number, of_head, place, says: &str| {
         let anchor = Anchor::new(&patch.files()[0], place, texts).expect("it is in the file");
         Thread {
             id: ThreadId(number),
@@ -190,6 +194,7 @@ pub(crate) fn threads() -> Vec<Thread> {
                 base: commit('0'),
                 head: commit('1'),
             },
+            of_head,
             written_in: FileHash::of(&anchor, texts),
             anchor,
             comment: Comment {
@@ -210,14 +215,19 @@ pub(crate) fn threads() -> Vec<Thread> {
             message: None,
         })
     };
-    let mut done = thread(1, Sided::New(first_line), "Why two?");
+    let mut done = thread(1, ChangeHead::Pushed, Sided::New(first_line), "Why two?");
     done.comment.sent = sent();
     done.resolved = Some(Resolved {
         by: ResolvedBy::Me,
         at: moment(2),
     });
-    let on_its_way = thread(2, Sided::Old(first_line), "Keep this one.");
-    let mut answered = thread(3, Sided::New(first_line), "And three?");
+    let on_its_way = thread(
+        2,
+        ChangeHead::Local,
+        Sided::Old(first_line),
+        "Keep this one.",
+    );
+    let mut answered = thread(3, ChangeHead::Pushed, Sided::New(first_line), "And three?");
     answered.comment.sent = sent();
     answered.replies = vec![Reply {
         id: CommentId(4),

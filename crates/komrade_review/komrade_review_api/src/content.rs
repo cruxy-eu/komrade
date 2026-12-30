@@ -90,10 +90,19 @@ pub struct ReadContent {
     pub at: Timestamp,
     /// The head that the forge had then, which the checks are of. The change may be at another commit.
     pub head_commit: String,
+    pub opened: Opened,
     /// In Markdown, as it was written. Empty when it says nothing.
     pub description: LongText,
     pub checks: HeadChecks,
     pub timeline: Timeline,
+}
+
+/// That a pull request was opened: `{ "by": "ada", "at": "…" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Opened {
+    /// Who did it, as the forge calls them. `null` when it does not say.
+    pub by: Option<String>,
+    pub at: Timestamp,
 }
 
 /// Something that somebody wrote on a forge: `{ "text": "It stops.", "shown": "whole" }`.

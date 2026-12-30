@@ -8,7 +8,7 @@ use komrade_hq_shell::Timestamp;
 use komrade_kernel::MessageId;
 use komrade_walkie_talkie_api::{MailText, Reaches};
 
-use crate::draft::{Draft, Drafts, RequestNumber, Sending, Standing};
+use super::draft::{Draft, Drafts, RequestNumber, Sending, Standing};
 
 /// How long after a request without an answer the same one goes out again. It does so before when the daemon is heard.
 pub const ASKS_AGAIN_AFTER: TimeDelta = TimeDelta::seconds(10);

@@ -5,11 +5,11 @@ use std::collections::BTreeSet;
 use chrono::TimeDelta;
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    Caller, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange, DiffState, EndError,
-    FileHash, FinishError, Given, NamedThread, NewComment, OldLines, Places, Reply, ReplyBy,
-    ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts, ReviewedDiff, Says,
-    SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError, Thread, ThreadId,
-    Timestamp, ToSend, Verdict, Words,
+    Caller, ChangeHead, ChangeId, Changed, CommentError, CommentId, CommitId, CommitRange,
+    DiffState, EndError, FileHash, FinishError, Given, NamedThread, NewComment, OldLines, PlacedAt,
+    Places, Reply, ReplyBy, ResolvedBy, ReviewId, ReviewLog, ReviewLogError, ReviewLogParts,
+    ReviewedDiff, Says, SendingEnded, Sits, Stamp, StampKind, Stands, Suggestion, TakeError,
+    Thread, ThreadId, Timestamp, ToSend, Verdict, Words,
 };
 use komrade_review_diff::{Anchor, Columns, FileSides, LineRange, Patch, Placed, Sided, Span};
 
@@ -87,6 +87,8 @@ fn agent() -> Caller {
 struct Draft {
     log: ReviewLog,
     places: Places,
+    /// The head that the files are of.
+    at: ChangeHead,
     old: String,
     new: String,
     patch: Patch,
@@ -101,6 +103,7 @@ impl Draft {
         Self {
             log: ReviewLog::new(change),
             places: Places::new(),
+            at: ChangeHead::Pushed,
             old: OLD.to_owned(),
             new: NEW.to_owned(),
             patch: PATCH.parse().unwrap(),
@@ -134,6 +137,7 @@ impl Draft {
                 base: commit('1'),
                 head: commit('2'),
             },
+            of_head: self.at,
             says,
         };
         self.log.add(new, &mut self.places, now())
@@ -151,7 +155,8 @@ impl Draft {
             let sits = self.sits(&thread.anchor, thread.written_in);
             self.places.insert(thread.id, sits);
         }
-        self.log.settle(&mut self.places, now());
+        self.log
+            .settle(&mut self.places, PlacedAt::Head(self.at), now());
     }
 
     fn send(&self, number: u32) -> ToSend {
@@ -160,6 +165,7 @@ impl Draft {
             to: "komrade/fix-inbox".parse().unwrap(),
             title: "komrade#104".to_owned(),
             head: commit('3'),
+            placed_at: PlacedAt::Head(self.at),
             most: 64 * 1024,
         }
     }
@@ -171,9 +177,13 @@ impl Draft {
     }
 
     fn end(&mut self, number: u32, how: SendingEnded) -> Vec<Thread> {
-        let ended = self
-            .log
-            .end_sending(&request(number), how, &mut self.places, now());
+        let ended = self.log.end_sending(
+            &request(number),
+            how,
+            &mut self.places,
+            PlacedAt::Head(self.at),
+            now(),
+        );
         ended.unwrap()
     }
 
@@ -282,6 +292,21 @@ fn a_comment_that_was_not_sent_changes_and_goes_and_comes_back_under_its_number(
     let back = back.unwrap();
     assert_eq!(back.thread, gone);
     assert_eq!(back.before.unwrap().comment.id, other);
+    let threads = draft.log.clone();
+    let again = draft
+        .log
+        .restore(gone.clone(), sits.clone(), &mut draft.places);
+    let again = again.unwrap();
+    assert_eq!(
+        (again.thread, again.before),
+        (gone.clone(), Some(gone.clone()))
+    );
+    assert_eq!(draft.log, threads, "it counts once");
+
+    draft
+        .log
+        .change_comment(comment, words("x"), &draft.places)
+        .unwrap();
     let again = draft.log.restore(gone, sits, &mut draft.places);
     assert_eq!(again, Err(CommentError::NeverWent { comment }));
 }
@@ -346,10 +371,13 @@ fn what_is_on_its_way_is_taken_again_until_it_ended() {
     assert_eq!(ended.len(), 1);
     assert!(draft.take(2).unwrap().contains("WHY?"));
 
-    let unknown =
-        draft
-            .log
-            .end_sending(&request(9), SendingEnded::Refused, &mut draft.places, now());
+    let unknown = draft.log.end_sending(
+        &request(9),
+        SendingEnded::Refused,
+        &mut draft.places,
+        PlacedAt::BothHeads,
+        now(),
+    );
     assert!(unknown.is_err());
 }
 
@@ -361,7 +389,9 @@ fn what_was_sent_by_one_window_and_refused_for_the_other_was_sent() {
     });
     let end = |draft: &mut Draft, how| {
         let places = &mut draft.places;
-        draft.log.end_sending(&request(1), how, places, now())
+        draft
+            .log
+            .end_sending(&request(1), how, places, PlacedAt::BothHeads, now())
     };
 
     let mut draft = Draft::new();
@@ -612,6 +642,26 @@ fn a_comment_is_resolved_once_it_was_sent() {
         later,
     );
     assert_eq!(again, Ok(resolved));
+}
+
+#[test]
+fn a_stamp_whose_line_was_not_pushed_says_so_and_not_that_it_went() {
+    let not_pushed = "This is not in what was pushed. The lines and the code are those of 2222222";
+    let gone = "This is not there any more. The lines and the code are those of 2222222";
+    for (written_at, sent_at, says) in [
+        (ChangeHead::Local, ChangeHead::Pushed, not_pushed),
+        (ChangeHead::Pushed, ChangeHead::Local, gone),
+    ] {
+        let mut draft = Draft::new();
+        draft.at = written_at;
+        draft.stamp(data(), StampKind::Bad);
+        draft.at = sent_at;
+        draft.moves_to("nothing of it\n");
+
+        let text = draft.take(1).unwrap();
+
+        assert!(text.contains(says), "{text}");
+    }
 }
 
 #[test]

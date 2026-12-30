@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::mock::locked;
 use crate::{
@@ -90,7 +91,12 @@ impl MockGitClone {
 }
 
 impl GitClone for MockGitClone {
-    fn fetch(&self, address: &str, refs: &[FetchRef]) -> exn::Result<(), FetchError> {
+    fn fetch(
+        &self,
+        address: &str,
+        refs: &[FetchRef],
+        _limit: Duration,
+    ) -> exn::Result<(), FetchError> {
         if self.access == Access::Own(OwnAccess::NotConfigured) {
             exn::bail!(FetchError::NotConfigured {
                 address: address.to_owned()

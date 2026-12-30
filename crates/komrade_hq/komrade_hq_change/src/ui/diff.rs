@@ -13,19 +13,20 @@ use gpui::{
     Stateful, StyledText, TextLayout, UniformList, UniformListDecoration, UniformListScrollHandle,
     Window, combine_highlights, div, pattern_slash, prelude::*, px, relative, uniform_list,
 };
-use komrade_hq_shell::ChangeRef;
-use komrade_hq_theme::Theme;
-use komrade_hq_theme::bits::nothing;
+use komrade_hq_shell::{ChangeRef, Clock};
+use komrade_hq_theme::bits::{kbd, nothing};
+use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::{Layout, LineKind};
 
 use super::code::{Painted, PaintedCell, PaintedLine};
 use super::files::lines_of_both_sides;
+use super::ring;
 use super::stamps::{NextToTheCode, OnFile, bar, frame, letter, said, under_the_parts};
 use super::{Run, Streams, head};
 use crate::all_files::{AllFiles, AllFilesRow, HEAD_ROWS, Part, Place};
 use crate::selection::{self, CodePoint, Gesture, Press, Selection, Side, is_a_drag};
 use crate::stamps::{OnLine, StampView};
-use crate::state::ChangeCommand;
+use crate::state::{ChangeCommand, RingOn};
 use crate::view::{ChangePart, Code, DiffView, FileHead, FilesView, Fold, Gutter, InSight};
 use crate::words;
 
@@ -67,11 +68,14 @@ pub(super) struct Drawing {
     /// The changes of a workspace of several repositories, and how the stream of each stands.
     pub(super) parts: Arc<[ChangePart]>,
     pub(super) streams: Streams,
+    clock: Clock,
     /// What the mouse does to the selection.
     pub(super) mouse: Rc<Mouse>,
     /// What I wrote on the code, and the change that I am at.
     pub(super) stamps: Arc<[StampView]>,
     pub(super) change: Option<ChangeRef>,
+    /// Whether I did nothing among the files yet: then the first scroll is to be said.
+    i_did_nothing: bool,
 }
 
 /// What the mouse does to the selection, between two frames.
@@ -81,9 +85,17 @@ pub(super) struct Mouse {
     dragged_to: Cell<Option<CodePoint>>,
     /// Where its button went down, until it moved so far from there that this is a drag.
     pressed_at: Cell<Option<Point<Pixels>>>,
+    /// How many rings it opened.
+    rings: Cell<u64>,
 }
 
 impl Mouse {
+    /// What tells the ring that opens now from any other.
+    pub(super) fn next_ring(&self) -> u64 {
+        self.rings.set(self.rings.get() + 1);
+        self.rings.get()
+    }
+
     /// Whether it drags at `position`, with its button down.
     fn drags(&self, position: Point<Pixels>) -> bool {
         let Some(pressed_at) = self.pressed_at.get() else {
@@ -104,6 +116,7 @@ impl Drawing {
     pub(super) fn of(
         files: &FilesView,
         streams: &Streams,
+        clock: Clock,
         (column, width): (Pixels, Pixels),
         theme: &Theme,
         mouse: &Rc<Mouse>,
@@ -117,9 +130,11 @@ impl Drawing {
             selection: files.selection,
             parts: Arc::clone(&files.parts),
             streams: streams.clone(),
+            clock,
             mouse: Rc::clone(mouse),
             stamps: Arc::clone(&files.stamps),
             change: files.change.clone(),
+            i_did_nothing: files.i_did_nothing,
         }
     }
 
@@ -153,11 +168,15 @@ impl Drawing {
 fn sideways(
     column: Pixels,
     left_over: &Rc<Cell<f32>>,
+    i_did_nothing: bool,
     run: &Run,
 ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
     let left_over = Rc::clone(left_over);
     let run = Rc::clone(run);
     move |event, window, cx| {
+        if i_did_nothing {
+            run(ChangeCommand::Scrolled, window, cx);
+        }
         let delta = event.delta.pixel_delta(window.line_height());
         let across = if delta.x.is_zero() && event.modifiers.shift {
             delta.y
@@ -238,8 +257,14 @@ fn under_the_head(
         .min_h_0()
         .flex()
         .flex_col()
-        .on_scroll(sideways(drawing.column, left_over, run))
+        .on_scroll(sideways(
+            drawing.column,
+            left_over,
+            drawing.i_did_nothing,
+            run,
+        ))
         .on_mouse_up(MouseButton::Left, release(drawing, run))
+        .on_mouse_up(MouseButton::Right, ring::let_go(run))
         .child(body)
 }
 
@@ -386,7 +411,7 @@ fn head_of_a_change(change: usize, drawing: &Drawing) -> Div {
             drawing
                 .parts
                 .get(change)
-                .map(|part| head::named(&part.head, theme)),
+                .map(|part| head::named(&part.head, drawing.clock, theme)),
         )
 }
 
@@ -397,7 +422,7 @@ fn why_no_files(change: usize, drawing: &Drawing) -> Div {
     let (line, under) = part
         .and_then(|part| {
             let stream = drawing.streams.of(&part.head.change);
-            Some(words::missing(part.missing?, stream))
+            Some(words::no_files_of(part.no_files?, stream))
         })
         .unwrap_or(words::NO_FILE);
     self::line(drawing)
@@ -429,6 +454,7 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
             .child(words)
     };
     let path = head.path.clone();
+    let run_for_viewed = Rc::clone(run);
     let run = Rc::clone(run);
     let zoomed = |points: f32| drawing.line * (points / LINE_HEIGHT);
     let (colour, mark) = match stand {
@@ -468,9 +494,12 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
         })
         .children(mark)
         .child(
+            // Its folders give way before its name does.
             div()
                 .min_w_0()
-                .truncate()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_start()
                 .child(head.path_in_repository.to_string()),
         )
         // A file that is no text has no lines to count.
@@ -480,6 +509,54 @@ fn file_head(head: &FileHead, stand: Stand, drawing: &Drawing, run: &Run) -> Sta
         }))
         .children(words::file_status(&head.status).map(quiet))
         .children(words::remarks(head).into_iter().map(quiet))
+        .children(head.nth.map(words::nth_new).map(quiet))
+        .child(viewed_button(head, stand, drawing, run_for_viewed))
+}
+
+/// The button of a file that I viewed, or did not view yet. It hides no line, as a click next to it does.
+fn viewed_button(head: &FileHead, stand: Stand, drawing: &Drawing, run: Run) -> Stateful<Div> {
+    let theme = &drawing.theme;
+    let path = head.path.clone();
+    let is_viewed = head.stands.is_viewed;
+    let selector = format!("viewed:{path}");
+    let square = div()
+        .size(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(3.))
+        .border_1()
+        .border_color(match is_viewed {
+            true => theme.accent,
+            false => theme.line,
+        })
+        .children(is_viewed.then(|| Icon::Tick.in_colour(theme.accent_text).size(px(10.))));
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(move || selector)
+        .ml_auto()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .font_family(theme.sans.clone())
+        .text_size(theme.small_size)
+        .text_color(theme.muted)
+        .hover(|it| it.text_color(theme.text))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            run(
+                ChangeCommand::ToggleViewedOf { path: path.clone() },
+                window,
+                cx,
+            )
+        })
+        .child(square)
+        .child("Viewed")
+        .children(match stand {
+            Stand::IAmHere => Some(kbd("V", theme)),
+            Stand::Another => None,
+        })
 }
 
 /// Whether I am at a file.
@@ -969,6 +1046,10 @@ fn numbers(row: usize, on: Side, drawing: &Drawing, run: &Run) -> Div {
         .flex_none()
         .flex();
     let presses = pressed(drawing, run, move |_| at);
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |_| {
+        RingOn::Code(at)
+    });
+    let numbers = numbers.on_mouse_down(MouseButton::Right, opens);
     numbers.on_mouse_down(MouseButton::Left, move |event, window, cx| {
         // There is no word to select.
         let press = match event.click_count {
@@ -1069,6 +1150,14 @@ fn text(
         side: on,
         column: of_the_line.column_at(position),
     });
+    let of_the_line = laid_out.clone();
+    let opens = ring::opens(&drawing.mouse, &drawing.theme, run, move |position| {
+        RingOn::Code(CodePoint {
+            row,
+            side: on,
+            column: of_the_line.character_at(position),
+        })
+    });
     let code = div().flex_none().child(styled);
     let said = said(stamps, &cell.text, drawing, run);
     let is_at_the_start = drawing.sideways.is_zero();
@@ -1098,6 +1187,7 @@ fn text(
     let code = row
         .text_color(drawing.theme.text_2)
         .cursor(CursorStyle::IBeam)
+        .on_mouse_down(MouseButton::Right, opens)
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             let press = match event.click_count {
                 0 | 1 => Press::Place,
@@ -1150,6 +1240,18 @@ impl LaidOutLine {
         let origin = self.layout.bounds().origin;
         let byte = line
             .closest_index_for_position(position - origin, self.layout.line_height())
+            .unwrap_or_else(|byte| byte);
+        selection::column(&self.text, byte)
+    }
+
+    /// The character of the line that is at `position`, and the end of the line right of it.
+    fn character_at(&self, position: Point<Pixels>) -> usize {
+        let Some(line) = self.layout.line_layout_for_index(0) else {
+            return 0;
+        };
+        let origin = self.layout.bounds().origin;
+        let byte = line
+            .index_for_position(position - origin, self.layout.line_height())
             .unwrap_or_else(|byte| byte);
         selection::column(&self.text, byte)
     }

@@ -55,7 +55,7 @@ rand.workspace = true
 ratatui.workspace = true
 rustix.workspace = true
 komrade-store-sqlite.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal"] }
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true

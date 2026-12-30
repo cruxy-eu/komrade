@@ -39,8 +39,8 @@ pub use komrade_sessions_api::{
     StartTerminal, StartTerminalError, StartTicket, StartedBy, StartedShell, StartedTerminal,
     TakeAgentStart, TakeAgentStartError, TakeSessionToken, TakeSessionTokenError, Terminal,
     TerminalEnd, TerminalName, TerminalNameError, TerminalOf, TerminalOutcome, TerminalSize,
-    TerminalSizeError, TerminalState, TerminalView, Timestamp, WhoAmI, WhoAmIError, Window,
-    WorkToLose, WorkspaceAddress,
+    TerminalSizeError, TerminalState, TerminalView, Timestamp, WantsToRun, WhoAmI, WhoAmIError,
+    Window, WorkToLose, WorkspaceAddress,
 };
 
 /// What the terminal of a session draws, and why it ended.

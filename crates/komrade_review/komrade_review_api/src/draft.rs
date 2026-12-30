@@ -250,6 +250,11 @@ pub enum DraftError {
     NoFiles,
     #[error("the change is at `{now}` now, and not at `{head}` any more")]
     AnotherHead { head: String, now: String },
+    /// Two clients look at one head each.
+    #[error(
+        "what is written now is about the head at `{now}`, and `{head}` is the other head of the change"
+    )]
+    OtherHead { head: String, now: String },
     #[error("the change has no file `{path}`")]
     NoSuchFile { path: String },
     #[error("`{path}` could not be read as text")]

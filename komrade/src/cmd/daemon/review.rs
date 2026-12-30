@@ -35,6 +35,7 @@ struct Sources {
     clones: GitClones<GitoxideBackend>,
     archive: Archive,
     keep_marks: chrono::TimeDelta,
+    fetch_ahead: usize,
     keep_content: usize,
     largest_diff: usize,
 }
@@ -66,6 +67,10 @@ impl ReviewContext for Sources {
         self.keep_marks
     }
 
+    fn fetch_ahead(&self) -> usize {
+        self.fetch_ahead
+    }
+
     fn keep_content(&self) -> usize {
         self.keep_content
     }
@@ -81,6 +86,8 @@ impl ReviewContext for Sources {
 struct ReviewSettings {
     /// The most open pull requests read of one forge.
     pull_request_limit: u32,
+    /// Of how many unread changes the pushed head is fetched before I open them. With 0 none is.
+    fetch_ahead: usize,
     /// For how long the marks of a change are kept once it is gone, as `"30d"`.
     #[serde(with = "humantime_serde")]
     keep_marks: Duration,
@@ -94,6 +101,7 @@ impl Default for ReviewSettings {
     fn default() -> Self {
         Self {
             pull_request_limit: GitHubFeedConfig::PULL_REQUEST_LIMIT,
+            fetch_ahead: ReviewConfig::FETCH_AHEAD,
             keep_marks: Duration::from_secs(
                 ReviewConfig::KEEP_MARKS_DAYS.unsigned_abs() * SECONDS_A_DAY,
             ),
@@ -127,8 +135,9 @@ impl ReviewSettings {
 /// GitHub last delivered, as of that moment, also while GitHub cannot be reached.
 ///
 /// Nothing reaches GitHub here: the feed asks once someone follows review, and a head is fetched once someone
-/// follows its change. A fetch gets in to every forge as the user's own git does, with nothing that komrade adds:
-/// no setting says otherwise yet.
+/// follows its change, and ahead for a few unread ones once someone follows review.
+/// A fetch gets in to every forge as the user's own git does, with nothing that komrade adds: no setting says otherwise
+/// yet.
 /// Without an HTTP client review has no forge, and its rows have no pull request.
 pub async fn mounted_on(
     control: Control,
@@ -168,6 +177,7 @@ pub async fn mounted_on(
         clones,
         archive,
         keep_marks,
+        fetch_ahead: settings.fetch_ahead,
         keep_content: settings.keep_content,
         largest_diff: settings.largest_diff,
     };
@@ -215,6 +225,21 @@ mod tests {
             ReviewSettings::load(&config_file).unwrap(),
             ReviewSettings {
                 pull_request_limit: LIMIT,
+                ..ReviewSettings::default()
+            }
+        );
+    }
+
+    #[test]
+    fn review_reads_how_many_heads_it_fetches_ahead_from_its_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_file = dir.path().join("config.toml");
+        std::fs::write(&config_file, "[review]\nfetch_ahead = 3\n").unwrap();
+
+        assert_eq!(
+            ReviewSettings::load(&config_file).unwrap(),
+            ReviewSettings {
+                fetch_ahead: 3,
                 ..ReviewSettings::default()
             }
         );

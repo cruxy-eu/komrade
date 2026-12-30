@@ -272,6 +272,7 @@ mod tests {
                 order: 1,
             },
             conversation: None,
+            wants: None,
             event: AgentEvent::Started,
         }
     }

@@ -66,6 +66,16 @@ mod mac {
         #[arg(long, value_name = "LAYOUT", requires = "screenshot", value_parser = style)]
         diff: Option<komrade_hq_change::DiffStyle>,
 
+        /// Open the overview of the change after the keys, `over` the code or in its `place`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "WHERE", requires = "screenshot", value_parser = overview)]
+        overview: Option<komrade_hq_change::OverviewLayout>,
+
+        /// Which files of a change are listed before the window is drawn: `new`, or `all`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FILES", requires = "screenshot", value_parser = shows)]
+        changed: Option<komrade_hq_change::Shows>,
+
         /// Which workspaces the list has before the window is drawn: `inbox`, the ones that need me, or `all`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "ITEMS", requires = "screenshot", value_parser = filter)]
@@ -113,6 +123,11 @@ mod mac {
         #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project"], value_parser = sending)]
         sending: Option<komrade_hq_change::fixtures::SendingScene>,
 
+        /// With `--fixtures`, what comes of putting back a stamp that I took off: `no-files`, which passes, or `refused` for good. It comes back otherwise
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "OUTCOME", requires = "fixtures", conflicts_with_all = ["large", "without_project", "sending"], value_parser = restoring)]
+        restoring: Option<komrade_hq_change::fixtures::RestoringScene>,
+
         /// With `--three-sessions`, pick the one called `codex` to send the stamps to, after the keys, before the window is drawn
         #[cfg(feature = "screenshot")]
         #[arg(long, requires = "screenshot", requires = "three_sessions")]
@@ -141,6 +156,17 @@ mod mac {
         #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag)]
         drag: Option<komrade_hq::Drag>,
 
+        /// Open the ring of the stamps with the right button at one point of the code, move to another with the button down,
+        /// and draw the window before it is let go. It comes after `--select` and the keys: `600x300..660x300`
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag)]
+        ring: Option<komrade_hq::Drag>,
+
+        /// Leave the ring open at one point of the code with a short press, and point at another
+        #[cfg(feature = "screenshot")]
+        #[arg(long, value_name = "FROM..TO", requires = "screenshot", value_parser = drag, conflicts_with = "ring")]
+        ring_left_open: Option<komrade_hq::Drag>,
+
         /// The keys to press before the window is drawn, as gpui writes them: `j`, `/`, `escape`
         #[cfg(feature = "screenshot")]
         #[arg(long, value_name = "KEY", num_args = 1.., requires = "screenshot", value_parser = key)]
@@ -156,6 +182,24 @@ mod mac {
     fn key(written: &str) -> Result<gpui::Keystroke, String> {
         gpui::Keystroke::parse_with_os(written, gpui::OperatingSystem::Mac)
             .map_err(|_| format!("`{written}` is no key"))
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn shows(written: &str) -> Result<komrade_hq_change::Shows, String> {
+        match written {
+            "new" => Ok(komrade_hq_change::Shows::New),
+            "all" => Ok(komrade_hq_change::Shows::All),
+            _ => Err(format!("`{written}` is neither `new` nor `all`")),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn overview(written: &str) -> Result<komrade_hq_change::OverviewLayout, String> {
+        match written {
+            "over" => Ok(komrade_hq_change::OverviewLayout::OverTheCode),
+            "place" => Ok(komrade_hq_change::OverviewLayout::InPlaceOfTheCode),
+            _ => Err(format!("`{written}` is neither `over` nor `place`")),
+        }
     }
 
     #[cfg(feature = "screenshot")]
@@ -254,6 +298,18 @@ mod mac {
             "not-read" => Ok(SendingScene::NotRead),
             _ => Err(format!(
                 "`{written}` is no outcome, as `refused` and `not-read` are"
+            )),
+        }
+    }
+
+    #[cfg(feature = "screenshot")]
+    fn restoring(written: &str) -> Result<komrade_hq_change::fixtures::RestoringScene, String> {
+        use komrade_hq_change::fixtures::RestoringScene;
+        match written {
+            "no-files" => Ok(RestoringScene::NoFiles),
+            "refused" => Ok(RestoringScene::Refused),
+            _ => Err(format!(
+                "`{written}` is no outcome, as `no-files` and `refused` are"
             )),
         }
     }
@@ -383,6 +439,11 @@ mod mac {
             None => source,
         };
         #[cfg(feature = "screenshot")]
+        let source = match args.restoring {
+            Some(scene) => Source::FixturesRestoring(scene),
+            None => source,
+        };
+        #[cfg(feature = "screenshot")]
         if let Some(into) = args.screenshot {
             use komrade_hq::hq::Command;
             use komrade_hq_change::ChangeCommand;
@@ -394,6 +455,9 @@ mod mac {
             let laid_out = args
                 .diff
                 .map(|style| Command::Change(ChangeCommand::LayOut { style }));
+            let changed = args
+                .changed
+                .map(|shows| Command::Change(ChangeCommand::Show { shows }));
             let options = args
                 .display_options
                 .then_some(Command::Shell(ShellCommand::Open(Page::DISPLAY_OPTIONS)));
@@ -424,6 +488,7 @@ mod mac {
                 .into_iter()
                 .chain(collapsed)
                 .chain(laid_out)
+                .chain(changed)
                 .chain(options)
                 .chain(factories)
                 .chain(session_menu)
@@ -447,12 +512,20 @@ mod mac {
                     komrade_hq_change::ListCommand::SendTo(session),
                 ))
             });
+            let overview = args.overview.into_iter().flat_map(|layout| {
+                [
+                    ChangeCommand::LayOutTheOverview { layout },
+                    ChangeCommand::ToggleOverview,
+                ]
+                .map(Command::Change)
+            });
             let then = args
                 .sideways
                 .map(|by| Command::Change(ChangeCommand::Sideways { by }))
                 .into_iter()
                 .chain(selected)
                 .chain(picked)
+                .chain(overview)
                 .collect();
             let before = komrade_hq::Before {
                 commands,
@@ -460,6 +533,10 @@ mod mac {
                 then,
                 then_keys: args.then_keys,
                 drag: args.drag,
+                ring: args
+                    .ring
+                    .map(komrade_hq::RingDrawn::Held)
+                    .or(args.ring_left_open.map(komrade_hq::RingDrawn::LeftOpen)),
             };
             return match komrade_hq::draw(source, args.size, before, into) {
                 Ok(()) => ExitCode::SUCCESS,

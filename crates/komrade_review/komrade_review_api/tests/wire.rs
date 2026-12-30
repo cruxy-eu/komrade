@@ -12,12 +12,13 @@ use komrade_review_api::{
     AddComment, Adoption, Attachment, BranchToCheck, ChangeComment, Changed, CheckPullRequests,
     CheckPullRequestsError, CheckedBranch, CheckedPullRequest, CheckoutAt, Checks, Concern,
     CountedInbox, DeleteComment, DraftError, EndSending, FileAtHead, FileText, ForgeError, Group,
-    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkRead, MarkSeen, MarkSeenError,
-    MarkUnread, MarkViewed, MarkViewedError, MergedDetails, PullRequest, ReadFile, ReadFileError,
-    ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError, ReopenThread, ReplyToThread,
-    ResolveThread, ResolvedBy, RestoreComment, Review, ReviewOperation, Row, Says, SeenMark,
-    Sending, SendingEnded, Source, SourceStatus, StampKind, Stands, TakeCommentsToSend, Thread,
-    Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread, ViewState, WrittenText,
+    Inbox, InboxChange, InboxName, ItemText, MarkError, MarkMoves, MarkRead, MarkSeen,
+    MarkSeenError, MarkUnread, MarkViewed, MarkViewedError, MarkedRead, MergedDetails, PullRequest,
+    ReadFile, ReadFileError, ReadItemText, ReadItemTextError, ReadState, Refresh, RefreshError,
+    ReopenThread, ReplyToThread, ResolveThread, ResolvedBy, RestoreComment, Review,
+    ReviewOperation, Row, Says, SeenMark, Sending, SendingEnded, Source, SourceStatus, StampKind,
+    Stands, TakeCommentsToSend, Thread, Timestamp, UnmarkSeen, UnmarkViewed, UnmergedState, Unread,
+    ViewState, WrittenText,
 };
 use serde_json::{Value, json};
 
@@ -438,6 +439,7 @@ fn mark_read() -> MarkRead {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
         head: HEAD.into(),
+        moves: MarkMoves::Forward,
     }
 }
 
@@ -479,6 +481,7 @@ fn mark_unread() -> MarkUnread {
     MarkUnread {
         repository: repository(WIDGETS),
         branch: "feature/one".into(),
+        from: None,
     }
 }
 
@@ -606,18 +609,40 @@ fn refresh_answers_null_and_fails_for_an_unknown_repository() {
 }
 
 #[test]
-fn marks_name_their_change_and_answer_the_mark_they_replaced_or_null() {
+fn marks_name_their_change_and_answer_what_was_there_or_null() {
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_read())).unwrap(),
-        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD })
+        json!({ "operation": "mark-read", "repository": WIDGETS, "branch": "feature/one", "head": HEAD, "moves": "forward" })
     );
     assert_eq!(
         serde_json::to_value(OperationRequest::new(&mark_unread())).unwrap(),
         json!({ "operation": "mark-unread", "repository": WIDGETS, "branch": "feature/one" })
     );
-    let replaced: <MarkRead as Operation>::Answer = Some(HEAD.into());
+    let went = |was| MarkedRead {
+        was,
+        is: Some(HEAD.into()),
+    };
+    let back = MarkRead {
+        moves: MarkMoves::From(MERGE_BASE.into()),
+        ..mark_read()
+    };
+    assert_eq!(round_trip(&back)["moves"], json!({ "from": MERGE_BASE }));
+    let away = MarkUnread {
+        from: Some(HEAD.into()),
+        ..mark_unread()
+    };
+    assert_eq!(round_trip(&away)["from"], json!(HEAD));
+    let nowhere = MarkedRead {
+        was: None,
+        is: None,
+    };
+    assert_eq!(round_trip(&nowhere), json!({ "was": null, "is": null }));
     let none: <MarkUnread as Operation>::Answer = None;
-    assert_eq!(serde_json::to_value(replaced).unwrap(), json!(HEAD));
+    assert_eq!(round_trip(&went(None)), json!({ "was": null, "is": HEAD }));
+    assert_eq!(
+        round_trip(&went(Some(MERGE_BASE.into()))),
+        json!({ "was": MERGE_BASE, "is": HEAD })
+    );
     assert_eq!(serde_json::to_value(none).unwrap(), Value::Null);
 
     let error = MarkError::UnknownChange {
@@ -1383,6 +1408,13 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
                 now: "2".into(),
             },
             json!({ "error": "another-head", "head": "1", "now": "2" }),
+        ),
+        (
+            DraftError::OtherHead {
+                head: "1".into(),
+                now: "2".into(),
+            },
+            json!({ "error": "other-head", "head": "1", "now": "2" }),
         ),
         (
             DraftError::NoSuchThread { thread: 4 },

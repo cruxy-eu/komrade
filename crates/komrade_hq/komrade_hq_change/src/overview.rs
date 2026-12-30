@@ -3,7 +3,8 @@
 //! [`Overview`] is told what the stream of the change says, and holds it in the order that it is shown in: the checks with
 //! the ones that failed first, and what happened with the newest first. What somebody wrote is a [`Writing`], which is read as
 //! [`prose`](crate::prose) when it is first drawn: most of it never is, and it comes while something else is on the screen. What a
-//! window shows of it is its [`OverviewView`]. How that is laid out, and what opens and closes it, is not decided here.
+//! window shows of it is its [`OverviewView`]. What opens and
+//! closes it is a command of the change that it is of.
 
 use std::sync::{Arc, OnceLock};
 
@@ -11,28 +12,60 @@ use komrade_hq_shell::{Focus, Group, Kind, Named, command_for};
 use komrade_review_api::{
     ChangeSummary, Check, CheckState, Checks, Concern, ContentNow, ContentState, ForgeVerdict,
     Happened, HeadChecks, ItemText, LastSaid, LongText, PullRequestContent, Pushed, ReadContent,
-    Shown, StackPlace, Timeline, Timestamp, WhyNotRead,
+    Shown, StackPlace, StackedChange, Timeline, Timestamp, WhyNotRead,
 };
 
 use crate::prose::{self, Block, Numbers, WebPage};
 
+mod rows;
 pub mod words;
+
+pub use rows::{Part, Row};
 
 /// How many characters of a commit are shown.
 const SHORT_COMMIT: usize = 7;
+
+/// How many blocks of an entry of the timeline are shown: each is drawn whenever a part of the entry is in sight.
+const MOST_BLOCKS: usize = 60;
 
 /// What the overview shows of a change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OverviewView {
     pub pull_request: Option<PullRequestLine>,
-    /// The place of its branch in its stack, when it is in one.
-    pub stack: Option<StackPlace>,
+    /// Its stack, when it is in one.
+    pub stack: Option<StackView>,
     /// Why there is nothing, or nothing new, of its forge.
     pub notice: Option<Notice>,
     /// What its forge said last.
     pub said: Option<SaidView>,
     /// Where I am.
     pub place: Option<Place>,
+    /// How often I went somewhere in it. What draws it brings `place` in sight once this is another number, and not when
+    /// the place changed by itself: then I may be reading something else.
+    pub went: u64,
+}
+
+/// The stack of a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackView {
+    pub place: StackPlace,
+    /// From the trunk up. A forge that keeps the stack can count more than review knows.
+    pub changes: Vec<StackLine>,
+}
+
+/// One change of a stack.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackLine {
+    pub is: InStack,
+    pub change: StackedChange,
+}
+
+/// Which change of its stack it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InStack {
+    /// The one that the overview is of.
+    Here,
+    Another,
 }
 
 /// What names a pull request.
@@ -106,6 +139,8 @@ pub struct Said {
     pub checks: ChecksSaid,
     /// The newest first.
     pub entries: Vec<Entry>,
+    /// That it was opened, which is under all of them.
+    pub opened: Entry,
     /// How many there are besides: older ones, and those that I may not read.
     pub entries_left_out: u32,
 }
@@ -158,6 +193,7 @@ pub struct EntryId(String);
 /// What somebody did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Did {
+    Opened,
     /// One commit after the other, up to `last`.
     Commits {
         count: usize,
@@ -181,6 +217,10 @@ pub enum Did {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Place {
     Stack,
+    /// Another change of the stack, by its branch.
+    StackedChange {
+        branch: String,
+    },
     Check {
         name: String,
         page: Option<WebPage>,
@@ -208,6 +248,8 @@ pub enum OverviewCommand {
     OpenPage {
         page: WebPage,
     },
+    /// Have review ask the forge again.
+    AskAgain,
 }
 
 /// What happened in the overview that the rest of the app may care about.
@@ -215,9 +257,13 @@ pub enum OverviewCommand {
 pub enum OverviewEvent {
     /// I want this page in the browser.
     PageOpened { page: WebPage },
+    /// The forge is to be asked again.
+    AskedAgain,
+    /// I want to go to the change of `branch`, another one of the stack.
+    WentTo { branch: String },
 }
 
-/// The commands of the overview, with their keys. They run while it is open, and the app does not offer them yet.
+/// The commands of the overview, with their keys. They run while it is open and has the keys.
 pub const COMMANDS: &[Named<OverviewCommand, OverviewView>] = &[
     Named::new(
         "Next in the overview",
@@ -238,21 +284,18 @@ pub const COMMANDS: &[Named<OverviewCommand, OverviewView>] = &[
     .with_keys("↑", &["up"])
     .repeating(),
     Named::new(
-        "Go to the stack",
-        Group::Changes,
-        Kind::Moves,
-        OverviewCommand::GoToStack,
-        |overview: &OverviewView| overview.stack.is_some(),
-    )
-    .with_keys("S", &["s"]),
-    Named::new(
-        "Open on the forge",
+        "Open what I am at",
         Group::Changes,
         Kind::Acts,
         OverviewCommand::Open,
         |overview: &OverviewView| {
             let place = overview.place.as_ref();
-            place.is_some_and(|it| *it == Place::Passed || overview.page_of(it).is_some())
+            place.is_some_and(|it| match it {
+                Place::Passed | Place::StackedChange { .. } => true,
+                Place::Stack | Place::Check { .. } | Place::Description | Place::Entry(_) => {
+                    overview.page_of(it).is_some()
+                }
+            })
         },
     )
     .with_keys("⏎", &["enter"]),
@@ -266,6 +309,7 @@ pub struct Overview {
     last: Option<(Timestamp, Arc<Said>)>,
     passed: Passed,
     place: Option<Place>,
+    went: u64,
 }
 
 impl Overview {
@@ -298,8 +342,8 @@ impl Overview {
         self.stay_near(&before.unwrap_or_default());
     }
 
-    /// What it shows of the change of which `summary` is known.
-    pub fn view(&self, summary: &ChangeSummary) -> OverviewView {
+    /// What it shows of the change of `branch`, of which `summary` is known.
+    pub fn view(&self, branch: &str, summary: &ChangeSummary) -> OverviewView {
         let pull_request = summary.pull_request.as_ref();
         let notice = match &self.state {
             None => Some(Notice::NotSaid),
@@ -316,6 +360,10 @@ impl Overview {
             _ => Age::Current,
         };
         let head = pull_request.map(|it| it.head_commit.as_str());
+        let place = self.place.clone().map(|place| match place {
+            Place::StackedChange { branch } if !is_in_the_stack(&branch, summary) => Place::Stack,
+            place => place,
+        });
         OverviewView {
             pull_request: pull_request.map(|it| PullRequestLine {
                 number: it.number,
@@ -326,7 +374,10 @@ impl Overview {
                 base: summary.base.clone(),
                 page: WebPage::new(&it.url),
             }),
-            stack: summary.stack.clone(),
+            stack: summary.stack.clone().map(|place| StackView {
+                place,
+                changes: stack_lines(branch, summary),
+            }),
             notice,
             said: self.last.as_ref().map(|(at, said)| SaidView {
                 at: *at,
@@ -340,17 +391,28 @@ impl Overview {
                 passed: self.passed,
                 said: Arc::clone(said),
             }),
-            place: self.place.clone(),
+            place,
+            went: self.went,
         }
     }
 
-    /// Runs `command` in the overview of the change of which `summary` is known.
+    /// Runs `command` in the overview of the change of `branch`, of which `summary` is known.
     pub fn run(
         &mut self,
         command: OverviewCommand,
+        branch: &str,
         summary: &ChangeSummary,
     ) -> Option<OverviewEvent> {
-        let view = self.view(summary);
+        let view = self.view(branch, summary);
+        match command {
+            OverviewCommand::Next
+            | OverviewCommand::Previous
+            | OverviewCommand::GoTo { .. }
+            | OverviewCommand::GoToStack
+            | OverviewCommand::TogglePassed
+            | OverviewCommand::Open => self.went += 1,
+            OverviewCommand::OpenPage { .. } | OverviewCommand::AskAgain => {}
+        }
         match command {
             OverviewCommand::Next => self.step(&view, |at| at + 1),
             OverviewCommand::Previous => self.step(&view, |at| at.saturating_sub(1)),
@@ -365,8 +427,12 @@ impl Overview {
                 }
             }
             OverviewCommand::TogglePassed => self.toggle_passed(),
-            OverviewCommand::Open => match &self.place {
+            OverviewCommand::Open => match &view.place {
                 Some(Place::Passed) => self.toggle_passed(),
+                Some(Place::StackedChange { branch }) => {
+                    let branch = branch.clone();
+                    return Some(OverviewEvent::WentTo { branch });
+                }
                 Some(place) => {
                     let page = view.page_of(place)?;
                     return Some(OverviewEvent::PageOpened { page });
@@ -376,6 +442,7 @@ impl Overview {
             OverviewCommand::OpenPage { page } => {
                 return Some(OverviewEvent::PageOpened { page });
             }
+            OverviewCommand::AskAgain => return Some(OverviewEvent::AskedAgain),
         }
         None
     }
@@ -386,7 +453,7 @@ impl Overview {
         let Some(last) = places.len().checked_sub(1) else {
             return;
         };
-        let at = places.iter().position(|it| Some(it) == self.place.as_ref());
+        let at = places.iter().position(|it| Some(it) == view.place.as_ref());
         let next = at.map_or(0, |at| to(at).min(last));
         self.place = Some(places.swap_remove(next));
     }
@@ -413,7 +480,10 @@ impl Overview {
     /// When the place that I was at among `before` is gone, I am at the check of its name, which has another page after a
     /// push, and else at what stands there now.
     fn stay_near(&mut self, before: &[Place]) {
-        let Some(place) = self.place.as_ref().filter(|it| **it != Place::Stack) else {
+        let Some(place) = self.place.as_ref().filter(|it| match it {
+            Place::Stack | Place::StackedChange { .. } => false,
+            Place::Check { .. } | Place::Passed | Place::Description | Place::Entry(_) => true,
+        }) else {
             return;
         };
         let mut places = self.places();
@@ -433,9 +503,18 @@ impl Overview {
 }
 
 impl OverviewView {
+    /// What the forge calls me, which only a pull request of mine says.
+    pub fn me(&self) -> Option<&str> {
+        let mine = self.pull_request.as_ref().filter(|it| it.is_mine)?;
+        Some(&mine.author)
+    }
+
     /// Every place that I can be at, from the top to the bottom.
     pub fn places(&self) -> Vec<Place> {
-        let stack = self.stack.iter().map(|_| Place::Stack);
+        let stack = self.stack.iter().flat_map(|stack| {
+            let changes = stack.changes.iter().filter_map(StackLine::place);
+            [Place::Stack].into_iter().chain(changes)
+        });
         let said = self.said.iter().flat_map(|it| it.said.places(it.passed));
         stack.chain(said).collect()
     }
@@ -444,13 +523,10 @@ impl OverviewView {
     pub fn page_of(&self, place: &Place) -> Option<WebPage> {
         let said = || self.said.as_ref().map(|it| &it.said);
         match place {
-            Place::Stack | Place::Passed => None,
+            Place::Stack | Place::StackedChange { .. } | Place::Passed => None,
             Place::Check { page, .. } => page.clone(),
             Place::Description => self.pull_request.as_ref()?.page.clone(),
-            Place::Entry(id) => {
-                let entry = said()?.entries.iter().find(|it| it.id == *id)?;
-                entry.page.clone()
-            }
+            Place::Entry(id) => said()?.entry(id)?.page.clone(),
         }
     }
 
@@ -464,14 +540,21 @@ impl OverviewView {
 
 impl Said {
     fn read(content: ReadContent, summary: &ChangeSummary) -> Self {
-        let numbers = summary.pull_request.as_ref();
-        let numbers =
-            numbers.map_or_else(Numbers::default, |it| Numbers::next_to(it.number, &it.url));
+        let page = summary.pull_request.as_ref();
+        let numbers = page.map_or_else(Numbers::default, |it| Numbers::next_to(it.number, &it.url));
         Self {
             description: Writing::of(content.description, &numbers),
             checks: ChecksSaid::read(content.checks),
             entries_left_out: content.timeline.left_out,
             entries: entries(content.timeline, &numbers),
+            opened: Entry {
+                id: EntryId("opened".into()),
+                by: content.opened.by,
+                at: content.opened.at,
+                what: Did::Opened,
+                text: Writing::nothing(),
+                page: page.and_then(|it| WebPage::new(&it.url)),
+            },
             head_commit: content.head_commit,
         }
     }
@@ -514,7 +597,16 @@ impl Said {
             places.push(Place::Description);
         }
         places.extend(self.entries.iter().map(|it| Place::Entry(it.id.clone())));
+        places.push(Place::Entry(self.opened.id.clone()));
         each_once(places)
+    }
+
+    /// The entry of `id`, also when that is that it was opened.
+    pub fn entry(&self, id: &EntryId) -> Option<&Entry> {
+        self.entries
+            .iter()
+            .chain([&self.opened])
+            .find(|it| it.id == *id)
     }
 }
 
@@ -534,6 +626,15 @@ impl Writing {
             numbers: Numbers::default(),
             blocks: OnceLock::new(),
             shown: Shown::Whole,
+        }
+    }
+
+    /// The blocks that it begins with, where many texts are under each other, and whether that is the whole of it.
+    pub fn beginning(&self) -> (&[Block], Shown) {
+        let blocks = self.blocks();
+        match blocks.get(..MOST_BLOCKS) {
+            Some(first) if blocks.len() > MOST_BLOCKS => (first, Shown::Cut),
+            _ => (blocks, self.shown),
         }
     }
 
@@ -662,6 +763,34 @@ fn entries(timeline: Timeline, numbers: &Numbers) -> Vec<Entry> {
     entries
 }
 
+impl StackLine {
+    /// The one that the overview is of is only read: I am there.
+    pub fn place(&self) -> Option<Place> {
+        match self.is {
+            InStack::Here => None,
+            InStack::Another => Some(Place::StackedChange {
+                branch: self.change.branch.clone(),
+            }),
+        }
+    }
+}
+
+fn is_in_the_stack(branch: &str, summary: &ChangeSummary) -> bool {
+    let mut changes = summary.stack_changes.iter();
+    changes.any(|it| it.branch == branch)
+}
+
+fn stack_lines(branch: &str, summary: &ChangeSummary) -> Vec<StackLine> {
+    let lines = summary.stack_changes.iter().map(|change| StackLine {
+        is: match change.branch == branch {
+            true => InStack::Here,
+            false => InStack::Another,
+        },
+        change: change.clone(),
+    });
+    lines.collect()
+}
+
 /// `places` without those that were there before. Two checks can have one name and one page, and a step from the second
 /// would start at the first again.
 fn each_once(places: Vec<Place>) -> Vec<Place> {
@@ -681,7 +810,7 @@ fn short(commit: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review_api::TimelineEntry;
+    use komrade_review_api::{Opened, TimelineEntry};
 
     use super::*;
 
@@ -706,6 +835,7 @@ mod tests {
             last: Some(ReadContent {
                 at,
                 head_commit: "1".repeat(40),
+                opened: Opened { by: None, at },
                 description: text(64 * 1024),
                 checks: HeadChecks::NotSaid,
                 timeline: Timeline {
@@ -719,7 +849,7 @@ mod tests {
         overview.begin(content.clone(), &summary);
         overview.begin(content, &summary);
 
-        let said = overview.view(&summary).said.expect("it was said").said;
+        let said = overview.view("", &summary).said.expect("it was said").said;
         let read = || {
             let entries = said.entries.iter().map(|it| &it.text);
             let all = entries.chain([&said.description]);
@@ -728,7 +858,7 @@ mod tests {
         assert_eq!((said.entries.len(), read()), (100, 0));
         assert_eq!(said.entries[7].text.blocks().len(), 1);
         assert_eq!(read(), 1);
-        overview.run(OverviewCommand::Next, &summary);
+        overview.run(OverviewCommand::Next, "", &summary);
         assert_eq!(
             read(),
             2,

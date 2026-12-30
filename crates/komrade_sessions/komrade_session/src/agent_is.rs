@@ -49,6 +49,7 @@ mod tests {
                     order: *order,
                 },
                 conversation: None,
+                wants: None,
                 event: event.clone(),
             };
             AgentStanding::after(before, report)

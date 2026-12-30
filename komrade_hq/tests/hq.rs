@@ -10,18 +10,19 @@ use komrade_hq::hq::{Command, Effect, Event, Hq, Input, Pressed, Routed, fixture
 use komrade_hq::recent::RecentlyOpened;
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeOptions, ChangeView, CodePoint, DiffScope,
-    FileTree, NotWritten, Press, Side, Subject, TreeRow, Write,
+    DiffStyle, FOUND_AT_MOST, FileTree, Listing, MarksNote, MarksView, NotMarked, NotWritten,
+    Press, Side, Subject, TreeRow, Write,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, DisplayOptions, InboxCommand, InboxEvent, InboxInput, SelectedRow,
+};
+use komrade_hq_mail::replies::{
+    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
 use komrade_hq_mail::{MailCommand, MailInput, OpensAt};
 use komrade_hq_questions::{
     AnswerIs, Holds, ItemId, Kept, Kind, LEAVES_AFTER, LogSaid, Look, NotKnown, QuestionText,
     QuestionsCommand, QuestionsInput,
-};
-use komrade_hq_replies::{
-    Outcome as AnswerOutcome, RepliesInput, ReplyCommand, RequestNumber, Standing,
 };
 use komrade_hq_shell::{
     Area, ChangeRef, Connection, CopyButton, FilePath, Focus, LayoutRequest, NEXT_KEY_WITHIN,
@@ -36,9 +37,9 @@ use komrade_hq_terminal::{
 };
 use komrade_kernel::{MessageId, Repository, SessionId, WorkspaceAddress};
 use komrade_questions_api as api;
-use komrade_review_client::{Attachment, Row, SourceStatus, StampKind};
+use komrade_review_client::{Attachment, DraftError, Row, SourceStatus, StampKind, WrittenText};
 use komrade_walkie_talkie_client::{MailText, Reaches};
-use komrade_workspaces_api::{CloseTab, LayoutList, PaneTab};
+use komrade_workspaces_api::{CloseTab, FileList, LayoutList, PaneTab};
 
 fn morning() -> Timestamp {
     "2026-01-01T09:00:00Z".parse().unwrap()
@@ -81,7 +82,8 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
     for effect in effects {
         match effect {
             Effect::LookAt { changes, .. } => looked = Some(changes),
-            Effect::FollowFiles { .. } => {}
+            // What I open is read, which has tests of its own.
+            Effect::FollowFiles { .. } | Effect::MarkRead { .. } => {}
             other => panic!("a command of the inbox asks the tasks to look, and not {other:?}"),
         }
     }
@@ -89,11 +91,13 @@ fn in_the_inbox(hq: &mut Hq, command: InboxCommand) -> Option<Vec<ChangeRef>> {
 }
 
 fn in_the_change(hq: &mut Hq, command: ChangeCommand) {
-    let effects = hq.handle(Input::Command(Command::Change(command)), morning());
+    let mut effects = hq.handle(Input::Command(Command::Change(command)), morning());
+    // What I open is read, which has tests of its own.
+    effects.retain(|effect| !matches!(effect, Effect::MarkRead { .. }));
     assert_eq!(
         effects,
         [],
-        "a command of the change asks nothing of the tasks"
+        "a command of the change asks nothing else of the tasks"
     );
 }
 
@@ -149,14 +153,16 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
             row: login(),
             tile: login(),
             changes: change.iter().cloned().collect(),
-            change,
+            change: change.clone(),
             layout: WorkspaceLayout::HoldsWorktrees,
             worktrees: Vec::new(),
             codes: codes(),
+            without_pull_request: change.iter().cloned().collect(),
             by: SelectedBy::Me,
         })))
     };
-    let shown = |codes, subject: Subject, by, looked| {
+    let shown = |codes, subject: Subject, by, looked: Vec<ChangeRef>| {
+        let without = looked.clone();
         let of_the_row = subject.row().cloned().map(|row| {
             Routed::Change(ChangeInput::Worktrees {
                 row,
@@ -166,6 +172,7 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
         });
         let shown = [
             Routed::Change(ChangeInput::Coded(codes)),
+            Routed::Change(ChangeInput::WithoutPullRequest(without)),
             Routed::Change(ChangeInput::Show { subject, by }),
             Routed::Shell(ShellInput::Looked(looked)),
         ];
@@ -208,6 +215,7 @@ fn the_selection_of_the_inbox_is_the_row_that_the_change_shows_and_the_change_th
         layout: WorkspaceLayout::HoldsWorktrees,
         worktrees: Vec::new(),
         codes: codes(),
+        without_pull_request: vec![its_change()],
         by: SelectedBy::Me,
     })));
     let the_others = Subject::Changes {
@@ -430,7 +438,7 @@ fn a_stream_that_does_not_open_says_why_and_keeps_what_the_window_held() {
 }
 
 #[test]
-fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has() {
+fn every_pull_request_of_the_fixtures_has_files_that_read_and_so_has_the_one_branch_without() {
     let mut hq = over_the_fixtures();
 
     let rows: Vec<(RowId, bool)> = hq
@@ -447,15 +455,20 @@ fn every_pull_request_of_the_fixtures_has_files_that_read_and_no_other_row_has()
                 .collect(),
         })
         .collect();
+    let mut without = 0;
     for (row, has_pull_request) in &rows {
         in_the_inbox(&mut hq, InboxCommand::SelectRow { row: row.clone() });
         match (hq.view().change, has_pull_request) {
             (ChangeView::Files(files), true) => assert!(files.count > 0, "`{row}` changes a file"),
-            (ChangeView::NoPullRequest | ChangeView::NoBranch, false) => {}
+            (ChangeView::Files(files), false) => {
+                assert!(files.count > 0, "`{row}` changes a file");
+                without += 1;
+            }
+            (ChangeView::NoBase | ChangeView::NoBranch, false) => {}
             (change, _) => panic!("`{row}` shows {change:?}"),
         }
     }
-    assert!(rows.iter().any(|(_, has_pull_request)| !has_pull_request));
+    assert_eq!(without, 1);
 }
 
 #[test]
@@ -1225,7 +1238,7 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
 
     let commands = under(&hq, "Commands");
     assert_eq!(
-        commands[..13],
+        commands[..14],
         [
             "Filter: Inbox",
             "New workspace",
@@ -1234,6 +1247,7 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
             "Briefing",
             "Refresh",
             "New session",
+            "Go to a file",
             "Go to its session",
             "Open in my terminal",
             "Open Changes",
@@ -1265,7 +1279,8 @@ fn the_palette_has_what_every_feature_can_do_now_and_every_place() {
     typed(&mut hq, "next in the list");
     assert_eq!(under(&hq, "Commands"), ["Next in the list"]);
     typed(&mut hq, "every file");
-    assert_eq!(under(&hq, "Commands"), ["One file or every file"]);
+    let of_changes = ["One file or every file", "Only the new files or every one"];
+    assert_eq!(under(&hq, "Commands"), of_changes);
     let effects = press(&mut hq, "enter");
     assert_eq!(effects, [Effect::Keep(hq.settings())]);
     assert_eq!(hq.settings().change.scope, DiffScope::AllFiles);
@@ -1365,6 +1380,8 @@ fn display_options_open_in_the_palette_which_stays_open_while_i_change_them() {
             "Show",
             "Files at the side",
             "Files",
+            "Open a change on",
+            "Overview",
             "Code size"
         ]
     );
@@ -1406,7 +1423,14 @@ fn every_key_is_listed_by_what_it_is_about_and_only_while_that_is_open() {
     let of_the_questions = komrade_hq_questions::COMMANDS.iter().map(|it| it.keys);
     let of_the_stamps = komrade_hq_change::STAMPS.iter().map(|it| it.keys);
     let with_a_key = commands.chain(of_the_mail).chain(of_the_questions);
-    let with_a_key = with_a_key.chain(of_the_stamps);
+    let of_the_history = komrade_hq::undoing::COMMANDS.iter().map(|it| it.keys);
+    let of_the_overview = komrade_hq_change::overview::COMMANDS
+        .iter()
+        .map(|it| it.keys);
+    let with_a_key = with_a_key
+        .chain(of_the_stamps)
+        .chain(of_the_history)
+        .chain(of_the_overview);
     let with_a_key = with_a_key.filter(|it| !it.is_empty()).count();
     // ⌘1 to ⌘9 are no command each, and ⌘V is the one key of a terminal that the code has not. The four arrows have one
     // line together, those that move a tab and those that go to a pane.
@@ -1503,6 +1527,253 @@ fn a_field_on_the_code_that_i_leave_for_another_tab_a_new_shell_or_a_place_says_
         assert_eq!(hq.view().toasts.len(), 0, "{goes:?}");
         assert_ne!(hq.focus(), Focus::TextInPlace, "{goes:?}");
     }
+}
+
+#[test]
+fn r_and_v_are_asked_of_review_and_shown_once_it_says_so() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let mut review = fixtures::MadeUp::default();
+    let mut answered = |hq: &mut Hq, key: &str| {
+        let [effect @ Effect::MarkChange(_)] = &press(hq, key)[..] else {
+            panic!("{key} asks review for a mark");
+        };
+        let before = hq.view().side.marks.clone();
+        for input in review.answers(effect.clone(), morning()) {
+            hq.handle(input, morning());
+        }
+        let marks = |marks: &Option<MarksView>| marks.clone().expect("files that changed");
+        (marks(&before), marks(&hq.view().side.marks))
+    };
+
+    let (before, after) = answered(&mut hq, "v");
+    assert_eq!(after.viewed, before.viewed + 1);
+    let (before, after) = answered(&mut hq, "v");
+    assert_eq!(after.viewed, before.viewed - 1);
+
+    let (before, after) = answered(&mut hq, "r");
+    assert!(before.new.is_some(), "the fixtures have new files");
+    assert_eq!((after.new, after.note), (None, Some(MarksNote::NothingNew)));
+    assert_eq!(hq.view().toasts.len(), 0);
+
+    let not_there = NotMarked::NotAnswered {
+        reason: "no daemon answers".to_owned(),
+    };
+    hq.handle(Input::Marked(Err(not_there)), morning());
+    assert_eq!(hq.view().toasts.len(), 1);
+}
+
+#[test]
+fn the_history_takes_back_what_i_marked_and_what_i_wrote_in_turn_and_sets_it_again() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let stands = |hq: &Hq| {
+        let marks = hq.view().side.marks.clone().expect("files that changed");
+        (marks.viewed, marks.new, hq.view().stamps.not_sent)
+    };
+    let mut stood = vec![stands(&hq)];
+    keys(&mut hq, &["v"], morning(), made_up);
+    stood.push(stands(&hq));
+    mark(&mut hq, 3);
+    keys(&mut hq, &["w"], morning(), made_up);
+    stood.push(stands(&hq));
+    keys(&mut hq, &["escape", "r"], morning(), made_up);
+    stood.push(stands(&hq));
+    assert!(stood.windows(2).all(|it| it[0] != it[1]), "{stood:?}");
+
+    for stood in stood.iter().rev().skip(1) {
+        keys(&mut hq, &["cmd-z"], morning(), made_up);
+        assert_eq!(stands(&hq), *stood);
+    }
+    assert_eq!(hq.command_for("cmd-z"), None);
+    for stood in &stood[1..] {
+        keys(&mut hq, &["cmd-shift-z"], morning(), made_up);
+        assert_eq!(stands(&hq), *stood);
+    }
+    assert_eq!(hq.command_for("cmd-shift-z"), None);
+    assert_eq!(hq.view().toasts.len(), 0);
+}
+
+#[test]
+fn r_and_then_undo_brings_back_what_was_new_and_the_dot_of_the_card() {
+    let first = fixtures::snapshot();
+    let made_up = &mut fixtures::MadeUp {
+        inbox: komrade_hq_inbox::fixtures::InboxOfAStream::of(&first),
+        ..Default::default()
+    };
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let stands = |hq: &Hq| {
+        let view = hq.view();
+        let new = view.side.marks.as_ref().map(|it| it.new);
+        let tiles = view.inbox.groups.iter().flat_map(|it| it.tiles());
+        let selected = tiles.into_iter().find(|it| it.selected);
+        (new, selected.expect("the workspace I am in").dot)
+    };
+    let before = stands(&hq);
+    assert!(before.1.is_some());
+
+    // One key right after the other, and review answers both later.
+    let asked = press(&mut hq, "r");
+    assert_eq!(press(&mut hq, "cmd-z"), []);
+    for effect in asked {
+        for answer in made_up.answers(effect, morning()) {
+            does(&mut hq, answer, made_up);
+        }
+    }
+    assert_eq!(stands(&hq), before);
+    assert_eq!(hq.command_for("cmd-z"), None, "it was one step");
+
+    keys(&mut hq, &["cmd-shift-z"], morning(), made_up);
+    assert_eq!(stands(&hq), (Some(None), None), "nothing is new or unread");
+    keys(&mut hq, &["cmd-z"], morning(), made_up);
+    assert_eq!(stands(&hq), before);
+    assert_eq!(hq.view().toasts.len(), 0);
+}
+
+#[test]
+fn v_and_then_undo_at_once_takes_back_the_v() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let made_up = &mut fixtures::MadeUp::default();
+    let viewed = |hq: &Hq| hq.view().side.marks.as_ref().map(|it| it.viewed);
+    let before = viewed(&hq);
+    let asked = press(&mut hq, "v");
+    assert_eq!(press(&mut hq, "cmd-z"), [], "it waits for the answer");
+    let [Effect::MarkChange(_)] = &asked[..] else {
+        panic!("review is asked for a mark, and not {asked:?}");
+    };
+    for effect in asked {
+        for answer in made_up.answers(effect, morning()) {
+            does(&mut hq, answer, made_up);
+        }
+    }
+    assert_eq!(viewed(&hq), before);
+    assert_eq!(hq.command_for("cmd-z"), None);
+    assert!(hq.command_for("cmd-shift-z").is_some());
+}
+
+#[test]
+fn the_steps_about_a_change_go_when_it_leaves_the_inbox() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    keys(&mut hq, &["v"], morning(), made_up);
+    assert!(hq.command_for("cmd-z").is_some());
+    let StreamMessage::Snapshot(mut empty) = fixtures::snapshot() else {
+        panic!("it starts with a snapshot");
+    };
+    empty.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Resync(empty)), morning());
+    assert!(hq.command_for("cmd-z").is_some(), "it may be on its way");
+    hq.handle(
+        Input::TimePassed,
+        morning() + chrono::TimeDelta::seconds(10),
+    );
+    assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
+fn words_of_mine_on_a_change_that_left_are_handed_to_me_when_i_undo_what_i_did_with_them() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    mark(&mut hq, 3);
+    keys(&mut hq, &["c"], morning(), made_up);
+    let words = WrittenText::new("Is this right?");
+    let typed = ChangeCommand::WordsTyped { words };
+    does(&mut hq, Input::Command(Command::Change(typed)), made_up);
+    keys(&mut hq, &["enter"], morning(), made_up);
+    let StreamMessage::Snapshot(mut empty) = fixtures::snapshot() else {
+        panic!("it starts with a snapshot");
+    };
+    empty.state.groups.clear();
+    hq.handle(Input::Review(StreamMessage::Resync(empty)), morning());
+    hq.handle(
+        Input::TimePassed,
+        morning() + chrono::TimeDelta::seconds(10),
+    );
+
+    let asked = press(&mut hq, "cmd-z");
+    let [Effect::Draft(Write::Delete(gone))] = &asked[..] else {
+        panic!("review is asked, and not {asked:?}");
+    };
+    let refused = NotWritten::Refused(DraftError::UnknownChange {
+        repository: gone.repository.clone(),
+        branch: gone.branch.clone(),
+    });
+    hq.handle(Input::Drafted(Err(refused)), morning());
+
+    let toasts = hq.view().toasts;
+    let [toast] = toasts else {
+        panic!("one toast, and not {toasts:?}");
+    };
+    assert_eq!(toast.toast.title, "It was not taken back");
+    let Some(ToastButton::Copies(button)) = &toast.toast.button else {
+        panic!("it has my words");
+    };
+    assert_eq!(button.copies, "Is this right?");
+    assert_eq!(hq.command_for("cmd-z"), None);
+}
+
+#[test]
+fn the_made_up_review_refuses_to_put_a_stamp_back_in_both_ways() {
+    use komrade_hq_change::fixtures::{Desk, RestoringScene};
+    for (scene, has_copy) in [
+        (RestoringScene::NoFiles, false),
+        (RestoringScene::Refused, true),
+    ] {
+        let made_up = &mut fixtures::MadeUp {
+            desk: Desk::that_restores(scene),
+            ..Default::default()
+        };
+        let mut hq = over_the_fixtures();
+        open_changes(&mut hq);
+        let point = |column| CodePoint {
+            row: 12,
+            side: Side::Unified,
+            column,
+        };
+        let press = Press::Place;
+        let style = DiffStyle::Unified;
+        for command in [
+            ChangeCommand::LayOut { style },
+            ChangeCommand::Press {
+                at: point(11),
+                press,
+            },
+            ChangeCommand::Drag { to: point(19) },
+            ChangeCommand::Release,
+        ] {
+            does(&mut hq, Input::Command(Command::Change(command)), made_up);
+        }
+        keys(&mut hq, &["u", "cmd-z"], morning(), made_up);
+
+        let [toast] = hq.view().toasts else {
+            panic!("one toast says it");
+        };
+        assert_eq!(toast.toast.title, "It was not taken back");
+        assert_eq!(toast.toast.button.is_some(), has_copy);
+        assert_eq!(hq.command_for("cmd-z").is_some(), !has_copy);
+    }
+}
+
+#[test]
+fn a_marked_line_takes_r_for_its_stamp_and_leaves_v_to_the_file() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let in_changes = |command| Some(Command::Change(command));
+    assert_eq!(hq.command_for("r"), in_changes(ChangeCommand::MarkSeen));
+
+    mark(&mut hq, 3);
+
+    let kind = StampKind::Rename;
+    assert_eq!(
+        hq.command_for("r"),
+        in_changes(ChangeCommand::Stamp { kind })
+    );
+    assert_eq!(hq.command_for("v"), in_changes(ChangeCommand::ToggleViewed));
 }
 
 #[test]
@@ -2981,7 +3252,18 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
     assert_eq!(hq.view().front, Screen::Workspace);
     assert_eq!(hq.view().questions.waits, waits - 1);
     assert!(hq.view().questions.leaves.is_some());
-    keys(&mut hq, &["cmd-z"], noon(), made_up);
+    assert_eq!(
+        hq.command_for("cmd-shift-z"),
+        None,
+        "nothing was taken back"
+    );
+    keys(&mut hq, &["/"], noon(), made_up);
+    assert_eq!(hq.focus(), Focus::Text);
+    assert_eq!(hq.command_for("cmd-z"), None, "it is about what I type");
+    keys(&mut hq, &["escape", "cmd-k"], noon(), made_up);
+    let offers = under(&hq, "Commands");
+    assert!(offers.contains(&"Undo") && !offers.contains(&"Redo"));
+    keys(&mut hq, &["escape", "cmd-z"], noon(), made_up);
     assert_eq!(hq.view().questions.leaves, None);
     assert_eq!(hq.view().questions.waits, waits);
     assert_eq!(
@@ -2989,6 +3271,23 @@ fn an_answer_is_taken_back_from_a_workspace_and_from_no_terminal() {
         None,
         "nothing is left to take back"
     );
+}
+
+#[test]
+fn for_five_seconds_after_an_answer_left_the_key_says_that_it_is_too_late() {
+    let made_up = &mut fixtures::MadeUp::default();
+    let mut hq = at_the_questions(made_up);
+    keys(&mut hq, &["1", "escape", "escape"], noon(), made_up);
+    let left = noon() + LEAVES_AFTER;
+    hq.handle(Input::TimePassed, left);
+
+    keys(&mut hq, &["cmd-z"], left, made_up);
+
+    let toasts = hq.view().toasts.iter();
+    let toasts: Vec<_> = toasts.map(|it| it.toast.title.as_str()).collect();
+    assert_eq!(toasts, ["Too late, it has gone to the agent"]);
+    hq.handle(Input::TimePassed, left + komrade_hq_questions::TOO_LATE_FOR);
+    assert_eq!(hq.command_for("cmd-z"), None);
 }
 
 #[test]
@@ -3122,7 +3421,7 @@ fn what_may_be_sent_goes_out_again_once_the_daemon_is_heard_or_after_a_while() {
     assert_eq!(reply_of(&heard), first);
 
     comes_of(&mut hq, first.0, not_known());
-    let at = morning() + komrade_hq_replies::ASKS_AGAIN_AFTER;
+    let at = morning() + komrade_hq_mail::replies::ASKS_AGAIN_AFTER;
     assert!(hq.wakes_at().is_some_and(|it| it <= at));
     assert_eq!(reply_of(&hq.handle(Input::TimePassed, at)), first);
 }
@@ -3249,4 +3548,104 @@ fn the_mail_and_the_inbox_hear_which_factory_i_chose() {
 
     assert!(heard.contains(&Routed::Mail(MailInput::ListWithin(within.clone()))));
     assert!(heard.contains(&Routed::Inbox(InboxInput::ListWithin(within))));
+}
+
+/// The titles of the lines of the palette, each with what stands beside it.
+fn files_found(hq: &Hq) -> Vec<String> {
+    let lines = palette(hq).lines.iter();
+    lines
+        .map(|line| match line.beside.as_str() {
+            "" => line.title.clone(),
+            folder => format!("{folder} / {}", line.title),
+        })
+        .collect()
+}
+
+#[test]
+fn a_file_that_i_find_by_its_name_opens_in_changes_and_escape_leaves_me_where_i_was() {
+    let mut hq = over_the_fixtures();
+    press(&mut hq, "t");
+    let was = (hq.focus(), hq.view().tabs.front().cloned());
+    assert_eq!(was.0, Focus::Session);
+
+    press(&mut hq, "cmd-p");
+    assert_eq!(palette(&hq).page, Page::FILES);
+    typed(&mut hq, "stream server");
+    assert_eq!(files_found(&hq), ["gadgets_server/src / stream.rs"]);
+    typed(&mut hq, "nothing like it");
+    assert_eq!(files_found(&hq), [] as [&str; 0]);
+    assert_eq!(press(&mut hq, "enter"), []);
+    assert_eq!(hq.focus(), Focus::Menu, "it stays open");
+    press(&mut hq, "escape");
+    assert_eq!((hq.focus(), hq.view().tabs.front().cloned()), was);
+
+    press(&mut hq, "cmd-p");
+    typed(&mut hq, "stream server");
+    press(&mut hq, "enter");
+    assert_eq!(hq.view().palette, None);
+    assert_eq!(hq.view().tabs.front(), Some(&Tab::Changes));
+    assert_eq!(at(&hq), "gadgets_server/src/stream.rs");
+}
+
+#[test]
+fn a_file_that_did_not_change_is_found_beside_changes_and_selected_in_the_tree() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let was = at(&hq);
+    let open = hq.command_for("cmd-p").expect("a key of the palette");
+    let effects = hq.handle(Input::Command(open), morning());
+    let [Effect::FollowFiles { worktrees }] = &effects[..] else {
+        panic!("every file is asked for: {effects:?}");
+    };
+    assert_eq!(palette(&hq).note.as_deref(), Some("Reading the files…"));
+    let worktrees = worktrees.clone();
+    let said = fixtures::MadeUp::default().answers(Effect::FollowFiles { worktrees }, morning());
+    for said in said {
+        hq.handle(said, morning());
+    }
+    assert_eq!(palette(&hq).note, None);
+    assert_eq!(hq.view().side.listing, Listing::Changed, "nothing moved");
+
+    typed(&mut hq, "docs start");
+    assert_eq!(files_found(&hq), ["docs / start.md"]);
+    let enter = hq.command_for("enter").expect("a key of the palette");
+    let effects = hq.handle(Input::Command(enter), morning());
+    assert_eq!(effects, [], "the files are followed on as they are");
+    assert_eq!(hq.view().side.listing, Listing::Files);
+    let side = &hq.view().side;
+    let row = side.at.and_then(|at| side.tree.rows.get(at));
+    assert!(matches!(row, Some(TreeRow::Unchanged(file)) if file.name == "start.md"));
+    assert_eq!(at(&hq), was, "the code stays");
+}
+
+#[test]
+fn what_i_type_is_looked_for_among_every_file_at_once_and_escape_lets_go_of_them() {
+    let mut hq = over_the_fixtures();
+    open_changes(&mut hq);
+    let command = |hq: &mut Hq, key: &str| {
+        let command = hq.command_for(key).expect("the key runs a command");
+        hq.handle(Input::Command(command), morning())
+    };
+    let effects = command(&mut hq, "cmd-p");
+    let [Effect::FollowFiles { worktrees }] = &effects[..] else {
+        panic!("every file is asked for: {effects:?}");
+    };
+    let message = StreamMessage::Snapshot(Snapshot {
+        run: RunId::from_random_bits(1),
+        revision: Revision::new(1),
+        state: FileList::Listed {
+            paths: (1000..2000).map(|file| format!("{file}.rs")).collect(),
+            left_out: 0,
+        },
+    });
+    let (worktree, message) = (worktrees[0].clone(), Box::new(message));
+    hq.handle(Input::Files { worktree, message }, morning());
+    assert_eq!(palette(&hq).lines.len(), FOUND_AT_MOST);
+    assert!(palette(&hq).note.is_some(), "there are more");
+
+    typed(&mut hq, "1999");
+    assert_eq!(files_found(&hq), ["1999.rs"]);
+    let worktrees = Vec::new();
+    let follows_none = Effect::FollowFiles { worktrees };
+    assert_eq!(command(&mut hq, "escape"), [follows_none]);
 }

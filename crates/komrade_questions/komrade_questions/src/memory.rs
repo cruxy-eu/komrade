@@ -71,10 +71,6 @@ impl Held {
         over
     }
 
-    fn is_readable(&self, id: &QuestionId) -> bool {
-        !self.unreadable.contains(id)
-    }
-
     fn row(&self, over: &Over) -> LogRow {
         match &over.question.id {
             id if self.is_readable(id) => LogRow::Over(Box::new(over.clone())),
@@ -83,6 +79,10 @@ impl Held {
                 reason: "a test made it so".to_owned(),
             },
         }
+    }
+
+    fn is_readable(&self, id: &QuestionId) -> bool {
+        !self.unreadable.contains(id)
     }
 }
 
@@ -102,8 +102,11 @@ impl QuestionStore for MemoryQuestionStore {
         let open = open.filter(|it| matches!(it, KeptQuestion::Open { .. }));
         let (open, unreadable): (Vec<_>, Vec<_>) =
             open.partition(|it| held.is_readable(&it.question().id));
-        let log = held.log().into_iter().take(over);
-        let log = log.filter(|it| held.is_readable(&it.question.id));
+        let log = held.log().into_iter().enumerate();
+        let log = log.filter(|(at, it)| *at < over || it.has_a_change_to_tell());
+        let log = log
+            .map(|(_, it)| it)
+            .filter(|it| held.is_readable(&it.question.id));
         let log = log.map(|it| KeptQuestion::Over(it.clone()));
         Ok(LoadedQuestions {
             questions: open.into_iter().cloned().chain(log).collect(),
@@ -118,6 +121,14 @@ impl QuestionStore for MemoryQuestionStore {
         let id = question.question().id.clone();
         self.working()?.kept.insert(id, question.clone());
         Ok(())
+    }
+
+    async fn one(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
+        let held = self.working()?;
+        Ok(match held.kept.get(id) {
+            Some(KeptQuestion::Over(over)) => Some(held.row(over)),
+            Some(KeptQuestion::Open { .. }) | None => None,
+        })
     }
 
     async fn page(
@@ -135,14 +146,7 @@ impl QuestionStore for MemoryQuestionStore {
             },
         };
         let rows = log[from..].iter().take(most.saturating_add(1));
-        let rows = rows.map(|over| held.row(over)).collect();
-        Ok(Some(LogPage::first(most, rows)))
-    }
-
-    async fn over(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
-        let held = self.working()?;
-        let log = held.log();
-        let found = log.iter().find(|it| it.question.id == *id);
-        Ok(found.map(|over| held.row(over)))
+        let rows = rows.map(|it| held.row(it));
+        Ok(Some(LogPage::first(most, rows.collect())))
     }
 }
