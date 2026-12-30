@@ -1720,6 +1720,46 @@ fn nothing_that_i_wrote_and_no_code_is_in_what_is_logged() {
 }
 
 #[test]
+fn what_i_write_names_what_i_saw_and_an_older_client_names_nothing() {
+    let says = json!({ "stamp": "bad", "words": { "text": "why", "given": "typed" } });
+    for (name, saw) in [
+        (ChangeComment::NAME, says.clone()),
+        (DeleteComment::NAME, says.clone()),
+        (RestoreComment::NAME, json!({ "there": "nothing" })),
+        (
+            RestoreComment::NAME,
+            json!({ "there": "comment", "comment": 6, "says": says }),
+        ),
+    ] {
+        let mut json = draft_json(name);
+        for named in [false, true] {
+            if named {
+                json["saw"] = saw.clone();
+            }
+            let given = json.clone();
+            let written = match name {
+                ChangeComment::NAME => {
+                    let read: ChangeComment = serde_json::from_value(given).unwrap();
+                    assert_eq!(read.saw.is_some(), named);
+                    serde_json::to_value(OperationRequest::new(&read))
+                }
+                DeleteComment::NAME => {
+                    let read: DeleteComment = serde_json::from_value(given).unwrap();
+                    assert_eq!(read.saw.is_some(), named);
+                    serde_json::to_value(OperationRequest::new(&read))
+                }
+                _ => {
+                    let read: RestoreComment = serde_json::from_value(given).unwrap();
+                    assert_eq!(read.saw.is_some(), named);
+                    serde_json::to_value(OperationRequest::new(&read))
+                }
+            };
+            assert_eq!(written.unwrap(), json);
+        }
+    }
+}
+
+#[test]
 fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
     for (error, json) in [
         (DraftError::NotYours, json!({ "error": "not-yours" })),
@@ -1749,6 +1789,10 @@ fn why_nothing_was_done_with_my_comments_is_a_word_with_what_it_is_about() {
         (
             DraftError::IsAReply { comment: 4 },
             json!({ "error": "is-a-reply", "comment": 4 }),
+        ),
+        (
+            DraftError::SaysAnother { comment: 4 },
+            json!({ "error": "says-another", "comment": 4 }),
         ),
         (
             DraftError::ReplyWaits { comment: 4 },

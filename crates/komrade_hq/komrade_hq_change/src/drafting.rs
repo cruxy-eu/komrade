@@ -631,6 +631,7 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
                 words,
                 suggestion,
             },
+            saw: None,
         }))
     };
     let kind = comment.stamp.as_ref().map(|stamp| stamp.kind);
@@ -668,6 +669,7 @@ fn comes_with(change: &ChangeRef, it: &ThreadNow, does: &Does) -> Option<Step> {
             repository,
             branch,
             comment: number,
+            saw: None,
         })),
     }
 }

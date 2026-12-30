@@ -1056,12 +1056,12 @@ fn an_undo_of_a_mark_that_can_be_tried_again_says_so() {
         (2, MarkViewedError::NoFiles, true),
         (3, MarkViewedError::NoSuchFile { path }, false),
     ] {
-        window.state.handle(ChangeInput::Sets(Sends {
+        window.state.handle(ChangeInput::Sets(Box::new(Sends {
             step: StepId::new("marks", nth),
             goes: Goes::Back,
             operation: operation.clone(),
             other: other.clone(),
-        }));
+        })));
         let refused = NotMarked::NotViewed(why);
         let events = window.state.handle(ChangeInput::Marked(Err(refused)));
         let toast = events.iter().find_map(|event| match event {

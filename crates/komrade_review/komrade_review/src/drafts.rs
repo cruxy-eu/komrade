@@ -19,8 +19,8 @@ use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
     Caller, Changed, CommentError, CommentId, EndError, FileHash, FinishError, FinishedReview,
-    LastVerdict, NamedThread, NewComment, PlacedAt, Places, ReviewId, ReviewLog, ReviewText,
-    Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend, Verdict,
+    LastVerdict, NamedThread, NewComment, OnThePlace, PlacedAt, Places, ReviewId, ReviewLog,
+    ReviewText, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend, Verdict,
 };
 use crate::stamp::{Says, Words};
 use crate::vocabulary::{CommitId, DiffState, Timestamp};
@@ -41,13 +41,17 @@ pub enum DraftRequest {
     ChangeComment {
         comment: CommentId,
         says: Says,
+        /// What it said when I saw it, when the client names that.
+        saw: Option<Says>,
     },
     DeleteComment {
         comment: CommentId,
+        saw: Option<Says>,
     },
     /// Put back a thread that went, as it was.
     RestoreComment {
         thread: Box<Thread>,
+        saw: Option<OnThePlace>,
     },
     /// Say `words` under the comment of a thread that was sent.
     Reply {
@@ -1321,7 +1325,7 @@ impl Draft {
                 }
                 Ok(files_at(sides_for(place, file_of(files?, path)?)).collect())
             }
-            DraftRequest::RestoreComment { thread } => {
+            DraftRequest::RestoreComment { thread, .. } => {
                 Ok(files_at(paths_of(&thread.anchor, &patch_of(files?))).collect())
             }
             DraftRequest::TakeCommentsToSend { .. } => files.map(|_| BTreeSet::new()),
@@ -1384,20 +1388,21 @@ impl Draft {
                 let new = new_comment((files?, about.head), &path, place, says, read)?;
                 Ok(changed(log.add(new, places, now)))
             }
-            DraftRequest::RestoreComment { thread } => {
+            DraftRequest::RestoreComment { thread, saw } => {
                 let patch = patch_of(files?);
                 let sits = sits_in(&thread.anchor, thread.written_in, &patch, read);
                 let path = &thread.anchor.parts().path;
                 let sits = sits.ok_or_else(|| DraftError::FileNotRead { path: path.clone() })?;
-                let restored = log.restore(*thread, sits, places);
+                let restored = log.restore(*thread, sits, saw.as_ref(), places);
                 restored.map(changed).map_err(not_done)
             }
-            DraftRequest::ChangeComment { comment, says } => {
-                let done = log.change_comment(comment, says, places);
+            DraftRequest::ChangeComment { comment, says, saw } => {
+                let done = log.change_comment(comment, says, saw.as_ref(), places);
                 done.map(changed).map_err(not_done)
             }
-            DraftRequest::DeleteComment { comment } => {
-                let gone = log.delete(comment, places).map_err(not_done)?;
+            DraftRequest::DeleteComment { comment, saw } => {
+                let gone = log.delete(comment, saw.as_ref(), places);
+                let gone = gone.map_err(not_done)?;
                 Ok(DraftAnswer::Deleted(Box::new(gone)))
             }
             DraftRequest::Reply { thread, by, words } => {

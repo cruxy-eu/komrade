@@ -332,6 +332,13 @@ impl Says {
         self.stamp().map(|stamp| stamp.kind)
     }
 
+    /// Whether both say the same, also when the sentence of the stamp was another one then.
+    pub(crate) fn is_same_as(&self, other: &Self) -> bool {
+        self.kind() == other.kind()
+            && self.words() == other.words()
+            && self.suggestion() == other.suggestion()
+    }
+
     /// What this says, and of what it does not say, what `other` does. A stamp and a suggestion take the place of each other.
     pub(crate) fn or_else(self, other: &Self) -> Self {
         match self {

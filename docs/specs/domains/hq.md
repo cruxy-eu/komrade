@@ -1926,6 +1926,8 @@ Undo reverses what I set, and never what happened.
   A daemon that does not answer refuses nothing, and neither does a stamp that is on its way, so the step stays then.
 - **An undo never loses my words.**
   When a step that has some goes because it was refused, its toast has their first line over "Copy my words", and nothing that is said later takes its place.
+- **An undo takes nothing away that another window wrote.**
+  When my stamp has other words since, or another one stands where mine would come back, the undo or the redo is refused and changes nothing.
 - **A gesture that changed nothing leaves no step.**
   Marking read what was read is one.
 - **Whatever new I set ends what could be redone**, also while a redo waits for its answer: without one it cannot be tried again then.

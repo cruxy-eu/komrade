@@ -541,7 +541,9 @@ impl Stamping {
                         // Those of the other one went with what is not there any more.
                         let not_there = match &why {
                             NotWritten::Refused(
-                                DraftError::UnknownChange { .. } | DraftError::NoSuchComment { .. },
+                                DraftError::UnknownChange { .. }
+                                | DraftError::NoSuchComment { .. }
+                                | DraftError::SaysAnother { .. },
                             ) => other.words(),
                             NotWritten::Refused(_) | NotWritten::NotAnswered { .. } => None,
                         };
