@@ -466,7 +466,7 @@ fn about_workspace(actor: Option<Actor>, workspace: &Workspace, kind: Kind) -> H
     Happened {
         actor,
         subject: Some(Subject::Workspace {
-            address: workspace.address.clone(),
+            address: workspace.parts().address.clone(),
         }),
         kind,
     }

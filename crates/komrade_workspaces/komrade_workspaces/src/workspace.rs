@@ -13,8 +13,17 @@ use crate::workspaces::End;
 /// One directory on one machine for one piece of work.
 ///
 /// Which branch is checked out in it is found, and never kept.
+///
+/// Only its own methods change it. What it is made of is read through [`parts`](Self::parts).
+#[ddd::aggregate]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Workspace {
+    pub(crate) parts: WorkspaceParts,
+}
+
+/// Everything of a [`Workspace`], for whoever reads one or [makes one again](Workspace::from_parts).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceParts {
     /// When its removal was asked for, and what is to be cleaned up before it is gone.
     pub metadata: ObjectMeta,
     /// Its identity: its project, its folders and its name. It never changes, and is never used again.
@@ -45,25 +54,6 @@ pub struct Workspace {
     pub archived_at: Option<DateTime<Utc>>,
     /// What its machine began and did not finish. None once its worktrees were all made, and once they were all
     /// removed: one that is missing then was not cut off, and one that is there then is somebody's.
-    pub unfinished: Option<Unfinished>,
-}
-
-/// Everything of a [`Workspace`] as a store kept it, for [`Workspace::from_parts`]. Each field is the one of that name.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceParts {
-    pub metadata: ObjectMeta,
-    pub address: WorkspaceAddress,
-    pub placed_at: Option<DateTime<Utc>>,
-    pub machine: MachineName,
-    pub directory: WorkspaceDir,
-    pub layout: Layout,
-    pub title: String,
-    pub prompt: Option<String>,
-    pub placement: Placement,
-    pub parent: Option<WorkspaceAddress>,
-    pub first_session: Option<FirstSession>,
-    pub repositories: Vec<WorkspaceRepository>,
-    pub archived_at: Option<DateTime<Utc>>,
     pub unfinished: Option<Unfinished>,
 }
 
@@ -131,40 +121,18 @@ impl Workspace {
     ///
     /// [`WorkspaceError`] when what was kept breaks an invariant of a workspace.
     pub fn from_parts(parts: WorkspaceParts) -> Result<Self, WorkspaceError> {
-        let WorkspaceParts {
-            metadata,
-            address,
-            placed_at,
-            machine,
-            directory,
-            layout,
-            title,
-            prompt,
-            placement,
-            parent,
-            first_session,
-            repositories,
-            archived_at,
-            unfinished,
-        } = parts;
-        let touched: Vec<_> = repositories.iter().map(|it| &it.repository).collect();
+        let touched: Vec<_> = parts.repositories.iter().map(|it| &it.repository).collect();
         fit_together(&touched)?;
-        Ok(Self {
-            metadata,
-            address,
-            placed_at,
-            machine,
-            directory,
-            layout,
-            title,
-            prompt,
-            placement,
-            parent,
-            first_session,
-            repositories,
-            archived_at,
-            unfinished,
-        })
+        Ok(Self { parts })
+    }
+
+    /// Everything of it, to be read.
+    pub fn parts(&self) -> &WorkspaceParts {
+        &self.parts
+    }
+
+    pub fn into_parts(self) -> WorkspaceParts {
+        self.parts
     }
 
     /// The metadata of a workspace that has worktrees.
@@ -177,11 +145,12 @@ impl Workspace {
     /// Where its worktrees are on a machine on which its project is at `project`: its directory itself, or one in
     /// it for each repository, as its layout says.
     pub fn worktrees(&self, project: &Path) -> Vec<PathBuf> {
-        let directory = self.directory.below(project);
+        let directory = self.parts.directory.below(project);
         if !self.has_directory_above() {
             return vec![directory];
         }
-        self.repositories
+        self.parts
+            .repositories
             .iter()
             .map(|touched| directory.join(touched.repository.name()))
             .collect()
@@ -189,20 +158,21 @@ impl Workspace {
 
     /// Whether it has a worktree of `repository`, or is to have one.
     pub fn touches(&self, repository: &Repository) -> bool {
-        self.repositories
+        self.parts
+            .repositories
             .iter()
             .any(|touched| touched.repository == *repository)
     }
 
     /// Whether `repository` can join the ones that it touches.
     pub(crate) fn has_room_for(&self, repository: &Repository) -> Result<(), WorkspaceError> {
-        let mut touched = self.repositories.iter();
+        let mut touched = self.parts.repositories.iter();
         touched.try_for_each(|it| fits_beside(&it.repository, repository))
     }
 
     /// It got its place `at` that moment.
     pub(crate) fn place(&mut self, at: DateTime<Utc>) {
-        self.placed_at = Some(at);
+        self.parts.placed_at = Some(at);
     }
 
     /// `joins` is a repository of it from now on, and its worktree is being made.
@@ -212,52 +182,57 @@ impl Workspace {
     /// [`WorkspaceError`] when it [has no room](Self::has_room_for) for that, and then nothing changed.
     pub(crate) fn add(&mut self, joins: WorkspaceRepository) -> Result<(), WorkspaceError> {
         self.has_room_for(&joins.repository)?;
-        self.unfinished = Some(Unfinished::Adding {
+        self.parts.unfinished = Some(Unfinished::Adding {
             repository: joins.repository.clone(),
         });
-        self.repositories.push(joins);
+        self.parts.repositories.push(joins);
         Ok(())
     }
 
     /// The worktree of `repository`, which was joining, was not made, and nothing of it is left.
     pub(crate) fn leave_out(&mut self, repository: &Repository) {
-        self.unfinished = None;
-        self.repositories.retain(|it| it.repository != *repository);
+        self.parts.unfinished = None;
+        self.parts
+            .repositories
+            .retain(|it| it.repository != *repository);
     }
 
     /// Every worktree that was being made is there.
     pub(crate) fn worktrees_made(&mut self) {
-        self.unfinished = None;
+        self.parts.unfinished = None;
     }
 
     pub(crate) fn rename(&mut self, title: String) {
-        self.title = title;
+        self.parts.title = title;
     }
 
     /// The workspace that it was started from is removed.
     pub(crate) fn parent_removed(&mut self) {
-        self.parent = None;
+        self.parts.parent = None;
     }
 
     /// It is archived or removed, as `how` says, before anything of it goes. Of an end that is tried again, the first
     /// moment stays.
     pub(crate) fn end(&mut self, how: End, if_work_is_lost: IfWorkIsLost, now: DateTime<Utc>) {
         if self.may_have_worktrees() {
-            self.unfinished = Some(Unfinished::Ending { if_work_is_lost });
+            self.parts.unfinished = Some(Unfinished::Ending { if_work_is_lost });
         }
         match how {
             End::Archive => {
-                self.archived_at.get_or_insert(now);
+                self.parts.archived_at.get_or_insert(now);
             }
-            End::Remove => self.metadata.delete(now),
+            End::Remove => self.parts.metadata.delete(now),
         }
     }
 
     /// Its worktrees went, as it ends.
     pub(crate) fn worktrees_removed(&mut self, how: End) {
         match how {
-            End::Archive => self.unfinished = None,
-            End::Remove => self.metadata.remove_finalizer(&Finalizer::new(WORKTREES)),
+            End::Archive => self.parts.unfinished = None,
+            End::Remove => self
+                .parts
+                .metadata
+                .remove_finalizer(&Finalizer::new(WORKTREES)),
         }
     }
 
@@ -266,13 +241,13 @@ impl Workspace {
         let lose_it = Unfinished::Ending {
             if_work_is_lost: IfWorkIsLost::LoseIt,
         };
-        self.unfinished == Some(lose_it)
+        self.parts.unfinished == Some(lose_it)
     }
 
     /// The same, whose work may not be lost: agreeing to that counts for one try.
     pub(crate) fn losing_no_more(mut self) -> Self {
         if self.may_lose_work() {
-            self.unfinished = Some(Unfinished::Ending {
+            self.parts.unfinished = Some(Unfinished::Ending {
                 if_work_is_lost: IfWorkIsLost::Refuse,
             });
         }
@@ -281,22 +256,23 @@ impl Workspace {
 
     /// The same, which goes or stays as `other` does. It may have another title by now.
     pub(crate) fn ending_as(mut self, other: &Self) -> Self {
-        self.metadata = other.metadata.clone();
-        self.archived_at = other.archived_at;
-        self.unfinished = other.unfinished.clone();
+        self.parts.metadata = other.parts.metadata.clone();
+        self.parts.archived_at = other.parts.archived_at;
+        self.parts.unfinished = other.parts.unfinished.clone();
         self
     }
 
     /// Whether its worktrees are to go, and that was not finished.
     pub fn is_ending(&self) -> bool {
-        self.metadata.is_deleted() || matches!(self.unfinished, Some(Unfinished::Ending { .. }))
+        self.parts.metadata.is_deleted()
+            || matches!(self.parts.unfinished, Some(Unfinished::Ending { .. }))
     }
 
     /// How it ends, when its worktrees are to go.
     pub fn how_it_ends(&self) -> Option<End> {
         if !self.is_ending() {
             None
-        } else if self.archived_at.is_some() && !self.metadata.is_deleted() {
+        } else if self.parts.archived_at.is_some() && !self.parts.metadata.is_deleted() {
             Some(End::Archive)
         } else {
             Some(End::Remove)
@@ -306,12 +282,12 @@ impl Workspace {
     /// Whether there can be worktrees of it. Once it was archived there are none, and one that is made at their place
     /// since is somebody's.
     pub fn may_have_worktrees(&self) -> bool {
-        self.archived_at.is_none() || self.unfinished.is_some()
+        self.parts.archived_at.is_none() || self.parts.unfinished.is_some()
     }
 
     /// Whether its directory holds a worktree for each of its repositories, and is none itself.
     pub fn has_directory_above(&self) -> bool {
-        self.layout == Layout::HoldsWorktrees
+        self.parts.layout == Layout::HoldsWorktrees
     }
 }
 

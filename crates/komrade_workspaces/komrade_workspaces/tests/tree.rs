@@ -554,7 +554,7 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         [Output::Answer {
             id: ID,
             answer: Answer::Adopted(Err(AdoptError::NameTaken {
-                workspace: archived.address.clone(),
+                workspace: archived.parts().address.clone(),
             })),
         }]
     );
@@ -566,10 +566,10 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
     let [Output::Save { workspace, .. }] = saving.as_slice() else {
         panic!("not kept: {saving:?}");
     };
-    assert_eq!(workspace.unfinished, None);
+    assert_eq!(workspace.parts().unfinished, None);
     let vacates = Output::Vacate {
         id: ID,
-        workspace: archived.address,
+        workspace: archived.into_parts().address,
         premises: Premises::default(),
         agreed: BTreeSet::new(),
         caller: None,

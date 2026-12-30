@@ -313,11 +313,11 @@ impl Workspaces {
         taken: &Taken,
     ) -> Result<Proposals, StartWorkspaceError> {
         let (_, workspaces, _) = self.loaded_project(&asked.project)?;
-        let is_there = |workspace: &&Workspace| workspace.archived_at.is_none();
+        let is_there = |workspace: &&Workspace| workspace.parts().archived_at.is_none();
         let branches = branches_of(asked, clones, taken);
         let mut proposals = Vec::new();
         let alike = alike(asked, workspaces.values()).map(|it| Proposal::Open {
-            workspace: it.address.clone(),
+            workspace: it.parts().address.clone(),
             branch: None,
         });
         // With a name or a branch that I set, what else my words may mean is nothing I ask for, but for an item: the name
@@ -367,7 +367,7 @@ impl Workspaces {
         }
         if let Some(workspace) = of_name {
             let there = Proposal::Open {
-                workspace: workspace.address.clone(),
+                workspace: workspace.parts().address.clone(),
                 branch: None,
             };
             if !proposals.iter().any(|other| other.is_same_as(&there)) {
@@ -487,7 +487,10 @@ impl Workspaces {
             .values()
             .map(|url| url.repository().clone())
             .collect();
-        let stands = made.worktrees.iter().zip(&made.workspace.repositories);
+        let stands = made
+            .worktrees
+            .iter()
+            .zip(&made.workspace.parts().repositories);
         let stands = stands
             .filter(|(_, of)| !to_clone.contains(&of.repository))
             .filter_map(|(it, of)| match is_fetched {
@@ -504,7 +507,7 @@ impl Workspaces {
             stands,
             to_clone,
             repositories: repositories_of(&made),
-            workspace: made.address,
+            workspace: made.into_parts().address,
             branch: branch.clone(),
         })
     }
@@ -532,12 +535,15 @@ impl Workspaces {
         } else {
             self.named(starting, taken)?
         };
-        let starts_from = made.worktrees.iter().zip(&made.workspace.repositories);
+        let starts_from = made
+            .worktrees
+            .iter()
+            .zip(&made.workspace.parts().repositories);
         let starts_from = starts_from
             .filter_map(|(it, of)| branch_in(&of.repository, of.base.as_ref()?, &it.clone, taken))
             .collect();
         let made = made.workspace;
-        let branches = made.repositories.first().map(|it| &it.branches);
+        let branches = made.parts().repositories.first().map(|it| &it.branches);
         let branch = branches.and_then(|branches| branches.first()).cloned();
         Ok(Proposal::New {
             starts_from,
@@ -546,7 +552,7 @@ impl Workspaces {
                 .values()
                 .map(|url| url.repository().clone())
                 .collect(),
-            workspace: made.address,
+            workspace: made.into_parts().address,
             branch: branch.unwrap_or_else(|| read.branch.clone()),
         })
     }
@@ -614,9 +620,10 @@ pub(super) fn alike<'a>(
 ) -> impl Iterator<Item = &'a Workspace> {
     let words = words_of(&asked.input);
     workspaces
-        .filter(|it| it.archived_at.is_none())
+        .filter(|it| it.parts().archived_at.is_none())
         .filter(move |it| {
-            has_every(it.address.name.as_str(), &words) || has_every(&it.title, &words)
+            has_every(it.parts().address.name.as_str(), &words)
+                || has_every(&it.parts().title, &words)
         })
 }
 
@@ -657,7 +664,7 @@ fn branch_in(
 }
 
 fn repositories_of(workspace: &Workspace) -> Vec<Repository> {
-    let touched = workspace.repositories.iter();
+    let touched = workspace.parts().repositories.iter();
     touched.map(|it| it.repository.clone()).collect()
 }
 

@@ -115,8 +115,8 @@ impl WorkspaceStore for SqliteWorkspaceStore {
                 "INSERT INTO workspaces (address, project, root) VALUES (?1, ?2, ?3) \
                  ON CONFLICT(address) DO UPDATE SET root = excluded.root",
                 [
-                    workspace.address.to_string(),
-                    workspace.address.project.to_string(),
+                    workspace.parts().address.to_string(),
+                    workspace.parts().address.project.to_string(),
                     root,
                 ],
             )
