@@ -3468,7 +3468,7 @@ mod tests {
                         author: "mira".into(),
                         draft: false,
                         head_commit: said.head_commit.clone(),
-                        checks: Checks::default(),
+                        checks: Some(Checks::default()),
                         updated_at: said.at,
                         url: "https://example.com/104".into(),
                         concern: None,
