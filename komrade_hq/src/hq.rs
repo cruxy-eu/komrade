@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use chrono::TimeDelta;
 use komrade_control_api::StreamMessage;
+use komrade_hq_change::ring::RingInput;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMessage, ChangeState,
     ChangeView, FileTree, FilesMessage, NotRead, NotWritten, SideView, StampsView, Subject,
@@ -1135,6 +1136,11 @@ impl Hq {
         if time_passed && let Some(left) = self.fronts.time_passed(now) {
             effects.push(Effect::KeepInFront(left));
         }
+        if self.change.stamps().ring.is_some() && !self.is_at_the_code() {
+            let close = ChangeCommand::Ring(RingInput::Close);
+            let close = Routed::Change(ChangeInput::Command(close));
+            self.take(close, now, &mut effects);
+        }
         self.show_the_palette();
         // I may be at a session again, where a second one would be typed.
         if enters && self.shell.front() == Screen::Workspace {
@@ -1742,14 +1748,24 @@ impl Hq {
 
     /// What `key` does to the stamps on the code that is in front of me, while its letters are theirs.
     fn of_a_stamp(&self, key: &str) -> Option<Command> {
-        let is_at_the_code = self.shell.front() == Screen::Workspace
-            && self.palette.is_none()
-            && !matches!(self.shell.over(), Over::Dialog);
-        let command = is_at_the_code.then(|| {
+        let is_there = self.nothing_is_over_the_workspace();
+        let command = is_there.then(|| {
             let focus = self.shell.focus();
             self.change.first_command_for(key, focus)
         });
         command.flatten().map(Command::Change)
+    }
+
+    fn nothing_is_over_the_workspace(&self) -> bool {
+        self.shell.front() == Screen::Workspace
+            && self.palette.is_none()
+            && !matches!(self.shell.over(), Over::Dialog)
+    }
+
+    /// Whether the code is in front of me and has the keys, so that a ring over it is what I am at.
+    fn is_at_the_code(&self) -> bool {
+        let nothing_else = matches!(self.shell.over(), Over::Nothing);
+        nothing_else && self.nothing_is_over_the_workspace() && self.shell.focus() == Focus::Tab
     }
 
     /// What `key` does in the table of keys.

@@ -18,10 +18,11 @@ use crate::list::{
     self, Agents, ListAt, ListRow, ListWords, Listed, OnChange, Picked, StampList, StampedFile,
     StampsView, Toward,
 };
+use crate::ring::{Comes, Opens, Ring, RingInput};
 use crate::selection::Selection;
 use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
-use crate::state::ChangeEvent;
+use crate::state::{ChangeCommand, ChangeEvent};
 use crate::view::{Acted, Code, FilesView, WordsField};
 use crate::words::{self, Named};
 
@@ -52,6 +53,7 @@ pub(crate) struct Stamping {
     hold_up: BTreeMap<ChangeRef, HoldsUp>,
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
+    ring: Option<RingAt>,
 }
 
 /// A comment whose file could not be read, so nothing of its change was sent.
@@ -61,6 +63,22 @@ struct HoldsUp {
     row: RowId,
     /// Its number.
     comment: u32,
+}
+
+/// The ring of the stamps, and what it is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RingAt {
+    ring: Ring,
+    about: RingAbout,
+}
+
+/// What the ring is about.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RingAbout {
+    /// What I selected, or the marked line.
+    Code(Selection),
+    /// A row of the list.
+    Thread { change: ChangeRef, thread: u32 },
 }
 
 /// What I selected, or the marked line, as a stamp would be on it.
@@ -148,12 +166,21 @@ impl Stamping {
         }
     }
 
-    /// Does `does` at what I selected, or at the marked line, and brings that in sight.
+    /// Does `does` at what I selected, or at the marked line, and brings that in sight. While the ring is about a row of the
+    /// list, it does that there.
     pub(crate) fn draft(
         &mut self,
         there: Result<There, NoPlace>,
         does: Does,
     ) -> Option<ChangeEvent> {
+        if let Some((change, thread)) = self.row_of_the_ring() {
+            self.drafting.push(Intent::With {
+                change,
+                thread,
+                does,
+            });
+            return None;
+        }
         match there {
             Ok(There { at, rows, .. }) => {
                 self.acts_on(rows.start);
@@ -173,6 +200,9 @@ impl Stamping {
     /// Opens the field for my words on what I selected, or on the marked line, with the ones that are there.
     /// While one is open it stays, with what I typed: the palette offers this then too.
     pub(crate) fn write_words(&mut self, there: Result<There, NoPlace>) -> Option<ChangeEvent> {
+        if self.row_of_the_ring().is_some() {
+            return self.write_in_the_list();
+        }
         if self.writing.is_some() {
             return None;
         }
@@ -295,6 +325,102 @@ impl Stamping {
         };
         let it = self.thread(change, *thread);
         it.is_some_and(|it| it.thread.stands == Stands::NotSent)
+    }
+
+    /// Voice is not built, so the window says that.
+    pub(crate) fn speak(&mut self) -> ChangeEvent {
+        self.ring = None;
+        ChangeEvent::Say(Toast {
+            about: about_the_stamps(),
+            tone: ToastTone::Warning,
+            title: words::NO_VOICE.to_owned(),
+            reason: words::WRITE_THEM.to_owned(),
+            button: None,
+        })
+    }
+
+    pub(crate) fn has_a_ring(&self) -> bool {
+        self.ring.is_some()
+    }
+
+    /// Opens the ring about `about`.
+    pub(crate) fn open_ring(&mut self, opens: Opens, about: RingAbout) {
+        self.ring = Some(RingAt {
+            ring: Ring::new(opens),
+            about,
+        });
+    }
+
+    /// Closes the ring, and does nothing.
+    pub(crate) fn close_the_ring(&mut self) {
+        self.ring = None;
+    }
+
+    /// Goes to the row of `thread` in the list, for a ring about it. One that was sent, or is on its way, has none: its stamp
+    /// does not change.
+    pub(crate) fn row_for_a_ring(&mut self, change: ChangeRef, thread: u32) -> Option<RingAbout> {
+        self.changes_its_stamp(&change, thread).then(|| {
+            self.be_at(ListAt::Thread {
+                change: change.clone(),
+                thread,
+            });
+            RingAbout::Thread { change, thread }
+        })
+    }
+
+    fn changes_its_stamp(&self, change: &ChangeRef, thread: u32) -> bool {
+        let it = self.thread(change, thread);
+        it.is_some_and(|it| it.thread.stands == Stands::NotSent)
+    }
+
+    /// Closes the ring, and says which row of the list it was about.
+    fn row_of_the_ring(&mut self) -> Option<(ChangeRef, u32)> {
+        match self.ring.take()?.about {
+            RingAbout::Code(_) => None,
+            RingAbout::Thread { change, thread } => Some((change, thread)),
+        }
+    }
+
+    /// Takes in what happened to the ring. The answer is what I chose in it, as its letter does it, and the ring stays until
+    /// that is done: it knows what that is about.
+    pub(crate) fn in_the_ring(&mut self, input: RingInput) -> Option<ChangeCommand> {
+        match self.ring.as_mut()?.ring.handle(input) {
+            Comes::Stays => None,
+            Comes::Closes => {
+                self.ring = None;
+                None
+            }
+            Comes::Chose(chosen) => Some(chosen.command()),
+        }
+    }
+
+    /// The ring goes along with what it is about, and closes when that ends or is another one. `selection` is what I
+    /// selected, while Changes is in front.
+    pub(crate) fn follow_the_ring(&mut self, selection: Option<Selection>, moved_by: MovedBy) {
+        let Some(RingAt { ring, about }) = self.ring.take() else {
+            return;
+        };
+        let about = match about {
+            RingAbout::Code(before) => {
+                let stays = |it: &Selection| match moved_by {
+                    MovedBy::Me => *it == before,
+                    MovedBy::TheFiles => true,
+                };
+                // The list comes over the code.
+                let selection = selection.filter(|_| self.listed.is_none());
+                selection.filter(stays).map(RingAbout::Code)
+            }
+            RingAbout::Thread { change, thread } => {
+                let at = ListAt::Thread { change, thread };
+                let is_here = self.at_in_the_list() == Some(&at);
+                let ListAt::Thread { change, thread } = at else {
+                    return;
+                };
+                let stays = is_here && self.changes_its_stamp(&change, thread);
+                stays.then_some(RingAbout::Thread { change, thread })
+            }
+        };
+        self.ring = about.map(|about| RingAt { ring, about });
     }
 
     /// Asks review for the next thing that I did, while I see `seen`. `head_of` says the head that the files of a change
@@ -704,7 +830,10 @@ impl Stamping {
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);
         let sessions = agents.map_or(&[][..], |it| it.sessions.as_slice());
-        let mut said = StampsView::default();
+        let mut said = StampsView {
+            ring: self.ring.as_ref().map(|it| it.ring),
+            ..StampsView::default()
+        };
         let mut can_send = false;
         for on in &on_changes {
             let Threads::Ready { threads } = on.threads else {

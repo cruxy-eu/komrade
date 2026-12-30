@@ -9,6 +9,7 @@ mod diff;
 mod files;
 mod head;
 mod list;
+mod ring;
 mod stamps;
 
 use std::cell::{Cell, RefCell};
@@ -331,6 +332,7 @@ impl ChangePane {
         self.show(view);
         self.paint(view, theme);
         let stream = head.map_or(Connection::Connecting, |head| streams.of(&head.change));
+        let ring = stamps.ring.map(|it| ring::over_the_window(it, theme, run));
         let body = match view {
             ChangeView::Files(changed) => {
                 let width = self.code.0.borrow().base_handle.bounds().size.width;
@@ -393,7 +395,10 @@ impl ChangePane {
             .flex_col()
             .child(head::head(head, view, stamps, theme, run))
             .child(body)
-            .children(list.map(|list| list::list(list, &self.field, &self.list, theme, run)))
+            .children(
+                list.map(|list| list::list(list, &self.field, &self.list, &self.mouse, theme, run)),
+            )
+            .children(ring)
     }
 
     /// The files at the side, `width` wide. When I am at another file than before, the tree scrolls to it. The tree of

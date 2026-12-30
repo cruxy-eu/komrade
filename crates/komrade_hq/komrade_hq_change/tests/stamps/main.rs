@@ -6,9 +6,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use komrade_control_api::StreamMessage;
 use komrade_hq_change::fixtures::{self, Desk};
+use komrade_hq_change::ring::{Opens, RingInput, Way, WindowPoint};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ChangeMessage, ChangeOptions, ChangeState, ChangeView,
-    CodePoint, DiffScope, DiffStyle, FilesView, NotWritten, Press, Side, Subject, Write,
+    CodePoint, DiffScope, DiffStyle, FilesView, NotWritten, Press, RingOn, Side, Subject, Write,
 };
 use komrade_hq_shell::{ChangeRef, FilePath, Focus, RowId, SelectedBy, Toast, ToastButton};
 use komrade_review_api::{
@@ -1065,4 +1066,178 @@ fn each_made_up_stamp_is_on_code_that_the_window_shows() {
             assert!(files.selection.is_some(), "{number} in {style:?}");
         }
     }
+}
+
+/// The right button goes down on `on`.
+fn opens(hq: &mut Desktop, on: RingOn) {
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    assert_eq!(hq.run(ChangeCommand::OpenRing { on, opens }), []);
+}
+
+/// So far to the right and down from where the ring was opened.
+fn spot(x: i32, y: i32) -> WindowPoint {
+    WindowPoint::new(700 + x, 400 + y)
+}
+
+fn lets_go(hq: &mut Desktop, x: i32, y: i32) -> Vec<ChangeEvent> {
+    let at = spot(x, y);
+    let events = hq.run(ChangeCommand::Ring(RingInput::Released { at }));
+    hq.answered(events)
+}
+
+#[test]
+fn every_way_of_the_ring_does_what_its_letter_does() {
+    for (way, letter) in Way::ALL.into_iter().zip("wtkrbodm".chars()) {
+        let mut by_letter = Desktop::in_one_column();
+        by_letter.clicks(unified(3, 7));
+        let expected = by_letter.key(&letter.to_string());
+        assert!(added_at(&expected).is_some(), "{letter}");
+
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(3, 7)));
+        let (across, down) = way.direction();
+        let (x, y) = ((across * 60.) as i32, (down * 60.) as i32);
+        assert_eq!(lets_go(&mut hq, x, y), expected, "{letter}");
+        assert_eq!(hq.change.stamps().ring, None);
+        assert!(hq.files().selection.is_some(), "the mark stays");
+    }
+}
+
+#[test]
+fn what_is_in_the_row_does_what_its_letter_does() {
+    for (letter, x) in [("p", -63), ("u", -21), ("c", 21), ("v", 63)] {
+        let mut by_letter = Desktop::in_one_column();
+        opens(&mut by_letter, RingOn::Code(unified(3, 7)));
+        let expected = by_letter.key(letter);
+        assert_eq!(by_letter.change.stamps().ring, None);
+
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(3, 7)));
+        assert_eq!(lets_go(&mut hq, 0, 0), []);
+        let at = spot(x, 133);
+        let clicked = hq.run(ChangeCommand::Ring(RingInput::Clicked { at }));
+        assert_eq!(hq.answered(clicked), expected, "{letter}");
+        assert_eq!(hq.change.stamps().ring, None);
+    }
+}
+
+#[test]
+fn v_says_that_voice_is_not_there_and_means_nothing_else_only_with_the_ring() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 7));
+    assert_eq!(hq.change.first_command_for("v", Focus::Tab), None);
+    opens(&mut hq, RingOn::Code(unified(3, 7)));
+    let events = hq.key("v");
+    let toast = said(&events).expect("a toast");
+    assert_eq!(toast.title, "Voice is not there yet");
+}
+
+#[test]
+fn the_ring_is_about_the_selection_when_i_press_on_that_and_else_about_the_line() {
+    let mut hq = Desktop::in_one_column();
+    hq.selects(unified(3, 8), unified(3, 16));
+    let selected = hq.files().selection;
+    opens(&mut hq, RingOn::Code(unified(3, 10)));
+    assert_eq!(hq.files().selection, selected);
+    lets_go(&mut hq, 0, 0);
+    hq.run(ChangeCommand::Ring(RingInput::Close));
+    assert_eq!(hq.files().selection, selected, "nothing was changed");
+
+    opens(&mut hq, RingOn::Code(unified(3, 20)));
+    let marked = hq.files().selection.expect("the line is marked");
+    assert!(marked.is_empty());
+    assert_eq!(marked.rows(), 3..4);
+}
+
+#[test]
+fn any_other_key_closes_the_ring_and_does_nothing_else() {
+    for key in ["escape", "j", "x", "cmd-shift-d", "enter"] {
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(3, 7)));
+        assert!(hq.change.stamps().ring.is_some());
+        assert_eq!(hq.key(key), [], "{key}");
+        assert_eq!(hq.change.stamps().ring, None);
+        assert!(hq.files().selection.is_some(), "the mark stays");
+    }
+}
+
+#[test]
+fn the_ring_closes_when_what_it_is_about_ends() {
+    let mut hq = Desktop::in_one_column();
+    opens(&mut hq, RingOn::Code(unified(3, 7)));
+    hq.run(ChangeCommand::ToggleLayout);
+    assert_eq!(hq.change.stamps().ring, None);
+    assert_eq!(lets_go(&mut hq, 60, 0), [], "and sets nothing any more");
+}
+
+#[test]
+fn a_push_closes_the_ring_only_when_it_changes_what_that_is_about() {
+    let pushed = GREETING.replace("goodbye()", "farewell()");
+    for (row, stays) in [(3, true), (8, false)] {
+        let mut hq = Desktop::in_one_column();
+        opens(&mut hq, RingOn::Code(unified(row, 7)));
+        hq.arrives(message(&pushed, &[]));
+        assert_eq!(hq.change.stamps().ring.is_some(), stays, "{row}");
+        assert_eq!(hq.files().selection.is_some(), stays, "{row}");
+    }
+}
+
+#[test]
+fn the_ring_keeps_the_words_that_i_was_writing() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(3, 7));
+    hq.key("c");
+    let words = WrittenText::new("too long");
+    hq.run(ChangeCommand::WordsTyped { words });
+    let on = RingOn::Code(unified(3, 7));
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    let events = hq.run(ChangeCommand::OpenRing { on, opens });
+    hq.answered(events);
+    assert_eq!(hq.files().words, None);
+    assert!(hq.change.stamps().ring.is_some());
+    hq.key("b");
+    let stamps = hq.stamps();
+    let stamps: Vec<_> = stamps
+        .iter()
+        .map(|(_, kind, words)| (*kind, *words))
+        .collect();
+    assert_eq!(stamps, [(Some(StampKind::Bad), Some("too long"))]);
+}
+
+#[test]
+fn a_ring_on_a_stamp_that_runs_past_the_code_opens_nothing_and_says_why() {
+    let mut hq = Desktop::in_one_column();
+    // Its first line is in the first hunk, and its last one between the two.
+    let long = thread(1, StampKind::Bad, new(lines(5, 10)), Stands::NotSent);
+    hq.arrives(message(GREETING, &[long]));
+    hq.clicks(unified(8, 6));
+    let marked = hq.files().selection;
+    let opens = Opens {
+        key: 1,
+        pressed: spot(0, 0),
+        window: WindowPoint::new(1440, 860),
+        longest_word: 70,
+    };
+    let on = RingOn::Stamp {
+        change: change_of(),
+        number: 1,
+    };
+    let events = hq.run(ChangeCommand::OpenRing { on, opens });
+    assert_eq!(
+        said(&events).expect("a toast").title,
+        "The ring did not open"
+    );
+    assert_eq!(hq.change.stamps().ring, None);
+    assert_eq!(lets_go(&mut hq, -60, 0), [], "the marked line gets nothing");
+    assert_eq!(hq.files().selection, marked);
 }

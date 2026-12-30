@@ -1244,8 +1244,7 @@ Delivers:
 Everything in this step stays in komrade.
 No contract of a forge takes a review, so nothing can send one there.
 
-What is there to build on: the patches and the anchors of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, and whether macOS wants less motion.
-Not there: the right button on the code.
+What is there to build on: the patches and the anchors of `komrade_review_diff`, the selection of code by columns in `komrade_hq_change`, sending a note with a request ID, the address of each workspace in the app, whether macOS wants less motion, and the right button on the code.
 
 It is built as these pull requests, in this order, and each leaves komrade working.
 What one needs of steps 18, 20 and 21 is said with it, and the others need none of them.
@@ -1284,6 +1283,8 @@ What one needs of steps 18, 20 and 21 is said with it, and the others need none 
    It comes after 8: a log with comments that were sent has to say to whom they went, and one without that cannot be read.
    They go to the workspace unless I pick a session: one that is renamed after that may not resolve what went to its old address.
 7. **The ring**: the right button, also on a row of the list, the eight ways, the row under it, and its icons in `komrade_hq_theme`.
+   This is built.
+   *Not built*: what `V` does, which needs 13.
 8. **The agent [resolves a stamp](domains/reviewing.md#what-an-agent-does-with-stamps)**: `resolve-thread` from a session, the command for it with its row in [the CLI](cli.md), and what the text for the agent and the skill `mail` say of it.
    No command lists what is resolved, so an agent that is told to skip it learns that when it resolves one again.
    *Not built*: the numbers start at 1 again once the log of a change that is gone was removed, so an old message about that branch could resolve a new comment.
