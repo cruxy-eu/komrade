@@ -15,6 +15,13 @@ use komrade_review::{
 
 use crate::layout::{self, Base};
 
+/// What is done about a pushed head that the clone holds with its base.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhenHeld {
+    LeaveIt,
+    FetchItsBase,
+}
+
 /// What review's clones are set up with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitClonesConfiguration {
@@ -96,7 +103,14 @@ impl<G: GitBackend> GitClones<G> {
 impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
     async fn fetch(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
         let (shared, head) = (Arc::clone(&self.shared), head.clone());
-        tokio::task::spawn_blocking(move || shared.fetch(&head))
+        tokio::task::spawn_blocking(move || shared.fetch(&head, WhenHeld::LeaveIt))
+            .await
+            .or_raise(|| FetchError::Failed)?
+    }
+
+    async fn fetch_again(&self, head: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+        let (shared, head) = (Arc::clone(&self.shared), head.clone());
+        tokio::task::spawn_blocking(move || shared.fetch(&head, WhenHeld::FetchItsBase))
             .await
             .or_raise(|| FetchError::Failed)?
     }
@@ -185,7 +199,11 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
 }
 
 impl<G: GitBackend> Shared<G> {
-    fn fetch(&self, wanted: &HeadToFetch) -> exn::Result<CommitRange, FetchError> {
+    fn fetch(
+        &self,
+        wanted: &HeadToFetch,
+        when_held: WhenHeld,
+    ) -> exn::Result<CommitRange, FetchError> {
         let failed = || FetchError::Failed;
         let path = layout::clone_path(&self.configuration.directory, &wanted.repository)
             .ok_or_raise(failed)?;
@@ -197,7 +215,7 @@ impl<G: GitBackend> Shared<G> {
         match wanted.which {
             // Its base may have moved in the clone of the user, and asking for it costs no network.
             ChangeHead::Local => self.bring(&clone, wanted)?,
-            ChangeHead::Pushed if holds(&clone, wanted)? => {}
+            ChangeHead::Pushed if when_held == WhenHeld::LeaveIt && holds(&clone, wanted)? => {}
             ChangeHead::Pushed => {
                 self.bring(&clone, wanted)?;
                 let from_forge = layout::from_forge_with(&wanted.head, &wanted.base);

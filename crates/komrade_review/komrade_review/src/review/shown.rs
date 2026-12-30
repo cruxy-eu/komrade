@@ -25,6 +25,15 @@ pub(super) struct Held {
     pub(super) files: ChangeFiles,
     /// When the clones last fetched them, while they are the ones of a local head.
     fetched_at: Option<Timestamp>,
+    refresh: Refresh,
+}
+
+/// Whether the clones were asked for files again that are there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refresh {
+    /// Nobody asks a second time: each would wait for the one before it, and a change that is opened for them all.
+    OnItsWay,
+    NotAsked,
 }
 
 impl Held {
@@ -36,7 +45,7 @@ impl Held {
     /// which no answer comes.
     fn can_be_fetched_again(&self, which: ChangeHead) -> bool {
         match &self.files {
-            ChangeFiles::Ready(_) => true,
+            ChangeFiles::Ready(_) => self.refresh == Refresh::NotAsked,
             ChangeFiles::Fetching { .. } => which == ChangeHead::Local,
             ChangeFiles::NoPullRequest
             | ChangeFiles::NoBase { .. }
@@ -113,16 +122,23 @@ impl Review {
                         head: head.head.clone(),
                     },
                     fetched_at: None,
+                    refresh: Refresh::NotAsked,
                 };
                 self.files.insert(key, fetching);
-            } else if count_from.is_none() && !is_refreshed {
+            } else if is_refreshed {
+                if let Some(held) = self.files.get_mut(&key) {
+                    held.refresh = Refresh::OnItsWay;
+                }
+                outputs.push(self.fetch(change, head, FetchFrom::WhereItIs, count_from));
+                continue;
+            } else if count_from.is_none() {
                 continue;
             }
-            outputs.push(self.fetch(change, head, count_from));
+            outputs.push(self.fetch(change, head, FetchFrom::Anywhere, count_from));
         }
         for head in others {
             if let Some(count_from) = self.count_from(change, &head.head) {
-                outputs.push(self.fetch(change, head, Some(count_from)));
+                outputs.push(self.fetch(change, head, FetchFrom::Anywhere, Some(count_from)));
             }
         }
     }
@@ -156,14 +172,21 @@ impl Review {
             .collect()
     }
 
-    fn fetch(&self, change: &ChangeId, head: HeadToFetch, count_from: Option<CommitId>) -> Output {
+    /// Asks for `head` from `from`, or from the clone alone while its forge is switched off.
+    fn fetch(
+        &self,
+        change: &ChangeId,
+        head: HeadToFetch,
+        from: FetchFrom,
+        count_from: Option<CommitId>,
+    ) -> Output {
         let is_off = self.is_off(&ForgeHost::of(&change.repository));
         Output::Fetch {
             change: change.clone(),
             from: match head.which {
                 ChangeHead::Pushed if is_off => FetchFrom::TheCloneAlone,
                 // A local head comes from the checkout on this machine, whatever its forge is.
-                ChangeHead::Pushed | ChangeHead::Local => FetchFrom::Anywhere,
+                ChangeHead::Pushed | ChangeHead::Local => from,
             },
             head,
             count_from,
@@ -186,6 +209,9 @@ impl Review {
         let Some(held) = self.files.get_mut(&key) else {
             return;
         };
+        if held.is_of(head, against) {
+            held.refresh = Refresh::NotAsked;
+        }
         let is_ready = files.ready().is_some();
         let is_taken = match held.files {
             ChangeFiles::Fetching { .. } => true,

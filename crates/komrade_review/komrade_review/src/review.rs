@@ -319,6 +319,8 @@ pub enum ForgeSwitch {
 pub enum FetchFrom {
     /// The clone, and otherwise where the head is.
     Anywhere,
+    /// Where the head is, also when the clone holds it: the branch that it is compared with can have moved there.
+    WhereItIs,
     /// The clone alone: its forge is switched off.
     TheCloneAlone,
 }

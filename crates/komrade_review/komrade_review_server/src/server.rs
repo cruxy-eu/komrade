@@ -1387,6 +1387,7 @@ async fn fetch<C: ReviewContext>(
     };
     let range = match from {
         FetchFrom::Anywhere => clones.fetch(&head).await,
+        FetchFrom::WhereItIs => clones.fetch_again(&head).await,
         FetchFrom::TheCloneAlone => clones.held(&head).await,
     };
     let input = match range {

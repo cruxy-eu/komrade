@@ -149,6 +149,7 @@ Review keeps a bare clone of each repository that has a change I looked at, in k
 - **A head is fetched once.**
   The summary of a pull request says where git finds it: `refs/pull/104/head` on GitHub, and the same on a Forgejo.
   Review fetches that ref and the base branch, and keeps each head it fetched under a ref of the clone, so an older head stays readable.
+  A refresh fetches the base branch again for the head on the screen, since it can have moved, and a second refresh waits for no second fetch.
 - **A fetch happens when someone looks.**
   It happens when I select a row whose change has a head the clone does not have, when that head moves or gets another base while the row is selected, when I refresh then, and ahead of time for a bounded number of unread changes.
 - **A local head is fetched from my clone on this machine**: from the git directory and the ref that its source names, with no network.

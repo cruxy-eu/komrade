@@ -748,6 +748,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   The patches of the files, one after the other, are the diff of the change as git writes it.
   Review asks its clones when someone starts to follow the change, when the head that it shows moves while it is followed, when that head is compared with another branch, and when I refresh, since the branch that it is compared with can have moved.
   Such a refresh leaves the files on the screen until the answer is there, and when it fails too.
+  While one is on its way, another refresh does not ask again.
 - **How I stand with the files is `since` and `viewed`**: what is new [since my last look](../domains/reviewing.md#new-since-my-last-look), and the path of each file that I [viewed](../domains/reviewing.md#viewed-mark) as it is now.
 
   | `state` of `since` | Means | Carries |

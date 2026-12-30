@@ -9,8 +9,8 @@ mod common;
 use common::{HEAD, NEXT_HEAD, Scene};
 use komrade_review::{
     Answer, BranchName, ChangeDiff, ChangeFiles, ChangeHead, ChangeId, ChangeUpdate, CommitId,
-    CommitRange, FetchError, HeadToFetch, Input, MarkViewedError, Output, Request, Review,
-    StatedBranch, Ticket, Timestamp, ViewState,
+    CommitRange, FetchError, FetchFrom, HeadToFetch, Input, MarkViewedError, Output, Request,
+    Review, StatedBranch, Ticket, Timestamp, ViewState,
 };
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -562,6 +562,39 @@ fn a_pushed_head_has_no_moment_and_a_refresh_fetches_it_again_too() {
     assert_eq!(told(&refreshed), []);
     assert_eq!(told(&moved).len(), 1);
     assert_eq!(stage.as_of(ChangeHead::Pushed), None);
+}
+
+#[test]
+fn a_refresh_goes_to_where_the_head_is_and_does_not_ask_twice() {
+    for which in [ChangeHead::Local, ChangeHead::Pushed] {
+        let head = match which {
+            ChangeHead::Local => LOCAL_HEAD,
+            ChangeHead::Pushed => HEAD,
+        };
+        let mut stage = Stage::with_both_heads();
+        let from = |outputs: &[Output]| -> Vec<FetchFrom> {
+            let asked = outputs.iter().filter_map(|output| match output {
+                Output::Fetch { from, .. } => Some(*from),
+                _ => None,
+            });
+            asked.collect()
+        };
+        assert_eq!(from(&stage.followed(which, 1)), [FetchFrom::Anywhere]);
+        stage.fetched(which, head);
+
+        assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
+        assert_eq!(from(&stage.refresh()), []);
+        stage.handle(Input::FetchFailed {
+            change: stage.one.clone(),
+            which,
+            against: BranchName::new("main").unwrap(),
+            head: commit(head),
+            error: FetchError::Unreachable,
+        });
+        assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
+        stage.fetched(which, head);
+        assert_eq!(from(&stage.refresh()), [FetchFrom::WhereItIs]);
+    }
 }
 
 #[test]
