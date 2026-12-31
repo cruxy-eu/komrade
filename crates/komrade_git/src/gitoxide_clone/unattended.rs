@@ -1,15 +1,17 @@
 //! What a fetch needs when nobody sits in front of it: what it starts asks nothing, and gives up on a connection that is
 //! dead. Review fetches without being asked, so a question would wait for an answer that nobody knows is wanted.
 
+use std::cell::Cell;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::process::{Command, Stdio};
 
 use gix::credentials::helper::{Action, NextAction};
 use gix::credentials::protocol::{Context, Outcome};
-use gix::error::{ErrorExt, ResultExt, message};
+use gix::error::ErrorExt;
 use gix::protocol::transport::client::blocking_io::ssh::ProgramKind;
 use gix::protocol::transport::client::blocking_io::ssh::connect::Options;
+use gix::url::Scheme;
 
 /// What OpenSSH is told: it asks for no password, no passphrase and no host, and ends when the other side is silent for a
 /// minute, as after the machine slept. What the user's own command says comes before it, and counts.
@@ -56,8 +58,75 @@ fn quoted(program: &OsStr) -> OsString {
     OsString::from(format!("'{program}'"))
 }
 
+/// Why git gave no credentials.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+enum CredentialsError {
+    #[error("git knows no credentials, and nobody is asked for them")]
+    NoneKnown,
+    #[error("whether git knows credentials is not known: {reason}")]
+    NotAnswered { reason: String },
+}
+
+fn not_answered(error: impl ToString) -> CredentialsError {
+    CredentialsError::NotAnswered {
+        reason: error.to_string(),
+    }
+}
+
+/// The name that a token is the password of: forges take a token under it, whoever the token belongs to.
+const TOKEN_USERNAME: &str = "x-access-token";
+
+/// The login of one fetch, which gitoxide asks for only when the address wants one.
+pub(super) struct Login {
+    token: Option<String>,
+    /// Over ssh, gitoxide knows only from what the program wrote that nobody was let in, and that is not certain.
+    is_certain: bool,
+    is_missing: Cell<bool>,
+}
+
+impl Login {
+    /// With `token`, or without one with the credentials of the user, for an address of `scheme`.
+    pub(super) fn new(token: Option<String>, scheme: &Scheme) -> Self {
+        Self {
+            token,
+            is_certain: matches!(scheme, Scheme::Http | Scheme::Https),
+            is_missing: Cell::new(false),
+        }
+    }
+
+    /// Whether the address wanted a login, and there was none or it did not take it.
+    pub(super) fn is_missing(&self) -> bool {
+        self.is_missing.get()
+    }
+
+    /// Does `action` for gitoxide, which has a login forgotten only when the address did not take it.
+    pub(super) fn answer(&self, action: Action) -> gix::Result<Option<Outcome>> {
+        if matches!(action, Action::Erase(_)) {
+            self.is_missing.set(self.is_certain);
+        }
+        match (&self.token, action) {
+            (Some(token), Action::Get(context)) => Ok(Some(Outcome {
+                identity: gix::sec::identity::Account {
+                    username: TOKEN_USERNAME.to_owned(),
+                    password: token.clone(),
+                    oauth_refresh_token: None,
+                },
+                next: context.into(),
+            })),
+            // Nothing is stored and nothing is forgotten: the token is komrade's own to hold.
+            (Some(_), Action::Store(_) | Action::Erase(_)) => Ok(None),
+            (None, action) => credentials(action).map_err(|error| {
+                if error == CredentialsError::NoneKnown {
+                    self.is_missing.set(self.is_certain);
+                }
+                error.raise()
+            }),
+        }
+    }
+}
+
 /// Has git do `action` with the credentials of the user, as its configuration says, and without a question to the user.
-pub(super) fn credentials(action: Action) -> gix::Result<Option<Outcome>> {
+fn credentials(action: Action) -> Result<Option<Outcome>, CredentialsError> {
     ask(git_credential(&action), action)
 }
 
@@ -75,8 +144,7 @@ fn git_credential(action: &Action) -> Command {
     command
 }
 
-fn ask(mut command: Command, action: Action) -> gix::Result<Option<Outcome>> {
-    let not_run = || message("git credential could not be run");
+fn ask(mut command: Command, action: Action) -> Result<Option<Outcome>, CredentialsError> {
     let answers = match action.expects_output() {
         true => Stdio::piped(),
         false => Stdio::null(),
@@ -85,26 +153,25 @@ fn ask(mut command: Command, action: Action) -> gix::Result<Option<Outcome>> {
         .stdin(Stdio::piped())
         .stdout(answers)
         .spawn()
-        .or_raise(not_run)?;
+        .map_err(not_answered)?;
     if let Some(mut stdin) = git.stdin.take() {
         match action.send(&mut stdin) {
             // It ended before it read everything, and its exit code says how.
             Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
-            sent => sent.or_raise(not_run)?,
+            sent => sent.map_err(not_answered)?,
         }
     }
-    let output = git.wait_with_output().or_raise(not_run)?;
+    let output = git.wait_with_output().map_err(not_answered)?;
     let Action::Get(asked) = action else {
         return Ok(None);
     };
-    let none_known = || message("git knows no credentials, and nobody is asked for them");
     if !output.status.success() {
-        return Err(none_known().raise());
+        return Err(CredentialsError::NoneKnown);
     }
-    let answer = Context::from_bytes(&output.stdout, asked.options)?;
+    let answer = Context::from_bytes(&output.stdout, asked.options).map_err(not_answered)?;
     let (Some(username), Some(password)) = (answer.username.clone(), answer.password.clone())
     else {
-        return Err(none_known().raise());
+        return Err(CredentialsError::NoneKnown);
     };
     Ok(Some(Outcome {
         identity: gix::sec::identity::Account {
@@ -168,7 +235,7 @@ mod tests {
     }
 
     /// What `git credential` answers about an address on a machine whose git is configured as `configuration` says.
-    fn asked(directory: &Path, configuration: &str) -> gix::Result<Option<Outcome>> {
+    fn asked(directory: &Path, configuration: &str) -> Result<Option<Outcome>, CredentialsError> {
         let file = directory.join("gitconfig");
         fs::write(&file, configuration).expect("the configuration is written");
         let action = Action::get_for_url("https://example.com/acme/widgets.git");
@@ -189,6 +256,22 @@ mod tests {
     }
 
     #[test]
+    fn a_login_is_missing_once_it_was_not_taken_and_over_ssh_that_is_not_certain() {
+        let address = "https://example.com/acme/widgets.git";
+        for (scheme, is_missing) in [(Scheme::Https, true), (Scheme::Ssh, false)] {
+            let login = Login::new(Some("a-secret".to_owned()), &scheme);
+            let answer = login.answer(Action::get_for_url(address));
+            let given = answer.expect("answered").expect("a login");
+            assert_eq!(given.identity.password, "a-secret");
+            login.answer(given.next.clone().store()).expect("taken");
+            assert!(!login.is_missing(), "{scheme:?}");
+
+            login.answer(given.next.erase()).expect("not taken");
+            assert_eq!(login.is_missing(), is_missing, "{scheme:?}");
+        }
+    }
+
+    #[test]
     fn credentials_that_git_does_not_have_are_asked_of_nobody() {
         let directory = tempfile::tempdir().expect("a directory");
         let program = askpass(directory.path());
@@ -196,7 +279,7 @@ mod tests {
 
         let answer = asked(directory.path(), &configuration);
 
-        assert!(answer.is_err(), "{answer:?}");
+        assert_eq!(answer.err(), Some(CredentialsError::NoneKnown));
         assert!(
             !directory.path().join("asked").exists(),
             "a password was asked for"
