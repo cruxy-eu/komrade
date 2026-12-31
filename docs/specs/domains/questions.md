@@ -80,10 +80,10 @@ These are all the steps:
 - **I can correct an answer that nobody was told.**
   Once its asker was told, it may be in the dialog already, so another one waits until the question is over, and reaches its agent [in another way](#another-answer).
 - **45 seconds are of the time that the machine is awake.**
+  A machine that slept silenced nobody.
 - **An agent of which nothing is known is gone with its terminal.**
   After a power cut nothing is left of what its hooks said, and its session has no terminal.
   While that is there, or tmux cannot say, it stays not known: a daemon that starts again ends no question.
-  A machine that slept silenced nobody.
 - **That an agent went on is told by what it did since it asked**, and never by what it does now: it may ask something else by then.
   The order of its reports is the one of [the hooks](../architecture/agents.md), so one that comes late counts for the moment at which it was said.
   A helper went on once its turn is over: another tool of it that is through proves nothing.

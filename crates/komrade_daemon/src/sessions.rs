@@ -22,7 +22,7 @@ use komrade_session::{
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
     SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    TerminalName, TerminalSize, TerminalState, TokenKey, UnheardAgent, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -723,10 +723,12 @@ where
                 Ok(kept) if !kept.not_read.contains(&asked.session) => return WaitsSince::Gone,
                 _ => return WaitsSince::NotKnown,
             }
-            // What the hooks left goes with a power cut, and the agent went with its terminal.
             match client.terminal_of(&asked.session).await {
-                Ok(Some(TerminalState::Down)) => WaitsSince::Gone,
-                _ => WaitsSince::NotKnown,
+                Ok(Some(state)) => match UnheardAgent::of(state) {
+                    UnheardAgent::Gone => WaitsSince::Gone,
+                    UnheardAgent::NotKnown => WaitsSince::NotKnown,
+                },
+                Ok(None) | Err(_) => WaitsSince::NotKnown,
             }
         });
         known.await.unwrap_or(WaitsSince::NotKnown)
