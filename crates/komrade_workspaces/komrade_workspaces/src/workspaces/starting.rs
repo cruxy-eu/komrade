@@ -174,8 +174,9 @@ pub enum StartWorkspaceError {
     BranchElsewhere { branch: BranchName, path: PathBuf },
     #[error("the workspace was not kept: {error}")]
     NotKept { error: WorkspaceStoreError },
-    /// A worktree was not made. What was made before it was taken back, so nothing of the workspace is there.
-    #[error("the workspace was not made, and nothing of it is left: {error}")]
+    /// A worktree was not made. What was made before it was taken back. The directory of the workspace may be there, under
+    /// a session or with something in it that komrade did not make.
+    #[error("the workspace was not made, and none of its worktrees is left: {error}")]
     TakenBack { error: MakeWorktreeError },
     /// The workspace is kept, because something of it is there: it was cut off once before, or not everything could be
     /// taken back.
