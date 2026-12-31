@@ -66,7 +66,7 @@ use komrade_workspaces::{
     Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
     EndOccupantsError, EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input,
     LayoutStore, LayoutStoreError, LeftBehind, LeftInError, LookedUp, MadeWorktree, MergedAt,
-    Merges, Occupant, Occupants, Output, OutsideProjects, PaneLayout, ReadOccupantsError,
+    Merges, Occupant, Occupants, Occupied, Output, OutsideProjects, PaneLayout, ReadOccupantsError,
     ReadWorktreeError, RemoveWorktreeError, Request, RequestId, TakeBackError, VacateError, WorkAt,
     WorkspaceStore, WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeIndex, WorktreeToMake,
     WorktreeToRemove, WorktreesNotMade,
@@ -1543,33 +1543,36 @@ async fn take_back(
     directory_above: Option<&Path>,
 ) -> (Vec<TakeBackError>, Option<LeftBehind>) {
     let mut left = Vec::new();
-    let mut there = Ok(BTreeSet::new());
+    let mut occupied = None;
     for (worktree, made) in made.iter().rev() {
         // Asked for each: taking one back takes its time, and somebody may open a session meanwhile. When one stays, the
         // others stay for the same reason, and nobody waits for the answer again.
-        if TakeBackError::while_there(&worktree.path, there.clone()).is_none() {
-            there = occupants
-                .within(directory_above.unwrap_or(&worktree.path))
-                .await;
+        if occupied.is_none() {
+            let there = occupants.within(directory_above.unwrap_or(&worktree.path));
+            occupied = Occupied::while_there(there.await);
         }
-        left.extend(
-            match TakeBackError::while_there(&worktree.path, there.clone()) {
-                Some(stays) => Some(stays),
-                None => checkouts.take_back(worktree, made, within).await.err(),
-            },
-        );
+        left.extend(match occupied.clone() {
+            Some(error) => Some(TakeBackError::InUse {
+                path: worktree.path.clone(),
+                error,
+            }),
+            None => checkouts.take_back(worktree, made, within).await.err(),
+        });
     }
     let Some(directory) = directory_above else {
         return (left, None);
     };
-    let there = match LeftBehind::while_there(directory, there) {
-        Some(stays) => Some(stays),
-        None => LeftBehind::while_there(directory, occupants.within(directory).await),
-    };
+    if occupied.is_none() {
+        occupied = Occupied::while_there(occupants.within(directory).await);
+    }
     // With something in it that this start did not make, or under a session, it stays. Its name is then taken for the
     // next start, until somebody removes it.
-    let directory = match there {
-        Some(stays) => Some(stays),
+    let directory = match occupied {
+        // The first worktree may have failed before there was a directory.
+        Some(error) => checkouts.is_there(directory).await.then(|| LeftBehind {
+            path: directory.into(),
+            reason: error.to_string(),
+        }),
         None => checkouts.remove_if_empty(directory).await,
     };
     (left, directory)

@@ -19,7 +19,7 @@ use super::{
 use crate::contracts::{
     AtPath, BranchStart, FetchBranchError, IfOneFails, LeftBehind, MakeCloneError,
     MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError, WorktreeToMake,
-    WorktreesNotMade,
+    WorktreesNotMade, and_directory,
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
@@ -215,17 +215,6 @@ pub enum StartWorkspaceError {
         workspace: WorkspaceAddress,
         error: WorkspaceStoreError,
     },
-}
-
-/// That `directory` of a workspace stays which was not made, as the end of a sentence that says why it was not.
-pub fn and_directory(directory: Option<&LeftBehind>) -> String {
-    match directory {
-        Some(LeftBehind { path, reason }) => format!(
-            ". The directory `{}` was not removed, because {reason}",
-            path.display()
-        ),
-        None => String::new(),
-    }
 }
 
 /// A workspace that has no name yet.
@@ -629,7 +618,8 @@ impl Workspaces {
                 error: Box::new(WorktreesNotMade {
                     error,
                     left,
-                    directory,
+                    // What is left is in it, and says where it is.
+                    directory: None,
                 }),
             };
             return vec![not_made(id, &workspace, error)];

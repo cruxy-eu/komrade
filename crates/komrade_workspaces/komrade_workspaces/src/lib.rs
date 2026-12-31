@@ -54,10 +54,10 @@ pub use contracts::{
     Caller, Checkouts, Cleaned, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
     ForgottenClone, HeadAt, IfOneFails, IfWorkIsLost, KeptWorkspaces, LayoutStore,
     LayoutStoreError, LeftBehind, Lobby, MadeWorktree, MakeCloneError, MakeWorktreeError, MayEnd,
-    MergedAt, Merges, Nested, Occupant, Occupants, OutsideProjects, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing, TakeBackError, Taken,
-    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore, WorkspaceStoreError,
-    WorkspaceStores, WorktreeToMake, WorktreesNotMade,
+    MergedAt, Merges, Nested, Occupant, Occupants, Occupied, OutsideProjects, Premises,
+    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Standing,
+    TakeBackError, Taken, UnreadableWorkspace, VacateError, WorkAt, WorkToLose, WorkspaceStore,
+    WorkspaceStoreError, WorkspaceStores, WorktreeToMake, WorktreesNotMade,
 };
 pub use discovered::{
     Discovered, FoundBareClone, FoundCheckouts, FoundWorktree, InConfiguredProject,
@@ -95,5 +95,5 @@ pub use workspaces::{
     ProjectUnavailable, Proposal, Proposals, ProposeWorkspace, RemoveCheckoutError, Removed,
     RenameWorkspaceError, RepositoryBranches, Request, RequestId, StartOn, StartWorkspace,
     StartWorkspaceError, ToGiveUp, Unknown, WhatToRemove, Workspaces, WorkspacesEvent,
-    WorktreeToRemove, and_directory,
+    WorktreeToRemove,
 };

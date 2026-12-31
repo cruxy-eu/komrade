@@ -1123,6 +1123,39 @@ fn a_workspace_whose_record_was_not_withdrawn_is_still_kept() {
 }
 
 #[test]
+fn a_directory_that_stays_is_named_also_when_the_record_was_not_withdrawn() {
+    let mut hub = hub_with_a_clone();
+    placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
+    let saved = Ok(());
+    hears(&mut hub, Input::Saved { id: ID, saved });
+    let made = Err(WorktreesNotMade {
+        error: disk_is_full(),
+        left: vec![],
+        directory: Some(Box::new(LeftBehind {
+            path: "/git/kp/fix-inbox".into(),
+            reason: "it holds `notes`".into(),
+        })),
+    });
+    hears(&mut hub, Input::WorktreesMade { id: ID, made });
+    let reason = "the disk is full".into();
+    let forgotten = Err(WorkspaceStoreError { reason });
+
+    let answered = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
+
+    let [
+        Output::Answer {
+            answer: Answer::Started(Err(error)),
+            ..
+        },
+    ] = answered.as_slice()
+    else {
+        panic!("it is kept: {answered:?}");
+    };
+    let named = ". The directory `/git/kp/fix-inbox` was not removed, because it holds `notes`";
+    assert!(error.to_string().ends_with(named), "{error}");
+}
+
+#[test]
 fn a_project_of_another_hub_is_refused_with_the_name_of_that() {
     let mut machine = hub_with_a_clone();
     let studio = MachineName::new("studio").expect("a machine name");

@@ -54,7 +54,7 @@ pub use removing::{CloneToRemove, FilesLeft, RemoveCheckoutError, Removed, WhatT
 pub use renaming::RenameWorkspaceError;
 use searching::{LookedFor, Outside, Search, Searched};
 use starting::{Held, Making, Starting};
-pub use starting::{StartOn, StartWorkspace, StartWorkspaceError, and_directory};
+pub use starting::{StartOn, StartWorkspace, StartWorkspaceError};
 use titles::{TitleSearch, TitlesSaid};
 
 /// The workspaces of the projects that this daemon is the hub of, and the worktrees that its machine found.

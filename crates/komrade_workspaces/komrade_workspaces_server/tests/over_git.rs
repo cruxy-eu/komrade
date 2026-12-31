@@ -145,6 +145,10 @@ impl Checkouts for Disk {
     async fn remove_if_empty(&self, directory: &Path) -> Option<LeftBehind> {
         GitCheckouts.remove_if_empty(directory).await
     }
+
+    async fn is_there(&self, path: &Path) -> bool {
+        GitCheckouts.is_there(path).await
+    }
 }
 
 impl WorkspacesContext for Parts {
@@ -678,6 +682,34 @@ async fn the_directory_that_stays_under_a_session_is_named_also_when_no_worktree
         assert!(reason.contains(&named), "{reason}");
         assert!(reason.contains(why), "{reason}");
     }
+}
+
+#[tokio::test]
+async fn a_directory_that_never_was_is_not_named_when_the_sessions_are_not_known() {
+    let directory = TempDir::new().expect("a temporary directory");
+    let root = directory.path().canonicalize().expect("a path");
+    let project = root.join("kp");
+    clone_with_a_worktree(&project, "platform");
+    clone_with_a_worktree(&project, "docs");
+    // Git makes no branch over the lock of another git, and komrade makes the branch of the first worktree before any
+    // directory.
+    let heads = project.join("docs/.git/refs/heads/fix");
+    fs::create_dir_all(&heads).expect("a directory");
+    fs::write(heads.join("links.lock"), "").expect("written");
+    let there = Err(core::ReadOccupantsError {
+        reason: "tmux does not answer".to_owned(),
+    });
+    let served = Served::with_sessions(there, &root, &project).await;
+    let branch = StartOn::New("fix/links".parse().expect("a branch"));
+
+    let failed = served.client.start_workspace(links(branch)).await;
+
+    let Err(StartWorkspaceError::NotStarted { reason }) = failed.expect("answered") else {
+        panic!("nothing of it is there");
+    };
+    assert!(reason.contains("links.lock"), "{reason}");
+    assert!(!project.join("links").exists());
+    assert!(!reason.contains("was not removed"), "{reason}");
 }
 
 #[tokio::test]
