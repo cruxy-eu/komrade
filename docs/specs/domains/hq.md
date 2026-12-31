@@ -218,7 +218,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
   It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its project.
   When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
-  When the answer was lost, it is not known whether the worktree was adopted, and the toast says so until the list shows that it was.
+  When the answer was lost, it is not known whether the worktree was adopted, and the toast says so until the list shows that it was, or has the worktree no more.
   An adoption whose sessions were not kept yet did happen, and its toast is a warning.
 - **The line counts all of them, whatever their age.**
   "Only with a pull request" leaves the line out.

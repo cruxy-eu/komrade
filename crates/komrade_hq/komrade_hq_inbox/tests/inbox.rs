@@ -3520,6 +3520,50 @@ fn that_nobody_knows_whether_a_worktree_was_adopted_is_over_once_it_is_a_workspa
     );
 }
 
+/// Review says that the project has nothing any more, and that stays so. Returns what the rest of the app hears then.
+fn its_row_goes(inbox: &mut InboxState, unsay: &InboxEvent) -> Vec<InboxEvent> {
+    let empty = group("project:platform", "platform", Vec::new());
+    let without = InboxInput::Review(group_changed(SECOND_REVISION, empty));
+    let events = inbox.handle(without, morning());
+    assert!(!events.contains(unsay), "it may only be on its way");
+    let later = morning() + chrono::TimeDelta::seconds(1);
+    let gone_at = inbox.wakes_at().unwrap_or(later);
+    inbox.handle(InboxInput::TimePassed, gone_at)
+}
+
+#[test]
+fn that_nobody_knows_whether_a_worktree_was_adopted_is_over_once_it_is_gone_and_a_refusal_stays() {
+    let reason = || "the daemon gave no answer".to_owned();
+    for (outcome, is_over) in [
+        (AdoptionOutcome::NotKnown { reason: reason() }, true),
+        (AdoptionOutcome::Refused { reason: reason() }, false),
+    ] {
+        let mut inbox = adopting();
+        let unsay = InboxEvent::Unsay(said(answered(&mut inbox, outcome)).about);
+
+        let events = its_row_goes(&mut inbox, &unsay);
+
+        assert_eq!(events.contains(&unsay), is_over);
+        assert_eq!(inbox.wakes_at(), None);
+    }
+}
+
+#[test]
+fn a_worktree_that_i_adopt_again_leaves_nothing_of_what_nobody_knew() {
+    let mut inbox = adopting();
+    let reason = "the daemon gave no answer".to_owned();
+    let toast = said(answered(&mut inbox, AdoptionOutcome::NotKnown { reason }));
+    let row = RowId::new(FIX_RETRY);
+    command(&mut inbox, InboxCommand::ChooseWorktree { row });
+    let refused = refused(&mut inbox, "its directory is gone");
+    assert_eq!(refused.about, toast.about);
+
+    let unsay = InboxEvent::Unsay(refused.about);
+    let events = its_row_goes(&mut inbox, &unsay);
+
+    assert!(!events.contains(&unsay), "why it was refused stays");
+}
+
 #[test]
 fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_page() {
     let mut inbox = adopting();
@@ -4116,6 +4160,25 @@ fn that_nobody_knows_whether_a_repository_was_added_is_over_once_it_is_there() {
 
     let events = state_links(&mut inbox, THIRD_REVISION, with_widgets(&[]));
     assert!(events.contains(&InboxEvent::Unsay(about)));
+}
+
+#[test]
+fn that_nobody_knows_whether_a_repository_was_added_is_over_once_its_workspace_is_gone() {
+    let reason = || "the daemon gave no answer".to_owned();
+    for (outcome, is_over) in [
+        (AdditionOutcome::NotKnown { reason: reason() }, true),
+        (AdditionOutcome::Refused { reason: reason() }, false),
+    ] {
+        let mut inbox = holding_links(links_that_can_take(&["widgets"]));
+        add_the_first(&mut inbox);
+        let toast = said(inbox.handle(addition(outcome), morning()));
+        let unsay = InboxEvent::Unsay(toast.about);
+
+        let events = its_row_goes(&mut inbox, &unsay);
+
+        assert_eq!(events.contains(&unsay), is_over);
+        assert_eq!(inbox.wakes_at(), None);
+    }
 }
 
 const OTHER_PROJECT_GROUP: &str = "project:notes";

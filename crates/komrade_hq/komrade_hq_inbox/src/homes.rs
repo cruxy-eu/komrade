@@ -62,6 +62,59 @@ impl Settling {
     }
 }
 
+/// What a toast says that nobody knows of, by what the inbox has a row for. Without that row nothing is left to know.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NotKnown<Of> {
+    /// Each with since when the inbox has no row for it, while it has none.
+    missing_since: BTreeMap<Of, Option<Timestamp>>,
+}
+
+impl<Of> Default for NotKnown<Of> {
+    fn default() -> Self {
+        Self {
+            missing_since: BTreeMap::new(),
+        }
+    }
+}
+
+impl<Of: Ord> NotKnown<Of> {
+    pub fn insert(&mut self, of: Of) {
+        self.missing_since.insert(of, None);
+    }
+
+    pub fn forget(&mut self, of: &Of) {
+        self.missing_since.remove(of);
+    }
+
+    /// Goes by which of them the inbox has, and lets go of those that are gone now, which it returns.
+    pub fn follow(
+        &mut self,
+        has_a_row: impl Fn(&Of) -> bool,
+        settling: &Settling,
+        now: Timestamp,
+    ) -> Vec<Of> {
+        for (of, since) in &mut self.missing_since {
+            match has_a_row(of) {
+                true => *since = None,
+                false => {
+                    since.get_or_insert(now);
+                }
+            }
+        }
+        let is_gone = |_: &Of, since: &mut Option<Timestamp>| {
+            since.is_some_and(|since| settling.is_gone(since, now))
+        };
+        let gone = self.missing_since.extract_if(.., is_gone);
+        gone.map(|(of, _)| of).collect()
+    }
+
+    /// When the first of those that the inbox has no more is gone.
+    pub fn wakes_at(&self, settling: &Settling) -> Option<Timestamp> {
+        let missing = self.missing_since.values().flatten();
+        missing.filter_map(|since| settling.gone_at(*since)).min()
+    }
+}
+
 /// The changes that the rows of the inbox name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ChangesThere {

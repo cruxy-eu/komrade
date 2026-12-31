@@ -494,7 +494,8 @@ fn ended(end: TerminalEnd) -> End {
     match end {
         TerminalEnd::SessionEnded => End::SessionEnded,
         TerminalEnd::Detached => End::Detached,
-        TerminalEnd::NotShown { reason, .. } => End::NotShown { reason },
+        // How long it lasts counts only until the terminal is shown, in `attaches`. One that broke off later waits for me.
+        TerminalEnd::NotShown { reason, lasts: _ } => End::NotShown { reason },
     }
 }
 

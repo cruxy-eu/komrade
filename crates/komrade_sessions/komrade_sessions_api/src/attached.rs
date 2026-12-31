@@ -128,7 +128,7 @@ pub enum TerminalEnd {
 pub enum Lasts {
     /// It passes by itself, as when tmux does not answer in time: whoever follows the terminal may try again.
     ForNow,
-    /// Somebody has to do something first, as when tmux is not installed.
+    /// Nobody knows that it passes by itself: tmux is not installed, or the terminal was shown and broke off.
     #[default]
     ForGood,
 }
