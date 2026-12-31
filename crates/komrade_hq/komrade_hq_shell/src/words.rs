@@ -27,6 +27,10 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
         Connection::NotKnown => {
             "The daemon does not know what the app asked to follow.".to_owned()
         }
+        Connection::TooLarge => {
+            "The inbox is not followed: the daemon says more of it at once than this app takes. A refresh tries again."
+                .to_owned()
+        }
     };
     Some(match as_of {
         Some(as_of) => format!("{why} The inbox is as of {as_of}."),
@@ -51,6 +55,15 @@ pub fn moment(at: Timestamp, now: Timestamp, zone: Zone) -> String {
         at.format("%H:%M").to_string()
     } else {
         at.format("%-d %b %H:%M").to_string()
+    }
+}
+
+/// The day of `at` as a heading says it at `now`, with `earlier` for one before yesterday, which was so many days ago.
+pub fn day(at: Timestamp, now: Timestamp, zone: Zone, earlier: impl Fn(i64) -> String) -> String {
+    match zone.days_ago(at, now) {
+        ..=0 => "Today".to_owned(),
+        1 => "Yesterday".to_owned(),
+        days => earlier(days),
     }
 }
 
@@ -240,6 +253,13 @@ mod tests {
             notice(Connection::NotServed, None, SOCKET).as_deref(),
             Some(
                 "The daemon does not serve review as this app reads it: the two are of different versions."
+            )
+        );
+        assert_eq!(
+            notice(Connection::TooLarge, Some("09:00"), SOCKET).as_deref(),
+            Some(
+                "The inbox is not followed: the daemon says more of it at once than this app takes. \
+                 A refresh tries again. The inbox is as of 09:00."
             )
         );
     }

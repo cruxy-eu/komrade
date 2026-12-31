@@ -1395,7 +1395,7 @@ impl Hq {
                     refusal,
                 });
                 match refusal {
-                    Refusal::NotServed | Refusal::NotKnown => {
+                    Refusal::NotServed | Refusal::NotKnown | Refusal::TooLarge => {
                         vec![
                             refused,
                             Routed::Inbox(InboxInput::SessionsNotServed),
@@ -1439,7 +1439,7 @@ impl Hq {
                         vec![refused, Routed::Mail(MailInput::NotServed)]
                     }
                     // What waited for me does so still, as far as anybody knows.
-                    Refusal::Unreachable | Refusal::Closed => vec![refused],
+                    Refusal::Unreachable | Refusal::Closed | Refusal::TooLarge => vec![refused],
                 }
             }
             Input::MailEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Mail))],

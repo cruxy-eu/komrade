@@ -34,4 +34,10 @@ impl Zone {
     pub fn at(self, moment: Timestamp) -> DateTime<FixedOffset> {
         moment.with_timezone(&(self.offset_at)(moment))
     }
+
+    /// How many days before the one of `now` the day of `moment` was there.
+    pub fn days_ago(self, moment: Timestamp, now: Timestamp) -> i64 {
+        let day = |moment| self.at(moment).date_naive();
+        (day(now) - day(moment)).num_days()
+    }
 }
