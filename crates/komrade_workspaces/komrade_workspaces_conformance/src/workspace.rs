@@ -31,7 +31,6 @@ pub fn a_workspace(address: &str, but: impl FnOnce(&mut WorkspaceParts)) -> Work
         prompt: None,
         placement: Placement::Anywhere,
         parent: None,
-        first_session: None,
         repositories: vec![],
         archived_at: None,
         unfinished: None,

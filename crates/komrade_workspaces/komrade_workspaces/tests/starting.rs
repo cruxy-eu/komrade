@@ -10,8 +10,8 @@ use komrade_kernel::{
 };
 use komrade_workspaces::{
     Answer, AskForge, AtPath, BranchIn, BranchNaming, BranchStart, BranchesToStartFrom, Consent,
-    End, FirstSession, FoundBareClone, FoundCheckouts, FoundTitles, FoundWorktree, HubProject,
-    IfOneFails, IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
+    End, FoundBareClone, FoundCheckouts, FoundTitles, FoundWorktree, HubProject, IfOneFails,
+    IfWorkIsLost, Input, KeptWorkspaces, Layout, LeftBehind, LeftInError, ListBranches,
     MakeCloneError, MakeWorktreeError, Output, Placed, Placement, Proposal, Proposals,
     ProposeWorkspace, Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError,
     TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
@@ -166,7 +166,6 @@ fn asking(prompt: &str) -> StartWorkspace {
         base: None,
         parent: None,
         placement: Placement::Anywhere,
-        first_session: None,
     }
 }
 
@@ -257,19 +256,12 @@ fn a_workspace_is_named_kept_and_then_made() {
     let expected = changed(kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"]), |it| {
         it.title = WorkspaceTitle::new("fix the inbox").expect("a title");
         it.prompt = Some("fix the inbox".into());
-        it.first_session = Some(FirstSession::Shell);
     });
     let making_it = changed(expected.clone(), |it| {
         it.unfinished = Some(Unfinished::Making)
     });
 
-    let reading = ask(
-        &mut hub,
-        StartWorkspace {
-            first_session: Some(FirstSession::Shell),
-            ..asking("fix the inbox")
-        },
-    );
+    let reading = ask(&mut hub, asking("fix the inbox"));
     let saving = hears(&mut hub, taken(&[("/git/kp/main", &["main"])], &["main"]));
     let while_saving = hub.of_project(&kp()).count();
     let making = hears(
@@ -344,17 +336,10 @@ fn a_workspace_is_named_kept_and_then_made() {
     );
     assert_eq!(
         made,
-        [
-            Output::Emit(WorkspacesEvent::WorkspaceMade {
-                workspace: expected.clone(),
-                directory: "/git/kp/fix-inbox".into(),
-                asked_by: AskedBy::Me,
-            }),
-            Output::Answer {
-                id: ID,
-                answer: Answer::Started(Ok(expected.clone())),
-            },
-        ]
+        [Output::Answer {
+            id: ID,
+            answer: Answer::Started(Ok(expected.clone())),
+        },]
     );
     assert_eq!(hub.of_project(&kp()).collect::<Vec<_>>(), [&expected]);
     assert_eq!(hub.discovered().count(), 1, "the clone alone");

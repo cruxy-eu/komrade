@@ -112,6 +112,11 @@ impl Sends {
         &self.change
     }
 
+    /// Every change that it is still to go to, with the one it is at.
+    pub(crate) fn changes(&self) -> impl Iterator<Item = &ChangeRef> {
+        std::iter::once(&self.change).chain(&self.rest)
+    }
+
     pub(crate) fn row(&self) -> &RowId {
         &self.row
     }

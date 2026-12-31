@@ -271,7 +271,7 @@ ul.plain li b{color:var(--text);font-weight:500}
       <li><span class="who">my daemon <i>→</i> hub of gmq</span><span>The directory says the hub is <code>minipc</code>. The operation is passed on over the mesh.</span></li>
       <li><span class="who">hub: Workspaces</span><span>Names it <code>gmq/kafka-4-upgrade</code> and binds it to a machine: one that answers, has room, and has the clones.</span></li>
       <li><span class="who">hub <i>→</i> that machine</span><span>What is bound to it now holds one more workspace.</span></li>
-      <li><span class="who">machine: Reconciler</span><span>Makes it true: fetch, and a worktree per repository. Then it says the workspace is made, with its first session.</span></li>
+      <li><span class="who">machine: Reconciler</span><span>Makes it true: fetch, and a worktree per repository. Then it says the workspace is made, and the host starts its first session.</span></li>
       <li><span class="who">routing <i>→</i> machine: Sessions</span><span>Starts that session: a tmux session with the agent, its hooks and its address.</span></li>
       <li><span class="who">machine <i>→</i> hub <i>→</i> HQ</span><span>The status travels back as live state. The row appears in the inbox, under its project.</span></li>
     </ol></div>
@@ -341,7 +341,7 @@ ul.plain li b{color:var(--text);font-weight:500}
       <div class="cr"><code>komrade_mesh</code><span class="tag io">IO</span><p>The only crate that knows iroh: the key of a daemon, the trust list, pairing, and streams of bytes to a machine by its name. Replaces <code>komrade-net</code>.</p></div>
     </div>
     <div class="cg"><h3>Workspaces <span>crates/komrade_workspaces/</span></h3>
-      <div class="cr"><code>komrade_workspaces</code><span class="tag sans">sans-IO</span><p>Projects and workspaces as resources. The hub's side: names, what each should be, what its first session is started with. The machine's side: what to do so that the directories and worktrees bound here are true. It declares what it needs of git as a contract, and names no session.</p></div>
+      <div class="cr"><code>komrade_workspaces</code><span class="tag sans">sans-IO</span><p>Projects and workspaces as resources. The hub's side: names, and what each should be. The machine's side: what to do so that the directories and worktrees bound here are true. It declares what it needs of git as a contract, and names no session.</p></div>
       <div class="cr"><code>komrade_workspaces_api · _server · _client</code><span class="tag io">edge</span><p>The feature <code>workspaces</code>: start, adopt, archive, remove, and the tree of every project as live state.</p></div>
       <div class="cr"><code>komrade_workspaces_git</code><span class="tag io">IO</span><p>Clones and worktrees for a workspace, over <code>komrade_git</code>. Finds the worktrees that exist already, so they are adopted and not made again.</p></div>
     </div>

@@ -140,7 +140,6 @@ impl Seed {
             prompt,
             placement: Placement::Anywhere,
             parent: None,
-            first_session: None,
             repositories: vec![WorkspaceRepository {
                 repository: self.repository(),
                 branches: vec![self.branch()],

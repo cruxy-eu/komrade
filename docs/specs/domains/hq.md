@@ -1535,6 +1535,7 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - **A row names the stamp, the part it is on, my words and the place**, and how it stands.
   Of several lines it has the first one.
   When the text is another one now, or gone, the old one is crossed out.
+  When the diff is too large to show, it says that in place of the lines.
   The number of the stamp is at the end of the line with the place, as `#4`.
 - **It has the keys while it is open**, as a menu has: `↑` and `↓` go through it, `⏎` or a click goes to the code of the row and selects it, `⌫` takes the stamp off, or resolves it once it was sent, `C` changes my words, and `esc` closes it.
   A click next to it closes it too, and so does going to another row of the inbox.
@@ -2039,7 +2040,7 @@ Review's are the first two kinds:
   "Asking GitHub" goes after 15 seconds at the latest: a source that has nothing new to say changes nothing on the stream, so the app cannot tell that it answered.
 - **While the stream is not live the command is not offered**, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
-- **When a stream said too much at once, the command is offered too**, and opens it again: that of the inbox, the sessions, the fleet, the layouts, my mailbox or the questions.
+- **When a stream said too much at once, the command is offered too**, and opens it again: that of the inbox, the sessions, the fleet, the layouts, my mailbox, the questions, or a change that the window looks at.
 - **The app asks for nothing by the clock.**
 
 | State | The app shows |

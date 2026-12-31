@@ -118,8 +118,15 @@ fn kept_commit(rebase: &Path, name: &str) -> Result<Option<String>, GitError> {
     }
 }
 
+/// Whether the repository at `path` still has `commit`: git prunes one that nothing names.
+fn has_commit(path: &Path, commit: &str) -> Result<bool, GitError> {
+    let found = lines_of(path, &["rev-list", "--no-walk", "--ignore-missing", commit])?;
+    Ok(found > 0)
+}
+
 /// The changes that go with the worktree at `path` because a rebase is under way in it, and that `git status` does not
-/// name: the files that `--autostash` put aside, and at least one, for the rebase itself. Zero without a rebase.
+/// name: the files that `--autostash` put aside, and at least one, for the rebase itself, also when git does not have what
+/// was put aside any more. Zero without a rebase.
 pub fn changes_in_rebase(path: &Path) -> Result<usize, GitError> {
     let Some(rebase) = rebase_in(path)? else {
         return Ok(0);
@@ -127,19 +134,25 @@ pub fn changes_in_rebase(path: &Path) -> Result<usize, GitError> {
     let Some(aside) = kept_commit(&rebase, "autostash")? else {
         return Ok(1);
     };
+    if !has_commit(path, &aside)? {
+        return Ok(1);
+    }
     let before = format!("{aside}^1");
     let files = ["diff-tree", "-r", "--name-only", &before, &aside];
     Ok(lines_of(path, &files)?.max(1))
 }
 
 /// The commits of the branch that is rebased in the worktree at `path` that neither HEAD nor a remote has: git moves the
-/// branch only when the rebase ends.
+/// branch only when the rebase ends. One when git does not have its last commit any more: how many there were is not known.
 fn unpushed_in_rebase(path: &Path) -> Result<usize, GitError> {
     let Some(rebase) = rebase_in(path)? else {
         return Ok(0);
     };
     match kept_commit(&rebase, "orig-head")? {
-        Some(branch) => lines_of(path, &["rev-list", &branch, "--not", "HEAD", "--remotes"]),
+        Some(branch) if has_commit(path, &branch)? => {
+            lines_of(path, &["rev-list", &branch, "--not", "HEAD", "--remotes"])
+        }
+        Some(_) => Ok(1),
         None => Ok(0),
     }
 }

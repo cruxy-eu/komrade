@@ -52,7 +52,6 @@ flowchart TB
   HO -->|routes every event to| JO
   WS -->|rows of the inbox, an event| RV
   SE -->|the sessions of a machine, an event| RV
-  WS -->|a workspace wants a first session, an event| SE
   SE -->|a session stopped, an event| OR
   RV -->|verdicts, an event| OR
   OR -->|a task is ready, an event| KO
@@ -77,8 +76,8 @@ An arrow between two districts is an event that the host routes: the district at
 
 | District | Type | Owns | Responsibility |
 |---|---|---|---|
-| [Workspaces](../domains/workspaces.md) | Core | Factory, Project, Repository, Workspace, Worktree, [Address](../architecture/addresses.md) | Holds what each project's workspaces should be, and makes it true on the machine each is placed on: a directory, and a worktree of each repository. Tells, as events, which workspaces exist with their branches, and that a workspace wants a first session or goes. |
-| [Sessions](../domains/sessions.md) | Core | Session, Free session, Lobby, Agent, Status, Terminal | Runs the sessions of a machine in tmux, in a workspace, in the home of a Komrade or in a plain directory, starts the agents in them, and serves the terminal of each. Says what each agent is doing, from its hooks. Tells, as events, the sessions of its machine, a session that started or ended, and a status that changed. Hears that a workspace wants a first session, or goes. |
+| [Workspaces](../domains/workspaces.md) | Core | Factory, Project, Repository, Workspace, Worktree, [Address](../architecture/addresses.md) | Holds what each project's workspaces should be, and makes it true on the machine each is placed on: a directory, and a worktree of each repository. Tells, as events, which workspaces exist with their branches, and that a workspace goes. |
+| [Sessions](../domains/sessions.md) | Core | Session, Free session, Lobby, Agent, Status, Terminal | Runs the sessions of a machine in tmux, in a workspace, in the home of a Komrade or in a plain directory, starts the agents in them, and serves the terminal of each. Says what each agent is doing, from its hooks. Tells, as events, the sessions of its machine, a session that started or ended, and a status that changed. Hears that a workspace goes. |
 | [Walkie Talkie](../domains/walkie-talkie.md) | Core | Message, Mailbox, Safehouse | Carries mail between addresses. Keeps it first, delivers it when its recipient can take it, and hands it to another machine until it has arrived. |
 | [Orchestration](../domains/orchestration.md) | Core | Mission, Task, Dispatch, Gate, Board | Holds the work of a factory as tasks that depend on each other, hands each to a worker, notices a worker that stopped, and shows it all as a board. Does nothing until someone uses it. |
 | [Komrades](../domains/komrades.md) | Core | Komrade, Trigger, Wake | Keeps the personas that persist, and decides when each wakes and with what. |

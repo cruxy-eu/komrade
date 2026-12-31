@@ -311,7 +311,6 @@ pub mod tests {
             machine: "laptop".parse().unwrap(),
             directory: Some(directory.clone().into()),
             parent: None,
-            first_session: None,
             repositories: vec![],
             can_join: vec![],
             worktrees: vec![Worktree {

@@ -1031,26 +1031,16 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
     stream.next().await.unwrap();
     let workspace: WorkspaceAddress = "kp/login".parse().unwrap();
     let directory = Path::new("/git/kp/login");
-    let claude = AskedBy::Session {
-        id: SESSION.into(),
-        address: Some(Box::new("claude@kp/main".parse().unwrap())),
-    };
+    // Somebody typed `tmux` meanwhile, and the look after what is told finds it.
+    told.change(SessionListChange::SessionChanged {
+        session: Box::new(session(OTHER, "terminal")),
+    });
 
     let place = Place::Workspace {
         workspace: workspace.clone(),
     };
-    let places = BTreeMap::from([(directory.to_path_buf(), place.clone())]);
+    let places = BTreeMap::from([(directory.to_path_buf(), place)]);
     served.handle.state_places(places);
-    served.handle.start_first(
-        claude.clone(),
-        StartSession {
-            directory: directory.to_path_buf(),
-            place: Some(place),
-            name: Some(SessionName::new("terminal").unwrap()),
-            prompt: None,
-            command: None,
-        },
-    );
     let places = BTreeMap::from([(directory.to_path_buf(), Place::Free)]);
     let going = vec![directory.to_path_buf()];
     let caller = Caller {
@@ -1085,14 +1075,11 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
         )
         .await;
     let Ok(StreamMessage::Change(change)) = stream.next().await else {
-        panic!("a session that was started is on the list");
+        panic!("a session that is there is on the list");
     };
 
     assert_eq!(vacated, Ok(()));
-    assert_eq!(
-        *told.asked_by.lock().unwrap(),
-        [claude, AskedBy::Me, AskedBy::Me]
-    );
+    assert_eq!(*told.asked_by.lock().unwrap(), [AskedBy::Me, AskedBy::Me]);
     assert_eq!(told_of, Some(caller));
     assert_eq!(
         left,

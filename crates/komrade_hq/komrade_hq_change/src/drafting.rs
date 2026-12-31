@@ -328,16 +328,42 @@ impl Drafting {
         self.waiting.push_front(Waits { intent, step: None });
     }
 
+    /// What is next of what waits, while `is_loading` says whether what I wrote on a change is still to come.
+    ///
+    /// What I do on the code names what I saw there, so it waits for that. What I did after it on that change waits behind
+    /// it, and so does a sending with that change among its own, as a whole.
+    fn next(&mut self, is_loading: impl Fn(&ChangeRef) -> bool) -> Option<Waits> {
+        let mut held = BTreeSet::new();
+        let may_go = |Waits { intent, .. }: &Waits| {
+            let waits = matches!(intent, Intent::At { at, .. } if is_loading(&at.change))
+                || intent.changes().any(|it| held.contains(it));
+            if waits {
+                held.extend(intent.changes().cloned());
+            }
+            !waits
+        };
+        let at = self.waiting.iter().position(may_go)?;
+        self.waiting.remove(at)
+    }
+
     /// Goes on with what waits, as far as review is asked nothing. `heard` is what the stream
-    /// of a change said, with the head that its files are of.
+    /// of a change said, with the head that its files are of, and `says_more` whether it still says what is new.
     pub(crate) fn go_on<'a>(
         &mut self,
         heard: impl Fn(&ChangeRef) -> Option<(&'a Heard, Option<&'a str>)>,
+        says_more: impl Fn(&ChangeRef) -> bool,
     ) -> Vec<Step> {
+        let latest = |change: &ChangeRef| match heard(change) {
+            Some((heard, _)) => heard.latest(),
+            None => &Threads::Loading,
+        };
+        let is_loading =
+            |change: &ChangeRef| says_more(change) && *latest(change) == Threads::Loading;
         let mut steps = std::mem::take(&mut self.given_up);
         while self.asked.is_none()
-            && let Some(Waits { intent, step: mine }) = self.waiting.pop_front()
+            && let Some(Waits { intent, step: mine }) = self.next(is_loading)
         {
+            let latest = latest(intent.change());
             let (heard, now) = heard(intent.change()).unzip();
             if let Some(now) = now.flatten()
                 && let Some(refused) = intent.is_of_another_head(now)
@@ -348,7 +374,6 @@ impl Drafting {
                 }
                 continue;
             }
-            let latest = heard.map_or(&Threads::Loading, Heard::latest);
             let (intent, step) = match intent {
                 Intent::Send(sends) => {
                     let change = sends.change().clone();
@@ -587,6 +612,18 @@ impl Does {
 }
 
 impl Intent {
+    /// Every change that it is about: a sending goes to more than one.
+    fn changes(&self) -> impl Iterator<Item = &ChangeRef> {
+        let (one, sends) = match self {
+            Self::Send(sends) => (None, Some(sends.changes())),
+            Self::At { .. }
+            | Self::With { .. }
+            | Self::ForHistory { .. }
+            | Self::TakeBack { .. } => (Some(self.change()), None),
+        };
+        one.into_iter().chain(sends.into_iter().flatten())
+    }
+
     pub(crate) fn change(&self) -> &ChangeRef {
         match self {
             Self::At { at, .. } => &at.change,

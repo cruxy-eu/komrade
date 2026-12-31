@@ -645,7 +645,6 @@ fn to_start(asked: &ProposeWorkspace) -> StartWorkspace {
         base: asked.base.clone(),
         parent: None,
         placement: Placement::Anywhere,
-        first_session: None,
     }
 }
 

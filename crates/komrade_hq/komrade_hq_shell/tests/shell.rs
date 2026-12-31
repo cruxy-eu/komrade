@@ -230,6 +230,35 @@ fn what_said_too_much_is_followed_again_by_a_refresh_of_mine_alone() {
 }
 
 #[test]
+fn a_change_that_said_too_much_is_followed_again_by_a_refresh_while_i_look_at_it() {
+    let mut shell = Shell::new();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    shell.handle(ShellInput::Heard(Stream::Change(change("two"))), morning());
+    let one = Stream::Change(change("one"));
+    let too_large = ShellInput::Refused {
+        stream: one.clone(),
+        refusal: Refusal::TooLarge,
+    };
+    shell.handle(too_large.clone(), morning());
+    assert_eq!(shell.handle(ShellInput::WindowActivated, morning()), []);
+
+    assert!(shell.offers_in_a_menu(&ShellCommand::Refresh));
+    assert_eq!(
+        shell.handle(REFRESH, morning()),
+        [ShellEffect::LookAt(looked)]
+    );
+    assert_eq!(shell.connection(&one), Connection::Connecting);
+    let two = Stream::Change(change("two"));
+    assert_eq!(shell.connection(&two), Connection::Live);
+    assert_eq!(shell.handle(REFRESH, morning()), [], "it is on its way");
+
+    shell.handle(too_large, morning());
+    shell.handle(ShellInput::Looked(vec![change("two")]), morning());
+    assert_eq!(shell.handle(REFRESH, morning()), [], "I look elsewhere");
+}
+
+#[test]
 fn a_refresh_asks_review_too_while_another_stream_said_too_much() {
     let mut shell = Shell::new();
     shell.handle(ShellInput::Heard(Stream::Inbox), morning());
@@ -461,6 +490,35 @@ fn a_change_that_a_daemon_did_not_know_yet_is_asked_for_again_once_the_inbox_say
     shell.handle(ShellInput::Heard(Stream::Change(change("one"))), noon());
     assert_eq!(stands(&shell, "one"), Connection::Live);
     assert_eq!(shell.handle(ShellInput::Heard(Stream::Inbox), noon()), []);
+}
+
+#[test]
+fn a_change_that_said_too_much_is_not_asked_for_again_with_another_one() {
+    let mut shell = live();
+    let looked = vec![change("one"), change("two")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    let two = Stream::Change(change("two"));
+    let too_large = ShellInput::Refused {
+        stream: two.clone(),
+        refusal: Refusal::TooLarge,
+    };
+    shell.handle(too_large, morning());
+    shell.handle(not_known(), morning());
+
+    let branches = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(branches, [ShellEffect::LookAt(vec![change("one")])]);
+    assert_eq!(shell.connection(&two), Connection::TooLarge);
+    assert_eq!(
+        shell.handle(ShellInput::Looked(looked.clone()), noon()),
+        [],
+        "I look at both all the while"
+    );
+    assert!(
+        shell
+            .handle(REFRESH, noon())
+            .contains(&ShellEffect::LookAt(looked))
+    );
 }
 
 #[test]

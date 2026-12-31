@@ -51,7 +51,7 @@ use crate::start::StartServer;
 use crate::upkeep;
 use crate::workspaces::{
     ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, clones_in,
-    first_session, hub_projects, places,
+    hub_projects, places,
 };
 
 /// Why the control plane was not made.
@@ -713,15 +713,6 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             };
             match *event {
                 WorkspacesEvent::TreeStated { tree, .. } => sessions.state_places(places(&tree)),
-                WorkspacesEvent::WorkspaceMade {
-                    workspace,
-                    directory,
-                    asked_by,
-                } => {
-                    if let Some(start) = first_session(&workspace, directory) {
-                        sessions.start_first(asked_by, start);
-                    }
-                }
                 // Its sessions ended before its worktrees went: these are the ones that were started meanwhile.
                 WorkspacesEvent::WorkspaceArchived { workspace, .. }
                 | WorkspacesEvent::WorkspaceRemoved { workspace, .. } => {
@@ -2062,6 +2053,7 @@ pub(crate) mod tests {
         workspaces: komrade_workspaces_client::WorkspacesClient,
         stores: Stores,
         mounted: Arc<Mounted>,
+        mail: komrade_walkie_talkie::MemoryMailStore,
         _streams: ControlStreams,
     }
 
@@ -2118,6 +2110,7 @@ pub(crate) mod tests {
                 kind,
             };
             let stores = Stores::default();
+            let mail = komrade_walkie_talkie::MemoryMailStore::new();
             let in_memory = InMemory {
                 stores: stores.clone(),
                 checkouts: komrade_workspaces::MemoryCheckouts::holding([
@@ -2157,7 +2150,7 @@ pub(crate) mod tests {
                 .with_workspaces(in_memory, bus.clone())
                 .await
                 .unwrap()
-                .with_walkie_talkie(MailInMemory::default(), bus)
+                .with_walkie_talkie(MailInMemory(mail.clone()), bus)
                 .unwrap();
             let mounted = Arc::clone(&control.mounted);
             let (router, streams) = control.into_router();
@@ -2190,6 +2183,7 @@ pub(crate) mod tests {
                 workspaces: komrade_workspaces_client::WorkspacesClient::new(client),
                 stores,
                 mounted,
+                mail,
                 _streams: streams,
             };
             served.until_ready().await;
@@ -2391,6 +2385,16 @@ pub(crate) mod tests {
             in_time.expect("the list looks again at once");
         };
         looks_until(1).await;
+
+        let askers = AskersHere {
+            mounted: Arc::clone(&served.mounted),
+        };
+        served.mail.stand_still();
+        let while_the_disk_stands_still = komrade_questions::Askers::in_terminals(&askers).await;
+        served.mail.go_on();
+        let seen = while_the_disk_stands_still.unwrap();
+        assert_eq!(seen.all, []);
+        assert_eq!(seen.mail_not_known, [id.clone()].into());
 
         let take = TakeDelivery {
             agent: AgentProcess {
@@ -3281,44 +3285,6 @@ pub(crate) mod tests {
         assert_eq!(served.alive(), ["Mine"]);
     }
 
-    #[tokio::test]
-    async fn the_first_session_of_a_workspace_starts_in_it_once_it_is_made() {
-        let dir = tempfile::tempdir().unwrap();
-        let served = WithSessions::served(&dir).await;
-
-        let started = served
-            .workspaces
-            .start_workspace(komrade_workspaces_client::StartWorkspace {
-                project: "widgets".parse().unwrap(),
-                folders: vec![],
-                prompt: "fix the inbox".into(),
-                name: Some("fix-inbox".parse().unwrap()),
-                branch: None,
-                repositories: vec![WIDGETS.parse().unwrap()],
-                base: None,
-                parent: None,
-                placement: komrade_workspaces_client::Placement::Anywhere,
-                first_session: Some(komrade_workspaces_client::FirstSession::Shell),
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        let kept = served.kept_once(|kept| kept.len() == 2).await;
-        let first = kept.last().unwrap();
-        // The record is kept before the terminal is started, and the end waits for both.
-        served.remove(started.address.clone()).await;
-
-        assert_eq!(first.terminal().as_str(), "widgets/fix-inbox/terminal");
-        assert_eq!(first.path, served.root.join("fix-inbox"));
-        assert_eq!(
-            first.place,
-            komrade_session::Place::Workspace {
-                workspace: started.address
-            }
-        );
-        assert_eq!(served.alive(), ["Mine", "by-hand"]);
-    }
-
     /// Starting `widgets/fix-inbox` with a session that runs `runs`.
     fn fix_inbox_with(
         runs: komrade_start_api::Runs,
@@ -3334,7 +3300,6 @@ pub(crate) mod tests {
                 base: None,
                 parent: None,
                 placement: komrade_workspaces_client::Placement::Anywhere,
-                first_session: Some(komrade_workspaces_client::FirstSession::Shell),
             },
             runs,
         }
@@ -3365,10 +3330,6 @@ pub(crate) mod tests {
 
         let address = started.workspace.address.clone();
         assert_eq!(address.to_string(), "widgets/fix-inbox");
-        assert_eq!(
-            started.workspace.first_session, None,
-            "it would be a second one"
-        );
         assert_eq!(
             started.session.place,
             komrade_sessions_client::Place::Workspace { workspace: address }
@@ -3473,24 +3434,9 @@ pub(crate) mod tests {
         };
         let its = ControlClient::new(configuration).unwrap();
 
-        let started = komrade_workspaces_client::WorkspacesClient::new(its)
-            .start_workspace(komrade_workspaces_client::StartWorkspace {
-                project: "widgets".parse().unwrap(),
-                folders: vec![],
-                prompt: "fix the inbox".into(),
-                name: Some("fix-inbox".parse().unwrap()),
-                branch: None,
-                repositories: vec![WIDGETS.parse().unwrap()],
-                base: None,
-                parent: None,
-                placement: komrade_workspaces_client::Placement::Anywhere,
-                first_session: Some(komrade_workspaces_client::FirstSession::Shell),
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        served.kept_once(|kept| kept.len() == 2).await;
-        served.remove(started.address).await;
+        let started = its.send(fix_inbox_with(komrade_start_api::Runs::Shell));
+        let started = started.await.unwrap().unwrap();
+        served.remove(started.workspace.address).await;
 
         let journal = journal_at(&served.socket);
         let entries = async {
@@ -3509,7 +3455,7 @@ pub(crate) mod tests {
         for (kind, actor) in [
             (Kind::WorkspaceAdopted, Actor::Me),
             (Kind::WorkspacePlaced, its.clone()),
-            // The first session of the workspace that it asked for.
+            // The session that it asked for with the workspace.
             (Kind::SessionStarted, its),
             (Kind::SessionEnded, Actor::Me),
             (Kind::WorkspaceRemoved, Actor::Me),

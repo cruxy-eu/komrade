@@ -227,7 +227,6 @@ mod tests {
                 machine: "laptop".parse().unwrap(),
                 directory: None,
                 parent: None,
-                first_session: None,
                 repositories: Vec::new(),
                 can_join: Vec::new(),
                 worktrees: Vec::new(),

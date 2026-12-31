@@ -8,8 +8,8 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, BranchName, MachineName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
-    Finalizer, FirstSession, IfWorkIsLost, Layout, ObjectMeta, Placement, Unfinished, Workspace,
-    WorkspaceDir, WorkspaceParts, WorkspaceRepository, WorkspaceTitle,
+    Finalizer, IfWorkIsLost, Layout, ObjectMeta, Placement, Unfinished, Workspace, WorkspaceDir,
+    WorkspaceParts, WorkspaceRepository, WorkspaceTitle,
 };
 use serde::{Deserialize, Serialize};
 
@@ -65,12 +65,6 @@ pub(crate) fn write(workspace: &Workspace) -> Result<String, KeptWorkspaceError>
             Placement::Machine { machine } => KeptPlacement::Machine(machine.to_string()),
         },
         parent: workspace.parts().parent.as_ref().map(ToString::to_string),
-        first_session: workspace
-            .parts()
-            .first_session
-            .map(|session| match session {
-                FirstSession::Shell => KeptFirstSession::Shell,
-            }),
         machine: workspace.parts().machine.to_string(),
         directory: directory.to_owned(),
         layout: match workspace.parts().layout {
@@ -184,9 +178,6 @@ pub(crate) fn read(
             .map(self::address)
             .transpose()
             .map_err(|failed| error(failed.to_string()))?,
-        first_session: document.first_session.map(|session| match session {
-            KeptFirstSession::Shell => FirstSession::Shell,
-        }),
         machine: machine(&document.machine)?,
         directory: WorkspaceDir::new(Path::new(&document.directory))
             .map_err(|failed| error(failed.to_string()))?,
@@ -226,8 +217,6 @@ struct KeptWorkspace {
     placement: KeptPlacement,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    first_session: Option<KeptFirstSession>,
     machine: String,
     directory: String,
     layout: KeptLayout,
@@ -246,12 +235,6 @@ enum KeptLayout {
 enum KeptPlacement {
     Anywhere,
     Machine(String),
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum KeptFirstSession {
-    Shell,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -289,7 +272,6 @@ mod tests {
             "prompt": "authz for the platform, as in the design",
             "placement": { "machine": "laptop" },
             "parent": "kp/0.19/users",
-            "first_session": "shell",
             "machine": "laptop",
             "directory": "0.19/feat_authz",
             "layout": "holds-worktrees",
@@ -319,7 +301,7 @@ mod tests {
             r#"{"placed_at":"2026-12-20T10:00:00.123456789Z","deletion_requested_at":"2026-12-22T10:00:00Z","#,
             r#""finalizers":["komrade.io/worktrees"],"archived_at":"2026-12-21T10:00:00Z","#,
             r#""unfinished":{"adding":"github.com/acme/docs"},"title":"authz","prompt":"authz for the platform","#,
-            r#""placement":{"machine":"laptop"},"parent":"kp/0.19/users","first_session":"shell","machine":"studio","#,
+            r#""placement":{"machine":"laptop"},"parent":"kp/0.19/users","machine":"studio","#,
             r#""directory":"0.19/feat_authz","layout":"holds-worktrees","repositories":["#,
             r#"{"repository":"github.com/acme/platform","branches":["feat/users","feat/authz"],"base":"0.19"},"#,
             r#"{"repository":"github.com/acme/docs","branches":[]}]}"#,

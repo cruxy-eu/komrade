@@ -448,7 +448,7 @@ Those that are built are described in [the control plane](../architecture/contro
 
 - **It names no other feature.**
   What it tells, it tells as [events](../architecture/events.md): a session started, a session ended, the status of a session changed, and the sessions of this machine changed.
-- **What it hears, it hears as inputs that the host routes**: which directory is which place, a workspace was made and asks for a first session, and a workspace was archived or removed, so what was started in it meanwhile ends.
+- **What it hears, it hears as inputs that the host routes**: which directory is which place, and a workspace was archived or removed, so what was started in it meanwhile ends.
 - **It is asked to make what runs in a worktree part of the workspace that it becomes, and answers** once that is kept: see [made by komrade, or adopted](workspaces.md#made-by-komrade-or-adopted).
 - **It is asked to end every session of a workspace, and answers**, before the worktrees of that workspace go: see [the life of a workspace](workspaces.md#the-life-of-a-workspace).
   The terminal of each ends first, and then its record goes, so a session whose terminal did not end is still listed.

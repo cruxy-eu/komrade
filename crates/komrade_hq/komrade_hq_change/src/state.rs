@@ -32,7 +32,7 @@ use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
 use crate::since::{Marks, Narrowing, Shows};
-use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
+use crate::stamping::{self, KeysAre, MovedBy, RingAbout, ShownChange, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::undoing::{ForHistory, MarkWas, Operation, Refusals, StepNews};
@@ -1360,7 +1360,14 @@ impl ChangeState {
         self.stamping.follow_the_ring(selected, moved_by);
         let held = &self.held;
         let head_of = |change: &ChangeRef| held.get(change)?.head();
-        events.extend(self.stamping.write_on(self.subject.changes(), head_of));
+        let seen = self.subject.changes();
+        let gone = &self.gone;
+        // Its stream ends when I see it no more.
+        let says_more = |change: &ChangeRef| {
+            let is_followed = held.get(change).is_some_and(|it| it.is == HeldIs::Current);
+            is_followed && seen.contains(change) && !gone.contains(change)
+        };
+        events.extend(self.stamping.write_on(seen, head_of, says_more));
         events.extend(self.stamping.what_ended_since());
         events.extend(self.stamping.says_what_the_keys_are(were));
         events.extend(self.marking.go_on().map(ChangeEvent::MarkAsked));
@@ -2782,7 +2789,14 @@ impl ChangeState {
                     .map(|file| file.view.path_in_repository.clone())
                     .collect()
             });
-            (change.clone(), name, files)
+            let held = self.held.get(change);
+            let missing = held.and_then(|held| held.listings().err());
+            ShownChange {
+                change: change.clone(),
+                name,
+                files,
+                missing,
+            }
         });
         let on_changes: Vec<_> = on_changes.collect();
         self.stamping.view(self.subject.row(), &on_changes)

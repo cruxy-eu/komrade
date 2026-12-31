@@ -28,11 +28,22 @@ use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::ChangeEvent;
 use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
-use crate::view::{Acted, Code, FilesView, WordsField};
+use crate::view::{Acted, Code, FilesView, Missing, WordsField};
 use crate::words::{self, Named};
 
 pub(crate) use under_the_ring::RingAbout;
 use under_the_ring::RingAt;
+
+/// A change of the shown row, as the window has it.
+pub(crate) struct ShownChange {
+    pub(crate) change: ChangeRef,
+    /// What it is called among the others.
+    pub(crate) name: String,
+    /// Its files in the order that the code shows them, while the list is open.
+    pub(crate) files: Vec<FilePath>,
+    /// Why there are none to show.
+    pub(crate) missing: Option<Missing>,
+}
 
 /// What I write on the code of the changes of a window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -401,16 +412,18 @@ impl Stamping {
     }
 
     /// Asks review for the next thing that I did, while I see `seen`. `head_of` says the head that the files of a change
-    /// are of.
+    /// are of, and `says_more` whether the stream of one still says what is new.
     pub(crate) fn write_on<'a>(
         &mut self,
         seen: &[ChangeRef],
         head_of: impl Fn(&ChangeRef) -> Option<&'a str>,
+        says_more: impl Fn(&ChangeRef) -> bool,
     ) -> Vec<ChangeEvent> {
         let heard = &self.heard;
-        let steps = self
-            .drafting
-            .go_on(|change| Some((heard.get(change)?, head_of(change))));
+        let steps = self.drafting.go_on(
+            |change| Some((heard.get(change)?, head_of(change))),
+            says_more,
+        );
         let said = steps.into_iter().map(|step| match step {
             Step::Ask(write) => ChangeEvent::WriteAsked(*write),
             Step::IsOnItsWay { path, does } => self.is_on_its_way(&path, Some(&does)),
@@ -846,18 +859,15 @@ impl Stamping {
     }
 
     /// What the window says of what I wrote on `changes`, those of `row`: the list among it, while that is open.
-    pub(crate) fn view(
-        &mut self,
-        row: Option<&RowId>,
-        changes: &[(ChangeRef, String, Vec<FilePath>)],
-    ) -> StampsView {
+    pub(crate) fn view(&mut self, row: Option<&RowId>, changes: &[ShownChange]) -> StampsView {
         let nothing = Threads::Loading;
-        let on_changes = changes.iter().map(|(change, name, files)| OnChange {
-            change,
-            name: name.clone(),
-            threads: self.heard.get(change).map_or(&nothing, Heard::shown),
-            files: files.clone(),
-            holds_up: self.hold_up.get(change).copied(),
+        let on_changes = changes.iter().map(|shown| OnChange {
+            change: &shown.change,
+            name: shown.name.clone(),
+            threads: self.heard.get(&shown.change).map_or(&nothing, Heard::shown),
+            files: shown.files.clone(),
+            missing: shown.missing,
+            holds_up: self.hold_up.get(&shown.change).copied(),
         });
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);

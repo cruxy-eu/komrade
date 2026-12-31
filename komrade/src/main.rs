@@ -22,10 +22,13 @@ mod prompt;
 mod runtime;
 mod service;
 mod shell;
+mod stop_end;
 
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::stop_end::StopEnd;
 
 use clap::{Parser, Subcommand};
 use error::CmdError;
@@ -513,12 +516,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let code = runtime.block_on(carry_out(cli));
-    runtime.shutdown_timeout(STOP_WAIT);
+    let end = StopEnd::default();
+    let code = runtime.block_on(carry_out(cli, &end));
+    runtime.shutdown_timeout(end.left_of(STOP_WAIT, Instant::now()));
     code
 }
 
-async fn carry_out(cli: Cli) -> ExitCode {
+async fn carry_out(cli: Cli, end: &StopEnd) -> ExitCode {
     match cli.command {
         Commands::Daemon { command: None, .. } => komrade_logging::init(),
         // An agent CLI reads what its hook prints.
@@ -577,7 +581,7 @@ async fn carry_out(cli: Cli) -> ExitCode {
         } => cmd::hook_that_waits(cli).await,
         Commands::Hook { cli, .. } => cmd::hook(cli).await,
         Commands::Daemon { args, command } => match command {
-            None => run(cmd::daemon(args).await),
+            None => run(cmd::daemon(args, end).await),
             Some(DaemonCommands::Install { args }) => run(cmd::daemon_install(args)),
             Some(DaemonCommands::Uninstall) => run(cmd::daemon_uninstall()),
         },

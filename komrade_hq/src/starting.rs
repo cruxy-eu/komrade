@@ -468,7 +468,6 @@ mod tests {
             base: None,
             parent: None,
             placement: Placement::default(),
-            first_session: None,
         };
         let outcome = starting.workspace(start, Some(Runs::Shell)).await;
         server.stop().await;
@@ -489,7 +488,6 @@ mod tests {
             machine: "laptop".parse().unwrap(),
             directory: directory.map(Into::into),
             parent: None,
-            first_session: None,
             repositories: vec![],
             can_join: vec![],
             worktrees: vec![],
