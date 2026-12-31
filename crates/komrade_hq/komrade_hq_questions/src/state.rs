@@ -272,7 +272,7 @@ pub struct QuestionsView {
     pub not_known: Option<NotKnown>,
     pub cut_off: CutOff,
     pub kept: Kept,
-    /// Whether more is decided than the rows say.
+    /// Whether more is decided than the rows say, while they are of what is decided.
     pub has_older: bool,
     /// Why the decision log could not be read, the last time.
     pub not_read: Option<String>,
@@ -515,6 +515,18 @@ enum Listing {
     GoesOn,
 }
 
+/// What [`QuestionsView`] says of the questions that are listed, by the [`Filter`].
+struct Listed {
+    rows: Vec<RowView>,
+    selected: Option<ItemId>,
+    came: usize,
+    for_later: usize,
+    is_at_later: bool,
+    has_older: bool,
+    not_read: Option<String>,
+    unreadable: usize,
+}
+
 impl QuestionsView {
     /// Which row I am at, from 0, or nothing in the silence.
     pub fn place_of_the_selected(&self) -> Option<usize> {
@@ -618,7 +630,10 @@ impl QuestionsState {
     pub(crate) fn shows_the_question(&self) -> bool {
         match self.shown {
             Shown::Briefing => true,
-            Shown::List => self.look == Look::WithTheQuestion,
+            Shown::List => match self.look {
+                Look::WithTheQuestion => true,
+                Look::Table => false,
+            },
             Shown::BehindAnotherPlace | Shown::Away => false,
         }
     }
@@ -647,7 +662,6 @@ impl QuestionsState {
     pub fn handle(&mut self, input: QuestionsInput, now: Timestamp) -> Vec<QuestionsEvent> {
         let mut events = Vec::new();
         self.moving.time_passed(now);
-        let was_in_the_briefing = self.shown == Shown::Briefing;
         let (was_at, was_place) = (self.open.selected().cloned(), self.open.place());
         let (was_shown, was_field) = (self.shown, self.field);
         let (was_filter, was_look) = (self.filter, self.look);
@@ -735,14 +749,16 @@ impl QuestionsState {
         }
         self.cut_off = self.cut_off_at(now);
         self.renew(list);
-        if self.shown != Shown::Briefing {
-            self.moving.stop();
-        } else if was_in_the_briefing && self.open.selected() != was_at.as_ref() {
-            let from = match self.open.place() > was_place {
-                true => Side::Below,
-                false => Side::Above,
-            };
-            self.moving.come(was_at.clone(), from, now);
+        match (was_shown, self.shown) {
+            (Shown::Briefing, Shown::Briefing) if self.open.selected() != was_at.as_ref() => {
+                let from = match self.open.place() > was_place {
+                    true => Side::Below,
+                    false => Side::Above,
+                };
+                self.moving.come(was_at.clone(), from, now);
+            }
+            (_, Shown::Briefing) => {}
+            (_, Shown::List | Shown::BehindAnotherPlace | Shown::Away) => self.moving.stop(),
         }
         self.view.motion = self.moving.motion().clone();
         let was_in_sight = (was_shown, was_look, was_filter);
@@ -1103,8 +1119,10 @@ impl QuestionsState {
 
     /// What I am changing is what I am at, or I left it.
     fn leaves_a_change_out_of_sight(&mut self) {
-        let is_in_sight = self.filter == Filter::Decided && self.shows_the_question();
-        let at = self.log.selected().filter(|_| is_in_sight);
+        let at = match self.filter {
+            Filter::Decided => self.log.selected().filter(|_| self.shows_the_question()),
+            Filter::Open => None,
+        };
         self.changing
             .take_if(|it| at != Some(&ItemId::Question(it.question.clone())));
     }
@@ -1174,19 +1192,24 @@ impl QuestionsState {
     }
 
     fn comes_to(&mut self, shown: Shown) {
-        let leaves_the_briefing = self.shown == Shown::Briefing && shown == Shown::List;
-        if leaves_the_briefing && !self.selected().is_some_and(RowView::is_open) {
-            self.open.go_to_the_next_open();
-        }
         let begins = std::mem::take(&mut self.briefing_begins);
-        // I come back to the question that I left there.
-        let comes = shown == Shown::Briefing && matches!(self.shown, Shown::List | Shown::Away);
-        if comes {
-            self.filter = Filter::Open;
-            self.wheel = Wheel::default();
-            if begins == Begins::AtTheFirst {
-                self.open.go_to_the_first();
+        match (self.shown, shown) {
+            (Shown::Briefing, Shown::List) => {
+                if !self.selected().is_some_and(RowView::is_open) {
+                    self.open.go_to_the_next_open();
+                }
             }
+            (Shown::List | Shown::Away, Shown::Briefing) => {
+                self.filter = Filter::Open;
+                self.wheel = Wheel::default();
+                match begins {
+                    Begins::AtTheFirst => self.open.go_to_the_first(),
+                    Begins::WhereIAm => {}
+                }
+            }
+            // I come back to the question that I left there.
+            (Shown::BehindAnotherPlace, Shown::Briefing) => {}
+            (_, Shown::List | Shown::Briefing | Shown::BehindAnotherPlace | Shown::Away) => {}
         }
         if self.shown != shown {
             // I went elsewhere myself.
@@ -1246,19 +1269,23 @@ impl QuestionsState {
                     self.look = Look::WithTheQuestion;
                     return None;
                 }
-                if self.filter == Filter::Open && self.open.is_at_later() {
-                    return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
-                }
-                let is_at_none = self.filter == Filter::Open && self.open.selected().is_none();
-                if is_at_none && self.view.came == 0 && self.view.not_known.is_none() {
-                    return Some(Wants::Event(QuestionsEvent::Done));
-                }
-                if is_at_none && self.view.came > 0 {
-                    self.open.go_to_the_first();
-                    if self.shown == Shown::List {
-                        self.look = Look::WithTheQuestion;
+                match self.filter {
+                    Filter::Open if self.open.is_at_later() => {
+                        return Some(Wants::Answer(AnswerCommand::BringBackTheLater));
                     }
-                    return None;
+                    Filter::Open if self.open.selected().is_none() => {
+                        if self.view.came > 0 {
+                            self.open.go_to_the_first();
+                            if self.shown == Shown::List {
+                                self.look = Look::WithTheQuestion;
+                            }
+                            return None;
+                        }
+                        if self.view.not_known.is_none() {
+                            return Some(Wants::Event(QuestionsEvent::Done));
+                        }
+                    }
+                    Filter::Open | Filter::Decided => {}
                 }
                 return self.answers(now, |it, question| it.go_on(question));
             }
@@ -1350,23 +1377,25 @@ impl QuestionsState {
     }
 
     fn go(&mut self, toward: Toward, now: Timestamp) -> Option<QuestionsEvent> {
-        if self.shown == Shown::Briefing {
-            if !self.open.step(toward) {
-                let toward = match toward {
-                    Toward::Next => Side::Below,
-                    Toward::Previous => Side::Above,
-                };
-                self.moving.give(toward, now);
+        match (self.shown, self.filter) {
+            (Shown::Briefing, _) => {
+                if !self.open.step(toward) {
+                    let toward = match toward {
+                        Toward::Next => Side::Below,
+                        Toward::Previous => Side::Above,
+                    };
+                    self.moving.give(toward, now);
+                }
+                None
             }
-            return None;
-        }
-        match self.filter {
-            Filter::Open => self.open.go(toward),
-            Filter::Decided => {
-                return self.log.go(toward).map(QuestionsEvent::LogAsked);
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Open) => {
+                self.open.go(toward);
+                None
+            }
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Decided) => {
+                self.log.go(toward).map(QuestionsEvent::LogAsked)
             }
         }
-        None
     }
 
     fn goes_to_the_session(&self) -> Option<QuestionsEvent> {
@@ -1453,23 +1482,20 @@ impl QuestionsState {
             }
         }
         let not_known = self.not_known();
-        let over = |id: &ItemId| match id {
-            ItemId::Question(id) => self.followed.as_ref()?.over(id),
-            ItemId::Terminal { .. } => None,
-        };
         let waits = self.how_many_wait();
-        let (rows, selected) = match self.filter {
-            Filter::Open => {
-                let mut rows = self.open.rows().to_vec();
-                for row in rows.iter_mut().filter(|it| it.is == RowIs::Left) {
-                    row.ended = Some(words::left(over(&row.question.id)));
-                }
-                (rows, self.open.selected())
-            }
-            Filter::Decided => (self.decided(), self.log.selected()),
+        let Listed {
+            rows,
+            selected,
+            came,
+            for_later,
+            is_at_later,
+            has_older,
+            not_read,
+            unreadable,
+        } = match self.filter {
+            Filter::Open => self.lists_what_is_open(),
+            Filter::Decided => self.lists_what_is_decided(),
         };
-        let is_at_later = self.filter == Filter::Open && self.open.is_at_later();
-        let is_at_none = self.filter == Filter::Open && selected.is_none() && !is_at_later;
         // The silence, and how many came since, stand in the place of the question.
         let is_over = selected.is_none() && !rows.is_empty() && !rows.iter().any(RowView::is_open);
         let look = match is_over {
@@ -1481,16 +1507,10 @@ impl QuestionsState {
             waits,
             filter: self.filter,
             look,
-            selected: selected.cloned(),
-            came: match is_at_none {
-                true => rows.iter().filter(|it| it.is_open()).count(),
-                false => 0,
-            },
+            selected,
+            came,
             later: self.open.later(),
-            for_later: match self.filter {
-                Filter::Open => self.open.later_without_a_row(),
-                Filter::Decided => 0,
-            },
+            for_later,
             is_at_later,
             terminals: match &self.followed {
                 Some(followed) => followed.terminals,
@@ -1499,19 +1519,13 @@ impl QuestionsState {
             not_known,
             cut_off: self.cut_off,
             kept: self.log.kept(),
-            has_older: self.log.has_older(),
-            not_read: match self.filter {
-                Filter::Open => None,
-                Filter::Decided => self.log.not_read().map(str::to_owned),
-            },
+            has_older,
+            not_read,
             not_kept: match self.followed.as_ref().map(|it| &it.keeping) {
                 Some(Keeping::NotKept { reason }) => Some(reason.clone()),
                 Some(Keeping::Kept | Keeping::Unknown) | None => None,
             },
-            unreadable: match self.filter {
-                Filter::Open => self.followed.as_ref().map_or(0, |it| it.unreadable.len()),
-                Filter::Decided => self.log.unreadable(),
-            },
+            unreadable,
             names: Names::new(&addresses, None),
             motion: Motion::Still,
             writing: None,
@@ -1521,6 +1535,45 @@ impl QuestionsState {
             leaves: self.leaves_unseen(&rows),
             rows,
         };
+    }
+
+    fn lists_what_is_open(&self) -> Listed {
+        let over = |id: &ItemId| match id {
+            ItemId::Question(id) => self.followed.as_ref()?.over(id),
+            ItemId::Terminal { .. } => None,
+        };
+        let mut rows = self.open.rows().to_vec();
+        for row in rows.iter_mut().filter(|it| it.is == RowIs::Left) {
+            row.ended = Some(words::left(over(&row.question.id)));
+        }
+        let is_at_later = self.open.is_at_later();
+        let came = match self.open.selected() {
+            None if !is_at_later => rows.iter().filter(|it| it.is_open()).count(),
+            Some(_) | None => 0,
+        };
+        Listed {
+            rows,
+            selected: self.open.selected().cloned(),
+            came,
+            for_later: self.open.later_without_a_row(),
+            is_at_later,
+            has_older: false,
+            not_read: None,
+            unreadable: self.followed.as_ref().map_or(0, |it| it.unreadable.len()),
+        }
+    }
+
+    fn lists_what_is_decided(&self) -> Listed {
+        Listed {
+            rows: self.decided(),
+            selected: self.log.selected().cloned(),
+            came: 0,
+            for_later: 0,
+            is_at_later: false,
+            has_older: self.log.has_older(),
+            not_read: self.log.not_read().map(str::to_owned),
+            unreadable: self.log.unreadable(),
+        }
     }
 
     /// The last answer that did not leave yet, unless one of `rows` tells me of it. It is the one that `⌘Z` takes back, so an

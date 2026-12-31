@@ -3,7 +3,7 @@
 
 use komrade_hq_shell::{Timestamp, Zone};
 
-use crate::state::{Filter, QuestionsView, RowIs, RowView, Section};
+use crate::state::{QuestionsView, RowIs, RowView, Section};
 use crate::words;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +43,7 @@ pub fn lines(view: &QuestionsView, now: Timestamp, zone: Zone) -> Vec<Line<'_>> 
     });
     lines.extend(last);
     lines.append(&mut rows);
-    if view.has_older && view.filter == Filter::Decided {
+    if view.has_older {
         lines.push(Line::Older);
     }
     if view.for_later > 0 {
@@ -100,7 +100,7 @@ mod tests {
 
     use super::*;
     use crate::fixtures;
-    use crate::state::{QuestionsCommand, QuestionsInput, QuestionsState, Shown};
+    use crate::state::{Filter, QuestionsCommand, QuestionsInput, QuestionsState, Shown};
 
     fn now() -> Timestamp {
         Timestamp::UNIX_EPOCH + TimeDelta::days(10)

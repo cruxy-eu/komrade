@@ -30,8 +30,10 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::ToggleBriefing,
-        |it: &QuestionsState| {
-            it.shown() == Shown::Briefing || it.view().filter == Filter::Open && has_rows(it)
+        |it: &QuestionsState| match (it.shown(), it.view().filter) {
+            (Shown::Briefing, _) => true,
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Open) => has_rows(it),
+            (Shown::List | Shown::BehindAnotherPlace | Shown::Away, Filter::Decided) => false,
         },
     )
     .with_keys("B", &["b"]),
