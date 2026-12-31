@@ -291,8 +291,10 @@ impl WaitsForMe {
         match questions.wait_for_answer(id.clone()).await {
             Ok(Ok(Waited::Answered { given })) => Ok(Round::Answered(given)),
             Ok(Ok(Waited::Open)) => Ok(Round::Open),
-            Ok(Ok(Waited::NotKnown)) if self.stands(&id).await != Stands::Yes => Ok(Round::Ends),
-            Ok(Ok(Waited::NotKnown)) => {
+            Ok(Ok(Waited::UnknownQuestion)) if self.stands(&id).await != Stands::Yes => {
+                Ok(Round::Ends)
+            }
+            Ok(Ok(Waited::UnknownQuestion)) => {
                 let ask = ask(id, self.speaker.clone(), self.asked_at, &self.dialog);
                 match questions.ask(ask).await {
                     Ok(Ok(())) => Ok(Round::Open),
