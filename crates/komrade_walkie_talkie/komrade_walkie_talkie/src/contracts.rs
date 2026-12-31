@@ -174,8 +174,6 @@ pub struct ScopePage {
 }
 
 /// Where a daemon keeps its mail. Nothing is ever removed.
-///
-/// Whoever waits for a store holds up no thread: one that blocks does so on threads of its own.
 pub trait MailStore: Send + Sync {
     /// `None` before the first message.
     fn book(&self) -> impl Future<Output = Result<Option<MailBook>, MailStoreError>> + Send;

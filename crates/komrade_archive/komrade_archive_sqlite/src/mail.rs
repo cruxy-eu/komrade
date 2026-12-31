@@ -41,7 +41,7 @@ impl SqliteMailStore {
 
     async fn read<T: Send + 'static>(
         &self,
-        work: impl AsyncFnOnce(&Connection) -> Result<T, MailStoreError> + Send + 'static,
+        work: impl AsyncFnOnce(&mut Connection) -> Result<T, MailStoreError> + Send + 'static,
     ) -> Result<T, MailStoreError> {
         self.database.read(work).await.map_err(failed)?
     }
@@ -250,7 +250,8 @@ async fn book_of(connection: &Connection) -> Result<Option<MailBook>, MailStoreE
 
 impl MailStore for SqliteMailStore {
     async fn book(&self) -> Result<Option<MailBook>, MailStoreError> {
-        self.read(book_of).await
+        self.read(async |connection| book_of(connection).await)
+            .await
     }
 
     async fn message(&self, id: &MessageId) -> Result<Option<Message>, MailStoreError> {
@@ -294,7 +295,7 @@ impl MailStore for SqliteMailStore {
     ) -> Result<Option<Message>, MailStoreError> {
         let writer = kept_message::write_holder(&Holder::from(by));
         let values = vec![writer, request.to_string()];
-        let sent = async move |connection: &Connection| {
+        let sent = async move |connection: &mut Connection| {
             rows(connection, "writer = ?1 AND request = ?2", values).await
         };
         let rows = self.database.read(sent).await.map_err(unavailable)?;
@@ -819,6 +820,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     fn note(number: u64) -> MailChanges {
         let id: MessageId = format!("msg-7f3a9c-{number}").parse().unwrap();
@@ -873,14 +875,6 @@ mod tests {
         assert_eq!(message, note(1).sent.map(|it| it.message));
     }
 
-    /// What else the one thread of this test does meanwhile is done.
-    async fn gives_way<T>(store: &SqliteMailStore, asks: impl Future<Output = T>) -> T {
-        let disk = store.database.disk.stands_still();
-        let (answer, goes_on) = tokio::join!(biased; asks, async { disk.goes_on() });
-        assert!(goes_on, "it held up the thread that waits for it");
-        answer
-    }
-
     #[tokio::test]
     async fn no_read_and_no_save_holds_up_the_thread_that_waits_for_it() {
         let directory = tempfile::tempdir().expect("a temporary directory");
@@ -888,6 +882,7 @@ mod tests {
             .await
             .expect("it opens");
         let store = archive.mail();
+        let database = &store.database;
         let NewMessage { book, message } = note(1).sent.expect("a message");
         let me = Holder::Me;
         let filter = ListFilter {
@@ -897,28 +892,40 @@ mod tests {
             last: LastOf::LeftOut,
         };
 
-        gives_way(store, store.save(&note(1))).await.expect("kept");
-        let kept = gives_way(store, store.book()).await;
+        while_the_disk_stands_still(database, store.save(&note(1)))
+            .await
+            .expect("kept");
+        let kept = while_the_disk_stands_still(database, store.book()).await;
         assert_eq!(kept, Ok(Some(book)));
-        let read = gives_way(store, store.message(&message.id)).await;
+        let read = while_the_disk_stands_still(database, store.message(&message.id)).await;
         assert_eq!(read, Ok(Some(message.clone())));
-        let of = gives_way(store, store.safehouse_of(&message.id, &Reader::Everything)).await;
+        let of = while_the_disk_stands_still(
+            database,
+            store.safehouse_of(&message.id, &Reader::Everything),
+        )
+        .await;
         assert_eq!(of, Ok(Some(message.safehouse.clone())));
-        let safehouse = gives_way(
-            store,
+        let safehouse = while_the_disk_stands_still(
+            database,
             store.safehouse(&message.safehouse, &Reader::Everything),
         )
         .await;
         assert!(safehouse.is_ok_and(|it| it.is_some()));
-        let sent = gives_way(store, store.sent_with(&message.by, &message.request)).await;
+        let sent =
+            while_the_disk_stands_still(database, store.sent_with(&message.by, &message.request))
+                .await;
         assert_eq!(sent, Ok(Some(message.clone())));
-        let mailbox = gives_way(store, store.mailbox(&me)).await;
+        let mailbox = while_the_disk_stands_still(database, store.mailbox(&me)).await;
         assert_eq!(mailbox, Ok(Mailbox::empty(me.clone())));
-        let holders = gives_way(store, store.holders_at(&message.to)).await;
+        let holders = while_the_disk_stands_still(database, store.holders_at(&message.to)).await;
         assert_eq!(holders, Ok([me].into()));
-        let listed = gives_way(store, store.list(&filter)).await;
+        let listed = while_the_disk_stands_still(database, store.list(&filter)).await;
         assert_eq!(listed.map(|it| it.len()), Ok(1));
-        let page = gives_way(store, store.page(&Scope::Everything, Since::Last(1), 1)).await;
+        let page = while_the_disk_stands_still(
+            database,
+            store.page(&Scope::Everything, Since::Last(1), 1),
+        )
+        .await;
         assert_eq!(page.map(|it| it.messages.len()), Ok(1));
     }
 

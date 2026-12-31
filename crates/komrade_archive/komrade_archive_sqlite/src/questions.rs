@@ -98,38 +98,40 @@ const LAST_FIRST: &str = "ORDER BY over_at DESC, id DESC";
 
 impl QuestionStore for SqliteQuestionStore {
     async fn load(&self, over: usize) -> Result<LoadedQuestions, QuestionStoreError> {
-        let mut connection = self.database.connect().map_err(failed)?;
-        // What is read belongs together, whatever is written meanwhile.
-        let transaction = connection.transaction().await.map_err(failed)?;
-        let open = questions(&transaction, "WHERE over_at IS NULL", ()).await?;
-        let last = format!("WHERE over_at IS NOT NULL {LAST_FIRST} LIMIT ?1");
-        let last = questions(&transaction, &last, [limit(over)]).await?;
-        // They have no column of their own: a daemon starts once, and reads each of them for it.
-        let waits = "WHERE over_at IS NOT NULL AND instr(question, ?1) > 0";
-        let mut waits = questions(&transaction, waits, [WAITS_TO_BE_TOLD]).await?;
-        waits.retain(|(id, _)| last.iter().all(|(it, _)| it != id));
-        transaction.commit().await.map_err(failed)?;
-        let mut loaded = LoadedQuestions::default();
-        for (id, read) in open {
-            match read {
-                Ok(question) => loaded.questions.push(question),
-                Err(reason) => {
-                    tracing::warn!(%id, reason, "an open question cannot be read");
-                    loaded.unreadable.push(id);
+        let done = self.database.read(async move |connection| {
+            // What is read belongs together, whatever is written meanwhile.
+            let transaction = connection.transaction().await.map_err(failed)?;
+            let open = questions(&transaction, "WHERE over_at IS NULL", ()).await?;
+            let last = format!("WHERE over_at IS NOT NULL {LAST_FIRST} LIMIT ?1");
+            let last = questions(&transaction, &last, [limit(over)]).await?;
+            // They have no column of their own: a daemon starts once, and reads each of them for it.
+            let waits = "WHERE over_at IS NOT NULL AND instr(question, ?1) > 0";
+            let mut waits = questions(&transaction, waits, [WAITS_TO_BE_TOLD]).await?;
+            waits.retain(|(id, _)| last.iter().all(|(it, _)| it != id));
+            transaction.commit().await.map_err(failed)?;
+            let mut loaded = LoadedQuestions::default();
+            for (id, read) in open {
+                match read {
+                    Ok(question) => loaded.questions.push(question),
+                    Err(reason) => {
+                        tracing::warn!(%id, reason, "an open question cannot be read");
+                        loaded.unreadable.push(id);
+                    }
                 }
             }
-        }
-        let over = last.into_iter().chain(waits);
-        loaded
-            .questions
-            .extend(over.filter_map(|(_, read)| read.ok()));
-        Ok(loaded)
+            let over = last.into_iter().chain(waits);
+            loaded
+                .questions
+                .extend(over.filter_map(|(_, read)| read.ok()));
+            Ok(loaded)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, question: &KeptQuestion) -> Result<(), QuestionStoreError> {
         let row = kept_question::write(question).map_err(failed)?;
-        let id = question.question().id.as_str();
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
+        let id = question.question().id.to_string();
+        let done = self.database.write(async move |connection| {
         let saved = connection.execute(
             "INSERT INTO questions (id, over_at, question) VALUES (?1, ?2, ?3) \
              ON CONFLICT(id) DO UPDATE SET over_at = excluded.over_at, question = excluded.question",
@@ -137,13 +139,18 @@ impl QuestionStore for SqliteQuestionStore {
         );
         saved.await.map_err(failed)?;
         Ok(())
+        });
+        done.await.map_err(failed)?
     }
 
     async fn one(&self, id: &QuestionId) -> Result<Option<LogRow>, QuestionStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let it = "WHERE id = ?1 AND over_at IS NOT NULL";
-        let found = questions(&connection, it, [id.as_str()]).await?;
-        Ok(found.into_iter().next().map(row_of_the_log))
+        let id = id.to_string();
+        let done = self.database.read(async move |connection| {
+            let it = "WHERE id = ?1 AND over_at IS NOT NULL";
+            let found = questions(connection, it, [id]).await?;
+            Ok(found.into_iter().next().map(row_of_the_log))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn page(
@@ -151,30 +158,33 @@ impl QuestionStore for SqliteQuestionStore {
         before: Option<&QuestionId>,
         most: usize,
     ) -> Result<Option<LogPage>, QuestionStoreError> {
-        let mut connection = self.database.connect().map_err(failed)?;
-        // As in `load`.
-        let transaction = connection.transaction().await.map_err(failed)?;
-        // One more says whether there are older ones.
-        let one_more = limit(most.saturating_add(1));
-        let found = match before {
-            None => {
-                let last = format!("WHERE over_at IS NOT NULL {LAST_FIRST} LIMIT ?1");
-                questions(&transaction, &last, [one_more]).await?
-            }
-            Some(before) => {
-                let Some(at) = over_at(&transaction, before).await? else {
-                    return Ok(None);
-                };
-                let next = format!(
-                    "WHERE over_at <= ?1 AND (over_at < ?1 OR id < ?2) {LAST_FIRST} LIMIT ?3"
-                );
-                let values = (at, before.as_str(), one_more);
-                questions(&transaction, &next, values).await?
-            }
-        };
-        transaction.commit().await.map_err(failed)?;
-        let rows = found.into_iter().map(row_of_the_log).collect();
-        Ok(Some(LogPage::first(most, rows)))
+        let before = before.cloned();
+        let done = self.database.read(async move |connection| {
+            // As in `load`.
+            let transaction = connection.transaction().await.map_err(failed)?;
+            // One more says whether there are older ones.
+            let one_more = limit(most.saturating_add(1));
+            let found = match before {
+                None => {
+                    let last = format!("WHERE over_at IS NOT NULL {LAST_FIRST} LIMIT ?1");
+                    questions(&transaction, &last, [one_more]).await?
+                }
+                Some(before) => {
+                    let Some(at) = over_at(&transaction, &before).await? else {
+                        return Ok(None);
+                    };
+                    let next = format!(
+                        "WHERE over_at <= ?1 AND (over_at < ?1 OR id < ?2) {LAST_FIRST} LIMIT ?3"
+                    );
+                    let values = (at, before.as_str(), one_more);
+                    questions(&transaction, &next, values).await?
+                }
+            };
+            transaction.commit().await.map_err(failed)?;
+            let rows = found.into_iter().map(row_of_the_log).collect();
+            Ok(Some(LogPage::first(most, rows)))
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -186,6 +196,27 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_a_question_holds_up_the_thread_that_waits_for_it() {
+        let kept = InArchive::new().await;
+        let store = kept.store();
+        let database = &store.database;
+        let mut examples = examples().into_iter();
+        let over = examples.find(|it| matches!(it, KeptQuestion::Over(_)));
+        let over = over.expect("one that is over");
+        let id = &over.question().id;
+
+        let saved = while_the_disk_stands_still(database, store.save(&over)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load(1)).await;
+        assert_eq!(loaded.map(|it| it.questions), Ok(vec![over.clone()]));
+        let one = while_the_disk_stands_still(database, store.one(id)).await;
+        assert!(one.is_ok_and(|it| it.is_some()));
+        let page = while_the_disk_stands_still(database, store.page(Some(id), 1)).await;
+        assert!(page.is_ok_and(|it| it.is_some()));
+    }
 
     /// An archive in a temporary directory of its own.
     struct InArchive {

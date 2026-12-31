@@ -26,23 +26,17 @@ pub struct LoadQuestionsError {
 }
 
 /// What is kept in `stores`: every question that is not over, and the last `over` that are.
-///
-/// It is loaded in a task of its own, because a disk that hangs may hold up the thread it is read on.
-pub(crate) async fn load<S: QuestionStores + 'static>(
-    stores: Arc<S>,
+pub(crate) async fn load<S: QuestionStores>(
+    stores: &S,
     over: usize,
 ) -> Result<LoadedQuestions, LoadQuestionsError> {
-    let mut loading = tokio::spawn(async move { stores.questions().load(over).await });
-    let Ok(ended) = tokio::time::timeout(LOADS_WITHIN, &mut loading).await else {
-        loading.abort();
+    let loading = stores.questions().load(over);
+    let Ok(loaded) = tokio::time::timeout(LOADS_WITHIN, loading).await else {
         let seconds = LOADS_WITHIN.as_secs();
         return Err(LoadQuestionsError {
             reason: format!("the archive did not answer within {seconds} seconds"),
         });
     };
-    let loaded = ended.map_err(|error| LoadQuestionsError {
-        reason: format!("loading them broke off: {error}"),
-    })?;
     loaded.map_err(|error| LoadQuestionsError {
         reason: error.reason,
     })
