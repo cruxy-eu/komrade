@@ -750,7 +750,7 @@ impl<C: SessionsContext, T> SessionsServer<C, T> {
     }
 
     /// Starts a session, for a client or for the host itself, as `asked_by` whoever asked for it. Whoever follows the
-    /// sessions hears of it.
+    /// sessions hears of it. It runs only for as long as somebody awaits it: when this is dropped, it stops where it is.
     ///
     /// # Errors
     ///

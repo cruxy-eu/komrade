@@ -509,6 +509,7 @@ For reviews, in the second milestone.
   Its `of_head` says at which head it was written: `pushed` or `local`.
 - **What writes on a comment names what it `saw`**: `change-comment` and `delete-comment` what the comment said, `add-comment`, `restore-comment` and `reopen-thread` what was not sent on the place, which may be nothing.
   When something else is there by now, as when another window wrote on it, nothing changes and the answer says so.
+  When the client saw a comment and the place is empty by now, `add-comment` writes a new one.
   A field for my words names the ones that it held when I opened it.
   The same operation again counts once: what says already what it would say is no refusal.
 
@@ -966,8 +967,10 @@ It is the one operation of the feature `start`, which has no live state and whic
   After `command-not-started` and `agent-not-started` the session is there too.
 - **The first message is what the client sends**, and not the prompt of the workspace: for an issue that is its title alone.
   The daemon keeps the message nowhere.
+- **Both steps go on when the client stops waiting.**
 - **Nothing is tried again**, also not by the next daemon when this one stops between the two steps.
 
+A `first_session` in `workspace` counts for nothing: one session starts.
 A workspace without a session is `start-workspace` alone.
 
 ### The live state of workspaces
