@@ -401,16 +401,18 @@ impl Stamping {
     }
 
     /// Asks review for the next thing that I did, while I see `seen`. `head_of` says the head that the files of a change
-    /// are of.
+    /// are of, and `says_more` whether the stream of one still says what is new.
     pub(crate) fn write_on<'a>(
         &mut self,
         seen: &[ChangeRef],
         head_of: impl Fn(&ChangeRef) -> Option<&'a str>,
+        says_more: impl Fn(&ChangeRef) -> bool,
     ) -> Vec<ChangeEvent> {
         let heard = &self.heard;
-        let steps = self
-            .drafting
-            .go_on(|change| Some((heard.get(change)?, head_of(change))));
+        let steps = self.drafting.go_on(
+            |change| Some((heard.get(change)?, head_of(change))),
+            says_more,
+        );
         let said = steps.into_iter().map(|step| match step {
             Step::Ask(write) => ChangeEvent::WriteAsked(*write),
             Step::IsOnItsWay { path, does } => self.is_on_its_way(&path, Some(&does)),
