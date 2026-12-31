@@ -321,16 +321,16 @@ impl Overview {
         let state = content.state;
         let held = self.last.as_ref();
         let held = held.filter(|(_, said)| said.is_of(summary));
-        let last = match (content.last, held, &state) {
-            (Some(last), _, _) => LastSaid::Another(last),
-            // A daemon that just started still reads what the one before it knew.
-            (None, Some((at, _)), ContentState::Reading) => LastSaid::Same { at: *at },
-            (None, None, ContentState::Reading)
-            | (
-                None,
-                _,
-                ContentState::NoPullRequest | ContentState::Read | ContentState::NotRead { .. },
-            ) => LastSaid::Nothing,
+        let last = match (content.last, held) {
+            (Some(last), _) => LastSaid::Another(last),
+            (None, Some((at, _))) => match &state {
+                // A daemon that just started still reads what the one before it knew.
+                ContentState::Reading => LastSaid::Same { at: *at },
+                ContentState::NoPullRequest | ContentState::Read | ContentState::NotRead { .. } => {
+                    LastSaid::Nothing
+                }
+            },
+            (None, None) => LastSaid::Nothing,
         };
         self.take(ContentNow { state, last }, summary);
     }

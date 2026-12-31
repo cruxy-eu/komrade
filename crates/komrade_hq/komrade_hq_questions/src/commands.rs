@@ -48,7 +48,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Say(Saying::YouDecide),
-        |it: &QuestionsState| has_one_part(it) && !is_final(it),
+        |it: &QuestionsState| can_say(it, Saying::YouDecide),
     )
     .with_keys("D", &["d"]),
     Named::new(
@@ -56,7 +56,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Say(Saying::Explain),
-        has_one_part,
+        |it: &QuestionsState| can_say(it, Saying::Explain),
     )
     .with_keys("P", &["p"]),
     Named::new(
@@ -72,7 +72,7 @@ pub const COMMANDS: &[Named<QuestionsCommand, QuestionsState>] = &[
         Group::Questions,
         Kind::Often,
         QuestionsCommand::Say(Saying::NoneOfThese),
-        has_one_part,
+        |it: &QuestionsState| can_say(it, Saying::NoneOfThese),
     )
     .with_keys("0", &["0"]),
     Named::new(
@@ -113,14 +113,9 @@ fn takes_an_answer(state: &QuestionsState) -> bool {
     state.shows_the_question() && state.selected().is_some_and(RowView::takes_an_answer)
 }
 
-fn has_one_part(state: &QuestionsState) -> bool {
+fn can_say(state: &QuestionsState, saying: Saying) -> bool {
     let selected = state.selected().filter(|_| takes_an_answer(state));
-    selected.is_some_and(|it| it.question.parts().len() == 1)
-}
-
-fn is_final(state: &QuestionsState) -> bool {
-    let selected = state.selected();
-    selected.is_some_and(|it| it.question.kind().is_final())
+    selected.is_some_and(|it| it.question.parts().len() == 1 && it.question.kind().takes(saying))
 }
 
 /// The number that `key` answers with.
