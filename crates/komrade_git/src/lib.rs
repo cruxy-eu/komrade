@@ -55,6 +55,11 @@ pub enum GitError {
     WorktreeError(String),
     #[error("Failed to create branch: {0}")]
     BranchError(String),
+    #[error(
+        "which branch of `{}` is its default is not known: name the branch to start from",
+        clone.display()
+    )]
+    NoDefaultBranch { clone: PathBuf },
     #[error("Branch already exists: {0}")]
     BranchExists(String),
     #[error("Worktree already exists at: {0}")]
