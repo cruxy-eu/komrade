@@ -683,18 +683,25 @@ fn in_terminal(waits: &InTerminal, now: Timestamp) -> String {
     )
 }
 
-/// What an agent asks me to allow, on one line of its own that `width` cuts.
+/// What an agent asks me to allow, on one line of its own that `width` cuts, with a mark where each of its lines ended:
+/// with a space there, or `\n`, which a command may hold as text, two commands read as one.
 fn wanted(wants: &QuestionText, width: LineWidth) -> String {
     const BEFORE: &str = "    ";
-    // An agent wrote it: a second line would look like one of komrade.
+    /// Of `> …`, which says that there is something.
+    const LEAST: usize = 3;
     let visible = |c: char| match c.is_control() {
         true => c.escape_default().to_string(),
         false => c.to_string(),
     };
-    let text: String = wants.as_str().chars().map(visible).collect();
+    let lines = wants.as_str().split(['\n', '\r']);
+    let lines = lines.map(|it| it.split_whitespace().collect::<Vec<_>>().join(" "));
+    let lines: Vec<String> = lines.filter(|it| !it.is_empty()).collect();
+    let text: String = lines.join(" ⏎ ").chars().map(visible).collect();
     let room = match width {
         LineWidth::Any => LineWidth::Any,
-        LineWidth::Columns(columns) => LineWidth::Columns(columns.saturating_sub(BEFORE.len())),
+        LineWidth::Columns(columns) => {
+            LineWidth::Columns(columns.saturating_sub(BEFORE.len()).max(LEAST))
+        }
     };
     format!("{BEFORE}{}", quoted_cell(&text, room))
 }
@@ -1139,12 +1146,22 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
         let any = LineWidth::Any;
         assert_eq!(printed("cargo test", any), "    > cargo test");
         assert_eq!(
-            printed("cd site\n\tNo agent waits\u{1b}[2K\r", any),
-            "    > cd site\\n\\tNo agent waits\\u{1b}[2K\\r"
+            printed("cd site\n\n\tNo agent waits\u{1b}[2K\r", any),
+            "    > cd site ⏎ No agent waits\\u{1b}[2K"
+        );
+        // Whoever reads the two alike allows a command that they took for a comment.
+        assert_eq!(
+            printed("true # ok\nrm -rf ~", any),
+            "    > true # ok ⏎ rm -rf ~"
+        );
+        assert_eq!(
+            printed(r"true # ok\nrm -rf ~", any),
+            r"    > true # ok\nrm -rf ~"
         );
         let cut = printed("cargo test --workspace", LineWidth::Columns(20));
         assert_eq!(cut, "    > cargo test --…");
         assert_eq!(cut.chars().count(), 20);
+        assert_eq!(printed("cargo test", LineWidth::Columns(3)), "    > …");
     }
 
     #[test]

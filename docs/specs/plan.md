@@ -752,7 +752,7 @@ Delivers:
 
 - `komrade_agents`: Claude Code as data, used by `komrade_agent_status`, `komrade_machine`, the daemon and the CLI.
 - A first session with an agent, a model and a brief, chosen in [the dialog](domains/hq.md#the-first-session) and in the "+" after the tabs of HQ.
-  An agent is never started once more by itself, also when the event that a workspace was made [is lost](architecture/events.md#the-routes).
+  An agent is never started once more by itself.
   The list in the dialog is the one of the mockup: the agents at its left, and what the one I am at is started with at its right.
 - `komrade agent <cli>` and `komrade hook`, which says what the agent does with the operation `report-agent`: an agent started by komrade has its hooks, and the address of its session when it has one, for that session alone.
 - The [status](domains/sessions.md#status) of a session in the live state of `sessions`, and the roll-up of its workspace, which the inbox works out: the signs on HQ's cards and in the picker, `komrade workspace list --needs-me`, the default order by what needs me, and [`Inbox`](domains/hq.md#the-inbox-is-a-filter) with the sessions that wait for me.

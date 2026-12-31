@@ -1031,8 +1031,16 @@ pub(super) fn line_width() -> LineWidth {
         return LineWidth::Any;
     }
     match ratatui::crossterm::terminal::size() {
-        Ok((columns, _)) => LineWidth::Columns(columns.into()),
+        Ok((columns, _)) => width_of(columns),
         Err(_) => LineWidth::Any,
+    }
+}
+
+/// Some terminals report no columns at all, which says nothing of how wide they are.
+fn width_of(columns: u16) -> LineWidth {
+    match columns {
+        0 => LineWidth::Any,
+        columns => LineWidth::Columns(columns.into()),
     }
 }
 
@@ -1214,6 +1222,12 @@ mod tests {
 
     fn as_session() -> Asks {
         Asks::AsSession("a1b2c3d4".into())
+    }
+
+    #[test]
+    fn a_terminal_that_does_not_say_how_wide_it_is_cuts_no_line() {
+        assert_eq!(width_of(0), LineWidth::Any);
+        assert_eq!(width_of(80), LineWidth::Columns(80));
     }
 
     #[test]
