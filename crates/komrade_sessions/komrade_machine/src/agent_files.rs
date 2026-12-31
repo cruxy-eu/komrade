@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Write as _};
+use std::os::fd::AsFd as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -47,6 +48,14 @@ impl AgentRuns {
     /// Hands this to another process, as its standard input. The agent runs until that process is gone.
     pub fn into_input(mut self) -> Stdio {
         self.lock.take().map_or_else(Stdio::null, Stdio::from)
+    }
+
+    /// What another process [handed](Self::into_input) to this one. The agent runs until this is dropped.
+    pub fn from_input() -> Self {
+        let input = std::io::stdin().as_fd().try_clone_to_owned();
+        Self {
+            lock: input.ok().map(File::from),
+        }
     }
 }
 
