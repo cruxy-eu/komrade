@@ -425,7 +425,7 @@ impl ForgeItems for ForgesInReview {
         match review.look_up(number, repositories.clone(), ask).await {
             Some(found) => found
                 .into_iter()
-                .map(|(repository, found)| (repository, looked_up(found)))
+                .map(|(repository, found)| (repository.clone(), looked_up(&repository, found)))
                 .collect(),
             None => in_all(LookedUp::NotAnswered {
                 reason: "review does not run any more".into(),
@@ -467,7 +467,7 @@ fn asked_as(ask: AskForge) -> review::AskForge {
 }
 
 /// What review says of a number, as the workspaces take it.
-fn looked_up(found: review::LookedUp) -> LookedUp {
+fn looked_up(repository: &Repository, found: review::LookedUp) -> LookedUp {
     match found {
         review::LookedUp::Item(item) => LookedUp::Found(forge_item(item, None)),
         review::LookedUp::KnownItem { item, as_of } => {
@@ -479,6 +479,9 @@ fn looked_up(found: review::LookedUp) -> LookedUp {
         } => LookedUp::SwitchedOff,
         review::LookedUp::NotAnswered { error } => LookedUp::NotAnswered {
             reason: error.to_string(),
+        },
+        review::LookedUp::NotShown => LookedUp::NotAnswered {
+            reason: format!("its forge has no `{repository}` that your account may read"),
         },
         review::LookedUp::NotAsked => LookedUp::NotAnswered {
             reason: "no forge was asked".into(),
@@ -589,6 +592,17 @@ mod tests {
     use komrade_workspaces_conformance::{a_workspace, changed};
 
     use super::*;
+
+    #[test]
+    fn a_repository_that_the_forge_does_not_show_is_no_forge_that_cannot_be_reached() {
+        let widgets: Repository = "github.com/acme/widgets".parse().unwrap();
+        let LookedUp::NotAnswered { reason } = looked_up(&widgets, review::LookedUp::NotShown)
+        else {
+            panic!("nothing is known of the number");
+        };
+        assert!(reason.contains("`github.com/acme/widgets`"), "{reason}");
+        assert!(reason.contains("your account"), "{reason}");
+    }
 
     #[test]
     fn the_projects_of_another_hub_are_left_out() {
