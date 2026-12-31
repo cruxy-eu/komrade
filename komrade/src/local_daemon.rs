@@ -49,8 +49,10 @@ pub fn where_its_log_is() -> String {
 /// That no daemon listens on `socket`, in words.
 fn no_daemon(socket: &Path) -> CmdError {
     CmdError::failed(format!(
-        "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
-        socket.display()
+        "No komrade daemon running (nothing listening on {}). `komrade daemon install` runs one as a service. If there \
+         is a service already, {} why it ended.",
+        socket.display(),
+        where_its_log_is()
     ))
 }
 
@@ -281,15 +283,16 @@ impl ControlPlane {
 
 fn older_daemon() -> CmdError {
     CmdError::failed(
-        "The daemon is older than this command and does not serve it. Start it again with this komrade.",
+        "The daemon is older than this command and does not serve it. After an update, `komrade daemon install` starts \
+         the new one, with the options that you gave it before.",
     )
 }
 
 /// The live state of a daemon from before it had one is empty, which reads as none.
 fn other_daemon() -> CmdError {
     CmdError::failed(
-        "The daemon is older than this command, or of another version, and they do not read each other. Start it again \
-         with this komrade.",
+        "The daemon is older than this command, or of another version, and they do not read each other. After \
+         an update, `komrade daemon install` starts the new one, with the options that you gave it before.",
     )
 }
 
@@ -451,6 +454,11 @@ pub(crate) mod tests {
             "{without}"
         );
         assert!(none.starts_with("No komrade daemon running"), "{none}");
+        let logs = ["journalctl --user -u komrade", "daemon.log"];
+        assert!(logs.iter().any(|log| none.contains(log)), "{none}");
+        for to_do in [&none, &older] {
+            assert!(to_do.contains("`komrade daemon install`"), "{to_do}");
+        }
         assert!(unanswered.contains("may have been done"), "{unanswered}");
         let read = daemon.unread_answer(&SendError::Unanswered { feature, operation });
         assert!(read.to_string().contains("Nothing was done"), "{read}");
