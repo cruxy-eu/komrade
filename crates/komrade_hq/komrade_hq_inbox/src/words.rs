@@ -633,13 +633,16 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
     }
 }
 
-/// What stands below that no workspace is known, while the list names `sources`.
+/// What stands below that no workspace is known, while the list names `sources`. GitHub is never why: it knows of none.
 pub fn why_no_row(sources: &[Source]) -> &'static str {
-    match sources {
-        [] => "",
+    let mut of_rows = sources.iter().filter(|it| it.id != GITHUB).peekable();
+    if of_rows.peek().is_none() {
+        return "";
+    }
+    match of_rows.all(is_current) {
         // The dialog says what a project is, when none is declared.
-        all if all.iter().all(is_current) => "Press N to start one.",
-        _ => "The sources below say why.",
+        true => "Press N to start one.",
+        false => "The sources below say why.",
     }
 }
 
@@ -695,6 +698,21 @@ mod tests {
             "The sources below say why."
         );
         assert_eq!(why_no_row(&[current()]), "Press N to start one.");
+        for error in [ForgeError::NotSignedIn, ForgeError::SwitchedOff] {
+            let github = Source {
+                id: "github.com".to_owned(),
+                title: "GitHub".to_owned(),
+                status: SourceStatus::Old {
+                    since: at("2026-01-02T09:00:00Z"),
+                    error,
+                },
+            };
+            assert_eq!(
+                why_no_row(&[github, current()]),
+                "Press N to start one.",
+                "GitHub knows of no workspace"
+            );
+        }
     }
 
     #[test]
