@@ -380,7 +380,12 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .then(&text.key(&as_one_argument(line)))
             .then(&client.send_keys().target(&pane.id).key("Enter"))
             .execute()
-            .map_err(not_typed)?;
+            .map_err(|error| match error {
+                TmuxError::NoAnswer { .. } => TypeError::NotKnown {
+                    reason: error.to_string(),
+                },
+                error => not_typed(error),
+            })?;
         Ok(())
     }
 

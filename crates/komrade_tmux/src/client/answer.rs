@@ -20,6 +20,8 @@ const LOOKED_AT_EVERY: Duration = Duration::from_millis(1);
 pub enum WaitsFor {
     /// It is given up when tmux does not answer in time.
     Tmux,
+    /// So is this one, but the server that it may start reads my configuration first.
+    TmuxThatStarts,
     /// I answer when I like.
     Me,
 }

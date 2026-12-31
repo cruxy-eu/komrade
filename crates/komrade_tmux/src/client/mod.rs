@@ -5,14 +5,18 @@ use crate::prelude::*;
 
 mod answer;
 pub use answer::WaitsFor;
+mod hangs;
+pub use hangs::Hangs;
 mod cmd;
 pub use cmd::*;
 mod raw;
 pub use raw::RawBackend;
 
-/// How long tmux may take for a command. It answers within milliseconds, and the first command waits for a new server to
-/// read my configuration.
+/// How long tmux may take for a command. It answers within milliseconds.
 const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+
+/// How long it may take for one that may start the server. A client that is ended before that takes its session with it.
+const STARTS_WITHIN: Duration = Duration::from_secs(60);
 
 pub trait Backend: Send + Sync {
     /// How long a command may take that waits for tmux alone.
@@ -20,19 +24,41 @@ pub trait Backend: Send + Sync {
         ANSWERS_WITHIN
     }
 
+    /// How long a command may take that may start the server.
+    fn starts_within(&self) -> Duration {
+        STARTS_WITHIN
+    }
+
+    /// Whether tmux hangs, for all who ask it through this.
+    fn hangs(&self) -> &Hangs;
+
     /// tmux with `args`, ready to be started.
     fn command<A: Args>(&self, args: &A) -> Command;
 
-    /// Runs tmux with `args`. What waits for me is only started here, and goes on until it ends.
+    /// Runs tmux with `args`, once it does not hang. What waits for me is only started here, and goes on until it ends.
     fn call<A: Args>(&self, args: &A, waits_for: WaitsFor) -> Result<CmdProcess, TmuxError> {
+        let gives_up_after = match waits_for {
+            WaitsFor::Tmux => Some(self.answers_within()),
+            WaitsFor::TmuxThatStarts => Some(self.starts_within()),
+            WaitsFor::Me => None,
+        };
+        if gives_up_after.is_some() && !self.hangs().ended(self.answers_within()) {
+            return Err(TmuxError::NotAsked);
+        }
         let mut child = self
             .command(args)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        match waits_for {
-            WaitsFor::Tmux => return answer::answered(child, self.answers_within()),
-            WaitsFor::Me => {}
+        if let Some(within) = gives_up_after {
+            let answered = answer::answered(child, within);
+            if matches!(answered, Err(TmuxError::NoAnswer { .. })) {
+                let waits = self.hangs().began(self.command(&hangs::Question));
+                if let Err(error) = waits {
+                    tracing::warn!(%error, "tmux is asked again without knowing that it answers");
+                }
+            }
+            return answered;
         }
 
         let stdout = child.stdout.take().unwrap();
@@ -205,6 +231,14 @@ impl<B: Backend> Backend for &B {
         (*self).answers_within()
     }
 
+    fn starts_within(&self) -> Duration {
+        (*self).starts_within()
+    }
+
+    fn hangs(&self) -> &Hangs {
+        (*self).hangs()
+    }
+
     fn call<A: Args>(&self, args: &A, waits_for: WaitsFor) -> Result<CmdProcess, TmuxError> {
         (*self).call(args, waits_for)
     }
@@ -217,18 +251,28 @@ mod tests {
 
     use super::*;
 
-    /// A line of `sh` in place of tmux, and how long it has.
-    struct InPlaceOfTmux(String, Duration);
+    /// A line of `sh` in place of tmux, which has its arguments, and how long it has.
+    struct InPlaceOfTmux(String, Duration, Hangs);
 
     impl Backend for InPlaceOfTmux {
-        fn command<A: Args>(&self, _: &A) -> Command {
+        fn command<A: Args>(&self, args: &A) -> Command {
+            let mut said = test_helpers::ArgCapture::new();
+            args.apply(&mut said);
             let mut command = Command::new("sh");
-            command.args(["-c", &self.0]);
+            command.args(["-c", &self.0, "tmux"]).args(said.args);
             command
         }
 
         fn answers_within(&self) -> Duration {
             self.1
+        }
+
+        fn starts_within(&self) -> Duration {
+            6 * self.1
+        }
+
+        fn hangs(&self) -> &Hangs {
+            &self.2
         }
     }
 
@@ -240,7 +284,7 @@ mod tests {
         within: Duration,
         ask: impl FnOnce(&Client<InPlaceOfTmux>) -> T + Send + 'static,
     ) -> T {
-        let tmux = Client::with_backend(InPlaceOfTmux(line.to_owned(), within));
+        let tmux = Client::with_backend(InPlaceOfTmux(line.to_owned(), within, Hangs::default()));
         let (says, said) = channel();
         std::thread::spawn(move || says.send(ask(&tmux)));
         let said = said.recv_timeout(Duration::from_secs(5));
@@ -253,7 +297,7 @@ mod tests {
         for says_nothing_more in ["", "exec >&- 2>&-;"] {
             let process = dir.path().join("process");
             let line = format!(
-                "echo $$ >{}; {says_nothing_more} exec sleep 30",
+                "[ $1 = list-sessions ] && exit; echo $$ >{}; {says_nothing_more} exec sleep 30",
                 process.display()
             );
 
@@ -280,6 +324,44 @@ mod tests {
         let process = process.trim().parse().unwrap();
         let process = rustix::process::Pid::from_raw(process).unwrap();
         rustix::process::test_kill_process(process).is_ok()
+    }
+
+    #[test]
+    fn a_tmux_that_hangs_is_asked_one_thing_until_it_answers_or_is_gone() {
+        for comes_back in ["exit 0", "echo no server running on /tmp/x >&2; exit 1"] {
+            let dir = tempfile::tempdir().unwrap();
+            let (hangs, asked_for) = (dir.path().join("hangs"), dir.path().join("asked"));
+            std::fs::write(&hangs, "").unwrap();
+            let line = format!(
+                "echo $1 >>{asked_for}; while [ -e {hangs} ]; do sleep 0.05; done; {comes_back}",
+                asked_for = asked_for.display(),
+                hangs = hangs.display(),
+            );
+            let commands = || std::fs::read_to_string(&asked_for).unwrap();
+            let tmux = Client::with_backend(InPlaceOfTmux(line, SHORT, Hangs::default()));
+
+            let listed = tmux.list_windows().execute().map(drop);
+            assert!(
+                matches!(listed, Err(TmuxError::NoAnswer { .. })),
+                "{listed:?}"
+            );
+            for _ in 0..2 {
+                let started = tmux.new_session().execute().map(drop);
+                assert!(matches!(started, Err(TmuxError::NotAsked)), "{started:?}");
+            }
+            assert_eq!(commands(), "list-windows\nlist-sessions\n");
+
+            std::fs::remove_file(&hangs).unwrap();
+            let started = tmux.new_session().execute().map(drop);
+            assert!(!matches!(started, Err(TmuxError::NotAsked)), "{started:?}");
+            assert_eq!(commands(), "list-windows\nlist-sessions\nnew-session\n");
+        }
+    }
+
+    #[test]
+    fn a_command_that_may_start_the_server_has_the_time_that_my_configuration_takes() {
+        let started = asked("sleep 0.8", SHORT, |tmux| tmux.new_session().execute());
+        assert!(started.is_ok());
     }
 
     #[test]

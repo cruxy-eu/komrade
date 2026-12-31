@@ -15,6 +15,7 @@ pub struct MockBackend {
     failed_lists: Mutex<usize>,
     /// The commands that tmux does not answer in time.
     hangs_at: &'static [&'static str],
+    hangs: Hangs,
 }
 
 impl Default for MockBackend {
@@ -27,6 +28,7 @@ impl Default for MockBackend {
             popup_exit: None,
             failed_lists: Mutex::new(0),
             hangs_at: &[],
+            hangs: Hangs::default(),
         }
     }
 }
@@ -99,6 +101,10 @@ impl Backend for MockBackend {
         command.arg("-c");
         command.arg(self.client.as_deref().unwrap_or("true"));
         command
+    }
+
+    fn hangs(&self) -> &Hangs {
+        &self.hangs
     }
 
     fn call<A: Args>(&self, args: &A, _: WaitsFor) -> Result<CmdProcess, TmuxError> {

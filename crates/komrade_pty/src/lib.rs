@@ -53,6 +53,8 @@ pub enum TypeError {
     NotReady,
     #[error("nothing could be typed in it: {reason}")]
     NotTyped { reason: String },
+    #[error("whether it was typed is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 #[derive(Error, Debug)]

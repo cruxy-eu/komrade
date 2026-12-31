@@ -198,7 +198,7 @@ fn listing_failed(error: &TmuxError) -> String {
     match error {
         TmuxError::IoError(error) => format!("tmux could not be run: {error}"),
         TmuxError::NotAvailable => "tmux could not be found".to_owned(),
-        TmuxError::NoAnswer { .. } => error.to_string(),
+        TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
         other => format!("tmux failed: {}", other.to_string().trim()),
     }
 }

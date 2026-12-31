@@ -132,6 +132,10 @@ A session is a tmux session with my shell, in the directory of its [place](../do
 - **tmux has ten seconds to answer a command**, but for one that waits for me: a question in a popup, and a terminal that I attached to.
   Then the command is given up, and what it was to do is not known: it may have been done.
   So no session counts as gone because tmux was slow, and one whose end is not known stays.
+  A command that may start the server has sixty seconds, because the server reads my configuration first.
+- **A tmux that hangs is asked one thing until it answers**, and every other command waits ten seconds for that and is not sent.
+  Many commands in its queue would have macOS say that no server runs, and the next `tmux new-session` would start a second one in its place.
+  The question also ends when the server is gone, and then a start makes a new one.
 - **It is an ordinary tmux session**, so it shows up in `C-b s` next to my own, and I attach to it from any terminal.
 - **The screen lives in tmux**, so the machine reads it without attaching, and can type a line into it from outside.
   The picker's preview reads it. An agent CLI with no hooks would get its mail as [one typed line](agents.md#how-mail-reaches-an-agent), which is in no step yet.

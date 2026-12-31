@@ -1,4 +1,4 @@
-use crate::client::{Backend, WaitsFor};
+use crate::client::{Backend, Hangs, WaitsFor};
 use crate::prelude::*;
 
 use std::{io::Read, process::Command};
