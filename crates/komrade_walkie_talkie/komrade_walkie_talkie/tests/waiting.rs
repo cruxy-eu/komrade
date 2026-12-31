@@ -4,8 +4,8 @@ mod common;
 
 use common::{API, MAIN, Mail, REVIEWER, agent, checking, message_id, note, numbers, replying};
 use komrade_walkie_talkie::{
-    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, LooksAgain, MailStoreError,
-    Output, Reference, SendError, SendMessage, Sought, Then, Writer,
+    Actor, AddressesError, Arrived, CheckError, CheckMail, Input, MailStoreError, Output,
+    Reference, SendError, SendMessage, Sought, Then, WhoLooks, Writer,
 };
 
 fn replies_to(message: u64) -> Sought {
@@ -363,8 +363,8 @@ fn everybody_looks_again_when_somebody_else_may_read_the_mail() {
     for input in [Input::AddressesChanged, ended] {
         let mut mail = Mail::new();
         let outputs = mail.walkie_talkie.handle(input, mail.now);
-        let who = LooksAgain::Everybody;
+        let who = WhoLooks::Everybody;
         assert!(who.holds(&session(API)) && who.holds(&Writer::Me));
-        assert_eq!(outputs, [Output::LookAgain { who }]);
+        assert_eq!(outputs, [Output::LookAgain { who }, Output::MyMailChanged]);
     }
 }

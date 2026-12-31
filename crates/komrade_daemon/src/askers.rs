@@ -5,7 +5,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use chrono::{DateTime, Utc};
 use komrade_kernel::SessionAddress;
 use komrade_questions::{
     Asker, Askers, AskersError, InTerminal, QuestionRef, SeenInTerminals, StandsStillOn, StillAsks,
@@ -13,8 +12,7 @@ use komrade_questions::{
 };
 use komrade_sessions_api::BlockedOn;
 use komrade_sessions_server::{AskedAt, RestingAgent, WaitsForMe, WaitsSince};
-use komrade_walkie_talkie::{AgentProcess, Resting};
-use komrade_walkie_talkie_server::NotWoken;
+use komrade_walkie_talkie::{AgentProcess, NotWoken, Resting, Silent};
 
 use crate::control::Mounted;
 use crate::question_refs;
@@ -98,7 +96,7 @@ fn resting(agent: RestingAgent) -> Resting {
     }
 }
 
-fn could_not_be_woken((agent, since): (Resting, DateTime<Utc>)) -> InTerminal {
+fn could_not_be_woken(Silent { agent, since }: Silent) -> InTerminal {
     InTerminal {
         session: agent.session,
         address: Some(agent.address),

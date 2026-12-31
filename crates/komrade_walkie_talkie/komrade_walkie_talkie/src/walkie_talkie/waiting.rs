@@ -10,12 +10,12 @@ use crate::requests::Actor;
 
 /// Who of those who wait has to look again.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LooksAgain {
+pub enum WhoLooks {
     Everybody,
     These(Vec<Writer>),
 }
 
-impl LooksAgain {
+impl WhoLooks {
     pub fn holds(&self, who: &Writer) -> bool {
         match self {
             Self::Everybody => true,
