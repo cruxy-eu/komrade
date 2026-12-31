@@ -34,6 +34,17 @@ use crate::words::{self, Named};
 pub(crate) use under_the_ring::RingAbout;
 use under_the_ring::RingAt;
 
+/// A change of the shown row, as the window has it.
+pub(crate) struct ShownChange {
+    pub(crate) change: ChangeRef,
+    /// What it is called among the others.
+    pub(crate) name: String,
+    /// Its files in the order that the code shows them, while the list is open.
+    pub(crate) files: Vec<FilePath>,
+    /// Why there are none to show.
+    pub(crate) missing: Option<Missing>,
+}
+
 /// What I write on the code of the changes of a window.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Stamping {
@@ -848,22 +859,16 @@ impl Stamping {
     }
 
     /// What the window says of what I wrote on `changes`, those of `row`: the list among it, while that is open.
-    pub(crate) fn view(
-        &mut self,
-        row: Option<&RowId>,
-        changes: &[(ChangeRef, String, Vec<FilePath>, Option<Missing>)],
-    ) -> StampsView {
+    pub(crate) fn view(&mut self, row: Option<&RowId>, changes: &[ShownChange]) -> StampsView {
         let nothing = Threads::Loading;
-        let on_changes = changes
-            .iter()
-            .map(|(change, name, files, missing)| OnChange {
-                change,
-                name: name.clone(),
-                threads: self.heard.get(change).map_or(&nothing, Heard::shown),
-                files: files.clone(),
-                missing: *missing,
-                holds_up: self.hold_up.get(change).copied(),
-            });
+        let on_changes = changes.iter().map(|shown| OnChange {
+            change: &shown.change,
+            name: shown.name.clone(),
+            threads: self.heard.get(&shown.change).map_or(&nothing, Heard::shown),
+            files: shown.files.clone(),
+            missing: shown.missing,
+            holds_up: self.hold_up.get(&shown.change).copied(),
+        });
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);
         let sessions = agents.map_or(&[][..], |it| it.sessions.as_slice());
