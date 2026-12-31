@@ -667,6 +667,32 @@ pub enum TakeBackError {
     /// The worktree is gone.
     #[error("the branch `{branch}` was not removed: {reason}")]
     Branch { branch: BranchName, reason: String },
+    /// Somebody opened a session while the others were made. Its directory would go.
+    #[error("the worktree `{}` stays, because these sessions are in its workspace: {}", path.display(), names(sessions))]
+    InUse {
+        path: PathBuf,
+        sessions: BTreeSet<Occupant>,
+    },
+    #[error("the worktree `{}` stays, because there may be a session in its workspace: {error}", path.display())]
+    MayBeInUse {
+        path: PathBuf,
+        error: ReadOccupantsError,
+    },
+}
+
+impl TakeBackError {
+    /// Why the worktree at `path` is not taken back while `there` runs in its workspace, when that is a reason.
+    pub fn while_there(
+        path: &Path,
+        there: Result<BTreeSet<Occupant>, ReadOccupantsError>,
+    ) -> Option<Self> {
+        let path = path.to_path_buf();
+        match there {
+            Ok(sessions) if sessions.is_empty() => None,
+            Ok(sessions) => Some(Self::InUse { path, sessions }),
+            Err(error) => Some(Self::MayBeInUse { path, error }),
+        }
+    }
 }
 
 /// Why the worktrees of a workspace were not all made.
@@ -686,7 +712,8 @@ fn and_left(left: &[TakeBackError]) -> String {
 /// What becomes of the worktrees that were made before the one that was not.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IfOneFails {
-    /// They are taken back, and then `directory_above` goes, which held them, when nothing is left in it.
+    /// They are taken back, and then `directory_above` goes, which held them, when nothing is left in it. Neither goes
+    /// while a session is there, or may be ([`TakeBackError::while_there`]).
     TakeBack {
         /// The directory of their project.
         within: PathBuf,

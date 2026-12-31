@@ -17,7 +17,8 @@ use komrade_kernel::{Address, MailMark, MessageId, RequestId, SafehouseId, Sessi
 
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{
-    Among, InList, ListFilter, MailBook, MailChanges, MailOf, MailStoreError, ScopePage, Since,
+    Among, InList, KeptReplies, ListFilter, MailBook, MailChanges, MailOf, MailStoreError,
+    ScopePage, Since,
 };
 use crate::delivery::{Delivery, DeliveryError, DeliveryLimits, Given, ToGive};
 use crate::events::{Moved, WalkieTalkieEvent};
@@ -28,7 +29,7 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
-use crate::waking::{Resting, WaitToWake, Waiter, Wake};
+use crate::waking::{Resting, Rests, WaitToWake, Waiter, Wake};
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
@@ -40,6 +41,7 @@ use sending::{
     Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
 };
 use waiting::LookedAt;
+pub use waiting::LooksAgain;
 use waking::{Sleeps, Waking, begin_waking, begin_whether_it_is_worth_a_turn, weighed};
 
 /// How much there may be of what. I am held by none of the counts.
@@ -119,13 +121,14 @@ pub enum Input {
     /// A [`Request::Wake`] is answered with [`Wake::NotYet`] then, and counts for nothing: the agent does not hear of it.
     /// Every other one is carried out all the same.
     AskerLeft { ticket: Ticket },
-    /// Whoever began `wait` was seen to do so for the agent of `session`. Answered with [`Answer::KnownWake`].
+    /// Somebody waits to wake the agent of `session`, which `rests` or not. Answered with [`Answer::KnownWake`].
     ///
     /// It reads and keeps no mail, so it does not wait for a request that does.
     WaitsToWake {
         ticket: Ticket,
         session: SessionId,
         wait: WaitToWake,
+        rests: Rests,
     },
     /// Which of the `resting` agents cannot be woken, asked of a daemon that is `up_for` so long, by a clock that stands
     /// still while the machine sleeps. Answered with [`Answer::CannotBeWoken`], and as soon as
@@ -137,6 +140,8 @@ pub enum Input {
         resting: Vec<Resting>,
         up_for: TimeDelta,
     },
+    /// The agent of `session` may do something else than before.
+    AgentChanged { session: SessionId },
     /// Who reads the mail of whom may be another one.
     AddressesChanged,
     /// Its record is gone. What is only remembered of it goes, and the addresses changed.
@@ -165,10 +170,10 @@ pub enum Output {
         position: u64,
         filed: Box<Filed>,
     },
-    /// A message was kept, or may have been although its save failed. Those of them who wait for mail look again, and
-    /// nobody else has to.
+    /// Those of `who` that wait look again, and nobody else has to: for mail, or to wake an agent. A message that they
+    /// look for may be there although its save failed.
     LookAgain {
-        who: Vec<Writer>,
+        who: LooksAgain,
     },
     /// What [`Request::Mine`] is answered may be another one now.
     MyMailChanged,
@@ -195,6 +200,8 @@ pub enum Wanted {
     Messages { ids: Vec<MessageId> },
     /// Answered with [`Loaded::Safehouses`].
     Safehouses { filter: ListFilter },
+    /// Answered with [`Loaded::Replies`].
+    Replies { to: MessageId },
     /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
     /// it cannot be read. Answered with [`Loaded::Safehouse`].
     Safehouse { named: Reference, reader: Reader },
@@ -216,6 +223,8 @@ pub enum Loaded {
     Messages(Vec<LoadedMessage>),
     Safehouses(Vec<InList>),
     Safehouse(Option<Box<Safehouse>>),
+    /// None when that message is not there.
+    Replies(Option<KeptReplies>),
     Page(ScopePage),
 }
 
@@ -459,8 +468,10 @@ impl WalkieTalkie {
                 ticket,
                 session,
                 wait,
+                rests,
             } => {
-                let answer = Answer::KnownWake(self.waits_to_wake(&session, &wait, now));
+                let known = self.waits_to_wake(&session, &wait, rests, now);
+                let answer = Answer::KnownWake(known);
                 outputs.push(Output::Answer { ticket, answer });
             }
             Input::WhoCannotBeWoken {
@@ -471,15 +482,18 @@ impl WalkieTalkie {
                 let answer = Answer::CannotBeWoken(self.cannot_be_woken(resting, up_for, now));
                 outputs.push(Output::Answer { ticket, answer });
             }
+            Input::AgentChanged { session } => outputs.push(Output::LookAgain {
+                who: LooksAgain::These(vec![Writer::Session { id: session }]),
+            }),
             Input::SessionEnded { session } => {
                 self.given.remove(&session);
                 self.waiters.remove(&session);
                 self.heard.remove(&session);
                 self.cannot_be_woken.remove(&session);
                 self.sends.remove(&session);
-                self.other_addresses();
+                outputs.push(self.other_addresses());
             }
-            Input::AddressesChanged => self.other_addresses(),
+            Input::AddressesChanged => outputs.push(self.other_addresses()),
         }
         while self.doing.is_none()
             && let Some(asked) = self.waiting.pop_front()
@@ -551,7 +565,11 @@ impl WalkieTalkie {
             Request::Check(check) => begin_check(actor, addresses, check),
             Request::LookFor(sought) => {
                 self.looks_at(&actor, &addresses);
-                begin_look(actor, addresses, sought)
+                let nothing_for = match &actor {
+                    Actor::Me => None,
+                    Actor::Session { id, .. } => self.nothing_for.get(id),
+                };
+                begin_look(actor, addresses, sought, nothing_for)
             }
             Request::Take {
                 take,
@@ -605,8 +623,8 @@ impl WalkieTalkie {
                     checking,
                     mailboxes,
                 },
-                Loaded::Safehouse(safehouse),
-            ) => self.hand_over_replies(&message, checking, mailboxes, safehouse.as_deref()),
+                Loaded::Replies(replies),
+            ) => self.hand_over_replies(message, checking, mailboxes, replies),
             (Stage::ToDeliver(delivering), Loaded::Mailboxes(mailboxes)) => {
                 self.deliver(delivering, mailboxes, now)
             }
@@ -629,8 +647,8 @@ impl WalkieTalkie {
                 };
                 Step::done(Answer::LookedFor(looked(&by, &mailboxes, given)))
             }
-            (Stage::ToLookForReplies { message, by }, Loaded::Safehouse(safehouse)) => {
-                let looked = looked_for_replies(&message, &by, safehouse.as_deref());
+            (Stage::ToLookForReplies { message, by }, Loaded::Replies(replies)) => {
+                let looked = looked_for_replies(message, &by, replies);
                 Step::done(Answer::LookedFor(looked))
             }
             (
@@ -698,7 +716,7 @@ impl WalkieTalkie {
         let mine = stage.mine();
         let look_again = if let Stage::KeepSent { filed, .. } = &stage {
             let [_, to] = &filed.ends;
-            let who = self.who_reads(to);
+            let who = LooksAgain::These(self.who_reads(to));
             Some(Output::LookAgain { who })
         } else {
             None

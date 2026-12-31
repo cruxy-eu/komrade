@@ -486,7 +486,7 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e:?}");
+            eprintln!("{}", said(&e));
             match &*e {
                 CmdError::Failed(_) => ExitCode::FAILURE,
                 CmdError::ArchiveIsNewer(_) => {
@@ -495,6 +495,18 @@ fn run(result: std::result::Result<(), komrade_machine::prelude::Exn<CmdError>>)
             }
         }
     }
+}
+
+/// What the user reads of `error`: what failed, and below it each cause.
+fn said(error: &komrade_machine::prelude::Exn<CmdError>) -> String {
+    let mut said = Vec::new();
+    let mut to_say = vec![(0, error.frame())];
+    while let Some((depth, frame)) = to_say.pop() {
+        said.push(format!("{}{}", "  ".repeat(depth), frame.error()));
+        let causes = frame.children().iter().rev();
+        to_say.extend(causes.map(|cause| (depth + 1, cause)));
+    }
+    said.join("\n")
 }
 
 /// As [`run`], with a code of its own for a wait that ended with nothing, so that a script can tell it from a failure.
@@ -658,6 +670,14 @@ mod tests {
 
         let left_ended = ExitCode::from(komrade_daemon::Service::ARCHIVE_IS_NEWER);
         assert_eq!(code, format!("{left_ended:?}"));
+    }
+
+    #[test]
+    fn an_error_is_said_with_its_causes_and_with_no_place_in_the_source() {
+        let cause = std::io::Error::other("the disk is full");
+        let error = Exn::new(cause).raise(CmdError::failed("Nothing was kept"));
+
+        assert_eq!(said(&error), "Nothing was kept\n  the disk is full");
     }
 
     /// The lines of the blocks of a Markdown text, and what stands between backticks in its sentences.

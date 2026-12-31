@@ -66,6 +66,11 @@ impl Began {
         self.submitted.is_none() && !self.words.as_str().trim().is_empty()
     }
 
+    /// Whether there are words of mine, sent for this part or not.
+    pub(crate) fn has_words(&self) -> bool {
+        !self.words.as_str().trim().is_empty()
+    }
+
     /// The answers that I took, by a key or in my words.
     pub fn taken(&self) -> BTreeSet<usize> {
         let in_words = self.submitted.as_ref().and_then(|it| it.answer);
@@ -92,6 +97,20 @@ impl Writing {
     /// What I have for the part that I am at.
     pub fn here(&self) -> Option<&Began> {
         self.parts.get(self.part)
+    }
+
+    /// Whether I typed something for any part.
+    pub(crate) fn has_words(&self) -> bool {
+        self.parts.iter().any(Began::has_words)
+    }
+
+    /// Goes to the first part that I typed something for, unless I am at one.
+    pub(crate) fn goes_to_my_words(&mut self) {
+        if !self.here().is_some_and(Began::has_words)
+            && let Some(part) = self.parts.iter().position(Began::has_words)
+        {
+            self.part = part;
+        }
     }
 
     fn here_mut(&mut self) -> Option<&mut Began> {

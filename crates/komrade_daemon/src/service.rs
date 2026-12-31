@@ -13,6 +13,11 @@ pub enum ServiceError {
         path: PathBuf,
         source: std::io::Error,
     },
+    #[error("failed to read {path}: {source}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     #[error("failed to remove {path}: {source}")]
     Remove {
         path: PathBuf,
@@ -23,6 +28,17 @@ pub enum ServiceError {
         program: String,
         source: std::io::Error,
     },
+    #[error(
+        "systemd runs no services for you here, as in a container or after `su`: {reason}. `komrade daemon` runs without \
+         a service, for as long as its terminal is open"
+    )]
+    NoSystemd { reason: String },
+    #[error(
+        "the service was not stopped: `{}` was changed, and systemd would end every terminal with the daemon. Have it \
+         say `KillMode=process` below `[Service]`, and run `komrade daemon uninstall` again",
+        path.display()
+    )]
+    WouldEndTerminals { path: PathBuf },
     #[error("{command} failed: {stderr}")]
     Command { command: String, stderr: String },
 }
@@ -263,6 +279,18 @@ impl ServiceProcess {
     }
 }
 
+/// What the definition of a service needs before systemd stops it, so that its other processes go on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BeforeStop {
+    Nothing,
+    /// It has to be this.
+    Rewritten {
+        unit: String,
+    },
+    /// Somebody changed it, so that komrade cannot tell what else goes with it.
+    Refused,
+}
+
 /// The service manager of this machine, and where it keeps the definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceManager {
@@ -310,6 +338,10 @@ impl ServiceManager {
     /// Write the definition of `service` and start it, replacing a service
     /// installed before. Returns the definition's path.
     pub fn install(&self, service: &Service) -> Result<PathBuf, ServiceError> {
+        // Before anything is written, so that nothing is left of an install that cannot be.
+        if matches!(self, Self::Systemd { .. }) {
+            Self::answers("systemctl")?;
+        }
         let definition = self.write_definition(service)?;
         let unit = service.kind.systemd_unit();
         match self {
@@ -355,6 +387,20 @@ impl ServiceManager {
                 let _ = Self::run("launchctl", &["bootout", &Self::launchd_target(uid, kind)]);
             }
             Self::Systemd { .. } => {
+                let unit =
+                    std::fs::read_to_string(&definition).map_err(|source| ServiceError::Read {
+                        path: definition.clone(),
+                        source,
+                    })?;
+                match Self::before_stop(&unit, kind) {
+                    BeforeStop::Nothing => {}
+                    BeforeStop::Rewritten { unit } => Self::write(&definition, &unit)?,
+                    BeforeStop::Refused => {
+                        return Err(ServiceError::WouldEndTerminals { path: definition });
+                    }
+                }
+                // Also for one that was changed by hand since systemd read it.
+                Self::run("systemctl", &["--user", "daemon-reload"])?;
                 Self::run(
                     "systemctl",
                     &["--user", "disable", "--now", kind.systemd_unit()],
@@ -369,6 +415,49 @@ impl ServiceManager {
             Self::run("systemctl", &["--user", "daemon-reload"])?;
         }
         Ok(Some(definition))
+    }
+
+    /// What `unit`, the definition of a service of `kind`, needs before the service is stopped.
+    ///
+    /// Up to 0.1.0 komrade did not write there that the other processes of the service go on, and the tmux server may
+    /// be one of them.
+    fn before_stop(unit: &str, kind: ServiceKind) -> BeforeStop {
+        const SERVICE: &str = "[Service]";
+        let others = kind.systemd_other_processes();
+        if others.is_empty() {
+            return BeforeStop::Nothing;
+        }
+        let mut section = "";
+        let mut kill_mode = None;
+        for line in unit.lines().map(str::trim) {
+            if line.starts_with('[') {
+                section = line;
+            } else if section == SERVICE
+                && let Some((name, value)) = line.split_once('=')
+                && name.trim_end() == "KillMode"
+            {
+                kill_mode = Some(value.trim_start());
+            }
+        }
+        match kill_mode {
+            Some("process" | "none") => return BeforeStop::Nothing,
+            Some(_) => return BeforeStop::Refused,
+            None => {}
+        }
+        let mut lines = unit.lines();
+        let above: Vec<&str> = lines
+            .by_ref()
+            .take_while(|line| line.trim() != SERVICE)
+            .collect();
+        if above.len() == unit.lines().count() {
+            return BeforeStop::Refused;
+        }
+        let above = above.iter().map(|line| format!("{line}\n"));
+        let below = lines.map(|line| format!("{line}\n"));
+        let service = format!("{SERVICE}\n{others}");
+        BeforeStop::Rewritten {
+            unit: above.chain([service]).chain(below).collect(),
+        }
     }
 
     fn write_definition(&self, service: &Service) -> Result<PathBuf, ServiceError> {
@@ -448,6 +537,15 @@ impl ServiceManager {
 
     fn launchd_target(uid: &str, kind: ServiceKind) -> String {
         format!("gui/{uid}/{}", kind.launchd_label())
+    }
+
+    /// Whether systemd serves the user, as `systemctl` says it.
+    fn answers(systemctl: &str) -> Result<(), ServiceError> {
+        Self::run(systemctl, &["--user", "show", "--property=Version"]).map_err(|error| {
+            ServiceError::NoSystemd {
+                reason: error.to_string(),
+            }
+        })
     }
 
     /// What `program` prints, when it ends well.
@@ -711,6 +809,66 @@ WantedBy=default.target
         assert!(!ServiceManager::is_going_away(&command(
             "Bootstrap failed: 22: Invalid argument"
         )));
+    }
+
+    #[test]
+    fn a_service_of_an_older_komrade_takes_no_terminal_with_it_when_it_is_removed() {
+        let new = service().systemd_unit();
+        let older = new.replace("KillMode=process\nOOMPolicy=continue\n", "");
+        assert_ne!(older, new);
+
+        let before = |unit: &str| ServiceManager::before_stop(unit, ServiceKind::Daemon);
+        let BeforeStop::Rewritten { unit } = before(&older) else {
+            panic!("it ends the terminals as it is");
+        };
+        assert!(unit.contains("[Service]\nKillMode=process\n"), "{unit}");
+        assert_eq!(before(&unit), BeforeStop::Nothing);
+        assert_eq!(before(&new), BeforeStop::Nothing);
+        let menu_bar = ServiceManager::before_stop(&older, ServiceKind::MenuBar);
+        assert_eq!(menu_bar, BeforeStop::Nothing);
+    }
+
+    #[test]
+    fn a_unit_that_was_changed_by_hand_is_mended_or_not_stopped_and_never_ends_a_terminal() {
+        let before = |unit: &str| ServiceManager::before_stop(unit, ServiceKind::Daemon);
+        for (unit, mended) in [
+            (
+                "[Service]\n# KillMode=process\nExecStart=komrade\n",
+                "[Service]\nKillMode=process\nOOMPolicy=continue\n# KillMode=process\nExecStart=komrade\n",
+            ),
+            (
+                "# [Service]\n[Service] \nExecStart=komrade",
+                "# [Service]\n[Service]\nKillMode=process\nOOMPolicy=continue\nExecStart=komrade\n",
+            ),
+        ] {
+            let unit = before(unit);
+            let mended = mended.to_owned();
+            assert_eq!(unit, BeforeStop::Rewritten { unit: mended });
+        }
+        for unit in [
+            "[Service]\nKillMode=process\nKillMode=mixed\n",
+            "[Service]\nKillMode = control-group\n",
+            "ExecStart=komrade\n",
+            "",
+        ] {
+            assert_eq!(before(unit), BeforeStop::Refused, "{unit}");
+        }
+        let own = "[Service]\nKillMode = process\n";
+        assert_eq!(before(own), BeforeStop::Nothing);
+
+        let path = "/units/komrade.service".into();
+        let said = ServiceError::WouldEndTerminals { path }.to_string();
+        assert!(said.contains("`/units/komrade.service`"), "{said}");
+        assert!(said.contains("`KillMode=process`"), "{said}");
+    }
+
+    #[test]
+    fn where_systemd_does_not_answer_the_daemon_without_a_service_is_named() {
+        ServiceManager::answers("true").expect("it answers");
+        for systemctl in ["false", "/nowhere/systemctl"] {
+            let said = ServiceManager::answers(systemctl).unwrap_err().to_string();
+            assert!(said.contains("`komrade daemon`"), "{said}");
+        }
     }
 
     #[test]

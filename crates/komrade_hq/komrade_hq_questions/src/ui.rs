@@ -146,6 +146,7 @@ impl QuestionsPane {
         let writing = view.writing.as_ref()?;
         Some(question::Answering {
             writing,
+            is: view.writing_is,
             field: &self.field,
             keys: view.field,
         })

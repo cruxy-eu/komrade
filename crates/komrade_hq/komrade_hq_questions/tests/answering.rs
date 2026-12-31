@@ -686,6 +686,9 @@ fn the_rest_of_my_sentence_stays_in_the_field_when_its_question_ends() {
         assert!(desk.questions.view().rows[0].ended.is_some());
         desk.key("escape", 5_000);
         assert_eq!(desk.questions.view().field, Field::HasNot);
+        assert_eq!(typed(&desk), "do not touch", "it stays with its question");
+        assert_eq!(desk.key("enter", 9_000), None);
+        assert_eq!(desk.questions.view().leaves, None, "nothing is sent");
     }
 }
 

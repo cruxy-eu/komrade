@@ -96,6 +96,45 @@ fn clone(path: &str, of: &str) -> FoundWorktree {
     }
 }
 
+#[test]
+fn clones_whose_origin_names_no_repository_are_named_when_there_is_no_other() {
+    let without = FoundWorktree {
+        origin: None,
+        ..clone("/git/kp/notes", PLATFORM)
+    };
+    let said = refused(&mut hub(vec![], &[], vec![without]), asking("fix inbox")).to_string();
+    assert!(said.contains("`/git/kp/notes`"), "{said}");
+    assert!(said.contains("`origin`"), "{said}");
+}
+
+#[test]
+fn a_bare_clone_without_an_origin_is_named_as_any_other() {
+    let mut hub = hub(vec![], &[], vec![]);
+    let path = PathBuf::from("/git/kp/notes.git");
+    let checkouts = FoundCheckouts {
+        bare_clones: vec![FoundBareClone {
+            path: path.clone(),
+            origin: None,
+        }],
+        ..FoundCheckouts::default()
+    };
+    let directory = "/git/kp".into();
+    hears(
+        &mut hub,
+        Input::Found {
+            directory,
+            checkouts,
+        },
+    );
+    assert_eq!(
+        refused(&mut hub, asking("fix inbox")),
+        StartWorkspaceError::NoOrigin {
+            project: kp(),
+            clones: vec![path],
+        }
+    );
+}
+
 /// A workspace that is kept, on `carries` of the platform.
 fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
     a_workspace(address, |it| {
@@ -504,7 +543,7 @@ fn a_clone_with_no_checkout_is_one_to_share() {
                 worktrees: vec![],
                 bare_clones: vec![FoundBareClone {
                     path: "/git/kp".into(),
-                    origin: RemoteUrl::ssh(&repository(PLATFORM)),
+                    origin: Some(RemoteUrl::ssh(&repository(PLATFORM))),
                 }],
                 ..FoundCheckouts::default()
             },

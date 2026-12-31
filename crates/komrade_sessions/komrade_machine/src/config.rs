@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -10,10 +9,10 @@ use thiserror::Error;
 
 #[derive(Error, Debug)]
 pub enum ConfigError {
-    #[error("Failed to read config file: {0}")]
-    ReadError(#[from] std::io::Error),
-    #[error("Failed to parse config file: {0}")]
-    ParseError(#[from] toml::de::Error),
+    #[error("Failed to read the config file `{}`: {reason}", path.display())]
+    NotRead { path: PathBuf, reason: String },
+    #[error("Failed to parse the config file `{}`: {reason}", path.display())]
+    NotParsed { path: PathBuf, reason: String },
 }
 
 #[derive(Error, Debug)]
@@ -422,10 +421,18 @@ impl Config {
         Ok(Self::merge(user_config, repo_config))
     }
 
-    pub fn from_reader(reader: impl Read) -> Result<Self, ConfigError> {
-        let mut content = String::new();
-        std::io::BufReader::new(reader).read_to_string(&mut content)?;
-        let config: Config = toml::from_str(&content)?;
+    /// The config in the file at `path`, which its error names.
+    fn read(path: &Path) -> Result<Self, ConfigError> {
+        let content = std::fs::read_to_string(path).map_err(|error| ConfigError::NotRead {
+            path: path.to_owned(),
+            reason: error.to_string(),
+        })?;
+        let mut config: Self =
+            toml::from_str(&content).map_err(|error| ConfigError::NotParsed {
+                path: path.to_owned(),
+                reason: error.to_string(),
+            })?;
+        config.config_dir = path.parent().map(|p| p.to_path_buf());
         Ok(config)
     }
 
@@ -434,10 +441,7 @@ impl Config {
             return Ok(None);
         }
 
-        let content = std::fs::read_to_string(path)?;
-        let mut config: Config = toml::from_str(&content)?;
-        config.config_dir = path.parent().map(|p| p.to_path_buf());
-        Ok(Some(config))
+        Self::read(path).map(Some)
     }
 
     fn merge(user: Option<Config>, repo: Option<Config>) -> Config {
@@ -521,11 +525,7 @@ impl TryFrom<PathBuf> for Config {
     type Error = ConfigError;
 
     fn try_from(path: PathBuf) -> Result<Self, Self::Error> {
-        let config_dir = path.parent().map(|p| p.to_path_buf());
-        let file = std::fs::File::open(&path)?;
-        let mut config = Self::from_reader(file)?;
-        config.config_dir = config_dir;
-        Ok(config)
+        Self::read(&path)
     }
 }
 
@@ -533,11 +533,7 @@ impl TryFrom<&std::path::Path> for Config {
     type Error = ConfigError;
 
     fn try_from(path: &std::path::Path) -> Result<Self, Self::Error> {
-        let config_dir = path.parent().map(|p| p.to_path_buf());
-        let file = std::fs::File::open(path)?;
-        let mut config = Self::from_reader(file)?;
-        config.config_dir = config_dir;
-        Ok(config)
+        Self::read(path)
     }
 }
 
@@ -562,6 +558,17 @@ mod tests {
         assert_eq!(config.tmux.scrollback, Some(500));
         let shown = toml::to_string_pretty(&config).unwrap();
         assert!(shown.contains("[tmux]\nscrollback = 500\n"), "{shown}");
+    }
+
+    #[test]
+    fn a_mistake_in_a_config_file_names_the_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("config.toml");
+        std::fs::write(&path, "[branch").unwrap();
+
+        let error = Config::load_config_from_path(&path).unwrap_err();
+        let said = error.to_string();
+        assert!(said.contains(&path.display().to_string()), "{said}");
     }
 
     #[test]

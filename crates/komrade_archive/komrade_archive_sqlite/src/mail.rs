@@ -5,9 +5,9 @@ use std::num::NonZeroU64;
 
 use komrade_kernel::{Address, AddressError, MailMark, MessageId, SafehouseId};
 use komrade_walkie_talkie::{
-    Body, Holder, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
-    MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message, MessageSummary, NewMessage,
-    Reader, RequestId, Safehouse, Scope, ScopePage, Since, Writer,
+    Body, Holder, InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf,
+    ListFilter, ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, Mailbox, Message,
+    MessageSummary, NewMessage, Reader, RequestId, Safehouse, Scope, ScopePage, Since, Writer,
 };
 use turso::transaction::TransactionBehavior;
 use turso::{Connection, Row, Value};
@@ -151,6 +151,53 @@ async fn rows(
         messages.push(FoundRow::new(texts(&row, 9)?));
     }
     Ok(messages)
+}
+
+/// Who sent the message `id`, and what replies to it.
+async fn replies_to(
+    connection: &Connection,
+    id: &MessageId,
+) -> Result<Option<KeptReplies>, MailStoreError> {
+    let sent = "SELECT safehouse, writer, position FROM mail_messages WHERE id = ?1";
+    let mut sent = connection
+        .query(sent, [id.to_string()])
+        .await
+        .map_err(failed)?;
+    let Some(sent) = sent.next().await.map_err(failed)? else {
+        return Ok(None);
+    };
+    let what = || the_message(Some(id.to_string()));
+    let safehouse = text(&sent, 0)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
+    let to = text(&sent, 1)?.ok_or_else(|| unreadable(what(), NO_TEXT))?;
+    let to = kept_message::read_writer(&to).map_err(|error| unreadable(what(), error))?;
+    let later = "SELECT id, message, writer, holder FROM mail_messages \
+                 WHERE safehouse = ?1 AND position > ?2 ORDER BY position";
+    let values = [Value::Text(safehouse), Value::Integer(number(&sent, 2)?)];
+    let mut later = connection.query(later, values).await.map_err(failed)?;
+    let mut replies = Vec::new();
+    while let Some(row) = later.next().await.map_err(failed)? {
+        let document = text(&row, 1)?;
+        let replied_to = document.and_then(|it| kept_message::read_replied_to(&it).ok());
+        if replied_to
+            .as_ref()
+            .is_some_and(|it| it.as_ref() != Some(id))
+        {
+            continue;
+        }
+        let reply = text(&row, 0)?;
+        let read = reply.as_deref().unwrap_or_default().parse();
+        let reply = read.map_err(|error| unreadable(the_message(reply), error))?;
+        let by = text(&row, 2)?.and_then(|it| kept_message::read_writer(&it).ok());
+        replies.push(match (replied_to, by) {
+            (Some(_), Some(by)) => KeptReply::Reply { id: reply, by },
+            (_, by) => KeptReply::Unreadable {
+                id: reply,
+                by,
+                holder: text(&row, 3)?.and_then(|it| kept_message::read_holder(&it)),
+            },
+        });
+    }
+    Ok(Some(KeptReplies { to, replies }))
 }
 
 /// The row of the columns [`COLUMNS`], when each is a text.
@@ -302,6 +349,12 @@ impl MailStore for SqliteMailStore {
         // A message that is found and cannot be read was sent. Of a file that is damaged nobody knows.
         let rows = rows.map_err(unavailable)?;
         rows.first().map(FoundRow::read).transpose()
+    }
+
+    async fn replies_to(&self, id: &MessageId) -> Result<Option<KeptReplies>, MailStoreError> {
+        let id = id.clone();
+        self.read(async move |connection| replies_to(connection, &id).await)
+            .await
     }
 
     async fn mailbox(&self, holder: &Holder) -> Result<Mailbox, MailStoreError> {

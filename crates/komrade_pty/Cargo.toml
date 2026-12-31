@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 exn.workspace = true
+rustix = { workspace = true, features = ["event"] }
 serde.workspace = true
 thiserror.workspace = true
 

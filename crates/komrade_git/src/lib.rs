@@ -56,6 +56,11 @@ pub enum GitError {
     WorktreeError(String),
     #[error("Failed to create branch: {0}")]
     BranchError(String),
+    #[error(
+        "which branch of `{}` is its default is not known: name the branch to start from",
+        clone.display()
+    )]
+    NoDefaultBranch { clone: PathBuf },
     #[error("Branch already exists: {0}")]
     BranchExists(String),
     #[error("Worktree already exists at: {0}")]
@@ -78,7 +83,7 @@ pub struct GitStatus {
 /// The work in a worktree that is nowhere else, its submodules among it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsavedWork {
-    /// The files that are changed or new, and not committed, with [those of a rebase](command::changes_in_rebase).
+    /// The files that are changed or new, and not committed, as [`command::uncommitted_changes`] counts them.
     pub uncommitted: usize,
     pub commits: CommitsAt,
 }

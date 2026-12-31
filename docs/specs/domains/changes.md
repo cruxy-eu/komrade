@@ -842,7 +842,8 @@ sequenceDiagram
   Review hears that the forge asks to wait, and until when, and the next event after that asks again.
   An event before that moment asks nothing, and says again that the forge asks to wait.
 - **It needs the login of `gh`.**
-  Without one, review hears that I am not signed in, and the next event tries again.
+  Without one, review hears that I am not signed in, and without a `gh` that the forge cannot be reached, with why.
+  The next event tries again.
 - **Nothing is asked while no app is open.**
 
 | Setting | Meaning | Default |

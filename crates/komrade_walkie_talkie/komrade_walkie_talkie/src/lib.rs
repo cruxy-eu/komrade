@@ -23,8 +23,9 @@ pub use addresses::{
     KnownWorkspaces, Placed, Stands,
 };
 pub use contracts::{
-    Among, InList, KeptAt, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf, MailBook,
-    MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage, ScopePage, Since,
+    Among, InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf, ListFilter,
+    ListOf, MailBook, MailChanges, MailOf, MailStore, MailStoreError, MailStores, NewMessage,
+    ScopePage, Since,
 };
 pub use delivery::{
     AgentProcess, AgentRuns, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted,
@@ -51,6 +52,6 @@ pub use scope::{Filed, Scope};
 pub use text::{Body, BodyError, ReplyBody, ReplyBodyError, Subject, SubjectError};
 pub use waking::{KnownWake, Resting, Rests, WaitToWake, Wake};
 pub use walkie_talkie::{
-    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,
-    Ticket, ToSend, WalkieTalkie, Wanted,
+    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, LooksAgain, MailConfig,
+    Output, Ticket, ToSend, WalkieTalkie, Wanted,
 };

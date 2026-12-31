@@ -26,7 +26,7 @@ pub enum WindowState {
 pub enum Removal {
     /// The session, its worktree and branch are gone (or never existed).
     Removed,
-    /// The worktree holds uncommitted or unpushed work, so nothing was removed.
+    /// The worktree holds uncommitted or unpushed work, or another repository, so nothing was removed.
     Kept,
 }
 

@@ -311,12 +311,10 @@ fn find(root: &Path, projects: &[PathBuf]) -> FoundCheckouts {
         let read = match checkout.kind {
             CheckoutKind::Checkout => read(&path).map(|worktree| found.worktrees.push(worktree)),
             CheckoutKind::Bare => open(&path).and_then(|git| origin_of(&git)).map(|origin| {
-                found
-                    .bare_clones
-                    .extend(origin.map(|origin| FoundBareClone {
-                        path: path.clone(),
-                        origin,
-                    }));
+                found.bare_clones.push(FoundBareClone {
+                    path: path.clone(),
+                    origin,
+                });
             }),
         };
         if let Err(error) = read {

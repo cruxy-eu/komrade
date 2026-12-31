@@ -312,9 +312,10 @@ impl GitBackend for GitoxideBackend {
             }
         }
 
-        Err(GitError::BranchError(
-            "Could not determine default branch".to_string(),
-        ))
+        let clone = repo.workdir().unwrap_or_else(|| repo.git_dir());
+        Err(GitError::NoDefaultBranch {
+            clone: clone.to_path_buf(),
+        })
     }
 
     fn has_uncommitted_changes(&self, worktree_path: &Path) -> Result<bool, GitError> {
@@ -379,6 +380,18 @@ mod tests {
     fn gitoxide_backend_is_send_and_sync() {
         assert_send::<GitoxideBackend>();
         assert_sync::<GitoxideBackend>();
+    }
+
+    #[test]
+    fn a_clone_whose_default_branch_is_not_known_is_named_with_what_to_do() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clone = tmp.path().canonicalize().unwrap();
+        gix::init(&clone).unwrap();
+        let backend = GitoxideBackend::open(Some(&clone), HashMap::new()).unwrap();
+
+        let said = backend.default_branch().unwrap_err().to_string();
+        assert!(said.contains(&clone.display().to_string()), "{said}");
+        assert!(said.contains("name the branch to start from"), "{said}");
     }
 
     #[test]
