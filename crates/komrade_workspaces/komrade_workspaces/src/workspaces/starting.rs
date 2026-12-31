@@ -62,6 +62,11 @@ pub enum StartOn {
 pub enum StartWorkspaceError {
     #[error("there is no project `{project}`")]
     NoProject { project: ProjectName },
+    #[error("the hub of the project `{project}` is `{hub}`, and komrade does not reach that yet")]
+    OnOtherHub {
+        project: ProjectName,
+        hub: MachineName,
+    },
     /// Or its directory was not searched yet.
     #[error("the workspaces of the project `{project}` are still being read")]
     NotLoaded { project: ProjectName },
@@ -852,8 +857,14 @@ impl Workspaces {
         let project = self
             .projects
             .get(name)
-            .ok_or_else(|| StartWorkspaceError::NoProject {
-                project: name.clone(),
+            .ok_or_else(|| match self.elsewhere.get(name) {
+                Some(hub) => StartWorkspaceError::OnOtherHub {
+                    project: name.clone(),
+                    hub: hub.clone(),
+                },
+                None => StartWorkspaceError::NoProject {
+                    project: name.clone(),
+                },
             })?;
         // A clone that was not found yet would be made once more.
         match project.contents() {

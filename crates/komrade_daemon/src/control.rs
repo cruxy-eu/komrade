@@ -51,7 +51,7 @@ use crate::start::StartServer;
 use crate::upkeep;
 use crate::workspaces::{
     ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, clones_in,
-    first_session, hub_projects, places,
+    first_session, hub_projects, other_hubs, places,
 };
 
 /// Why the control plane was not made.
@@ -317,6 +317,7 @@ impl Control {
                 hub_projects(&directory),
                 self.run,
             );
+            workspaces.state_other_hubs(other_hubs(&directory));
             tokio::spawn(put_workspaces_on_bus(events, bus));
             // Nobody changes a layout before this is served, so none names a session that started since.
             if let Some(recorded) = self.mounted.recorded_sessions.get() {
@@ -629,6 +630,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             mounted.state_codes(&directory);
             if let Some(workspaces) = mounted.workspaces.get() {
                 workspaces.state_projects(hub_projects(&directory));
+                workspaces.state_other_hubs(other_hubs(&directory));
             }
             if let Some(mail) = mounted.mail.get() {
                 mail.addresses_changed();

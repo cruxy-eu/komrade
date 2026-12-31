@@ -1047,6 +1047,30 @@ fn a_workspace_whose_record_was_not_withdrawn_is_still_kept() {
 }
 
 #[test]
+fn a_project_of_another_hub_is_refused_with_the_name_of_that() {
+    let mut machine = hub_with_a_clone();
+    let studio = MachineName::new("studio").expect("a machine name");
+    let other = ProjectName::new("other").expect("a project name");
+    let hubs = BTreeMap::from([(other.clone(), studio.clone())]);
+    let in_the_other = || StartWorkspace {
+        project: other.clone(),
+        ..asking("fix inbox")
+    };
+
+    assert_eq!(hears(&mut machine, Input::OtherHubsStated { hubs }), []);
+    let error = refused(&mut machine, in_the_other());
+
+    assert_eq!(
+        error.to_string(),
+        "the hub of the project `other` is `studio`, and komrade does not reach that yet"
+    );
+    let hubs = BTreeMap::new();
+    hears(&mut machine, Input::OtherHubsStated { hubs });
+    let gone = refused(&mut machine, in_the_other());
+    assert_eq!(gone, StartWorkspaceError::NoProject { project: other });
+}
+
+#[test]
 fn what_cannot_be_started_is_refused_before_anything_is_read() {
     let mut machine = hub_with_a_clone();
     let devbox = MachineName::new("devbox").expect("a machine name");

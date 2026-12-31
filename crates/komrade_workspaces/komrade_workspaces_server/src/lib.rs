@@ -206,6 +206,7 @@ enum Message {
     Start(AskedBy, Box<StartWorkspace>, oneshot::Sender<Started>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
     ProjectsStated(Vec<HubProject>),
+    OtherHubsStated(BTreeMap<ProjectName, MachineName>),
     ProjectRemoved(ProjectName),
     SearchDue,
     /// Somebody began to follow the tree.
@@ -478,6 +479,12 @@ impl WorkspacesServer {
     pub fn state_projects(&self, projects: Vec<HubProject>) {
         // The task is gone when it failed, which it logged, and every operation says so.
         let _ = self.messages.send(Message::ProjectsStated(projects));
+    }
+
+    /// The projects of the fleet that have another hub, each with its hub, in place of those stated before: whoever wants to
+    /// start something in one is told so.
+    pub fn state_other_hubs(&self, hubs: BTreeMap<ProjectName, MachineName>) {
+        let _ = self.messages.send(Message::OtherHubsStated(hubs));
     }
 
     /// Searches the projects now, and not when the next search is due: a worktree may have come or gone. A search that
@@ -772,6 +779,7 @@ where
                 });
             }
             Message::ProjectsStated(projects) => self.take(Input::ProjectsStated { projects }),
+            Message::OtherHubsStated(hubs) => self.take(Input::OtherHubsStated { hubs }),
             Message::SearchDue => {
                 self.take(Input::SearchDue);
                 self.sizes.measure_again();
