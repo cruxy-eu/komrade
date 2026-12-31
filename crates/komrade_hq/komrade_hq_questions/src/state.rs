@@ -962,6 +962,7 @@ impl QuestionsState {
                 let stays = |id: &QuestionId| was_sent(id) || !is_sent(id);
                 self.writing.retain(|id, _| stays(id));
                 self.before_the_change.retain(|id, _| stays(id));
+                self.parts.retain(|it| stays(&it.question));
                 self.answered
                     .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
