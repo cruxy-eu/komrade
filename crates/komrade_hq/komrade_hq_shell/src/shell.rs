@@ -1259,12 +1259,20 @@ impl Shell {
                 Vec::new()
             }
             ShellInput::Heard(stream) => {
+                let was = self.connection(&stream);
                 if let Some(followed) = self.followed_mut(&stream) {
                     followed.connection = Connection::Live;
                     followed.live_at = Some(now);
                 }
                 match stream {
-                    Stream::Inbox => self.inbox_said_more(),
+                    Stream::Inbox => match was {
+                        Connection::Live => self.inbox_said_more(),
+                        Connection::Connecting
+                        | Connection::NoDaemon
+                        | Connection::NotServed
+                        | Connection::NotKnown
+                        | Connection::TooLarge => self.inbox_is_back(),
+                    },
                     Stream::Change(change) => {
                         if let Some(looked_at) = self.looked_at_mut(&change) {
                             looked_at.asking = Asking::Answered;
@@ -1900,6 +1908,22 @@ impl Shell {
     /// The changes that the window looks at.
     pub fn looking(&self) -> impl Iterator<Item = &ChangeRef> {
         self.looking.iter().map(|it| &it.change)
+    }
+
+    /// The daemon may be another one than before, so what the last one did not serve is asked for again.
+    fn inbox_is_back(&mut self) -> Vec<ShellEffect> {
+        let said_more = self.inbox_said_more();
+        let mut is_asked_again = false;
+        for looked_at in &mut self.looking {
+            if looked_at.stream.connection == Connection::NotServed {
+                *looked_at = LookedAt::opening(looked_at.change.clone());
+                is_asked_again = true;
+            }
+        }
+        match is_asked_again {
+            true => vec![self.look()],
+            false => said_more,
+        }
     }
 
     /// A daemon that just started may be asked for a change before it has read which branches are there, and what the

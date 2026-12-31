@@ -29,7 +29,9 @@ use komrade_workspaces_client::{
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 use komrade_workspaces_git::{GitCheckouts, GitIndex};
-use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
+use komrade_workspaces_server::{
+    StatedProjects, WorkspacesContext, WorkspacesEvents, WorkspacesServer,
+};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 
@@ -387,7 +389,10 @@ impl Served {
             Nobody,
             MemoryOutside::default(),
             laptop(),
-            vec![hub],
+            StatedProjects {
+                projects: vec![hub],
+                ..StatedProjects::default()
+            },
             run,
         );
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());

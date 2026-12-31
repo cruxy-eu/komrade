@@ -118,6 +118,7 @@ One that speaks for whoever runs it, such as `komrade radio`, is refused where n
   Words are a name here: no forge is asked which titles have them.
   `workspace start` starts the best of what `propose-workspace` answers, and asks nothing.
   Before it does, it says the name, the branch, and what that starts from in each repository.
+  While the daemon still reads the workspaces of the project, as it does when it starts, the command says so and waits, for some twenty seconds at most.
 - **It starts nothing that is only like my words.**
   When `fix/offset` cannot be made, because there is a branch `fix`, it says so, also when there is a `hotfix/offset`.
 - **It starts nothing, and says why, when that is no new workspace**: one that is there already, a branch that a worktree has checked out, a number that several repositories have, or one that no pull request and no issue has.
@@ -372,7 +373,7 @@ The rest of the table comes later.
 | Command | Does |
 |---|---|
 | `komrade daemon` | Runs the daemon. |
-| `komrade daemon install`, `komrade daemon uninstall` | Runs it as a service of my user, or stops doing so. On Linux, `install` says when [lingering](architecture/fleet.md#the-daemon) is off, with which the daemon ends after my last logout, and how to switch it on. |
+| `komrade daemon install`, `komrade daemon uninstall` | Runs it as a service of my user, or stops doing so. `install` waits some seconds until the daemon of the service answers, and otherwise fails and says where to look. On Linux, `install` says when [lingering](architecture/fleet.md#the-daemon) is off, with which the daemon ends after my last logout, and how to switch it on. |
 | `komrade daemon status` | Whether it runs, which roles it has, and what it listens on. |
 | `komrade hq` | Opens komrade HQ, the `komrade_hq` next to `komrade`, on macOS, and leaves it running: closing the terminal does not close it, and what it logs goes to `hq.log` in the data directory, which starts anew above 5 MiB, with the one before kept as `hq.log.old`. It says so when the app is not installed, and how to get it. |
 | `komrade menubar install`, `komrade menubar uninstall` | The menu bar item, on macOS. |

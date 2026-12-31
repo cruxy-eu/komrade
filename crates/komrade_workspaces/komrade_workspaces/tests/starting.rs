@@ -127,6 +127,7 @@ fn hub(workspaces: Vec<Workspace>, retired: &[&str], worktrees: Vec<FoundWorktre
     hears(
         &mut hub,
         Input::ProjectsStated {
+            elsewhere: BTreeMap::new(),
             projects: vec![HubProject {
                 codes: BTreeMap::new(),
                 name: kp(),
@@ -692,7 +693,13 @@ fn the_directory_of_a_workspace_holds_its_worktrees_when_its_project_has_several
             ..kp_with(named)
         };
         let projects = vec![project];
-        hears(&mut hub, Input::ProjectsStated { projects });
+        hears(
+            &mut hub,
+            Input::ProjectsStated {
+                projects,
+                elsewhere: BTreeMap::new(),
+            },
+        );
         let kept = placed(
             &mut hub,
             StartWorkspace {
@@ -1043,6 +1050,33 @@ fn a_workspace_whose_record_was_not_withdrawn_is_still_kept() {
 }
 
 #[test]
+fn a_project_of_another_hub_is_refused_with_the_name_of_that() {
+    let mut machine = hub_with_a_clone();
+    let studio = MachineName::new("studio").expect("a machine name");
+    let other = ProjectName::new("other").expect("a project name");
+    let hubs = BTreeMap::from([(other.clone(), studio.clone())]);
+    let stated_with = |elsewhere| Input::ProjectsStated {
+        projects: vec![kp_with(&[PLATFORM])],
+        elsewhere,
+    };
+    let in_the_other = || StartWorkspace {
+        project: other.clone(),
+        ..asking("fix inbox")
+    };
+
+    hears(&mut machine, stated_with(hubs));
+    let error = refused(&mut machine, in_the_other());
+
+    assert_eq!(
+        error.to_string(),
+        "the hub of the project `other` is `studio`, and komrade does not reach that yet"
+    );
+    hears(&mut machine, stated_with(BTreeMap::new()));
+    let gone = refused(&mut machine, in_the_other());
+    assert_eq!(gone, StartWorkspaceError::NoProject { project: other });
+}
+
+#[test]
 fn what_cannot_be_started_is_refused_before_anything_is_read() {
     let mut machine = hub_with_a_clone();
     let devbox = MachineName::new("devbox").expect("a machine name");
@@ -1128,6 +1162,7 @@ fn what_cannot_be_started_is_refused_before_anything_is_read() {
 /// `kp`, at `/git/kp`, on the repositories `named`.
 fn kp_on(named: &[&str]) -> Input {
     Input::ProjectsStated {
+        elsewhere: BTreeMap::new(),
         projects: vec![kp_with(named)],
     }
 }
@@ -1247,7 +1282,13 @@ fn a_clone_comes_from_the_real_url_or_the_form_of_the_other_clones_or_over_ssh()
         };
         let mut hub = hub(vec![], &[], vec![]);
         let projects = vec![kp_with(&[named]), other];
-        hears(&mut hub, Input::ProjectsStated { projects });
+        hears(
+            &mut hub,
+            Input::ProjectsStated {
+                projects,
+                elsewhere: BTreeMap::new(),
+            },
+        );
         hears(
             &mut hub,
             Input::Found {
@@ -1401,7 +1442,13 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     let main = || docs_cloned(Ok(Some(branch("main"))));
 
     let mut gone = hub_that_clones_the_docs();
-    hears(&mut gone, Input::ProjectsStated { projects: vec![] });
+    hears(
+        &mut gone,
+        Input::ProjectsStated {
+            projects: vec![],
+            elsewhere: BTreeMap::new(),
+        },
+    );
     assert_eq!(
         hears(&mut gone, main()),
         [refusal(
@@ -1414,6 +1461,7 @@ fn a_workspace_that_waited_for_a_clone_is_looked_at_anew() {
     hears(
         &mut moved,
         Input::ProjectsStated {
+            elsewhere: BTreeMap::new(),
             projects: vec![HubProject {
                 codes: BTreeMap::new(),
                 name: kp(),
@@ -1684,6 +1732,7 @@ fn a_workspace_takes_the_default_set_when_no_repository_is_named() {
         hears(
             &mut hub,
             Input::ProjectsStated {
+                elsewhere: BTreeMap::new(),
                 projects: vec![HubProject {
                     codes: BTreeMap::new(),
                     name: kp(),
@@ -1721,6 +1770,7 @@ fn a_repository_that_is_in_the_default_set_alone_is_cloned_from_the_url_there() 
     hears(
         &mut hub,
         Input::ProjectsStated {
+            elsewhere: BTreeMap::new(),
             projects: vec![HubProject {
                 codes: BTreeMap::new(),
                 name: kp(),

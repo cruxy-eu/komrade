@@ -45,11 +45,9 @@ impl<C: Context> WorktreeForSession<C> {
     }
 
     /// Starts the session in it, or says why it did not start.
-    pub(crate) async fn start(self, asked_by: AskedBy) -> Result<SessionId, String> {
+    pub(crate) async fn start(self, asked_by: AskedBy) -> Result<SessionId, StartSessionError> {
         let started = self.client.start_in_worktree(self.made, asked_by).await;
-        started
-            .map(|started| started.session.id)
-            .map_err(|error| error.to_string())
+        started.map(|started| started.session.id)
     }
 }
 
@@ -333,7 +331,7 @@ mod tests {
         BranchNaming, MemoryCheckouts, MemoryOutside, MemoryWorkspaceStores, WorkToLose as Work,
     };
     use komrade_workspaces_git::GitCheckouts;
-    use komrade_workspaces_server::{WorkspacesContext, WorkspacesServer};
+    use komrade_workspaces_server::{StatedProjects, WorkspacesContext, WorkspacesServer};
     use tokio::sync::mpsc;
 
     use super::*;
@@ -433,7 +431,7 @@ mod tests {
             ForgesInReview(None),
             MemoryOutside::default(),
             "laptop".parse().unwrap(),
-            Vec::new(),
+            StatedProjects::default(),
             RunId::from_random_bits(1),
         );
         mounted.workspaces.get_or_init(|| workspaces);

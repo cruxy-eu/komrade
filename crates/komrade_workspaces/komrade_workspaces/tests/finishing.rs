@@ -149,7 +149,13 @@ fn kp_in(directory: Option<&str>) -> HubProject {
 /// `kp` is declared, at `/git/kp`, and has `kept`.
 fn declare(hub: &mut Workspaces, kept: &[Workspace]) {
     let projects = vec![kp_in(Some("/git/kp"))];
-    hears(hub, Input::ProjectsStated { projects });
+    hears(
+        hub,
+        Input::ProjectsStated {
+            projects,
+            elsewhere: BTreeMap::new(),
+        },
+    );
     let loaded = Ok(KeptWorkspaces {
         workspaces: kept.to_vec(),
         retired: BTreeSet::new(),
@@ -866,7 +872,13 @@ fn a_workspace_with_another_repository_in_it_stays_while_a_project_is_not_loaded
             ..kp_in(Some("/work"))
         };
         let projects = vec![kp_in(Some("/git/kp")), of_docs];
-        hears(&mut hub, Input::ProjectsStated { projects });
+        hears(
+            &mut hub,
+            Input::ProjectsStated {
+                projects,
+                elsewhere: BTreeMap::new(),
+            },
+        );
         if let Some(loaded) = loaded {
             hears(&mut hub, loaded);
         }
@@ -1537,7 +1549,13 @@ fn start(hub: &mut Workspaces) -> Vec<Output> {
         repositories: BTreeSet::from([PLATFORM.parse().expect("a repository")]),
         ..kp_in(Some("/git/kp"))
     }];
-    hears(hub, Input::ProjectsStated { projects });
+    hears(
+        hub,
+        Input::ProjectsStated {
+            projects,
+            elsewhere: BTreeMap::new(),
+        },
+    );
     let request = Request::Start(StartWorkspace {
         project: kp(),
         folders: vec![],
@@ -1599,7 +1617,13 @@ fn nothing_is_made_in_a_project_that_is_empty_and_had_something() {
     let cut_off = starts(std::slice::from_ref(&making));
     let mut with_a_retired_name = Workspaces::new(laptop(), BranchNaming::default());
     let projects = vec![kp_in(Some("/git/kp"))];
-    hears(&mut with_a_retired_name, Input::ProjectsStated { projects });
+    hears(
+        &mut with_a_retired_name,
+        Input::ProjectsStated {
+            projects,
+            elsewhere: BTreeMap::new(),
+        },
+    );
     let loaded = Ok(KeptWorkspaces {
         workspaces: vec![],
         retired: BTreeSet::from([at("kp/fix-links")]),
@@ -2039,7 +2063,13 @@ fn an_end_that_is_refused_before_anything_was_tried_leaves_what_was_cut_off_as_i
     let forced = going(IfWorkIsLost::LoseIt);
     let mut hub = starts(std::slice::from_ref(&forced));
     let projects = vec![kp_in(None)];
-    hears(&mut hub, Input::ProjectsStated { projects });
+    hears(
+        &mut hub,
+        Input::ProjectsStated {
+            projects,
+            elsewhere: BTreeMap::new(),
+        },
+    );
 
     let request = Request::End {
         workspace: at("kp/fix-links"),
@@ -2075,7 +2105,13 @@ fn a_project_that_comes_back_has_nothing_tried_a_second_time() {
     );
 
     finish(&mut hub, "kp/fix-links");
-    hears(&mut hub, Input::ProjectsStated { projects: vec![] });
+    hears(
+        &mut hub,
+        Input::ProjectsStated {
+            projects: vec![],
+            elsewhere: BTreeMap::new(),
+        },
+    );
     declare(&mut hub, std::slice::from_ref(&making));
     search(&mut hub, vec![links_worktree(DOCS, "main")]);
 

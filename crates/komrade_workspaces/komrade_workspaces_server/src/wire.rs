@@ -469,6 +469,7 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
     use core::StartWorkspaceError as Core;
     match error {
         Core::NoProject { project } => Wire::UnknownProject { project },
+        Core::OnOtherHub { project, hub } => Wire::OnOtherHub { project, hub },
         Core::NotLoaded { project } => Wire::NotLoaded { project },
         Core::Unavailable { project, error } => Wire::Unavailable {
             project,

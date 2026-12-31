@@ -478,6 +478,9 @@ pub enum OpenSessionError {
     },
     #[error("the terminal `{name}` was down and could not be started again: {reason}")]
     NotRestarted { name: TerminalName, reason: String },
+    /// The terminal was down, and may run again.
+    #[error("whether the terminal `{name}` started is not known: {reason}")]
+    StartUnclear { name: TerminalName, reason: String },
     #[error(
         "the terminal `{name}` was started again, and the session that names it could not be kept: {reason}"
     )]
@@ -512,6 +515,9 @@ pub enum OpenShellError {
     TerminalsNotListed { reason: String },
     #[error("the terminal `{name}` could not be started: {reason}")]
     NotStarted { name: TerminalName, reason: String },
+    /// It may run.
+    #[error("whether the terminal `{name}` started is not known: {reason}")]
+    StartUnclear { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
 }
@@ -533,6 +539,9 @@ pub enum StartSessionError {
     NotSaved { reason: String },
     #[error("the terminal `{name}` could not be started: {reason}")]
     NotStarted { name: TerminalName, reason: String },
+    /// It may run. The session is kept, so it is on the list with its terminal when that is there.
+    #[error("whether the terminal `{name}` started is not known: {reason}")]
+    StartUnclear { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
 }
@@ -822,7 +831,14 @@ impl Sessions {
                 self.carried(ticket, Done::Removed, result.map_err(|e| e.reason))
             }
             Input::Started { ticket, result } => {
-                self.carried(ticket, Done::Started, result.map_err(|e| e.reason))
+                let result = result.map_err(|error| match error {
+                    StartTerminalError::NotStarted { reason, .. } => NotCarried::failed(reason),
+                    StartTerminalError::Unclear { reason, .. } => NotCarried {
+                        how: HowFar::Unclear,
+                        reason,
+                    },
+                });
+                self.went(ticket, Done::Started, result)
             }
             Input::Shown { ticket, result } => {
                 self.carried(ticket, Done::Shown, result.map_err(|e| e.to_string()))
@@ -1817,6 +1833,12 @@ impl Sessions {
 
     /// How the current step of the request of `ticket` went.
     fn carried(&mut self, ticket: Ticket, done: Done, result: Result<(), String>) -> Vec<Output> {
+        let result = result.map_err(NotCarried::failed);
+        self.went(ticket, done, result)
+    }
+
+    /// The same, of a step of which that may not be known.
+    fn went(&mut self, ticket: Ticket, done: Done, result: Result<(), NotCarried>) -> Vec<Output> {
         let Some(pending) = self.pending.get_mut(&ticket) else {
             return vec![Output::Unexpected { ticket }];
         };
@@ -1838,21 +1860,22 @@ impl Sessions {
                 }
                 self.advance(ticket)
             }
-            Err(reason) if let Step::SavePlace { session, .. } = &step => {
+            Err(why) if let Step::SavePlace { session, .. } = &step => {
                 if let About::KeepPlaces { not_kept, .. } = &mut pending.about {
                     let session = session.clone();
+                    let reason = why.reason;
                     not_kept.push(PlaceNotKept { session, reason });
                 }
                 self.advance(ticket)
             }
-            Err(reason) => match pending.undo(&step, reason) {
+            Err(why) => match pending.undo(&step, why) {
                 Undo::Steps => self.advance(ticket),
-                Undo::Nothing { reason } => {
+                Undo::Nothing { why } => {
                     let pending = self
                         .pending
                         .remove(&ticket)
                         .expect("the request is pending");
-                    pending.about.failed(ticket, &step, reason)
+                    pending.about.failed(ticket, &step, why)
                 }
             },
         }
@@ -1924,8 +1947,31 @@ fn numbered(name: &SessionName, number: u32) -> SessionName {
 enum Undo {
     /// The steps that take back what was done, which are its steps now.
     Steps,
-    /// Nothing: it failed with `reason`.
-    Nothing { reason: String },
+    /// Nothing, and `why` it failed.
+    Nothing { why: NotCarried },
+}
+
+/// Why a step is not known to be done.
+struct NotCarried {
+    how: HowFar,
+    reason: String,
+}
+
+/// Whether a step that is not known to be done may be done all the same.
+enum HowFar {
+    /// It is not done.
+    Failed,
+    /// It may be done. Only the start of a terminal says so.
+    Unclear,
+}
+
+impl NotCarried {
+    fn failed(reason: String) -> Self {
+        Self {
+            how: HowFar::Failed,
+            reason,
+        }
+    }
 }
 
 /// Which input came back.
@@ -1948,9 +1994,9 @@ impl Pending {
         }
     }
 
-    /// Takes back what was done before `step` failed with `reason`, when that leaves a terminal without its record:
+    /// Takes back what was done before `step` failed, when that leaves a terminal without its record:
     /// a rename leaves one with a name that no record has.
-    fn undo(&mut self, step: &Step, reason: String) -> Undo {
+    fn undo(&mut self, step: &Step, why: NotCarried) -> Undo {
         match (&self.about, step) {
             (About::Rename { session, from }, Step::Save(_)) if session.terminal() != *from => {
                 self.steps = VecDeque::from([Step::Rename {
@@ -1960,11 +2006,11 @@ impl Pending {
                 }]);
                 self.about = About::RenameUndone {
                     id: session.id.clone(),
-                    reason,
+                    reason: why.reason,
                 };
                 Undo::Steps
             }
-            _ => Undo::Nothing { reason },
+            _ => Undo::Nothing { why },
         }
     }
 }
@@ -2090,9 +2136,10 @@ impl About {
         }
     }
 
-    /// What is said when `step` failed with `reason`: the answer, after the sessions that ended before it.
-    fn failed(self, ticket: Ticket, step: &Step, reason: String) -> Vec<Output> {
+    /// What is said when `step` failed: the answer, after the sessions that ended before it.
+    fn failed(self, ticket: Ticket, step: &Step, why: NotCarried) -> Vec<Output> {
         let answer = |answer| Output::Answer { ticket, answer };
+        let NotCarried { how, reason } = why;
         match (self, step) {
             (About::Open { .. }, Step::Show(name, how)) => {
                 vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {
@@ -2108,9 +2155,10 @@ impl About {
             }
             (About::OpenShell { opened }, step) => {
                 let name = opened.terminal().clone();
-                let error = match step {
-                    Step::Show(..) => OpenShellError::NotShown { name, reason },
-                    _ => OpenShellError::NotStarted { name, reason },
+                let error = match (step, how) {
+                    (Step::Show(..), _) => OpenShellError::NotShown { name, reason },
+                    (_, HowFar::Failed) => OpenShellError::NotStarted { name, reason },
+                    (_, HowFar::Unclear) => OpenShellError::StartUnclear { name, reason },
                 };
                 vec![answer(Answer::ShellOpened(Err(error)))]
             }
@@ -2134,12 +2182,12 @@ impl About {
                 )))]
             }
             (About::Open { opened }, _) => {
-                vec![answer(Answer::Opened(Err(
-                    OpenSessionError::NotRestarted {
-                        name: opened.session().terminal(),
-                        reason,
-                    },
-                )))]
+                let name = opened.session().terminal();
+                let error = match how {
+                    HowFar::Failed => OpenSessionError::NotRestarted { name, reason },
+                    HowFar::Unclear => OpenSessionError::StartUnclear { name, reason },
+                };
+                vec![answer(Answer::Opened(Err(error)))]
             }
             (About::Start(_), Step::Save(_)) => {
                 vec![answer(Answer::Started(Err(StartSessionError::NotSaved {
@@ -2153,12 +2201,12 @@ impl About {
                 })))]
             }
             (About::Start(Addressed { session, .. }), _) => {
-                vec![answer(Answer::Started(Err(
-                    StartSessionError::NotStarted {
-                        name: session.terminal(),
-                        reason,
-                    },
-                )))]
+                let name = session.terminal();
+                let error = match how {
+                    HowFar::Failed => StartSessionError::NotStarted { name, reason },
+                    HowFar::Unclear => StartSessionError::StartUnclear { name, reason },
+                };
+                vec![answer(Answer::Started(Err(error)))]
             }
             (About::Rename { session, .. }, Step::Save(_)) => {
                 vec![answer(Answer::Renamed(Err(RenameSessionError::NotSaved {

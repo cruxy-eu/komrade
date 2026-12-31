@@ -237,6 +237,28 @@ impl Lingering {
     }
 }
 
+/// What a service runs as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceProcess {
+    Runs(u32),
+    /// It does not run now, though it may be started again.
+    Ended,
+    /// The service manager could not be asked.
+    NotKnown,
+}
+
+impl ServiceProcess {
+    /// As the service manager `said` it, with the process as the number `name`.
+    fn said_by(said: Option<&str>, name: &str) -> Self {
+        match said.map(|said| named_number(said, name)) {
+            // systemd names the process 0 while none runs, and launchd names none.
+            Some(None | Some(0)) => Self::Ended,
+            Some(Some(process)) => Self::Runs(process),
+            None => Self::NotKnown,
+        }
+    }
+}
+
 /// The service manager of this machine, and where it keeps the definitions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServiceManager {
@@ -260,6 +282,24 @@ impl ServiceManager {
                 agents_dir.join(format!("{}.plist", kind.launchd_label()))
             }
             Self::Systemd { units_dir } => units_dir.join(kind.systemd_unit()),
+        }
+    }
+
+    /// What the service of `kind` runs as now.
+    pub fn process(&self, kind: ServiceKind) -> ServiceProcess {
+        match self {
+            Self::Launchd { uid, .. } => {
+                let target = Self::launchd_target(uid, kind);
+                ServiceProcess::said_by(
+                    Self::said("launchctl", &["print", &target]).as_deref(),
+                    "pid",
+                )
+            }
+            Self::Systemd { .. } => {
+                let unit = kind.systemd_unit();
+                let asked = ["--user", "show", "--property=MainPID", unit];
+                ServiceProcess::said_by(Self::said("systemctl", &asked).as_deref(), "MainPID")
+            }
         }
     }
 
@@ -465,6 +505,13 @@ impl ServiceManager {
     }
 }
 
+/// The number that `text` gives `name` on a line of its own, as `MainPID=31` or `pid = 31`.
+fn named_number(text: &str, name: &str) -> Option<u32> {
+    let mut lines = text.lines().filter_map(|line| line.split_once('='));
+    let (_, number) = lines.find(|(named, _)| named.trim() == name)?;
+    number.trim().parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,6 +542,21 @@ mod tests {
             uid: "501".to_string(),
         };
         assert_eq!(launchd.lingering(), Lingering::NotKnown);
+    }
+
+    #[test]
+    fn the_process_of_a_service_is_read_from_what_either_manager_prints() {
+        let launchd = "gui/501/eu.cruxy.komrade.daemon = {\n\tactive count = 1\n\tpid = 31\n}\n";
+        let waits = "gui/501/eu.cruxy.komrade.daemon = {\n\tactive count = 0\n}\n";
+        for (said, name, process) in [
+            (Some(launchd), "pid", ServiceProcess::Runs(31)),
+            (Some(waits), "pid", ServiceProcess::Ended),
+            (Some("MainPID=31\n"), "MainPID", ServiceProcess::Runs(31)),
+            (Some("MainPID=0\n"), "MainPID", ServiceProcess::Ended),
+            (None, "MainPID", ServiceProcess::NotKnown),
+        ] {
+            assert_eq!(ServiceProcess::said_by(said, name), process, "{said:?}");
+        }
     }
 
     #[test]

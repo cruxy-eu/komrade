@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use clap::Args;
 use komrade_control_client::{ControlClient, ControlClientConfiguration, SendError, StreamError};
+use komrade_daemon::ServiceKind;
 use komrade_dirs::KomradeDirs;
 use komrade_fleet_client::{Directory, FleetClient};
 use komrade_journal_client::JournalClient;
@@ -33,11 +34,27 @@ pub fn daemon_socket(socket: Option<PathBuf>) -> Result<PathBuf, CmdError> {
         .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))
 }
 
+/// Where a daemon that runs as a service says why it ended.
+pub fn where_its_log_is() -> String {
+    if cfg!(target_os = "macos") {
+        let log = KomradeDirs::from_env().map(|dirs| dirs.log("daemon"));
+        let log = log.map_or_else(
+            |_| "`daemon.log`".to_owned(),
+            |it| format!("`{}`", it.display()),
+        );
+        return format!("its log says in {log}");
+    }
+    let unit = ServiceKind::Daemon.systemd_unit();
+    format!("its log says with `journalctl --user -u {unit}`")
+}
+
 /// That no daemon listens on `socket`, in words.
 fn no_daemon(socket: &Path) -> CmdError {
     CmdError::failed(format!(
-        "No komrade daemon running (nothing listening on {}). Start one with `komrade daemon`.",
-        socket.display()
+        "No komrade daemon running (nothing listening on {}). `komrade daemon install` runs one as a service. If there \
+         is a service already, {} why it ended.",
+        socket.display(),
+        where_its_log_is()
     ))
 }
 
@@ -268,15 +285,16 @@ impl ControlPlane {
 
 fn older_daemon() -> CmdError {
     CmdError::failed(
-        "The daemon is older than this command and does not serve it. Start it again with this komrade.",
+        "The daemon is older than this command and does not serve it. After an update, `komrade daemon install` starts \
+         the new one, with the options that you gave it before.",
     )
 }
 
 /// The live state of a daemon from before it had one is empty, which reads as none.
 fn other_daemon() -> CmdError {
     CmdError::failed(
-        "The daemon is older than this command, or of another version, and they do not read each other. Start it again \
-         with this komrade.",
+        "The daemon is older than this command, or of another version, and they do not read each other. After \
+         an update, `komrade daemon install` starts the new one, with the options that you gave it before.",
     )
 }
 
@@ -438,6 +456,11 @@ pub(crate) mod tests {
             "{without}"
         );
         assert!(none.starts_with("No komrade daemon running"), "{none}");
+        let logs = ["journalctl --user -u komrade", "daemon.log"];
+        assert!(logs.iter().any(|log| none.contains(log)), "{none}");
+        for to_do in [&none, &older] {
+            assert!(to_do.contains("`komrade daemon install`"), "{to_do}");
+        }
         assert!(unanswered.contains("may have been done"), "{unanswered}");
         let read = daemon.unread_answer(&SendError::Unanswered { feature, operation });
         assert!(read.to_string().contains("Nothing was done"), "{read}");

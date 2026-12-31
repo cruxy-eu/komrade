@@ -1343,7 +1343,7 @@ fn what_a_number_comes_to_is_a_proposal_of_its_pull_request_or_issue() {
 }
 
 #[test]
-fn why_a_number_comes_to_nothing_is_told_apart() {
+fn why_nothing_is_started_is_told_apart() {
     let refused = json!([
         { "error": "no-item", "number": 88, "repositories": ["github.com/acme/widgets"] },
         { "error": "not-looked-up", "number": 88, "reason": "offline" },
@@ -1351,6 +1351,7 @@ fn why_a_number_comes_to_nothing_is_told_apart() {
         { "error": "of-other-project", "repository": "github.com/acme/widgets", "project": "kp" },
         { "error": "of-no-project", "repository": "github.com/acme/widgets" },
         { "error": "has-its-branch", "number": 88, "branch": "fix/uploads" },
+        { "error": "on-other-hub", "project": "gadgets", "hub": "studio" },
     ]);
 
     let read: Vec<StartWorkspaceError> = serde_json::from_value(refused.clone()).expect("read");

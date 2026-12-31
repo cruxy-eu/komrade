@@ -4037,6 +4037,78 @@ fn an_answer_that_was_not_sent_says_so_with_what_i_wrote() {
         .find(|it| it.toast.title == "Your answer was not sent");
     let toast = toast.expect("it is told");
     assert!(toast.toast.reason.contains("Ask Yuri first"));
+
+    // They are nowhere else, and I may be away from the machine.
+    hq.handle(Input::TimePassed, left + TimeDelta::hours(8));
+    let toasts = hq.view().toasts;
+    let is_it = |it: &str| it == "Your answer was not sent";
+    let stays = toasts.iter().any(|it| is_it(&it.toast.title));
+    assert!(stays, "a failure stays until I dismiss it");
+}
+
+/// Answers the question `a` with 1 at `now`, and has it come to `outcome`.
+fn answers_a(hq: &mut Hq, outcome: komrade_hq_questions::AnswerOutcome, now: Timestamp) {
+    let made_up = &mut fixtures::MadeUp::default();
+    let question = komrade_hq_questions::fixtures::id_of("a");
+    let go = QuestionsCommand::GoTo(ItemId::Question(question.clone()));
+    hq.handle(Input::Command(Command::Questions(go)), now);
+    let rested = now + TimeDelta::seconds(5);
+    keys(hq, &["1"], rested, made_up);
+    let left = rested + LEAVES_AFTER;
+    hq.handle(Input::TimePassed, left);
+    let came = QuestionsInput::Came { question, outcome };
+    hq.handle(Input::Questions(came), left);
+}
+
+fn titles_of_the_toasts(hq: &Hq) -> Vec<String> {
+    let toasts = hq.view().toasts;
+    toasts.iter().map(|it| it.toast.title.clone()).collect()
+}
+
+#[test]
+fn nothing_that_is_said_later_takes_the_place_of_an_answer_that_was_not_sent() {
+    use komrade_hq_questions::AnswerOutcome;
+
+    let not_sent = "Your answer was not sent";
+    let at_two = || {
+        let made_up = &mut fixtures::MadeUp::default();
+        let mut hq = Hq::new();
+        hq.handle(Input::WindowOpened, morning());
+        hq.handle(says_open(&["a", "b"]), morning());
+        keys(&mut hq, &["g", "h", "enter"], morning(), made_up);
+        hq
+    };
+
+    // The answer of another window counts, and ends in the mailbox.
+    let mut hq = at_two();
+    let outcome = AnswerOutcome::EndedOtherwise { counts: None };
+    answers_a(&mut hq, outcome, noon());
+    let Input::QuestionsSaid(StreamMessage::Snapshot(mut said)) = says_over(&["b"], "a") else {
+        panic!("it is a snapshot")
+    };
+    let mut over = said.state.over.remove(0);
+    over.how = api::How::InItsMailbox;
+    let change = api::QuestionsChange::QuestionLeft {
+        over: Box::new(over),
+    };
+    let left = StreamMessage::Change(komrade_control_api::Change {
+        revision: Revision::new(2),
+        change,
+    });
+    hq.handle(Input::QuestionsSaid(left), noon() + TimeDelta::seconds(20));
+    assert_eq!(
+        titles_of_the_toasts(&hq),
+        [not_sent, "No agent reads it now"]
+    );
+
+    // It is refused, and what I say next is too.
+    let mut hq = at_two();
+    for minute in [0, 1] {
+        let reason = "it has two parts".to_owned();
+        let refused = AnswerOutcome::Refused { reason };
+        answers_a(&mut hq, refused, noon() + TimeDelta::minutes(minute));
+    }
+    assert_eq!(titles_of_the_toasts(&hq), [not_sent, not_sent]);
 }
 
 #[test]

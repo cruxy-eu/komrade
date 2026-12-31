@@ -199,13 +199,35 @@ impl WorkspacesEvents {
     }
 }
 
+/// The projects of the fleet, as its directory says them at one moment.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatedProjects {
+    /// Those whose hub this daemon is.
+    pub projects: Vec<HubProject>,
+    /// The hub of each of the others: whoever wants to start something in one is told so.
+    pub elsewhere: BTreeMap<ProjectName, MachineName>,
+}
+
+impl From<StatedProjects> for Input {
+    fn from(stated: StatedProjects) -> Self {
+        let StatedProjects {
+            projects,
+            elsewhere,
+        } = stated;
+        Self::ProjectsStated {
+            projects,
+            elsewhere,
+        }
+    }
+}
+
 /// What the task of the workspaces takes, one at a time.
 enum Message {
     Operation(Actor, Box<WorkspacesOperation>, oneshot::Sender<Reply>),
     /// The daemon itself starts a workspace, for whoever asked it.
     Start(AskedBy, Box<StartWorkspace>, oneshot::Sender<Started>),
     Snapshot(oneshot::Sender<Snapshot<Tree>>),
-    ProjectsStated(Vec<HubProject>),
+    ProjectsStated(StatedProjects),
     ProjectRemoved(ProjectName),
     SearchDue,
     /// Somebody began to follow the tree.
@@ -322,7 +344,7 @@ impl WorkspacesServer {
         forges: impl Merges + ForgeItems + 'static,
         outside: impl OutsideProjects + 'static,
         this_machine: MachineName,
-        projects: Vec<HubProject>,
+        projects: StatedProjects,
         run_id: RunId,
     ) -> (Self, WorkspacesEvents) {
         let (messages, inbox) = mpsc::unbounded_channel();
@@ -475,7 +497,7 @@ impl WorkspacesServer {
 
     /// This daemon is the hub of `projects` now, and of no other. The worktrees of one that is not among them, and
     /// what was kept of it, stay as they are.
-    pub fn state_projects(&self, projects: Vec<HubProject>) {
+    pub fn state_projects(&self, projects: StatedProjects) {
         // The task is gone when it failed, which it logged, and every operation says so.
         let _ = self.messages.send(Message::ProjectsStated(projects));
     }
@@ -706,7 +728,7 @@ where
 {
     /// Starts with `projects`, then takes one message or the end of one piece of work at a time until every handle is
     /// gone. The live state closes with it, also when it breaks off.
-    async fn run(mut self, projects: Vec<HubProject>, mut inbox: mpsc::UnboundedReceiver<Message>) {
+    async fn run(mut self, projects: StatedProjects, mut inbox: mpsc::UnboundedReceiver<Message>) {
         let _closing = self.publisher.close_on_drop();
         let sizes = Arc::clone(&self.sizes_publisher);
         let _closing_sizes = sizes.close_on_drop();
@@ -715,7 +737,7 @@ where
         let layouts = Arc::clone(&self.layouts_publisher);
         let _closing_layouts = layouts.close_on_drop();
         self.read_layouts();
-        self.take(Input::ProjectsStated { projects });
+        self.take(projects.into());
         loop {
             tokio::select! {
                 message = inbox.recv() => match message {
@@ -771,7 +793,7 @@ where
                     state: self.published.clone(),
                 });
             }
-            Message::ProjectsStated(projects) => self.take(Input::ProjectsStated { projects }),
+            Message::ProjectsStated(stated) => self.take(stated.into()),
             Message::SearchDue => {
                 self.take(Input::SearchDue);
                 self.sizes.measure_again();

@@ -16,6 +16,9 @@ Put them in one directory on your `PATH`: `komrade hq` opens the `komrade_hq` ne
 The binaries are not signed or notarised by Apple, so macOS refuses them when a browser downloaded the archive.
 `xattr -d com.apple.quarantine komrade komrade_hq komrade-menubar` lets them run.
 
+After an update, run `komrade daemon install` again, with the options that you gave it before: until then the old daemon goes on.
+Your terminals and the agents in them go on meanwhile.
+
 komrade needs `git` and `tmux`, and `gh` for pull requests, signed in with `gh auth login`.
 
 ## The first project
