@@ -41,10 +41,10 @@ use komrade_kernel::{MailMark, SessionAddress, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
     DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
-    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since,
-    Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
-    WalkieTalkieEvent, Wanted, Writer,
+    LoadedMailbox, LoadedMessage, LooksAgain, MailBook, MailConfig, MailOf, MailStore,
+    MailStoreError, MailStores, Output, Reference, Request, Resting, Rests, SendError, SendMessage,
+    Sent, Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake,
+    WalkieTalkie, WalkieTalkieEvent, Wanted, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
 use komrade_walkie_talkie_api::{
@@ -91,7 +91,7 @@ pub struct WalkieTalkieServer<A> {
     listened_to: ListenedTo,
     addresses: Arc<A>,
     /// Who of those who wait for mail has to look again. It ends with the task.
-    news: broadcast::Receiver<LookAgain>,
+    news: broadcast::Receiver<LooksAgain>,
     waits_within: Duration,
     run: RunId,
 }
@@ -112,13 +112,6 @@ impl<A> Clone for WalkieTalkieServer<A> {
     }
 }
 
-/// Who has to look again.
-#[derive(Debug, Clone)]
-enum LookAgain {
-    Everybody,
-    These(Vec<Writer>),
-}
-
 /// How a pause between two looks ended.
 enum Paused {
     LookAgain,
@@ -127,13 +120,11 @@ enum Paused {
 }
 
 /// Pauses until there is `news` for `who`, or until the time is `over`.
-async fn pause(news: &mut broadcast::Receiver<LookAgain>, who: &Writer, over: Instant) -> Paused {
+async fn pause(news: &mut broadcast::Receiver<LooksAgain>, who: &Writer, over: Instant) -> Paused {
     loop {
         match tokio::time::timeout_at(over, news.recv()).await {
-            Ok(Ok(LookAgain::These(those))) if !those.contains(who) => {}
-            Ok(Ok(LookAgain::These(_) | LookAgain::Everybody) | Err(RecvError::Lagged(_))) => {
-                return Paused::LookAgain;
-            }
+            Ok(Ok(looks)) if !looks.holds(who) => {}
+            Ok(Ok(_) | Err(RecvError::Lagged(_))) => return Paused::LookAgain,
             Ok(Err(RecvError::Closed)) => return Paused::MailIsGone,
             Err(_) => return Paused::TimeIsOver,
         }
@@ -198,6 +189,7 @@ enum Message {
     WaitsToWake {
         session: SessionId,
         wait: WaitToWake,
+        rests: Rests,
         reply: oneshot::Sender<Answer>,
     },
     CannotBeWoken {
@@ -452,19 +444,12 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         wait: &WaitToWake,
     ) -> Option<Result<Wake, DeliveryError>> {
         let SessionAsks { id, address } = session.clone();
-        // Before anything is said of it: what an agent runs would take the place of the one that waits for the agent.
-        let rests = match rests_now(&*self.addresses, &id, wait).await {
-            Rests::Yes => Rests::Yes,
-            Rests::No => Rests::No,
-            Rests::ForAnother => return Some(Err(DeliveryError::NotItsAgent)),
-            Rests::NotKnown { reason } => {
-                return Some(Err(DeliveryError::AgentNotKnown { reason }));
-            }
-        };
+        let rests = rests_now(&*self.addresses, &id, wait).await;
         let (reply, answered) = oneshot::channel();
         let asked = Message::WaitsToWake {
             session: id.clone(),
             wait: wait.clone(),
+            rests,
             reply,
         };
         self.messages.send(asked).ok()?;
@@ -472,9 +457,8 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             return None;
         };
         let addresses = match known {
-            KnownWake::LetGo => return Some(Ok(Wake::LetGo)),
-            KnownWake::NotKnown { addresses } if rests == Rests::Yes => addresses,
-            KnownWake::NotKnown { .. } | KnownWake::Nothing => return Some(Ok(Wake::NotYet)),
+            KnownWake::Known(known) => return Some(known),
+            KnownWake::NotKnown { addresses } => addresses,
         };
         let actor = komrade_walkie_talkie::Actor::Session { id, address };
         let request = Request::Wake {
@@ -689,7 +673,7 @@ struct Task<C, A> {
     context: Arc<C>,
     addresses: Arc<A>,
     emitted: mpsc::UnboundedSender<WalkieTalkieEvent>,
-    tells: broadcast::Sender<LookAgain>,
+    tells: broadcast::Sender<LooksAgain>,
     publisher: Arc<Publisher<MyMailChange>>,
     is_followed: Arc<AtomicBool>,
     heard: SubjectPublisher<Messages>,
@@ -747,6 +731,7 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
             Message::WaitsToWake {
                 session,
                 wait,
+                rests,
                 reply,
             } => {
                 let ticket = self.ticket(Waiting::Reply(reply));
@@ -754,6 +739,7 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                     ticket,
                     session,
                     wait,
+                    rests,
                 });
             }
             Message::CannotBeWoken { resting, reply } => {
@@ -767,7 +753,7 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 });
             }
             Message::AgentChanged(session) => {
-                self.tell(LookAgain::These(vec![Writer::Session { id: session }]));
+                self.handle(Input::AgentChanged { session });
             }
             Message::Snapshot(wanted) => self.look(Some(wanted)),
             Message::Look => self.look(None),
@@ -788,15 +774,9 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
         }
     }
 
-    fn tell(&self, again: LookAgain) {
-        // Nobody may wait.
-        let _ = self.tells.send(again);
-    }
-
     /// Who reads what may be another one, as `input` says.
     fn other_addresses(&mut self, input: Input) {
         self.handle(input);
-        self.tell(LookAgain::Everybody);
         if self.is_followed.load(Ordering::SeqCst) {
             self.look(None);
         }
@@ -875,7 +855,10 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                     // Nobody may take the events: the mail goes on.
                     let _ = self.emitted.send(event);
                 }
-                Output::LookAgain { who } => self.tell(LookAgain::These(who)),
+                Output::LookAgain { who } => {
+                    // Nobody may wait.
+                    let _ = self.tells.send(who);
+                }
                 Output::Filed { position, filed } => {
                     let scopes = self.listened_to.scopes();
                     let holds = |scope: &&Scope| wire::scope_from((*scope).clone()).holds(&filed);

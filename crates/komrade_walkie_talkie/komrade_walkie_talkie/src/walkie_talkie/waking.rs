@@ -14,7 +14,7 @@ use crate::delivery::{DeliveryError, Given, Moment, Speaks, TakeDelivery};
 use crate::events::WalkieTalkieEvent;
 use crate::message::{Holder, Writer};
 use crate::requests::{Actor, Answer};
-use crate::waking::{KnownWake, Resting, WaitToWake, Waiter, Wake};
+use crate::waking::{KnownWake, Resting, Rests, WaitToWake, Waiter, Wake};
 
 #[derive(Debug)]
 pub(super) struct Waking {
@@ -110,24 +110,34 @@ pub(super) fn begin_waking(
 }
 
 impl WalkieTalkie {
-    /// What is known for `wait`, which the agent of `session` was seen to have begun. Each turn that ends begins another
-    /// one, and nothing ends those before it.
+    /// What is known for `wait`, whose agent `rests` or not in `session`. Each turn that ends begins another one, and
+    /// nothing ends those before it.
     pub(super) fn waits_to_wake(
         &mut self,
         session: &SessionId,
         wait: &WaitToWake,
+        rests: Rests,
         now: DateTime<Utc>,
     ) -> KnownWake {
+        // Before anything is noted: what an agent runs would take the place of the one that waits for the agent.
+        let is_at_rest = match rests {
+            Rests::Yes => true,
+            Rests::No => false,
+            Rests::ForAnother => return KnownWake::Known(Err(DeliveryError::NotItsAgent)),
+            Rests::NotKnown { reason } => {
+                return KnownWake::Known(Err(DeliveryError::AgentNotKnown { reason }));
+            }
+        };
         let waiter = self.waiters.entry(session.clone());
         let waiter = waiter.or_insert_with(|| Waiter::new(wait.clone(), now));
         if !waiter.is_last(wait, now) {
-            return KnownWake::LetGo;
+            return KnownWake::Known(Ok(Wake::LetGo));
         }
-        match self.nothing_for.contains_key(session) {
-            true => KnownWake::Nothing,
-            false => KnownWake::NotKnown {
-                addresses: self.addresses,
-            },
+        if !is_at_rest || self.nothing_for.contains_key(session) {
+            return KnownWake::Known(Ok(Wake::NotYet));
+        }
+        KnownWake::NotKnown {
+            addresses: self.addresses,
         }
     }
 

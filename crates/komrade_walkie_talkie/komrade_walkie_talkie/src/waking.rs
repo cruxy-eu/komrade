@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionAddress, SessionId};
 
-use crate::delivery::{AgentProcess, DeliveryLimits};
+use crate::delivery::{AgentProcess, DeliveryError, DeliveryLimits};
 use crate::walkie_talkie::AddressesAsOf;
 
 /// Asks for an agent whose turn ended, by a process that waits for as long as the agent does nothing.
@@ -46,15 +46,12 @@ pub enum Rests {
 }
 
 /// What is known without reading any mail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KnownWake {
-    LetGo,
-    /// Nothing is unread.
-    Nothing,
+    /// This is the answer.
+    Known(Result<Wake, DeliveryError>),
     /// Look, with addresses that are asked for after this.
-    NotKnown {
-        addresses: AddressesAsOf,
-    },
+    NotKnown { addresses: AddressesAsOf },
 }
 
 /// An agent that does nothing since its last turn came to its end, as the sessions say.

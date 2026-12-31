@@ -12,11 +12,12 @@ use komrade_walkie_talkie::{
     CheckedMail, Delivery, DeliveryError, DeliveryPrinted, Ended, Filed, HandedMail, HearError,
     HearMail, HeardMail, Input, Kind, KnownMail, KnownProject, KnownWake, KnownWorkspace,
     KnownWorkspaces, ListError, ListSafehouses, ListedSafehouses, Loaded, LoadedMailbox,
-    LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError, MarkRead,
-    MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
-    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Scope,
-    SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes, Then,
-    Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose, Writer,
+    LoadedMessage, LooksAgain, MailBook, MailConfig, MailOf, MailStore, MailStoreError, MarkError,
+    MarkRead, MemoryMailStore, MessageReference, Moment, MyMail, MyMailError, Only, Output, Placed,
+    ReadError, ReadSafehouse, Reference, ReplyBody, ReplyToMessage, Request, RequestId, Rests,
+    Scope, SendError, SendMessage, Sent, Sought, Speaks, Stands, Subject, TakeDelivery, Takes,
+    Then, Ticket, ToSend, Turn, WaitToWake, Wake, WalkieTalkie, WalkieTalkieEvent, Wanted, Whose,
+    Writer,
 };
 
 pub const API: &str = "claude@kp/0.19/api";
@@ -252,6 +253,9 @@ impl Mail {
                     }),
                 },
                 Output::LookAgain { who } => {
+                    let LooksAgain::These(who) = who else {
+                        panic!("not everybody has to look for one message");
+                    };
                     self.look_again.push(who);
                     continue;
                 }
@@ -328,12 +332,18 @@ impl Mail {
     }
 
     /// What is known for `wait` of the agent of `session` without reading any mail.
-    pub fn waits_to_wake(&mut self, session: &SessionId, wait: &WaitToWake) -> KnownWake {
+    pub fn waits_to_wake(
+        &mut self,
+        session: &SessionId,
+        wait: &WaitToWake,
+        rests: Rests,
+    ) -> KnownWake {
         let (session, wait) = (session.clone(), wait.clone());
         let answer = self.answered_at_once(|ticket| Input::WaitsToWake {
             ticket,
             session,
             wait,
+            rests,
         });
         match answer {
             Answer::KnownWake(known) => known,
@@ -361,9 +371,8 @@ impl Mail {
         let Actor::Session { id, .. } = &actor else {
             panic!("only a session has an agent");
         };
-        let addresses = match self.waits_to_wake(id, &wait) {
-            KnownWake::LetGo => return Ok(Wake::LetGo),
-            KnownWake::Nothing => return Ok(Wake::NotYet),
+        let addresses = match self.waits_to_wake(id, &wait, Rests::Yes) {
+            KnownWake::Known(known) => return known,
             KnownWake::NotKnown { addresses } => addresses,
         };
         match self.ask(actor, Request::Wake { wait, addresses }).await {
