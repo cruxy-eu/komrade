@@ -437,7 +437,8 @@ fn reason(error: &SubjectStreamError) -> String {
     match error {
         SubjectStreamError::Unreachable => "the daemon does not answer".to_owned(),
         SubjectStreamError::NotServed { .. } => {
-            "the daemon is older than this app. Start it again with this komrade.".to_owned()
+            "the daemon is older than this app. After an update, `komrade daemon install` starts the new one."
+                .to_owned()
         }
         SubjectStreamError::Closed { reason } => reason.clone(),
         error => error.to_string(),

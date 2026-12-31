@@ -355,7 +355,7 @@ fn no_projects(error: &StreamError, socket: &Path) -> String {
     match error {
         StreamError::Unreachable => not_answered(&SendError::Unreachable, socket, ""),
         StreamError::NotServed { .. } => "The daemon is older than this app and knows no \
-             projects. Start it again with this komrade."
+             projects. After an update, `komrade daemon install` starts the new one."
             .to_owned(),
         error => error.to_string(),
     }

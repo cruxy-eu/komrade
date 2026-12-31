@@ -18,7 +18,9 @@ pub fn notice(connection: Connection, as_of: Option<&str>, socket: &str) -> Opti
         Connection::Live => return None,
         Connection::Connecting => "Connecting to the daemon.".to_owned(),
         Connection::NoDaemon => {
-            format!("No daemon answers on {socket}. Start one with `komrade daemon`.")
+            format!(
+                "No daemon answers on {socket}. `komrade daemon install` runs one as a service."
+            )
         }
         Connection::NotServed => {
             "The daemon does not serve review as this app reads it: the two are of different versions."
@@ -245,7 +247,7 @@ mod tests {
         assert_eq!(
             notice(Connection::NoDaemon, Some("09:00"), SOCKET).as_deref(),
             Some(
-                "No daemon answers on /run/komrade/daemon.sock. Start one with `komrade daemon`. \
+                "No daemon answers on /run/komrade/daemon.sock. `komrade daemon install` runs one as a service. \
                  The inbox is as of 09:00."
             )
         );

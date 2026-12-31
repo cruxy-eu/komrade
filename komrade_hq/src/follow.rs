@@ -1198,11 +1198,11 @@ fn as_mail(text: &str) -> (MailText, MailText) {
 pub(crate) fn not_answered(error: &SendError, socket: &Path, what: &str) -> String {
     match error {
         SendError::Unreachable => format!(
-            "no daemon answers on {}. Start one with `komrade daemon`.",
+            "no daemon answers on {}. `komrade daemon install` runs one as a service.",
             socket.display()
         ),
         SendError::NotServed { .. } => format!(
-            "the daemon is older than this app and cannot {what}. Start it again with this komrade."
+            "the daemon is older than this app and cannot {what}. After an update, `komrade daemon install` starts the new one."
         ),
         SendError::Unavailable { .. } => {
             "the daemon runs, but its workspaces do not. Its log says why.".to_owned()
@@ -1832,6 +1832,18 @@ fn refusal_of_what_waits(error: &StreamError) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn without_a_daemon_or_with_an_older_one_the_command_to_run_is_named() {
+        let older = SendError::NotServed {
+            feature: "workspaces",
+            operation: "start-workspace",
+        };
+        for error in [SendError::Unreachable, older] {
+            let said = not_answered(&error, Path::new("/run/daemon.sock"), "start one");
+            assert!(said.contains("`komrade daemon install`"), "{said}");
+        }
+    }
 
     #[test]
     fn a_message_whose_request_the_mail_has_already_counts_as_sent() {
