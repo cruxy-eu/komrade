@@ -38,7 +38,7 @@ use listing::{Listing, Unread, begin_read, listed, read};
 use marking::{Marking, begin_mark, mark, marked};
 use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
-    Replying, Sending, Unsent, Writes, begin_send, refused, reply_to, send_new, sent_before, writer,
+    Replying, Sending, Unsent, Writes, begin_send, refused, reply_to, send_new, sent_before,
 };
 use waiting::LookedAt;
 pub use waiting::WhoLooks;
@@ -437,7 +437,7 @@ impl WalkieTalkie {
             sleeps: Sleeps::default(),
             nothing_for: BTreeMap::new(),
             looked_at: BTreeMap::new(),
-            addresses: AddressesAsOf::default(),
+            addresses: AddressesAsOf(0),
             waiting: VecDeque::new(),
             doing: None,
         }
