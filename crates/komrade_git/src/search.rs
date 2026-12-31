@@ -98,8 +98,11 @@ fn kind_of(directory: &Path) -> Result<Kind> {
     if there.is_some() {
         let text = std::fs::read_to_string(&git)?;
         let named = text.trim().trim_start_matches("gitdir:").trim();
-        let within = directory
-            .join(named)
+        let named = directory.join(named);
+        if was_deleted_from(directory, &named) {
+            return Ok(Kind::Plain);
+        }
+        let within = named
             .canonicalize()
             .is_ok_and(|git_directory| git_directory.starts_with(directory));
         return Ok(if within {
@@ -112,6 +115,21 @@ fn kind_of(directory: &Path) -> Result<Kind> {
         && directory.join("objects").is_dir()
         && directory.join("refs").is_dir();
     Ok(if bare { Kind::Bare } else { Kind::Plain })
+}
+
+/// Whether the clone `named`, hidden in `directory` itself, is not there any more. The `.git` file next to it was just
+/// read, so its disk is there. Of one further down, behind a link or on a disk of its own that is not known.
+fn was_deleted_from(directory: &Path, named: &Path) -> bool {
+    let is_next_to_it = named.parent().is_some_and(|around| {
+        matches!(
+            (around.canonicalize(), directory.canonicalize()),
+            (Ok(around), Ok(directory)) if around == directory
+        )
+    });
+    is_next_to_it
+        && named
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound)
 }
 
 #[cfg(test)]
@@ -149,5 +167,40 @@ mod tests {
         assert_eq!(gone.checkouts, []);
         assert!(gone.unreadable.contains_key(&root.join("gone")));
         assert_eq!(checkouts_in(&empty), SearchedDirectory::default());
+    }
+
+    #[test]
+    fn a_hidden_clone_that_was_deleted_is_gone_and_one_on_a_disk_that_is_away_is_not() {
+        let tmp = tempfile::tempdir().expect("a temporary directory");
+        let around = |name: &str, named: &str| {
+            let directory = tmp.path().join(name);
+            fs::create_dir(&directory).expect("a directory");
+            fs::write(directory.join(".git"), format!("gitdir: {named}\n")).expect("a file");
+            directory
+        };
+        around("deleted", "./.bare");
+        around("deleted-by-its-whole-path", "");
+        let whole = tmp.path().join("deleted-by-its-whole-path");
+        fs::write(
+            whole.join(".git"),
+            format!("gitdir: {}/.bare\n", whole.display()),
+        )
+        .expect("a file");
+        let linked = around("linked", "./.bare");
+        std::os::unix::fs::symlink("/away/kp.git", linked.join(".bare")).expect("a link");
+        let mounted = around("mounted", "./.bare");
+        fs::create_dir(mounted.join(".bare")).expect("where the disk belongs");
+        let below = around("below", "disk/.bare");
+        fs::create_dir(below.join("disk")).expect("where the disk belongs");
+        let worktree = around("worktree", "/away/kp.git/worktrees/fix");
+
+        let mut found: Vec<PathBuf> = checkouts_in(tmp.path())
+            .checkouts
+            .into_iter()
+            .map(|it| it.path)
+            .collect();
+        found.sort();
+
+        assert_eq!(found, [below, linked, mounted, worktree]);
     }
 }
