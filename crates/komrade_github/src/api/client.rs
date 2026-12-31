@@ -231,7 +231,15 @@ impl GitHubClient {
             .kill_on_drop(true)
             .output()
             .await
-            .or_raise(|| AskError::NotSignedIn)?;
+            .map_err(|error| {
+                let says = match error.kind() {
+                    std::io::ErrorKind::NotFound => AskError::Unreachable {
+                        reason: "`gh` was not found on the `PATH` of the daemon".into(),
+                    },
+                    _ => AskError::NotSignedIn,
+                };
+                Exn::new(error).raise(says)
+            })?;
         let token = token_in(&output).or_raise(|| AskError::NotSignedIn)?;
         *held = Some(token.clone());
         Ok(token)
@@ -1098,15 +1106,18 @@ mod tests {
         let (mut client, github) = GitHub::serve(Some(one_point()), json!([])).await;
         *client.token.lock().await = None;
 
-        for (gh, is, why) in [
-            ("/nowhere/gh", "missing", "No such file"),
-            ("false", "signed out", "exit status: 1"),
+        let missing = AskError::Unreachable {
+            reason: "`gh` was not found on the `PATH` of the daemon".into(),
+        };
+        for (gh, says, why) in [
+            ("/nowhere/gh", missing, "No such file"),
+            ("false", AskError::NotSignedIn, "exit status: 1"),
         ] {
             client.gh = gh;
             let answer = client.items(4, &[widgets()]).await;
-            assert_eq!(answer.spent, Spent::Nothing, "gh is {is}");
+            assert_eq!(answer.spent, Spent::Nothing, "{says}");
             let error = answer.found.unwrap_err();
-            assert_eq!(*error, AskError::NotSignedIn);
+            assert_eq!(*error, says);
             // What asks logs the error whole.
             let whole = format!("{error:?}");
             assert!(whole.contains(why), "{whole}");
