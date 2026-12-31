@@ -344,6 +344,7 @@ HQ asks for the rest in [one input](hq.md#the-smart-input).
   When it is not certain that something is as komrade made it, it stays, and then the workspace stays too, as unfinished, and the refusal says what is left.
   So a worktree stays with any file in it that git did not check out, also one that git ignores, as `.env`.
   A branch goes only when this start made it, it is at the same commit still, and no worktree has it checked out.
+  While a session is in the workspace, or when it is not known whether one is, none of its worktrees goes, and the refusal names them.
 - **A number is looked up by [review](changes.md)**, on the forge of each repository of the project, and nothing of the answer is kept.
   The number of a repository that I name, `gizmos#1234` or its code, is looked up there alone.
 - **Words of a title are looked for by review too**, in the open pull requests that it knows, and on the forges when the client asks for that.

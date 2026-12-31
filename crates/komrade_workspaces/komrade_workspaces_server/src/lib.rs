@@ -65,7 +65,7 @@ use komrade_kernel::{
 use komrade_workspaces::{
     Answer, AskForge, BranchAt, BranchNaming, BuildDirectoriesError, Checkouts, Claimed, Cleaned,
     EndOccupantsError, EnrollError, FetchBranchError, ForgeItems, HubProject, IfOneFails, Input,
-    LayoutStore, LayoutStoreError, LeftInError, LookedUp, MadeWorktree, MergedAt, Merges,
+    LayoutStore, LayoutStoreError, LeftInError, LookedUp, MadeWorktree, MergedAt, Merges, Occupant,
     Occupants, Output, OutsideProjects, PaneLayout, ReadOccupantsError, ReadWorktreeError,
     RemoveWorktreeError, Request, RequestId, TakeBackError, VacateError, WorkAt, WorkspaceStore,
     WorkspaceStores, Workspaces, WorkspacesEvent, WorktreeIndex, WorktreeToMake, WorktreeToRemove,
@@ -1145,12 +1145,7 @@ where
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
-                    let occupants = tokio::time::timeout(limit, occupants.within(&directory))
-                        .await
-                        .unwrap_or_else(|_| {
-                            let reason = format!("there was no answer within {limit:?}");
-                            Err(ReadOccupantsError { reason })
-                        });
+                    let occupants = read_within(&*occupants, &directory, limit).await;
                     Input::OccupantsRead { id, occupants }
                 });
             }
@@ -1237,10 +1232,14 @@ where
                 id,
                 worktrees,
                 if_one_fails,
-            } => self.spawn(async move {
-                let made = make(context.checkouts(), &worktrees, &if_one_fails).await;
-                Input::WorktreesMade { id, made }
-            }),
+            } => {
+                let occupants = Arc::clone(&self.occupants);
+                self.spawn(async move {
+                    let limit = context.occupants_within();
+                    let made = make(context.checkouts(), (&*occupants, limit), &worktrees, &if_one_fails).await;
+                    Input::WorktreesMade { id, made }
+                });
+            }
             Output::Withdraw { id, workspace } => self.spawn_removal(async move {
                 let forgotten = context.stores().workspaces().withdraw(&workspace).await;
                 if let Err(error) = &forgotten {
@@ -1473,10 +1472,24 @@ where
     }
 }
 
+/// What komrade runs in `directory`, as `occupants` say within `limit`.
+async fn read_within(
+    occupants: &impl Occupants,
+    directory: &Path,
+    limit: Duration,
+) -> Result<BTreeSet<Occupant>, ReadOccupantsError> {
+    let read = tokio::time::timeout(limit, occupants.within(directory)).await;
+    read.unwrap_or_else(|_| {
+        let reason = format!("there was no answer within {limit:?}");
+        Err(ReadOccupantsError { reason })
+    })
+}
+
 /// Makes `worktrees` one after another, up to the first that fails, and does with those before it what `if_one_fails`
-/// says.
+/// says. `occupants` have until `limit` to say what komrade runs in a directory.
 async fn make(
     checkouts: &impl Checkouts,
+    (occupants, limit): (&impl Occupants, Duration),
     worktrees: &[WorktreeToMake],
     if_one_fails: &IfOneFails,
 ) -> Result<(), WorktreesNotMade> {
@@ -1489,7 +1502,16 @@ async fn make(
                     IfOneFails::TakeBack {
                         within,
                         directory_above,
-                    } => take_back(checkouts, &made, within, directory_above.as_deref()).await,
+                    } => {
+                        take_back(
+                            checkouts,
+                            (occupants, limit),
+                            &made,
+                            within,
+                            directory_above.as_deref(),
+                        )
+                        .await
+                    }
                     IfOneFails::Keep => Vec::new(),
                 };
                 return Err(WorktreesNotMade { error, left });
@@ -1503,15 +1525,34 @@ async fn make(
 /// and says what stays.
 async fn take_back(
     checkouts: &impl Checkouts,
+    (occupants, limit): (&impl Occupants, Duration),
     made: &[(&WorktreeToMake, MadeWorktree)],
     within: &Path,
     directory_above: Option<&Path>,
 ) -> Vec<TakeBackError> {
+    let is_nobody = |there: &Result<BTreeSet<Occupant>, ReadOccupantsError>| {
+        there.as_ref().is_ok_and(BTreeSet::is_empty)
+    };
     let mut left = Vec::new();
+    let mut there = Ok(BTreeSet::new());
     for (worktree, made) in made.iter().rev() {
-        left.extend(checkouts.take_back(worktree, made, within).await.err());
+        // Asked for each: taking one back takes its time, and somebody may open a session meanwhile. When one stays, the
+        // others stay for the same reason, and nobody waits for the answer again.
+        if is_nobody(&there) {
+            let directory = directory_above.unwrap_or(&worktree.path);
+            there = read_within(occupants, directory, limit).await;
+        }
+        left.extend(
+            match TakeBackError::while_there(&worktree.path, there.clone()) {
+                Some(stays) => Some(stays),
+                None => checkouts.take_back(worktree, made, within).await.err(),
+            },
+        );
     }
-    if let Some(directory) = directory_above {
+    if let Some(directory) = directory_above
+        && is_nobody(&there)
+        && is_nobody(&read_within(occupants, directory, limit).await)
+    {
         // What stays there is nothing that this start made, so its name is free all the same.
         let _ = checkouts.remove_if_empty(directory).await;
     }
