@@ -32,7 +32,7 @@ use crate::side::{
     ChangedView, FilesMessage, FolderOwner, Folds, Listing, Showing, Side as Beside, SideView,
 };
 use crate::since::{Marks, Narrowing, Shows};
-use crate::stamping::{self, KeysAre, MovedBy, RingAbout, Stamping, There};
+use crate::stamping::{self, KeysAre, MovedBy, RingAbout, ShownChange, Stamping, There};
 use crate::stamps::{self, NoPlace, StampView};
 use crate::tree::{FolderPath, FolderView, TreeRow, TreeView};
 use crate::undoing::{ForHistory, MarkWas, Operation, Refusals, StepNews};
@@ -2784,7 +2784,12 @@ impl ChangeState {
             });
             let held = self.held.get(change);
             let missing = held.and_then(|held| held.listings().err());
-            (change.clone(), name, files, missing)
+            ShownChange {
+                change: change.clone(),
+                name,
+                files,
+                missing,
+            }
         });
         let on_changes: Vec<_> = on_changes.collect();
         self.stamping.view(self.subject.row(), &on_changes)
