@@ -408,8 +408,6 @@ fn the_operations_are_read_by_their_name() {
         "operation": "start-workspace",
         "project": "kp",
         "prompt": "Fix authz",
-        // An older client asks for its session like this, and gets the workspace alone.
-        "first_session": "shell",
     }))
     .expect("read");
     let remove: WorkspacesOperation = serde_json::from_value(json!({

@@ -326,7 +326,6 @@ fn a_repository_that_joins_gets_one_worktree_next_to_the_others_and_starts_no_se
     );
     let with_docs = links(vec![touched(PLATFORM, None), touched(DOCS, None)]);
     assert_eq!(keeping, [save(with_docs.clone())]);
-    // An event that it was made would start its first session again.
     assert_eq!(done, [added(Ok(with_docs))]);
     assert_eq!(machine.can_join(), ["widgets"]);
 }

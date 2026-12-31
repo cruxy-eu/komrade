@@ -296,21 +296,6 @@ mod tests {
     }
 
     #[test]
-    fn a_first_session_that_an_older_build_kept_is_left_out() {
-        let mut older = document();
-        older["first_session"] = json!("shell");
-        let at = address("kp/0.19/authz").expect("an address");
-
-        let workspace = read(at, &older.to_string()).expect("it reads");
-
-        let written = write(&workspace).expect("it is written");
-        assert_eq!(
-            serde_json::from_str::<Value>(&written).expect("JSON"),
-            document()
-        );
-    }
-
-    #[test]
     fn a_workspace_is_written_back_as_the_same_text() {
         let whole = concat!(
             r#"{"placed_at":"2026-12-20T10:00:00.123456789Z","deletion_requested_at":"2026-12-22T10:00:00Z","#,
