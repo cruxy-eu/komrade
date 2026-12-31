@@ -43,6 +43,8 @@ impl Sleeps {
     fn look(&mut self, up_for: TimeDelta, now: DateTime<Utc>) {
         let started = now.checked_sub_signed(up_for);
         let before = std::mem::replace(&mut self.started, started);
+        // The clock was ahead then, and was set back since.
+        self.seen_at = self.seen_at.filter(|at| *at <= now);
         if let (Some(before), Some(started)) = (before, started)
             && started.signed_duration_since(before) >= Self::SHORTEST
         {

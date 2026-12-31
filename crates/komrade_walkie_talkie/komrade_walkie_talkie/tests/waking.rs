@@ -306,6 +306,26 @@ async fn a_machine_that_slept_leaves_time_to_ask_again() {
 }
 
 #[tokio::test]
+async fn a_clock_that_was_an_hour_ahead_and_is_set_back_hides_nobody() {
+    let mut mail = Mail::new();
+    let rests = resting("conversation-1", mail.now);
+    let asked_at = mail.now;
+    wake(&mut mail, 1).await;
+    mail.now += TimeDelta::seconds(20);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), None);
+
+    let ahead = TimeDelta::hours(1);
+    mail.now += ahead;
+    let looks_like_a_sleep = after_a_sleep(&mut mail, &rests, ahead);
+    assert_eq!(looks_like_a_sleep, None);
+
+    mail.now -= ahead;
+    assert_eq!(cannot_be_woken(&mut mail, &rests), None);
+    mail.now += TimeDelta::seconds(15);
+    assert_eq!(cannot_be_woken(&mut mail, &rests), Some(asked_at));
+}
+
+#[tokio::test]
 async fn who_waits_and_who_cannot_be_woken_is_said_while_other_mail_is_read() {
     let mut mail = Mail::new();
     let rests = resting("conversation-1", mail.now);
