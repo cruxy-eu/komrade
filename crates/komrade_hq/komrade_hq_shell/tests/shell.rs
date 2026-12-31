@@ -199,24 +199,54 @@ fn a_refresh_asks_review_while_the_inbox_is_live_and_not_before() {
 }
 
 #[test]
-fn an_inbox_that_was_too_large_is_followed_again_by_a_refresh_of_mine_alone() {
+fn what_said_too_much_is_followed_again_by_a_refresh_of_mine_alone() {
+    let streams = [
+        Stream::Inbox,
+        Stream::Sessions,
+        Stream::Fleet,
+        Stream::Layouts,
+        Stream::Mail,
+        Stream::Questions,
+    ];
+    for stream in streams {
+        let mut shell = Shell::new();
+        shell.handle(ShellInput::Heard(stream.clone()), morning());
+        let too_large = ShellInput::Refused {
+            stream: stream.clone(),
+            refusal: Refusal::TooLarge,
+        };
+        shell.handle(too_large, morning());
+        assert_eq!(shell.connection(&stream), Connection::TooLarge);
+        assert_eq!(shell.handle(ShellInput::WindowActivated, morning()), []);
+
+        assert!(shell.offers_in_a_menu(&ShellCommand::Refresh), "{stream:?}");
+        assert_eq!(
+            shell.handle(REFRESH, morning()),
+            [ShellEffect::Follow(stream.clone())]
+        );
+        assert_eq!(shell.connection(&stream), Connection::Connecting);
+        assert_eq!(shell.handle(REFRESH, morning()), [], "it is on its way");
+    }
+}
+
+#[test]
+fn a_refresh_asks_review_too_while_another_stream_said_too_much() {
     let mut shell = Shell::new();
     shell.handle(ShellInput::Heard(Stream::Inbox), morning());
     let too_large = ShellInput::Refused {
-        stream: Stream::Inbox,
+        stream: Stream::Fleet,
         refusal: Refusal::TooLarge,
     };
-    assert_eq!(shell.handle(too_large, morning()), []);
-    assert_eq!(shell.connection(&Stream::Inbox), Connection::TooLarge);
-    assert_eq!(shell.handle(ShellInput::WindowActivated, morning()), []);
+    shell.handle(too_large, morning());
 
-    assert!(shell.offers_in_a_menu(&ShellCommand::Refresh));
     assert_eq!(
         shell.handle(REFRESH, morning()),
-        [ShellEffect::Follow(Stream::Inbox)]
+        [
+            ShellEffect::Refresh(Stream::Inbox),
+            ShellEffect::Follow(Stream::Fleet)
+        ]
     );
-    assert_eq!(shell.connection(&Stream::Inbox), Connection::Connecting);
-    assert_eq!(shell.handle(REFRESH, morning()), [], "it is on its way");
+    assert_eq!(shell.refreshing(morning()), Refreshing::Asking);
 }
 
 #[test]

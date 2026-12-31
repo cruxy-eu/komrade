@@ -301,6 +301,7 @@ Its identity is its project, its folders and its name: `komrade/fix-inbox`.
 A name is made from the prompt a workspace was started with, as komrade names a branch today: `fix-inbox`.
 When it is taken, or was taken once, a number follows: `fix-inbox-2`.
 Its branch gets the same number, and a branch or a directory that is there already counts as taken too.
+The branch of an [archived](#the-life-of-a-workspace) workspace is there for as long as git has it, and no longer.
 A name that I set myself is refused when it is taken, and only its branch gets a number.
 
 The name of an adopted workspace is mine to set.
