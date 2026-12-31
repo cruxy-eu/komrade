@@ -754,6 +754,22 @@ fn once_the_diff_is_too_large_what_i_wrote_goes_with_the_code_that_it_was_writte
 }
 
 #[test]
+fn a_stamp_on_the_code_from_before_the_diff_grew_too_large_is_refused_for_its_head() {
+    let mut desk = Desk::new();
+    desk.grows_too_large(NEXT_HEAD);
+
+    let error = DraftError::AnotherHead {
+        head: commit(HEAD),
+        now: commit(NEXT_HEAD),
+    };
+    assert_eq!(desk.ask(add_at(HEAD, 1)), Err(error));
+    // Nothing can be put on the head of now: review holds none of its files.
+    let change = desk.change.clone();
+    let on_now = desk.ask(add_at(NEXT_HEAD, 1));
+    assert_eq!(on_now, Err(DraftError::NoFiles { change }));
+}
+
+#[test]
 fn what_was_kept_is_there_again_and_its_numbers_go_on() {
     let mut desk = Desk::new();
     let first = desk.add(line(2), StampKind::Bad);

@@ -244,12 +244,12 @@ pub(crate) struct About<'a> {
 }
 
 impl About<'_> {
-    /// The commit that the change is at, whose files review holds or waits for.
+    /// The commit that the change is at, when review holds its files, waits for them, or knows that its diff is too large.
     fn now_at(&self) -> Option<&CommitId> {
         match (self.files, self.without_files) {
             (Some(files), _) => Some(&files.range.head),
-            (None, WithoutFiles::Waits { head }) => Some(head),
-            (None, WithoutFiles::TooLarge { .. } | WithoutFiles::Refused) => None,
+            (None, WithoutFiles::Waits { head } | WithoutFiles::TooLarge { head }) => Some(head),
+            (None, WithoutFiles::Refused) => None,
         }
     }
 

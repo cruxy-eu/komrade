@@ -594,6 +594,14 @@ pub enum DiffAtHead {
     TooLarge,
 }
 
+/// Where a thread that is sent is in the change now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PlaceNow<'a> {
+    Known(Cow<'a, Sits>),
+    /// The diff is [too large](DiffAtHead::TooLarge) to say it: its code may stand there still.
+    NotKnown,
+}
+
 /// Whether what is to be sent of `thread` is a Keep, which asks for nothing by itself.
 fn only_keeps(thread: &Thread) -> bool {
     thread.waiting_reply().is_none() && thread.comment.says.kind() == Some(StampKind::Keep)
@@ -1252,22 +1260,21 @@ impl ReviewLog {
         }
         let placed = threads.iter().map(|(it, comment)| {
             let comment = *comment;
-            let as_written = || Sits {
-                path: it.anchor.parts().path.clone(),
-                placed: Placed::Outdated,
-                line: None,
-                old_lines: OldLines::Stay,
-            };
-            let sits = match (places.get(&it.id), send.diff) {
-                (Some(sits), _) => Cow::Borrowed(sits),
-                (None, DiffAtHead::TooLarge) => Cow::Owned(as_written()),
+            let place = match (send.diff, places.get(&it.id)) {
+                (DiffAtHead::TooLarge, _) => PlaceNow::NotKnown,
+                (DiffAtHead::Read, Some(sits)) => PlaceNow::Known(Cow::Borrowed(sits)),
                 // I cannot take it off any more, so it would hold up the change for good.
-                (None, DiffAtHead::Read) if self.review_of(comment).is_some() => {
-                    Cow::Owned(as_written())
+                (DiffAtHead::Read, None) if self.review_of(comment).is_some() => {
+                    PlaceNow::Known(Cow::Owned(Sits {
+                        path: it.anchor.parts().path.clone(),
+                        placed: Placed::Outdated,
+                        line: None,
+                        old_lines: OldLines::Stay,
+                    }))
                 }
-                (None, DiffAtHead::Read) => return Err(TakeError::NotPlaced { comment }),
+                (DiffAtHead::Read, None) => return Err(TakeError::NotPlaced { comment }),
             };
-            Ok((*it, sits))
+            Ok((*it, place))
         });
         let placed = placed.collect::<Result<Vec<_>, _>>()?;
         // A Keep goes along when there is room, and takes none from what asks for something.
@@ -1280,7 +1287,7 @@ impl ReviewLog {
         };
         let text_of = |count: usize| {
             let chosen = chosen(count).into_iter().map(|at| &placed[at]);
-            let chosen: Vec<_> = chosen.map(|(it, sits)| (*it, &**sits)).collect();
+            let chosen: Vec<_> = chosen.map(|(it, place)| (*it, place)).collect();
             for_agent::text(&self.change, &send, &chosen)
         };
         let mut text = text_of(placed.len());
