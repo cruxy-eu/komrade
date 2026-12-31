@@ -1194,6 +1194,10 @@ fn as_mail(text: &str) -> (MailText, MailText) {
     }
 }
 
+/// What to do about a daemon that is older than the app.
+pub(crate) const START_THE_NEW_DAEMON: &str =
+    "After an update, `komrade daemon install` starts the new one.";
+
 /// Why the daemon on `socket` gave no answer of its own when it was asked to do `what`.
 pub(crate) fn not_answered(error: &SendError, socket: &Path, what: &str) -> String {
     match error {
@@ -1201,9 +1205,9 @@ pub(crate) fn not_answered(error: &SendError, socket: &Path, what: &str) -> Stri
             "no daemon answers on {}. `komrade daemon install` runs one as a service.",
             socket.display()
         ),
-        SendError::NotServed { .. } => format!(
-            "the daemon is older than this app and cannot {what}. After an update, `komrade daemon install` starts the new one."
-        ),
+        SendError::NotServed { .. } => {
+            format!("the daemon is older than this app and cannot {what}. {START_THE_NEW_DAEMON}")
+        }
         SendError::Unavailable { .. } => {
             "the daemon runs, but its workspaces do not. Its log says why.".to_owned()
         }

@@ -24,7 +24,7 @@ use komrade_workspaces_client::{
     StartWorkspaceError, WorkspaceAddress, WorkspacesClient, while_it_reads,
 };
 
-use crate::follow::not_answered;
+use crate::follow::{START_THE_NEW_DAEMON, not_answered};
 
 /// The features of the daemon that starting work takes.
 #[derive(Clone)]
@@ -354,9 +354,9 @@ fn may_be_done(error: &SendError) -> bool {
 fn no_projects(error: &StreamError, socket: &Path) -> String {
     match error {
         StreamError::Unreachable => not_answered(&SendError::Unreachable, socket, ""),
-        StreamError::NotServed { .. } => "The daemon is older than this app and knows no \
-             projects. After an update, `komrade daemon install` starts the new one."
-            .to_owned(),
+        StreamError::NotServed { .. } => format!(
+            "The daemon is older than this app and knows no projects. {START_THE_NEW_DAEMON}"
+        ),
         error => error.to_string(),
     }
 }
