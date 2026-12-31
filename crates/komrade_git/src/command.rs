@@ -436,6 +436,9 @@ fn links_in(path: &Path) -> Result<Vec<PathBuf>, GitError> {
 /// Another repository or worktree in the worktree at `path`, at any depth, when there is one. A submodule is none.
 ///
 /// Git removes one in a directory that it ignores together with the worktree, and says nothing of it.
+///
+/// Only the removal of an issue's worktree by the old factory asks this, and it leaves with that. For a workspace,
+/// `nested.rs` in `komrade_workspaces_git` finds them, and names every one.
 pub fn other_repository_in(path: &Path) -> Result<Option<PathBuf>, GitError> {
     let mut links = links_in(path)?;
     let mut to_search = vec![path.to_path_buf()];
