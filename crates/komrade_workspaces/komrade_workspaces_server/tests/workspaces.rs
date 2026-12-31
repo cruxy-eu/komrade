@@ -36,7 +36,9 @@ use komrade_workspaces_client::{
     Workspace, WorkspacesClient, WorktreeFilesStream, WorktreeKind,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
-use komrade_workspaces_server::{WorkspacesContext, WorkspacesEvents, WorkspacesServer};
+use komrade_workspaces_server::{
+    StatedProjects, WorkspacesContext, WorkspacesEvents, WorkspacesServer,
+};
 use tempfile::TempDir;
 use tokio::net::UnixListener;
 use tokio::sync::Notify;
@@ -453,6 +455,14 @@ impl WorkspacesContext for Parts {
     }
 }
 
+/// `projects`, in a fleet with no other hub.
+fn of_this_hub(projects: Vec<HubProject>) -> StatedProjects {
+    StatedProjects {
+        projects,
+        ..StatedProjects::default()
+    }
+}
+
 /// The workspaces of a daemon on `machine`, on a control server of its own, on a Unix socket in a directory of the
 /// test's own.
 struct Daemon {
@@ -473,8 +483,15 @@ impl Daemon {
         let forge = Forge(Arc::clone(&machine));
         let outside = Outside(Arc::clone(&machine));
         let run = RunId::from_random_bits(7);
-        let (workspaces, events) =
-            WorkspacesServer::start(parts, running, forge, outside, laptop(), projects, run);
+        let (workspaces, events) = WorkspacesServer::start(
+            parts,
+            running,
+            forge,
+            outside,
+            laptop(),
+            of_this_hub(projects),
+            run,
+        );
         let mut plane = ControlPlane::new(ControlServerConfiguration::default());
         plane.mount(workspaces.clone()).expect("mounted");
         plane.mount_subject(workspaces.clone()).expect("mounted");
@@ -1455,9 +1472,10 @@ async fn what_cannot_be_finished_says_why_and_is_tried_once() {
         .once(|tree| in_0_19(tree).iter().any(|it| reason(it).is_some()))
         .await;
     // Whatever else happens does not have it tried again.
-    daemon
-        .workspaces
-        .state_projects(vec![project("gmq", &[]), project("kp", &[DOCS])]);
+    daemon.workspaces.state_projects(of_this_hub(vec![
+        project("gmq", &[]),
+        project("kp", &[DOCS]),
+    ]));
     daemon
         .once(|tree| {
             tree.projects
@@ -1482,11 +1500,11 @@ async fn a_project_that_is_gone_leaves_the_tree_and_keeps_its_workspaces() {
     let daemon = Daemon::of_kp(Machine::default()).await;
     let started = daemon.start(PLATFORM).await.expect("started");
 
-    daemon.workspaces.state_projects(vec![]);
+    daemon.workspaces.state_projects(of_this_hub(vec![]));
     daemon.once(|tree| tree.projects.is_empty()).await;
     daemon
         .workspaces
-        .state_projects(vec![project("kp", &[DOCS])]);
+        .state_projects(of_this_hub(vec![project("kp", &[DOCS])]));
     let again = daemon
         .once(|tree| {
             tree.projects
@@ -1714,11 +1732,11 @@ async fn a_clone_is_no_workspace_any_more_once_its_project_is_removed() {
 
     let left = daemon.workspaces.left_in(&name).await;
     daemon.workspaces.project_removed(name);
-    daemon.workspaces.state_projects(vec![]);
+    daemon.workspaces.state_projects(of_this_hub(vec![]));
     daemon.once(|tree| tree.projects.is_empty()).await;
     daemon
         .workspaces
-        .state_projects(vec![project("kp", &[DOCS])]);
+        .state_projects(of_this_hub(vec![project("kp", &[DOCS])]));
     let again = daemon
         .once(|tree| {
             tree.projects

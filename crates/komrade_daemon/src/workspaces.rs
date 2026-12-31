@@ -9,7 +9,9 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 use komrade_control_server::FeatureServer;
 use komrade_fleet::{FleetDirectory, FoundClone, ProjectWorkspaces, ProjectWorkspacesError};
-use komrade_kernel::{AskedBy, ItemNumber, ProjectName, Repository, SessionId, WorkspaceAddress};
+use komrade_kernel::{
+    AskedBy, ItemNumber, MachineName, ProjectName, Repository, SessionId, WorkspaceAddress,
+};
 use komrade_review::{self as review, ChangeId, CommitId, FeedError, MergedAt as ReviewSays};
 use komrade_review_server::ReviewServer;
 use komrade_sessions_api::{
@@ -26,6 +28,7 @@ use komrade_workspaces::{
     Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree,
     VacateError,
 };
+use komrade_workspaces_server::StatedProjects;
 
 use crate::control::Mounted;
 
@@ -46,6 +49,23 @@ pub(crate) fn hub_projects(directory: &FleetDirectory) -> Vec<HubProject> {
             default_repositories: project.default_repositories().iter().cloned().collect(),
         })
         .collect()
+}
+
+/// Every project of `directory`, for the workspaces.
+pub(crate) fn stated_projects(directory: &FleetDirectory) -> StatedProjects {
+    StatedProjects {
+        projects: hub_projects(directory),
+        elsewhere: other_hubs(directory),
+    }
+}
+
+/// The hub of every other project of `directory`.
+fn other_hubs(directory: &FleetDirectory) -> BTreeMap<ProjectName, MachineName> {
+    let hub_of = |project: &komrade_fleet::Project| {
+        let hub = directory.hub_of(project)?;
+        (hub != directory.this_machine()).then(|| (project.name().clone(), hub.clone()))
+    };
+    directory.projects().filter_map(hub_of).collect()
 }
 
 /// The workspaces, as what is left in the projects of the fleet.
@@ -585,13 +605,13 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
 #[cfg(test)]
 mod tests {
     use komrade_fleet::{Factory, Machine, NamedRepositories, Project, ProjectDir};
-    use komrade_kernel::{FactoryName, MachineName, NamedRepository};
+    use komrade_kernel::{FactoryName, NamedRepository};
     use komrade_workspaces_conformance::{a_workspace, changed};
 
     use super::*;
 
     #[test]
-    fn the_projects_of_another_hub_are_left_out() {
+    fn the_projects_of_another_hub_are_stated_with_that_alone() {
         let laptop = MachineName::new("laptop").unwrap();
         let studio = MachineName::new("studio").unwrap();
         let platform: NamedRepository = "github.com/acme/platform".parse().unwrap();
@@ -629,7 +649,13 @@ mod tests {
             )
             .unwrap();
 
-        let stated = hub_projects(&directory);
+        let StatedProjects {
+            projects: stated,
+            elsewhere,
+        } = stated_projects(&directory);
+
+        let gmq = ProjectName::new("gmq").unwrap();
+        assert_eq!(elsewhere, BTreeMap::from([(gmq, studio)]));
 
         assert_eq!(
             stated,

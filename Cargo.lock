@@ -7281,6 +7281,7 @@ dependencies = [
 name = "komrade_workspaces_client"
 version = "0.1.0"
 dependencies = [
+ "backon",
  "komrade_control_api",
  "komrade_control_client",
  "komrade_workspaces_api",

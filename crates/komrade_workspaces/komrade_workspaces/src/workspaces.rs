@@ -101,6 +101,8 @@ pub struct Workspaces {
     this_machine: MachineName,
     naming: BranchNaming,
     projects: BTreeMap<ProjectName, Project>,
+    /// The hub of each project that has another one than this daemon.
+    elsewhere: BTreeMap<ProjectName, MachineName>,
     /// What the last search of each directory found.
     found: FoundCheckouts,
     outside: Outside,
@@ -781,8 +783,11 @@ pub enum AdoptError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Input {
     /// This daemon is the hub of `projects`, and of no other. It comes first, and again when one of them is another
-    /// one. The same projects again change nothing.
-    ProjectsStated { projects: Vec<HubProject> },
+    /// one. The same projects again change nothing. Of the projects `elsewhere` the hub is known, and nothing else.
+    ProjectsStated {
+        projects: Vec<HubProject>,
+        elsewhere: BTreeMap<ProjectName, MachineName>,
+    },
     /// `project` was removed from the fleet, after [`Workspaces::left_in`] said that nothing holds it back. It comes
     /// before the projects are stated without it.
     ProjectRemoved { project: ProjectName },
@@ -1115,6 +1120,7 @@ impl Workspaces {
             this_machine,
             naming,
             projects: BTreeMap::new(),
+            elsewhere: BTreeMap::new(),
             found: FoundCheckouts::default(),
             outside: Outside::NotLookedFor,
             searches: BTreeMap::new(),
@@ -1218,7 +1224,13 @@ impl Workspaces {
 
     fn decide(&mut self, input: Input, now: DateTime<Utc>) -> Vec<Output> {
         let mut outputs = match input {
-            Input::ProjectsStated { projects } => self.projects_stated(projects),
+            Input::ProjectsStated {
+                projects,
+                elsewhere,
+            } => {
+                self.elsewhere = elsewhere;
+                self.projects_stated(projects)
+            }
             Input::ProjectRemoved { project } => self.project_removed(&project),
             Input::Dropped { project } => self.dropped(&project),
             Input::Loaded { project, loaded } => {

@@ -806,6 +806,12 @@ fn one_of(repositories: &[Repository]) -> String {
 pub enum StartWorkspaceError {
     #[error("there is no project `{project}`")]
     UnknownProject { project: ProjectName },
+    /// The daemon that was asked reaches no other one yet.
+    #[error("the hub of the project `{project}` is `{hub}`, and komrade does not reach that yet")]
+    OnOtherHub {
+        project: ProjectName,
+        hub: MachineName,
+    },
     /// Asking again a moment later may do.
     #[error("the workspaces of the project `{project}` are still being read")]
     NotLoaded { project: ProjectName },

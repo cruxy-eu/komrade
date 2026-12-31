@@ -50,8 +50,8 @@ use crate::sessions::MachineSessions;
 use crate::start::StartServer;
 use crate::upkeep;
 use crate::workspaces::{
-    ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, clones_in,
-    hub_projects, places,
+    ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, clones_in, places,
+    stated_projects,
 };
 
 /// Why the control plane was not made.
@@ -314,7 +314,7 @@ impl Control {
                 ForgesInReview(self.mounted.review.get().cloned()),
                 outside,
                 directory.this_machine().clone(),
-                hub_projects(&directory),
+                stated_projects(&directory),
                 self.run,
             );
             tokio::spawn(put_workspaces_on_bus(events, bus));
@@ -628,7 +628,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
         FeatureEvent::Fleet(FleetEvent::DirectoryStated { directory }) => {
             mounted.state_codes(&directory);
             if let Some(workspaces) = mounted.workspaces.get() {
-                workspaces.state_projects(hub_projects(&directory));
+                workspaces.state_projects(stated_projects(&directory));
             }
             if let Some(mail) = mounted.mail.get() {
                 mail.addresses_changed();
