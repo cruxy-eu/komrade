@@ -6,6 +6,7 @@ mod workspaces;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Instant;
 
 use clap::Args;
 use komrade_archive_sqlite::{FormerFiles, OpenArchiveError};
@@ -37,6 +38,7 @@ use crate::global::{GlobalArgs, current_repo};
 use crate::runtime::{Archive, Machine, SessionRecords};
 use crate::service::UserServices;
 use crate::shell::quoted;
+use crate::stop_end::StopEnd;
 
 /// Arguments for the daemon command.
 #[derive(Args)]
@@ -176,7 +178,8 @@ fn login() -> Option<String> {
         .find_map(|name| std::env::var(name).ok().filter(|login| !login.is_empty()))
 }
 
-pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
+/// Runs the daemon until it is told to stop, which `end` hears.
+pub async fn daemon(args: DaemonArgs, end: &StopEnd) -> Result<(), CmdError> {
     komrade_daemon::raise_open_files();
     let dirs = KomradeDirs::from_env().or_raise(|| CmdError::failed("No home directory"))?;
     let config = ConfigResolver::load(None, &dirs, &current_repo())
@@ -344,6 +347,7 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
         // Served meanwhile, because the command of an agent asks the daemon before it becomes the agent.
         done = async {
             stopped().await;
+            end.told_to_stop(Instant::now());
             last_lines.done(LINES_WAIT).await
         } => {
             if let Err(error) = done {
@@ -352,21 +356,22 @@ pub async fn daemon(args: DaemonArgs) -> Result<(), CmdError> {
             Ok(())
         }
     };
+    let left_of = |limit| end.left_of(limit, Instant::now());
     let leaves_the_mesh = async {
         if let Ok(mesh) = mesh.mesh() {
             // Telling the others is a courtesy; a relay that does not answer
             // must not keep the daemon from stopping.
-            let _ = tokio::time::timeout(LEAVE_WAIT, mesh.shutdown()).await;
+            let _ = tokio::time::timeout(left_of(LEAVE_WAIT), mesh.shutdown()).await;
         }
     };
     let keeps_the_journal = async {
         if let Some(journal) = journal {
-            journal.stop(JOURNAL_WAIT).await;
+            journal.stop(left_of(JOURNAL_WAIT)).await;
         }
     };
     let keeps_the_questions = async {
         if let Some(questions) = questions {
-            questions.stop(QUESTIONS_WAIT).await;
+            questions.stop(left_of(QUESTIONS_WAIT)).await;
         }
     };
     tokio::join!(leaves_the_mesh, keeps_the_journal, keeps_the_questions);
@@ -459,7 +464,7 @@ fn client_in(
 }
 
 /// How long the daemon waits until the agents start whose terminals it just started. A shell may take ten seconds, and
-/// launchd kills a service that takes twenty to stop.
+/// what comes after this needs its part of the [one end](StopEnd).
 const LINES_WAIT: std::time::Duration = std::time::Duration::from_secs(12);
 
 /// How long the daemon takes to tell the other machines that it goes.
@@ -505,6 +510,24 @@ mod tests {
     use std::process::{Child, Command, Stdio};
 
     use super::*;
+
+    #[test]
+    fn whatever_a_stop_waits_for_it_is_over_before_launchd_kills_the_daemon() {
+        let launchd_kills_after = std::time::Duration::from_secs(20);
+        let (end, told) = (StopEnd::default(), Instant::now());
+        end.told_to_stop(told);
+        let mut now = told;
+
+        now += end.left_of(LINES_WAIT, now);
+        for keeps in [JOURNAL_WAIT, QUESTIONS_WAIT] {
+            assert_eq!(end.left_of(keeps, now), keeps, "it keeps the last of it");
+        }
+        let at_once = [LEAVE_WAIT, JOURNAL_WAIT, QUESTIONS_WAIT].map(|it| end.left_of(it, now));
+        now += at_once.into_iter().max().unwrap();
+        now += end.left_of(crate::STOP_WAIT, now);
+
+        assert!(now - told < launchd_kills_after, "{:?}", now - told);
+    }
 
     /// The variable that tells [`another_daemon`] which database to hold.
     const HELD: &str = "KOMRADE_TEST_DAEMON_HELD";
