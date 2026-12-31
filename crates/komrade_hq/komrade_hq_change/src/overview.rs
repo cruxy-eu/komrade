@@ -517,6 +517,15 @@ impl Overview {
 }
 
 impl OverviewView {
+    /// The same while no daemon is there that asks the forge: what it said before is not on its way again.
+    pub(crate) fn while_nobody_asks(self) -> Self {
+        let notice = match (self.notice, &self.said) {
+            (Some(Notice::Reading), Some(_)) => None,
+            (notice, _) => notice,
+        };
+        Self { notice, ..self }
+    }
+
     /// What the forge calls me, which only a pull request of mine says.
     pub fn me(&self) -> Option<&str> {
         let mine = self.pull_request.as_ref().filter(|it| it.is_mine)?;
