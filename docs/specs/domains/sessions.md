@@ -89,6 +89,7 @@ A session lives in one of three places, and its place never changes, but for one
   A session that a worktree was made for is in a workspace only when that worktree is the workspace, and not when it lies somewhere below one: its worktree is then still its own.
 - **A session that comes along when a worktree is adopted keeps the name of its running tmux session until its terminal is started again.**
   Tom decided it on 2026-12-22.
+  The new name is kept before that terminal starts, so one that tmux starts late is still the session's, and it gets no second one.
   Its tmux session is then named after its place, and it takes its name by the rule for every session: the one I gave it, else that of the agent CLI it runs, else `terminal`, with a number when it is taken.
   Until then its name is what that tmux session is called, and so is its address, `fix-inbox@komrade/fix-inbox`, so its agent has mail and speaks as itself from the moment of the adoption.
   A name that no address can hold, such as `Fix_Inbox` or `1234`, or that another session of the workspace was given, gives none until the session is renamed or its terminal is started again.

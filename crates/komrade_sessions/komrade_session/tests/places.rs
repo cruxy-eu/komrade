@@ -8,10 +8,11 @@ use komrade_agents::{AgentCli, ConversationId};
 use komrade_kernel::{Address, WorkspaceAddress};
 use komrade_session::{
     Answer, AskedBy, Called, Caller, Conversation, EndAllError, EndTerminalError, FoundTerminal,
-    Input, KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, Output, Place, PlaceNotKept,
-    RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
+    Input, KeepPlacesError, LiveTerminal, LiveTerminals, Lobby, OpenSessionError, Output, Place,
+    PlaceNotKept, RenameSessionError, RenameTerminalError, Request, Runs, Session, SessionName,
     SessionStoreError, Sessions, SessionsEvent, SetMainSessionError, Show, Sight, StartSession,
-    StartTerminal, StartedBy, TerminalName, TerminalState, TerminalWindow, Ticket,
+    StartTerminal, StartTerminalError, StartedBy, TerminalName, TerminalState, TerminalWindow,
+    Ticket,
 };
 
 const TICKET: Ticket = Ticket(1);
@@ -365,13 +366,15 @@ fn an_adopted_session_gets_the_name_of_its_place_when_its_terminal_is_started_ag
     let mut sessions = sessions(&[session(ID, "fix-inbox")], &[]);
     adopt(&mut sessions);
 
-    let outputs = ask(
-        &mut sessions,
-        Request::Open {
-            query: ID.to_owned(),
-            how: Show::LastUsed,
-        },
-    );
+    let request = Request::Open {
+        query: ID.to_owned(),
+        how: Show::LastUsed,
+    };
+    let keeps = ask(&mut sessions, request);
+    assert!(matches!(&keeps[..], [Output::Save { .. }]), "{keeps:?}");
+    let ticket = TICKET;
+    let result = Ok(());
+    let outputs = sessions.handle(Input::Saved { ticket, result }, now());
 
     let restarted = terminal("komrade/fix-inbox/terminal");
     assert_eq!(
@@ -390,6 +393,91 @@ fn an_adopted_session_gets_the_name_of_its_place_when_its_terminal_is_started_ag
     assert_eq!(kept.terminal(), restarted);
     assert_eq!(kept.name, Some(name("terminal")));
     assert_eq!(kept.place, workspace("komrade/fix-inbox"));
+}
+
+/// `fix-inbox`, which was adopted and is down, as I open it.
+fn opens_adopted() -> (Sessions, Vec<Output>) {
+    let mut sessions = sessions(&[session(ID, "fix-inbox")], &[]);
+    adopt(&mut sessions);
+    let outputs = ask(&mut sessions, open_adopted());
+    (sessions, outputs)
+}
+
+fn open_adopted() -> Request {
+    Request::Open {
+        query: ID.to_owned(),
+        how: Show::LastUsed,
+    }
+}
+
+fn hears_saved(sessions: &mut Sessions, result: Result<(), SessionStoreError>) -> Vec<Output> {
+    let ticket = TICKET;
+    sessions.handle(Input::Saved { ticket, result }, now())
+}
+
+#[test]
+fn an_adopted_session_whose_terminal_may_have_started_is_opened_in_that_one() {
+    let restarted = terminal("komrade/fix-inbox/terminal");
+    let not_said = StartTerminalError::Unclear {
+        name: restarted.clone(),
+        reason: "tmux hangs".into(),
+    };
+    let failed = StartTerminalError::NotStarted {
+        name: restarted.clone(),
+        reason: "no server".into(),
+    };
+    for error in [not_said, failed] {
+        let (mut sessions, keeps) = opens_adopted();
+        assert!(matches!(&keeps[..], [Output::Save { .. }]), "{keeps:?}");
+        let starts = hears_saved(&mut sessions, Ok(()));
+        assert!(matches!(&starts[..], [Output::Start { .. }]), "{starts:?}");
+        let ticket = TICKET;
+        let result = Err(error.clone());
+        sessions.handle(Input::Started { ticket, result }, now());
+
+        assert_eq!(sessions.records()[0].terminal(), restarted);
+        let again = ask(&mut sessions, open_adopted());
+
+        let [Output::Start { start, .. }] = &again[..] else {
+            panic!("{again:?}");
+        };
+        assert_eq!(start.name, restarted);
+        let result = Err(error);
+        sessions.handle(Input::Started { ticket, result }, now());
+
+        let late = LiveTerminal::started_in(WORKTREE);
+        let sight = Sight {
+            live: LiveTerminals::Listed([(restarted.clone(), late)].into()),
+            ..Sight::default()
+        };
+        sessions.handle(Input::Seen { sight }, now());
+        let shown = ask(&mut sessions, open_adopted());
+        assert!(
+            matches!(&shown[..], [Output::Show { name, .. }] if *name == restarted),
+            "{shown:?}"
+        );
+    }
+}
+
+#[test]
+fn an_adopted_session_whose_new_name_is_not_kept_starts_no_terminal() {
+    let (mut sessions, _) = opens_adopted();
+
+    let reason = "disk full".to_owned();
+    let outputs = hears_saved(&mut sessions, Err(SessionStoreError { reason }));
+
+    let error = OpenSessionError::NotRestarted {
+        name: terminal("komrade/fix-inbox/terminal"),
+        reason: "its new name could not be kept: disk full".into(),
+    };
+    assert_eq!(
+        outputs,
+        [Output::Answer {
+            ticket: TICKET,
+            answer: Answer::Opened(Err(error)),
+        }]
+    );
+    assert_eq!(sessions.records()[0].terminal(), terminal("fix-inbox"));
 }
 
 #[test]
@@ -414,10 +502,10 @@ fn a_session_whose_terminal_is_started_again_takes_none_of_one_that_is_down() {
         },
     );
 
-    let [Output::Start { start, .. }] = &outputs[..] else {
+    let [Output::Save { session, .. }] = &outputs[..] else {
         panic!("{outputs:?}");
     };
-    assert_eq!(start.name, terminal("komrade/fix-inbox/claude-3"));
+    assert_eq!(session.terminal(), terminal("komrade/fix-inbox/claude-3"));
 }
 
 #[test]
