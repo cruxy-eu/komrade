@@ -221,7 +221,11 @@ impl Stamping {
         };
         let threads = self.heard.get(&at.change).map(Heard::latest);
         let standing = threads.map(|it| Standing::at(it, &at.path, &at.place));
-        let were = match (self.drafting.words_at(&at), standing) {
+        let comment = match standing {
+            Some(Standing::NotSent(it)) => Some(it.thread.comment.number),
+            Some(Standing::Nothing | Standing::OnItsWay | Standing::Sent(_)) | None => None,
+        };
+        let were = match (self.drafting.words_at(&at, comment), standing) {
             (Some(words), _) => words.cloned(),
             (None, Some(Standing::OnItsWay)) => return Some(self.is_on_its_way(&at.path, None)),
             (None, Some(Standing::NotSent(it))) => {

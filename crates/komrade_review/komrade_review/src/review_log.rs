@@ -796,6 +796,7 @@ impl ReviewLog {
 
     /// Adds a comment. One of mine on the same place that was not sent says that then too, or goes when the text there
     /// is another one than it was written on. It stays as it is when it is not what somebody `saw` there.
+    /// When they saw one and the place is empty by now, this is a new one.
     pub fn add(
         &mut self,
         new: NewComment,
