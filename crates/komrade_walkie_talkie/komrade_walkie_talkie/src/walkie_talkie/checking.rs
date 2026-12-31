@@ -80,6 +80,7 @@ pub(super) fn mailboxes_of(
         by: by.clone(),
         own,
         of_workspace,
+        left: Vec::new(),
     };
     Ok((mailboxes, not_read))
 }
@@ -102,9 +103,17 @@ pub(super) struct Mailboxes {
     /// It knows what its requests were handed, from the others too.
     own: Mailbox,
     of_workspace: Vec<Mailbox>,
+    /// Those that it reads no more, and of which its agent was handed something before. Nothing else in them is for it.
+    pub(super) left: Vec<Mailbox>,
 }
 
 impl Mailboxes {
+    /// What is unread in those that the session reads no more.
+    pub(super) fn unread_in_left(&self) -> impl Iterator<Item = &MessageId> {
+        let unread = self.left.iter().flat_map(|it| it.unread_for(&self.by));
+        unread.map(|it| &it.message)
+    }
+
     /// What is unread in them for their reader, in the order in which it was kept.
     pub(super) fn unread(&self) -> Vec<&MessageId> {
         let unread = self.unread_with_senders().into_iter();
@@ -134,12 +143,12 @@ impl Mailboxes {
     }
 
     pub(super) fn mark_read(mut self, messages: &[MessageId]) -> Vec<Mailbox> {
-        self.own.mark_read(messages);
-        for mailbox in &mut self.of_workspace {
+        let mut all = vec![self.own];
+        all.append(&mut self.of_workspace);
+        all.append(&mut self.left);
+        for mailbox in &mut all {
             mailbox.mark_read(messages);
         }
-        let mut all = vec![self.own];
-        all.extend(self.of_workspace);
         all
     }
 

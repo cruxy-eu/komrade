@@ -422,7 +422,7 @@ fn read(path: &Path) -> Result<FoundWorktree, GitError> {
         path: path.into(),
         origin: origin_of(&git)?,
         branch: git
-            .checked_out()?
+            .worked_on()?
             .and_then(|branch| BranchName::new(&branch).ok()),
         kind: if path.join(".git").is_dir() {
             WorktreeKind::Clone

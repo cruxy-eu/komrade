@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use komrade_git::write_program;
 use komrade_kernel::BranchName;
 use komrade_workspaces::{
     AtPath, BranchOfMade, BranchStart, BuildDirectory, Checkouts, Cleaned, CloneToRemove,
@@ -83,18 +84,6 @@ fn git(directory: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
-/// Writes the program `text` to `path`, from a process of its own: one that another test starts would have a file that is
-/// open here for a moment, and Linux runs no program that is open for writing.
-fn write_program(path: &Path, text: &str) {
-    let written = Command::new("sh")
-        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
-        .arg(path)
-        .arg(text)
-        .status()
-        .expect("sh runs");
-    assert!(written.success(), "`{}` was not written", path.display());
-}
-
 fn commit(directory: &Path, message: &str) {
     git(
         directory,
@@ -154,6 +143,33 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
             worktree("notes", None, Some("draft")),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_worktree_whose_rebase_stops_is_still_on_its_branch() {
+    let machine = Machine::new();
+    let path = machine.make("login", "fix/login").await;
+    for (directory, text) in [(&machine.at("main"), "theirs"), (&path, "mine")] {
+        fs::write(directory.join("notes"), text).expect("written");
+        git(directory, &["add", "notes"]);
+        commit(directory, text);
+    }
+    let stopped = Command::new("git")
+        .arg("-C")
+        .arg(&path)
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(["rebase", "main"])
+        .output()
+        .expect("git runs");
+    assert!(!stopped.status.success(), "both wrote the same file");
+    let its_branch = Some("fix/login".parse().expect("a branch"));
+
+    let found = GitCheckouts.find(&machine.project, &[]).await;
+    let mut worktrees = found.worktrees.into_iter();
+    let found = worktrees.find(|it| it.path == path).expect("found");
+    assert_eq!(found.branch, its_branch);
+    let work = GitCheckouts.work_in(&path, &machine.project).await;
+    assert_eq!(work.expect("read").branch, its_branch);
 }
 
 /// The origin of a [`Machine`] with a file whose checkout stops until the test lets it go on, so that git can be cut
@@ -971,6 +987,90 @@ async fn commits_are_no_work_while_the_commit_that_was_merged_is_checked_out() {
     assert!(!path.exists());
     let main = machine.at("main");
     assert_eq!(git(&main, &["rev-parse", "feat/authz"]), merged);
+}
+
+/// Begins to rebase the last commit at `path`, with `args`, and stops before that commit is taken over.
+fn stop_a_rebase(path: &Path, args: &[&str]) {
+    let first = r#"f() { { echo break; cat "$1"; } > "$1.new" && mv "$1.new" "$1"; }; f"#;
+    let editor = format!("sequence.editor={first}");
+    let rebase = ["-c", &editor, "rebase", "--quiet", "--interactive"];
+    git(path, &[&rebase[..], args, &["HEAD~1"]].concat());
+    let seen = git(path, &["status", "--porcelain"]);
+    assert_eq!(seen, "", "git status says nothing of it");
+}
+
+#[tokio::test]
+async fn what_a_rebase_put_aside_is_work_until_it_ends() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    let write = |text: &str| {
+        fs::write(path.join("one"), text).expect("written");
+        fs::write(path.join("two"), text).expect("written");
+    };
+    write("committed");
+    git(&path, &["add", "--all"]);
+    commit(&path, "on no remote");
+    write("not committed");
+
+    stop_a_rebase(&path, &["--autostash"]);
+    let removed = GitCheckouts
+        .remove(&to_remove(&path, IfWorkIsLost::Refuse), &machine.project)
+        .await;
+
+    let lost = RemoveWorktreeError::WorkWouldBeLost {
+        path: path.clone(),
+        work: work(2, 1),
+    };
+    assert_eq!(removed, Err(lost));
+    git(&path, &["rebase", "--continue"]);
+    let text = fs::read_to_string(path.join("one")).expect("it is still there");
+    assert_eq!(text, "not committed");
+}
+
+#[tokio::test]
+async fn a_rebase_that_stopped_on_a_merged_commit_is_work_with_the_commits_of_its_branch() {
+    let machine = Machine::new();
+    let path = machine.make("authz", "feat/authz").await;
+    commit(&path, "on no remote");
+    stop_a_rebase(&path, &[]);
+    let merged = head(&path);
+    let work_now = async || {
+        let at = GitCheckouts.work_in(&path, &machine.project).await;
+        at.expect("read")
+    };
+
+    let at = work_now().await;
+    let worktree = WorktreeToRemove {
+        merged_at: Some(merged.clone()),
+        ..to_remove(&path, IfWorkIsLost::Refuse)
+    };
+    let removed = GitCheckouts.remove(&worktree, &machine.project).await;
+
+    assert_eq!(at.work, work(1, 1));
+    let on_a_remote = HeadAt {
+        commit: merged,
+        unpushed: 0,
+    };
+    assert_eq!(at.head, Some(on_a_remote));
+    let lost = RemoveWorktreeError::WorkWouldBeLost {
+        path: path.clone(),
+        work: work(1, 1),
+    };
+    assert_eq!(removed, Err(lost));
+    git(&path, &["rebase", "--abort"]);
+    assert_eq!(work_now().await.work, work(0, 1));
+}
+
+#[tokio::test]
+async fn a_rebase_in_a_whole_clone_is_work_too() {
+    let machine = Machine::new();
+    let clone = machine.at("main");
+    commit(&clone, "on no remote");
+
+    stop_a_rebase(&clone, &[]);
+    let at = GitCheckouts.work_in_clone(&clone, &machine.project).await;
+
+    assert_eq!(at.expect("read").work, work(1, 1));
 }
 
 #[tokio::test]

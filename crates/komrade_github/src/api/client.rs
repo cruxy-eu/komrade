@@ -159,18 +159,20 @@ const AGENT: &str = concat!("komrade/", env!("CARGO_PKG_VERSION"));
 /// A connection that was kept while the machine slept may be gone, and only a question that is written on it finds that
 /// out. A question reads alone, so it does no harm twice.
 fn once_more(api_url: &str) -> reqwest::retry::Builder {
-    let no_connection = |error: &(dyn std::error::Error + 'static)| {
-        let error = error.downcast_ref::<reqwest::Error>();
-        error.is_some_and(reqwest::Error::is_connect)
-    };
     let url = reqwest::Url::parse(api_url).ok();
     let host = url.and_then(|it| it.host_str().map(str::to_owned));
     // An address without a host is never asked.
     reqwest::retry::for_host(host.unwrap_or_default())
         .max_retries_per_request(1)
-        .classify_fn(move |asked| match asked.error() {
-            Some(error) if !no_connection(error) => asked.retryable(),
-            Some(_) | None => asked.success(),
+        .classify_fn(|asked| {
+            let error = asked.error();
+            let of_reqwest = error.and_then(|it| it.downcast_ref::<reqwest::Error>());
+            let has_no_connection = of_reqwest.is_some_and(reqwest::Error::is_connect);
+            if error.is_some() && !has_no_connection {
+                asked.retryable()
+            } else {
+                asked.success()
+            }
         })
 }
 

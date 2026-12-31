@@ -13,7 +13,7 @@ pub struct FoundWorktree {
     pub path: PathBuf,
     /// The `origin` of its clone, when that is the URL of a repository.
     pub origin: Option<RemoteUrl>,
-    /// What it has checked out. None when HEAD is detached.
+    /// What it has checked out, or the branch that is rebased in it. None when HEAD is detached for anything else.
     pub branch: Option<BranchName>,
     pub kind: WorktreeKind,
 }

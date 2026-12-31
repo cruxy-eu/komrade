@@ -338,7 +338,7 @@ safehouse sh-7f3a9c-813
         assert!(last.chars().count() < 300, "{last}");
     }
 
-    /// The agent may never have seen it: its hook gave up before the answer, or its turn was stopped.
+    /// The agent may never have seen it: its turns were stopped.
     #[test]
     fn a_message_that_was_given_before_is_named_and_not_said_to_be_known() {
         let ids = (0..12).map(|it| format!("msg-7f3a9c-{it}")).collect();
