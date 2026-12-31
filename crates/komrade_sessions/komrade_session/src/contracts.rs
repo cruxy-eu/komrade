@@ -308,11 +308,20 @@ pub struct ResizeTerminalError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("the terminal `{from}` could not be renamed to `{to}`: {reason}")]
-pub struct RenameTerminalError {
-    pub from: TerminalName,
-    pub to: TerminalName,
-    pub reason: String,
+pub enum RenameTerminalError {
+    #[error("the terminal `{from}` could not be renamed to `{to}`: {reason}")]
+    NotRenamed {
+        from: TerminalName,
+        to: TerminalName,
+        reason: String,
+    },
+    /// Nobody said how it went, so it may have the new name.
+    #[error("whether the terminal `{from}` was renamed to `{to}` is not known: {reason}")]
+    Unclear {
+        from: TerminalName,
+        to: TerminalName,
+        reason: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

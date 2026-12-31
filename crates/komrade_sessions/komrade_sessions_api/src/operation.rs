@@ -360,6 +360,10 @@ pub enum RenameSessionError {
     /// tmux did not rename its tmux session, or the session could not be kept. It has the name it had.
     #[error("the session was not renamed: {reason}")]
     NotRenamed { reason: String },
+    /// tmux did not say whether it renamed its tmux session. The session has the name it had, and renaming it again is
+    /// safe: that finds its tmux session under either name.
+    #[error("whether the session was renamed is not known: {reason}")]
+    NotKnown { reason: String },
 }
 
 /// Why a session was not named the main one of its workspace.

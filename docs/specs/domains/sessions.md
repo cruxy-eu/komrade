@@ -382,6 +382,9 @@ Those that are built are described in [the control plane](../architecture/contro
   So is one whose answer cannot be read.
   The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all, and then with my shell alone.
   Nobody starts another one by themselves, because there could be two.
+- **A rename that tmux does not answer is not known, and never "not renamed".**
+  The refusal is `not-known`: its tmux session may have the new name already.
+  The session keeps its old name and its terminal, so I can safely rename it again.
 - **`start-session-with-agent` takes an agent in place of a command**: its CLI, a model, and what it is told first.
   How that reaches the agent is in [starting an agent](../architecture/agents.md#starting-an-agent).
   A session with an agent and no name is called after its CLI, `claude`.

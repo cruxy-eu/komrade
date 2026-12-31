@@ -108,6 +108,16 @@ fn succeeded(mut process: CmdProcess) -> Result<(), TmuxError> {
     Ok(())
 }
 
+/// Waits for a command that prints one line, or nothing.
+fn printed_line(mut process: CmdProcess) -> Result<Option<String>, TmuxError> {
+    let mut printed = String::new();
+    let read = process.stdout.read_to_string(&mut printed);
+    read.map_err(|error| not_read(error.to_string()))?;
+    succeeded(process)?;
+    let line = printed.lines().next().map(str::trim);
+    Ok(line.filter(|line| !line.is_empty()).map(str::to_string))
+}
+
 pub trait HasBackend {
     type B: Backend;
     fn backend(&self) -> &Self::B;
