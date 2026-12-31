@@ -156,6 +156,8 @@ pub enum LookedUp {
     NotAnswered {
         reason: String,
     },
+    /// Its forge answered, and shows no such repository to my account.
+    NotShown,
     /// It is not known, because I switched its forge off.
     SwitchedOff,
     /// Komrade knows no forge of the repository.

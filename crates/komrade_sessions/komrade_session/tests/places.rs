@@ -1790,7 +1790,10 @@ fn a_session_that_is_not_there_or_in_no_workspace_is_not_named() {
             "free",
             SetMainSessionError::InNoWorkspace { id: "free".into() },
         ),
-        ("gone", SetMainSessionError::NotKnown { id: "gone".into() }),
+        (
+            "gone",
+            SetMainSessionError::UnknownSession { id: "gone".into() },
+        ),
     ] {
         let request = Request::SetMain { id: id.into() };
         let (kept, outputs) = carried_out(std::slice::from_ref(&free), request, now());

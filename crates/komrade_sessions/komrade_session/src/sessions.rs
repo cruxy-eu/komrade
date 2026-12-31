@@ -549,7 +549,7 @@ pub enum StartSessionError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RenameSessionError {
     #[error("no session has the ID `{id}`")]
-    NotKnown { id: SessionId },
+    UnknownSession { id: SessionId },
     /// Another session of its place has the name, or another terminal has the one that follows from it.
     #[error("the name `{name}` is taken: the terminal `{terminal}` would have it")]
     NameTaken {
@@ -576,7 +576,7 @@ pub enum RenameSessionError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EndSessionError {
     #[error("no session has the ID `{id}`")]
-    NotKnown { id: SessionId },
+    UnknownSession { id: SessionId },
     /// Its terminal ended, and the session is kept, so it can be ended again.
     #[error("the session `{id}` could not be forgotten: {reason}")]
     NotForgotten { id: SessionId, reason: String },
@@ -588,7 +588,7 @@ pub enum EndSessionError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ForgetSessionsError {
     #[error("no session has the ID `{id}`")]
-    NotKnown { id: SessionId },
+    UnknownSession { id: SessionId },
     /// The sessions of `forgotten` went before `id` failed, and those after it were not tried.
     #[error("the session `{id}` could not be forgotten, after {} that were: {reason}", forgotten.len())]
     NotForgotten {
@@ -676,7 +676,7 @@ fn not_kept(sessions: &[PlaceNotKept]) -> String {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum OrphanSessionError {
     #[error("no session has the ID `{id}`")]
-    NotKnown { id: SessionId },
+    UnknownSession { id: SessionId },
     #[error("the session `{id}` could not be kept: {reason}")]
     NotSaved { id: SessionId, reason: String },
 }
@@ -684,7 +684,7 @@ pub enum OrphanSessionError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SetMainSessionError {
     #[error("no session has the ID `{id}`")]
-    NotKnown { id: SessionId },
+    UnknownSession { id: SessionId },
     #[error("the session `{id}` has no address in a workspace")]
     InNoWorkspace { id: SessionId },
     #[error("the session `{id}` could not be kept: {reason}")]
@@ -694,7 +694,7 @@ pub enum SetMainSessionError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeepConversationError {
     #[error("no session has the ID `{id}`")]
-    NotKnown { id: SessionId },
+    UnknownSession { id: SessionId },
     #[error("the session `{id}` could not be kept: {reason}")]
     NotSaved { id: SessionId, reason: String },
 }
@@ -1440,7 +1440,7 @@ impl Sessions {
     fn rename(&self, id: &SessionId, name: SessionName) -> Plan {
         let refused = |error| Plan::answer(Answer::Renamed(Err(error)));
         let Some(session) = self.record(id) else {
-            return refused(RenameSessionError::NotKnown { id: id.clone() });
+            return refused(RenameSessionError::UnknownSession { id: id.clone() });
         };
         let from = session.terminal();
         let is_live = match self.live.knows(&from) {
@@ -1561,7 +1561,7 @@ impl Sessions {
 
     fn end(&self, id: &SessionId, caller: &Caller, asked_by: &AskedBy) -> Plan {
         let Some(session) = self.record(id) else {
-            return Plan::answer(Answer::Ended(Err(EndSessionError::NotKnown {
+            return Plan::answer(Answer::Ended(Err(EndSessionError::UnknownSession {
                 id: id.clone(),
             })));
         };
@@ -1624,9 +1624,9 @@ impl Sessions {
         let mut steps = Vec::new();
         for id in ids {
             let Some(session) = self.record(id) else {
-                return Plan::answer(Answer::Forgotten(Err(ForgetSessionsError::NotKnown {
-                    id: id.clone(),
-                })));
+                return Plan::answer(Answer::Forgotten(Err(
+                    ForgetSessionsError::UnknownSession { id: id.clone() },
+                )));
             };
             let name = session.terminal();
             if self.live.may_have(&name) {
@@ -1746,7 +1746,7 @@ impl Sessions {
 
     fn orphan(&self, id: &SessionId) -> Plan {
         let Some(session) = self.record(id) else {
-            return Plan::answer(Answer::Orphaned(Err(OrphanSessionError::NotKnown {
+            return Plan::answer(Answer::Orphaned(Err(OrphanSessionError::UnknownSession {
                 id: id.clone(),
             })));
         };
@@ -1765,7 +1765,7 @@ impl Sessions {
     fn set_main(&self, id: SessionId, now: DateTime<Utc>) -> Plan {
         let named = |result| Plan::answer(Answer::MainNamed(result));
         let Some(session) = self.record(&id) else {
-            return named(Err(SetMainSessionError::NotKnown { id }));
+            return named(Err(SetMainSessionError::UnknownSession { id }));
         };
         let Some(address) = self.address_of(session) else {
             return named(Err(SetMainSessionError::InNoWorkspace { id }));
@@ -1800,7 +1800,7 @@ impl Sessions {
     ) -> Plan {
         let kept = |result| Plan::answer(Answer::ConversationKept(result));
         match self.record(&id) {
-            None => kept(Err(KeepConversationError::NotKnown { id })),
+            None => kept(Err(KeepConversationError::UnknownSession { id })),
             Some(session) if session.conversation.as_ref() == Some(&conversation) => kept(Ok(())),
             Some(session) => {
                 let first_agent_at = session.had_an_agent_since().unwrap_or_else(|| {
