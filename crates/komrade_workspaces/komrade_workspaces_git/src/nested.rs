@@ -156,14 +156,16 @@ pub(crate) fn places_in(
 ) -> Vec<Nested> {
     let around = real(path);
     let found: BTreeSet<_> = found.iter().map(|it| real(&it.path)).collect();
+    let named = places.keys().map(|place| real(place));
+    let named = named.chain(found.iter().cloned()).collect();
     let in_it = places.iter().filter(|(place, _)| {
         let at = real(place);
         at != around && at.starts_with(&around) && !found.contains(&at)
     });
     let there = in_it.filter_map(|(place, workspace)| {
-        let not_known = match is_left_at(place) {
+        let not_known = match is_left_at(place, &named) {
             Ok(Left::Nothing) => return None,
-            Ok(Left::Files) => NestedNotKnown::LostItsGit {
+            Ok(Left::Files) => NestedNotKnown::IsFolder {
                 workspace: workspace.clone(),
             },
             Ok(Left::Repository) => NestedNotKnown::NotRead {
@@ -188,16 +190,33 @@ enum Left {
     Repository,
 }
 
-fn is_left_at(place: &Path) -> Result<Left> {
+/// What is at `place`, but for what is at those that are `named` themselves.
+fn is_left_at(place: &Path, named: &BTreeSet<PathBuf>) -> Result<Left> {
     if is_there(&place.join(".git"))? {
         return Ok(Left::Repository);
     }
-    match fs::read_dir(place).and_then(|mut entries| entries.next().transpose()) {
-        Ok(Some(_)) => Ok(Left::Files),
-        Ok(None) => Ok(Left::Nothing),
+    match holds_more(&real(place), named) {
+        Ok(true) => Ok(Left::Files),
+        Ok(false) => Ok(Left::Nothing),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(Left::Nothing),
         Err(error) => Err(error),
     }
+}
+
+/// Whether anything is in `directory` that is not at one of `named`.
+fn holds_more(directory: &Path, named: &BTreeSet<PathBuf>) -> Result<bool> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let path = entry.path();
+        if named.contains(&path) {
+            continue;
+        }
+        let leads_to_one = named.iter().any(|it| it.starts_with(&path));
+        if !(leads_to_one && entry.file_type()?.is_dir()) || holds_more(&path, named)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// What a directory is by its entries, and the directories in it to look into.
@@ -330,11 +349,31 @@ mod tests {
         for made in ["files/src", "empty", "found/.git", "hidden/.git"] {
             fs::create_dir_all(around.join(made)).unwrap();
         }
+        for made in [
+            "above/one/src",
+            "above/deeper/two/src",
+            "beside/one/src",
+            "beside/notes",
+        ] {
+            fs::create_dir_all(around.join(made)).unwrap();
+        }
         fs::create_dir_all(root.join("around-it/files")).unwrap();
         std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
         let workspace: WorkspaceAddress = "kp/inner".parse().unwrap();
         let through_a_link = root.join("link/around/files");
-        let in_it = ["files", "empty", "found", "hidden", "gone", "gone/deeper"];
+        let in_it = [
+            "files",
+            "empty",
+            "found",
+            "hidden",
+            "gone",
+            "gone/deeper",
+            "above",
+            "above/one",
+            "above/deeper/two",
+            "beside",
+            "beside/one",
+        ];
         let places = in_it.map(|name| around.join(name)).into_iter();
         let places = places.chain([
             around.clone(),
@@ -351,7 +390,17 @@ mod tests {
 
         let folders = there.iter().filter(|it| it.is_folder());
         let folders: Vec<_> = folders.map(|it| it.path.clone()).collect();
-        assert_eq!(folders, [around.join("files"), through_a_link]);
+        let mut expected: Vec<_> = [
+            "above/deeper/two",
+            "above/one",
+            "beside",
+            "beside/one",
+            "files",
+        ]
+        .map(|name| around.join(name))
+        .into();
+        expected.push(through_a_link);
+        assert_eq!(folders, expected, "`above` holds nothing that is not named");
         let others = there.iter().filter(|it| !it.is_folder());
         let others: Vec<_> = others.map(|it| it.path.clone()).collect();
         assert_eq!(others, [around.join("hidden")], "it is never passed over");

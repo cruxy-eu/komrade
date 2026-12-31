@@ -789,8 +789,8 @@ pub enum NestedWork {
     },
     /// It could not be read, for this reason. It may also be a directory that could not be searched.
     NotRead { not_read: String },
-    /// It is no repository any more: files are there, its `.git` is gone, and it is a folder of this workspace. Nobody
-    /// can say what is in the files.
+    /// It is no repository, and a folder of this workspace: a worktree that lost its `.git`, or the directory above its
+    /// worktrees. Nobody knows what is in its files.
     Folder { folder_of: WorkspaceAddress },
 }
 
@@ -1586,7 +1586,7 @@ fn of_nested(nested: &[NestedRepository]) -> String {
     if !folders.is_empty() {
         let folders = folders.join("; ");
         needed.push(format!(
-            "Agree to lose the files in these folders, whose `.git` is gone: {folders}"
+            "Agree to lose the files in these folders, which are no git repositories: {folders}"
         ));
     }
     needed.join(". ")

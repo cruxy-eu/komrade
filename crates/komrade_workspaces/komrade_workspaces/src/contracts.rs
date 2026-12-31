@@ -871,18 +871,19 @@ pub struct Nested {
 pub enum NestedNotKnown {
     #[error("{reason}")]
     NotRead { reason: String },
-    /// It is the place of a worktree of `workspace`: files are there, and its `.git` is gone, so git says nothing of them.
+    /// It is a place that `workspace` names, with files and without a `.git`: a worktree that lost it, or the directory
+    /// above its worktrees. Git says nothing of them.
     #[error(
-        "it is a folder of the workspace `{workspace}`, and its `.git` is gone, so nobody knows what is in its files"
+        "it is a folder of the workspace `{workspace}` and no git repository, so nobody knows what is in its files"
     )]
-    LostItsGit { workspace: WorkspaceAddress },
+    IsFolder { workspace: WorkspaceAddress },
 }
 
 impl Nested {
-    /// Whether it is only a folder with files, which was a worktree of a workspace.
+    /// Whether it is only a folder of a workspace, with files.
     pub fn is_folder(&self) -> bool {
         match &self.work {
-            Err(NestedNotKnown::LostItsGit { .. }) => true,
+            Err(NestedNotKnown::IsFolder { .. }) => true,
             Ok(_) | Err(NestedNotKnown::NotRead { .. }) => false,
         }
     }

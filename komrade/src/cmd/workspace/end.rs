@@ -312,8 +312,8 @@ fn held(to_give_up: &ToGiveUp, begun: Option<Begun>) -> Held {
                 format!("another repository, `{path}`, which cannot be read: {not_read}")
             }
             NestedWork::Folder { folder_of } => format!(
-                "the files in `{path}`, a folder of the workspace `{folder_of}` whose `.git` is gone, so Komrade cannot \
-                 tell what is in them"
+                "the files in `{path}`, a folder of the workspace `{folder_of}` that is no git repository, so Komrade \
+                 cannot tell what is in them"
             ),
         }
     });

@@ -9,11 +9,11 @@ use komrade_workspaces::{
     AdoptError, Answer, BranchNaming, CloneToRemove, Consent, End, EndOccupantsError,
     EndWorkspaceError, FilesLeft, FindOutsideError, ForgetWorkspaceError, ForgottenClone,
     FoundCheckouts, FoundWorktree, HeadAt, HeldBack, HubProject, IfWorkIsLost, InConfiguredProject,
-    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, Occupant, Output, OutsideWorktree,
-    Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError, RemoveWorktreeError,
-    Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace, WhatToRemove, WorkAt,
-    WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind, WorktreeToRemove,
+    Input, KeptWorkspaces, LeftInError, MergedAt, Nested, NestedNotKnown, Occupant, Output,
+    OutsideWorktree, Placement, ReadOccupantsError, ReadWorktreeError, RemoveCheckoutError,
+    RemoveWorktreeError, Removed, Request, RequestId, TreeKnown, TreeSearch, UnreadableWorkspace,
+    WhatToRemove, WorkAt, WorkToLose, Workspace, WorkspaceDir, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToRemove,
 };
 use komrade_workspaces_conformance::a_workspace;
 
@@ -1192,14 +1192,22 @@ fn the_clones_of_a_removed_project_are_forgotten_and_nothing_else_of_them_goes()
 
 /// Whether `path` may go by itself with `others`, where no symbolic link leads anywhere.
 fn may_go(hub: &Workspaces, path: &str, others: &[&str]) -> Result<(), HeldBack> {
+    let nested = |path: &&str| Nested {
+        path: path.into(),
+        work: Ok(WorkToLose::default()),
+    };
+    may_go_with(hub, path, &others.iter().map(nested).collect::<Vec<_>>())
+}
+
+fn may_go_with(hub: &Workspaces, path: &str, nested: &[Nested]) -> Result<(), HeldBack> {
     let claimed = hub.claimed();
-    let others = others.iter().map(PathBuf::from).collect();
-    let paths = claimed.paths().chain(&others).cloned();
+    let nested_at = nested.iter().map(|it| &it.path);
+    let paths = claimed.paths().chain(nested_at).cloned();
     let resolved = paths
         .chain([path.into()])
         .map(|path| (path.clone(), path))
         .collect();
-    claimed.may_go(Path::new(path), &others, &resolved)
+    claimed.may_go(Path::new(path), nested, &BTreeSet::new(), &resolved)
 }
 
 #[test]
@@ -1221,6 +1229,11 @@ fn a_worktree_goes_by_itself_unless_a_workspace_or_a_project_would_go_or_lose_it
         may_go(&hub, "/git", &["/git/kp/authz"]),
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
     );
+    let folder = Nested {
+        path: "/git/kp/authz".into(),
+        work: Err(NestedNotKnown::IsFolder { workspace: authz() }),
+    };
+    assert_eq!(may_go_with(&hub, "/git/kp/authz/..", &[folder]), Ok(()));
     assert_eq!(
         may_go(&hub, "/git", &[]),
         Err(HeldBack::HoldsProject { project: kp() })

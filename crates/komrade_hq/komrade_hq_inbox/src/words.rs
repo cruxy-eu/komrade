@@ -511,7 +511,7 @@ pub(crate) fn held(to_give_up: &ToGiveUp, came: Came) -> Vec<Held> {
                 format!("Another repository, which cannot be read: {not_read}")
             }
             NestedWork::Folder { folder_of } => format!(
-                "A folder of the workspace {folder_of}. Its .git is gone, so Komrade cannot tell what is in the files"
+                "A folder of the workspace {folder_of}. It is no git repository, so Komrade cannot tell what is in the files"
             ),
         };
         held(&it.path, what)

@@ -955,7 +955,7 @@ fn nested(nested: core::Nested) -> api::NestedRepository {
             Err(core::NestedNotKnown::NotRead { reason }) => {
                 api::NestedWork::NotRead { not_read: reason }
             }
-            Err(core::NestedNotKnown::LostItsGit { workspace }) => api::NestedWork::Folder {
+            Err(core::NestedNotKnown::IsFolder { workspace }) => api::NestedWork::Folder {
                 folder_of: workspace,
             },
         },

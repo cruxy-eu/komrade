@@ -1296,11 +1296,7 @@ fn a_folder_in(project: &Path, below: &str) -> (core::Workspace, PathBuf) {
         &docs,
         &["worktree", "add", "--quiet", "-b", "fix/inner", path],
     );
-    let around = inner.parent().expect("a directory");
-    let git_directory = git_says(around, &["rev-parse", "--git-common-dir"]);
-    let exclude = around.join(git_directory.trim()).join("info/exclude");
-    fs::create_dir_all(exclude.parent().expect("a directory")).expect("a directory");
-    fs::write(exclude, "/inner\n").expect("written");
+    ignores_inner(inner.parent().expect("a directory"));
     let mine = inner.join("mine");
     fs::write(&mine, "nowhere else").expect("written");
     fs::remove_file(inner.join(".git")).expect("removed");
@@ -1314,6 +1310,51 @@ fn a_folder_in(project: &Path, below: &str) -> (core::Workspace, PathBuf) {
     (workspace, mine)
 }
 
+fn ignores_inner(around: &Path) {
+    let git_directory = git_says(around, &["rev-parse", "--git-common-dir"]);
+    let exclude = around.join(git_directory.trim()).join("info/exclude");
+    fs::create_dir_all(exclude.parent().expect("a directory")).expect("a directory");
+    fs::write(exclude, "/inner\n").expect("written");
+}
+
+/// What is left of a workspace in the worktree around it.
+#[derive(Debug, Clone, Copy)]
+enum Inner {
+    /// Its worktree, without a `.git`.
+    Worktree,
+    /// A file next to where its worktrees were.
+    Beside,
+    /// The same of one that was archived.
+    BesideArchived,
+}
+
+/// What is left of the workspace at `below`, whose last name is `inner`, and the file in it that is nowhere else.
+fn left_in(project: &Path, below: &str, left: Inner) -> (core::Workspace, PathBuf) {
+    if let Inner::Worktree = left {
+        return a_folder_in(project, below);
+    }
+    let inner = project.join(below);
+    fs::create_dir(&inner).expect("a directory");
+    ignores_inner(inner.parent().expect("a directory"));
+    let mine = inner.join("notes");
+    fs::write(&mine, "nowhere else").expect("written");
+    let workspace = a_workspace(&format!("kp/{below}"), |it| {
+        it.layout = core::Layout::HoldsWorktrees;
+        it.repositories = vec![core::WorkspaceRepository {
+            repository: "github.com/acme/docs".parse().expect("a repository"),
+            branches: vec!["fix/inner".parse().expect("a branch")],
+            base: None,
+        }];
+        if let Inner::BesideArchived = left {
+            it.archived_at = Some(chrono::Utc::now());
+            it.metadata.finalizers.clear();
+        }
+    });
+    (workspace, mine)
+}
+
+const LEFT: [Inner; 3] = [Inner::Worktree, Inner::Beside, Inner::BesideArchived];
+
 /// The folders that `to_give_up` names, each with its workspace.
 fn folders(to_give_up: &ToGiveUp) -> Vec<(PathBuf, String)> {
     let folders = to_give_up.nested.iter().map(|it| match &it.work {
@@ -1325,29 +1366,31 @@ fn folders(to_give_up: &ToGiveUp) -> Vec<(PathBuf, String)> {
 
 #[tokio::test]
 async fn a_folder_of_another_workspace_goes_with_the_one_around_it_only_when_i_agree() {
-    let directory = TempDir::new().expect("a temporary directory");
-    let root = directory.path().canonicalize().expect("a path");
-    let project = root.join("kp");
-    let platform = clone_with_a_worktree(&project, "platform");
-    let (inner, mine) = a_folder_in(&project, "authz/platform/inner");
-    let kept = vec![authz_on(&["platform"]), inner];
-    let nobody = Ok(BTreeSet::new());
-    let served = Served::start(kept, BTreeSet::new(), nobody, &root, &project).await;
+    for left in LEFT {
+        let directory = TempDir::new().expect("a temporary directory");
+        let root = directory.path().canonicalize().expect("a path");
+        let project = root.join("kp");
+        let platform = clone_with_a_worktree(&project, "platform");
+        let (inner, mine) = left_in(&project, "authz/platform/inner", left);
+        let kept = vec![authz_on(&["platform"]), inner];
+        let nobody = Ok(BTreeSet::new());
+        let served = Served::start(kept, BTreeSet::new(), nobody, &root, &project).await;
 
-    let told = remove(&served.client, &[], &[]).await;
-    let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = told else {
-        panic!("it asks first: {told:?}");
-    };
-    let is_there = mine.exists();
-    let agreed = [platform.join("inner")];
-    let ended = remove(&served.client, &[], &[&agreed[0]]).await;
+        let told = remove(&served.client, &[], &[]).await;
+        let Err(EndWorkspaceError::ConsentNeeded { to_give_up, .. }) = told else {
+            panic!("{left:?}: it asks first: {told:?}");
+        };
+        let is_there = mine.exists();
+        let agreed = [platform.join("inner")];
+        let ended = remove(&served.client, &[], &[&agreed[0]]).await;
 
-    let inner = "kp/authz/platform/inner".to_owned();
-    assert_eq!(folders(&to_give_up), [(platform.join("inner"), inner)]);
-    assert_eq!(to_give_up.consent().lose_work, BTreeSet::from(agreed));
-    assert!(is_there);
-    assert!(ended.is_ok(), "{ended:?}");
-    assert!(!platform.exists());
+        let inner = "kp/authz/platform/inner".to_owned();
+        assert_eq!(folders(&to_give_up), [(platform.join("inner"), inner)]);
+        assert_eq!(to_give_up.consent().lose_work, BTreeSet::from(agreed));
+        assert!(is_there, "{left:?}");
+        assert!(ended.is_ok(), "{ended:?}");
+        assert!(!platform.exists());
+    }
 }
 
 #[tokio::test]
@@ -1377,7 +1420,8 @@ enum Discovered {
 
 #[tokio::test]
 async fn a_folder_of_a_workspace_goes_with_a_worktree_or_a_clone_around_it_only_when_i_agree() {
-    for what in [Discovered::Worktree, Discovered::Clone] {
+    let both = [Discovered::Worktree, Discovered::Clone];
+    for (what, left) in both.iter().flat_map(|what| LEFT.map(|left| (*what, left))) {
         let directory = TempDir::new().expect("a temporary directory");
         let root = directory.path().canonicalize().expect("a path");
         let project = root.join("kp");
@@ -1393,7 +1437,7 @@ async fn a_folder_of_a_workspace_goes_with_a_worktree_or_a_clone_around_it_only_
         };
         let name = around.file_name().and_then(|it| it.to_str());
         let below = format!("{}/inner", name.expect("a name"));
-        let (inner, mine) = a_folder_in(&project, &below);
+        let (inner, mine) = left_in(&project, &below, left);
         let nobody = Ok(BTreeSet::new());
         let kept = vec![inner];
         let served = Served::start(kept, BTreeSet::new(), nobody, &root, &project).await;
@@ -1422,7 +1466,7 @@ async fn a_folder_of_a_workspace_goes_with_a_worktree_or_a_clone_around_it_only_
 
         let told = remove(BTreeSet::new()).await;
         let Err(RemoveWorktreeRefused::ConsentNeeded { to_give_up, .. }) = told else {
-            panic!("{what:?}: it asks first: {told:?}");
+            panic!("{what:?}, {left:?}: it asks first: {told:?}");
         };
         let is_there = mine.exists();
         let agreed = remove(to_give_up.consent().lose_work).await;

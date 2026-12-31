@@ -8,7 +8,7 @@ use komrade_kernel::{ProjectName, SessionId, WorkspaceAddress};
 
 use super::claimed::HeldBack;
 use super::{
-    Answer, Consent, ForgetWorkspaceError, Kept, Looked, NotReady, Output, Project,
+    Answer, Consent, ForgetWorkspaceError, Kept, Looked, NotLoaded, NotReady, Output, Project,
     ProjectUnavailable, RequestId, Step, ToGiveUp, Unknown, Workspaces, WorkspacesEvent,
     WorktreeToRemove, not_removed, take_out_merged, to_ask,
 };
@@ -246,17 +246,9 @@ impl Workspaces {
         })
     }
 
-    /// The first project of which it is not known what it keeps, so that nobody knows which worktrees are its
-    /// workspaces. One with no directory on this machine has none here.
-    pub(super) fn first_not_loaded(&self) -> Option<(&ProjectName, NotReady)> {
-        let mut not_loaded = self.not_loaded();
-        not_loaded
-            .next()
-            .map(|(name, _, not_ready)| (name, not_ready))
-    }
-
-    /// Each such project, with its directory.
-    pub(super) fn not_loaded(&self) -> impl Iterator<Item = (&ProjectName, &Path, NotReady)> {
+    /// Each project of which it is not known what it keeps, so that nobody knows which worktrees are its workspaces. One
+    /// with no directory on this machine has none here.
+    pub(super) fn not_loaded(&self) -> impl Iterator<Item = NotLoaded> {
         self.projects.iter().filter_map(|(name, project)| {
             let directory = project.stated.directory.as_deref()?;
             let not_ready = match &project.kept {
@@ -268,14 +260,18 @@ impl Workspaces {
                     },
                 },
             };
-            Some((name, directory, not_ready))
+            Some(NotLoaded {
+                project: name.clone(),
+                directory: directory.to_path_buf(),
+                why: not_ready,
+            })
         })
     }
 
     fn every_project_is_loaded(&self) -> Result<(), RemoveCheckoutError> {
-        self.first_not_loaded().map_or(Ok(()), |(name, not_ready)| {
-            Err(not_ready_to_remove(name, not_ready))
-        })
+        self.not_loaded()
+            .next()
+            .map_or(Ok(()), |it| Err(not_ready_to_remove(&it.project, it.why)))
     }
 
     pub(super) fn read_checkout(&mut self, id: RequestId, removing: Removing) -> Output {
@@ -394,12 +390,9 @@ impl Workspaces {
     ) -> Result<(), RemoveCheckoutError> {
         // One may have come since the request did.
         self.every_project_is_loaded()?;
-        let repositories = looked.nested.iter().filter(|it| !it.is_folder());
-        let nested = repositories.map(|it| &it.path);
-        let others = nested.chain(&looked.worktrees).cloned().collect();
         let path = removing.path.clone();
         self.claimed()
-            .may_go(&removing.path, &others, resolved)
+            .may_go(&removing.path, &looked.nested, &looked.worktrees, resolved)
             .map_err(|held_back| match held_back {
                 HeldBack::IsWorkspace { workspace } => {
                     RemoveCheckoutError::IsWorkspace { path, workspace }

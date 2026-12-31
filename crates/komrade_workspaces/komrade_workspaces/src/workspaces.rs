@@ -161,6 +161,9 @@ enum LastTry {
     Begun,
     /// A git of an earlier daemon was still at work. It counts as cut off again when the next search is due.
     MetGit,
+    /// The workspaces of a project in or around it were not known. It counts as cut off again once every project is
+    /// loaded.
+    MetNotLoaded,
     /// That search is due.
     IsDue,
     /// It is asked for again because of that. When this fails for another reason, it waits as one that was begun.
@@ -272,6 +275,8 @@ struct Ending {
     consent: Consent,
     caller: Option<Caller>,
     tried: Tried,
+    /// The projects whose workspaces were not known when it was looked at what is in the worktrees.
+    not_loaded: Vec<NotLoaded>,
     /// Where nothing was found of it, though it may be somewhere that cannot be read.
     nothing_at: BTreeSet<PathBuf>,
     /// Its worktrees that lost their `.git`, and whose files stay.
@@ -282,6 +287,14 @@ struct Ending {
     merged: BTreeMap<PathBuf, Merge>,
     /// The directory that held its worktrees, when it stays.
     left: Option<LeftBehind>,
+}
+
+/// A project whose workspaces are not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct NotLoaded {
+    project: ProjectName,
+    directory: PathBuf,
+    why: NotReady,
 }
 
 /// A workspace of which it is kept that it goes, or is about to be, and of which nothing ended yet.
@@ -402,6 +415,7 @@ pub enum ProjectUnavailable {
 }
 
 /// Why nothing can be done in a project now.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum NotReady {
     /// Its workspaces are being read, or its directory was not searched yet.
     Reading,
@@ -728,8 +742,8 @@ impl fmt::Display for ToGiveUp {
                 let path = it.path.display();
                 format!("what is in the git repository `{path}` is not known: {reason}")
             }
-            Err(NestedNotKnown::LostItsGit { workspace }) => format!(
-                "the `.git` of the folder `{}` of the workspace `{workspace}` is gone, so what is in its files is not \
+            Err(NestedNotKnown::IsFolder { workspace }) => format!(
+                "the folder `{}` of the workspace `{workspace}` is no git repository, so what is in its files is not \
                  known, and they would go too",
                 it.path.display()
             ),
@@ -1315,7 +1329,9 @@ impl Workspaces {
                                 Some(LastTry::MetGit | LastTry::IsDue | LastTry::GoesOn) => {
                                     LastTry::GoesOn
                                 }
-                                None | Some(LastTry::Begun) => LastTry::Begun,
+                                None | Some(LastTry::Begun | LastTry::MetNotLoaded) => {
+                                    LastTry::Begun
+                                }
                             };
                             self.tried_last(workspace, last);
                         }
@@ -1430,7 +1446,8 @@ impl Workspaces {
     }
 
     /// Looks at the work in the worktrees of `ending`.
-    fn read_work(&mut self, id: RequestId, ending: Ending) -> Output {
+    fn read_work(&mut self, id: RequestId, mut ending: Ending) -> Output {
+        ending.not_loaded = self.not_loaded().collect();
         let worktrees = ending.worktrees.clone();
         let within = ending.within.clone();
         let output = Output::ReadWork {
@@ -1732,11 +1749,17 @@ impl Workspaces {
             not_found,
             without_git,
         };
-        if looked.worktrees.is_empty() {
+        let mut paths = looked.worktrees.clone();
+        if !paths.is_empty() {
+            paths.extend(self.places().map(|place| place.path));
+        }
+        if !ending.not_loaded.is_empty() {
+            paths.extend(ending.not_loaded.iter().map(|it| it.directory.clone()));
+            paths.extend(ending.worktrees.iter().cloned());
+        }
+        if paths.is_empty() {
             return self.go_on_ending(id, ending, looked, &BTreeMap::new());
         }
-        let mut paths = looked.worktrees.clone();
-        paths.extend(self.places().map(|place| place.path));
         let output = Output::Resolve { id, paths };
         vec![self.wait(id, Step::Resolving(ending, looked), output)]
     }
@@ -1749,6 +1772,22 @@ impl Workspaces {
         looked: Looked,
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Vec<Output> {
+        let workspace = &ending.workspace.parts().address;
+        match near_not_loaded(&ending, resolved) {
+            Ok(None) => {}
+            Ok(Some(it)) => {
+                let error = not_ready_to_end(&it.project, it.why.clone());
+                let waits = match ending.tried {
+                    Tried::AsAsked => return vec![self.give_up(id, workspace, error)],
+                    Tried::Again => LastTry::MetNotLoaded,
+                    Tried::AfterGit => LastTry::MetGit,
+                };
+                // Nothing else speaks against it, so it stands that its work may be lost.
+                self.tried_last(workspace, waits);
+                return vec![self.refused(id, error)];
+            }
+            Err(error) => return vec![self.give_up(id, workspace, error)],
+        }
         if let Err(error) = self.holds_no_workspace(&ending, &looked, resolved) {
             return vec![self.give_up(id, &ending.workspace.parts().address, error)];
         }
@@ -1782,18 +1821,7 @@ impl Workspaces {
         if let Some(error) = in_it {
             return Err(error);
         }
-        let real = |path: &Path| {
-            resolved.get(path).ok_or_else(|| {
-                let path = path.to_path_buf();
-                let reason = format!("where `{}` really is, is not known", path.display());
-                let error = Box::new(RemoveWorktreeError::NotRemoved { path, reason });
-                EndWorkspaceError::WorktreeLeft {
-                    workspace: workspace.clone(),
-                    error,
-                    left: Vec::new(),
-                }
-            })
-        };
+        let real = |path: &Path| really_at(workspace, path, resolved);
         for worktree in &looked.worktrees {
             let at = real(worktree)?;
             for place in self.places().filter(|place| place.workspace != workspace) {
@@ -1802,22 +1830,13 @@ impl Workspaces {
                 }
             }
         }
-        // A folder of its workspaces may be in there, which nobody could name.
-        let mut not_loaded = self.not_loaded();
-        let is_near = |directory: &Path| {
-            let mut worktrees = ending.worktrees.iter();
-            worktrees.any(|it| it.starts_with(directory) || directory.starts_with(it))
-        };
-        if let Some((project, _, not_ready)) = not_loaded.find(|(_, at, _)| is_near(at)) {
-            return Err(not_ready_to_end(project, not_ready));
-        }
         let holds_any = !looked.nested.is_empty() || !looked.worktrees.is_empty();
         // What was cut off agrees to none of these, so it is refused below, and tried again once all is known.
         if ending.tried == Tried::AsAsked
             && holds_any
-            && let Some((project, not_ready)) = self.first_not_loaded()
+            && let Some(it) = self.not_loaded().next()
         {
-            return Err(not_ready_to_end(project, not_ready));
+            return Err(not_ready_to_end(&it.project, it.why));
         }
         Ok(())
     }
@@ -2353,6 +2372,7 @@ impl Workspaces {
             consent,
             caller: None,
             tried: Tried::AsAsked,
+            not_loaded: Vec::new(),
             nothing_at: BTreeSet::new(),
             files_at: BTreeSet::new(),
             losing_clone: BTreeSet::new(),
@@ -2582,6 +2602,43 @@ impl Holds {
     fn reaches(self, at: &Path, path: &Path) -> bool {
         path == at || (self == Self::WhatIsInIt && path.parent() == Some(at))
     }
+}
+
+/// Where `path` really is, for the end of `workspace`.
+fn really_at<'a>(
+    workspace: &WorkspaceAddress,
+    path: &Path,
+    resolved: &'a BTreeMap<PathBuf, PathBuf>,
+) -> Result<&'a PathBuf, EndWorkspaceError> {
+    resolved.get(path).ok_or_else(|| {
+        let path = path.to_path_buf();
+        let reason = format!("where `{}` really is, is not known", path.display());
+        let error = Box::new(RemoveWorktreeError::NotRemoved { path, reason });
+        EndWorkspaceError::WorktreeLeft {
+            workspace: workspace.clone(),
+            error,
+            left: Vec::new(),
+        }
+    })
+}
+
+/// The first project in or around a worktree of `ending` whose workspaces were not known when it was looked at what is
+/// in there: nobody could name a folder of theirs. One that was loaded since is one too.
+fn near_not_loaded<'a>(
+    ending: &'a Ending,
+    resolved: &BTreeMap<PathBuf, PathBuf>,
+) -> Result<Option<&'a NotLoaded>, EndWorkspaceError> {
+    let real = |path| really_at(&ending.workspace.parts().address, path, resolved);
+    for it in &ending.not_loaded {
+        let directory = real(&it.directory)?;
+        for worktree in &ending.worktrees {
+            let worktree = real(worktree)?;
+            if worktree.starts_with(directory) || directory.starts_with(worktree) {
+                return Ok(Some(it));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn not_ready_to_end(project: &ProjectName, not_ready: NotReady) -> EndWorkspaceError {

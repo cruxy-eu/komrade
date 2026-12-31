@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 
+use crate::{Nested, Workspace};
+
 use super::{Holds, Kept, Step, Workspaces};
 
 /// The directories of this machine that go with a workspace or a project alone, as they are now.
@@ -14,6 +16,8 @@ use super::{Holds, Kept, Step, Workspaces};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Claimed {
     places: Vec<(WorkspaceAddress, PathBuf, Holds)>,
+    /// The directory of each workspace, which may hold more than its worktrees.
+    directories: Vec<(WorkspaceAddress, PathBuf)>,
     projects: BTreeMap<ProjectName, PathBuf>,
     /// The projects whose workspaces are not known, each with why.
     not_known: BTreeMap<ProjectName, String>,
@@ -46,19 +50,23 @@ impl Claimed {
         places.chain(self.projects.values())
     }
 
-    /// Where a worktree of a workspace is, or was, each with its workspace: for whoever looks at what a directory holds.
+    /// Where a worktree of a workspace is, or was, and the directory of each workspace, also of one that is archived:
+    /// for whoever looks at what a directory holds.
     pub fn places(&self) -> BTreeMap<PathBuf, WorkspaceAddress> {
-        let places = self.places.iter();
-        places
-            .map(|(workspace, path, _)| (path.clone(), workspace.clone()))
+        let worktrees = self.places.iter().map(|(of, path, _)| (of, path));
+        let directories = self.directories.iter().map(|(of, path)| (of, path));
+        // The worktree says more of a place than what is around it.
+        directories
+            .chain(worktrees)
+            .map(|(of, path)| (path.clone(), of.clone()))
             .collect()
     }
 
-    /// Whether the directory at `path` may go, and with it `others`: the repositories that were found nested in it, and
-    /// the worktrees elsewhere that lose their clone.
+    /// Whether the directory at `path` may go, and with it what was found `nested` in it, and the `worktrees` elsewhere
+    /// that lose their clone.
     ///
-    /// A workspace whose place is in `path` holds it back only as one of `others`. A [folder](crate::Nested::is_folder)
-    /// is none of them: it goes when somebody agrees to that. At any other place nothing is.
+    /// A workspace whose place is in `path` holds it back only when a repository was found there. A
+    /// [folder](Nested::is_folder) goes when somebody agrees to that. At any other place nothing is.
     ///
     /// `resolved` says where each of them, and each of [`paths`](Self::paths), really is.
     ///
@@ -68,7 +76,8 @@ impl Claimed {
     pub fn may_go(
         &self,
         path: &Path,
-        others: &BTreeSet<PathBuf>,
+        nested: &[Nested],
+        worktrees: &BTreeSet<PathBuf>,
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Result<(), HeldBack> {
         let real = |path: &Path| {
@@ -77,7 +86,9 @@ impl Claimed {
                 .ok_or_else(|| HeldBack::NotResolved { path: path.into() })
         };
         let path = real(path)?;
-        let others = others.iter().map(|other| real(other));
+        let repositories = nested.iter().filter(|it| !it.is_folder());
+        let others = repositories.map(|it| &it.path).chain(worktrees);
+        let others = others.map(|other| real(other));
         let others: Vec<_> = others.collect::<Result<_, _>>()?;
         for (workspace, place, holds) in &self.places {
             let at = real(place)?;
@@ -135,8 +146,16 @@ impl Workspaces {
                 Some((name, project, project.stated.directory.as_ref()?))
             })
         };
+        let directories = here().flat_map(|(_, project, of_project)| {
+            let workspaces = project.loaded().into_iter().flat_map(BTreeMap::values);
+            workspaces
+                .map(Workspace::parts)
+                .filter(|parts| parts.machine == self.this_machine)
+                .map(|parts| (parts.address.clone(), parts.directory.below(of_project)))
+        });
         Claimed {
             places,
+            directories: directories.collect(),
             projects: here()
                 .map(|(name, _, directory)| (name.clone(), directory.clone()))
                 .collect(),

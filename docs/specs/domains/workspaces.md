@@ -638,17 +638,19 @@ stateDiagram-v2
   A commit that only a tag holds is unpushed in a clone without a remote, and is said apart in one with a remote, which may have the tag: git does not know.
   I am asked about those too, in a nested clone as in a submodule.
   A repository that was added to git without a submodule is one.
-- **A folder of a workspace that lost its `.git` is named too**, when it lies in a worktree or a clone that goes, with the workspace it is of.
+- **A folder of a workspace that is no git repository is named too**, when it lies in a worktree or a clone that goes, with the workspace it is of.
+  That is a worktree that lost its `.git`, and the directory of a workspace, also of an archived one, when it holds more than the worktrees.
   Git says nothing of its files when the outer one ignores it, and nobody can say what is in them, so they go only when I agree to that path itself.
   So it is for a workspace, for a worktree or a clone that is none, and for the worktree of a session.
   A place that a workspace names and where nothing is any more stops nothing.
-  When the workspaces of a project that lies in or around the worktree are not known, the end is refused.
+  When the workspaces of a project that lies in or around the worktree were not known as komrade looked, the end is refused, with symbolic links followed.
+  An end that was cut off waits then until every project is loaded, and goes on as it was asked for.
 - **A worktree somewhere else that would lose its clone is named too**, and goes without its clone only when I agree to that path itself.
   The clone may be nested in the worktree, or be the one of a submodule, checked out or not.
   The files of that worktree stay, and git cannot read them any more.
   When the worktrees of such a repository cannot be listed, the worktree stays, whatever I agree to.
 - **komrade looks for all of these again right before the first file goes**, also when the removal is forced, and one that I did not name keeps the worktree.
-  Only the folders that lost their `.git` are not looked for a second time.
+  Only the folders that are no git repository are not looked for a second time.
 - **A workspace in a worktree of another one refuses the end**, whatever I agree to, until I end that one first.
   So does a workspace whose worktree would lose its clone.
   While a project on this machine is not loaded, komrade does not know which worktrees are its workspaces, so an end that finds any of these refuses until it is.

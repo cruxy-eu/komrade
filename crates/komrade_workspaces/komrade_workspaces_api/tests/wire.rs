@@ -745,8 +745,8 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
          that only a tag holds, which may be on no remote; \
          `/git/kp/0.19/authz/platform/target/f` could not be read (no git repository); nothing would be lost with \
          `/git/kp/0.19/authz/platform/target/b`, `/git/kp/0.19/authz/platform/target/c`, \
-         `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to lose the files in these folders, whose `.git` is \
-         gone: `/git/kp/0.19/authz/platform/inner` of the workspace `kp/inner`. Agree to leave these worktrees without their clone: \
+         `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to lose the files in these folders, which are no \
+         git repositories: `/git/kp/0.19/authz/platform/inner` of the workspace `kp/inner`. Agree to leave these worktrees without their clone: \
          `/git/kp/lib-fix`. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
          (its clone is gone). Agree to forget what was not found at `/git/kp/0.19/authz/docs` (its disk may be missing). \
          Agree to forget these worktrees, whose `.git` is gone and whose files stay: `/git/kp/0.19/authz/tools`"
