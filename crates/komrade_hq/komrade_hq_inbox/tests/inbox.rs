@@ -5593,3 +5593,36 @@ fn no_command_acts_on_the_selected_workspace_while_the_main_area_is_about_anothe
     assert_eq!(additions(&inbox).len(), 1);
     assert_eq!(ask_to(&mut inbox, end), opened());
 }
+
+#[test]
+fn a_session_that_another_row_names_goes_there_after_a_moment_though_a_search_never_ends() {
+    let on_scratch = |inbox: &mut InboxState, now| {
+        let named = Row {
+            attachments: a_session_of_login()[0].rows[0].attachments.clone(),
+            ..row(SCRATCH)
+        };
+        let rows = group(WIDGETS_GROUP, "acme/widgets", vec![named]);
+        let said = InboxInput::Review(group_changed(SECOND_REVISION, rows));
+        inbox.handle(said, now);
+        let select = InboxInput::Command(select(SCRATCH));
+        inbox.handle(select, now);
+    };
+    let there = Some((SCRATCH, vec!["claude"]));
+
+    let mut at_once = holding(a_session_of_login());
+    let looked = Looked::WhereItCould;
+    let again = said_by(another_run(), FIRST_REVISION, looked, a_session_of_login());
+    at_once.handle(again, morning());
+    on_scratch(&mut at_once, morning());
+    let before = main_area(&at_once).map(|(_, sessions)| sessions.len());
+    let goes_at = at_once.wakes_at().expect("it goes there some time");
+    at_once.handle(InboxInput::TimePassed, goes_at);
+    // Nothing named it for an hour, so its own row is not on its way.
+    let mut long_missing = while_it_is_searched();
+    on_scratch(&mut long_missing, morning() + chrono::TimeDelta::hours(1));
+
+    assert_eq!(before, Some(0));
+    assert_eq!(main_area(&at_once), there);
+    assert_eq!(at_once.wakes_at(), None);
+    assert_eq!(main_area(&long_missing), there);
+}

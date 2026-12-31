@@ -421,6 +421,7 @@ The main area is the open workspace, as tabs.
   A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes, and did not fail.
   When that never comes, as on a disk that does not answer or is not there, what left stays in the main area until I go to something else.
   A session that ended is gone at once, and so is a workspace that I end here.
+  A session that another row names is there after the half second, whatever is searched.
   While the main area is about one that left, no command ends the selected workspace or adds a repository to it: it is not the one that I look at.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
