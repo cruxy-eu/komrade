@@ -58,10 +58,12 @@ pub struct RunningSession {
 }
 
 #[derive(thiserror::Error, Debug)]
-#[error("nothing was typed in the terminal `{name}`: {reason}")]
-pub struct TypeLineError {
-    pub name: TerminalName,
-    pub reason: String,
+pub enum TypeLineError {
+    #[error("nothing was typed in the terminal `{name}`: {reason}")]
+    NotTyped { name: TerminalName, reason: String },
+    /// Its shell may run the line, so typing it again may run it twice.
+    #[error("whether the line was typed in the terminal `{name}` is not known: {reason}")]
+    NotKnown { name: TerminalName, reason: String },
 }
 
 #[derive(thiserror::Error, Debug)]
@@ -316,7 +318,7 @@ pub(in crate::client) fn hold_terminal<C: Context>(
     name: &TerminalName,
     why: &str,
 ) -> Result<HeldTerminal<<C::Pty as PtyBackend>::Pty>, TypeLineError> {
-    let failed = |reason: String| TypeLineError {
+    let failed = |reason: String| TypeLineError::NotTyped {
         name: name.clone(),
         reason,
     };
@@ -339,7 +341,8 @@ impl<P: Pty> HeldTerminal<P> {
     ///
     /// # Errors
     ///
-    /// [`TypeLineError`] when the terminal ended, or its shell did not read within ten seconds.
+    /// [`TypeLineError::NotTyped`] when the terminal ended, or its shell did not read within ten seconds, and
+    /// [`TypeLineError::NotKnown`] when tmux did not say in time whether it was typed.
     #[tracing::instrument(skip_all, fields(name = %self.name))]
     pub async fn type_line(&mut self, line: &str) -> Result<(), TypeLineError> {
         // A look takes time too, so the time is what ends it, and not how many there were.
@@ -357,9 +360,16 @@ impl<P: Pty> HeldTerminal<P> {
             Ok(()) => self.keys = Keys::LetIn,
             Err(_) => self.let_keys_in(),
         }
-        typed.map_err(|error| TypeLineError {
-            name: self.name.clone(),
-            reason: error.to_string(),
+        let name = || self.name.clone();
+        typed.map_err(|error| match &*error {
+            TypeError::NotReady | TypeError::NotTyped { .. } => TypeLineError::NotTyped {
+                name: name(),
+                reason: error.to_string(),
+            },
+            TypeError::NotKnown { reason } => TypeLineError::NotKnown {
+                name: name(),
+                reason: reason.clone(),
+            },
         })
     }
 

@@ -296,6 +296,11 @@ fn not_started(
             session: id,
             reason,
         },
+        StartSessionError::CommandNotKnown { id, reason } => Outcome::CommandNotKnown {
+            workspace,
+            session: id,
+            reason,
+        },
         StartSessionError::AgentNotStarted { id, reason } => Outcome::AgentNotStarted {
             workspace,
             session: id,

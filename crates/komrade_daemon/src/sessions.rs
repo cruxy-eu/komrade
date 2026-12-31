@@ -15,7 +15,7 @@ use komrade_machine::{
     Caller, Client, Context, EndAllOpts, EndSessionError, KeptSession, Lobby, OpenSessionError,
     OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
     RunningSession, SetMainSessionError, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
-    StartSessionError,
+    StartSessionError, TypeLineError,
 };
 use komrade_session::{
     AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
@@ -198,20 +198,29 @@ fn go_on<C: Context + Send + Sync + 'static>(
     let (client, id) = (Arc::clone(client), session.id.clone());
     let runtime = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
-        let Err(error) = runtime.block_on(terminal.type_line(&line)) else {
+        let typed = runtime.block_on(terminal.type_line(&line));
+        if !matches!(typed, Err(TypeLineError::NotTyped { .. })) {
             // Its command says when it runs, and to nobody when it does not.
             runtime.spawn(async move {
                 to_type.stays_for(TAKEN_WITHIN).await;
                 drop(goes_on);
             });
+        }
+        let Err(error) = typed else {
             return;
         };
-        drop(goes_on);
         tracing::warn!(%error, "{not_there}");
-        let said = [
-            "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
-            format!("`komrade {agent}` does it."),
-        ];
+        let said = match error {
+            TypeLineError::NotTyped { .. } => [
+                "The agent did not go on with its conversation: the shell was not ready.".to_owned(),
+                format!("`komrade {agent}` does it."),
+            ],
+            TypeLineError::NotKnown { .. } => [
+                "It is not known whether the agent goes on with its conversation: tmux did not answer."
+                    .to_owned(),
+                format!("When it does not come, `komrade {agent}` does it."),
+            ],
+        };
         if let Err(error) = runtime.block_on(client.announce_in(&id, &said)) {
             tracing::warn!(%error, "and nothing says so in its terminal");
         }
@@ -518,9 +527,13 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     RunsFirst::Nothing => None,
                     RunsFirst::Command(command) => {
                         let typed = type_line(&command).await;
-                        typed.map_err(|error| api::StartSessionError::CommandNotStarted {
-                            id,
-                            reason: error.reason,
+                        typed.map_err(|error| match error {
+                            TypeLineError::NotTyped { reason, .. } => {
+                                api::StartSessionError::CommandNotStarted { id, reason }
+                            }
+                            TypeLineError::NotKnown { reason, .. } => {
+                                api::StartSessionError::CommandNotKnown { id, reason }
+                            }
                         })?;
                         None
                     }
@@ -528,9 +541,12 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                         let expected = starting.expect(id.clone(), agent);
                         let line = format!("{line} {}", expected.ticket().as_str());
                         let typed = type_line(&line).await;
-                        typed.map_err(|error| api::StartSessionError::AgentNotStarted {
-                            id,
-                            reason: error.reason,
+                        // When the line comes later after all, its ticket is no longer taken, and no agent starts.
+                        typed.map_err(|error| match error {
+                            TypeLineError::NotTyped { reason, .. }
+                            | TypeLineError::NotKnown { reason, .. } => {
+                                api::StartSessionError::AgentNotStarted { id, reason }
+                            }
                         })?;
                         // Its command runs by now, so it is waited for also when whoever asked stops waiting.
                         Some(tokio::spawn(async move {
@@ -2468,6 +2484,31 @@ pub(crate) mod tests {
         .await;
     }
 
+    #[tokio::test]
+    async fn an_agent_whose_line_may_have_been_typed_is_not_said_to_have_stayed_away() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = with_a_conversation(&dir).await;
+        let pty = sessions.client.pty().unwrap();
+        pty.typing_is_not_known("tmux did not answer");
+
+        assert_eq!(sessions.open(by_id(SESSION)).await, Ok(Opened::Started));
+
+        let announced = || {
+            let calls = sessions.client.context().seat().calls();
+            calls.into_iter().find_map(|call| match call {
+                SeatCall::Announce(_, said) => Some(said),
+                _ => None,
+            })
+        };
+        soon(async || announced().is_some()).await;
+        let said = format!("{:?}", announced().unwrap());
+        assert!(
+            said.contains("not known whether the agent goes on"),
+            "{said}"
+        );
+        assert!(sessions.starting.is_pending(&SessionId::from(SESSION)));
+    }
+
     /// The agent of the session, whose terminal is down, was in a conversation.
     async fn with_a_conversation(dir: &tempfile::TempDir) -> Machine {
         let sessions = machine(dir, MockPtyBackend::new()).await;
@@ -3297,6 +3338,33 @@ pub(crate) mod tests {
         let list = sessions.list().await.unwrap().sessions;
         let there = list.iter().find(|session| session.id == id).unwrap();
         assert_eq!(there.state, api::TerminalState::Live);
+    }
+
+    #[tokio::test]
+    async fn a_command_that_may_have_been_typed_is_not_said_to_be_not_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let sessions = machine(&dir, MockPtyBackend::new()).await;
+        let pty = sessions.client.pty().unwrap();
+        pty.typing_is_not_known("tmux did not answer");
+        let deploy = api::StartSession {
+            directory: dir.path().join("one"),
+            place: None,
+            name: Some(name("deploy")),
+            prompt: None,
+            command: Some(api::CommandLine::new("just deploy").unwrap()),
+        };
+
+        let refused = sessions.start(AskedBy::Me, deploy).await.unwrap_err();
+
+        let list = sessions.list().await.unwrap().sessions;
+        let there = list.iter().find(|session| session.name == "deploy");
+        assert_eq!(
+            refused,
+            api::StartSessionError::CommandNotKnown {
+                id: there.unwrap().id.clone(),
+                reason: "tmux did not answer".to_owned(),
+            }
+        );
     }
 
     /// A session with an agent, which is told `message`.

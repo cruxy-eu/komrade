@@ -599,6 +599,13 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
         json!({ "error": "command-not-started", "id": "a1b2c3d4", "reason": "no server" }),
     );
     is_written_as(
+        StartSessionError::CommandNotKnown {
+            id: SessionId::from("a1b2c3d4"),
+            reason: reason(),
+        },
+        json!({ "error": "command-not-known", "id": "a1b2c3d4", "reason": "no server" }),
+    );
+    is_written_as(
         RenameSessionError::UnknownSession,
         json!({ "error": "unknown-session" }),
     );

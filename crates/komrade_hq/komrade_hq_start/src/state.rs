@@ -200,6 +200,12 @@ pub enum Outcome {
         session: SessionId,
         reason: String,
     },
+    /// The workspace is made and its session runs, and whether its command started in it is not known: it may run.
+    CommandNotKnown {
+        workspace: WorkspaceAddress,
+        session: SessionId,
+        reason: String,
+    },
     /// The workspace is made and its session runs, and its agent did not start in it.
     AgentNotStarted {
         workspace: WorkspaceAddress,
@@ -1730,6 +1736,9 @@ impl StartState {
             (
                 Stage::HalfWay(
                     Outcome::CommandNotStarted {
+                        workspace, session, ..
+                    }
+                    | Outcome::CommandNotKnown {
                         workspace, session, ..
                     }
                     | Outcome::AgentNotStarted {
