@@ -176,8 +176,8 @@ pub enum KeptReply {
         id: MessageId,
         by: Writer,
     },
-    /// It came later in the same safehouse, and this build cannot read whether it is a reply, or who wrote the reply. Who wrote it and whose mail
-    /// it is are none when that cannot be read either.
+    /// It came later in the same safehouse, and this build cannot read whether it is a reply, or by whom. What can be read of
+    /// its writer and its holder is there.
     Unreadable {
         id: MessageId,
         by: Option<Writer>,
