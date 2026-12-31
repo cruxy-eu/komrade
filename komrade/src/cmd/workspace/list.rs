@@ -9,6 +9,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::factory::factory_name;
+use crate::cmd::project::none_yet;
 use crate::cmd::workspace::named::project_called;
 use crate::error::CmdError;
 use crate::fmt::session::agent_word;
@@ -59,8 +60,7 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
     let nothing_listed = match &args.factory {
         _ if args.needs_me => "No workspace needs you.".to_owned(),
         Some(factory) => format!("No workspaces of the factory `{factory}` are here."),
-        None => "No workspaces. Declare a project with `komrade project add <name> --dir <path>`."
-            .to_owned(),
+        None => no_workspaces(&daemon.fleet_directory().await?).to_owned(),
     };
     let archived = match (args.archived, args.needs_me) {
         (true, _) => Archived::Shown,
@@ -78,6 +78,14 @@ pub async fn workspace_list(args: WorkspaceListArgs) -> Result<(), CmdError> {
         println!("{line}");
     }
     Ok(())
+}
+
+/// What is said when there is no workspace, and no project in `fleet` to list.
+fn no_workspaces(fleet: &Directory) -> &'static str {
+    match fleet.projects.as_slice() {
+        [] => none_yet(fleet),
+        _ => "No workspaces.",
+    }
 }
 
 /// What `tree` has of the projects that belong to `factory` in `fleet`, named by its name or an alias. A worktree in no
@@ -299,6 +307,12 @@ pub mod tests {
     };
 
     use super::*;
+    use crate::local_daemon::fake::empty_fleet;
+
+    #[test]
+    fn a_fleet_with_nothing_in_it_says_to_declare_a_factory_first() {
+        assert!(no_workspaces(&empty_fleet()).contains("`komrade factory add <name>`"));
+    }
 
     /// The workspace at `address`, with a worktree on a branch of its own.
     pub fn workspace(address: &str) -> Workspace {

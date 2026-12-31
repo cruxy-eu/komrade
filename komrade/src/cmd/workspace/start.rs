@@ -22,7 +22,7 @@ use komrade_workspaces_client::{
 };
 
 use crate::cmd::agent::{AgentArgs, not_started};
-use crate::cmd::project::project_around;
+use crate::cmd::project::{none_yet, project_around};
 use crate::cmd::workspace::list::line;
 use crate::cmd::workspace::named::{Named, directories_of, named, workspaces_of};
 use crate::error::CmdError;
@@ -344,9 +344,7 @@ fn around<'a>(here: &Path, fleet: &'a Directory, tree: &Tree) -> Result<Within<'
 fn no_project_at(here: &Path, fleet: &Directory) -> String {
     let here = here.display();
     if fleet.projects.is_empty() {
-        return format!(
-            "`{here}` is in no project, and there is none. Declare one with `komrade project add <name> --dir <path>`."
-        );
+        return format!("`{here}` is in no project. {}", none_yet(fleet));
     }
     let names: Vec<&str> = fleet.projects.iter().map(|it| it.name.as_str()).collect();
     format!(
@@ -610,6 +608,13 @@ mod tests {
             }],
             ..empty_fleet()
         }
+    }
+
+    #[test]
+    fn where_nothing_is_declared_a_start_says_to_declare_a_factory_first() {
+        let said = no_project_at(Path::new("/work"), &empty_fleet());
+        assert!(said.starts_with("`/work` is in no project. "), "{said}");
+        assert!(said.contains("`komrade factory add <name>`"), "{said}");
     }
 
     fn new(address: &str) -> Proposal {

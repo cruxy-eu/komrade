@@ -240,7 +240,7 @@ fn list(directory: &Directory) -> Vec<String> {
 }
 
 /// What is said when there is no project in `directory`: how I declare one, and a factory for it when there is none.
-fn none_yet(directory: &Directory) -> &'static str {
+pub fn none_yet(directory: &Directory) -> &'static str {
     match directory.factories.as_slice() {
         [] => {
             "No projects, and no factory for one. Declare a factory with `komrade factory add <name>`, and then a \
