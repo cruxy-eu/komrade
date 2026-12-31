@@ -6,13 +6,16 @@
 //! question may say something else.
 
 use std::collections::BTreeSet;
+use std::num::NonZeroU32;
 
 use chrono::{DateTime, SecondsFormat, Utc};
-use komrade_kernel::{ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey};
+use komrade_kernel::{
+    CommitId, ItemNumber, QuestionId, Repository, SessionAddress, SessionId, TicketKey,
+};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Change, Choice, Facts, Given, How, KeptQuestion, Line,
-    OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Reached, Sent, Standing,
-    Undoing,
+    Advice, AgentStart, Asked, Asker, Change, Choice, Code, CodeFrom, CodePath, CodePiece, Facts,
+    Given, How, KeptQuestion, Line, OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef,
+    Reached, Sent, Standing, Undoing,
 };
 use serde::{Deserialize, Serialize};
 
@@ -47,6 +50,9 @@ struct Document {
     asked: KeptAsked,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     facts: Option<KeptFacts>,
+    /// Since version 20.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    code: Vec<KeptPiece>,
     asked_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     sent: Option<KeptSent>,
@@ -165,6 +171,25 @@ struct KeptFacts {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptPiece {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repository: Option<Repository>,
+    path: String,
+    from: KeptFrom,
+    /// The number of the first line.
+    first: NonZeroU32,
+    lines: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum KeptFrom {
+    Commit(CommitId),
+    NotCommitted,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum KeptUndoing {
     CanBeUndone,
@@ -256,6 +281,7 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
         refs,
         asked,
         facts,
+        code,
         asked_at,
     } = question.question();
     let document = Document {
@@ -268,6 +294,7 @@ pub(crate) fn write(question: &KeptQuestion) -> Result<QuestionRow, KeptQuestion
             },
         },
         facts: facts_of(facts),
+        code: code.iter().flat_map(Code::iter).map(piece_of).collect(),
         asked_at: *asked_at,
         sent: sent.map(|Sent { given, at }| KeptSent {
             given: given_of(given),
@@ -332,6 +359,7 @@ pub(crate) fn read(id: QuestionId, row: &QuestionRow) -> Result<KeptQuestion, Ke
         address: document.address,
         asked: Asked::Choice(parts),
         facts: document.facts.map(read_facts).unwrap_or_default(),
+        code: read_code(document.code)?,
         refs: document.refs.into_iter().map(question_ref).collect(),
         asked_at: document.asked_at,
     };
@@ -414,6 +442,37 @@ fn facts_of(facts: &Facts) -> Option<KeptFacts> {
             Undoing::Final => KeptUndoing::Final,
         }),
     })
+}
+
+fn piece_of(piece: &CodePiece) -> KeptPiece {
+    KeptPiece {
+        repository: piece.repository().cloned(),
+        path: piece.path().as_str().to_owned(),
+        from: match piece.from() {
+            CodeFrom::Commit(commit) => KeptFrom::Commit(commit.clone()),
+            CodeFrom::NotCommitted => KeptFrom::NotCommitted,
+        },
+        first: piece.first(),
+        lines: piece.lines().map(str::to_owned).collect(),
+    }
+}
+
+/// `None` when it is about no code.
+fn read_code(pieces: Vec<KeptPiece>) -> Result<Option<Code>, KeptQuestionError> {
+    if pieces.is_empty() {
+        return Ok(None);
+    }
+    let piece = |it: KeptPiece| {
+        let path = CodePath::new(&it.path).map_err(not_a_question)?;
+        let from = match it.from {
+            KeptFrom::Commit(commit) => CodeFrom::Commit(commit),
+            KeptFrom::NotCommitted => CodeFrom::NotCommitted,
+        };
+        let lines = it.lines.iter().map(String::as_str);
+        Ok(CodePiece::new(it.repository, path, from, it.first, lines))
+    };
+    let pieces = pieces.into_iter().map(piece).collect::<Result<_, _>>()?;
+    Code::new(pieces).map(Some).map_err(not_a_question)
 }
 
 fn read_facts(facts: KeptFacts) -> Facts {
@@ -593,6 +652,14 @@ mod tests {
                 at,
             ),
             (r#","sent":{"given":[],"at":"2026-12-29T14:02:11Z"}"#, None),
+            (
+                r#","code":[{"path":"../secret","from":"not-committed","first":1,"lines":["secret"]}]"#,
+                None,
+            ),
+            (
+                r#","code":[{"path":"a.rs","from":"a-secret-place","first":1,"lines":["secret"]}]"#,
+                None,
+            ),
         ] {
             let reason = read_with(rest, over_at).unwrap_err().to_string();
             assert!(!reason.contains("secret"), "{reason}");

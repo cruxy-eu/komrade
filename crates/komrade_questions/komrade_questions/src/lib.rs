@@ -14,6 +14,7 @@
 //! | [`Asker`] | The start of an agent in a session, the helper of it that asks, and when it did. |
 //! | [`Parts`], [`Part`] | What is asked, each part with its answers to choose from. |
 //! | [`Facts`] | What its agent says around it: what waits for it, and whether it can be undone. |
+//! | [`Code`], [`CodePiece`] | The code that it is about, with its lines as they were then. |
 //! | [`Given`], [`PartGiven`] | An answer: numbers, own words or both, for each part. |
 //! | [`Over`], [`How`] | A question that ended, and how. |
 //! | [`Change`] | What I said later in the place of an answer that its agent was told. |
@@ -27,6 +28,7 @@
 mod asked;
 mod asker;
 mod changing;
+mod code;
 mod given;
 mod keeping;
 mod kept;
@@ -44,6 +46,7 @@ pub use asker::{
     StillAsks, WantsToRun,
 };
 pub use changing::{Change, InsteadOf, Reached, Reaches};
+pub use code::{Code, CodeError, CodeFrom, CodePath, CodePathError, CodePiece};
 pub use given::{Given, NotGivenError, OwnWords, OwnWordsError, PartGiven};
 pub use keeping::Keeping;
 pub use kept::{

@@ -20,6 +20,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 | **Standing** | Whether its agent [stands still](#who-works-on-while-it-asks) until it has the answer, as in a dialog, or works on. |
 | **Parts** | 1 to 8, each with a text, a title, what is good to know for it, the answers to choose from with what each leads to, the one that the agent recommends and why, or that it recommends none and why, and whether I pick one or several. |
 | **Facts** | What waits for the answer, what happens when I say nothing, and whether what I decide can be undone. Each is there when its agent said it, and is its word alone. A dialog says none of them. |
+| **Code** | [The lines that it is about](#the-code-it-is-about), as they were then. It is optional, and a dialog has none. |
 | **Asked at** | When it was asked first, as its asker says. A daemon that restarted shows its true age, and the list has the oldest first. |
 | **Refs** | What it is about besides its workspace, all of it optional: pull requests, and a ticket. |
 | **Answered where** | Here, or in its terminal alone. |
@@ -30,7 +31,7 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
 - **An answer travels as numbers, as words of my own, or both, for each part.**
   Whoever asked makes labels of the numbers.
 - What an agent wrote is cleaned before it is kept, and is only ever shown.
-- No log, no event and no `Debug` says what was asked or answered.
+- No log, no event and no `Debug` says what was asked or answered, nor a line of the code.
 
 ### What it refers to
 
@@ -46,6 +47,19 @@ That a hook is silent, that a daemon restarted, and that a session cannot be rea
   It is kept as it was typed, stands next to the pull requests, and is looked up nowhere.
   Nothing in komrade links a workspace to one, so a question of a dialog has none.
 - A client shows nothing for a kind that it does not know.
+
+### The code it is about
+
+- **It is 1 to 4 pieces**, each with the lines that follow one another in one file, the number of the first, the path of the file from the root of its repository, and the repository when that has a remote.
+- **The lines themselves are part of the question.**
+  They are values as [the refs](#what-it-refers-to) are: they stay when the branch moves on, the workspace is gone or the clone is deleted, and the decision log has them for good.
+- **Each piece says where its lines were read**: at a commit, which it names, or on the disk, where the file was not as in the last commit.
+- **All pieces together have at most 200 lines and 16 KiB** (*Assumed*, as the 4 pieces are).
+  More is refused, with how much it may be, and nothing is cut.
+- What is cleaned out of a text is cleaned out of a line too, but its tabs and its indent stay, and it stays one line.
+- **The same question that is asked again keeps its first lines.**
+  A file on the disk may have changed by then, and that makes it no other question.
+- Its lines are the word of its agent, as all of it is, and nobody compares them with the repository.
 
 ## The states
 

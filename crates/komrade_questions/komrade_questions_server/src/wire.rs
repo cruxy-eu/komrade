@@ -320,6 +320,7 @@ pub(crate) fn ask(
         address,
         asked: core::Asked::Choice(parts),
         facts: core_facts(&ask.facts)?,
+        code: None,
         asked_at: ask.asked_at,
         answered: match ask.answered {
             api::AnsweredWhere::Here => core::AnsweredWhere::Here,

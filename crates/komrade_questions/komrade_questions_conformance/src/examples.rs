@@ -1,10 +1,12 @@
 //! One example or more of everything that a question that is kept can hold.
 
-use komrade_kernel::{ItemNumber, TicketKey};
+use std::num::NonZeroU32;
+
+use komrade_kernel::{CommitId, ItemNumber, TicketKey};
 use komrade_questions::{
-    Advice, AgentStart, Asked, Asker, Change, Choice, Facts, Given, How, KeptQuestion,
-    KeptQuestionError, OwnWords, Part, PartGiven, Parts, Pick, Question, QuestionRef, Reached,
-    Sent, Standing, Undoing,
+    Advice, AgentStart, Asked, Asker, Change, Choice, Code, CodeFrom, CodePath, CodePiece, Facts,
+    Given, How, KeptQuestion, KeptQuestionError, OwnWords, Part, PartGiven, Parts, Pick, Question,
+    QuestionRef, Reached, Sent, Standing, Undoing,
 };
 
 use crate::{first_moment, later, named};
@@ -56,6 +58,7 @@ fn whole(character: char) -> Question {
             Some("I take red."),
             Some(Undoing::Final),
         ),
+        code: Some(Code::new(code()).expect("code")),
         asked_at: first_moment(),
     }
 }
@@ -71,6 +74,32 @@ fn refs() -> Vec<QuestionRef> {
         number: ItemNumber::new(13).expect("a number"),
     };
     vec![QuestionRef::Ticket { key: ticket }, pull_request]
+}
+
+/// A piece of each kind. It does not compile while there is a kind without one.
+fn code() -> Vec<CodePiece> {
+    let _has_an_example = |it: &CodeFrom| match it {
+        CodeFrom::Commit(_) | CodeFrom::NotCommitted => (),
+    };
+    let path = |path| CodePath::new(path).expect("a path");
+    let line = |number| NonZeroU32::new(number).expect("a line");
+    let commit = CommitId::new(&"4f2c1e9a".repeat(5)).expect("a commit");
+    vec![
+        CodePiece::new(
+            Some("github.com/acme/widgets".parse().expect("a repository")),
+            path("src/colour.rs"),
+            CodeFrom::Commit(commit),
+            line(88),
+            ["fn colour() -> &'static str {", "\t\"grey\"", "", "}"],
+        ),
+        CodePiece::new(
+            None,
+            path("notes/my colours.md"),
+            CodeFrom::NotCommitted,
+            line(1),
+            ["Grey."],
+        ),
+    ]
 }
 
 /// A question of a free session, with nothing that may be left out.
@@ -92,6 +121,7 @@ pub(crate) fn bare(character: char) -> Question {
         refs: Vec::new(),
         asked: Asked::Choice(Parts::new(vec![part]).expect("a question")),
         facts: Facts::default(),
+        code: None,
         asked_at: first_moment(),
     }
 }
