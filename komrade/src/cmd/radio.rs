@@ -2015,14 +2015,28 @@ mod tests {
             let _daemon = mail_among(&socket, &MemoryMailStore::new(), known);
             let (agent, _) = both_at(&socket);
             let said = RefCell::new(Vec::new());
-            let say = |what: &str| said.borrow_mut().push(what.to_owned());
-            // Longer than the daemon lets one wait take, so it is asked more than once.
-            let until = Until::after(Some(Duration::from_millis(500)));
-
+            let is_said = tokio::sync::Notify::new();
+            let say = |what: &str| {
+                said.borrow_mut().push(what.to_owned());
+                is_said.notify_one();
+            };
             let check = check();
-            let waited = soon(agent.check_until(&check, Patience::Tries, until, &say)).await;
 
-            assert_eq!(heard(&waited.unwrap()), Heard::NothingInTime);
+            // Longer than the daemon lets one wait take, so it is asked more than once after it was said.
+            let goes_on = async {
+                is_said.notified().await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            };
+            let waits = agent.check_until(&check, Patience::Tries, Until::ItIsThere, &say);
+            tokio::select! {
+                came = waits => panic!("no mail comes: {:?}", came.map(|it| heard(&it))),
+                () = soon(goes_on) => {}
+            }
+            let until = Until::after(Some(Duration::from_millis(10)));
+            let in_vain = agent.check_until(&check, Patience::Tries, until, &|_| ());
+            let in_vain = soon(in_vain).await.unwrap();
+
+            assert_eq!(heard(&in_vain), Heard::NothingInTime);
             let said = said.into_inner();
             assert_eq!(said.len(), 1, "{said:?}");
             assert!(said[0].contains("the disk is away"), "{said:?}");

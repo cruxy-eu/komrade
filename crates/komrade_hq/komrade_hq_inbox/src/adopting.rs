@@ -15,8 +15,10 @@ pub enum AdoptionOutcome {
     Adopted,
     /// It is a workspace, and the daemon warns of something that is not done yet.
     AdoptedWithWarning { warning: String },
-    /// It is what it was. `reason` is why, in the words of the daemon, or why the daemon did not say.
+    /// It is what it was. `reason` is why, in the words of the daemon, or why the daemon was not asked.
     Refused { reason: String },
+    /// No answer came, so it may be a workspace, or become one still.
+    NotKnown { reason: String },
     /// It is what it was, because its name is taken, which `reason` says in the words of the daemon: another name can
     /// be chosen on the command line.
     NameTaken { reason: String },
@@ -49,7 +51,7 @@ pub(crate) struct Adoptions {
     asked: BTreeMap<String, Asked>,
     /// The row that is selected once it is a workspace: the one I chose last, unless I selected another since.
     to_select: Option<String>,
-    /// The rows of the worktrees whose refusal is said in a toast.
+    /// The rows of the worktrees of which a toast says that they were not adopted, or that nobody knows.
     refused: BTreeSet<String>,
 }
 
@@ -123,6 +125,9 @@ impl Adoptions {
                 &asked.worktree,
                 reason,
             )),
+            AdoptionOutcome::NotKnown { reason } => {
+                Some(words::may_be_adopted(subject(row), &asked.worktree, reason))
+            }
             AdoptionOutcome::NameTaken { reason } => Some(words::name_taken(
                 subject(row),
                 &asked.worktree,

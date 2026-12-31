@@ -420,6 +420,7 @@ fn files(
             head: head.to_string(),
             reason: match error {
                 FetchError::Unreachable => api::FetchFailure::Unreachable,
+                FetchError::NoLogin => api::FetchFailure::NoLogin,
                 FetchError::RefNotFound => api::FetchFailure::RefNotFound,
                 FetchError::HeadNotFound => api::FetchFailure::HeadNotFound,
                 FetchError::NotConfigured => api::FetchFailure::NotConfigured,

@@ -242,9 +242,13 @@ pub trait Clones: Send + Sync {
 /// Why a head is not in review's clone. What the clone held stays as it was.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FetchError {
-    /// The address did not answer: there is no network, the forge is down, or it let nobody in.
+    /// The address did not answer: there is no network, the forge is down, or it does not let git read the repository
+    /// and did not say that it wants a login.
     #[error("the repository cannot be reached to fetch from")]
     Unreachable,
+    /// The forge wants a login over HTTPS, and git has none that it takes.
+    #[error("the forge wants a login, and git has none that it takes")]
+    NoLogin,
     /// The forge answered, and no longer has the ref of the head or the base branch:
     /// the pull request or its base is gone.
     #[error("the ref to fetch is not there")]
@@ -271,7 +275,8 @@ pub enum FetchError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReadError {
     /// The clone does not hold a commit that was asked for: an end of the range, or the head of the file. It was never
-    /// fetched, or the clone was deleted since.
+    /// fetched, or the clone was deleted since, or this read found it spoiled and put it aside. A fetch brings it, so whoever
+    /// fetched just before may do so once more.
     #[error("the commits are not in review's clone")]
     NotFetched,
     /// The clone holds them, and could not be read.

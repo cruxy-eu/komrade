@@ -30,7 +30,7 @@ fn failed(error: impl ToString) -> SessionWindowError {
 fn is_gone(error: &ConnectError) -> bool {
     match error {
         ConnectError::NotFound => true,
-        ConnectError::NotListed { .. } => false,
+        ConnectError::NotListed { .. } | ConnectError::NotInstalled { .. } => false,
     }
 }
 

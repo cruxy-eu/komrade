@@ -204,6 +204,17 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   It does not do that when I set a mark: undo sets the one from before again.
   While a mark or a review log of the repository is there and cannot be read, all its heads stay.
   What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
+- **A clone that a power cut spoiled is put aside, and fetched anew.**
+  Nothing waits for the disk after a fetch, so a cut can leave a file of the clone empty or short, or a lock that nobody holds.
+  When something fails in a clone, komrade reads all of it, once in each run of the daemon, also when that did not tell what is wrong.
+  It is spoiled only when every file can be read and their bytes are wrong.
+  That git refuses the clone is no proof alone: it may have run out of files.
+  While a fetch that took too long still writes in the clone, komrade does not look: a lock there may be held.
+  A disk that is away or full, a right that is missing, and a forge that does not answer say nothing of the clone, and leave it where it is.
+  A spoiled clone gets another name next to the new one, `komrade.spoiled`, and the log of the daemon says so and why.
+  komrade never deletes it, and never reads it again.
+  Marks, reviews and comments are in the archive, and stay.
+  A head that only the old clone had is gone, and a seen mark that names it says that [review's clone lost what I saw](reviewing.md#seen-mark).
 - **A clone gets in to its forge as it is told to**, for each forge by its host.
   As the user: with my own git configuration as it is, its credential helpers, its rewritten URLs and its ssh.
   komrade adds only that none of them asks for anything, and that ssh ends.
@@ -212,7 +223,7 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
 - **A fetch asks for nothing**: no password, no passphrase and no host, neither in a terminal nor in a window.
   Review also fetches while nobody looks, and a question would hold the clone until somebody finds it.
-  An address that wants a password that the clone was not given is unreachable, and says so in the place of the files.
+  An address that wants a password that the clone was not given says so in the place of the files.
   What a program of mine asks by itself, such as the agent that holds my ssh key, is not in komrade's hands.
 - **A fetch ends.**
   ssh gives up on a connection on which the other side is silent for a minute, as after my Mac slept.
@@ -226,7 +237,8 @@ A fetch fails in the ways that review says something about:
 
 | Why | Means |
 |---|---|
-| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. Or it did not send everything in time. |
+| Unreachable | The forge cannot be reached, or does not let git read this repository: no network, the forge is down, or the login of git has no rights there, which a forge may answer as if it had no such repository. Or it did not send everything in time. |
+| No login | The forge wants a login over HTTPS, and git has none that it takes. A forge may say so of a repository that it does not have, too. Over ssh this is not told apart, and counts as unreachable. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
 | Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
