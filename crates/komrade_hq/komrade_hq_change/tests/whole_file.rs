@@ -632,6 +632,61 @@ fn a_file_that_i_opened_long_ago_is_read_again_when_i_come_back() {
 }
 
 #[test]
+fn a_file_that_no_daemon_reads_again_says_nothing_and_is_read_once_one_is_back() {
+    let on = |branch: usize| ChangeRef {
+        branch: format!("feature/{branch}"),
+        ..change_of()
+    };
+    let show = |change: &mut ChangeState, branch: usize| {
+        change.handle(ChangeInput::Show {
+            subject: Subject::one(RowId::new(format!("worktree:/work/{branch}")), on(branch)),
+            by: SelectedBy::Me,
+        })
+    };
+    let says = |change: &mut ChangeState, branch: usize| {
+        change.handle(ChangeInput::Content {
+            change: on(branch),
+            message: Box::new(message(PATCH, "1111")),
+        })
+    };
+    let reads = |change: &mut ChangeState, branch: usize, read| {
+        change.handle(ChangeInput::FileRead {
+            change: on(branch),
+            head: "1111".to_owned(),
+            path: FilePath::new(NOTES),
+            read,
+        })
+    };
+    let asks = |events: &[ChangeEvent]| {
+        let asks = |event: &&ChangeEvent| matches!(event, ChangeEvent::WholeFileAsked { .. });
+        events.iter().filter(asks).count()
+    };
+    let mut change = one_file();
+    for branch in 0..18 {
+        show(&mut change, branch);
+        says(&mut change, branch);
+        go_to(&mut change, NOTES);
+        command(&mut change, ChangeCommand::ToggleWhole);
+        reads(&mut change, branch, Ok(text()));
+    }
+    assert_eq!(asks(&show(&mut change, 0)), 1);
+
+    let reason = "no daemon answers".to_owned();
+    let events = reads(&mut change, 0, Err(NotRead::NotAnswered { reason }));
+    assert_eq!(events, [], "I asked for nothing");
+    assert_eq!(
+        asks(&show(&mut change, 0)),
+        0,
+        "it is not asked over and over"
+    );
+
+    assert_eq!(asks(&says(&mut change, 0)), 1);
+    reads(&mut change, 0, Ok(text()));
+    go_to(&mut change, NOTES);
+    assert_eq!(extent(&change), Extent::Whole);
+}
+
+#[test]
 fn a_replaced_line_at_the_top_stays_there_in_two_columns() {
     // Two columns have one row less above it, as they show the hunk before in one row less.
     let patch = PATCH.replace(

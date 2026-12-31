@@ -727,9 +727,10 @@ impl InboxState {
     }
 
     /// What the palette has of the inbox on `page` next to its commands: every workspace, session and pull request,
-    /// its lines of Display options, or the worktrees of one project to adopt.
-    pub fn offers(&self, page: &Page) -> Vec<Offer<InboxCommand>> {
-        offers::offers(self, page)
+    /// its lines of Display options, or the worktrees of one project to adopt. Ages count until `now`: the streams may have
+    /// said nothing for long.
+    pub fn offers(&self, page: &Page, now: Timestamp) -> Vec<Offer<InboxCommand>> {
+        offers::offers(self, page, now)
     }
 
     /// What a line of the palette says of the session `id`: what runs in it, and how it stands, in a word.
@@ -778,11 +779,6 @@ impl InboxState {
     /// Display options, as they are now.
     pub fn display(&self) -> DisplayOptions {
         self.display
-    }
-
-    /// The moment of the last input.
-    pub(crate) fn now(&self) -> Timestamp {
-        self.now
     }
 
     pub(crate) fn adoptions(&self) -> &Adoptions {

@@ -1411,6 +1411,30 @@ fn typed(hq: &mut Hq, query: &str) {
     assert_eq!(hq.handle(Input::Command(search), morning()), []);
 }
 
+#[test]
+fn the_ages_in_the_palette_count_until_now_when_the_streams_said_nothing_since() {
+    let mut hq = over_the_fixtures();
+    let mut ages = |now| {
+        let toggle = Command::Shell(ShellCommand::Open(Page::EVERYTHING));
+        hq.handle(Input::Command(toggle.clone()), now);
+        let lines = palette(&hq).lines.iter();
+        let places = lines.filter(|line| line.under == "Workspaces");
+        let ages = places.map(|line| line.right.clone());
+        // One that nothing changed has none.
+        let ages: Vec<String> = ages.filter(|age| !age.is_empty()).collect();
+        hq.handle(Input::Command(toggle), now);
+        ages
+    };
+    // The fixtures are from the day before.
+    let evening: Timestamp = "2026-12-01T18:00:00Z".parse().unwrap();
+    let before = ages(evening);
+    let after = ages(evening + TimeDelta::days(1));
+    assert!(!before.is_empty() && before.len() == after.len());
+    for (before, after) in before.iter().zip(&after) {
+        assert_ne!(before, after);
+    }
+}
+
 /// The workspace that the window shows.
 fn open(hq: &Hq) -> RowId {
     let open = hq.view().inbox.open.clone();

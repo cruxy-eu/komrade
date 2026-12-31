@@ -1267,7 +1267,7 @@ impl Hq {
         }
         let answers = self.questions.answers_to_take_back();
         self.history.answers_are(answers);
-        self.show_the_palette();
+        self.show_the_palette(now);
         // I may be at a session again, where a second one would be typed.
         if enters && self.shell.front() == Screen::Workspace {
             self.enter_rests_until = Some(now + ENTER_RESTS_FOR);
@@ -1578,9 +1578,9 @@ impl Hq {
     }
 
     /// Works out what the window shows of the palette, over everything that its page has now.
-    fn show_the_palette(&mut self) {
+    fn show_the_palette(&mut self, now: Timestamp) {
         let offers = match self.shell.over() {
-            Over::Palette(palette) => self.offers(palette.page(), palette.query()),
+            Over::Palette(palette) => self.offers(palette.page(), palette.query(), now),
             Over::Nothing | Over::SessionMenu(_) | Over::Keys | Over::Factories | Over::Dialog => {
                 self.palette = None;
                 return;
@@ -1594,8 +1594,8 @@ impl Hq {
 
     /// What the shell and every feature offer on `page`, with the places that I opened last on top while I typed
     /// nothing.
-    fn offers(&self, page: &Page, query: &str) -> Vec<Offer<Command>> {
-        let of_the_inbox = self.inbox.offers(page).into_iter();
+    fn offers(&self, page: &Page, query: &str, now: Timestamp) -> Vec<Offer<Command>> {
+        let of_the_inbox = self.inbox.offers(page, now).into_iter();
         let of_the_change = self.change.offers(page).into_iter();
         let mut places: Vec<Offer<Command>> = of_the_inbox
             .map(|offer| offer.map(Command::Inbox))
