@@ -1,3 +1,4 @@
+mod came_up;
 mod fleet;
 mod mail;
 mod review;
@@ -27,8 +28,10 @@ use komrade_session::{Session, SessionStores, SessionsEvent};
 use komrade_session_files::{LeftSessions, read_left_in};
 use komrade_store_sqlite::{SqliteStore, StoreError};
 use komrade_workspaces_git::GitCheckouts;
+use tokio::runtime::Handle;
 use tokio::sync::mpsc;
 
+use crate::cmd::daemon::came_up::CameUp;
 use crate::cmd::daemon::fleet::{FALLBACK_MACHINE, FleetParts};
 use crate::cmd::daemon::mail::MailParts;
 use crate::cmd::daemon::workspaces::WorkspacesParts;
@@ -104,7 +107,7 @@ pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     // Installing waits for an earlier service to go away.
     let definition = tokio::task::block_in_place(|| manager.install(&service))
         .or_raise(|| CmdError::failed("Failed to install the daemon service"))?;
-    println!("Installed and started the komrade daemon service.");
+    println!("Installed the komrade daemon service.");
     println!("  definition: {}", definition.display());
     println!(
         "  runs:       {} {}",
@@ -117,6 +120,12 @@ pub fn daemon_install(args: DaemonArgs) -> Result<(), CmdError> {
     if let Some(ends) = ends_with_my_login(manager.lingering()) {
         println!("\n{ends}");
     }
+    let socket = args.socket.unwrap_or_else(|| dirs.socket("daemon"));
+    let service_runs = || manager.process(ServiceKind::Daemon);
+    let came_up = CameUp::on(&socket, service_runs);
+    let came_up = tokio::task::block_in_place(|| Handle::current().block_on(came_up));
+    came_up.said(&socket)?;
+    println!("\nThe daemon runs, and answers on {}.", socket.display());
     Ok(())
 }
 

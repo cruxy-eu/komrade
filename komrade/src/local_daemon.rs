@@ -33,6 +33,19 @@ pub fn daemon_socket(socket: Option<PathBuf>) -> Result<PathBuf, CmdError> {
         .ok_or_raise(|| CmdError::failed("No location for the daemon socket; pass --socket"))
 }
 
+/// Where a daemon that runs as a service says why it ended.
+pub fn where_its_log_is() -> String {
+    if cfg!(target_os = "macos") {
+        let log = KomradeDirs::from_env().map(|dirs| dirs.log("daemon"));
+        let log = log.map_or_else(
+            |_| "`daemon.log`".to_owned(),
+            |it| format!("`{}`", it.display()),
+        );
+        return format!("its log says in {log}");
+    }
+    "its log says with `journalctl --user -u komrade`".to_owned()
+}
+
 /// That no daemon listens on `socket`, in words.
 fn no_daemon(socket: &Path) -> CmdError {
     CmdError::failed(format!(

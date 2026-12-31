@@ -253,6 +253,23 @@ impl ServiceManager {
         }
     }
 
+    /// The process that the service of `kind` runs as now, or `None` while it does not run.
+    pub fn process(&self, kind: ServiceKind) -> Option<u32> {
+        match self {
+            Self::Launchd { uid, .. } => {
+                let target = Self::launchd_target(uid, kind);
+                named_number(&Self::said("launchctl", &["print", &target])?, "pid")
+            }
+            Self::Systemd { .. } => {
+                let unit = kind.systemd_unit();
+                let asked = ["--user", "show", "--property=MainPID", unit];
+                named_number(&Self::said("systemctl", &asked)?, "MainPID")
+            }
+        }
+        // systemd names the process 0 while none runs.
+        .filter(|process| *process != 0)
+    }
+
     /// Write the definition of `service` and start it, replacing a service
     /// installed before. Returns the definition's path.
     pub fn install(&self, service: &Service) -> Result<PathBuf, ServiceError> {
@@ -421,6 +438,13 @@ impl ServiceManager {
     }
 }
 
+/// The number that `text` gives `name` on a line of its own, as `MainPID=31` or `pid = 31`.
+fn named_number(text: &str, name: &str) -> Option<u32> {
+    let mut lines = text.lines().filter_map(|line| line.split_once('='));
+    let (_, number) = lines.find(|(named, _)| named.trim() == name)?;
+    number.trim().parse().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +475,14 @@ mod tests {
             uid: "501".to_string(),
         };
         assert_eq!(launchd.lingering(), Lingering::NotKnown);
+    }
+
+    #[test]
+    fn the_process_of_a_service_is_read_from_what_either_manager_prints() {
+        let launchd = "gui/501/eu.cruxy.komrade.daemon = {\n\tactive count = 1\n\tpid = 31\n}\n";
+        assert_eq!(named_number(launchd, "pid"), Some(31));
+        assert_eq!(named_number("MainPID=31\n", "MainPID"), Some(31));
+        assert_eq!(named_number("", "MainPID"), None);
     }
 
     #[test]
