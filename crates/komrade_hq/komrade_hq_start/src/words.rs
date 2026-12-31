@@ -178,7 +178,7 @@ pub(crate) fn none_found(error: &StartWorkspaceError) -> NoneFound {
         }
         StartWorkspaceError::NotLookedUp { number, reason } => (
             format!("#{number} cannot be looked up"),
-            "GitHub does not answer. Names and branches still work.".to_owned(),
+            "Names and branches still work.".to_owned(),
             Some(sentence(reason)),
         ),
         StartWorkspaceError::ForgeSwitchedOff { number, host } => (
@@ -589,6 +589,16 @@ pub(crate) fn not_answered(reason: &str, not_told: Option<&NotTold>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_that_is_not_looked_up_says_only_the_reason_that_is_known() {
+        let none = none_found(&StartWorkspaceError::NotLookedUp {
+            number: komrade_kernel::ItemNumber::new(13).expect("a number"),
+            reason: "not signed in to the forge".to_owned(),
+        });
+        assert_eq!(none.under, "Names and branches still work.");
+        assert_eq!(none.why.as_deref(), Some("Not signed in to the forge."));
+    }
 
     #[test]
     fn a_reason_starts_as_a_sentence_does() {

@@ -19,14 +19,15 @@ pub trait GitClone: Debug {
     /// Fetches `refs` from the repository at `address`, with every commit they reach and no tag.
     ///
     /// It asks for nothing, neither in a terminal nor in a window: an address that wants a password that the access of the
-    /// clone does not give is unreachable.
+    /// clone does not give is not fetched from.
     /// It ends within `limit`, also when the other side is silent. What it started then may still run for a while, and
     /// brings nothing any more.
     ///
     /// # Errors
     ///
     /// [`FetchError::NotConfigured`] when the clone is to use komrade's own access and there is none,
-    /// [`FetchError::Unreachable`] when the address does not answer,
+    /// [`FetchError::Unreachable`] when the address does not answer, or does not let the clone read the repository,
+    /// [`FetchError::NoLogin`] when it wants a login over HTTP that there is not,
     /// [`FetchError::RefNotFound`] when it answers and lacks one of the refs,
     /// [`FetchError::TookTooLong`] when it did not send everything within `limit`,
     /// and [`FetchError::Failed`] when the clone could not be made, or could not take what was sent.
@@ -243,9 +244,14 @@ pub enum GitCloneError {
 /// Why a fetch brought nothing into a bare clone.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum FetchError {
-    /// The address did not answer: there is no network, it names no repository, or it let nobody in.
+    /// The address did not answer: there is no network, it names no repository, or it does not let the clone read it
+    /// and did not say that it wants a login.
     #[error("`{address}` cannot be reached")]
     Unreachable { address: String },
+    /// The address answered over HTTP that it wants a login, and there is none, or it does not take the one that there
+    /// is. Some forges say so of a repository that they do not have, too.
+    #[error("`{address}` wants a login, and there is none that it takes")]
+    NoLogin { address: String },
     /// The remote answered, and has no such ref.
     #[error("`{address}` has no ref `{reference}`")]
     RefNotFound { address: String, reference: String },

@@ -1083,12 +1083,16 @@ pub(crate) mod tests {
             panic!("the stream starts with a snapshot");
         };
         let mut inbox = snapshot.state;
-        while !done(&inbox) {
-            let StreamMessage::Change(change) = stream.next().await.unwrap() else {
-                panic!("only changes follow the snapshot");
-            };
-            inbox.apply(change.change);
-        }
+        let becomes_so = async {
+            while !done(&inbox) {
+                let StreamMessage::Change(change) = stream.next().await.unwrap() else {
+                    panic!("only changes follow the snapshot");
+                };
+                inbox.apply(change.change);
+            }
+        };
+        let in_time = tokio::time::timeout(LONG_ENOUGH, becomes_so).await;
+        in_time.expect("the inbox comes to what the test waits for");
         inbox
     }
 
@@ -2580,9 +2584,21 @@ pub(crate) mod tests {
             let next = take(Moment::ToolBoundary, turn * 10 + 5);
             mail.take_delivery(&next).await.unwrap().unwrap();
 
-            let list = questions.snapshot().await.unwrap().state;
-            let over = list.over(&question).expect("it went as mail");
-            instead_of = over.last_answer().map(|it| it.at);
+            // The agent may be woken before the questions hear that the letter went.
+            let went = async {
+                loop {
+                    let list = questions.snapshot().await.unwrap().state;
+                    if let Some(over) = list.over(&question)
+                        && let Some(last) = over.last_answer()
+                        && Some(last.at) != instead_of
+                    {
+                        break last.at;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                }
+            };
+            let went = tokio::time::timeout(LONG_ENOUGH, went).await;
+            instead_of = Some(went.expect("it went as mail"));
         }
 
         let [first, changed] = told.as_slice() else {

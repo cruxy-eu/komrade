@@ -75,7 +75,7 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
         },
         Missing::NoPullRequest => (
             "No pull request",
-            "No forge knows a pull request of this branch, and no checkout says which commit it is at.",
+            "No pull request of this branch is known, and no checkout says which commit it is at.",
         ),
         Missing::NoBase => (
             "Nothing to compare with",
@@ -341,7 +341,10 @@ pub fn side_note(note: &SideNote) -> String {
 fn unavailable(why: FetchFailure) -> &'static str {
     match why {
         FetchFailure::Unreachable => {
-            "Its commits cannot be fetched: its forge cannot be reached. A refresh tries again."
+            "Its commits cannot be fetched: its forge cannot be reached, or does not let git read this repository. A refresh tries again."
+        }
+        FetchFailure::NoLogin => {
+            "Its commits cannot be fetched: its forge wants a login over HTTPS, and git has none that it takes. A refresh tries again."
         }
         FetchFailure::RefNotFound => {
             "Its commits cannot be fetched: its forge no longer has its pull request, or the branch it merges into."
@@ -937,6 +940,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_commits_that_want_a_login_of_git_say_so() {
+        let wants_a_login = |why| unavailable(why).contains("login");
+        assert!(wants_a_login(FetchFailure::NoLogin));
+        assert!(!wants_a_login(FetchFailure::Unreachable));
+        // A forge that answers git with a 404 was reached.
+        assert!(
+            unavailable(FetchFailure::Unreachable)
+                .contains("does not let git read this repository")
+        );
+    }
+
+    #[test]
     fn the_header_of_a_hunk_is_written_as_a_patch_writes_it_and_once_for_each_side() {
         let in_a_function = HunkView {
             old: LineRange {
@@ -1119,6 +1134,7 @@ mod tests {
     fn commits_that_cannot_be_fetched_say_why_each_in_its_own_words() {
         let reasons = [
             FetchFailure::Unreachable,
+            FetchFailure::NoLogin,
             FetchFailure::RefNotFound,
             FetchFailure::HeadNotFound,
             FetchFailure::NotConfigured,

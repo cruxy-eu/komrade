@@ -16,9 +16,11 @@ use komrade_sessions_api::{Agent, AgentState, BlockedOn, TerminalState};
 use komrade_workspaces_api::{LeftBehind, NestedWork, SessionThere, ToGiveUp};
 
 use crate::arrange::{ChangedIn, Show};
-use crate::asked::Asked;
+use crate::asked::{Asked, GITHUB};
+use crate::commands::caps_of;
 use crate::ending::{Answer, Because, Came, Held, Stage, WorkspaceEnd};
 use crate::signs::Sign;
+use crate::state::InboxCommand;
 use crate::tiles::Under;
 use crate::view::{Empty, LeftOut, NotAdoptedView, SearchView, UnderView};
 
@@ -40,6 +42,9 @@ pub fn source(source: &Source, now: Timestamp, zone: Zone) -> String {
         SourceStatus::Old { since, error } => {
             let since = at(since);
             match error {
+                ForgeError::NotSignedIn if source.id == GITHUB => {
+                    format!("{title} · not signed in since {since}: `gh auth login` does it")
+                }
                 ForgeError::NotSignedIn => format!("{title} · not signed in since {since}"),
                 ForgeError::SwitchedOff => format!("{title} · switched off, as of {since}"),
                 ForgeError::AskedToWait { until } => {
@@ -199,18 +204,35 @@ pub(crate) fn not_adopted_because(about: ToastSubject, worktree: &str, reason: &
     }
 }
 
-/// What is said when `repository` was not added to `workspace`, for this `reason`.
-pub(crate) fn not_added_because(
+/// What is said when nobody knows whether `worktree` was adopted, for this `reason`.
+pub(crate) fn may_be_adopted(about: ToastSubject, worktree: &str, reason: &str) -> Toast {
+    Toast {
+        title: format!("It is not known whether {worktree} was adopted"),
+        ..not_adopted_because(about, worktree, reason)
+    }
+}
+
+/// What is said when `repository` was not added to `workspace`, or when nobody knows whether it was.
+pub(crate) fn was_not_added(
     about: ToastSubject,
     repository: &str,
-    workspace: &str,
-    reason: &str,
+    workspace: &WorkspaceAddress,
+    failure: Failure,
 ) -> Toast {
+    let (title, reason) = match failure {
+        Failure::NotDone { reason } => {
+            (format!("{repository} was not added to {workspace}"), reason)
+        }
+        Failure::NotKnown { reason } => (
+            format!("It is not known whether {repository} was added to {workspace}"),
+            reason,
+        ),
+    };
     Toast {
         about,
         tone: ToastTone::Failed,
-        title: format!("{repository} was not added to {workspace}"),
-        reason: reason.to_owned(),
+        title,
+        reason,
         button: None,
     }
 }
@@ -630,6 +652,23 @@ pub fn empty(empty: Empty, search: Option<&SearchView>) -> &'static str {
     }
 }
 
+/// What stands below that no workspace is known, while the list names `sources`. GitHub is never why: it knows of none.
+pub fn why_no_row(sources: &[Source]) -> String {
+    let mut of_rows = sources.iter().filter(|it| it.id != GITHUB).peekable();
+    if of_rows.peek().is_none() {
+        return String::new();
+    }
+    match of_rows.all(is_current) {
+        // The dialog says what a project is, when none is declared.
+        true => format!("Press {} to start one.", caps_of(&InboxCommand::StartWork)),
+        false => "The sources below say why.".to_owned(),
+    }
+}
+
+fn is_current(source: &Source) -> bool {
+    matches!(source.status, SourceStatus::Current { .. })
+}
+
 /// The last line of the list: `17 not shown: no change in the last week · 4 unread`.
 pub fn left_out(left_out: LeftOut) -> String {
     let window = changed_in(left_out.changed_in).to_lowercase();
@@ -664,12 +703,56 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_list_sends_me_to_its_sources_only_when_one_of_them_says_why() {
+        let current = || {
+            forge(SourceStatus::Current {
+                at: at("2026-01-02T09:00:00Z"),
+            })
+        };
+        let waiting = forge(SourceStatus::Waiting);
+
+        assert_eq!(why_no_row(&[]), "");
+        assert_eq!(
+            why_no_row(&[current(), waiting]),
+            "The sources below say why."
+        );
+        assert_eq!(why_no_row(&[current()]), "Press N to start one.");
+        for error in [ForgeError::NotSignedIn, ForgeError::SwitchedOff] {
+            let github = Source {
+                id: "github.com".to_owned(),
+                title: "GitHub".to_owned(),
+                status: SourceStatus::Old {
+                    since: at("2026-01-02T09:00:00Z"),
+                    error,
+                },
+            };
+            assert_eq!(
+                why_no_row(&[github, current()]),
+                "Press N to start one.",
+                "GitHub knows of no workspace"
+            );
+        }
+    }
+
+    #[test]
     fn a_source_says_how_current_it_is() {
         let now = at("2026-01-02T12:00:00Z");
         let nine = at("2026-01-02T09:00:00Z");
         let line = |status| source(&forge(status), now, utc());
 
         assert_eq!(line(SourceStatus::Waiting), "A forge · nothing yet");
+        let github = Source {
+            id: "github.com".to_owned(),
+            title: "GitHub".to_owned(),
+            status: SourceStatus::Old {
+                since: nine,
+                error: ForgeError::NotSignedIn,
+            },
+        };
+        assert_eq!(
+            source(&github, now, utc()),
+            "GitHub · not signed in since 09:00: `gh auth login` does it"
+        );
         assert_eq!(
             line(SourceStatus::Current { at: nine }),
             "A forge · as of 09:00"

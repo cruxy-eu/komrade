@@ -3479,6 +3479,21 @@ fn refused(inbox: &mut InboxState, reason: &str) -> Toast {
 }
 
 #[test]
+fn that_nobody_knows_whether_a_worktree_was_adopted_is_over_once_it_is_a_workspace() {
+    let mut inbox = adopting();
+    let reason = "the daemon gave no answer".to_owned();
+    let toast = said(answered(&mut inbox, AdoptionOutcome::NotKnown { reason }));
+    let title = "It is not known whether 0.19/fix_retry was adopted";
+    assert_eq!(toast.title, title);
+
+    let events = stated_as_adopted(&mut inbox);
+    assert!(
+        events.contains(&InboxEvent::Unsay(toast.about)),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_refusal_is_said_in_the_words_of_the_daemon_and_the_worktree_stays_on_the_page() {
     let mut inbox = adopting();
     let toast = refused(&mut inbox, "its directory is gone");
@@ -4046,13 +4061,16 @@ fn a_repository_that_was_not_added_is_said_in_the_words_of_the_daemon_and_offere
 }
 
 #[test]
-fn a_refusal_to_add_is_over_once_the_repository_is_there_after_all() {
+fn that_nobody_knows_whether_a_repository_was_added_is_over_once_it_is_there() {
     let mut inbox = holding_links(links_that_can_take(&["widgets"]));
     add_the_first(&mut inbox);
-    let refused = AdditionOutcome::Refused {
-        reason: "the disk is full".to_owned(),
+    let not_known = AdditionOutcome::NotKnown {
+        reason: "the daemon gave no answer".to_owned(),
     };
-    let about = said(inbox.handle(addition(refused), morning())).about;
+    let toast = said(inbox.handle(addition(not_known), morning()));
+    let title = "It is not known whether widgets was added to platform/0.19/links";
+    assert_eq!(toast.title, title);
+    let about = toast.about;
     let with_widgets = |badges: &[&str]| {
         let widgets = Row {
             badges: badges.iter().map(|it| (*it).to_owned()).collect(),
@@ -5136,7 +5154,7 @@ fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_s
         inbox.handle(sources_changed(SECOND_REVISION, sources), morning());
         let events = inbox.handle(InboxInput::GitHubWanted, morning());
         let mut said = events.into_iter().map(|event| match event {
-            InboxEvent::Say(toast) => toast.title,
+            InboxEvent::Say(toast) => (toast.title, toast.reason),
             other => panic!("{other:?}"),
         });
         said.next()
@@ -5149,14 +5167,17 @@ fn what_i_want_of_github_is_told_to_be_not_asked_when_it_is_off_waits_or_is_no_s
         vec![source("github.com", status)]
     };
     let title = |says: &str| Some(says.to_owned());
-    assert_eq!(told(github(ForgeError::NotSignedIn)), None);
+    let titled = |sources| told(sources).map(|(title, _)| title);
+    assert_eq!(titled(github(ForgeError::NotSignedIn)), None);
     assert_eq!(
-        told(github(ForgeError::SwitchedOff)),
+        titled(github(ForgeError::SwitchedOff)),
         title("GitHub is switched off")
     );
     let waits = ForgeError::AskedToWait { until: later };
-    assert_eq!(told(github(waits)), title("GitHub asks to wait"));
-    assert_eq!(told(Vec::new()), title("GitHub is not asked"));
+    let (waits, then) = told(github(waits)).expect("I am told");
+    assert_eq!(waits, "GitHub asks to wait");
+    assert_eq!(then, "A refresh after that asks it again.");
+    assert_eq!(titled(Vec::new()), title("GitHub is not asked"));
 }
 
 #[test]

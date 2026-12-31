@@ -921,7 +921,7 @@ pub enum StartWorkspaceError {
         branch: BranchName,
         other: BranchName,
     },
-    /// Nothing of the workspace is there.
+    /// No worktree of the workspace is there. Its directory may be, under a session or with something else in it.
     #[error("the workspace was not started: {reason}")]
     NotStarted { reason: String },
     /// The workspace is there, and unfinished: it can be archived or removed, and the daemon tries to finish it by

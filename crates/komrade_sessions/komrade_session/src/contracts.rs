@@ -284,6 +284,9 @@ pub enum AttachTerminalError {
     NotThere { name: TerminalName },
     #[error("the terminal `{name}` could not be attached to: {reason}")]
     NotAttached { name: TerminalName, reason: String },
+    /// Nothing on this machine runs terminals, so there is no use in another try.
+    #[error("the terminal `{name}` could not be attached to: {reason}")]
+    NoRuntime { name: TerminalName, reason: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

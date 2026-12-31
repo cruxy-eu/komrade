@@ -218,6 +218,7 @@ They are behind one line at the end of the project, "96 not adopted", whatever f
   It goes when I choose that worktree again, or when it was adopted after all, and stays when the worktree only left its project.
   When its name is taken, the toast has a button that copies `komrade workspace adopt <path> --name `, for the name I write after it.
   When no daemon answers, or an older one that cannot adopt, it says that.
+  When the answer was lost, it is not known whether the worktree was adopted, and the toast says so until the list shows that it was.
   An adoption whose sessions were not kept yet did happen, and its toast is a warning.
 - **The line counts all of them, whatever their age.**
   "Only with a pull request" leaves the line out.
@@ -366,6 +367,7 @@ The main area is the open workspace, as tabs.
 - **"Add widgets" [adds that repository](workspaces.md#adding-a-repository) to the workspace**, on the branch of the workspace.
   The card then has a line for it, and the files at the side a folder.
   While it is made the line says so, and when it cannot be made a [toast](#toasts) says why, in the words of the daemon.
+  When the answer was lost, the toast says that it is not known, until the repository is there.
   It is a command of the palette too.
 - *Assumed*: **it is not offered where it would be [refused](workspaces.md#adding-a-repository)**: for a pull request with no workspace, and for a workspace whose directory is a worktree itself, that is archived, or whose worktrees are not all made.
   The daemon says [which can join](../architecture/control-plane.md#the-live-state-of-workspaces).
@@ -556,6 +558,8 @@ A tab follows the [terminal](sessions.md#the-terminal) of its session, a subject
 - **What I type while a terminal is connecting is dropped**, and never typed later.
 - **A terminal that ended stays ended**, and its tab says why, until I run "Show the terminal again".
   A stream that was lost is followed again by itself, ever later while it breaks off soon after it opened.
+  A terminal that could not be attached to just now, as when tmux does not answer in time, is tried five more times by itself, and only then waits for "Show again".
+  A session that is gone, or a tmux that is not installed, is said at once.
 - **A session that writes faster than HQ draws waits**, and what I type does not wait behind what it writes.
 
 ## Changes
@@ -2066,7 +2070,7 @@ Where the files of the selected row would be, the window says why there are none
 | Names a branch with no pull request and no base | That there is nothing to compare it with, because nothing says which branch it was started from. |
 | Names a change whose commits are on their way | That they are being fetched. |
 | Names a change whose diff is [too large](../architecture/control-plane.md#the-live-state-of-a-change) | That it is too large to show, and that a new commit is read again. What else is known of the change stays. |
-| Names a change whose commits cannot be fetched | Why: its forge cannot be reached, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
+| Names a change whose commits cannot be fetched | Why: its forge cannot be reached or does not let git read the repository, or it wants a login that git does not have, its ref or its head is gone, komrade has no access of its own, it shares no history with its base, or review's clone failed. |
 
 - **The other features have streams of their own**, followed while what they are about is in sight: a safehouse, the board of a factory, the journal from a number.
   The [terminal](#terminal-panes) of a session is followed for as long as its tab is there, once that was in sight.

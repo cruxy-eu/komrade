@@ -67,13 +67,12 @@ pub(super) fn list(
         .children(notice)
         .child(match inbox.empty {
             None => rows.into_any_element(),
-            Some(Empty::NoRows) => {
-                let under = match inbox.sources.is_empty() {
-                    true => "",
-                    false => "The sources below say why.",
-                };
-                nothing("No workspace is known", under, theme).into_any_element()
-            }
+            Some(Empty::NoRows) => nothing(
+                "No workspace is known",
+                &words::why_no_row(&inbox.sources),
+                theme,
+            )
+            .into_any_element(),
             // The selected tile is under it, when there is one.
             Some(empty @ (Empty::NothingHere | Empty::NoneKept | Empty::NothingNeedsMe)) => div()
                 .flex_1()

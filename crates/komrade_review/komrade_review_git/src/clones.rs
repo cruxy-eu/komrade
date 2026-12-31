@@ -645,6 +645,7 @@ fn why(error: &komrade_git::FetchError) -> FetchError {
     match error {
         komrade_git::FetchError::Unreachable { .. }
         | komrade_git::FetchError::TookTooLong { .. } => FetchError::Unreachable,
+        komrade_git::FetchError::NoLogin { .. } => FetchError::NoLogin,
         komrade_git::FetchError::RefNotFound { .. } => FetchError::RefNotFound,
         komrade_git::FetchError::NotConfigured { .. } => FetchError::NotConfigured,
         komrade_git::FetchError::Failed { .. } => FetchError::Failed,
@@ -784,6 +785,13 @@ mod tests {
             let failed = clones.fetch(&head).await.expect_err("not fetched");
             assert_eq!(*failed, reason, "{head:?}");
         }
+    }
+
+    #[test]
+    fn a_login_that_git_does_not_have_is_no_forge_that_cannot_be_reached() {
+        let address = ADDRESS.to_owned();
+        let wants_one = komrade_git::FetchError::NoLogin { address };
+        assert_eq!(why(&wants_one), FetchError::NoLogin);
     }
 
     #[tokio::test]

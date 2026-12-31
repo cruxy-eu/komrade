@@ -804,15 +804,15 @@ mod tests {
     async fn what_a_process_that_is_gone_was_copying_is_removed_and_the_copy_of_another_stays() {
         let data = data();
         migrate(&data, &[ONE]).await.expect("version 1");
-        let mut ended = std::process::Command::new("true").spawn().expect("started");
-        ended.wait().expect("it ends");
+        // Above every number that a system hands out, so no process gets it meanwhile.
+        let ended = i32::MAX.unsigned_abs();
         fs::create_dir_all(&data.backups).expect("made");
         let half = |maker: u32, suffix: &str| {
             let path = data.backups.join(format!("{STAGED}{maker}{suffix}"));
             fs::write(&path, "half a copy").expect("written");
             path
         };
-        let left = [half(ended.id(), ""), half(ended.id(), LOG)];
+        let left = [half(ended, ""), half(ended, LOG)];
         // The first process of a machine always runs.
         let of_another = [half(1, ""), half(1, LOG)];
 
