@@ -2042,6 +2042,75 @@ fn what_git_was_still_at_work_on_is_finished_when_the_next_search_is_due() {
     assert_eq!(unfinished(&hub), Vec::<String>::new(), "it is being tried");
 }
 
+/// Has `kp/fix-links` removed, whose worktree is not removed because of `error`.
+fn end_that_fails(hub: &mut Workspaces, error: RemoveWorktreeError) {
+    let request = Request::End {
+        workspace: at("kp/fix-links"),
+        how: End::Remove,
+        consent: Consent::default(),
+        caller: None,
+    };
+    hears(
+        hub,
+        Input::Asked {
+            id: ID,
+            asked_by: AskedBy::Me,
+            request,
+        },
+    );
+    work_read(hub, vec![work_at_links("fix/links", 0)]);
+    marked_and_vacated(hub);
+    let failed = vec![error];
+    let answered = hears(
+        hub,
+        Input::WorktreesRemoved {
+            id: ID,
+            failed,
+            left: None,
+        },
+    );
+    assert!(
+        matches!(
+            answered.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::WorktreeLeft { .. })),
+                ..
+            }]
+        ),
+        "{answered:?}"
+    );
+}
+
+#[test]
+fn an_end_that_met_a_git_at_work_goes_on_when_the_next_search_is_due_and_loses_no_work() {
+    let path: PathBuf = LINKS.into();
+    let mut hub = hub_that_did_not_finish(MakeWorktreeError::GitAtWork { path: path.clone() });
+    end_that_fails(&mut hub, RemoveWorktreeError::GitAtWork { path });
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+
+    hears(&mut hub, Input::SearchDue);
+
+    assert_eq!(unfinished(&hub), ["kp/fix-links"]);
+    finish(&mut hub, "kp/fix-links");
+    let refused = work_read(&mut hub, vec![work_at_links("fix/links", 1)]);
+    let needed = refused_for(vec![work_at_links("fix/links", 1)]);
+    assert_eq!(refused, while_unfinished(needed));
+    hears(&mut hub, Input::SearchDue);
+    assert_eq!(unfinished(&hub), Vec::<String>::new(), "I am to agree");
+}
+
+#[test]
+fn an_end_that_failed_for_another_reason_is_not_tried_again_by_a_search() {
+    let path: PathBuf = LINKS.into();
+    let mut hub = hub_that_did_not_finish(MakeWorktreeError::GitAtWork { path: path.clone() });
+    let reason = "it is locked".into();
+    end_that_fails(&mut hub, RemoveWorktreeError::NotRemoved { path, reason });
+
+    hears(&mut hub, Input::SearchDue);
+
+    assert_eq!(unfinished(&hub), Vec::<String>::new());
+}
+
 #[test]
 fn what_failed_for_another_reason_waits_for_the_next_daemon() {
     let mut hub = hub_that_did_not_finish(MakeWorktreeError::NotMade {

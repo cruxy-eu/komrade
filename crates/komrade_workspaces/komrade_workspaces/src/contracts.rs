@@ -886,6 +886,7 @@ impl RemoveWorktreeError {
             | Self::HoldsRepository { path, .. }
             | Self::IsClone { path }
             | Self::NotRemoved { path, .. }
+            | Self::GitAtWork { path }
             | Self::HalfRemoved { path, .. }
             | Self::NothingFound { path, .. } => path,
         }
@@ -922,6 +923,9 @@ pub enum RemoveWorktreeError {
     /// Every file of it is there.
     #[error("`{}` was not removed: {reason}", path.display())]
     NotRemoved { path: PathBuf, reason: String },
+    /// A git that an earlier daemon started still works in its clone, and may be making it. That ends by itself.
+    #[error("`{}` is not removed yet: git is still at work in its clone", path.display())]
+    GitAtWork { path: PathBuf },
     /// Its removal began, and can go on.
     #[error("`{}` was not removed whole, and some of its files may be gone: {reason}", path.display())]
     HalfRemoved { path: PathBuf, reason: String },

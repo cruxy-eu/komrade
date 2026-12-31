@@ -1982,7 +1982,10 @@ impl Workspaces {
         let if_work_is_lost = ending.if_work_is_lost();
         ending.workspace.end(ending.how, if_work_is_lost, now);
         let workspace = ending.workspace.clone();
-        self.begun.insert(workspace.parts().address.clone());
+        let address = &workspace.parts().address;
+        self.begun.insert(address.clone());
+        // From here on it is this end that says whether git is in the way.
+        self.left_to_git.remove(address);
         let marked = Marked {
             ending,
             before,
@@ -2072,6 +2075,9 @@ impl Workspaces {
             if let RemoveWorktreeError::NothingFound { path, reason } = error {
                 not_found.push(Unknown { path, reason });
                 continue;
+            }
+            if matches!(error, RemoveWorktreeError::GitAtWork { .. }) {
+                self.left_to_git.insert(workspace.clone());
             }
             let stays = |path: &&PathBuf| *path != error.path();
             let error = EndWorkspaceError::WorktreeLeft {
