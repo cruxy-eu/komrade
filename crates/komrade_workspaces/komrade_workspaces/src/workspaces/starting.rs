@@ -592,6 +592,9 @@ impl Workspaces {
                 };
                 return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
             }
+            if matches!(error, MakeWorktreeError::GitAtWork { .. }) {
+                self.left_to_git.insert(workspace.parts().address.clone());
+            }
             let error = StartWorkspaceError::NotMade {
                 workspace: workspace.parts().address.clone(),
                 error: Box::new(WorktreesNotMade { error, left }),

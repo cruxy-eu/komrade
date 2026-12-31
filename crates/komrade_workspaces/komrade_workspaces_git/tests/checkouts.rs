@@ -373,7 +373,7 @@ async fn a_worktree_that_git_still_makes_is_left_to_it() {
     let made = making.await.expect("it ends");
 
     assert!(
-        matches!(again, Err(MakeWorktreeError::NotMade { .. })),
+        matches!(again, Err(MakeWorktreeError::GitAtWork { .. })),
         "{again:?}"
     );
     assert!(

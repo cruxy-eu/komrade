@@ -741,14 +741,16 @@ What it began is kept before it touches the first one, and the daemon that start
 - **komrade knows only the git that it started.**
   It does not see a `git worktree add` that I run myself, at the same path and on the same branch.
 - **A git that outlives its daemon is left to end.**
-  The workspace is reported as not finished, and the next start of the daemon tries it again.
+  The workspace is reported as not finished, and is tried again with the search of every five minutes, until that git ended.
 - **A worktree on which git did not write the branch yet is reported and stays**, because nothing says whose it is.
 - **What cannot be finished holds up no other workspace, and says why.**
-  It is tried once for each start of the daemon, also when its project is removed and declared again meanwhile.
+  It is tried once for each start of the daemon, unless only a git that is still at work was in the way, also when its project is removed and declared again meanwhile.
   A request that is refused before anything was tried changes nothing about that.
   The workspace shows the reason of the last try, until it is finished, is tried again, or the daemon starts again: the reason is not kept.
   It stays unfinished, and the next start of the daemon tries it once more.
   Meanwhile I can archive or remove the workspace, which leaves what is in the way where it is.
+- **A workspace that was cut off gets its worktrees, and no first session.**
+  [The host](../architecture/control-plane.md#starting-a-workspace-with-its-session) keeps nowhere what that session was to run, and the next daemon does not start it.
 - **A worktree that I delete by hand does not come back.**
   The workspace stays listed without its directory, until I archive or remove it.
 - **Only while its workspace was still being made is it made again**, because one that I deleted then looks like one that was never made.

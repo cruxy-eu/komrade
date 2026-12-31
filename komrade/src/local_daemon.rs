@@ -4,6 +4,7 @@ pub mod asking;
 #[cfg(test)]
 pub mod fake;
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -255,7 +256,7 @@ impl ControlPlane {
     /// Why the daemon gave no answer of its own, in words.
     pub fn unsent(&self, error: &SendError) -> CmdError {
         match error {
-            SendError::Unreachable => no_daemon(&self.socket),
+            SendError::Unreachable => nothing_listens(&self.socket),
             SendError::Unanswered { .. } => unanswered(&self.socket),
             SendError::NotServed { .. } => older_daemon(),
             SendError::Unavailable { feature } => not_running(feature),
@@ -274,7 +275,7 @@ impl ControlPlane {
     /// Why the live state could not be read, in words.
     pub fn unread(&self, error: &StreamError) -> CmdError {
         match error {
-            StreamError::Unreachable => no_daemon(&self.socket),
+            StreamError::Unreachable => nothing_listens(&self.socket),
             StreamError::Unanswered => silent(&self.socket),
             StreamError::NotServed { .. } => older_daemon(),
             StreamError::Unreadable => other_daemon(),
@@ -302,6 +303,35 @@ fn not_running(feature: &str) -> CmdError {
     CmdError::failed(format!(
         "The daemon runs, but not its {feature}. Its log says why."
     ))
+}
+
+/// That no daemon listens on `socket`, and why that may be the wrong one to ask.
+fn nothing_listens(socket: &Path) -> CmdError {
+    let none = no_daemon(socket);
+    let default = KomradeDirs::from_env().map(|dirs| dirs.socket("daemon"));
+    let which = match default {
+        Ok(default) if default == socket => WhichSocket::Default,
+        Ok(_) | Err(_) => WhichSocket::Named,
+    };
+    match socket_without_a_login(which, std::env::var_os("XDG_RUNTIME_DIR").as_deref()) {
+        Some(why) => CmdError::failed(format!("{none} {why}")),
+        None => none,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WhichSocket {
+    Default,
+    Named,
+}
+
+/// What to know of the default socket where nobody logged in, as after `su` or in cron: a daemon that runs as a service of
+/// systemd listens on another one.
+fn socket_without_a_login(socket: WhichSocket, runtime: Option<&OsStr>) -> Option<&'static str> {
+    (cfg!(target_os = "linux") && socket == WhichSocket::Default && runtime.is_none()).then_some(
+        "`XDG_RUNTIME_DIR` is not set here, as after `su` or in cron, and a daemon that runs as a service listens below \
+         it: set it to `/run/user/` with the number of your user, which `id -u` says.",
+    )
 }
 
 #[cfg(test)]
@@ -436,6 +466,22 @@ pub(crate) mod tests {
         SocketArgs {
             socket: Some(socket.into()),
         }
+    }
+
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn that_the_socket_may_be_another_one_is_said_only_without_a_runtime_directory() {
+        let login = Some(OsStr::new("/run/user/1000"));
+
+        let without = socket_without_a_login(WhichSocket::Default, None).unwrap();
+
+        assert!(without.contains("`XDG_RUNTIME_DIR`"), "{without}");
+        assert_eq!(socket_without_a_login(WhichSocket::Default, login), None);
+        assert_eq!(
+            socket_without_a_login(WhichSocket::Named, None),
+            None,
+            "I named it"
+        );
     }
 
     #[test]

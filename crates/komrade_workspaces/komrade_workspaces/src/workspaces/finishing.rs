@@ -67,6 +67,25 @@ impl Workspaces {
             })
     }
 
+    /// Lists the workspaces again whose worktrees git was still at work on. One that is asked about, or that is to end by
+    /// now, is somebody else's to go on with.
+    pub(super) fn finish_what_was_left_to_git(&mut self) {
+        for address in std::mem::take(&mut self.left_to_git) {
+            let project = self.projects.get(&address.project);
+            let is_being_made = project
+                .and_then(|project| project.loaded()?.get(&address))
+                .is_some_and(|workspace| {
+                    matches!(
+                        workspace.parts().unfinished,
+                        Some(Unfinished::Making | Unfinished::Adding { .. })
+                    )
+                });
+            if is_being_made && !self.asked_about.values().any(|asked| *asked == address) {
+                self.begun.remove(&address);
+            }
+        }
+    }
+
     pub(super) fn finish(&mut self, id: RequestId, address: WorkspaceAddress) -> Vec<Output> {
         let project = self.projects.get(&address.project);
         if project.is_some_and(|project| project.contents().is_ok()) {

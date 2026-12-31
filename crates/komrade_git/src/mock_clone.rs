@@ -2,7 +2,7 @@
 //! fetched from anywhere.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -43,6 +43,18 @@ struct Held {
 }
 
 impl MockClones {
+    pub(crate) fn holds(&self, path: &Path) -> bool {
+        self.held.contains_key(path)
+    }
+
+    pub(crate) fn put_aside(&mut self, path: &Path) -> PathBuf {
+        let aside = path.with_extension("spoiled");
+        if let Some(held) = self.held.remove(path) {
+            self.held.insert(aside.clone(), held);
+        }
+        aside
+    }
+
     fn merge_base(&self, one: &str, other: &str) -> Option<&str> {
         self.merge_bases.iter().find_map(|(a, b, base)| {
             ((a == one && b == other) || (a == other && b == one)).then_some(base.as_str())
