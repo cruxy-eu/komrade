@@ -52,8 +52,10 @@ pub(super) fn question(
     run: &Run,
 ) -> Div {
     let has_room = width >= WIDTH + GAP + FACTS_WIDTH + 2. * MARGIN;
-    let is_typed_on = answering.is_some() && !row.takes_an_answer();
-    let is_over = row.is == RowIs::Left && !is_typed_on;
+    // The question ended, and I type on, or did not send what I typed.
+    let not_sent = answering.filter(|_| !row.takes_an_answer());
+    let is_decided = matches!(row.is, RowIs::Decided(_));
+    let is_over = row.is == RowIs::Left && not_sent.is_none();
     let given = given_of(row);
     let several = row.question.parts().len() > 1;
     let asked = div()
@@ -66,13 +68,21 @@ pub(super) fn question(
         })
         .child(who_asks(row, around, theme))
         .map(|it| match &row.question.asked {
-            Asked::Choice { parts } if row.takes_an_answer() || is_typed_on => {
+            Asked::Choice { parts }
+                if row.takes_an_answer() || not_sent.is_some() && !is_decided =>
+            {
                 it.child(to_answer(row, parts, answering, theme, run))
             }
-            Asked::Choice { parts } => it.children(parts.iter().enumerate().map(|(at, part)| {
-                let given = given.map(|it| it.get(at));
-                part_of(part, several, given, None, theme, run)
-            })),
+            Asked::Choice { parts } => it
+                .children(parts.iter().enumerate().map(|(at, part)| {
+                    let given = given.map(|it| it.get(at));
+                    part_of(part, several, given, None, theme, run)
+                }))
+                .children(not_sent.map(|it| {
+                    let at = it.writing.part;
+                    let steps = several.then(|| steps(parts, at, Some(it.writing), theme, run));
+                    div().children(steps).child(field_of(Some(it), None, theme))
+                })),
             Asked::Plan { title: says, plan } => {
                 it.child(title(says, theme)).child(boxed(plan, theme))
             }
@@ -89,9 +99,13 @@ pub(super) fn question(
             Asked::SomethingElse => it.child(heading(words::title(&row.question), theme)),
         })
         .children(how_it_stands(row, around, theme, run))
-        .children(
-            is_typed_on.then(|| div().text_color(theme.orange).child(words::NOTHING_IS_SENT)),
-        );
+        .children(not_sent.map(|it| {
+            let says = match it.keys {
+                Field::HasTheKeys => words::NOTHING_IS_SENT,
+                Field::HasNot => words::WAS_NOT_SENT,
+            };
+            div().text_color(theme.orange).child(says)
+        }));
     let facts = facts(row, around, theme, run);
     div()
         .w_full()
@@ -319,13 +333,6 @@ fn to_answer(
     let is_changed = row.another == Another::IsWritten;
     let later =
         (!is_changed).then(|| button("later", QuestionsCommand::Later, theme, run).child("Later"));
-    let field = match answering {
-        Some(it) => div()
-            .flex_1()
-            .min_w_0()
-            .child(Textarea::new(it.field).appearance(false).bordered(false)),
-        None => div().text_color(theme.faint).child(words::OWN_WORDS),
-    };
     div()
         .flex()
         .flex_col()
@@ -344,20 +351,30 @@ fn to_answer(
                 .children(later)
                 .children(none)
         }))
-        .child(
-            div()
-                .mt(px(9.))
-                .min_h(px(38.))
-                .flex()
-                .items_center()
-                .px(px(12.))
-                .py(px(4.))
-                .rounded(px(9.))
-                .bg(theme.raised)
-                .gap(px(12.))
-                .child(field)
-                .children(draft),
-        )
+        .child(field_of(answering, draft, theme))
+}
+
+/// The field for my own words, with what is said next to it.
+fn field_of(answering: Option<&Answering>, says: Option<Div>, theme: &Theme) -> Div {
+    let field = match answering {
+        Some(it) => div()
+            .flex_1()
+            .min_w_0()
+            .child(Textarea::new(it.field).appearance(false).bordered(false)),
+        None => div().text_color(theme.faint).child(words::OWN_WORDS),
+    };
+    div()
+        .mt(px(9.))
+        .min_h(px(38.))
+        .flex()
+        .items_center()
+        .px(px(12.))
+        .py(px(4.))
+        .rounded(px(9.))
+        .bg(theme.raised)
+        .gap(px(12.))
+        .child(field)
+        .children(says)
 }
 
 fn name_of(saying: Saying, part: &Part) -> &'static str {

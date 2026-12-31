@@ -327,6 +327,62 @@ fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
 }
 
 #[test]
+fn what_i_typed_and_did_not_send_is_at_its_question_when_that_ended_while_i_was_away() {
+    let open = fixtures::open_at(at(-500));
+    let is_backup = |it: &komrade_hq_questions::OpenQuestion| {
+        it.question.id == ItemId::Question(fixtures::id_of("backup"))
+    };
+    let mut open = open.into_iter().find(is_backup).expect("it is there");
+    open.question.id = id();
+    let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(-100)), at(-100));
+    state.handle(QuestionsInput::Open(vec![open]), at(-100));
+    state.handle(QuestionsInput::Shown(Shown::List), at(-100));
+    does(&mut state, QuestionsCommand::GoTo(id()), -90);
+    does(&mut state, QuestionsCommand::EnterField, -80);
+    let words = QuestionText::new("Neither of them");
+    does(&mut state, QuestionsCommand::Write(words.clone()), -80);
+    state.handle(QuestionsInput::Shown(Shown::Away), at(-70));
+
+    // It is answered in its terminal.
+    state.handle(QuestionsInput::Open(Vec::new()), at(-60));
+    let mut ended = over(1);
+    ended.sent = None;
+    ended.how = How::InItsTerminal { given: None };
+    let page = LogPage {
+        questions: vec![ended],
+        ..LogPage::default()
+    };
+    state.handle(QuestionsInput::Shown(Shown::List), at(-20));
+    does(&mut state, QuestionsCommand::Show(Filter::Decided), -20);
+    let read = ReadLog::default();
+    let said = LogSaid::Page(page);
+    state.handle(QuestionsInput::LogRead { read, said }, at(-20));
+    does(&mut state, QuestionsCommand::GoTo(id()), -20);
+
+    let here = |state: &QuestionsState| {
+        let writing = state.view().writing.as_ref();
+        writing.and_then(|it| it.here()).map(|it| it.words.clone())
+    };
+    assert_eq!(here(&state), Some(words.clone()));
+    assert!(!row(&state).takes_an_answer());
+
+    // I can go into the field and copy it, and what I do there sends nothing.
+    does(&mut state, QuestionsCommand::EnterField, 0);
+    assert_eq!(state.view().field, Field::HasTheKeys);
+    let mut events = does(&mut state, QuestionsCommand::Submit, 1);
+    events.extend(does(&mut state, QuestionsCommand::Choose(1), 1));
+    let none = QuestionText::new("");
+    does(&mut state, QuestionsCommand::Write(none.clone()), 2);
+    assert_eq!(here(&state), Some(none), "the field stays while I type");
+    does(&mut state, QuestionsCommand::Write(words.clone()), 2);
+    does(&mut state, QuestionsCommand::LeaveField, 3);
+    events.extend(state.handle(QuestionsInput::TimePassed, at(60)));
+    assert_eq!(answers(&events), []);
+    assert_eq!(here(&state), Some(words));
+}
+
+#[test]
 fn a_change_that_is_refused_says_what_i_said() {
     let mut state = at_it(over(1));
     does(&mut state, QuestionsCommand::Change, 0);

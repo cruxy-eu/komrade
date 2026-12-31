@@ -54,6 +54,8 @@ pub const DRAFT: &str = "Draft, not sent. M goes on with it.";
 /// Under the field that I type in still.
 pub const NOTHING_IS_SENT: &str =
     "Nothing that you type here is sent any more. esc leaves the field.";
+/// Under what I typed for a question that ended before I sent it.
+pub const WAS_NOT_SENT: &str = "You did not send this, and the question waits no more.";
 pub const LATER_WAITS: &str = "Each comes back by itself an hour after you left it.";
 pub const BRING_BACK: &str = "Bring back now";
 pub const SENT: &str = "You answered, and its agent does not have it yet.";

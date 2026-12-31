@@ -280,7 +280,8 @@ pub struct QuestionsView {
     pub names: Names,
     /// How the question in the Briefing moves.
     pub motion: Motion,
-    /// What I have for the question that I am at, while I can answer it here.
+    /// What I have for the question that I am at, while I can answer it here. When it ended, it is what I typed and did
+    /// not send, which nothing sends any more.
     pub writing: Option<Writing>,
     pub field: Field,
     /// The question whose answer `⌘Z` takes back.
@@ -770,16 +771,54 @@ impl QuestionsState {
         }
         // What I type stays in the field until I leave it, whatever becomes of its question: the rest of a sentence would
         // be commands otherwise, and could go to a terminal.
-        let is_typing = self.is_typing() && !is_another && self.filter == Filter::Open;
-        let writing = self
-            .selected()
-            .filter(|it| self.shows_the_question() && (it.takes_an_answer() || is_typing));
+        let is_typing = self.is_typing() && !is_another;
+        if !is_typing {
+            self.goes_to_what_was_not_sent();
+        }
+        let is_there = |it: &&RowView| {
+            let not_sent = self.not_sent_to(it);
+            it.takes_an_answer()
+                || is_typing && self.filter == Filter::Open
+                || not_sent.is_some_and(|it| is_typing || it.has_words())
+        };
+        let writing = self.selected().filter(|_| self.shows_the_question());
+        let writing = writing.filter(is_there);
         let writing = writing.and_then(|it| self.writing_to(&it.question));
         if is_another || writing.is_none() {
             self.field = Field::HasNot;
         }
         self.view.field = self.field;
         self.view.writing = writing;
+    }
+
+    /// What I have for the question of `row`, when that ended before I sent it.
+    fn not_sent_to(&self, row: &RowView) -> Option<&Writing> {
+        let is_over = match row.is {
+            RowIs::Left | RowIs::Decided(_) => !row.takes_an_answer(),
+            RowIs::Open { .. } => false,
+        };
+        let ItemId::Question(id) = &row.question.id else {
+            return None;
+        };
+        let is_answered = self.mine.to(id).is_some_and(is_under_way);
+        self.writing.get(id).filter(|_| is_over && !is_answered)
+    }
+
+    /// The question that I am at, when it ended before I sent what I typed.
+    fn has_what_was_not_sent(&self) -> Option<&Question> {
+        let row = self.selected().filter(|_| self.shows_the_question())?;
+        let has_words = self.not_sent_to(row).is_some_and(Writing::has_words);
+        has_words.then_some(&row.question)
+    }
+
+    /// No part of a question that ended is the next one to answer.
+    fn goes_to_what_was_not_sent(&mut self) {
+        let question = self.has_what_was_not_sent().map(|it| it.id.clone());
+        if let Some(ItemId::Question(id)) = question
+            && let Some(writing) = self.writing.get_mut(&id)
+        {
+            writing.goes_to_my_words();
+        }
     }
 
     fn is_typing(&self) -> bool {
@@ -1196,7 +1235,8 @@ impl QuestionsState {
                 return self.answers(now, |it, question| it.submit(question));
             }
             QuestionsCommand::GoToPart(part) => {
-                let question = self.takes_an_answer(now)?.clone();
+                let question = self.takes_an_answer(now);
+                let question = question.or_else(|| self.has_what_was_not_sent())?.clone();
                 let mut writing = self.writing_to(&question)?;
                 if let ItemId::Question(id) = question.id {
                     writing.go_to(part);
@@ -1231,8 +1271,10 @@ impl QuestionsState {
             // A click has put the keys there already, so this waits for no rest: only sending does.
             QuestionsCommand::EnterField => {
                 let selected = self.selected().filter(|it| it.takes_an_answer());
-                selected.filter(|_| self.shows_the_question())?;
-                self.field = Field::HasTheKeys;
+                let selected = selected.filter(|_| self.shows_the_question());
+                if selected.is_some() || self.has_what_was_not_sent().is_some() {
+                    self.field = Field::HasTheKeys;
+                }
             }
             QuestionsCommand::LeaveField => self.field = Field::HasNot,
             // What I type is mine, also while no key answers.

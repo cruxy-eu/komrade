@@ -959,6 +959,7 @@ In each group who stands still longest is first, and who works on comes after, t
 Both screens are two views of one state: an answer on one is there on the other.
 
 - **What I typed and did not send stays with its question**, on both screens and when I leave.
+  When the question ended meanwhile, it is on its row, in `Decided` too: I can copy it there, and nothing sends it.
 - **A question that is told again is no new one.**
 - **Coming back is to the same question.**
   One line says what came and what went since I left.
