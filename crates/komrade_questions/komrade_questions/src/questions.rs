@@ -401,8 +401,9 @@ pub struct Questions {
     watched: Watched,
     /// When it was looked at all last, by [`Now::awake`].
     looked: Duration,
-    /// How many looks after each other did not say of every agent whether it stands still.
-    not_known_in_a_row: u32,
+    /// How many looks came due after each other while it was not known of every agent whether it stands still. One for
+    /// another reason, such as an agent that reports, says nothing of how long that is so already.
+    not_known_when_due: u32,
     /// When the next [`Input::TimePassed`] comes, by [`Now::awake`].
     wakes_at: Option<Duration>,
     keeper: Keeper,
@@ -496,7 +497,7 @@ impl Questions {
             terminals: Terminals::NotKnown,
             watched: Watched::ByNobody,
             looked: Duration::ZERO,
-            not_known_in_a_row: 0,
+            not_known_when_due: 0,
             wakes_at: None,
             keeper: Keeper::new(config.kept_within),
             telling: Telling::default(),
@@ -642,14 +643,14 @@ impl Questions {
                     self.looked(&id, asker, now, &mut out);
                 }
                 self.seen(in_terminals, now);
-                self.not_known_in_a_row = match self.terminals {
-                    Terminals::Known => 0,
-                    Terminals::NotKnown => self.not_known_in_a_row.saturating_add(1),
-                };
+                if self.terminals == Terminals::Known {
+                    self.not_known_when_due = 0;
+                }
             }
             Input::Watched(watched) => {
                 self.watched = watched;
                 if watched == Watched::BySomebody {
+                    self.not_known_when_due = 0;
                     self.look(now, &mut out);
                 }
             }
@@ -721,8 +722,7 @@ impl Questions {
             Terminals::Known => seldom,
             // What stays damaged is not known for good.
             Terminals::NotKnown => {
-                let again = self.not_known_in_a_row.saturating_sub(1);
-                let longer = soon.saturating_mul(2_u32.saturating_pow(again));
+                let longer = soon.saturating_mul(2_u32.saturating_pow(self.not_known_when_due));
                 longer.min(seldom)
             }
         };
@@ -1362,6 +1362,9 @@ impl Questions {
             }
         }
         if self.is_at_work() && self.next_look() <= now.awake {
+            if self.terminals == Terminals::NotKnown {
+                self.not_known_when_due = self.not_known_when_due.saturating_add(1);
+            }
             self.look(now, out);
         }
     }
@@ -3642,11 +3645,11 @@ mod tests {
         questions.handle(NOTHING_SEEN, at(0));
 
         let out = questions.handle(Input::TimePassed, at(2));
-        assert_eq!((looks(&out), wakes_in(&out)), (true, Some(2)));
+        assert_eq!((looks(&out), wakes_in(&out)), (true, Some(4)));
         questions.handle(sees(&[]), at(2));
 
-        let out = questions.handle(Input::TimePassed, at(4));
-        assert_eq!((looks(&out), wakes_in(&out)), (false, Some(28)));
+        let out = questions.handle(Input::TimePassed, at(6));
+        assert_eq!((looks(&out), wakes_in(&out)), (false, Some(26)));
     }
 
     #[test]
@@ -3667,6 +3670,27 @@ mod tests {
         assert_eq!(pauses, [2, 4, 8, 16, 30, 30]);
         assert_eq!(pause_after(sees(&[])), 30);
         assert_eq!(pause_after(NOTHING_SEEN), 2, "it begins anew");
+    }
+
+    #[test]
+    fn what_agents_report_and_who_opens_the_list_does_not_make_the_next_look_come_later() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        let soon = Duration::from_secs(2);
+        questions.handle(Input::Watched(Watched::BySomebody), at(0));
+        questions.handle(NOTHING_SEEN, at(0));
+        for _ in 0..5 {
+            assert!(looks(&questions.handle(Input::AgentsChanged, at(1))));
+            questions.handle(NOTHING_SEEN, at(1));
+        }
+        assert_eq!(questions.next_look(), at(1).awake + soon);
+
+        for due in [3, 7, 15] {
+            assert!(looks(&questions.handle(Input::TimePassed, at(due))));
+            questions.handle(NOTHING_SEEN, at(due));
+        }
+        questions.handle(Input::Watched(Watched::BySomebody), at(16));
+        questions.handle(NOTHING_SEEN, at(16));
+        assert_eq!(questions.next_look(), at(16).awake + soon);
     }
 
     #[test]
