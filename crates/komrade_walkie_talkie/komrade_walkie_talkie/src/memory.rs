@@ -26,11 +26,18 @@ struct Mail {
     book: Option<MailBook>,
     messages: Vec<Message>,
     mailboxes: BTreeMap<Holder, Mailbox>,
-    unreadable: BTreeSet<MessageId>,
+    unreadable: BTreeMap<MessageId, Damage>,
     unreadable_mailboxes: BTreeSet<Holder>,
     saves: Saves,
     mailboxes_read: MailboxesRead,
     disk: Disk,
+}
+
+/// What of a message is nothing that this build reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Damage {
+    Whole,
+    Body,
 }
 
 #[derive(Debug, Default)]
@@ -110,7 +117,12 @@ impl MemoryMailStore {
 
     /// Has `message` be nothing that this build reads from now on.
     pub fn make_unreadable(&self, message: MessageId) {
-        self.mail().unreadable.insert(message);
+        self.mail().unreadable.insert(message, Damage::Whole);
+    }
+
+    /// Has the body alone of `message` be nothing that this build reads from now on.
+    pub fn make_body_unreadable(&self, message: MessageId) {
+        self.mail().unreadable.insert(message, Damage::Body);
     }
 
     /// Has the mailbox of `holder` be nothing that this build reads from now on.
@@ -148,7 +160,7 @@ impl Mail {
     }
 
     fn read(&self, message: &Message) -> Result<Message, MailStoreError> {
-        if self.unreadable.contains(&message.id) {
+        if self.unreadable.contains_key(&message.id) {
             return Err(MailStoreError::Unreadable {
                 what: format!("the message `{}`", message.id),
                 reason: "a test made it so".to_owned(),
@@ -228,7 +240,7 @@ impl MailStore for MemoryMailStore {
         let later = mail.safehouse(&message.safehouse).into_iter();
         let later = later.skip_while(|it| it.id != *id).skip(1);
         let replies = later.filter_map(|it| {
-            if mail.unreadable.contains(&it.id) {
+            if mail.unreadable.get(&it.id) == Some(&Damage::Whole) {
                 return Some(KeptReply::Unreadable {
                     id: it.id.clone(),
                     by: Some(it.by.clone()),
@@ -289,7 +301,7 @@ impl MailStore for MemoryMailStore {
             .map(|(newest, messages)| {
                 let id = newest.safehouse.clone();
                 let first = messages[0];
-                let is_damaged = |it: &Message| mail.unreadable.contains(&it.id);
+                let is_damaged = |it: &Message| mail.unreadable.contains_key(&it.id);
                 let subject = first.subject.clone().filter(|_| !is_damaged(first));
                 let Some(subject) = subject else {
                     return InList::Unreadable { id };

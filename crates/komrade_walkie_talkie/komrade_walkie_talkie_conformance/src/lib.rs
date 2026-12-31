@@ -395,16 +395,12 @@ async fn a_damaged_message_may_be_a_reply_to_one_before_it<T: StoreUnderTest>() 
         to: writer(API),
         replies: vec![unreadable, kept_reply(&answer)],
     };
-    assert_eq!(found, Ok(Some(expected)));
+    assert_eq!(found, Ok(Some(expected.clone())));
 
     // Its text is not needed to know that it is one.
     under_test.damage_body(&answer.id).await;
     let found = store.replies_to(&asked.id).await;
-    let found = found.expect("the store reads").expect("it is there");
-    let last = found.replies.last().map(|it| match it {
-        KeptReply::Reply { id, .. } | KeptReply::Unreadable { id, .. } => id,
-    });
-    assert_eq!(last, Some(&answer.id));
+    assert_eq!(found, Ok(Some(expected)), "it reads no body");
 }
 
 async fn a_mailbox_replaces_the_one_before_and_no_other<T: StoreUnderTest>() {
@@ -983,7 +979,7 @@ mod tests {
         }
 
         async fn damage_body(&self, id: &MessageId) {
-            self.0.make_unreadable(id.clone());
+            self.0.make_body_unreadable(id.clone());
         }
 
         async fn damage_mailbox(&self, holder: &Holder) {
