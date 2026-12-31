@@ -561,7 +561,7 @@ impl Workspaces {
                 return vec![not_removed(id, removing.not_removed(reason))];
             }
             Err(RemoveWorktreeError::GitAtWork { .. }) => {
-                let reason = "git is still at work in its clone";
+                let reason = RemoveWorktreeError::GIT_AT_WORK;
                 return vec![not_removed(id, removing.not_removed(reason))];
             }
             Err(RemoveWorktreeError::HalfRemoved { path, reason }) => {

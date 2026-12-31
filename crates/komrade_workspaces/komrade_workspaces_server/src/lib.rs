@@ -1289,14 +1289,14 @@ where
                 asked_by,
                 workspace,
                 premises,
-                agreed,
+                may_end,
                 caller,
             } => {
                 let occupants = Arc::clone(&self.occupants);
                 self.spawn(async move {
                     let limit = context.occupants_within();
                     let caller = caller.as_ref();
-                    let vacating = occupants.vacate(&asked_by, &workspace, &premises, &agreed, caller);
+                    let vacating = occupants.vacate(&asked_by, &workspace, &premises, &may_end, caller);
                     let vacated = tokio::time::timeout(limit, vacating)
                         .await
                         .unwrap_or_else(|_| {

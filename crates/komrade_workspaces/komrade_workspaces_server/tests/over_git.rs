@@ -193,7 +193,7 @@ impl Occupants for Sessions {
         _: &komrade_kernel::AskedBy,
         _: &WorkspaceAddress,
         _: &Premises,
-        _: &BTreeSet<SessionId>,
+        _: &core::MayEnd,
         _: Option<&komrade_workspaces::Caller>,
     ) -> Result<(), VacateError> {
         Ok(())

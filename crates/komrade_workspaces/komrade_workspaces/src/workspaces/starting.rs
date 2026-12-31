@@ -13,7 +13,7 @@ use komrade_kernel::{
 
 use super::adding::not_made;
 use super::{
-    Kept, NotReady, Output, Placed, Project, ProjectUnavailable, Request, RequestId, Step,
+    Kept, LastTry, NotReady, Output, Placed, Project, ProjectUnavailable, Request, RequestId, Step,
     Workspaces, WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
@@ -490,7 +490,7 @@ impl Workspaces {
             Ok(mut making) => {
                 making.workspace.place(now);
                 let workspace = making.workspace.clone();
-                self.begun.insert(workspace.parts().address.clone());
+                self.tried_last(&workspace.parts().address, LastTry::Begun);
                 self.wait(id, Step::Placing(making), Output::Save { id, workspace })
             }
             Err(error) => not_started(id, error),
@@ -592,7 +592,7 @@ impl Workspaces {
                 return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
             }
             if matches!(error, MakeWorktreeError::GitAtWork { .. }) {
-                self.left_to_git.insert(workspace.parts().address.clone());
+                self.tried_last(&workspace.parts().address, LastTry::MetGit);
             }
             let error = StartWorkspaceError::NotMade {
                 workspace: workspace.parts().address.clone(),
@@ -636,7 +636,7 @@ impl Workspaces {
             let error = StartWorkspaceError::NotMade { workspace, error };
             return vec![not_started(id, error)];
         }
-        self.begun.remove(&workspace.parts().address);
+        self.last_tries.remove(&workspace.parts().address);
         if let Some(Project {
             kept: Kept::Loaded { workspaces, .. },
             ..

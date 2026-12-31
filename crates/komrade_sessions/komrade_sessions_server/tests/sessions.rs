@@ -457,6 +457,7 @@ impl SessionsContext for Told {
         let mut told = format!("end {workspace}, {} places, {going:?}", places.len());
         match while_working {
             WhileWorking::Each => told.push_str(", each while it works"),
+            WhileWorking::NoneAtAll => told.push_str(", none at all"),
             WhileWorking::Named(named) => {
                 for id in named {
                     told.push_str(&format!(", {id} while it works"));
@@ -1057,7 +1058,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
             &workspace,
             places,
             going,
-            [OTHER.into()].into(),
+            WhileWorking::Named([OTHER.into()].into()),
             Some(caller.clone()),
         )
         .await;
@@ -1070,7 +1071,7 @@ async fn what_the_sessions_are_told_of_workspaces_is_done_in_order_and_who_follo
             &workspace,
             BTreeMap::new(),
             vec![],
-            BTreeSet::new(),
+            WhileWorking::Named(BTreeSet::new()),
             None,
         )
         .await;
@@ -1117,7 +1118,7 @@ async fn no_session_ends_for_somebody_who_stopped_waiting_and_the_next_one_is_an
             workspace,
             BTreeMap::new(),
             vec![],
-            BTreeSet::new(),
+            WhileWorking::Named(BTreeSet::new()),
             None,
         )
     };
