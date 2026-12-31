@@ -16,6 +16,7 @@ use komrade_machine::prelude::*;
 use komrade_questions_client::QuestionsClient;
 use komrade_review_client::{Inbox, Review, ReviewClient};
 use komrade_sessions_client::{SessionList, SessionsClient, Token};
+use komrade_start_api::{StartWithSessionError, StartWorkspaceWithSession, StartedWithSession};
 use komrade_walkie_talkie_client::{WAITS_WITHIN, WalkieTalkieClient};
 use komrade_workspaces_client::{Tree, WorkspacesClient};
 
@@ -188,6 +189,14 @@ impl ControlPlane {
     /// The workspaces, for an operation on worktrees.
     pub fn patient_workspaces(&self) -> WorkspacesClient {
         WorkspacesClient::new(self.patient.clone())
+    }
+
+    /// Has the daemon make a workspace and start a session in it, which takes as long as an operation on worktrees.
+    pub async fn start_workspace_with_session(
+        &self,
+        start: StartWorkspaceWithSession,
+    ) -> Result<std::result::Result<StartedWithSession, StartWithSessionError>, SendError> {
+        self.patient.send(start).await
     }
 
     /// The sessions of this machine, as they are now.

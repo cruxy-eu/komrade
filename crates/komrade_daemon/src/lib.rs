@@ -41,6 +41,7 @@ mod rows;
 mod serve;
 mod service;
 mod sessions;
+mod start;
 mod token_key;
 mod upkeep;
 mod workspaces;

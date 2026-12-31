@@ -4,7 +4,7 @@
 //! session's worktree and later reads whether it still runs or how it ended.
 //! It leaves with the orchestrator, in step D6.
 
-use komrade_pty::{Pty, PtyBackend, PtyWindow};
+use komrade_pty::{ConnectError, Pty, PtyBackend, PtyWindow};
 use komrade_session::Session;
 
 use crate::client::Context;
@@ -26,6 +26,14 @@ fn failed(error: impl ToString) -> SessionWindowError {
     }
 }
 
+/// Whether the tmux session is not there. When tmux could not be asked, it may well be.
+fn is_gone(error: &ConnectError) -> bool {
+    match error {
+        ConnectError::NotFound => true,
+        ConnectError::NotListed { .. } => false,
+    }
+}
+
 /// The session's windows; empty if its tmux session is gone.
 pub(in crate::client) fn windows<C: Context>(
     ctx: &C,
@@ -34,7 +42,8 @@ pub(in crate::client) fn windows<C: Context>(
     let backend = ctx.pty().ok_or(SessionWindowError::PtyUnavailable)?;
     match backend.connect(&pty_name(&session.terminal())) {
         Ok(pty) => pty.windows().map_err(failed),
-        Err(_) => Ok(Vec::new()),
+        Err(error) if is_gone(&error) => Ok(Vec::new()),
+        Err(error) => Err(failed(error)),
     }
 }
 
@@ -50,6 +59,7 @@ pub(in crate::client) fn run<C: Context>(
     let name = pty_name(&session.terminal());
     let pty = match backend.connect(&name) {
         Ok(pty) => pty,
+        Err(error) if !is_gone(&error) => return Err(failed(error)),
         Err(_) => backend.spawn_shell(&name, &session.path).map_err(|error| {
             SessionWindowError::RestartFailed {
                 reason: error.to_string(),

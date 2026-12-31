@@ -1,14 +1,13 @@
 //! The fleet of `komrade-dev`: one machine, `dev`, and a factory with the seeded projects, which its archive has kept.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 
 use komrade_fleet::{
-    Factory, FleetDirectory, FoundClone, MemoryDaemonHealth, MemoryPairing, MemoryProjectDirs,
+    Factory, FleetDirectory, MemoryDaemonHealth, MemoryPairing, MemoryProjectDirs,
     NamedRepositories, Project, ProjectDir,
 };
 use komrade_fleet_server::FleetContext;
-use komrade_kernel::{FactoryName, KomradeName, MachineName, ProjectName, Repository};
+use komrade_kernel::{FactoryName, KomradeName, MachineName, ProjectName};
 
 use crate::archive::DevArchive;
 
@@ -21,13 +20,10 @@ pub const ROOT: &str = "/dev/null";
 /// The factory of the seeded projects.
 const FACTORY: &str = "acme";
 
-/// The seeded projects: each name, its aliases, and the repository of the one clone in its directory.
-const PROJECTS: [(&str, &[&str], &str); 2] = [
-    ("widgets", &["w"], "github.com/acme/widgets"),
-    ("gadgets", &[], "github.com/acme/gadgets"),
-];
+/// The seeded projects: each name and its aliases.
+const PROJECTS: [(&str, &[&str]); 2] = [("widgets", &["w"]), ("gadgets", &[])];
 
-/// The fleet's parts in `komrade-dev`: its archive in memory, and the clones in the directories of its projects.
+/// The fleet's parts in `komrade-dev`: its archive in memory. The workspaces say which clones are in its projects.
 /// Its daemon is local, so it pairs with no machine, and its health is what it is told to poll, which it does not.
 pub struct DevFleet {
     archive: DevArchive,
@@ -56,7 +52,7 @@ pub fn directory() -> FleetDirectory {
             Factory::new(factory.clone(), BTreeSet::new(), machine()).expect("a factory"),
         )
         .expect("it is the only one");
-    for (called, aliases, _) in PROJECTS {
+    for (called, aliases) in PROJECTS {
         let project = Project::new(
             name(called),
             aliases.iter().copied().map(name).collect(),
@@ -74,13 +70,9 @@ pub fn directory() -> FleetDirectory {
 
 impl DevFleet {
     pub fn seeded(archive: DevArchive) -> Self {
-        let clones = PROJECTS.iter().map(|(name, _, repository)| FoundClone {
-            path: PathBuf::from(format!("{ROOT}/{name}/main")),
-            repository: repository.parse::<Repository>().expect("a repository"),
-        });
         Self {
             archive,
-            dirs: MemoryProjectDirs::holding(clones),
+            dirs: MemoryProjectDirs::default(),
             pairing: MemoryPairing::default(),
             health: MemoryDaemonHealth::default(),
         }

@@ -11,6 +11,7 @@ use komrade_kernel::{
 };
 use komrade_review_api::{ItemText, ReadItemText};
 use komrade_sessions_api::{AgentToStart, FirstMessage};
+use komrade_start_api::Runs;
 use komrade_workspaces_api::{
     AskForge, BranchesToStartFrom, ForgeItem, ListBranches, Placement, Proposal, Proposals,
     ProposeWorkspace, RepositoryBranches, StartOn, StartWorkspace, StartWorkspaceError,
@@ -19,7 +20,7 @@ use komrade_workspaces_api::{
 use crate::keys::{KEYS, SIDE_KEYS};
 use crate::menu::{self, Choice, List, ListOf, Menu, MenuOf};
 use crate::places::{Places, WorkPlace};
-use crate::preferences::{FirstSession, Model, SessionRuns, Setting, StartPreferences, Told};
+use crate::preferences::{FirstSession, Model, Setting, StartPreferences, Told};
 use crate::sessions::{self, InSessions, Unfit};
 use crate::view::{self, StartView};
 use crate::words::{self, NotTold};
@@ -173,7 +174,7 @@ pub enum Outcome {
     },
     /// Nothing was made. `reason` is why, in the words of the daemon, or why the daemon was not asked.
     NotMade { reason: String },
-    /// The daemon was asked, and did not say what came of it.
+    /// The daemon was asked, and did not say what came of it: the workspace may be there, and its session too.
     NotAnswered { reason: String },
     /// The workspace is there, and not all of its worktrees are.
     Unfinished {
@@ -187,8 +188,8 @@ pub enum Outcome {
         directory: Option<PathBuf>,
         reason: String,
     },
-    /// The workspace is made, and the daemon did not say whether its session started. A second one is not started, as
-    /// there would be two.
+    /// The workspace is made, and the daemon did not say whether the session started that I asked for once more. Another
+    /// one is not started, as there would be two.
     SessionNotAnswered {
         workspace: WorkspaceAddress,
         reason: String,
@@ -311,14 +312,14 @@ pub enum StartEvent {
     WorkspaceAsked {
         question: Question,
         start: Box<StartWorkspace>,
-        session: Option<SessionRuns>,
+        session: Option<Runs>,
     },
     /// Start a session in a workspace that is there.
     SessionAsked {
         question: Question,
         workspace: WorkspaceAddress,
         directory: PathBuf,
-        runs: SessionRuns,
+        runs: Runs,
     },
     /// Go to this workspace, once the list has it, and into `session` when that is its first one.
     WorkspaceChosen {
@@ -605,7 +606,7 @@ impl Making {
     fn take_the_text(
         &mut self,
         answer: Result<ItemText, String>,
-    ) -> Option<(Box<StartWorkspace>, SessionRuns)> {
+    ) -> Option<(Box<StartWorkspace>, Runs)> {
         let OnceRead {
             start,
             agent,
@@ -630,7 +631,7 @@ impl Making {
             message: Some(message),
             ..agent
         };
-        Some((start, SessionRuns::Agent { agent }))
+        Some((start, Runs::Agent { agent }))
     }
 }
 
@@ -687,7 +688,7 @@ pub(crate) struct Dialog {
     /// Whether I asked to create what is filled in before it was proposed.
     pub(crate) creates_once_proposed: bool,
     /// What the first session runs of the workspace that I last asked for, or none.
-    asked_to_run: Option<SessionRuns>,
+    asked_to_run: Option<Runs>,
     /// What I am told once its agent started, when it starts at the second time.
     pub(crate) not_told: Option<NotTold>,
     pub(crate) stage: Stage,
@@ -1505,7 +1506,7 @@ impl StartState {
                     question,
                     workspace,
                     directory,
-                    runs: runs.unwrap_or(SessionRuns::Shell),
+                    runs: runs.unwrap_or(Runs::Shell),
                 });
             }
             Stage::HalfWay(_) => self.open_the_workspace(events),
@@ -1570,7 +1571,7 @@ impl StartState {
                 // An agent that is told of an item gets its text too.
                 let asked = match (session, item) {
                     (
-                        Some(SessionRuns::Agent {
+                        Some(Runs::Agent {
                             agent:
                                 AgentToStart {
                                     message: Some(message),
@@ -1791,7 +1792,7 @@ impl StartState {
             }
             Outcome::NotMade { reason } => dialog.fill_in_again(reason),
             Outcome::NotAnswered { reason } => {
-                dialog.fill_in_again(words::not_answered(&reason));
+                dialog.fill_in_again(words::not_answered(&reason, not_told.as_ref()));
             }
             half_way => {
                 dialog.not_told = not_told;

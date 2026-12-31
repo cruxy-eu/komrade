@@ -42,8 +42,8 @@ use komrade_hq_shell::{
     command_for, is_a_first_key, key_lines, offered, repeats,
 };
 use komrade_hq_start::{
-    NoAnswer, Outcome, Places, Question, SessionRuns, StartCommand, StartEvent, StartInput,
-    StartState, StartView,
+    NoAnswer, Outcome, Places, Question, StartCommand, StartEvent, StartInput, StartState,
+    StartView,
 };
 use komrade_hq_terminal::{
     AttachId, KeysAt, Palette, Size, SizeWeight, TerminalCommand, TerminalConfig, TerminalEvent,
@@ -52,6 +52,7 @@ use komrade_hq_terminal::{
 use komrade_kernel::{Repository, SafehouseId, SessionId, WorkspaceAddress};
 use komrade_questions_client::ReadLog;
 use komrade_review_client::{FileAtHead, ItemText, ReadItemText};
+use komrade_start_api::Runs;
 use komrade_walkie_talkie_client::{ListMessages, MailText, Mark, MessageId, Scope};
 use komrade_workspaces_client::{
     BranchesToStartFrom, Consent, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
@@ -477,7 +478,7 @@ pub enum Effect {
     StartWorkspace {
         question: Question,
         start: Box<StartWorkspace>,
-        session: Option<SessionRuns>,
+        session: Option<Runs>,
     },
     /// Start a session in `workspace`, which is at `directory`. What comes of it comes back as
     /// [`Input::WorkStarted`].
@@ -485,7 +486,7 @@ pub enum Effect {
         question: Question,
         workspace: WorkspaceAddress,
         directory: PathBuf,
-        runs: SessionRuns,
+        runs: Runs,
     },
     /// Scroll the inbox to the line that the keys are at.
     ShowSelected,
@@ -1395,7 +1396,7 @@ impl Hq {
                     refusal,
                 });
                 match refusal {
-                    Refusal::NotServed | Refusal::NotKnown => {
+                    Refusal::NotServed | Refusal::NotKnown | Refusal::TooLarge => {
                         vec![
                             refused,
                             Routed::Inbox(InboxInput::SessionsNotServed),
@@ -1439,7 +1440,7 @@ impl Hq {
                         vec![refused, Routed::Mail(MailInput::NotServed)]
                     }
                     // What waited for me does so still, as far as anybody knows.
-                    Refusal::Unreachable | Refusal::Closed => vec![refused],
+                    Refusal::Unreachable | Refusal::Closed | Refusal::TooLarge => vec![refused],
                 }
             }
             Input::MailEnded => vec![Routed::Shell(ShellInput::Ended(Stream::Mail))],

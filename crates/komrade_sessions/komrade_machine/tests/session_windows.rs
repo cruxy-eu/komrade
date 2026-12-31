@@ -81,6 +81,25 @@ async fn a_command_runs_in_a_window_and_reports_its_exit() {
 }
 
 #[tokio::test]
+async fn a_session_whose_tmux_does_not_answer_is_not_taken_for_gone() {
+    let repo = TempRepo::new();
+    let client = repo.client().build();
+    let session = client
+        .start_session("run on", StartSessionOpts::default())
+        .await
+        .expect("Failed to start session")
+        .session;
+    client.pty().unwrap().fail_to_list("no answer");
+
+    let windows = client.session_windows(&session);
+    let ran = client.run_in_session(&session, "coding", "claude");
+
+    assert!(windows.is_err(), "{windows:?}");
+    assert!(ran.is_err());
+    assert_eq!(client.pty().unwrap().spawns().len(), 1);
+}
+
+#[tokio::test]
 async fn running_in_a_gone_session_restarts_it_first() {
     let repo = TempRepo::new();
     let client = repo.client().build();

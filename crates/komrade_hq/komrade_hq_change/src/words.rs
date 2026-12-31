@@ -68,6 +68,10 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
                 "The daemon does not serve the files of a change as this app reads them.",
             ),
             Connection::NotKnown => ("Not known", "Review does not know a change of this branch."),
+            Connection::TooLarge => (
+                "Too large",
+                "The daemon says more of this change at once than this app takes.",
+            ),
         },
         Missing::NoPullRequest => (
             "No pull request",
@@ -308,9 +312,16 @@ pub fn side_note(note: &SideNote) -> String {
         SideNote::Refused(Refusal::NotKnown) => {
             "The daemon does not know this worktree yet.".to_owned()
         }
+        SideNote::Refused(Refusal::TooLarge) => {
+            "The daemon lists more files at once than this app takes.".to_owned()
+        }
         SideNote::Refused(Refusal::Closed) => "The daemon cannot list the files now.".to_owned(),
         SideNote::Outdated(Refusal::Closed) => {
             "The daemon cannot list the files now: these are the last ones.".to_owned()
+        }
+        SideNote::Outdated(Refusal::TooLarge) => {
+            "The daemon lists more files at once than this app takes: these are the last ones."
+                .to_owned()
         }
         SideNote::Outdated(Refusal::Unreachable) => {
             "No daemon answers: these are the files that it listed last.".to_owned()
@@ -735,6 +746,7 @@ pub fn place_of_a_row(row: &StampRow) -> String {
         RowPlace::Outdated => "its text is another one now".to_owned(),
         RowPlace::Gone => "not there any more".to_owned(),
         RowPlace::NotKnown => "its file was not read".to_owned(),
+        RowPlace::DiffTooLarge => "the diff is too large".to_owned(),
     };
     format!("{}, {place}", row.path)
 }

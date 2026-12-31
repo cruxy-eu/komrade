@@ -22,6 +22,9 @@ use komrade_sessions_api::{
     StartedTerminal, TakeAgentStart, TakeAgentStartError, TakeSessionToken, TerminalOf,
     TerminalOutcome, TerminalState, Timestamp, WhoAmI, WorkToLose,
 };
+use komrade_start_api::{
+    Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession, StartedWithSession,
+};
 use komrade_walkie_talkie_api::{
     Check, CheckError, Checked, Delivery, DeliveryError, DeliveryPrinted, ListError,
     ListSafehouses, ListedSafehouses, MyMail, MyMailChange, Reply as ReplyToMessage, Send,
@@ -29,8 +32,8 @@ use komrade_walkie_talkie_api::{
 };
 use komrade_workspaces_api::{
     ArchiveWorkspace, Consent, EndWorkspaceError, Ended, Proposals, ProposeWorkspace,
-    RemoveWorkspace, RenameWorkspace, RenameWorkspaceError, StartWorkspace, StartWorkspaceError,
-    Tree, TreeChange, Workspace, WorkspaceAddress, Workspaces, WorkspacesOperation,
+    RemoveWorkspace, RenameWorkspace, RenameWorkspaceError, StartWorkspaceError, Tree, TreeChange,
+    Workspace, WorkspaceAddress, Workspaces, WorkspacesOperation,
 };
 use tokio::net::UnixListener;
 
@@ -144,12 +147,14 @@ impl Default for Mail {
     }
 }
 
-/// Whether the daemon starts sessions.
+/// Whether the daemon starts the session of a workspace that it makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Terminals {
     Start,
-    /// It says that its sessions do not run.
+    /// It says that its workspaces or its sessions do not run.
     Unavailable,
+    /// It makes the workspace alone.
+    NotStarted,
     /// It starts each, and no agent in it.
     WithoutAgent,
 }
@@ -248,25 +253,11 @@ impl FeatureServer for FakeSessions {
         match operation {
             SessionsOperation::StartSession(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
-                match self.0.answers.terminals {
-                    Terminals::Unavailable => Reply::unavailable(),
-                    Terminals::Start | Terminals::WithoutAgent => {
-                        Reply::of::<StartSession>(Ok(session))
-                    }
-                }
+                Reply::of::<StartSession>(Ok(session))
             }
             SessionsOperation::StartSessionWithAgent(start) => {
                 self.0.ask(serde_json::to_string(&start).unwrap());
-                match self.0.answers.terminals {
-                    Terminals::Start => Reply::of::<StartSessionWithAgent>(Ok(session)),
-                    Terminals::Unavailable => Reply::unavailable(),
-                    Terminals::WithoutAgent => Reply::of::<StartSessionWithAgent>(Err(
-                        StartSessionError::AgentNotStarted {
-                            id: session.id,
-                            reason: "no claude".to_owned(),
-                        },
-                    )),
-                }
+                Reply::of::<StartSessionWithAgent>(Ok(session))
             }
             SessionsOperation::StartSessionInWorktree(start) => {
                 let prompt = start.prompt.unwrap_or_default();
@@ -422,11 +413,6 @@ impl FeatureServer for FakeWorkspaces {
                 self.0.ask(serde_json::to_string(&propose).unwrap());
                 Reply::of::<ProposeWorkspace>(self.0.answers.proposed.clone())
             }
-            WorkspacesOperation::StartWorkspace(start) => {
-                self.0.ask(serde_json::to_string(&start).unwrap());
-                let answer = self.0.answers.started.clone();
-                Reply::of::<StartWorkspace>(answer.expect("an answer that the test gave"))
-            }
             other => panic!("the fake daemon has no answer to {other:?}"),
         }
     }
@@ -444,6 +430,62 @@ impl FeatureServer for FakeWorkspaces {
     }
 
     fn publisher(&self) -> &Publisher<TreeChange> {
+        &self.1
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// What starts a workspace with its session.
+struct FakeStart(Arc<Exchange>, Publisher<()>);
+
+impl FeatureServer for FakeStart {
+    type Feature = Start;
+
+    async fn carry_out(&self, _: Actor, operation: StartOperation) -> Reply {
+        let StartOperation::StartWorkspaceWithSession(start) = operation;
+        self.0.ask(serde_json::to_string(&start).unwrap());
+        let answers = &self.0.answers;
+        let session = answers.session.clone();
+        let made = answers.started.clone();
+        let error = match answers.terminals {
+            Terminals::Start => None,
+            Terminals::Unavailable => return Reply::unavailable(),
+            Terminals::NotStarted => Some(StartSessionError::NotStarted {
+                reason: "no tmux".to_owned(),
+            }),
+            Terminals::WithoutAgent => Some(StartSessionError::AgentNotStarted {
+                id: session.id.clone(),
+                reason: "no claude".to_owned(),
+            }),
+        };
+        let answer = match (made.expect("an answer that the test gave"), error) {
+            (Err(error), _) => Err(StartWithSessionError::NotMade {
+                error: Box::new(error),
+            }),
+            (Ok(workspace), _) if workspace.directory.is_none() => {
+                Err(StartWithSessionError::NoDirectory {
+                    workspace: Box::new(workspace),
+                })
+            }
+            (Ok(workspace), Some(error)) => Err(StartWithSessionError::SessionNotStarted {
+                workspace: Box::new(workspace),
+                error,
+            }),
+            (Ok(workspace), None) => Ok(StartedWithSession { workspace, session }),
+        };
+        Reply::of::<StartWorkspaceWithSession>(answer)
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::No
+    }
+
+    async fn snapshot(&self) -> exn::Result<Snapshot<()>, SnapshotError> {
+        Err(SnapshotError::Unavailable.into())
+    }
+
+    fn publisher(&self) -> &Publisher<()> {
         &self.1
     }
 
@@ -653,6 +695,8 @@ impl FakeDaemon {
             let fleet = FakeFleet(fleet.clone(), Publisher::new());
             served.mount(fleet).unwrap();
         }
+        let start = FakeStart(Arc::clone(&exchange), Publisher::new());
+        served.mount(start).unwrap();
         if exchange.answers.text.is_some() || exchange.answers.unresolved.is_some() {
             let review = FakeReview(Arc::clone(&exchange), Publisher::new());
             served.mount(review).unwrap();

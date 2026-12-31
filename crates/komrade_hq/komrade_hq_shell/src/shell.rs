@@ -87,6 +87,9 @@ pub enum Refusal {
     /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
     /// tries again. Only the streams of the questions and of my mailbox are refused so.
     Closed,
+    /// The daemon says more at once than the app takes. It would say as much again, so the app does not try again by
+    /// itself.
+    TooLarge,
 }
 
 /// How a live stream stands.
@@ -102,6 +105,8 @@ pub enum Connection {
     NotServed,
     /// The daemon does not know what the stream is about: a change that the window looks at.
     NotKnown,
+    /// The daemon says more at once than the app takes.
+    TooLarge,
 }
 
 /// Which head of a change counts as unread: the option "Unread counts" of Display options.
@@ -357,7 +362,11 @@ pub const COMMANDS: &[Named<ShellCommand, Shell>] = &[
         Group::Workspace,
         Kind::Often,
         ShellCommand::Refresh,
-        |shell: &Shell| shell.connection(&Stream::Inbox) == Connection::Live,
+        |shell: &Shell| {
+            shell.connection(&Stream::Inbox) == Connection::Live
+                || shell.said_too_much().next().is_some()
+                || shell.changes_said_too_much()
+        },
     )
     .with_symbol(Symbol::Refresh)
     .with_keys("⌘R", &["cmd-r"])
@@ -774,6 +783,10 @@ impl LookedAt {
     /// Whether the daemon said last that it does not know it, and is not asked again.
     fn stays_not_known(&self) -> bool {
         self.stream.connection == Connection::NotKnown && self.asking == Asking::Answered
+    }
+
+    fn said_too_much(&self) -> bool {
+        self.stream.connection == Connection::TooLarge
     }
 }
 
@@ -1213,9 +1226,26 @@ impl Shell {
             // I did not ask for this one, so nothing says that it waits.
             ShellInput::WindowActivated => self.refresh(),
             ShellInput::Command(ShellCommand::Refresh) => {
-                let asked = self.refresh();
+                let mut asked = self.refresh();
                 if !asked.is_empty() {
                     self.refresh_shown_until = Some(now + REFRESH_SHOWN_FOR);
+                }
+                // What was too large may be smaller by now.
+                let again: Vec<Stream> = self.said_too_much().collect();
+                for stream in again {
+                    if let Some(followed) = self.followed_mut(&stream) {
+                        followed.ended(now);
+                    }
+                    asked.push(ShellEffect::Follow(stream));
+                }
+                if self.changes_said_too_much() {
+                    for looked_at in &mut self.looking {
+                        if looked_at.said_too_much() {
+                            looked_at.stream.ended(now);
+                            looked_at.asking = Asking::Out;
+                        }
+                    }
+                    asked.push(self.look());
                 }
                 asked
             }
@@ -1258,6 +1288,7 @@ impl Shell {
                         Refusal::NotServed => Connection::NotServed,
                         Refusal::NotKnown => Connection::NotKnown,
                         Refusal::Closed => Connection::Connecting,
+                        Refusal::TooLarge => Connection::TooLarge,
                     };
                 }
                 if stream == Stream::Layouts && refusal != Refusal::Unreachable {
@@ -1265,7 +1296,7 @@ impl Shell {
                     return self.tell(done);
                 }
                 let answers = match refusal {
-                    Refusal::NotKnown | Refusal::NotServed => true,
+                    Refusal::NotKnown | Refusal::NotServed | Refusal::TooLarge => true,
                     // It is tried again.
                     Refusal::Unreachable | Refusal::Closed => false,
                 };
@@ -1675,6 +1706,26 @@ impl Shell {
         });
     }
 
+    /// The streams that said more at once than the app takes, but [those of the changes](Self::changes_said_too_much),
+    /// which are asked for together.
+    fn said_too_much(&self) -> impl Iterator<Item = Stream> {
+        let streams = [
+            Stream::Inbox,
+            Stream::Sessions,
+            Stream::Fleet,
+            Stream::Layouts,
+            Stream::Mail,
+            Stream::Questions,
+        ];
+        let is_too_large = |it: &Stream| self.connection(it) == Connection::TooLarge;
+        streams.into_iter().filter(is_too_large)
+    }
+
+    /// Whether a change that the window looks at said more at once than the app takes.
+    fn changes_said_too_much(&self) -> bool {
+        self.looking.iter().any(LookedAt::said_too_much)
+    }
+
     /// Asks review to refresh while the inbox is live.
     fn refresh(&self) -> Vec<ShellEffect> {
         match self.inbox.connection {
@@ -1683,7 +1734,8 @@ impl Shell {
             Connection::Connecting
             | Connection::NoDaemon
             | Connection::NotServed
-            | Connection::NotKnown => Vec::new(),
+            | Connection::NotKnown
+            | Connection::TooLarge => Vec::new(),
         }
     }
 

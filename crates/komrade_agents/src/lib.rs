@@ -196,7 +196,8 @@ impl HookUse {
         }
     }
 
-    /// What is left of it when nobody reads what the hook prints: mail that it was handed would count as read.
+    /// The same hook when nobody reads what it prints. It has nothing to say then, and above all takes no mail, which
+    /// would count as read. It keeps its agent waiting no longer than before.
     #[must_use]
     pub fn for_nobody(self) -> Self {
         Self::Nothing(self.patience())

@@ -28,7 +28,7 @@ use crate::sending::{Behind, CannotSend, Sends};
 use crate::stamps::{self, NoPlace, StampView, Standing};
 use crate::state::ChangeEvent;
 use crate::undoing::{ForHistory, InTheWay, Operation, Refusals, StepNews};
-use crate::view::{Acted, Code, FilesView, WordsField};
+use crate::view::{Acted, Code, FilesView, Missing, WordsField};
 use crate::words::{self, Named};
 
 pub(crate) use under_the_ring::RingAbout;
@@ -849,16 +849,19 @@ impl Stamping {
     pub(crate) fn view(
         &mut self,
         row: Option<&RowId>,
-        changes: &[(ChangeRef, String, Vec<FilePath>)],
+        changes: &[(ChangeRef, String, Vec<FilePath>, Option<Missing>)],
     ) -> StampsView {
         let nothing = Threads::Loading;
-        let on_changes = changes.iter().map(|(change, name, files)| OnChange {
-            change,
-            name: name.clone(),
-            threads: self.heard.get(change).map_or(&nothing, Heard::shown),
-            files: files.clone(),
-            holds_up: self.hold_up.get(change).copied(),
-        });
+        let on_changes = changes
+            .iter()
+            .map(|(change, name, files, missing)| OnChange {
+                change,
+                name: name.clone(),
+                threads: self.heard.get(change).map_or(&nothing, Heard::shown),
+                files: files.clone(),
+                missing: *missing,
+                holds_up: self.hold_up.get(change).copied(),
+            });
         let on_changes: Vec<OnChange<'_>> = on_changes.collect();
         let agents = self.agents_of(row);
         let sessions = agents.map_or(&[][..], |it| it.sessions.as_slice());

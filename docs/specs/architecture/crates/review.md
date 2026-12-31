@@ -6,7 +6,7 @@ See [changes](../../domains/changes.md) and [reviewing](../../domains/reviewing.
 
 | Crate | Holds | Depends on |
 |---|---|---|
-| `komrade_review` | [Review](../../domains/changes.md) as a [state machine](#review-is-a-state-machine): the [changes](../../domains/changes.md#change) it knows, because a source stated a checkout on their branch or a forge delivered their pull request, each with its [heads](../../domains/changes.md#heads), its base and what its forge says of its pull request, the stacks, how current each forge is, which changes someone has open, the marks and what is unread of each head, the content it holds and which heads to fetch, and what I wrote about a change, its [review log](../../domains/reviewing.md#review-log): my draft, its threads with their anchors and stamps, what is on its way, and the text that an agent reads of it, and later the finished [reviews](../../domains/reviewing.md#reviews) with their verdicts. It holds the vocabulary of the district as value objects that only hold valid values, in words that name no forge, the configuration of review, [the contracts](#the-contracts-of-review) through which forges, its clones and its stores reach it, each with its errors, the stores it needs as one trait, `ReviewStores`, and its [events](../events.md#the-events-of-review), `ReviewEvent`. It reads no worktree, and it has no type for a row, a group, a session or a worktree: those are the inbox's. It looks a pull request or an issue up by its number for the one who asks, finds the open ones by words of their titles, in what it knows and on the forges when it is asked to, and has a forge say the text of one, and keeps nothing of any of these. | `komrade_ddd`, `komrade_kernel`, `komrade_review_diff`, `komrade_text` |
+| `komrade_review` | [Review](../../domains/changes.md) as a [state machine](#review-is-a-state-machine): the [changes](../../domains/changes.md#change) it knows, because a source stated a checkout on their branch or a forge delivered their pull request, each with its [heads](../../domains/changes.md#heads), its base and what its forge says of its pull request, the stacks, how current each forge is, which changes someone has open, the marks and what is unread of each head, the content it holds and which heads to fetch, and what I wrote about a change, its [review log](../../domains/reviewing.md#review-log): my draft, its threads with their anchors and stamps, what is on its way, the text that an agent reads of it, and the finished [reviews](../../domains/reviewing.md#reviews) with their verdicts. It holds the vocabulary of the district as value objects that only hold valid values, in words that name no forge, the configuration of review, [the contracts](#the-contracts-of-review) through which forges, its clones and its stores reach it, each with its errors, the stores it needs as one trait, `ReviewStores`, and its [events](../events.md#the-events-of-review), `ReviewEvent`. It reads no worktree, and it has no type for a row, a group, a session or a worktree: those are the inbox's. It looks a pull request or an issue up by its number for the one who asks, finds the open ones by words of their titles, in what it knows and on the forges when it is asked to, and has a forge say the text of one, and keeps nothing of any of these. | `komrade_ddd`, `komrade_kernel`, `komrade_review_diff`, `komrade_text` |
 | `komrade_review_inbox` | [The inbox](../../domains/changes.md#inbox), which maps the changes of review and the checkouts of a source to items: a generic view of groups, rows with optional attachments, and the sources with the status of each. It holds what each source of rows stated, reads the branches out of a stated set for review, hears each `ReviewEvent`, and reads what review knows of the change that the event names through a view of review that only reads. It attaches to each row the pull request of its branch, with the [code](../../domains/workspaces.md#a-code-for-a-repository) of its repository when it is told one, or the one that merged it, and its place in its stack, hangs the stacks, gives a change that no checkout has an item, and writes on each row how I stand with it, for the head that a follower asked for, and on each item when it last moved. Later it lists the sessions that the feature `sessions` states under the row of their workspace, and writes on each item the [roll-up](../../domains/sessions.md#status) of their statuses. It holds the contract of a source of rows, `RowSource`, and the names of the inbox: `RowId` and `GroupId`. What names a source, `SourceId`, is review's: review hears which source stated a set of branches. It is a crate of its own so that the compiler keeps a row out of review: it depends on review, and review cannot depend on it. | `komrade_review`, `komrade_kernel` |
 | `komrade_review_diff` | The [diff](../../domains/reviewing.md#diff) as plain functions over text: a patch as files, hunks and lines, a patch with every line of its file around it, given the text of that file, [what is new](../../domains/reviewing.md#new-since-my-last-look) between the diff of a seen mark and the diff as it is now, the hash of a file's patch that a viewed mark keeps, the hash of a whole diff, [where a thread sits](../../domains/reviewing.md#where-a-thread-sits) in a new diff given its anchor, and the layout of a hunk as one column or as two. It is a crate of its own because review and the app both use it, and because it reads text that someone else wrote. It does not know whether git or a forge wrote a patch. | — |
 | `komrade_review_api` | What review says over the control plane, as types of its own: [every operation](../control-plane.md#the-operations-of-review) with its answer and its error, the inbox as [live state](../control-plane.md#the-live-state-of-review) with its changes, the inbox as a [subject](../control-plane.md#the-live-state-of-the-inbox), named by the head that counts as unread, in which each row says its read state, and the change as a [subject](../control-plane.md#the-live-state-of-a-change) whose live state is its content, in which a file travels as its patch and the ranges of its new lines. Its tests fix the JSON of every operation and every message. | `komrade_control_api`, `komrade_kernel` |
@@ -59,16 +59,18 @@ The sketch shows the shape of the interface, not its final names.
 | `Fetched`, `FetchFailed` | Review's clones: the commits and the patches of one head, and whether its base was read for them or waits for another fetch, or why they are not there. |
 | `FetchedAhead`, `FetchAheadFailed` | Review's clones: that they have a head that nobody looks at yet, with how many commits it has past my read mark and past the commit of my last verdict, or that they do not. |
 | `WaitedToFetchAhead` | The edge: the wait for a head that could not be fetched ahead is over. |
-| `CommitsLookedFor` | Review's clones: whether they hold the head and the base that I want as the seen mark of a change. |
+| `CommitsLookedFor` | Review's clones: whether they hold the two commits that a read mark or a seen mark is about, and how many commits the one has past the other. |
 | `HeadsListed` | Review's clones: the heads that the clone of a repository keeps. |
 | `Compared` | The edge: what is new in the files of a change since its seen mark, or that its clone lost what I saw. |
-| `MarksLoaded`, `KnownPullRequestsLoaded`, `DiffLoaded`, `ReviewLogLoaded` | The stores: every root once at the start, and a diff or a review log when it is asked for. A log that could not be loaded is not taken for an empty one, so nothing is written over it, and neither over marks that could not be read. |
+| `ChangeMarksLoaded`, `KnownPullRequestsLoaded`, `ReviewLogLoaded` | The stores: the marks and what the forges last said once at the start, and a review log when it is asked for. A log that could not be loaded is not taken for an empty one, so nothing is written over it, and neither over marks that could not be read. |
 | `DiffRead` | Review's clones: what a change does between the two commits that a review is made on, that it is too large to keep, or why it was not read. |
 | `DiffSaved`, `DiffsListed` | The stores: whether the diff of a review is kept, and which are. |
 | `ReviewLogsListed`, `ReviewLogSaved` | The store of the review logs: which are kept and since when their change is gone, once at the start, and whether a log that it was handed is kept. An answer about my draft waits for that. |
 | `KnownContentListed`, `KnownContentLoaded` | The store of what the forges said in full: of which pull requests it keeps something, once at the start, and one root when it is asked for. |
 | `DraftAsked` | Someone who does something with my [draft](../../domains/reviewing.md#draft-review): a comment, what is sent, what is resolved. |
 | `FilesRead` | Review's clones: the text of the files that have threads, at the head and at its base, or why one was not read. |
+| `LookUpAsked`, `TitlesAsked` | Someone who looks a pull request or an issue up, by its number or by words of its title. |
+| `ItemsAnswered`, `TitlesAnswered`, `ItemTextAnswered` | The feed of a forge: what it said of these, or that it gave no answer in time. |
 | `ContentRead` | The forge's part of the content of one pull request, or why it did not say it. |
 | `SessionsChanged`, later | The event of the feature `sessions`, which the host routes: it reaches the inbox as rows, and review not at all, since a session names no branch. |
 | An operation | A client, through the control plane. |
@@ -85,13 +87,16 @@ The sketch shows the shape of the interface, not its final names.
 | `Fetch` | Asks review's clones for the commits and the diff of one head, fetching it when it is not there, and for how many commits it has past my read mark and past the commit of my last verdict: from its forge, or from the git directory of my clone for a local head. |
 | `FetchAhead` | Has review's clones [fetch a head ahead](../../domains/reviewing.md#content), of a change that nobody looks at yet, and count its commits from the same two. Its diff is not read. One head of a repository is on its way at a time. |
 | `WaitToFetchAhead` | Has the edge wait before that head is asked for ahead again: ever longer for the same head, [up to an hour](../../domains/reviewing.md#content). |
-| `LookForCommits` | Asks review's clones whether they hold the two commits of a seen mark, with no network. |
+| `LookForCommits` | Asks review's clones whether they hold the two commits that a read mark or a seen mark is about, and how many commits the one has past the other, with no network. |
+| `AskItems`, `AskTitles`, `AskItemText` | Asks the feed of one forge what has a number, which titles have some words, or for the text of one, and hands the answer back. |
+| `AnswerLookUp`, `AnswerTitles` | Answers the one who looked something up. |
 | `ListHeads`, `LetGoOfHeads` | Asks which heads the clone of a repository keeps, once in a run, and has it let go of [the ones that nothing needs](../../domains/changes.md#reviews-own-clone). |
 | `Compare` | Has the diff at the seen mark of a followed change read in its clone, and what is new since then worked out with `FilesAtHead::new_since`. That is a plain function of review, and whoever carries this out calls it, on a thread of its own: two diffs of a file that a tool made can take seconds, and a call never waits. |
 | `PublishChange` | Sends what one change is now to the followers of that change, under its next revision. |
 | `Answer` | Answers the operation it belongs to. |
 | `Emit` | Hands on a `ReviewEvent`: something happened to a change. The server hands it to the inbox first, and then on, for another feature to react to. |
-| `SaveMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
+| `SaveChangeMarks`, `SaveDiff`, `SaveKnownPullRequests`, `SaveKnownContent`, `SaveReviewLog` | Saves one aggregate root, whole, through its store. |
+| `RemoveChangeMarks` | Removes the marks of a change. |
 | `NoteSaidAgain` | Notes when a forge said again what is kept of a pull request, and writes none of it. |
 | `RemoveKnownContent` | Removes what a forge said of a pull request that is no more among the last ones. |
 | `ListReviewLogs` | Says which review logs are kept, once more, when that could not be read at the start: once the store answers again, or with a refresh. |
@@ -99,7 +104,7 @@ The sketch shows the shape of the interface, not its final names.
 | `ListDiffs`, `RemoveDiff` | Says which diffs are kept, and removes one that no review names. |
 | `ReviewLogNotOne` | Says why a log was not saved that nobody could read again. That is a fault of review, and the server logs it. |
 | `NoteReviewLogGone`, `EmptyReviewLog` | Notes since when the change of a log is gone, or that it is back, and empties the log of one that is gone for good, whose last numbers stay. |
-| `LoadDiff`, `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
+| `LoadKnownContent`, `LoadReviewLog` | Loads one root that review does not hold in memory. |
 | `ReadFiles` | Reads files of a change in review's clones, at the head and at its base: once for each head that has threads, and for each comment that is added or comes back. |
 | `AnswerDraft` | Answers the one who did something with my draft. A comment on a place waits for its file. |
 | `AskMergeable` | Asks the forge of a pull request whether it can be merged, and hands the answer back, or that there was none within a short time. |
@@ -111,7 +116,8 @@ The sketch shows the shape of the interface, not its final names.
   Most are answered at once, and what arrives later comes on a stream.
   `check-pull-requests`, `read-item-text` and `can-merge` ask a forge, so `handle` returns without their answer, and the output comes once the forge answered or its five seconds are over.
   `merge` answers after twenty seconds at the latest, and the forge ends it in its own time.
-  `mark-seen` for a head that review does not hold waits for its clone, and whatever is asked about the seen mark of the same change after it waits too: none goes before another.
+  `mark-seen` for a head that review does not hold waits for its clone, and so does a `mark-read` that only moves forward, from a mark at another commit.
+  Whatever is asked about either mark of the same change after it waits too: none goes before another.
   `read-file` is another exception: it is no input, and the server answers it from review's clones, because a commit never changes and review has nothing to decide about it.
 - **Review sets no timer.**
   Neither does an adapter: GitHub's asks when review says that someone looks, and Forgejo's is told.
@@ -135,14 +141,15 @@ The inbox is a second value, in `komrade_review_inbox`, that the same task owns.
 impl InboxProjection {
     pub fn stated(&mut self, source: &SourceId, stated: RowsStated);
     pub fn heard(&mut self, event: &ReviewEvent);
-    pub fn settle(&mut self, changes: Changes<'_>) -> Option<&Inbox>;
+    pub fn coded(&mut self, codes: BTreeMap<Repository, RepositoryCode>);
+    pub fn settle(&mut self, changes: Changes<'_>) -> Settled<'_>;
 }
 ```
 
-- **The inbox takes two things**: what a source of rows stated, and an event of review.
+- **The inbox takes three things**: what a source of rows stated, the codes of the repositories, and an event of review.
   `heard` is one exhaustive `match`, so a new event does not compile until the inbox says whether it shows anything of it.
-- **It is worked out again only after a statement or an event.**
-  `settle` is handed a view of review that only reads, `Changes`, and returns the inbox when it is another one.
+- **It is worked out again only after one of these.**
+  `settle` is handed a view of review that only reads, `Changes`, and returns the inbox, and the one for each head that counts, when it is another one.
   So whatever an item shows of a change has an event of review behind it.
 - **It says what the inbox is for the head that a follower counts**, and the server publishes what changed in it.
   It works out nothing for a head that nobody follows the inbox with.
@@ -169,14 +176,15 @@ The first of the table is the inbox's: `komrade_review_inbox` declares it, and r
 | `DiffStore` | Which diffs are kept. Load the diff of this state. Save this diff. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `KnownPullRequestsStore` | Load what every forge last said. Save what this one said. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
 | `KnownContentStore` | Of which pull requests something is kept, and when each was read. Load what a forge last said of this one. Save it. Note that the forge said it again. Remove it. | `komrade_archive_sqlite`. `komrade_review_memory`, for as long as it lives. |
-| `ReviewStore` | Which review logs are kept, since when the change of each is gone, how many of its threads wait for me, which diffs it names, which heads it needs because their diff was too large, and the number of its last review. How many are kept besides whose change cannot be read. Load the one of this change. Save it. Note that its change is gone, or back. Remove it. | `komrade_review_memory`, for as long as it lives, and `komrade_archive_sqlite`. |
+| `ReviewStore` | Which review logs are kept, since when the change of each is gone, how many of its threads wait for me, which diffs it names, which heads it needs because their diff was too large, the number of its last review, and my last verdict. How many are kept besides whose change cannot be read. Load the one of this change. Save it. Note that its change is gone, or back. Empty it, so that only its last numbers stay. | `komrade_review_memory`, for as long as it lives, and `komrade_archive_sqlite`. |
 
 `LocalChanges`, which step 7 built to read the git state of each worktree, is not in this table: step 10 of the first plan removed it.
 
 - **A store works on an aggregate root, and on nothing inside one.**
-  The last five are stores, and each loads, saves and removes whole roots of one [aggregate](../../domains/reviewing.md#aggregates): the marks of a change, a kept diff, the known pull requests of a forge, the known content of a pull request, the review log of a change.
+  The last five are stores, and each loads, saves and removes or empties whole roots of one [aggregate](../../domains/reviewing.md#aggregates): the marks of a change, a kept diff, the known pull requests of a forge, the known content of a pull request, the review log of a change.
   A root may be as small as one value: the [key of the tokens](../../domains/sessions.md#the-key-of-the-tokens) is a root of its own, which is made once, so `TokenKeyStore` has a `load` and a `save`, and no `remove`.
-  A store is named after its root, `ChangeMarksStore` as `KnownPullRequestsStore`, and its methods are `load`, `save` and `remove`.
+  A store is named after its root, `ChangeMarksStore` as `KnownPullRequestsStore`, and its methods are `load`, `save` and `remove`, with a `list` where not every root is loaded at the start.
+  `ReviewStore` has `empty` in place of `remove`.
   No store has a method for a single mark, a single comment or a single pull request.
   Review changes a root in its own state, where the invariants are checked, and hands the store the root as it is then.
 - **A contract is a signature without logic.**

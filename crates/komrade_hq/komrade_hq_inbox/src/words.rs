@@ -66,6 +66,9 @@ pub fn sessions_missing(
         (Connection::NotServed | Connection::NotKnown, _) => {
             "this daemon does not serve them".to_owned()
         }
+        (Connection::TooLarge, _) => {
+            "the daemon says more of them at once than this app takes".to_owned()
+        }
         (Connection::Connecting | Connection::NoDaemon, Some(at)) => {
             format!("not heard since {}", moment(at, now, zone))
         }

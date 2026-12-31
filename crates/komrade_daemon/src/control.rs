@@ -26,6 +26,7 @@ use komrade_review_server::{ReviewContext, ReviewEvents, ReviewServer};
 use komrade_session::SessionsEvent;
 use komrade_sessions_api::Sessions;
 use komrade_sessions_server::{SessionsContext, SessionsHandle, SessionsServer};
+use komrade_start_api::Start;
 use komrade_walkie_talkie::{Body, WalkieTalkieEvent};
 use komrade_walkie_talkie_server::{
     WalkieTalkieContext, WalkieTalkieEvents, WalkieTalkieFeature, WalkieTalkieServer,
@@ -46,6 +47,7 @@ use crate::left_dialogs::LeftByHooks;
 use crate::mail_addresses::AddressesHere;
 use crate::repo_codes::RepoCodesFile;
 use crate::sessions::MachineSessions;
+use crate::start::StartServer;
 use crate::upkeep;
 use crate::workspaces::{
     ForgesInReview, ServedSessions, SessionsInWorkspaces, WorkspacesInProjects, clones_in,
@@ -261,6 +263,8 @@ impl Control {
     /// A workspace ends once its sessions did, so none does while the sessions are not mounted. They are mounted
     /// first: they are told of each workspace from then on.
     ///
+    /// With them comes the service that starts one with its first session.
+    ///
     /// Review says whether the branch of a worktree was merged, before the end of its workspace is refused for commits
     /// that are on no remote.
     ///
@@ -339,6 +343,12 @@ impl Control {
         self.plane.mount_subject(workspaces).or_raise(not_mounted)?;
         self.plane.mount_subject(files).or_raise(not_mounted)?;
         self.plane.mount_subject(layouts).or_raise(not_mounted)?;
+        let start = StartServer::over(Arc::clone(&self.mounted));
+        self.plane
+            .mount(start)
+            .or_raise(|| ControlError::NotMounted {
+                feature: <Start as komrade_control_api::Feature>::NAME,
+            })?;
         Ok(self)
     }
 
@@ -604,6 +614,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ForgeStatusChanged { .. }
             | ReviewEvent::ForgeAsked(_)
             | ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::HeadCounted { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. }
             | ReviewEvent::ChangeSeen { .. }
@@ -685,20 +696,17 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | QuestionsEvent::QuestionOver { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
-            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(fleet)) =
-                (&*event, mounted.fleet.get())
-            {
-                fleet.clones_stated(clones_in(tree));
-            }
-            // The rows are told also where no sessions are served.
-            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
-                (&*event, mounted.rows.get())
-            {
-                rows.state(tree.clone());
-            }
-            if let (WorkspacesEvent::TreeStated { .. }, Some(mail)) = (&*event, mounted.mail.get())
-            {
-                mail.addresses_changed();
+            // These are told also where no sessions are served.
+            if let WorkspacesEvent::TreeStated { tree, .. } = &*event {
+                if let Some(fleet) = mounted.fleet.get() {
+                    fleet.clones_stated(clones_in(tree));
+                }
+                if let Some(rows) = mounted.rows.get() {
+                    rows.state(tree.clone());
+                }
+                if let Some(mail) = mounted.mail.get() {
+                    mail.addresses_changed();
+                }
             }
             let Some(sessions) = mounted.sessions.get() else {
                 return;
@@ -1567,12 +1575,14 @@ pub(crate) mod tests {
     }
 
     /// The stores of the workspaces in memory. Whoever holds `removal` holds up the removal of a workspace, and
-    /// `removes` says that one waits for it.
+    /// `removes` says that one waits for it. `saving` and `saves` do the same for one that is kept.
     #[derive(Clone, Default)]
     struct Stores {
         kept: Arc<komrade_workspaces::MemoryWorkspaceStores>,
         removal: Arc<tokio::sync::Mutex<()>>,
         removes: Arc<tokio::sync::Notify>,
+        saving: Arc<tokio::sync::Mutex<()>>,
+        saves: Arc<tokio::sync::Notify>,
     }
 
     use komrade_workspaces::{WorkspaceStore, WorkspaceStores};
@@ -1603,6 +1613,8 @@ pub(crate) mod tests {
             &self,
             workspace: &komrade_workspaces::Workspace,
         ) -> Result<(), komrade_workspaces::WorkspaceStoreError> {
+            self.saves.notify_one();
+            let _not_held = self.saving.lock().await;
             self.kept.workspaces().save(workspace).await
         }
 
@@ -1752,7 +1764,7 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn the_fleet_hears_of_a_clone_that_came_since_it_searched() {
+    async fn the_fleet_hears_of_the_clones_in_its_projects() {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("daemon.sock");
         let bus = MemoryBus::default();
@@ -1783,27 +1795,13 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(declared.repositories, []);
 
-        let by_hand = komrade_workspaces::Discovered {
-            worktree: komrade_workspaces::FoundWorktree {
-                path: declared.directory.unwrap().join("by-hand"),
-                origin: Some(format!("https://{WIDGETS}.git").parse().unwrap()),
-                branch: None,
-                kind: komrade_workspaces::WorktreeKind::Clone,
-            },
-            project: widgets.clone(),
-            proposed: None,
-        };
-        let project = komrade_workspaces::ProjectTree {
-            name: widgets,
-            status: komrade_workspaces::ProjectStatus::Ready,
-            contents: komrade_workspaces::Contents {
-                discovered: vec![by_hand],
-                ..Default::default()
-            },
+        let by_hand = komrade_workspaces::CloneInProject {
+            path: declared.directory.unwrap().join("by-hand"),
+            repository: WIDGETS.parse().unwrap(),
         };
         let stated = WorkspacesEvent::TreeStated {
             tree: komrade_workspaces::Tree {
-                projects: vec![project],
+                clones: BTreeMap::from([(widgets, [by_hand].into())]),
                 ..Default::default()
             },
             as_of: nine(),
@@ -3319,6 +3317,146 @@ pub(crate) mod tests {
             }
         );
         assert_eq!(served.alive(), ["Mine", "by-hand"]);
+    }
+
+    /// Starting `widgets/fix-inbox` with a session that runs `runs`.
+    fn fix_inbox_with(
+        runs: komrade_start_api::Runs,
+    ) -> komrade_start_api::StartWorkspaceWithSession {
+        komrade_start_api::StartWorkspaceWithSession {
+            workspace: komrade_workspaces_client::StartWorkspace {
+                project: "widgets".parse().unwrap(),
+                folders: vec![],
+                prompt: "fix the inbox".into(),
+                name: Some("fix-inbox".parse().unwrap()),
+                branch: None,
+                repositories: vec![WIDGETS.parse().unwrap()],
+                base: None,
+                parent: None,
+                placement: komrade_workspaces_client::Placement::Anywhere,
+                first_session: Some(komrade_workspaces_client::FirstSession::Shell),
+            },
+            runs,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_workspace_starts_with_one_session_for_whoever_asked_and_the_second_time_is_refused()
+    {
+        use journal_wire::{Actor, Kind};
+        use komrade_start_api::{Runs, StartWithSessionError};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        served.adopt_by_hand().await;
+        let taken = served.sessions.take_session_token("a1b2c3d4".into()).await;
+        let configuration = ControlClientConfiguration {
+            token: Some(taken.unwrap().unwrap().token),
+            ..ControlClientConfiguration::new(served.socket.clone())
+        };
+        let its = ControlClient::new(configuration).unwrap();
+
+        let started = its
+            .send(fix_inbox_with(Runs::Shell))
+            .await
+            .unwrap()
+            .unwrap();
+        let refused = its.send(fix_inbox_with(Runs::Shell)).await.unwrap();
+
+        let address = started.workspace.address.clone();
+        assert_eq!(address.to_string(), "widgets/fix-inbox");
+        assert_eq!(
+            started.workspace.first_session, None,
+            "it would be a second one"
+        );
+        assert_eq!(
+            started.session.place,
+            komrade_sessions_client::Place::Workspace { workspace: address }
+        );
+        assert_eq!(started.session.directory, served.root.join("fix-inbox"));
+        assert!(
+            matches!(refused, Err(StartWithSessionError::NotMade { .. })),
+            "{refused:?}"
+        );
+        let terminals = ["Mine", "by-hand", "widgets/fix-inbox/terminal"];
+        assert_eq!(served.alive(), terminals);
+
+        let journal = journal_at(&served.socket);
+        let started = async {
+            loop {
+                let entries = journal.tail().await.unwrap().entries;
+                if let Some(entry) = entries.iter().find(|it| it.kind == Kind::SessionStarted) {
+                    return entry.actor.clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+        };
+        let actor = tokio::time::timeout(LONG_ENOUGH, started).await.unwrap();
+        let address = "by-hand@widgets/by-hand".parse().unwrap();
+        assert_eq!(actor, Some(Actor::Session { address }));
+    }
+
+    #[tokio::test]
+    async fn a_workspace_whose_agent_does_not_start_stays_and_the_answer_says_why() {
+        use komrade_sessions_client::{AgentCli, AgentToStart, StartSessionError};
+        use komrade_start_api::{Runs, StartWithSessionError};
+
+        let dir = tempfile::tempdir().unwrap();
+        // It knows no command that becomes an agent.
+        let served = WithSessions::served(&dir).await;
+        let control =
+            ControlClient::new(ControlClientConfiguration::new(served.socket.clone())).unwrap();
+        let agent = AgentToStart {
+            cli: AgentCli::Claude,
+            model: None,
+            message: None,
+        };
+
+        let refused = control.send(fix_inbox_with(Runs::Agent { agent })).await;
+
+        let Err(StartWithSessionError::SessionNotStarted { workspace, error }) = refused.unwrap()
+        else {
+            panic!("its agent cannot start");
+        };
+        assert!(
+            matches!(error, StartSessionError::NotStarted { .. }),
+            "{error}"
+        );
+        let tree = served.workspaces.tree().await.unwrap();
+        assert_eq!(tree.projects[0].contents.workspaces, [*workspace]);
+    }
+
+    #[tokio::test]
+    async fn the_session_starts_also_when_the_client_left_before_the_workspace_was_made() {
+        use komrade_control_server::FeatureServer as _;
+        use komrade_start_api::{Runs, StartOperation};
+
+        let dir = tempfile::tempdir().unwrap();
+        let served = WithSessions::served(&dir).await;
+        let held = served.stores.saving.lock().await;
+        let start = StartServer::over(Arc::clone(&served.mounted));
+        let operation = StartOperation::StartWorkspaceWithSession(fix_inbox_with(Runs::Shell));
+
+        tokio::select! {
+            reply = start.carry_out(komrade_control_api::Actor::Me, operation) => panic!("{reply:?}"),
+            () = served.stores.saves.notified() => {}
+        }
+        drop(held);
+
+        let kept = served.kept_once(|kept| kept.len() == 2).await;
+        assert_eq!(kept[1].terminal().as_str(), "widgets/fix-inbox/terminal");
+    }
+
+    #[tokio::test]
+    async fn nothing_is_said_of_a_start_while_the_workspaces_do_not_run() {
+        use komrade_control_server::{FeatureServer as _, Reply};
+        use komrade_start_api::{Runs, StartOperation};
+
+        let start = StartServer::over(Arc::default());
+        let operation = StartOperation::StartWorkspaceWithSession(fix_inbox_with(Runs::Shell));
+
+        let reply = start.carry_out(komrade_control_api::Actor::Me, operation);
+        assert_eq!(reply.await, Reply::unavailable());
     }
 
     #[tokio::test]

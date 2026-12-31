@@ -83,7 +83,7 @@ Each kind has its own fields, and the feature that states it is the one that did
 | `main-session-named` | fact | The session that I named the main one of its workspace | `komrade_session`, on the machine |
 | `session-status-changed` | fact | The session, the status it left, the status it took, what it waits for when it is blocked, and when it became so, as the agent said it | `komrade_session`, on the machine, only for changes that matter: into blocked, waiting, done, failed or none |
 | `message-sent` | fact | The message's id, its sender, its recipients, its type, its safehouse | `komrade_walkie_talkie`, at the sender's side |
-| `message-handed-over` | traffic | The message's id, the machine it was handed to | `komrade_walkie_talkie` |
+| `message-handed-over` | traffic | The message's id, the address it was handed to | `komrade_walkie_talkie` |
 | `task-ready` | fact | The task, its mission, its project and its factory | `komrade_orchestration`, at the hub |
 | `task-dispatched` | fact | The task, the dispatch, its attempt, the worker's session | `komrade_orchestration`, at the hub |
 | `dispatch-ended` | fact | The dispatch, its outcome: completed, failed, or broken after three attempts | `komrade_orchestration`, at the hub |

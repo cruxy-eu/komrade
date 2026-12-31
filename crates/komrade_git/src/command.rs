@@ -85,13 +85,76 @@ pub fn ignored(worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, 
 }
 
 /// Check if a worktree has uncommitted changes, also in a submodule that git is configured to ignore: they go with the
-/// worktree all the same.
+/// worktree all the same. So does a [rebase](changes_in_rebase).
 pub fn has_uncommitted_changes(worktree_path: &Path) -> Result<bool, GitError> {
     let output = run_git_at(
         worktree_path,
         &["status", "--porcelain", "--ignore-submodules=none"],
     )?;
-    Ok(!output.is_empty())
+    Ok(!output.is_empty() || changes_in_rebase(worktree_path)? > 0)
+}
+
+/// Where git keeps a rebase in the git directory of its worktree, by the way it goes. `git am` keeps its patches in the
+/// second one too, and they go with the worktree just the same.
+pub(crate) const REBASES: [&str; 2] = ["rebase-merge", "rebase-apply"];
+
+/// The directory of the rebase that is under way in the worktree at `path`.
+fn rebase_in(path: &Path) -> Result<Option<PathBuf>, GitError> {
+    let git_directory = git_directory_of(path)?;
+    let mut kept = REBASES.iter().map(|way| git_directory.join(way));
+    Ok(kept.find(|directory| directory.is_dir()))
+}
+
+/// The commit that the file `name` in the directory of a `rebase` names. None when there is no such file.
+fn kept_commit(rebase: &Path, name: &str) -> Result<Option<String>, GitError> {
+    let file = rebase.join(name);
+    match std::fs::read_to_string(&file) {
+        Ok(commit) => Ok(Some(commit.trim_end().to_owned())),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(GitError::CommandError(format!(
+            "`{}`: {error}",
+            file.display()
+        ))),
+    }
+}
+
+/// Whether the repository at `path` still has `commit`: git prunes one that nothing names.
+fn has_commit(path: &Path, commit: &str) -> Result<bool, GitError> {
+    let found = lines_of(path, &["rev-list", "--no-walk", "--ignore-missing", commit])?;
+    Ok(found > 0)
+}
+
+/// The changes that go with the worktree at `path` because a rebase is under way in it, and that `git status` does not
+/// name: the files that `--autostash` put aside, and at least one, for the rebase itself, also when git does not have what
+/// was put aside any more. Zero without a rebase.
+pub fn changes_in_rebase(path: &Path) -> Result<usize, GitError> {
+    let Some(rebase) = rebase_in(path)? else {
+        return Ok(0);
+    };
+    let Some(aside) = kept_commit(&rebase, "autostash")? else {
+        return Ok(1);
+    };
+    if !has_commit(path, &aside)? {
+        return Ok(1);
+    }
+    let before = format!("{aside}^1");
+    let files = ["diff-tree", "-r", "--name-only", &before, &aside];
+    Ok(lines_of(path, &files)?.max(1))
+}
+
+/// The commits of the branch that is rebased in the worktree at `path` that neither HEAD nor a remote has: git moves the
+/// branch only when the rebase ends. One when git does not have its last commit any more: how many there were is not known.
+fn unpushed_in_rebase(path: &Path) -> Result<usize, GitError> {
+    let Some(rebase) = rebase_in(path)? else {
+        return Ok(0);
+    };
+    match kept_commit(&rebase, "orig-head")? {
+        Some(branch) if has_commit(path, &branch)? => {
+            lines_of(path, &["rev-list", &branch, "--not", "HEAD", "--remotes"])
+        }
+        Some(_) => Ok(1),
+        None => Ok(0),
+    }
 }
 
 /// Check if a worktree has unpushed commits.
@@ -110,7 +173,8 @@ pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
 ///
 /// A commit counts when no branch of a remote, as last fetched, has it: also on a branch that follows none, which
 /// [`has_unpushed_commits`] lets pass. In a submodule every branch, stash and tag counts, because its clone goes with
-/// the worktree.
+/// the worktree. A rebase that is under way counts as [`changes_in_rebase`] says, also when it stopped with every file
+/// as it is committed.
 pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError> {
     // The user may have git say nothing of a submodule, and its changes go with the worktree all the same.
     let status = [
@@ -120,7 +184,7 @@ pub fn unsaved_work(worktree_path: &Path) -> Result<crate::UnsavedWork, GitError
         "--ignore-submodules=none",
     ];
     Ok(crate::UnsavedWork {
-        uncommitted: lines_of(worktree_path, &status)?,
+        uncommitted: lines_of(worktree_path, &status)? + changes_in_rebase(worktree_path)?,
         commits: unpushed_commits(worktree_path)?,
     })
 }
@@ -139,6 +203,7 @@ pub fn unpushed_commits(worktree_path: &Path) -> Result<CommitsAt, GitError> {
     };
     Ok(CommitsAt {
         head,
+        in_rebase: unpushed_in_rebase(worktree_path)?,
         in_submodules: unpushed_in_submodules(worktree_path)?,
     })
 }
