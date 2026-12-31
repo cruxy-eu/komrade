@@ -145,6 +145,8 @@ pub enum Goes {
     Lost,
     /// It stays where it is, and komrade forgets it.
     Stays,
+    /// It was not found, and komrade forgets it.
+    Forgotten,
 }
 
 /// Something that a workspace holds, for the question whether it ends.
@@ -230,7 +232,7 @@ impl Holding {
 
     /// Whether anything but the work of agents goes with it.
     pub(crate) fn loses_work(&self) -> bool {
-        self.now.loses_work()
+        words::loses_work(&self.now)
     }
 
     /// When `one` came, which is a part of what the workspace holds now.

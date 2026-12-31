@@ -1342,6 +1342,119 @@ fn a_project_that_was_still_searched_is_asked_for_again_once_it_has_branches() {
     assert_eq!(form(&start).base, base);
 }
 
+/// The projects of the fixtures, with these `folders` in `platform`, whose directory is still searched.
+fn searched_with(folders: &[&str]) -> Places {
+    let mut places = fixtures::places();
+    let platform = places.projects.iter_mut().find(|it| it.folders.len() > 1);
+    platform.unwrap().folders = folders.iter().map(|it| vec![folder(it)]).collect();
+    places.searched = [project("platform")].into();
+    places
+}
+
+/// How long the dialog waits before it asks for the projects again, and the question it asks then.
+fn asks_the_places_again(events: &[StartEvent]) -> (Question, u64) {
+    match events {
+        [StartEvent::PlacesAsked { question, after }] => (*question, after.as_secs()),
+        other => panic!("the projects alone are asked for again: {other:?}"),
+    }
+}
+
+/// A dialog at `platform`, which is still searched and has these `folders` so far, with the question for more.
+fn while_it_is_searched(folders: &[&str]) -> (StartState, Question, u64) {
+    let mut start = StartState::default();
+    let opened = start.handle(StartInput::Open {
+        project: Some(project("platform")),
+        folders: Vec::new(),
+    });
+    let [
+        StartEvent::Opened,
+        StartEvent::PlacesAsked {
+            question: places, ..
+        },
+        StartEvent::BranchesAsked { question, list, .. },
+    ] = opened.as_slice()
+    else {
+        panic!("it asks for the projects and the branches: {opened:?}");
+    };
+    start.handle(StartInput::Places {
+        question: *places,
+        answer: Ok(searched_with(folders)),
+    });
+    let answered = start.handle(StartInput::Branches {
+        question: *question,
+        answer: Ok(fixtures::branches(list)),
+    });
+    let (question, after) = asks_the_places_again(&answered);
+    (start, question, after)
+}
+
+#[test]
+fn a_project_that_is_searched_for_long_is_asked_for_ever_later() {
+    let (mut start, mut question, after) = while_it_is_searched(&["0.19"]);
+    let mut waited = vec![after];
+    for _ in 0..7 {
+        let answer = Ok(searched_with(&["0.19"]));
+        let events = start.handle(StartInput::Places { question, answer });
+        let after;
+        (question, after) = asks_the_places_again(&events);
+        waited.push(after);
+    }
+    assert_eq!(waited, [1, 2, 4, 8, 16, 32, 60, 60]);
+}
+
+/// The line of the open list that the keys are at.
+fn line_i_am_at(start: &StartState) -> Option<&str> {
+    let menu = form(start).menu.as_ref().expect("a list is open");
+    let mut lines = menu.lines.iter();
+    lines.find(|it| it.is_at).map(|it| it.label.as_str())
+}
+
+/// Opens the list of the projects, and goes to `platform/0.20` with the keys, or by what I type there.
+fn at_0_20(start: &mut StartState, by: &StartCommand) {
+    let of = MenuOf::Project;
+    start.handle(StartInput::Command(StartCommand::ToggleMenu { of }));
+    start.handle(StartInput::Command(by.clone()));
+    assert_eq!(line_i_am_at(start), Some("platform/0.20"));
+}
+
+#[test]
+fn enter_takes_the_folder_that_i_look_at_when_others_arrive_above_it() {
+    let typed = StartCommand::Search {
+        query: "0.".to_owned(),
+    };
+    for by in [StartCommand::Next, typed] {
+        let (mut start, question, _) = while_it_is_searched(&["0.20"]);
+        at_0_20(&mut start, &by);
+
+        start.handle(StartInput::Places {
+            question,
+            answer: Ok(searched_with(&["0.18", "0.19", "0.20"])),
+        });
+
+        assert_eq!(line_i_am_at(&start), Some("platform/0.20"), "{by:?}");
+        start.handle(StartInput::Command(StartCommand::Enter));
+        assert_eq!(form(&start).project, "platform/0.20", "{by:?}");
+    }
+}
+
+#[test]
+fn enter_takes_nothing_when_the_folder_that_i_look_at_is_gone_and_the_keys_begin_at_the_top() {
+    let (mut start, question, _) = while_it_is_searched(&["0.20"]);
+    at_0_20(&mut start, &StartCommand::Next);
+
+    start.handle(StartInput::Places {
+        question,
+        answer: Ok(searched_with(&["0.18", "0.19"])),
+    });
+
+    assert_eq!(line_i_am_at(&start), None);
+    start.handle(StartInput::Command(StartCommand::Enter));
+    assert!(form(&start).menu.is_some(), "the list stays open");
+    assert_eq!(form(&start).project, "platform");
+    start.handle(StartInput::Command(StartCommand::Next));
+    assert_eq!(line_i_am_at(&start), Some("gadgets"));
+}
+
 #[test]
 fn the_dialog_says_what_a_new_branch_starts_from_when_the_base_branch_does_not() {
     let mut window = Window::in_0_19();
