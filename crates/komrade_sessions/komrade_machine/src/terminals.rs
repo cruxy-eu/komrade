@@ -163,14 +163,24 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             to: to.clone(),
             reason,
         };
-        let pty = self.pty(from).map_err(failed)?;
+        let unclear = |reason: String| RenameTerminalError::Unclear {
+            from: from.clone(),
+            to: to.clone(),
+            reason,
+        };
+        let backend = self.backend.ok_or_else(|| failed(NO_RUNTIME.to_owned()))?;
+        let pty = backend
+            .connect(&pty_name(from))
+            .map_err(|error| match *error {
+                // It was there when it was listed: a rename from before may have come through since.
+                ConnectError::NotFound => unclear(error.to_string()),
+                ConnectError::NotListed { .. } | ConnectError::NotInstalled { .. } => {
+                    failed(error.to_string())
+                }
+            })?;
         pty.rename(&pty_name(to), of.as_str())
             .map_err(|error| match &*error {
-                RenameError::NotKnown { reason, .. } => RenameTerminalError::Unclear {
-                    from: from.clone(),
-                    to: to.clone(),
-                    reason: reason.clone(),
-                },
+                RenameError::NotKnown { reason, .. } => unclear(reason.clone()),
                 RenameError::Failed(_) => failed(error.to_string()),
             })
     }
@@ -191,5 +201,27 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             Ok(live) if !live.contains_key(name) => Ok(()),
             _ => Err(failed(reason)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use komrade_pty::MockPtyBackend;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_terminal_that_went_since_it_was_listed_may_have_the_new_name() {
+        let backend = MockPtyBackend::default();
+        let terminals = PtyTerminals::new(Some(&backend));
+        let [from, to] = ["claude", "login"].map(TerminalName::new);
+        let id = SessionId::from("a1b2c3d4".to_owned());
+
+        let said = terminals.rename(&id, &from, &to).await.unwrap_err();
+
+        assert!(
+            matches!(said, RenameTerminalError::Unclear { .. }),
+            "{said}"
+        );
     }
 }
