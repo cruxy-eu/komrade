@@ -1261,7 +1261,12 @@ async fn follow_change(
     let waits = configuration.waits();
     let opened = (|| open_change(&review, &name))
         .retry(waits)
-        .when(|error: &Exn<SubjectStreamError>| change_refusal(error) == Refusal::Unreachable)
+        .when(
+            |error: &Exn<SubjectStreamError>| match change_refusal(error) {
+                Refusal::Unreachable | Refusal::Closed => true,
+                Refusal::NotServed | Refusal::NotKnown | Refusal::TooLarge => false,
+            },
+        )
         .notify(|error: &Exn<SubjectStreamError>, _| {
             tracing::debug!(%change, "the stream of a change did not open: {error:?}");
             say(refused(error));
@@ -1494,9 +1499,9 @@ fn may_open_later(error: &SubjectStreamError) -> bool {
     match error {
         SubjectStreamError::Unreachable
         | SubjectStreamError::Stopped
+        | SubjectStreamError::NotProven
         | SubjectStreamError::Closed { .. } => true,
         SubjectStreamError::NotServed { .. }
-        | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotKnown
         | SubjectStreamError::TooLarge
@@ -1673,8 +1678,9 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
     match error {
         SubjectStreamError::Unreachable | SubjectStreamError::Stopped => Refusal::Unreachable,
         SubjectStreamError::NotKnown => Refusal::NotKnown,
+        // The app shows no token, so the daemon could not find out just now who asks.
+        SubjectStreamError::NotProven => Refusal::Closed,
         SubjectStreamError::NotServed { .. }
-        | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::Closed { .. }
         | SubjectStreamError::Unreadable => Refusal::NotServed,
@@ -1931,5 +1937,20 @@ mod tests {
             Refusal::TooLarge,
             "the next try would bring the same"
         );
+    }
+
+    #[test]
+    fn a_subject_is_asked_for_again_when_the_daemon_does_not_know_who_asks_and_not_when_it_is_for_others()
+     {
+        assert_eq!(
+            change_refusal(&SubjectStreamError::NotProven),
+            Refusal::Closed
+        );
+        assert!(may_open_later(&SubjectStreamError::NotProven));
+        assert_eq!(
+            change_refusal(&SubjectStreamError::NotAllowed),
+            Refusal::NotServed
+        );
+        assert!(!may_open_later(&SubjectStreamError::NotAllowed));
     }
 }

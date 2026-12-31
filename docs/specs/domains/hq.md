@@ -2027,6 +2027,7 @@ Review's are the first two kinds:
 - **The content of the open change arrives on its stream.**
   The app holds what each change said, so a change that I come back to is there at once, while its stream opens again.
 - **A stream of a change that ends by itself is opened again**, as the stream of the inbox is.
+  So is one of a change, or of any other subject, that did not open because the daemon could not find out [who asks](../architecture/control-plane.md#who-asks), ever later while that stays so.
   A change that review does not know is asked for again when the inbox says something new, and when I select its row anew.
   A daemon that just started may be asked for the change before it has read which branches are there, and the inbox says them later.
   It is one question at a time: what the inbox says while there is no answer yet asks once more after that answer, and only when it is "not known".

@@ -404,9 +404,9 @@ fn is_tried_again(error: &SubjectStreamError) -> bool {
     match error {
         SubjectStreamError::Unreachable
         | SubjectStreamError::Stopped
+        | SubjectStreamError::NotProven
         | SubjectStreamError::Closed { .. } => true,
         SubjectStreamError::NotKnown
-        | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotServed { .. }
         | SubjectStreamError::TooLarge
@@ -455,6 +455,13 @@ fn ended(end: TerminalEnd) -> End {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminal_is_tried_again_when_the_daemon_does_not_know_who_asks_and_not_when_it_is_for_others()
+     {
+        assert!(is_tried_again(&SubjectStreamError::NotProven));
+        assert!(!is_tried_again(&SubjectStreamError::NotAllowed));
+    }
 
     #[test]
     fn of_the_sizes_that_wait_after_each_other_the_last_one_counts_and_what_i_typed_keeps_its_place()
