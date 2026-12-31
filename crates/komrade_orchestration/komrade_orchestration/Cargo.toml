@@ -1,0 +1,15 @@
+[package]
+name = "komrade_orchestration"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Missions, tasks, dispatches and gates, sans-IO: what is ready, who works on it, and what ends it"
+
+[dependencies]
+komrade_text.workspace = true
+thiserror.workspace = true
+
+[package.metadata.komrade]
+domain = "orchestration"
