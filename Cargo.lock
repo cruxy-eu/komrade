@@ -7010,6 +7010,7 @@ dependencies = [
  "komrade_review_diff",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]

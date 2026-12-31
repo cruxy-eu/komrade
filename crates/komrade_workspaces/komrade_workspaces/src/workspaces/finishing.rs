@@ -8,8 +8,8 @@ use komrade_kernel::{BranchName, RemoteUrl, WorkspaceAddress};
 use super::adding::not_made;
 use super::starting::{Making, StartWorkspaceError, name_in, not_within};
 use super::{
-    Answer, Consent, End, EndWorkspaceError, Ending, NotReady, Output, Project, Request, RequestId,
-    Step, Tried, Workspaces, not_ended,
+    Answer, Consent, End, EndWorkspaceError, Ending, LastTry, NotReady, Output, Project, Request,
+    RequestId, Step, Tried, Workspaces, not_ended,
 };
 use crate::contracts::{AtPath, BranchStart, IfOneFails, IfWorkIsLost, Taken, WorktreeToMake};
 use crate::discovered::WorktreeKind;
@@ -63,8 +63,31 @@ impl Workspaces {
             .filter(|workspace| {
                 workspace.parts().machine == self.this_machine
                     && (workspace.parts().unfinished.is_some() || workspace.is_ending())
-                    && !self.begun.contains(&workspace.parts().address)
+                    && match self.last_tries.get(&workspace.parts().address) {
+                        None | Some(LastTry::IsDue) => true,
+                        Some(LastTry::Begun | LastTry::MetGit | LastTry::GoesOn) => false,
+                    }
             })
+    }
+
+    /// Lists the workspaces again whose worktrees git was still at work on, to be made or to go. One that is asked about
+    /// now waits for the next search.
+    pub(super) fn finish_what_was_left_to_git(&mut self) {
+        for (address, last) in &mut self.last_tries {
+            if *last != LastTry::MetGit || self.asked_about.values().any(|asked| asked == address) {
+                continue;
+            }
+            let project = self.projects.get(&address.project);
+            let is_cut_off = project
+                .and_then(|project| project.loaded()?.get(address))
+                .is_some_and(|workspace| {
+                    workspace.parts().unfinished.is_some() || workspace.is_ending()
+                });
+            *last = match is_cut_off {
+                true => LastTry::IsDue,
+                false => LastTry::Begun,
+            };
+        }
     }
 
     pub(super) fn finish(&mut self, id: RequestId, address: WorkspaceAddress) -> Vec<Output> {
@@ -72,7 +95,13 @@ impl Workspaces {
         if project.is_some_and(|project| project.contents().is_ok()) {
             self.asked_about.insert(id, address.clone());
         } else {
-            self.begun.remove(&address);
+            // It did not come to its turn, so it is listed again.
+            match self.last_tries.get_mut(&address) {
+                Some(last @ LastTry::GoesOn) => *last = LastTry::IsDue,
+                _ => {
+                    self.last_tries.remove(&address);
+                }
+            }
         }
         let workspace = project
             .and_then(|project| project.loaded()?.get(&address))
@@ -143,7 +172,10 @@ impl Workspaces {
             });
         }
         let mut ending = self.ending(&workspace.parts().address, how, Consent::default())?;
-        ending.tried = Tried::Again;
+        ending.tried = match self.last_tries.get(&workspace.parts().address) {
+            Some(LastTry::MetGit | LastTry::IsDue | LastTry::GoesOn) => Tried::AfterGit,
+            None | Some(LastTry::Begun) => Tried::Again,
+        };
         if if_work_is_lost == IfWorkIsLost::LoseIt {
             ending.consent.lose_work = ending.worktrees.iter().cloned().collect();
         }

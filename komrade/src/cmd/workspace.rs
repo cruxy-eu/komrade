@@ -909,7 +909,7 @@ mod tests {
         .await
         .unwrap_err();
 
-        let CmdError::Failed(message) = &*error;
+        let message = error.to_string();
         assert!(
             message.starts_with("No komrade daemon running"),
             "{message}"

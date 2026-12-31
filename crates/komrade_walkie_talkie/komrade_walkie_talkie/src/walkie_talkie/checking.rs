@@ -350,6 +350,7 @@ impl WalkieTalkie {
 }
 
 /// Whoever looks at their mail.
+#[derive(Debug)]
 pub(super) struct Looks {
     pub(super) address: Address,
     pub(super) by: Writer,
@@ -362,15 +363,15 @@ pub(super) struct Looks {
 
 pub(super) fn looks(
     actor: &Actor,
-    addresses: Result<AddressBook, AddressesError>,
+    addresses: &Result<AddressBook, AddressesError>,
 ) -> Result<Looks, CheckError> {
-    let address = address_of(actor, &addresses).map_err(|error| match error {
+    let address = address_of(actor, addresses).map_err(|error| match error {
         NoSender::NoAddress => CheckError::NoAddress,
         NoSender::AddressesNotKnown { reason } => CheckError::AddressesNotKnown { reason },
     })?;
     let by = writer(actor);
     // A session proves its own address, so it has its own mail whatever else is not known.
-    let (holders, workspace_not_known, without_main) = match &addresses {
+    let (holders, workspace_not_known, without_main) = match addresses {
         Ok(addresses) => {
             let reads = addresses.read_by(&by);
             match addresses.without_main(actor) {
@@ -400,7 +401,7 @@ pub(super) fn begin_check(
         mut holders,
         workspace_not_known,
         without_main,
-    } = match looks(&actor, addresses) {
+    } = match looks(&actor, &addresses) {
         Ok(looks) => looks,
         Err(refused) => return Step::done(Answer::Checked(Err(refused))),
     };
@@ -424,7 +425,7 @@ pub(super) fn begin_look(
     sought: Sought,
     nothing_for: Option<&BTreeSet<Holder>>,
 ) -> Step {
-    let Looks { by, holders, .. } = match looks(&actor, addresses) {
+    let Looks { by, holders, .. } = match looks(&actor, &addresses) {
         Ok(looks) => looks,
         Err(refused) => return Step::done(Answer::LookedFor(Err(refused))),
     };

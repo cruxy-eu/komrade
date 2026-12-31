@@ -8,10 +8,10 @@ use komrade_kernel::{AskedBy, ProjectName, Repository, WorkspaceAddress};
 use komrade_workspaces::{
     AdoptError, AgentIs, Answer, BranchNaming, CloneInProject, Consent, Contents, End,
     EndWorkspaceError, FoundBareClone, FoundCheckouts, FoundWorktree, HubProject, Input,
-    KeptWorkspaces, Occupant, Output, OutsideWorktree, Premises, ProjectStatus, ProjectUnavailable,
-    RemoveWorktreeError, Request, RequestId, Tree, Unfinished, UnreadableWorkspace, VacateError,
-    WorkAt, WorkToLose, Workspace, WorkspaceRepository, WorkspaceStoreError, Workspaces,
-    WorkspacesEvent, WorktreeKind,
+    KeptWorkspaces, MayEnd, Occupant, Output, OutsideWorktree, Premises, ProjectStatus,
+    ProjectUnavailable, RemoveWorktreeError, Request, RequestId, Tree, Unfinished,
+    UnreadableWorkspace, VacateError, WorkAt, WorkToLose, Workspace, WorkspaceRepository,
+    WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -585,7 +585,9 @@ fn a_worktree_at_the_place_of_an_archived_workspace_is_somebodys() {
         id: ID,
         workspace: archived.into_parts().address,
         premises: Premises::default(),
-        agreed: BTreeSet::new(),
+        may_end: MayEnd::UnlessItWorks {
+            agreed: BTreeSet::new(),
+        },
         caller: None,
         asked_by: AskedBy::Me,
     };

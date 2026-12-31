@@ -1,12 +1,12 @@
 //! What the daemon tells the sessions of the workspaces they live in.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
-use komrade_kernel::{AskedBy, SessionId};
+use komrade_kernel::AskedBy;
 use komrade_sessions_api::{Caller, Place, WorkspaceAddress};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -40,7 +40,7 @@ enum Told {
         workspace: WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
-        agreed: BTreeSet<SessionId>,
+        while_working: WhileWorking,
         caller: Option<Caller>,
         answer: oneshot::Sender<Result<(), EndAllError>>,
     },
@@ -93,8 +93,8 @@ impl SessionsHandle {
         })
     }
 
-    /// Ends every session of `workspace`, the one that `caller` is in last, and says when none runs any more. Those that
-    /// were `agreed` to end also while their agents work: see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
+    /// Ends every session of `workspace`, the one that `caller` is in last, and says when none runs any more. Which
+    /// of them hold back the others says `while_working`: see [`SessionsContext::end_all_of`]. When this is dropped while others are done first, none is ended.
     ///
     /// # Errors
     ///
@@ -105,7 +105,7 @@ impl SessionsHandle {
         workspace: &WorkspaceAddress,
         places: BTreeMap<PathBuf, Place>,
         going: Vec<PathBuf>,
-        agreed: BTreeSet<SessionId>,
+        while_working: WhileWorking,
         caller: Option<Caller>,
     ) -> Result<(), EndAllError> {
         let (answer, answered) = oneshot::channel();
@@ -114,7 +114,7 @@ impl SessionsHandle {
             workspace: workspace.clone(),
             places,
             going,
-            agreed,
+            while_working,
             caller,
             answer,
         });
@@ -186,16 +186,15 @@ async fn take<C: SessionsContext>(
                 workspace,
                 places,
                 going,
-                agreed,
+                while_working,
                 caller,
                 mut answer,
             } => {
                 // Whoever stopped waiting was told that the workspace stays, and asks again.
-                let agreed = WhileWorking::Named(agreed);
                 let ended = tokio::select! {
                     biased;
                     () = answer.closed() => continue,
-                    ended = context.end_all_of(asked_by, workspace, places, going, agreed, caller) => ended,
+                    ended = context.end_all_of(asked_by, workspace, places, going, while_working, caller) => ended,
                 };
                 let _ = answer.send(ended);
             }

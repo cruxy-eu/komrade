@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -49,7 +50,7 @@ impl<C: Context> TmuxPtyBackend<C> {
     /// What a user reads of a listing that failed: that tmux could not be run, when it could not.
     fn listing_failed(&self, error: &TmuxError) -> String {
         match error {
-            TmuxError::IoError(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            TmuxError::IoError(error) if error.kind() == ErrorKind::NotFound => {
                 let said = format!("tmux was not found on the `PATH`. {}", self.when_missing);
                 said.trim_end().to_owned()
             }
@@ -57,6 +58,22 @@ impl<C: Context> TmuxPtyBackend<C> {
             TmuxError::NotAvailable => "tmux could not be found".to_owned(),
             TmuxError::NoAnswer { .. } | TmuxError::NotAsked => error.to_string(),
             other => format!("tmux failed: {}", other.to_string().trim()),
+        }
+    }
+
+    fn not_listed(&self, error: &TmuxError) -> ConnectError {
+        let reason = self.listing_failed(error);
+        match error {
+            TmuxError::NotAvailable => ConnectError::NotInstalled { reason },
+            TmuxError::IoError(error) if error.kind() == ErrorKind::NotFound => {
+                ConnectError::NotInstalled { reason }
+            }
+            TmuxError::IoError(_)
+            | TmuxError::CommandError(_)
+            | TmuxError::InvalidWindowId(_)
+            | TmuxError::CommandFailed
+            | TmuxError::NoAnswer { .. }
+            | TmuxError::NotAsked => ConnectError::NotListed { reason },
         }
     }
 
@@ -187,9 +204,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
         let sessions = match self.sessions() {
             Ok(sessions) => sessions,
             Err(error) if says_no_server(&error) => bail!(ConnectError::NotFound),
-            Err(error) => bail!(ConnectError::NotListed {
-                reason: self.listing_failed(&error),
-            }),
+            Err(error) => bail!(self.not_listed(&error)),
         };
         let Some(found) = sessions
             .iter()
@@ -225,9 +240,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                 })
                 .collect()),
             Err(error) if says_no_server(&error) => Ok(Vec::new()),
-            Err(error) => bail!(ConnectError::NotListed {
-                reason: self.listing_failed(&error),
-            }),
+            Err(error) => bail!(self.not_listed(&error)),
         }
     }
 }
@@ -317,6 +330,19 @@ mod tests {
             listing_failed(&TmuxError::NotAvailable),
             "tmux could not be found"
         );
+    }
+
+    #[test]
+    fn a_tmux_that_is_not_installed_is_another_failure_than_one_that_does_not_answer() {
+        let backend = mock_backend(MockBackend::new());
+        let not_listed = |error: &TmuxError| backend.not_listed(error);
+        let failed = |kind: ErrorKind| not_listed(&TmuxError::IoError(kind.into()));
+        let not_installed = |error| matches!(error, ConnectError::NotInstalled { .. });
+
+        assert!(not_installed(failed(ErrorKind::NotFound)));
+        assert!(not_installed(not_listed(&TmuxError::NotAvailable)));
+        assert!(!not_installed(failed(ErrorKind::WouldBlock)));
+        assert!(!not_installed(not_listed(&TmuxError::NotAsked)));
     }
 
     #[test]

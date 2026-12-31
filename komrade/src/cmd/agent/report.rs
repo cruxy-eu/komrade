@@ -7,9 +7,10 @@ use komrade_agent_status::AgentReport;
 use komrade_agents::{AgentCli, AgentEvent, AgentState, BlockedOn, Speaker};
 use komrade_control_client::{ControlClient, ControlClientConfiguration};
 use komrade_dirs::KomradeDirs;
-use komrade_machine::agent_files::AgentFiles;
+use komrade_machine::agent_files::{AgentFiles, AgentFilesError};
 use komrade_machine::dialog_files::DialogFiles;
 use komrade_sessions_client::{self as wire, ReportAgent, SessionId, SessionsClient, Token};
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use crate::local_daemon::asking::Asks;
@@ -62,10 +63,33 @@ impl Reports {
         let _ = tokio::time::timeout(self.within, sent).await;
     }
 
-    async fn leave_and_tell(&self, session: SessionId, report: AgentReport, told_by: Instant) {
+    /// The same for the end of an agent, which nobody reports again: a disk that is slow keeps it neither from the daemon
+    /// nor from being written. Returns what still writes it, after the same time at most.
+    pub async fn send_the_end(
+        &self,
+        session: SessionId,
+        report: AgentReport,
+    ) -> Option<JoinHandle<Result<(), AgentFilesError>>> {
+        let now = Instant::now();
+        let mut writing = self.leave(session.clone(), report.clone());
+        let left = tokio::time::timeout_at(now + self.within / 2, &mut writing).await;
+        let told_by = now + self.within;
+        let told = self.tell(as_told(session, report), told_by);
+        let _ = tokio::time::timeout_at(told_by, told).await;
+        left.is_err().then_some(writing)
+    }
+
+    fn leave(
+        &self,
+        session: SessionId,
+        report: AgentReport,
+    ) -> JoinHandle<Result<(), AgentFilesError>> {
         let files = self.files.clone();
-        let (id, left) = (session.clone(), report.clone());
-        let _ = tokio::task::spawn_blocking(move || files.take(&id, left)).await;
+        tokio::task::spawn_blocking(move || files.take(&session, report))
+    }
+
+    async fn leave_and_tell(&self, session: SessionId, report: AgentReport, told_by: Instant) {
+        let _ = self.leave(session.clone(), report.clone()).await;
         let told = self.tell(as_told(session, report), told_by);
         let _ = tokio::time::timeout_at(told_by, told).await;
     }
@@ -234,6 +258,40 @@ mod tests {
         );
         let left = reports.files.read(&id).unwrap().unwrap();
         assert_eq!(left.status().unwrap().state, AgentState::Working);
+    }
+
+    #[tokio::test]
+    async fn the_end_of_an_agent_is_told_while_the_disk_is_slow_and_is_written_after_it() {
+        let daemon = FakeDaemon::start(session_in(Place::Free), [], []);
+        let dir = tempfile::tempdir().unwrap();
+        let dirs = KomradeDirs::at(dir.path());
+        let reports = Reports {
+            // The half of it is waited for in full.
+            within: Duration::from_secs(4),
+            ..Reports::to(&dirs, daemon.socket().socket.unwrap(), Asks::Me)
+        };
+        let id = SessionId::from("a1b2c3d4");
+        reports.files.take(&id, starts()).unwrap();
+        // Nothing is written while this is held, as on a disk that does not answer.
+        let disk = std::fs::File::open(dirs.agent_files().join("writing.lock")).unwrap();
+        disk.lock().unwrap();
+        let ended = AgentReport {
+            event: AgentEvent::Ended,
+            ..works()
+        };
+
+        let writing = soon(reports.send_the_end(id.clone(), ended)).await;
+
+        let asked = daemon.asked();
+        assert!(
+            asked[0].contains(r#""event":{"kind":"ended"}"#),
+            "{asked:?}"
+        );
+        let ended = || reports.files.read(&id).unwrap().unwrap().ended;
+        assert_eq!(ended(), None);
+        disk.unlock().unwrap();
+        soon(writing.unwrap()).await.unwrap().unwrap();
+        assert_eq!(ended(), Some(9));
     }
 
     #[tokio::test(start_paused = true)]

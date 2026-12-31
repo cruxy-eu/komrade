@@ -6,6 +6,8 @@
 //! gitoxide itself starts the programs that a transport is made of, as git does: `ssh` for an address over ssh, and
 //! `git-upload-pack` for a repository on this machine.
 
+mod condition;
+mod fetching;
 mod patch;
 mod unattended;
 
@@ -23,8 +25,11 @@ use gix::remote::Direction;
 use gix::revision::walk::Sorting;
 use gix::traverse::commit::simple::CommitTimeOrder;
 
+pub(crate) use fetching::Fetching;
+
 use crate::clone::{
-    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+    Access, CloneCondition, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile,
+    OwnAccess,
 };
 use unattended::Login;
 
@@ -33,6 +38,8 @@ use unattended::Login;
 pub struct GitoxideClone {
     path: PathBuf,
     access: Access,
+    /// What the other clones of its backend know too.
+    fetching: Fetching,
 }
 
 /// What gitoxide said when it failed: the cause below an error of this module.
@@ -60,10 +67,15 @@ impl GitoxideClone {
     ///
     /// [`GitCloneError::Failed`] when the path holds something else than a clone, which komrade must not
     /// write over.
-    pub(crate) fn open(path: &Path, access: Access) -> exn::Result<Self, GitCloneError> {
+    pub(crate) fn open(
+        path: &Path,
+        access: Access,
+        fetching: Fetching,
+    ) -> exn::Result<Self, GitCloneError> {
         let clone = Self {
             path: path.to_owned(),
             access,
+            fetching,
         };
         let something_else = match std::fs::read_dir(path) {
             Ok(mut entries) => !clone.is_made() && entries.next().is_some(),
@@ -266,6 +278,35 @@ impl GitoxideClone {
     }
 }
 
+/// What the files of the clone at `path` say of it.
+pub(crate) fn condition_of(path: &Path, fetching: &Fetching) -> CloneCondition {
+    if fetching.is_into(path) {
+        return CloneCondition::StillFetched;
+    }
+    condition::condition(path)
+}
+
+/// Renames the clone at `path` to the first of `<name>.spoiled`, `<name>.spoiled-2` and so on that is free.
+pub(crate) fn put_aside(path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+    let failed = || GitCloneError::Failed {
+        path: path.to_owned(),
+    };
+    let names = std::iter::once("spoiled".to_owned());
+    let names = names.chain((2_u32..).map(|which| format!("spoiled-{which}")));
+    for name in names {
+        let aside = path.with_extension(name);
+        match std::fs::symlink_metadata(&aside) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::rename(path, &aside).or_raise(failed)?;
+                return Ok(aside);
+            }
+            Err(error) => return Err(error).or_raise(failed),
+        }
+    }
+    exn::bail!(failed())
+}
+
 impl GitClone for GitoxideClone {
     fn fetch(
         &self,
@@ -282,9 +323,13 @@ impl GitClone for GitoxideClone {
         let fetch = {
             let (clone, given_up) = (self.clone(), Arc::clone(&given_up));
             let (address, refs) = (address.to_owned(), refs.to_vec());
+            let writes = self.fetching.begin(&self.path);
             move || {
+                let fetched = clone.fetch_until(&address, &refs, &given_up);
+                // Whoever hears that it failed may look at the clone at once.
+                drop(writes);
                 // When it took too long nobody waits for it any more.
-                let _ = send.send(clone.fetch_until(&address, &refs, &given_up));
+                let _ = send.send(fetched);
             }
         };
         std::thread::Builder::new()

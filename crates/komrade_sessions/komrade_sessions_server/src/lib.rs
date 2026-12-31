@@ -574,6 +574,8 @@ pub enum WhileWorking {
     Each,
     /// Those that somebody agreed to.
     Named(BTreeSet<SessionId>),
+    /// None, and one whose agent rests holds back the end too: whoever is there came unasked.
+    NoneAtAll,
 }
 
 /// A session that is part of a workspace.
@@ -604,7 +606,8 @@ pub struct KeepPlacesError {
 /// Why a session of a workspace may still run.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EndAllError {
-    /// None ended: agents work in these, which were not to end while they do.
+    /// None ended: agents work in these, which were not to end while they do. With [`WhileWorking::NoneAtAll`] these are
+    /// there, whatever their agents do.
     #[error(
         "agents work in sessions that were not agreed to end: {}",
         terminals(sessions)

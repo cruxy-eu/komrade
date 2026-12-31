@@ -659,6 +659,8 @@ fn what_i_type_while_a_shell_starts_is_not_in_front_of_the_line_that_is_typed_fo
                 server.run(&[&["send-keys", "-t", "=shell:"], keys].concat());
             };
 
+            // tmux lets the keys in by itself after 15 seconds, so none is typed near that.
+            let i_type_until = Instant::now() + Duration::from_secs(10);
             pty.keep_keys_out("it starts").unwrap();
             let status = server.status_of("shell").join("\n");
             assert!(status.contains("it starts"), "{status}");
@@ -666,7 +668,9 @@ fn what_i_type_while_a_shell_starts_is_not_in_front_of_the_line_that_is_typed_fo
             i_type(&["touch wrong "]);
             i_type(&["Escape"]);
             until("the line is typed", || {
-                i_type(&["touch wrong "]);
+                if Instant::now() < i_type_until {
+                    i_type(&["touch wrong "]);
+                }
                 match pty.type_line("touch right") {
                     Ok(()) => true,
                     Err(error) if matches!(*error, TypeError::NotReady) => false,

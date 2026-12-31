@@ -132,14 +132,19 @@ impl<B: PtyBackend> Terminals for PtyTerminals<'_, B> {
             name: name.clone(),
             reason,
         };
+        let no_runtime = |reason: String| AttachTerminalError::NoRuntime {
+            name: name.clone(),
+            reason,
+        };
         let backend = self
             .backend
-            .ok_or_else(|| not_attached(NO_RUNTIME.to_owned()))?;
+            .ok_or_else(|| no_runtime(NO_RUNTIME.to_owned()))?;
         let pty = backend
             .connect(&pty_name(name))
             .map_err(|error| match *error {
                 ConnectError::NotFound => AttachTerminalError::NotThere { name: name.clone() },
-                _ => not_attached(error.to_string()),
+                ConnectError::NotInstalled { .. } => no_runtime(error.to_string()),
+                ConnectError::NotListed { .. } => not_attached(error.to_string()),
             })?;
         let stream = pty
             .stream(pty_size(size), pty_sizing(sizing))

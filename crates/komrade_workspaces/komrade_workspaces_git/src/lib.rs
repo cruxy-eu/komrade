@@ -463,14 +463,14 @@ fn make(worktree: &WorktreeToMake) -> Result<MadeWorktree, MakeWorktreeError> {
             if let Some(link) = link_to(path, within) {
                 return Err(not_made(worktree, is_a_link(&link)));
             }
-            let at_work = AtWork::alone(&common).map_err(|error| not_made(worktree, error))?;
+            let at_work = AtWork::alone(&common).map_err(|error| not_held(worktree, error))?;
             if let Some(made) = clear_for(worktree, &common)? {
                 return Ok(made);
             }
             Ok(at_work)
         }
     }
-    .map_err(|error| not_made(worktree, error))?;
+    .map_err(|error| not_held(worktree, error))?;
     let in_clone = format!("refs/heads/{branch}");
     let on_origin = format!("refs/remotes/origin/{branch}");
 
@@ -925,7 +925,7 @@ fn forget_gone(path: &Path, within: &Path) -> Result<(), RemoveWorktreeError> {
         .was_being_made()
         .then(|| AtWork::alone(&clone))
         .transpose()
-        .map_err(|error| not_removed(path, error))?;
+        .map_err(|error| not_free(path, error))?;
     remove_empty(path)?;
     gone.clear(&clone).map_err(|error| not_removed(path, error))
 }
@@ -1018,7 +1018,7 @@ fn remove(
         .is_some_and(|it| it.begun() == Begun::Making)
         .then(|| AtWork::alone(&clone))
         .transpose()
-        .map_err(|error| not_removed(path, error))?;
+        .map_err(|error| not_free(path, error))?;
     if if_work_is_lost == IfWorkIsLost::Refuse {
         is_none_lost(path, work_to_lose(path), merged_at)?;
     }
@@ -1109,6 +1109,24 @@ fn not_made(worktree: &WorktreeToMake, reason: impl ToString) -> MakeWorktreeErr
     MakeWorktreeError::NotMade {
         path: worktree.path.clone(),
         reason: reason.to_string(),
+    }
+}
+
+/// That `worktree` was not made, because its clone could not be held.
+fn not_held(worktree: &WorktreeToMake, error: std::io::Error) -> MakeWorktreeError {
+    match error.kind() {
+        ErrorKind::ResourceBusy => MakeWorktreeError::GitAtWork {
+            path: worktree.path.clone(),
+        },
+        _ => not_made(worktree, error),
+    }
+}
+
+/// That the worktree at `path` was not removed, because its clone could not be held.
+fn not_free(path: &Path, error: std::io::Error) -> RemoveWorktreeError {
+    match error.kind() {
+        ErrorKind::ResourceBusy => RemoveWorktreeError::GitAtWork { path: path.into() },
+        _ => not_removed(path, error),
     }
 }
 
