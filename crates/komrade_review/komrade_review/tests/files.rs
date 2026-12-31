@@ -446,3 +446,60 @@ fn a_kept_head_that_moved_while_nobody_looked_is_fetched_when_someone_looks_agai
         )]
     );
 }
+
+#[test]
+fn a_diff_that_is_too_large_to_show_says_so_and_is_read_again_only_at_another_head() {
+    let mut stage = Stage::new(Scene::config().showing_diffs_up_to(PATCH.len() - 1));
+    stage.deliver(1, stage.pull_requests().to_vec());
+    let one = stage.one.clone();
+    stage.handle(2, follow(&one, 1));
+
+    let arrived = stage.handle(3, fetched(&stage.scene, &one, HEAD));
+
+    let too_large = ChangeFiles::TooLarge { head: commit(HEAD) };
+    assert_eq!(files_said(&arrived), [(one.clone(), too_large.clone())]);
+    stage.handle(4, follow(&one, 0));
+    assert_eq!(fetches(&stage.handle(5, follow(&one, 1))), []);
+    let refresh = Input::Requested {
+        id: Ticket::new(1),
+        request: Request::Refresh { repository: None },
+    };
+    assert_eq!(fetches(&stage.handle(6, refresh)), []);
+    assert_eq!(stage.files(&one), too_large);
+
+    let mut moved = stage.pull_requests();
+    moved[0].head_commit = commit(NEXT_HEAD);
+    assert_eq!(fetches(&stage.deliver(7, moved.to_vec())).len(), 1);
+}
+
+#[test]
+fn a_diff_that_grows_too_large_as_its_base_moves_is_no_longer_shown() {
+    let mut stage = Stage::new(Scene::config().showing_diffs_up_to(PATCH.len()));
+    stage.deliver(1, stage.pull_requests().to_vec());
+    let one = stage.one.clone();
+    stage.handle(2, follow(&one, 1));
+    stage.handle(3, fetched(&stage.scene, &one, HEAD));
+    let refresh = Input::Requested {
+        id: Ticket::new(1),
+        request: Request::Refresh { repository: None },
+    };
+    assert_eq!(fetches(&stage.handle(4, refresh)).len(), 1);
+
+    let mut grew = fetched(&stage.scene, &one, HEAD);
+    if let Input::Fetched { diff, .. } = &mut grew {
+        diff.patch.push_str(PATCH);
+    }
+    stage.handle(5, grew);
+    let head = commit(HEAD);
+    assert_eq!(stage.files(&one), ChangeFiles::TooLarge { head });
+}
+
+#[test]
+fn a_diff_as_large_as_the_limit_is_shown() {
+    let mut stage = Stage::new(Scene::config().showing_diffs_up_to(PATCH.len()));
+    stage.deliver(1, stage.pull_requests().to_vec());
+    let one = stage.one.clone();
+    stage.handle(2, follow(&one, 1));
+    stage.handle(3, fetched(&stage.scene, &one, HEAD));
+    assert!(matches!(stage.files(&one), ChangeFiles::Ready(_)));
+}

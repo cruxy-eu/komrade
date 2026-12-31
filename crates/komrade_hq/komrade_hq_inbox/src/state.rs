@@ -83,7 +83,8 @@ pub enum InboxInput {
     },
     /// I asked for what GitHub says now, on another screen. When a refresh asks it nothing, I am told why.
     GitHubWanted,
-    /// I typed, in a session or in a field: the selection stays at its workspace, whatever I asked for before.
+    /// I typed, in a session or in a field, or a field opened: the selection stays at its workspace, whatever I
+    /// asked for before.
     Typed,
     /// The window came to `change`, of another repository of the selected tile. The selection goes with it, and stays
     /// whose it is.
@@ -181,7 +182,43 @@ pub enum InboxCommand {
 impl InboxCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::Search { .. })
+        match self {
+            Self::Search { .. } => true,
+            Self::NextRow
+            | Self::PreviousRow
+            | Self::NextWorkspace
+            | Self::PreviousWorkspace
+            | Self::GoTo { .. }
+            | Self::GoToChange { .. }
+            | Self::SelectRow { .. }
+            | Self::NextRepository
+            | Self::OpenSearch
+            | Self::KeepSearch
+            | Self::CloseSearch
+            | Self::Show { .. }
+            | Self::ToggleInbox
+            | Self::CountUnread { .. }
+            | Self::ShowItems { .. }
+            | Self::ChangeIn { .. }
+            | Self::GoToSession { .. }
+            | Self::GoToChanges { .. }
+            | Self::OpenSelected
+            | Self::SelectHeading { .. }
+            | Self::ToggleHeading { .. }
+            | Self::ToggleSelectedHeading
+            | Self::CollapseOrLeave
+            | Self::Expand
+            | Self::OpenNotAdopted { .. }
+            | Self::OpenNotAdoptedHere
+            | Self::ChooseWorktree { .. }
+            | Self::AddRepository { .. }
+            | Self::AskToEnd { .. }
+            | Self::InTheQuestion(_)
+            | Self::StartWork
+            | Self::StartWorkBesideTheOpen
+            | Self::StartWorkUnder { .. }
+            | Self::OpenHotline => false,
+        }
     }
 
     /// Whether it goes to a line of the list, where the keys are then.
@@ -222,6 +259,8 @@ pub enum InboxEvent {
     DisplayOptionsChanged(DisplayOptions),
     /// These changes left the inbox, and did not only go to another row of it.
     ChangesGone(Vec<ChangeRef>),
+    /// I wanted to go to this change, and no row names it.
+    ChangeNotListed(ChangeRef),
     /// Review said how current its sources are now, which answers a refresh: GitHub did when a refresh asks it, and any
     /// source otherwise.
     RefreshAnswered,
@@ -1009,7 +1048,10 @@ impl InboxState {
                     self.go_there(&row, events);
                     events.push(InboxEvent::ChangesChosen);
                 }
-                None => events.push(InboxEvent::Say(has_no_row(&change))),
+                None => {
+                    events.push(InboxEvent::Say(has_no_row(&change)));
+                    events.push(InboxEvent::ChangeNotListed(change));
+                }
             },
             InboxCommand::SelectRow { row } => {
                 if let Some(chosen) = self.opened_by(&row) {
@@ -1290,10 +1332,14 @@ impl InboxState {
 
     /// The row that names `change`.
     fn row_with(&self, change: &ChangeRef) -> Option<String> {
-        let rows = self.inbox.groups.iter().flat_map(|group| &group.rows);
-        let mut rows = rows.flat_map(arrange::with_rows_under);
-        let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
-        row.map(|it| it.id.clone())
+        // Two workspaces may have it, and I stay at mine, or go to one under it.
+        view::repository_of_the_open_tile(self, change).or_else(|| {
+            let mine = view::open_tile(self).map(|tile| arrange::with_rows_under(tile.row));
+            let mine = mine.into_iter().flatten();
+            let mut rows = mine.chain(arrange::every_row(&self.inbox));
+            let row = rows.find(|it| it.change_ref().as_ref() == Some(change));
+            row.map(|it| it.id.clone())
+        })
     }
 
     /// Selects the tile of `row`, which I chose somewhere else than in the list. What keeps it out of the list gives

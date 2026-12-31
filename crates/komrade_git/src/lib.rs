@@ -15,6 +15,8 @@ mod head_watch;
 mod index_watch;
 mod repo_url;
 mod search;
+#[cfg(test)]
+mod test_program;
 
 #[cfg(any(test, feature = "test-support"))]
 mod mock;

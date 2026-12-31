@@ -220,7 +220,7 @@ Built so: the directory holds this machine by its name, kept in the document of 
 Declaring a factory makes its directory, keeps the change, and only then answers: a change that cannot be kept is refused, and nothing changed.
 A directory is kept as the path that every symbolic link in it leads to, so two factories never share one under two names.
 The daemon searches the directory of each factory for clones as it starts, and when a factory gets another directory, and the repositories it finds are live state, which nothing keeps.
-A clone that is made later is seen at the next start, until [A4](#a4-workspaces-the-core) has a machine state its worktrees.
+A clone that is made later is known once the workspaces [find it](domains/workspaces.md#how-a-worktree-is-found), and the daemon hands it on.
 The picker and `komrade session` still read `[projects]` as before, until steps A4 to A6 replace them, and so do the rows of review for what is in no factory.
 A machine's key, labels and capacity wait for [F1](#f1-one-trust-list) and [F3](#f3-machines-report-and-reconcile), and who works a board for [E3](#e3-who-works-the-board).
 The search finds each clone with its path and the repository of its `origin` (`FoundClone`), which A4 takes to learn the clones a machine has.
@@ -762,6 +762,7 @@ Delivers:
 
 - `komrade_walkie_talkie`, its `_api`, `_server`, `_client` and `_conformance`: messages, mailboxes, safehouses and read state, kept in the archive.
   Built, for mail to a session, to a workspace and to me.
+  Its store reads and saves [on the blocking pool](architecture/crates.md#the-io-edge), as those of the sessions, the questions and the journal do; the others follow.
 - [`komrade radio`](cli.md#the-walkie-talkie): send, reply, check, list, show and listen.
   Built.
 - The skills that teach an agent its mail, how to ask me something, and how to [add a repository](domains/workspaces.md#adding-a-repository) to its workspace.

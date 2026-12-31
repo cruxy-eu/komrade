@@ -34,7 +34,8 @@ use crate::project_dir::ProjectDir;
 /// directory could not be kept, the request is refused and nothing changed.
 ///
 /// What the clones in the directories of the projects are is found, and never kept: the fleet asks for a search of
-/// each directory as it starts, and of a new one when a project gets it ([`Output::Search`]).
+/// each directory as it starts, and of a new one when a project gets it ([`Output::Search`]). It is told of those that
+/// come later ([`Input::ClonesStated`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Fleet {
     directory: FleetDirectory,
@@ -42,6 +43,8 @@ pub struct Fleet {
     workspaces_root: ProjectDir,
     /// The clones that the last search of each directory found.
     clones: BTreeMap<ProjectDir, BTreeSet<FoundClone>>,
+    /// Those that are there as was stated last, which is said again whenever one came or went.
+    stated: BTreeSet<FoundClone>,
     pending: Option<Pending>,
     waiting: VecDeque<(RequestId, Request)>,
 }
@@ -171,6 +174,8 @@ pub enum Input {
         directory: ProjectDir,
         clones: BTreeSet<FoundClone>,
     },
+    /// These are all the clones and worktrees that are known on this machine now, wherever they are.
+    ClonesStated { clones: BTreeSet<FoundClone> },
 }
 
 /// What the edge does after the fleet was handed an input.
@@ -227,6 +232,7 @@ impl Fleet {
             directory,
             workspaces_root,
             clones: BTreeMap::new(),
+            stated: BTreeSet::new(),
             pending: None,
             waiting: VecDeque::new(),
         };
@@ -262,7 +268,7 @@ impl Fleet {
         &self.directory
     }
 
-    /// The repositories of `project`: those that were named for it or for its default set, and those of the clones found so far in its
+    /// The repositories of `project`: those that were named for it or for its default set, and those of the clones known so far in its
     /// directory on this machine. A clone in the directory of another project deeper down is that project's.
     pub fn repositories_of(&self, project: &Project) -> BTreeSet<Repository> {
         let mut repositories: BTreeSet<_> = project
@@ -276,6 +282,7 @@ impl Fleet {
                 self.clones
                     .values()
                     .flatten()
+                    .chain(&self.stated)
                     .filter(|clone| here.project_at(&clone.path) == Some(project.name()))
                     .map(|clone| clone.repository.clone()),
             );
@@ -298,6 +305,10 @@ impl Fleet {
                 if self.directories().contains(&directory) {
                     self.clones.insert(directory, clones);
                 }
+                Vec::new()
+            }
+            Input::ClonesStated { clones } => {
+                self.stated = clones;
                 Vec::new()
             }
         };

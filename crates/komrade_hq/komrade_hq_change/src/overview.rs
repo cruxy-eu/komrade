@@ -40,7 +40,7 @@ pub struct OverviewView {
     pub said: Option<SaidView>,
     /// Where I am.
     pub place: Option<Place>,
-    /// How often I went somewhere in it. What draws it brings `place` in sight once this is another number, and not when
+    /// How often I went somewhere in it with a key, or folded something. What draws it brings `place` in sight once this is another number, and not when
     /// the place changed by itself: then I may be reading something else.
     pub went: u64,
 }
@@ -236,6 +236,7 @@ pub enum Place {
 pub enum OverviewCommand {
     Next,
     Previous,
+    /// I clicked `place`.
     GoTo {
         place: Place,
     },
@@ -407,11 +408,13 @@ impl Overview {
         match command {
             OverviewCommand::Next
             | OverviewCommand::Previous
-            | OverviewCommand::GoTo { .. }
             | OverviewCommand::GoToStack
             | OverviewCommand::TogglePassed
             | OverviewCommand::Open => self.went += 1,
-            OverviewCommand::OpenPage { .. } | OverviewCommand::AskAgain => {}
+            // What I click is in sight, and I may be reading in the middle of it.
+            OverviewCommand::GoTo { .. }
+            | OverviewCommand::OpenPage { .. }
+            | OverviewCommand::AskAgain => {}
         }
         match command {
             OverviewCommand::Next => self.step(&view, |at| at + 1),

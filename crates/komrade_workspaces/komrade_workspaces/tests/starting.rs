@@ -15,8 +15,8 @@ use komrade_workspaces::{
     MakeCloneError, MakeWorktreeError, Output, Placed, Placement, Proposal, Proposals,
     ProposeWorkspace, Request, RequestId, Standing, StartOn, StartWorkspace, StartWorkspaceError,
     TakeBackError, Taken, Unfinished, WorkAt, WorkToLose, Workspace, WorkspaceDir,
-    WorkspaceRepository, WorkspaceStoreError, Workspaces, WorkspacesEvent, WorktreeKind,
-    WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
+    WorkspaceRepository, WorkspaceStoreError, WorkspaceTitle, Workspaces, WorkspacesEvent,
+    WorktreeKind, WorktreeToMake, WorktreeToRemove, WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
 
@@ -100,7 +100,7 @@ fn clone(path: &str, of: &str) -> FoundWorktree {
 fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
     a_workspace(address, |it| {
         it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
-        it.title = "kept".into();
+        it.title = WorkspaceTitle::new("kept").expect("a title");
         it.repositories = vec![WorkspaceRepository {
             repository: repository(PLATFORM),
             branches: carries.iter().copied().map(branch).collect(),
@@ -255,7 +255,7 @@ fn names(workspace: &Workspace) -> (String, String) {
 fn a_workspace_is_named_kept_and_then_made() {
     let mut hub = hub_with_a_clone();
     let expected = changed(kept("kp/fix-inbox", "fix-inbox", &["fix/inbox"]), |it| {
-        it.title = "fix the inbox".into();
+        it.title = WorkspaceTitle::new("fix the inbox").expect("a title");
         it.prompt = Some("fix the inbox".into());
         it.first_session = Some(FirstSession::Shell);
     });
@@ -434,7 +434,7 @@ fn a_prompt_with_no_words_needs_a_name_which_is_the_branch_then() {
 
     assert_eq!(unnamed, StartWorkspaceError::NoName);
     assert_eq!(names(&named), ("kp/spike".into(), "spike".into()));
-    assert_eq!(named.parts().title, "spike");
+    assert_eq!(named.parts().title.as_str(), "spike");
 }
 
 #[test]
@@ -775,6 +775,27 @@ fn a_child_starts_from_the_top_branch_of_its_parent_and_a_base_finds_the_parent_
             branch: branch("feat/gone")
         })
     );
+}
+
+#[test]
+fn an_archived_workspace_is_no_parent_of_what_starts_from_its_branch() {
+    let archived = changed(kept("kp/authz", "authz", &["feat/authz"]), |it| {
+        it.archived_at = DateTime::from_timestamp(1_900_000_000, 0);
+    });
+    let parent_of = |workspaces: Vec<Workspace>| {
+        let mut hub = hub(workspaces, &[], vec![clone("/git/kp/main", PLATFORM)]);
+        let from_its_branch = StartWorkspace {
+            base: Some(branch("feat/authz")),
+            ..asking("add roles")
+        };
+        let started = placed(&mut hub, from_its_branch, &["main", "feat/authz"], &[]);
+        started.expect("a workspace").parts().parent.clone()
+    };
+    let again = kept("kp/authz-again", "authz-again", &["feat/authz"]);
+
+    assert_eq!(parent_of(vec![archived.clone()]), None);
+    let of_the_one_there = parent_of(vec![archived, again]);
+    assert_eq!(of_the_one_there, Some(at("kp/authz-again")));
 }
 
 #[test]
@@ -1795,7 +1816,7 @@ fn what_is_proposed_is_what_is_started_and_not_a_second_time() {
         made.parts().repositories[0].branches,
         [branch("partition-metrics")]
     );
-    assert_eq!(made.parts().title, "partition metrics");
+    assert_eq!(made.parts().title.as_str(), "partition metrics");
     hears(
         &mut hub,
         Input::Saved {

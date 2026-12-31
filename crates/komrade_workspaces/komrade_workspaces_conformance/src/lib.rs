@@ -14,7 +14,7 @@ use komrade_kernel::{Address, MachineName, ProjectName, WorkspaceAddress};
 use komrade_workspaces::{
     Direction, FirstSession, ForgottenClone, IfWorkIsLost, KeptWorkspaces, Layout, LayoutStore,
     Pane, PaneId, PaneLayout, PaneLayoutParts, PaneTree, Placement, Share, Split, SplitId, Tab,
-    Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore,
+    Unfinished, Workspace, WorkspaceDir, WorkspaceRepository, WorkspaceStore, WorkspaceTitle,
 };
 
 mod workspace;
@@ -74,7 +74,7 @@ fn workspace(at: &str, directory: &str) -> Workspace {
     a_workspace(at, |it| {
         it.directory = WorkspaceDir::new(Path::new(directory)).expect("a directory");
         it.layout = Layout::HoldsWorktrees;
-        it.title = "authz".into();
+        it.title = WorkspaceTitle::new("authz").expect("a title");
         it.prompt = Some("authz\nfor the platform".into());
         it.parent = Some(address("kp/0.19/users"));
         it.first_session = Some(FirstSession::Shell);
@@ -139,7 +139,7 @@ async fn saving_again_replaces_a_workspace<T: StoreUnderTest>() {
     let later = changed(workspace("kp/main", "main"), |it| {
         it.metadata.delete(at(2_000_000_000));
         it.layout = Layout::IsWorktree;
-        it.title = "the main one".into();
+        it.title = WorkspaceTitle::new("the main one").expect("a title");
         it.prompt = None;
         it.placement = Placement::Machine {
             machine: MachineName::new("laptop").expect("a machine name"),

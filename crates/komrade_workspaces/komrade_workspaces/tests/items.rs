@@ -12,7 +12,7 @@ use komrade_workspaces::{
     FoundTitles, FoundWorktree, HubProject, Input, IssueState, ItemKind, KeptWorkspaces, LookedUp,
     Output, Placement, Proposal, ProposeWorkspace, PullRequestState, Request, RequestId, Standing,
     StartOn, StartWorkspace, StartWorkspaceError, Taken, Workspace, WorkspaceRepository,
-    Workspaces, WorkspacesEvent, WorktreeKind,
+    WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind,
 };
 use komrade_workspaces_conformance::a_workspace;
 
@@ -319,7 +319,7 @@ fn an_issue_gets_a_branch_with_its_number_in_its_repository_and_in_those_i_add()
 /// The hub with a workspace called `name`, of that `title`, which has the branch `on` of the widgets checked out.
 fn hub_with_one_on(name: &str, title: &str, on: &str) -> Workspaces {
     let there = a_workspace(&format!("kp/{name}"), |it| {
-        it.title = title.into();
+        it.title = WorkspaceTitle::new(title).expect("a title");
         it.repositories = vec![WorkspaceRepository {
             repository: repository(WIDGETS),
             branches: vec![branch(on)],

@@ -1093,6 +1093,21 @@ mod followers {
     }
 
     #[tokio::test]
+    async fn a_message_above_the_limit_of_the_client_is_no_daemon_that_is_away() {
+        let running = start(ControlServerConfiguration::default());
+        let client = ControlClient::new(ControlClientConfiguration {
+            largest_message: 16,
+            ..running.client.configuration().clone()
+        })
+        .expect("a client");
+
+        let mut stream = client.follow::<Notes>().await.expect("a stream");
+
+        let error = soon(stream.next()).await.expect_err("it is too large");
+        assert_eq!(*error, StreamError::TooLarge);
+    }
+
+    #[tokio::test]
     async fn the_pings_of_the_daemon_keep_a_stream_with_a_silence_limit_open() {
         let configuration = ControlServerConfiguration {
             ping_interval: PingInterval::new(Duration::from_millis(100)).expect("an interval"),

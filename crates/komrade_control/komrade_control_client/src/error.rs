@@ -81,6 +81,9 @@ pub enum StreamError {
     /// The daemon ended the stream for another reason, which `reason` says: the feature could not give a snapshot.
     #[error("the daemon closed the live stream: {reason}")]
     Closed { reason: String },
+    /// The daemon sent a message above the [limit](crate::ControlClientConfiguration::largest_message) of the client.
+    #[error("the live stream sent a message that is too large")]
+    TooLarge,
     /// The daemon sent a message that the client cannot read: the daemon is of another version than the client.
     #[error(
         "the live stream sent what the client cannot read, so the daemon is of another version"
@@ -133,6 +136,9 @@ pub enum SubjectStreamError {
     /// or could not attach to the subject.
     #[error("the daemon closed the stream of the subject: {reason}")]
     Closed { reason: String },
+    /// The daemon sent a message above the [limit](crate::ControlClientConfiguration::largest_message) of the client.
+    #[error("the stream of the subject sent a message that is too large")]
+    TooLarge,
     /// The daemon could not read the name of the subject or what the client sent, or it sent a message that the client cannot read:
     /// the daemon is of another version than the client.
     #[error("the daemon and the client do not read each other, so they are of different versions")]

@@ -12,7 +12,7 @@ use komrade_workspaces::{
     FoundCheckouts, FoundWorktree, HubProject, IfOneFails, Input, KeptWorkspaces, Layout,
     MakeCloneError, MakeWorktreeError, Output, RemoveWorktreeError, Request, RequestId,
     StartWorkspaceError, TakeBackError, Taken, Unfinished, Workspace, WorkspaceDir,
-    WorkspaceRepository, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
+    WorkspaceRepository, WorkspaceTitle, Workspaces, WorkspacesEvent, WorktreeKind, WorktreeToMake,
     WorktreesNotMade,
 };
 use komrade_workspaces_conformance::{a_workspace, changed};
@@ -66,7 +66,7 @@ fn touched(of: &str, base: Option<&str>) -> WorkspaceRepository {
 fn links(repositories: Vec<WorkspaceRepository>) -> Workspace {
     a_workspace("kp/fix-links", |it| {
         it.layout = Layout::HoldsWorktrees;
-        it.title = "fix links".into();
+        it.title = WorkspaceTitle::new("fix links").expect("a title");
         it.prompt = Some("fix links".into());
         it.first_session = Some(FirstSession::Shell);
         it.repositories = repositories;
@@ -696,7 +696,6 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
     let mut machine = Machine::with(on_the_platform());
 
     let has_it = machine.refuses(PLATFORM);
-    let other = machine.refuses("github.com/tom/notes");
 
     assert_eq!(
         has_it,
@@ -705,11 +704,14 @@ fn a_repository_that_the_workspace_has_or_that_is_not_of_its_project_is_refused(
             repository: Box::new(repository(PLATFORM)),
         }
     );
-    let not_of_project = StartWorkspaceError::NotOfProject {
-        repository: repository("github.com/tom/notes"),
-        project: kp(),
-    };
-    assert_eq!(other, refused(not_of_project));
+    // The second would have the directory of the platform too.
+    for other in ["github.com/tom/notes", "github.com/tom/platform"] {
+        let not_of_project = StartWorkspaceError::NotOfProject {
+            repository: repository(other),
+            project: kp(),
+        };
+        assert_eq!(machine.refuses(other), refused(not_of_project));
+    }
 }
 
 #[test]

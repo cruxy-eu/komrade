@@ -29,7 +29,7 @@ rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["rt", "sync"] }
 tracing.workspace = true
 turso.workspace = true
 
@@ -44,4 +44,4 @@ komrade_session_files.workspace = true
 komrade_walkie_talkie_conformance.workspace = true
 komrade_workspaces_conformance.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "time"] }

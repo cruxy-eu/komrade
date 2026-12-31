@@ -634,13 +634,6 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
         },
         json!({ "error": "terminal-left", "terminal": "notes", "reason": "no server" }),
     );
-    is_written_as(
-        EndSessionError::TerminalLeftForgotten {
-            terminal: "notes".to_owned(),
-            reason: reason(),
-        },
-        json!({ "error": "terminal-left-forgotten", "terminal": "notes", "reason": "no server" }),
-    );
 }
 
 #[test]

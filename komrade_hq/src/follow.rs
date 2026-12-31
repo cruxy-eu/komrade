@@ -497,7 +497,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::QuestionsSaid,
-                        refused: |error| Input::QuestionsRefused(refusal_of_the_questions(error)),
+                        refused: |error| Input::QuestionsRefused(refusal_of_what_waits(error)),
                         ended: Input::QuestionsEnded,
                     },
                     configuration.clone(),
@@ -520,7 +520,7 @@ async fn serve(
                     },
                     Says {
                         message: Input::Mail,
-                        refused: |error| Input::MailRefused(refusal_of_the_mail(error)),
+                        refused: |error| Input::MailRefused(refusal_of_what_waits(error)),
                         ended: Input::MailEnded,
                     },
                     configuration.clone(),
@@ -569,7 +569,8 @@ async fn serve(
                         repository: change.repository.clone(),
                         branch: change.branch.clone(),
                         head,
-                        moves: MarkMoves::Anywhere,
+                        // Another window may have read more since.
+                        moves: MarkMoves::Forward,
                     };
                     match review.mark_read(mark).await {
                         Ok(Ok(_)) => {}
@@ -1210,6 +1211,12 @@ struct Looked {
     unread: UnreadCounts,
 }
 
+/// `said`, by a stream that is followed with `unread`.
+fn with(unread: UnreadCounts, said: Input) -> Input {
+    let said = Box::new(said);
+    Input::With { unread, said }
+}
+
 /// The head that counts, as the query of a stream names it.
 fn unread(counts: UnreadCounts) -> Unread {
     match counts {
@@ -1233,7 +1240,7 @@ async fn follow_change(
     } = looked;
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send(Arrived::now(input));
+        let _ = arrived.unbounded_send(Arrived::now(with(counts, input)));
     };
     let refused = |error: &SubjectStreamError| Input::ChangeRefused {
         change: change.clone(),
@@ -1272,11 +1279,11 @@ async fn follow_change(
             Err(error) => {
                 tracing::info!(%change, "the stream of a change ended: {error:?}");
                 // A change that left and is asked for its whole state again is no longer known:
-                // opening its stream again would end the same way.
+                // opening its stream again would end the same way. So would one that said too much at once.
                 say(match &*error {
-                    SubjectStreamError::NotKnown | SubjectStreamError::NotServed { .. } => {
-                        refused(&error)
-                    }
+                    SubjectStreamError::NotKnown
+                    | SubjectStreamError::NotServed { .. }
+                    | SubjectStreamError::TooLarge => refused(&error),
                     _ => Input::ChangeEnded {
                         change: change.clone(),
                     },
@@ -1464,6 +1471,7 @@ fn may_open_later(error: &SubjectStreamError) -> bool {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::NotKnown
+        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => false,
     }
 }
@@ -1630,6 +1638,7 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::Closed { .. }
+        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => Refusal::NotServed,
     }
 }
@@ -1644,7 +1653,7 @@ async fn follow(
 ) {
     let say = |input: Input| {
         // A window that is gone needs no input.
-        let _ = arrived.unbounded_send(Arrived::now(input));
+        let _ = arrived.unbounded_send(Arrived::now(with(counts, input)));
     };
     let waits = configuration.waits();
     let opened = (|| open(&review, counts))
@@ -1748,22 +1757,14 @@ fn state_refusal(error: &StreamError) -> Refusal {
         | StreamError::NotProven
         | StreamError::NotAllowed
         | StreamError::Closed { .. }
+        | StreamError::TooLarge
         | StreamError::Unreadable => Refusal::NotServed,
     }
 }
 
-/// Why the stream of my mailbox did not open. A daemon that serves it and cannot read it now closes it: what waited for me
-/// does so still, as when no daemon answers.
-fn refusal_of_the_mail(error: &StreamError) -> Refusal {
-    match error {
-        StreamError::Closed { .. } => Refusal::Unreachable,
-        error => state_refusal(error),
-    }
-}
-
-/// Why the stream of the questions did not open. What is open is so still when a daemon cannot read it now, and the window
-/// does not say of such a one that none answers.
-fn refusal_of_the_questions(error: &StreamError) -> Refusal {
+/// Why the stream of the questions or of my mailbox did not open. What waited for me does so still when a daemon cannot read
+/// it now, and the window does not say of such a one that none answers.
+fn refusal_of_what_waits(error: &StreamError) -> Refusal {
     match error {
         StreamError::Closed { .. } => Refusal::Closed,
         error => state_refusal(error),
@@ -1808,11 +1809,10 @@ mod tests {
         let closed = StreamError::Closed {
             reason: "no snapshot".to_owned(),
         };
-        assert_eq!(refusal_of_the_mail(&closed), Refusal::Unreachable);
-        assert_eq!(refusal_of_the_questions(&closed), Refusal::Closed);
+        assert_eq!(refusal_of_what_waits(&closed), Refusal::Closed);
         assert_eq!(state_refusal(&closed), Refusal::NotServed);
         assert_eq!(
-            refusal_of_the_mail(&StreamError::Unreadable),
+            refusal_of_what_waits(&StreamError::Unreadable),
             Refusal::NotServed
         );
     }
@@ -1864,6 +1864,11 @@ mod tests {
         assert_eq!(
             change_refusal(&SubjectStreamError::Unreadable),
             Refusal::NotServed
+        );
+        assert_eq!(
+            change_refusal(&SubjectStreamError::TooLarge),
+            Refusal::NotServed,
+            "the next try would bring the same"
         );
     }
 }

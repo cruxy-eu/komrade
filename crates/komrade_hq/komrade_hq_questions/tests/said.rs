@@ -6,7 +6,7 @@ use komrade_hq_questions::{
     AnsweredWhere, Asked, ItemId, Kind, QuestionsCommand, QuestionsEvent, QuestionsInput,
     QuestionsMessage, QuestionsState, RowIs, RowView, Shown, Stands, Terminals, fixtures, words,
 };
-use komrade_hq_shell::{Connection, Timestamp};
+use komrade_hq_shell::{Connection, Timestamp, Zone};
 use komrade_kernel::SessionId;
 use komrade_questions_api as api;
 use komrade_questions_api::{OpenQuestions, PartGiven, QuestionText, QuestionsChange};
@@ -102,7 +102,6 @@ fn standing_of(row: &RowView) -> Option<(&'static str, String)> {
     words::standing(standing, at(121))
 }
 
-/// The list in front, once the daemon said that.
 /// The stream ended at `now`.
 fn is_cut_off(questions: &mut QuestionsState, now: i64) {
     let stands = Stands {
@@ -112,8 +111,30 @@ fn is_cut_off(questions: &mut QuestionsState, now: i64) {
     questions.handle(QuestionsInput::Stands(stands), at(now));
 }
 
+/// The stream is open again at `now` and says that, as the window hands it on.
+fn is_back(questions: &mut QuestionsState, state: OpenQuestions, now: i64) -> Vec<QuestionsEvent> {
+    let mut events = questions.handle(QuestionsInput::Said(snapshot(state)), at(now));
+    events.extend(questions.handle(fixtures::live_at(at(now)), at(now)));
+    events
+}
+
+#[test]
+fn only_what_i_am_told_of_the_stream_says_that_it_is_live() {
+    let mut questions = with(OpenQuestions::default());
+    is_cut_off(&mut questions, 1);
+    let as_of = Some(at(1));
+    let said = snapshot(OpenQuestions::default());
+    questions.handle(QuestionsInput::Said(said), at(2));
+    let connecting = Some(komrade_hq_questions::NotKnown::Connecting { as_of });
+    assert_eq!(questions.view().not_known, connecting);
+    questions.handle(fixtures::live_at(at(2)), at(2));
+    assert_eq!(questions.view().not_known, None);
+}
+
+/// The list in front, once the daemon said that.
 fn with(state: OpenQuestions) -> QuestionsState {
     let mut questions = QuestionsState::default();
+    questions.handle(fixtures::live_at(at(0)), at(0));
     questions.handle(QuestionsInput::Shown(Shown::List), at(0));
     questions.handle(QuestionsInput::Said(snapshot(state)), at(0));
     // It opens the first one.
@@ -302,7 +323,7 @@ fn a_command_stands_next_to_the_question_with_a_mark_where_a_line_ended_and_nobo
         let row = row(Some(command));
         let wants = words::wants(&row.question);
         assert_eq!(wants.as_deref(), Some(expected), "{command:?}");
-        let zone = chrono::FixedOffset::east_opt(0).expect("a zone");
+        let zone = Zone::new(|_| chrono::FixedOffset::east_opt(0).expect("a zone"));
         let (answer, _) = words::answer_and_when(&row, at(60), zone);
         assert_eq!(answer, words::InTheAnswer::Nothing);
     }
@@ -381,7 +402,7 @@ fn an_answer_that_never_left_is_told_when_its_question_ended_while_hq_was_cut_of
     questions.handle(QuestionsInput::TimePassed, at(10));
 
     // The daemon does not tell any more what ended then.
-    let events = questions.handle(QuestionsInput::Said(snapshot(all(Vec::new()))), at(900));
+    let events = is_back(&mut questions, all(Vec::new()), 900);
     let question = fixtures::id_of("a");
     assert!(events.contains(&QuestionsEvent::LooksUp {
         question: question.clone()
@@ -421,13 +442,12 @@ fn a_daemon_that_starts_again_with_an_empty_list_drops_no_answer_of_mine() {
     let give = QuestionsInput::Command(QuestionsCommand::Choose(2));
     questions.handle(give, at(2));
     is_cut_off(&mut questions, 3);
-    let events = questions.handle(QuestionsInput::Said(snapshot(all(Vec::new()))), at(4));
+    let events = is_back(&mut questions, all(Vec::new()), 4);
     let is_told = |it: &QuestionsEvent| matches!(it, QuestionsEvent::NotAnswered { .. });
     assert!(!events.iter().any(is_told));
     questions.handle(QuestionsInput::TimePassed, at(10));
 
-    let back = snapshot(all(vec![asked("a", 0)]));
-    let events = questions.handle(QuestionsInput::Said(back), at(12));
+    let events = is_back(&mut questions, all(vec![asked("a", 0)]), 12);
     let is_sent = |it: &QuestionsEvent| matches!(it, QuestionsEvent::Answer { .. });
     assert!(events.iter().any(is_sent));
 }
@@ -475,6 +495,7 @@ fn an_agent_that_could_not_be_woken_says_so_and_what_i_can_do() {
     assert!(not_woken.waits_for_me);
 
     let mut questions = QuestionsState::default();
+    questions.handle(fixtures::live_at(at(0)), at(0));
     let open = fixtures::open_at(at(0));
     questions.handle(QuestionsInput::Open(open), at(0));
     questions.handle(QuestionsInput::Shown(Shown::List), at(0));

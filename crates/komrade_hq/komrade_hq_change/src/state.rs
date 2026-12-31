@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use komrade_control_api::{Revision, RunId, StreamMessage};
 use komrade_hq_shell::{
-    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends,
+    Attention, ChangeRef, FilePath, Focus, Offer, Page, Refusal, RowId, SelectedBy, Sends, SentBy,
     ShownWorktree, StepId, Toast, ToastSubject, ToastTone, UnreadCounts, WorkspaceLayout, Zoom,
     command_for, offered,
 };
@@ -170,6 +170,8 @@ pub enum ChangeInput {
     TakeBack(StepId),
     /// These changes left the inbox. Until that is said, one that review does not know may only be new to its daemon.
     Gone(Vec<ChangeRef>),
+    /// I cannot go to this change, as the inbox does not list it.
+    NotListed(ChangeRef),
     /// The code is no longer in front: something is over it, or the keys went elsewhere. A ring over it closes.
     CodeLeft,
     /// The code has room for `columns` columns of its font.
@@ -354,6 +356,7 @@ impl ChangeInput {
             | Self::Agents(_)
             | Self::Written(_)
             | Self::Gone(_)
+            | Self::NotListed(_)
             | Self::CodeLeft
             | Self::CodeResized { .. }
             | Self::Counted(_)
@@ -375,7 +378,120 @@ impl ChangeInput {
 impl ChangeCommand {
     /// Whether I type with it, in a field.
     pub fn is_typing(&self) -> bool {
-        matches!(self, Self::WordsTyped { .. })
+        match self {
+            Self::WordsTyped { .. } => true,
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::Scrolled
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
+            | Self::InView { .. }
+            | Self::ChangeInView { .. }
+            | Self::WholeInSight { .. }
+            | Self::Sideways { .. }
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::SelectAll
+            | Self::Copy
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Send
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::LeaveTheOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. } => false,
+        }
+    }
+
+    /// Who sends it.
+    pub fn sent_by(&self) -> SentBy {
+        match self {
+            Self::InView { .. } | Self::ChangeInView { .. } | Self::WholeInSight { .. } => {
+                SentBy::TheView
+            }
+            Self::SelectFile { .. }
+            | Self::SelectUnchanged { .. }
+            | Self::List { .. }
+            | Self::ToggleListing
+            | Self::LayOut { .. }
+            | Self::ToggleLayout
+            | Self::ToggleFold
+            | Self::ToggleFoldOf { .. }
+            | Self::ToggleWhole
+            | Self::ToggleWholeAt { .. }
+            | Self::ToggleFolder { .. }
+            | Self::ToggleFolderOfFile
+            | Self::ToggleFileTree
+            | Self::ToggleScope
+            | Self::Scrolled
+            | Self::Show { .. }
+            | Self::ToggleNew
+            | Self::MarkSeen
+            | Self::ToggleViewed
+            | Self::ToggleViewedOf { .. }
+            | Self::Sideways { .. }
+            | Self::ZoomIn
+            | Self::ZoomOut
+            | Self::ZoomReset
+            | Self::ZoomRound
+            | Self::Press { .. }
+            | Self::Drag { .. }
+            | Self::Release
+            | Self::SelectAll
+            | Self::Copy
+            | Self::EndSelection
+            | Self::SeeTheFieldClosed
+            | Self::Stamp { .. }
+            | Self::TakeOff
+            | Self::WriteWords
+            | Self::WordsTyped { .. }
+            | Self::KeepWords
+            | Self::LeaveWords
+            | Self::ChooseStamp { .. }
+            | Self::InTheList(_)
+            | Self::Send
+            | Self::Speak
+            | Self::OpenRing { .. }
+            | Self::Ring(_)
+            | Self::ToggleOverview
+            | Self::LeaveTheOverview
+            | Self::GoToTheStack
+            | Self::InTheOverview(_)
+            | Self::LayOutTheOverview { .. }
+            | Self::OpenChangesOn { .. } => SentBy::Me,
+        }
     }
 
     /// Whether I did something among the files with it, so that they stay as they are from then on.
@@ -494,9 +610,7 @@ pub enum ChangeEvent {
     MarkAsked(ChangeMark),
     /// Review is to do `write`. The answer is [`ChangeInput::Written`], and nothing else is asked before it is there.
     WriteAsked(Write),
-    /// I want to see the changes of this row, with Changes in front.
-    GoesToChangesOf { row: RowId },
-    /// I want to see `change`, another one of the stack of the one I am at, wherever its row is.
+    /// I want to see `change`, wherever its row is. I may be at it already.
     GoesToChange { change: ChangeRef },
     /// The list of the stamps is open, and has the keys.
     ListOpened,
@@ -563,6 +677,7 @@ enum HeldFiles {
     NoPullRequest,
     NoBase,
     Fetching,
+    TooLarge,
     Unavailable(FetchFailure),
     /// The files at one head, compared with one commit.
     At {
@@ -674,6 +789,7 @@ impl Held {
                 return Took::NothingOfItsFiles;
             }
             ChangeFiles::Fetching { .. } => HeldFiles::Fetching,
+            ChangeFiles::TooLarge { .. } => HeldFiles::TooLarge,
             ChangeFiles::Unavailable { reason, .. } => HeldFiles::Unavailable(reason),
             ChangeFiles::Ready(at) => {
                 let marks = Marks::of(at.marks);
@@ -736,6 +852,7 @@ impl Held {
             | HeldFiles::NoPullRequest
             | HeldFiles::NoBase
             | HeldFiles::Fetching
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_) => None,
         }
     }
@@ -748,6 +865,7 @@ impl Held {
             | HeldFiles::NoPullRequest
             | HeldFiles::NoBase
             | HeldFiles::Fetching
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_) => None,
         }
     }
@@ -758,6 +876,7 @@ impl Held {
             HeldFiles::NotSaid | HeldFiles::Fetching => true,
             HeldFiles::NoPullRequest
             | HeldFiles::NoBase
+            | HeldFiles::TooLarge
             | HeldFiles::Unavailable(_)
             | HeldFiles::At { .. } => false,
         }
@@ -786,6 +905,7 @@ impl Held {
             HeldFiles::NoPullRequest => Err(Missing::NoPullRequest),
             HeldFiles::NoBase => Err(Missing::NoBase),
             HeldFiles::Fetching => Err(Missing::Fetching),
+            HeldFiles::TooLarge => Err(Missing::TooLarge),
             HeldFiles::Unavailable(why) => Err(Missing::Unavailable(*why)),
             HeldFiles::At { files, .. } => match files {
                 Files::Read(read) => Ok(read),
@@ -813,7 +933,8 @@ pub struct ChangeState {
     /// Who went last to the change of it to go to: when that one left, the selection came to another by itself.
     went_by: SelectedBy,
     /// What each change holds, by what names it, as far as its stream said it.
-    /// It stays when the window looks elsewhere, so a change that is shown again is there at once.
+    /// It stays when the window looks elsewhere, so a change that is shown again is there at once. One that left the inbox
+    /// goes, once the shown row does not name it.
     held: BTreeMap<ChangeRef, Held>,
     /// The change I am at, one of those that the shown row names.
     on: Option<ChangeRef>,
@@ -825,6 +946,10 @@ pub struct ChangeState {
     narrowing: Narrowing,
     marking: Marking,
     refusals: Refusals,
+    /// The changes that left, as the inbox or their own stream says, until I go to them or their stream says something of
+    /// them while I look. One that is back elsewhere stays among them until then. Nothing is held of one that is not shown,
+    /// and an undo on it is refused for good.
+    gone: BTreeSet<ChangeRef>,
     /// The path of the file I went to, in the repository of the change I am at. With none, I am at the first one of it.
     file: Option<FilePath>,
     diff_style: DiffStyle,
@@ -933,6 +1058,7 @@ impl ChangeState {
             narrowing: Narrowing::default(),
             marking: Marking::default(),
             refusals: Refusals::default(),
+            gone: BTreeSet::new(),
             file: None,
             diff_style: DiffStyle::default(),
             codes: BTreeMap::new(),
@@ -990,6 +1116,7 @@ impl ChangeState {
             | ChangeInput::Agents(_)
             | ChangeInput::Written(_)
             | ChangeInput::Gone(_)
+            | ChangeInput::NotListed(_)
             | ChangeInput::Counted(_)
             | ChangeInput::StreamEnded { .. } => KeysAre::MyWords,
             // The row that I am at has other changes now, as when another branch of its stack was pushed.
@@ -1031,24 +1158,28 @@ impl ChangeState {
             ChangeInput::Agents(agents) => self.stamping.has_agents(agents),
             ChangeInput::Written(answer) => {
                 let seen = self.subject.changes();
-                events.extend(self.stamping.was_written(answer, seen, &mut self.refusals));
+                let refusals = &mut self.refusals;
+                let written = self
+                    .stamping
+                    .was_written(answer, seen, refusals, &self.gone);
+                events.extend(written);
                 let before = self.before();
                 if self.list_what_was_not_sent() && before.shows == Shows::New {
                     self.renew_the_list(&before, Jumping::Stays);
                 }
             }
             ChangeInput::ShowWhatIsSaid(about) => {
-                let row = self.stamping.shows(&about);
-                self.shows = InChanges::TheCode;
-                events.extend(row.map(|row| ChangeEvent::GoesToChangesOf { row }));
+                let change = self.stamping.shows(&about);
+                self.turn_to_what_i_want_to_see();
+                events.extend(change.map(|change| ChangeEvent::GoesToChange { change }));
             }
             // It said that I look.
             ChangeInput::Dismissed(_) => {}
             ChangeInput::Show { subject, by } => {
                 for change in subject.changes() {
-                    self.refusals.is_there(change);
+                    self.gone.remove(change);
                 }
-                self.stamping.goes_to(subject.row());
+                self.stamping.goes_to(subject.changes());
                 let going = self.going.take();
                 let arrives = going.filter(|it| subject.at() == Some(&it.to));
                 match arrives {
@@ -1062,6 +1193,8 @@ impl ChangeState {
                     None => {}
                 }
                 self.show(subject, by);
+                self.turn_to_what_i_want_to_see();
+                self.let_go_of_what_is_gone();
             }
             ChangeInput::Window(attention) => {
                 self.attention = attention;
@@ -1076,6 +1209,16 @@ impl ChangeState {
             ChangeInput::Content { change, message } => {
                 let is_shown = self.subject.changes().contains(&change);
                 let before = is_shown.then(|| self.before());
+                // What waited since before it left takes it for one that is back, until this says that it left.
+                let has_left = matches!(
+                    &*message,
+                    StreamMessage::Change(change) if change.change == ContentChange::Left
+                );
+                if has_left {
+                    self.gone.insert(change.clone());
+                } else if is_shown {
+                    self.gone.remove(&change);
+                }
                 let heard = self.stamping.heard(&change);
                 let held = self.held.entry(change.clone()).or_default();
                 let took = held.take(*message, heard);
@@ -1093,7 +1236,7 @@ impl ChangeState {
                 }
             }
             ChangeInput::Marked(answer) => {
-                let asked = self.marking.answered(&answer, &self.refusals);
+                let asked = self.marking.answered(&answer, &self.refusals, &self.gone);
                 events.push(self.was_marked(asked.as_ref(), answer));
             }
             ChangeInput::Sets(sends) => {
@@ -1111,7 +1254,14 @@ impl ChangeState {
                     (operation, other) => self.stamping.writes_for(history, operation, other),
                 }
             }
-            ChangeInput::Gone(changes) => self.refusals.left(changes),
+            ChangeInput::NotListed(change) => {
+                self.going.take_if(|it| it.to == change);
+                self.stamping.cannot_see(&change);
+            }
+            ChangeInput::Gone(changes) => {
+                self.gone.extend(changes);
+                self.let_go_of_what_is_gone();
+            }
             // It is one of either.
             ChangeInput::TakeBack(step) => {
                 self.marking.push_back_of(step);
@@ -1199,7 +1349,10 @@ impl ChangeState {
         // What wants to come over the code waits until I am back at it.
         let seen = self.subject.row().filter(|_| self.code_is_in_front());
         self.stamping.stays_at(seen);
-        self.stamping.open_what_i_want_to_see(seen);
+        if let Some(row) = seen {
+            let changes = self.subject.changes();
+            self.stamping.open_what_i_want_to_see(row, changes);
+        }
         let there = self.there().ok().filter(|_| self.is_in_front());
         self.stamping.follow_the_words(there, moved_by, when_closed);
         // What I type goes somewhere else now.
@@ -1578,15 +1731,20 @@ impl ChangeState {
         ChangeEvent::GoesToChange { change }
     }
 
-    /// What `subject`, another row, opens on. What a toast shows me is on the code. While it is not known whether there is
-    /// a pull request the overview opens, and stays when there is none.
+    /// What a toast shows me is on the code. While its change is not in front, what I am at stays as it is.
+    fn turn_to_what_i_want_to_see(&mut self) {
+        if self.stamping.wants_to_see_one_of(self.subject.changes()) {
+            self.shows = InChanges::TheCode;
+        }
+    }
+
+    /// What `subject`, another row, opens on. While it is not known whether there is a pull request the overview opens,
+    /// and stays when there is none.
     fn opens_on(&self, subject: &Subject) -> InChanges {
         let change = subject.at().or(subject.changes().first());
         let has_none = change.is_some_and(|it| self.without_pull_request.contains(it));
         match self.options.opens_on {
-            OpensOn::Overview if !has_none && !self.stamping.wants_to_show() => {
-                InChanges::TheOverview
-            }
+            OpensOn::Overview if !has_none => InChanges::TheOverview,
             OpensOn::Overview | OpensOn::SinceMyLastLook | OpensOn::AllFiles => InChanges::TheCode,
         }
     }
@@ -2015,6 +2173,14 @@ impl ChangeState {
             }
         }
         events
+    }
+
+    /// Lets go of the changes that left the inbox. What the shown row names is drawn, and stays.
+    fn let_go_of_what_is_gone(&mut self) {
+        let shown = self.subject.changes();
+        let stays = |it: &ChangeRef| shown.contains(it) || !self.gone.contains(it);
+        self.held.retain(|change, _| stays(change));
+        self.whole_files.retain(|(change, _), _| stays(change));
     }
 
     /// Lets go of the lines of the files that were opened first, beyond [`WHOLE_FILES_KEPT`]. The ones of the shown changes

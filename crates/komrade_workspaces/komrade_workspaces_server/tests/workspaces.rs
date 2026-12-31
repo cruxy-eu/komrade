@@ -544,20 +544,25 @@ impl Daemon {
 
     async fn start(&self, repository: &str) -> Result<Workspace, StartWorkspaceError> {
         self.client
-            .start_workspace(StartWorkspace {
-                project: "kp".parse().expect("a project name"),
-                folders: vec!["0.19".parse().expect("a folder name")],
-                prompt: "fix inbox".into(),
-                name: None,
-                branch: None,
-                repositories: vec![repository.parse().expect("a repository")],
-                base: None,
-                parent: None,
-                placement: Placement::Anywhere,
-                first_session: None,
-            })
+            .start_workspace(fix_inbox(repository))
             .await
             .expect("answered")
+    }
+}
+
+/// Starting `kp/0.19/fix-inbox` on `repository`.
+fn fix_inbox(repository: &str) -> StartWorkspace {
+    StartWorkspace {
+        project: "kp".parse().expect("a project name"),
+        folders: vec!["0.19".parse().expect("a folder name")],
+        prompt: "fix inbox".into(),
+        name: None,
+        branch: None,
+        repositories: vec![repository.parse().expect("a repository")],
+        base: None,
+        parent: None,
+        placement: Placement::Anywhere,
+        first_session: None,
     }
 }
 
@@ -649,6 +654,40 @@ async fn a_discovered_worktree_is_adopted_and_followers_hear_of_it() {
     assert_eq!(followed.projects[0].contents.workspaces, [adopted]);
     assert_eq!(followed.projects[0].contents.discovered, []);
     assert_eq!(followed, daemon.client.tree().await.expect("the tree"));
+}
+
+#[tokio::test]
+async fn the_daemon_starts_a_workspace_for_whoever_asked_and_gets_what_a_client_does() {
+    let mut daemon = Daemon::of_kp(Machine::default()).await;
+    let asked_by = AskedBy::Session {
+        id: SessionId::from("claude"),
+        address: None,
+    };
+    // A name that I set is refused when it is taken.
+    let named = || StartWorkspace {
+        name: Some("inbox".parse().expect("a name")),
+        ..fix_inbox(PLATFORM)
+    };
+    let start = || {
+        let server = &daemon.workspaces;
+        server.start_workspace(asked_by.clone(), named())
+    };
+
+    let started = start().await.expect("they run").expect("started");
+    let refused = start().await.expect("they run").expect_err("refused");
+
+    let tree = daemon.client.tree().await.expect("the tree");
+    assert_eq!(in_0_19(&tree), [started]);
+    let to_a_client = daemon.client.start_workspace(named()).await;
+    assert_eq!(to_a_client.expect("answered"), Err(refused));
+    let placed_for = loop {
+        if let WorkspacesEvent::WorkspacePlaced { asked_by, .. } =
+            daemon.events.next().await.expect("an event")
+        {
+            break asked_by;
+        }
+    };
+    assert_eq!(placed_for, asked_by);
 }
 
 #[tokio::test]
@@ -1362,6 +1401,10 @@ async fn workspaces_whose_work_broke_off_end_their_stream_and_answer_that_they_d
     assert!(daemon.client.tree().await.is_err());
     let kp = "kp".parse().expect("a project name");
     assert_eq!(daemon.workspaces.left_in(&kp).await, None);
+    let start = daemon
+        .workspaces
+        .start_workspace(AskedBy::Me, fix_inbox(PLATFORM));
+    assert_eq!(start.await, None);
 }
 
 #[tokio::test]
@@ -1593,7 +1636,37 @@ async fn a_renamed_workspace_is_listed_and_kept_with_its_title() {
     let title = kept
         .iter()
         .find(|it| it.parts().address == expected.address);
-    assert_eq!(title.expect("kept").parts().title, "Roles for everyone");
+    assert_eq!(
+        title.expect("kept").parts().title.as_str(),
+        "Roles for everyone"
+    );
+}
+
+#[tokio::test]
+async fn a_title_that_is_refused_is_refused_in_the_words_that_i_read() {
+    let daemon = Daemon::of_kp(Machine::default()).await;
+    let started = daemon.start(PLATFORM).await.expect("started");
+    let too_long = "é".repeat(61);
+
+    for (title, words) in [
+        (" ", "a title says something"),
+        (
+            &too_long,
+            "a title has 60 characters at most, and this one has 61",
+        ),
+        (
+            "Roles\u{7}",
+            r#"a title has no control character: "Roles\u{7}""#,
+        ),
+    ] {
+        let rename = RenameWorkspace {
+            workspace: started.address.clone(),
+            title: title.into(),
+        };
+        let renamed = daemon.client.rename_workspace(rename).await;
+        let refused = renamed.expect("answered").expect_err("refused");
+        assert_eq!(refused.to_string(), words);
+    }
 }
 
 #[tokio::test]

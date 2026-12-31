@@ -143,6 +143,7 @@ impl<C: Context + 'static> PtyBackend for TmuxPtyBackend<C> {
                     name: PtyName::new(session.name),
                     is_marked: session.belongs_to.is_some(),
                     started_by: session.started_by,
+                    renamed_for: session.renamed_for,
                     directory: session.belongs_to.unwrap_or(session.path),
                     attached: session.attached,
                     last_active: session.activity,
@@ -201,7 +202,7 @@ mod tests {
     #[test]
     fn every_session_on_the_server_is_alive_in_the_directory_it_belongs_to_with_its_windows() {
         let backend = mock_backend(MockBackend::new().with_stdout(
-            "$1\tfix-login\t1\t/work\t/work/fix-login\t10\t0\tzsh\t1\t1\n\
+            "$1\tfix-login\t1\t/work\t/work/fix-login\t10\t0\tzsh\t1\t1\ta1b2\n\
              $2\tnotes\t0\t/work/notes\t\t5\t0\tzsh\t0\n\
              $2\tnotes\t0\t/work/notes\t\t5\t2\tvim\t1\n",
         ));
@@ -219,6 +220,7 @@ mod tests {
                     directory: "/work/fix-login".into(),
                     is_marked: true,
                     started_by: StartedBy::Komrade,
+                    renamed_for: Some("a1b2".to_owned()),
                     attached: true,
                     last_active: 10,
                     windows: vec![window(0, "zsh", true)],
@@ -228,6 +230,7 @@ mod tests {
                     directory: "/work/notes".into(),
                     is_marked: false,
                     started_by: StartedBy::NotKnown,
+                    renamed_for: None,
                     attached: false,
                     last_active: 5,
                     windows: vec![window(0, "zsh", false), window(2, "vim", true)],

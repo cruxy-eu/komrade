@@ -2,7 +2,7 @@
 
 use komrade_hq_mail::talk::{self, Part, Talk};
 use komrade_hq_mail::{Contact, MailInput, MailState, Shown, fixtures};
-use komrade_hq_shell::Names;
+use komrade_hq_shell::{Names, Zone};
 
 #[test]
 fn the_fixtures_have_mail_for_the_place_and_for_a_workspace() {
@@ -51,7 +51,7 @@ fn a_talk_of_the_fixtures_has_three_sides_a_group_and_a_block_of_code() {
         messages: &messages,
         names: &names,
         now: fixtures::as_of(),
-        zone: chrono::FixedOffset::east_opt(0).unwrap(),
+        zone: Zone::new(|_| chrono::FixedOffset::east_opt(0).unwrap()),
     };
     let lines = (0..messages.len()).filter_map(|at| talk.line(at));
     let goes_on = lines.filter(|it| it.head.is_none());

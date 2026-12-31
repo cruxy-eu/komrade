@@ -623,7 +623,7 @@ pub(super) fn alike<'a>(
         .filter(|it| it.parts().archived_at.is_none())
         .filter(move |it| {
             has_every(it.parts().address.name.as_str(), &words)
-                || has_every(&it.parts().title, &words)
+                || has_every(it.parts().title.as_str(), &words)
         })
 }
 

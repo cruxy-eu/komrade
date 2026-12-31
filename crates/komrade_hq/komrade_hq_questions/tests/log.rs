@@ -79,6 +79,7 @@ fn has(state: &QuestionsState, names: &[&str]) -> bool {
 /// `Decided` in front, whose log was asked for.
 fn at_decided() -> QuestionsState {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     let read = does(&mut state, QuestionsCommand::Show(Filter::Decided));
     assert_eq!(read, Some(ReadLog::default()));
@@ -299,6 +300,7 @@ fn what_ends_during_a_read_that_fails_is_read_all_the_same() {
 #[test]
 fn nothing_is_read_while_i_am_at_what_is_open() {
     let mut state = QuestionsState::default();
+    state.handle(fixtures::live_at(at(0)), at(0));
     state.handle(QuestionsInput::Shown(Shown::List), at(0));
     assert_eq!(something_ends(&mut state), None);
 }

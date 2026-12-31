@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use komrade_kernel::SessionId;
-use tokio::sync::{Mutex, watch};
+use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
 /// The lines that are still to be typed, or whose agent did not say yet that it starts: its command asks the daemon first.
 /// They are in memory alone, since the next daemon finds the terminal alive and types nothing in it.
@@ -27,6 +27,10 @@ enum Starts {
     /// For good: whoever still asks as the daemon goes gets a terminal whose line nobody types.
     Stopped,
 }
+
+/// What whoever changes a session holds, and whoever starts a terminal.
+#[derive(Default)]
+pub(crate) struct Changing;
 
 #[derive(Debug, thiserror::Error)]
 #[error("the daemon stops, so it starts no terminal")]
@@ -52,8 +56,11 @@ impl LinesToType {
         }
     }
 
-    /// It is for whoever holds what [`LastLines::done`] waits for, or a terminal could start after that.
-    pub(crate) fn may_start(&self) -> Result<(), DaemonStops> {
+    /// A daemon that stops waits for the lock that `_changing` holds, so no terminal starts after that.
+    pub(crate) fn may_start(
+        &self,
+        _changing: &OwnedMutexGuard<Changing>,
+    ) -> Result<(), DaemonStops> {
         match self.0.borrow().starts {
             Starts::Go => Ok(()),
             Starts::Stopped => Err(DaemonStops),
@@ -91,8 +98,7 @@ impl Drop for LineToType {
 /// What a daemon that is told to stop waits for while it still serves.
 pub struct LastLines {
     pub(crate) lines: LinesToType,
-    /// What whoever starts a terminal holds.
-    pub(crate) changing: Arc<Mutex<()>>,
+    pub(crate) changing: Arc<Mutex<Changing>>,
 }
 
 /// Some agent did not start in time.

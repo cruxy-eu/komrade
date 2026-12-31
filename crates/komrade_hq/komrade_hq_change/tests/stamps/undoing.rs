@@ -1,6 +1,6 @@
 //! Taking back what I wrote on the code, and setting it again.
 
-use komrade_control_api::StreamMessage;
+use komrade_control_api::{Change, Revision, StreamMessage};
 use komrade_hq_change::{
     ChangeCommand, ChangeEvent, ChangeInput, ListAt, ListCommand, Mailed, NotWritten, Since, Write,
     Wrote,
@@ -551,6 +551,36 @@ fn a_step_that_is_refused_for_good_goes_and_hands_me_the_words_that_it_had() {
         let (other, _) = told(&mut hq, is_not_known());
         assert_ne!(toast.about, other.about, "nothing takes the place of it");
     }
+}
+
+#[test]
+fn an_undo_on_a_change_that_left_and_is_back_while_i_look_at_it_can_be_tried_once_more() {
+    let mut hq = with_my_words();
+    hq.key("u");
+    hq.takes(ChangeInput::Gone(vec![change_of()]));
+    hq.arrives(message(GREETING, &[]));
+    takes_back(&mut hq);
+    let (toast, _) = told(&mut hq, is_not_known());
+    let passes = toast.reason.ends_with(". ⌘Z tries it once more.");
+    assert!(passes, "{toast:?}");
+    assert!(hq.history.can_undo());
+}
+
+#[test]
+fn a_message_from_before_a_change_left_does_not_bring_it_back() {
+    let mut hq = Desktop::in_one_column();
+    hq.clicks(unified(2, 0));
+    hq.key("d");
+    hq.takes(ChangeInput::Gone(vec![change_of()]));
+    hq.arrives(message(GREETING, &[]));
+    hq.arrives(StreamMessage::Change(Change {
+        revision: Revision::new(1000),
+        change: ContentChange::Left,
+    }));
+    takes_back(&mut hq);
+    let (toast, _) = told(&mut hq, is_not_known());
+    assert!(!toast.reason.contains("tries it once more"), "{toast:?}");
+    assert!(!hq.history.can_undo());
 }
 
 #[test]

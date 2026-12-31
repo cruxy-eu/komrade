@@ -825,6 +825,19 @@ fn the_overview_closes_when_another_row_comes_than_the_one_of_the_stack_that_i_w
 }
 
 #[test]
+fn a_change_of_the_stack_that_is_not_listed_opens_as_any_other_when_i_choose_it_later() {
+    let mut stage = Stage::read();
+    stage.goes_to_the_end_of_the_stack();
+    stage.press("enter");
+    let not_listed = ChangeInput::NotListed(another("mount"));
+    stage.state.handle(not_listed);
+    assert!(stage.state.overview().is_some(), "I am where I was");
+
+    shows(&mut stage, another("mount"));
+    assert!(stage.state.overview().is_none(), "changes open on the code");
+}
+
+#[test]
 fn the_key_that_opens_it_closes_it_at_once_and_then_there_is_no_way_back() {
     let mut stage = Stage::read();
     stage.goes_to_the_end_of_the_stack();
@@ -869,6 +882,18 @@ fn only_what_i_do_says_that_i_went_somewhere() {
     assert!(
         stage.view().went > went,
         "it scrolls back when I press it again"
+    );
+}
+
+#[test]
+fn what_i_click_is_in_sight_already_and_nothing_is_scrolled_to_its_beginning() {
+    let mut stage = Stage::read();
+    let went = stage.view().went;
+    let place = Place::Description;
+    stage.runs(OverviewCommand::GoTo { place });
+    assert_eq!(
+        (stage.at().as_str(), stage.view().went),
+        ("description", went)
     );
 }
 

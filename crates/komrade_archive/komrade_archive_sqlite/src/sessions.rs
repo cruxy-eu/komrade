@@ -72,45 +72,53 @@ pub(crate) async fn take_over(
 
 impl SessionStore for SqliteSessionStore {
     async fn load(&self) -> Result<Vec<Session>, SessionStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT id, root FROM sessions", ())
-            .await
-            .map_err(failed)?;
-        let mut sessions = Vec::new();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            let id = text(&row, 0)?;
-            let read =
-                text(&row, 1).and_then(|root| kept_session::read(&id, &root).map_err(failed));
-            match read {
-                Ok(session) => sessions.push(session),
-                Err(SessionStoreError { reason }) => {
-                    if self.is_first_log_of(&id) {
-                        tracing::warn!(id, reason, "a session that cannot be read is left out");
+        let store = self.clone();
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT id, root FROM sessions", ())
+                .await
+                .map_err(failed)?;
+            let mut sessions = Vec::new();
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                let id = text(&row, 0)?;
+                let read =
+                    text(&row, 1).and_then(|root| kept_session::read(&id, &root).map_err(failed));
+                match read {
+                    Ok(session) => sessions.push(session),
+                    Err(SessionStoreError { reason }) => {
+                        if store.is_first_log_of(&id) {
+                            tracing::warn!(id, reason, "a session that cannot be read is left out");
+                        }
                     }
                 }
             }
-        }
-        sessions.sort_by_key(|session| Reverse(session.created_at));
-        Ok(sessions)
+            sessions.sort_by_key(|session| Reverse(session.created_at));
+            Ok(sessions)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn ids(&self) -> Result<BTreeSet<SessionId>, SessionStoreError> {
-        let connection = self.database.connect().map_err(failed)?;
-        let mut rows = connection
-            .query("SELECT id FROM sessions", ())
-            .await
-            .map_err(failed)?;
-        let mut ids = BTreeSet::new();
-        while let Some(row) = rows.next().await.map_err(failed)? {
-            ids.insert(SessionId::from(text(&row, 0)?));
-        }
-        Ok(ids)
+        let done = self.database.read(async move |connection| {
+            let mut rows = connection
+                .query("SELECT id FROM sessions", ())
+                .await
+                .map_err(failed)?;
+            let mut ids = BTreeSet::new();
+            while let Some(row) = rows.next().await.map_err(failed)? {
+                ids.insert(SessionId::from(text(&row, 0)?));
+            }
+            Ok(ids)
+        });
+        done.await.map_err(failed)?
     }
 
     async fn save(&self, session: &Session) -> Result<(), SessionStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        save(&connection, session).await
+        let session = session.clone();
+        let done = self
+            .database
+            .write(async move |connection| save(connection, &session).await);
+        done.await.map_err(failed)?
     }
 
     async fn save_place(
@@ -119,26 +127,32 @@ impl SessionStore for SqliteSessionStore {
         place: &Place,
         renamed: Option<&SessionName>,
     ) -> Result<(), SessionStoreError> {
-        let mut connection = self.database.connect_to_write().await.map_err(failed)?;
-        let transaction = connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .await
-            .map_err(failed)?;
-        let kept = keep_place(&transaction, id, place, renamed).await;
-        let ended = match kept {
-            Ok(()) => transaction.commit().await,
-            Err(_) => transaction.rollback().await,
-        };
-        kept.and(ended.map_err(failed))
+        let (id, place, renamed) = (id.clone(), place.clone(), renamed.cloned());
+        let done = self.database.write(async move |connection| {
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .await
+                .map_err(failed)?;
+            let kept = keep_place(&transaction, &id, &place, renamed.as_ref()).await;
+            let ended = match kept {
+                Ok(()) => transaction.commit().await,
+                Err(_) => transaction.rollback().await,
+            };
+            kept.and(ended.map_err(failed))
+        });
+        done.await.map_err(failed)?
     }
 
     async fn remove(&self, id: &SessionId) -> Result<(), SessionStoreError> {
-        let connection = self.database.connect_to_write().await.map_err(failed)?;
-        connection
-            .execute("DELETE FROM sessions WHERE id = ?1", [id.to_string()])
-            .await
-            .map_err(failed)?;
-        Ok(())
+        let id = id.to_string();
+        let done = self.database.write(async move |connection| {
+            connection
+                .execute("DELETE FROM sessions WHERE id = ?1", [id])
+                .await
+                .map_err(failed)?;
+            Ok(())
+        });
+        done.await.map_err(failed)?
     }
 }
 
@@ -186,6 +200,7 @@ mod tests {
 
     use super::*;
     use crate::SqliteArchive;
+    use crate::connection::tests::while_the_disk_stands_still;
 
     fn session(id: &str) -> Session {
         Session::builder()
@@ -220,6 +235,30 @@ mod tests {
         let refused = store.save_place(&"two".into(), &Place::Free, None).await;
         assert!(refused.is_err());
         assert_eq!(store.save(&session("three")).await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn no_read_and_no_save_of_a_session_holds_up_the_thread_that_waits_for_it() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let archive = SqliteArchive::open(directory.path().join("archive.db"))
+            .await
+            .expect("the archive opens");
+        let store = archive.sessions();
+        let database = &store.database;
+        let one = session("one");
+
+        let saved = while_the_disk_stands_still(database, store.save(&one)).await;
+        assert_eq!(saved, Ok(()));
+        let loaded = while_the_disk_stands_still(database, store.load()).await;
+        assert_eq!(loaded, Ok(vec![one.clone()]));
+        let ids = while_the_disk_stands_still(database, store.ids()).await;
+        assert_eq!(ids, Ok([one.id.clone()].into()));
+        let placed = store.save_place(&one.id, &Place::Free, None);
+        let placed = while_the_disk_stands_still(database, placed).await;
+        assert_eq!(placed, Ok(()));
+        let removed = while_the_disk_stands_still(database, store.remove(&one.id)).await;
+        assert_eq!(removed, Ok(()));
+        assert_eq!(store.load().await, Ok(vec![]));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

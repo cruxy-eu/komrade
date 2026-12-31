@@ -154,6 +154,26 @@ const RATE_LIMIT_RESET: &str = "x-ratelimit-reset";
 /// GitHub refuses a request that does not say who sends it.
 const AGENT: &str = concat!("komrade/", env!("CARGO_PKG_VERSION"));
 
+/// Asks once more what got no answer over a connection, within the time that one request has.
+///
+/// A connection that was kept while the machine slept may be gone, and only a question that is written on it finds that
+/// out. A question reads alone, so it does no harm twice.
+fn once_more(api_url: &str) -> reqwest::retry::Builder {
+    let no_connection = |error: &(dyn std::error::Error + 'static)| {
+        let error = error.downcast_ref::<reqwest::Error>();
+        error.is_some_and(reqwest::Error::is_connect)
+    };
+    let url = reqwest::Url::parse(api_url).ok();
+    let host = url.and_then(|it| it.host_str().map(str::to_owned));
+    // An address without a host is never asked.
+    reqwest::retry::for_host(host.unwrap_or_default())
+        .max_retries_per_request(1)
+        .classify_fn(move |asked| match asked.error() {
+            Some(error) if !no_connection(error) => asked.retryable(),
+            Some(_) | None => asked.success(),
+        })
+}
+
 impl GitHubClient {
     /// # Errors
     ///
@@ -164,7 +184,8 @@ impl GitHubClient {
                 .timeout(config.timeout)
                 .connect_timeout(config.connect_timeout)
         };
-        let http = client().build().or_raise(|| GitHubClientError)?;
+        let http = client().retry(once_more(&config.api_url)).build();
+        let http = http.or_raise(|| GitHubClientError)?;
         let merges = client()
             .retry(reqwest::retry::never())
             // A request on a connection that was kept, and closed by the server meanwhile, is sent again below that.
@@ -655,6 +676,7 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Takes {
         Answers(u16),
+        /// It stops the clock of the test, which then runs to the limit of the client by itself. So this comes last.
         NeverAnswers,
         /// It sends whoever merges to another address of its own.
         SendsOn,
@@ -668,7 +690,10 @@ mod tests {
             seen.lock().expect("nothing panicked").push(body);
             let status = match takes {
                 Takes::Answers(status) => status,
-                Takes::NeverAnswers => return std::future::pending().await,
+                Takes::NeverAnswers => {
+                    tokio::time::pause();
+                    return std::future::pending().await;
+                }
                 Takes::SendsOn => 307,
             };
             let status = axum::http::StatusCode::from_u16(status).expect("a status");
@@ -688,7 +713,6 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, router).await });
         let client = GitHubClient::new(GitHubClientConfig {
             api_url: format!("http://{address}"),
-            timeout: Duration::from_millis(500),
             ..GitHubClientConfig::default()
         })
         .expect("a client");
@@ -719,11 +743,11 @@ mod tests {
             (Takes::Answers(200), Ok(())),
             (Takes::Answers(409), Err(MergeError::AnotherHead)),
             (Takes::Answers(502), not_known("GitHub answered 502")),
+            (Takes::SendsOn, Err(moved)),
             (
                 Takes::NeverAnswers,
                 not_known("GitHub did not answer in time"),
             ),
-            (Takes::SendsOn, Err(moved)),
         ] {
             let (client, sent) = that_merges(mergeable(&json!({})), takes).await;
             assert_eq!(client.merge(&merge()).await, expected, "{takes:?}");
@@ -827,6 +851,52 @@ mod tests {
         }
 
         assert_eq!(*before.lock().expect("nothing panicked"), [0, 0, 0]);
+    }
+
+    /// GitHub that lets go of the connections it holds without a word, as when the machine slept: whoever writes on one
+    /// is told then that it is gone. It answers one question on each of `answers` connections, and on no other. Returns
+    /// how many questions came.
+    async fn that_lets_go(answers: usize) -> (GitHubClient, Arc<Shared<usize>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("a free port");
+        let address = listener.local_addr().expect("it is bound");
+        let came = Arc::new(Shared::new(0));
+        let seen = Arc::clone(&came);
+        tokio::spawn(async move {
+            let mut left = answers;
+            while let Ok((mut stream, _)) = listener.accept().await {
+                if left > 0 {
+                    left -= 1;
+                    *seen.lock().expect("nothing panicked") += 1;
+                    take_one(&mut stream).await;
+                }
+                // What is not read as it is closed resets the connection.
+                if stream.readable().await.is_ok() {
+                    *seen.lock().expect("nothing panicked") += 1;
+                }
+            }
+        });
+        (client_of(address).await, came)
+    }
+
+    #[tokio::test]
+    async fn a_question_on_a_connection_that_is_gone_is_asked_once_more() {
+        let (client, came) = that_lets_go(2).await;
+        for nth in ["the first", "the one after a sleep"] {
+            let asked = client.mergeable(4, &widgets()).await;
+            assert!(asked.found.is_ok(), "{nth}: {:?}", asked.found);
+        }
+        assert_eq!(*came.lock().expect("nothing panicked"), 3);
+    }
+
+    #[tokio::test]
+    async fn a_question_that_fails_twice_is_not_asked_again() {
+        let (client, came) = that_lets_go(0).await;
+        let asked = client.mergeable(4, &widgets()).await;
+        let reason = "the request to GitHub failed".to_owned();
+        let error = asked.found.unwrap_err();
+        assert_eq!(*error, AskError::Unreachable { reason });
+        assert_eq!(asked.spent, Spent::NotSaid);
+        assert_eq!(*came.lock().expect("nothing panicked"), 2);
     }
 
     #[tokio::test]
