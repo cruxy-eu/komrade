@@ -586,7 +586,7 @@ flowchart LR
 | `group-removed` | A group has no row any more. |
 
 A source says its `kind`, `rows` or `forge`.
-An older daemon says none, and then `github.com` alone is a forge.
+A client reads one that it does not know as unknown, and takes it for no forge.
 
 The inbox is generic: a row has a name, a title, badges, rows under it and whatever is attached to it, and it needs nothing attached.
 An attachment says its `kind`, and a client reads one of a kind it does not know as unknown, so a newer daemon can attach more.

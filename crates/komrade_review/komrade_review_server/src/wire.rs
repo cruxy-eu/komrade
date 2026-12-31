@@ -554,10 +554,10 @@ fn source(source: &Source) -> api::Source {
     api::Source {
         id: source.id.to_string(),
         title: source.title.clone(),
-        kind: Some(match source.kind {
-            SourceKind::Rows => api::SourceKind::Rows,
+        kind: match source.kind {
+            SourceKind::Checkouts => api::SourceKind::Rows,
             SourceKind::Forge => api::SourceKind::Forge,
-        }),
+        },
         status: status(&source.status),
     }
 }

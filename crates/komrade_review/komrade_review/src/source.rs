@@ -18,9 +18,9 @@ pub struct Source {
 /// What a source knows of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceKind {
-    /// It states rows, as the workspaces and the sessions do.
-    Rows,
-    /// It knows the pull requests of a host, and of no row.
+    /// It states the branches that checkouts have.
+    Checkouts,
+    /// It delivers the pull requests of a host.
     Forge,
 }
 

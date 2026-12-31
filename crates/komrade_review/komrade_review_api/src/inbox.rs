@@ -56,9 +56,7 @@ pub struct Source {
     pub id: String,
     /// What it is called: `Sessions`, `GitHub`.
     pub title: String,
-    /// Missing from an older daemon: ask [`Source::is_forge`].
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<SourceKind>,
+    pub kind: SourceKind,
     pub status: SourceStatus,
 }
 
@@ -66,10 +64,8 @@ impl Source {
     /// Whether it is a forge, which knows of no row.
     pub fn is_forge(&self) -> bool {
         match self.kind {
-            Some(SourceKind::Forge) => true,
-            Some(SourceKind::Rows) => false,
-            // A daemon that says no kind reads no forge but this one.
-            None => self.id == "github.com",
+            SourceKind::Forge => true,
+            SourceKind::Rows | SourceKind::Unknown => false,
         }
     }
 }
@@ -84,6 +80,9 @@ pub enum SourceKind {
     Rows,
     /// It knows the pull requests of a host.
     Forge,
+    /// A kind of source that this client does not know.
+    #[serde(other)]
+    Unknown,
 }
 
 /// How current what a source said is.

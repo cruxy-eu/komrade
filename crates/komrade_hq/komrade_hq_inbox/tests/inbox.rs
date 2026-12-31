@@ -1999,7 +1999,7 @@ fn a_tile_that_leaves_by_itself_stays_in_the_main_area_for_a_moment() {
 fn a_forge_that_said_nothing_yet_keeps_nothing_in_the_main_area() {
     let mut inbox = holding(a_session_of_login());
     let forge = Source {
-        kind: Some(SourceKind::Forge),
+        kind: SourceKind::Forge,
         ..source("forge.example", SourceStatus::Waiting)
     };
     inbox.handle(sources_changed(SECOND_REVISION, vec![forge]), morning());
@@ -2061,7 +2061,7 @@ fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_i
         snapshot.state.sources = vec![Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
-            kind: Some(SourceKind::Rows),
+            kind: SourceKind::Rows,
             status,
         }];
         InboxInput::Review(StreamMessage::Resync(snapshot))
@@ -2154,13 +2154,13 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
     let sessions = Source {
         id: "sessions".to_owned(),
         title: "Sessions".to_owned(),
-        kind: Some(SourceKind::Rows),
+        kind: SourceKind::Rows,
         status: SourceStatus::Current { at: morning() },
     };
     let forge = Source {
         id: "forge.example".to_owned(),
         title: "A forge".to_owned(),
-        kind: Some(SourceKind::Forge),
+        kind: SourceKind::Forge,
         status: SourceStatus::Waiting,
     };
     let named = |groups: Vec<Group>| {
@@ -2191,7 +2191,7 @@ fn sources_that_are_other_than_they_were_answer_a_refresh_and_the_same_ones_do_n
         vec![Source {
             id: "forge.example".to_owned(),
             title: "A forge".to_owned(),
-            kind: Some(SourceKind::Forge),
+            kind: SourceKind::Forge,
             status: SourceStatus::Current { at },
         }]
     };
@@ -2240,12 +2240,14 @@ fn sources_changed(revision: u64, sources: Vec<Source>) -> InboxInput {
     }))
 }
 
-/// A source as an older daemon says it, with no kind.
 fn source(id: &str, status: SourceStatus) -> Source {
     Source {
         id: id.to_owned(),
         title: id.to_owned(),
-        kind: None,
+        kind: match id {
+            "github.com" => SourceKind::Forge,
+            _ => SourceKind::Rows,
+        },
         status,
     }
 }

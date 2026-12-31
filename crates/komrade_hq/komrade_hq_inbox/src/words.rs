@@ -683,7 +683,7 @@ mod tests {
         Source {
             id: "forge.example".to_owned(),
             title: "A forge".to_owned(),
-            kind: Some(SourceKind::Forge),
+            kind: SourceKind::Forge,
             status,
         }
     }
@@ -692,7 +692,7 @@ mod tests {
         Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
-            kind: Some(SourceKind::Rows),
+            kind: SourceKind::Rows,
             status,
         }
     }
@@ -735,7 +735,7 @@ mod tests {
         let github = Source {
             id: "github.com".to_owned(),
             title: "GitHub".to_owned(),
-            kind: Some(SourceKind::Forge),
+            kind: SourceKind::Forge,
             status: SourceStatus::Old {
                 since: nine,
                 error: ForgeError::NotSignedIn,

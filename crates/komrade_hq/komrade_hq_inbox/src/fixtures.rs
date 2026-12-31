@@ -405,13 +405,13 @@ pub fn inbox_at(now: Timestamp) -> Inbox {
             Source {
                 id: "sessions".to_owned(),
                 title: "Sessions".to_owned(),
-                kind: Some(SourceKind::Rows),
+                kind: SourceKind::Rows,
                 status: SourceStatus::Current { at: as_of() },
             },
             Source {
                 id: "example.com".to_owned(),
                 title: "Example".to_owned(),
-                kind: Some(SourceKind::Forge),
+                kind: SourceKind::Forge,
                 status: SourceStatus::Current { at: as_of() },
             },
         ],

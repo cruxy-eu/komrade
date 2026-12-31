@@ -91,7 +91,7 @@ fn summary() -> ChangeSummary {
         forge: Some(Source {
             id: "example.com".into(),
             title: "Example".into(),
-            kind: Some(SourceKind::Forge),
+            kind: SourceKind::Forge,
             status: SourceStatus::Current { at: nine_o_clock() },
         }),
     }
@@ -617,6 +617,17 @@ fn a_last_verdict_in_words_that_a_client_does_not_know_is_missing_and_the_rest_i
         later[key] = word.into();
         assert_eq!(read(&later), None, "{key}");
     }
+}
+
+#[test]
+fn a_change_whose_forge_is_of_a_kind_that_is_not_known_is_read() {
+    let mut from_a_newer_daemon = summary_json();
+    from_a_newer_daemon["forge"]["kind"] = "calendar".into();
+
+    let read: ChangeSummary = serde_json::from_value(from_a_newer_daemon).unwrap();
+
+    assert_eq!(read.stack_changes, summary().stack_changes);
+    assert!(!read.forge.unwrap().is_forge());
 }
 
 #[test]

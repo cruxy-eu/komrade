@@ -266,7 +266,7 @@ mod tests {
             sources: vec![Source {
                 id: "github.com".to_owned(),
                 title: "GitHub".to_owned(),
-                kind: Some(SourceKind::Forge),
+                kind: SourceKind::Forge,
                 status: SourceStatus::Waiting,
             }],
             groups: vec![Group {

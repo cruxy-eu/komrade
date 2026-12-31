@@ -313,7 +313,7 @@ fn sessions(status: wire::SourceStatus) -> wire::Source {
     wire::Source {
         id: SESSIONS.into(),
         title: "Sessions".into(),
-        kind: Some(wire::SourceKind::Rows),
+        kind: wire::SourceKind::Rows,
         status,
     }
 }
@@ -323,7 +323,7 @@ fn the_forge(status: wire::SourceStatus) -> wire::Source {
     wire::Source {
         id: forge().to_string(),
         title: "Example".into(),
-        kind: Some(wire::SourceKind::Forge),
+        kind: wire::SourceKind::Forge,
         status,
     }
 }
