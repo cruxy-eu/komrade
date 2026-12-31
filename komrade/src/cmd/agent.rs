@@ -278,7 +278,8 @@ async fn become_agent(
         asks,
         ..reports.clone()
     };
-    reports.send(session.clone(), started).await;
+    // What still writes it ends as this becomes the agent, whose first hook then says that it started.
+    let _ = reports.send_start_or_end(session.clone(), started).await;
     let mut watch = Command::new(&komrade);
     prove_with(&mut watch, proof.as_ref());
     let watch = watch
@@ -519,7 +520,7 @@ pub async fn agent_watch(args: AgentWatchArgs) -> Result<(), CmdError> {
         event: AgentEvent::Ended,
     };
     let writing = reports
-        .send_the_end(SessionId::from(args.session), ended)
+        .send_start_or_end(SessionId::from(args.session), ended)
         .await;
     // Another agent may start here now, however slow the disk is: what is written of this one changes nothing of that.
     drop(runs);

@@ -213,11 +213,21 @@ impl AgentStanding {
         } = report;
         let is_known = before.as_ref().is_some_and(|it| it.run == run);
         if event == AgentEvent::Started && !is_known {
-            return Some(Self {
-                conversation: before.and_then(|it| it.conversation),
-                ..Self::started(cli, run, moment.order)
-            });
+            return Some(Self::started_after(before, cli, run, moment.order));
         }
+        // On a slow disk the start of an agent may be nowhere. One that says something once no other agent is there did
+        // start, and all that it says comes after that.
+        let is_there = before
+            .as_ref()
+            .is_none_or(|it| it.ended.is_some_and(|end| moment.order > end));
+        let (before, is_known) = match !is_known && is_there && event != AgentEvent::Ended {
+            true => {
+                let start = moment.order.saturating_sub(1);
+                let started = Self::started_after(before, cli, run, start);
+                (Some(started), true)
+            }
+            false => (before, is_known),
+        };
         let mut standing = before?;
         // The last hook of an agent may be overtaken by its exit, and still says what the agent finished.
         let is_late = standing.ended.is_some_and(|end| moment.order > end);
@@ -252,14 +262,30 @@ impl AgentStanding {
     }
 
     /// Of what is known of the agent of one session, `held` or what its hooks `left`, that which knows more. The hooks
-    /// leave each start first, so when these are two starts, the one that is not held is the later one.
+    /// leave each start first, so when these are two starts, the one that is not held is the later one, unless its agent
+    /// ended before the other said something: the start of that one is not left yet on a slow disk.
     pub fn later(held: Option<Self>, left: Option<Self>) -> Option<Self> {
         match (held, left) {
             (Some(held), Some(left)) if held.run == left.run && left.last <= held.last => {
                 Some(held)
             }
+            (Some(held), Some(left))
+                if held.run != left.run
+                    && held.ended.is_none()
+                    && left.ended.is_some_and(|end| end < held.last) =>
+            {
+                Some(held)
+            }
             (held, None) => held,
             (_, left) => left,
+        }
+    }
+
+    /// The agent that `run` started at `order` in the session of `before`, which said nothing yet.
+    fn started_after(before: Option<Self>, cli: AgentCli, run: AgentRun, order: u64) -> Self {
+        Self {
+            conversation: before.and_then(|it| it.conversation),
+            ..Self::started(cli, run, order)
         }
     }
 
@@ -1334,7 +1360,6 @@ mod tests {
     #[test]
     fn an_agent_that_did_not_say_what_it_does_has_no_status() {
         assert_eq!(status(&[(1, AgentEvent::Started)]), None);
-        assert_eq!(after(&[(1, own(AgentState::Working))]), None);
     }
 
     #[test]
@@ -1426,6 +1451,46 @@ mod tests {
         let second = AgentStanding::after(second, straggler).unwrap();
         assert_eq!(second.run, AgentRun::new("two"));
         assert_eq!(second.status(), None);
+    }
+
+    fn of_two(second: u32, event: AgentEvent) -> AgentReport {
+        AgentReport {
+            run: AgentRun::new("two"),
+            ..report(second, event)
+        }
+    }
+
+    #[test]
+    fn an_agent_whose_start_was_not_kept_counts_once_it_says_something() {
+        let ended = after(&[
+            (1, AgentEvent::Started),
+            (2, own(AgentState::Done)),
+            (3, AgentEvent::Ended),
+        ]);
+        for before in [None, ended] {
+            let works = AgentStanding::after(before, of_two(5, own(AgentState::Working))).unwrap();
+            assert_eq!(works.run, AgentRun::new("two"));
+            assert_eq!(status_of(&works), Some((AgentState::Working, 5)));
+
+            let late = AgentStanding::after(Some(works.clone()), of_two(4, AgentEvent::Started));
+            assert_eq!(late, Some(works), "its start changes nothing any more");
+        }
+        let gone = AgentStanding::after(None, of_two(5, AgentEvent::Ended));
+        assert_eq!(gone, None, "one that said nothing leaves nothing");
+    }
+
+    #[test]
+    fn a_hook_that_comes_after_the_end_of_another_agent_was_before_it_does_not_count() {
+        let ended = after(&[(3, AgentEvent::Started), (6, AgentEvent::Ended)]);
+        let straggler = of_two(5, own(AgentState::Working));
+        assert_eq!(AgentStanding::after(ended.clone(), straggler), ended);
+    }
+
+    #[test]
+    fn an_agent_that_runs_goes_before_one_that_ended_while_its_start_is_not_kept() {
+        let left = after(&[(1, AgentEvent::Started), (3, AgentEvent::Ended)]);
+        let held = AgentStanding::after(left.clone(), of_two(4, AgentEvent::Started));
+        assert_eq!(AgentStanding::later(held.clone(), left), held);
     }
 
     #[test]
