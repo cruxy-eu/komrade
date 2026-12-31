@@ -157,6 +157,8 @@ What is in its directory stays.
 - **A project with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
   So does one whose workspaces are not known, and one in which a workspace is being started, adopted or renamed.
   A record that [cannot be read](#a-record-that-cannot-be-read) counts as a workspace.
+- **A project with a workspace left whose directory cannot be read stays too**, and nothing in it ends meanwhile.
+  The refusal says so, and both ways out: I bring the directory back with a clone in it, or I give the project another one that has a clone.
 - **An adopted clone does not hold it back.**
   When only clones are left, the project goes, and komrade forgets them as workspaces.
   Nothing on a disk is touched: neither the clone nor a worktree of it.
