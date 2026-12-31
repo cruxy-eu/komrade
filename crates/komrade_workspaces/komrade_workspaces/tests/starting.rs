@@ -96,6 +96,17 @@ fn clone(path: &str, of: &str) -> FoundWorktree {
     }
 }
 
+#[test]
+fn clones_whose_origin_names_no_repository_are_named_when_there_is_no_other() {
+    let without = FoundWorktree {
+        origin: None,
+        ..clone("/git/kp/notes", PLATFORM)
+    };
+    let said = refused(&mut hub(vec![], &[], vec![without]), asking("fix inbox")).to_string();
+    assert!(said.contains("`/git/kp/notes`"), "{said}");
+    assert!(said.contains("`origin`"), "{said}");
+}
+
 /// A workspace that is kept, on `carries` of the platform.
 fn kept(address: &str, directory: &str, carries: &[&str]) -> Workspace {
     a_workspace(address, |it| {

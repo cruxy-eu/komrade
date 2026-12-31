@@ -480,6 +480,14 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
             path: readable(&path),
         },
         Core::NoRepository { project } => Wire::NoRepository { project },
+        Core::NoOrigin {
+            ref project,
+            ref clones,
+        } => Wire::NoOrigin {
+            project: project.clone(),
+            clones: clones.iter().map(|it| readable(it)).collect(),
+            reason: error.to_string(),
+        },
         Core::NotOfProject {
             repository,
             project,

@@ -56,6 +56,15 @@ pub enum StartOn {
     Existing { branch: BranchName },
 }
 
+/// `/git/a`, `/git/b`
+fn paths(paths: &[PathBuf]) -> String {
+    let paths: Vec<_> = paths
+        .iter()
+        .map(|it| format!("`{}`", it.display()))
+        .collect();
+    paths.join(", ")
+}
+
 /// Why a workspace was not started, or none is proposed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StartWorkspaceError {
@@ -78,6 +87,14 @@ pub enum StartWorkspaceError {
     InCheckout { path: PathBuf },
     #[error("the project `{project}` has no repository yet")]
     NoRepository { project: ProjectName },
+    #[error(
+        "the project `{project}` has no repository yet: no `origin` names the one of {}",
+        paths(clones)
+    )]
+    NoOrigin {
+        project: ProjectName,
+        clones: Vec<PathBuf>,
+    },
     #[error("`{repository}` is no repository of the project `{project}`")]
     NotOfProject {
         repository: Repository,
@@ -869,6 +886,25 @@ impl Workspaces {
             .collect()
     }
 
+    /// Why nothing can be started in `project`, which has no repository: with its clones, when there are some and
+    /// nothing says of which repository.
+    pub(super) fn no_repository(&self, project: &ProjectName) -> StartWorkspaceError {
+        let found = self.found.worktrees.iter();
+        let clones: Vec<PathBuf> = found
+            .filter(|it| it.kind == WorktreeKind::Clone && it.origin.is_none())
+            .filter(|it| {
+                self.project_at(&it.path)
+                    .is_some_and(|(name, _, _)| name == project)
+            })
+            .map(|it| it.path.clone())
+            .collect();
+        let project = project.clone();
+        match clones.is_empty() {
+            true => StartWorkspaceError::NoRepository { project },
+            false => StartWorkspaceError::NoOrigin { project, clones },
+        }
+    }
+
     /// The repositories that the workspace that is `asked` for touches, each once.
     fn repositories(
         &self,
@@ -902,9 +938,7 @@ impl Workspaces {
             });
         }
         if touched.is_empty() {
-            return Err(StartWorkspaceError::NoRepository {
-                project: asked.project.clone(),
-            });
+            return Err(self.no_repository(&asked.project));
         }
         let fits = fit_together(&touched.iter().collect::<Vec<_>>());
         fits.map_err(does_not_fit)?;
