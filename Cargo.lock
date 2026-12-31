@@ -6572,6 +6572,7 @@ dependencies = [
  "komrade_review_server",
  "komrade_sessions_client",
  "komrade_sessions_server",
+ "komrade_start_api",
  "komrade_walkie_talkie",
  "komrade_walkie_talkie_api",
  "komrade_walkie_talkie_client",
@@ -6678,6 +6679,7 @@ dependencies = [
  "komrade_kernel",
  "komrade_review_api",
  "komrade_sessions_api",
+ "komrade_start_api",
  "komrade_workspaces_api",
 ]
 

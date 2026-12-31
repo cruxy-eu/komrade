@@ -3,12 +3,13 @@
 use komrade_hq_start::fixtures::{self, Creating};
 use komrade_hq_start::{
     BaseView, BesideView, ButtonView, Field, FirstSession, FormView, MenuOf, Model, NoAnswer,
-    Outcome, Places, ProjectPlace, Question, SessionRuns, SessionsView, Setting, StartCommand,
-    StartEvent, StartInput, StartState, StartView, Symbol, Told, repeats,
+    Outcome, Places, ProjectPlace, Question, SessionsView, Setting, StartCommand, StartEvent,
+    StartInput, StartState, StartView, Symbol, Told, repeats,
 };
 use komrade_kernel::{BranchName, FolderName, ProjectName, SessionId, WorkspaceAddress};
 use komrade_review_api::ItemText;
 use komrade_sessions_api::{AgentCli, AgentToStart, CommandLine, FirstMessage, ModelName};
+use komrade_start_api::Runs;
 use komrade_workspaces_api::{
     AskForge, Proposal, Proposals, ProposeWorkspace, StartOn, StartWorkspace, StartWorkspaceError,
 };
@@ -121,7 +122,7 @@ impl Window {
     }
 
     /// Presses the button, and returns what is to be made.
-    fn create(&mut self) -> (Question, StartWorkspace, Option<SessionRuns>) {
+    fn create(&mut self) -> (Question, StartWorkspace, Option<Runs>) {
         self.said();
         self.run(StartCommand::Create);
         let mut said = self.said();
@@ -155,7 +156,7 @@ impl Window {
     /// The agent of the workspace that is created now.
     fn create_with_an_agent(&mut self) -> AgentToStart {
         match self.create() {
-            (.., Some(SessionRuns::Agent { agent })) => agent,
+            (.., Some(Runs::Agent { agent })) => agent,
             (.., other) => panic!("an agent starts, and not {other:?}"),
         }
     }
@@ -258,7 +259,7 @@ fn it_sends_the_name_and_the_branch_that_i_saw_and_sends_them_once() {
     );
     assert_eq!(start.base, Some(branch("release/0.19")));
     let agent = claude(None, Some("Partition metrics"));
-    assert_eq!(session, Some(SessionRuns::Agent { agent }));
+    assert_eq!(session, Some(Runs::Agent { agent }));
     assert_eq!(window.form().button, ButtonView::Running("Creating…"));
 
     window.press("cmd-enter");
@@ -1688,7 +1689,7 @@ fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
     window.press("cmd-enter");
     let said = window.said();
     assert_eq!(said.first(), Some(&StartEvent::PreferencesChanged));
-    let runs = SessionRuns::Command {
+    let runs = Runs::Command {
         command: CommandLine::new("npm run dev").unwrap(),
     };
     assert!(
@@ -1718,7 +1719,7 @@ fn the_next_dialog_starts_with_the_session_and_the_command_of_the_last_one() {
     window.type_a_command(" ");
     window.type_in(Field::StartFrom, "signin");
     let (.., session) = window.create();
-    assert_eq!(session, Some(SessionRuns::Shell));
+    assert_eq!(session, Some(Runs::Shell));
     assert_eq!(window.start.preferences().command, "");
 }
 
@@ -1822,7 +1823,7 @@ fn without_the_text_claude_starts_with_the_title_and_i_am_told_why_once_it_did()
             panic!("the workspace is made all the same: {said:?}");
         };
         let agent = claude(None, Some(NAMED));
-        assert_eq!(*session, Some(SessionRuns::Agent { agent }));
+        assert_eq!(*session, Some(Runs::Agent { agent }));
 
         let mut question = question;
         if matches!(then, Then::StartsTheSessionAgain) {
@@ -1886,6 +1887,30 @@ fn when_it_is_not_known_whether_claude_started_i_am_still_told_that_it_has_no_te
         let expected = "The daemon gave no answer. If Claude started, it did so without the text of \
                         widgets#34. Its forge is switched off.";
         assert!(reason.starts_with(expected), "{reason}");
+    }
+}
+
+#[test]
+fn without_any_answer_i_am_still_told_that_claude_may_have_started_without_the_text() {
+    for closes_the_dialog in [true, false] {
+        let (mut window, question) = reading();
+        if closes_the_dialog {
+            window.press("escape");
+        }
+        window.take(no_text(question));
+        window.said();
+        let reason = "the daemon gave no answer".to_owned();
+        window.end(question, Outcome::NotAnswered { reason });
+
+        let said = window.said();
+        let told = match said.as_slice() {
+            [StartEvent::Say(toast)] => format!("{}: {}", toast.title, toast.reason),
+            _ => window.form().problem.clone().expect("what is not known"),
+        };
+        assert!(told.contains("not known"), "{told}");
+        assert!(told.contains("The daemon gave no answer."), "{told}");
+        let expected = "If Claude started, it did so without the text of widgets#34. Its forge is";
+        assert!(told.contains(expected), "{told}");
     }
 }
 
@@ -2110,7 +2135,7 @@ fn a_session_that_did_not_start_is_started_again_and_the_workspace_is_not_made_t
     };
     assert_eq!(*workspace, address("platform/0.19/login"));
     let command = CommandLine::new("npm run dev").unwrap();
-    assert_eq!(*runs, SessionRuns::Command { command });
+    assert_eq!(*runs, Runs::Command { command });
     assert_eq!(directory.to_str(), Some("/work/platform/0.19/login"));
 
     let made = Outcome::Made {
