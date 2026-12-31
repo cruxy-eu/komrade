@@ -1,3 +1,4 @@
+use super::literal::literal;
 use super::*;
 
 /// rename-window [-t target-window] new-name
@@ -37,7 +38,7 @@ impl<B: Backend> Args for RenameWindow<'_, B> {
         if let Some(target) = &self.target {
             builder.arg("-t").arg(&target.to_string());
         }
-        builder.arg(&self.name);
+        builder.arg(&literal(&self.name));
     }
 }
 

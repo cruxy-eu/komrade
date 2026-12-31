@@ -11,7 +11,7 @@ use komrade_pty::{
 };
 use komrade_session::SeatError;
 
-use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence};
+use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence, literal};
 use crate::{Context, TmuxError, WindowId};
 
 use super::clients::Draws;
@@ -197,7 +197,7 @@ fn not_typed(error: impl fmt::Display) -> TypeError {
 /// says nothing, because tmux would show me that.
 fn if_still_kept_out(tmux: &Path, pane: &str, commands: &str) -> String {
     let tmux = tmux.to_string_lossy().replace('\'', r"'\''");
-    let tmux = tmux.replace('#', "##");
+    let tmux = literal(&tmux);
     format!(
         "'{tmux}' -S #{{q:socket_path}} if-shell -F -t '{pane}' '##{{pane_input_off}}' '{commands}' >/dev/null 2>&1 || :"
     )
