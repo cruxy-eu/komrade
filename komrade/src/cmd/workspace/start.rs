@@ -169,7 +169,6 @@ async fn start_from(
             base: args.base,
             parent: parent.map(|parent| parent.address.clone()),
             placement: args.on.map_or(Placement::Anywhere, Placement::Machine),
-            first_session: None,
         },
         runs: agent.map_or(Runs::Shell, |agent| Runs::Agent { agent }),
     };

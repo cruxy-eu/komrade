@@ -7,7 +7,7 @@ use komrade_kernel::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::operation::{FirstSession, Placement};
+use crate::operation::Placement;
 
 /// A moment, in UTC. With `serde`, it is RFC 3339: `"2026-12-22T09:00:00Z"`.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
@@ -118,8 +118,6 @@ pub struct Workspace {
     pub directory: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<WorkspaceAddress>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_session: Option<FirstSession>,
     /// The repositories it touches. None when its clone names no repository.
     pub repositories: Vec<WorkspaceRepository>,
     /// The other repositories of its project that `add-repository` can add to it now. Missing when there is none: also

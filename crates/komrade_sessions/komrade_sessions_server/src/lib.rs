@@ -19,7 +19,7 @@
 //! # What it is told of the workspaces
 //!
 //! The sessions live in workspaces, which another feature owns. The daemon tells them through a [`SessionsHandle`]:
-//! whose each directory is, that a workspace was made whose first session starts, and that one ended. One task takes
+//! whose each directory is, and that a workspace ended. One task takes
 //! these in the order in which they were told, so nobody waits for tmux but who asks a workspace to be
 //! [vacated](SessionsHandle::vacate).
 //!

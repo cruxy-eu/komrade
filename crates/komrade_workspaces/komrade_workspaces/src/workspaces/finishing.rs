@@ -19,7 +19,6 @@ use crate::workspace::{Unfinished, Workspace};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Resuming {
     pub(super) workspace: Workspace,
-    directory: PathBuf,
     missing: Vec<Missing>,
 }
 
@@ -39,7 +38,7 @@ struct Missing {
 /// What making the rest of a workspace takes first.
 enum Resume {
     /// Nothing: every worktree is there.
-    Made { directory: PathBuf },
+    Made,
     /// These clones, by their paths.
     Cloned(BTreeMap<PathBuf, RemoteUrl>),
     /// To know the names in `folder`, which the worktrees go in.
@@ -109,7 +108,7 @@ impl Workspaces {
         request: Request,
     ) -> Vec<Output> {
         match self.resume(&workspace) {
-            Ok(Resume::Made { directory }) => vec![self.settle(id, workspace, directory)],
+            Ok(Resume::Made) => vec![self.settle(id, workspace)],
             Ok(Resume::Cloned(clones)) => self.hold(id, request, clones),
             Ok(Resume::Named { resuming, folder }) => {
                 let clones = resuming.missing.iter().map(|it| it.clone.clone()).collect();
@@ -233,10 +232,10 @@ impl Workspaces {
             });
         }
         if missing.is_empty() {
-            return Ok(Resume::Made { directory });
+            return Ok(Resume::Made);
         }
         let folder = if workspace.has_directory_above() {
-            directory.clone()
+            directory
         } else {
             within.to_path_buf()
         };
@@ -246,7 +245,6 @@ impl Workspaces {
         }
         let resuming = Box::new(Resuming {
             workspace: workspace.clone(),
-            directory,
             missing,
         });
         Ok(Resume::Named { resuming, folder })
@@ -296,7 +294,6 @@ impl Workspaces {
         }
         Ok(Making {
             workspace: resuming.workspace,
-            directory: resuming.directory,
             worktrees,
             origins,
             // Others of it were made before it was cut off.

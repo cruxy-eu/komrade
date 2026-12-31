@@ -562,7 +562,6 @@ fn fix_inbox(repository: &str) -> StartWorkspace {
         base: None,
         parent: None,
         placement: Placement::Anywhere,
-        first_session: None,
     }
 }
 
@@ -763,7 +762,7 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
     assert!(removed.is_ok(), "{removed:?}");
     assert_eq!(in_0_19(&after), []);
     let mut said = Vec::new();
-    while said.len() < 4 {
+    while said.len() < 3 {
         match daemon.events.next().await.expect("an event") {
             WorkspacesEvent::TreeStated { .. } => {}
             other => said.push(other),
@@ -774,7 +773,6 @@ async fn a_workspace_is_started_archived_and_removed_and_its_events_are_said() {
             said.as_slice(),
             [
                 WorkspacesEvent::WorkspacePlaced { .. },
-                WorkspacesEvent::WorkspaceMade { .. },
                 WorkspacesEvent::WorkspaceArchived { .. },
                 WorkspacesEvent::WorkspaceRemoved { .. },
             ]

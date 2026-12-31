@@ -22,9 +22,9 @@ use komrade_sessions_server::{
 };
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
-    FirstSession, ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp,
-    MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError,
-    TitleWords, Tree, VacateError, Workspace,
+    ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt,
+    Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree,
+    VacateError,
 };
 
 use crate::control::Mounted;
@@ -582,21 +582,6 @@ pub(crate) fn places(tree: &Tree) -> BTreeMap<PathBuf, Place> {
     places
 }
 
-/// The first session of `workspace`, which was made at `directory`, when it was asked for with one.
-pub(crate) fn first_session(workspace: &Workspace, directory: PathBuf) -> Option<StartSession> {
-    match workspace.parts().first_session.as_ref()? {
-        FirstSession::Shell => Some(StartSession {
-            directory,
-            place: Some(Place::Workspace {
-                workspace: workspace.parts().address.clone(),
-            }),
-            name: None,
-            prompt: None,
-            command: None,
-        }),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use komrade_fleet::{Factory, Machine, NamedRepositories, Project, ProjectDir};
@@ -663,10 +648,9 @@ mod tests {
     fn the_place_of_a_directory_is_the_workspace_that_is_there_and_an_archived_one_is_nowhere() {
         use komrade_workspaces::{
             Discovered, Folder, FoundWorktree, ListedUnreadable, ListedWorkspace, ProjectStatus,
-            ProjectTree, WorktreeKind,
+            ProjectTree, Workspace, WorktreeKind,
         };
-        let kept =
-            |address: &str| a_workspace(address, |it| it.first_session = Some(FirstSession::Shell));
+        let kept = |address: &str| a_workspace(address, |_| {});
         let listed = |workspace: Workspace, directory: Option<&str>| ListedWorkspace {
             workspace,
             directory: directory.map(Into::into),
@@ -737,21 +721,5 @@ mod tests {
                 ("/git/kp/fix-links".into(), Place::Free),
             ])
         );
-    }
-
-    #[test]
-    fn a_workspace_that_was_asked_for_with_no_session_starts_none() {
-        let workspace =
-            |first_session| a_workspace("kp/login", |it| it.first_session = first_session);
-
-        assert_eq!(
-            first_session(&workspace(None), "/git/kp/login".into()),
-            None
-        );
-        let start = first_session(
-            &workspace(Some(FirstSession::Shell)),
-            "/git/kp/login".into(),
-        );
-        assert_eq!(start.unwrap().directory, Path::new("/git/kp/login"));
     }
 }

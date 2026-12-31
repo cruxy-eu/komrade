@@ -505,7 +505,6 @@ The hub of a workspace's factory keeps what I said and what komrade decided abou
 | Pinned | Whether I pinned it to the top of its project. |
 | Mission and dispatch | The [mission](orchestration.md#mission) and the [dispatch](orchestration.md#dispatch) that made it, when one did. |
 | Parent | Its parent workspace, when it has one. |
-| First session | Whether my shell is started in it once it is made. What the session of [`start-workspace-with-session`](../architecture/control-plane.md#starting-a-workspace-with-its-session) runs is not kept here. |
 | Unfinished | What its machine began and did not finish: making its worktrees, or removing them, and whether that was forced. See [what was cut off](#what-was-cut-off). |
 
 How its tabs are laid out is [kept next to it](#its-tabs-and-panes).
@@ -903,10 +902,9 @@ A session can also live in the home of a Komrade, or in no place at all.
 - **A session of a workspace starts in its directory, on its machine**, and its name is unique in the workspace.
   That machine hands the name out, because a workspace is on one machine.
 - **The hub keeps no session.**
-  It keeps whether my shell is the first session of a workspace, and the machine that runs a session keeps the session.
+  The machine that runs a session keeps it.
 - **Neither feature names the other.**
-  When a workspace was made and asks for my shell, the host routes that to `sessions`, which starts it in the directory.
-  For [`start-workspace-with-session`](../architecture/control-plane.md#starting-a-workspace-with-its-session) the host asks `workspaces` for the workspace, and then `sessions` for the session.
+  When a workspace is started with its first session, [the host](../architecture/control-plane.md#starting-a-workspace-with-its-session) asks `sessions` for that once the workspace is made.
   When a worktree is adopted, `workspaces` asks for what runs there to become part of the workspace, and before the worktrees of one go, for what runs there to end, both through a contract that the host fills with `sessions`.
   Once it was archived or removed, the host routes that to `sessions` too, which ends what was started meanwhile.
 - **The inbox joins the two.**
@@ -939,7 +937,7 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
 
 | Part | Holds | Written by | Kept |
 |---|---|---|---|
-| Spec | What [the hub keeps](#what-the-hub-keeps): name, title, prompt, repositories, placement, parent, first session. | The hub, from what I or a session asked. | In the hub's [archive](reviewing.md#the-archive). |
+| Spec | What [the hub keeps](#what-the-hub-keeps): name, title, prompt, repositories, placement, parent. | The hub, from what I or a session asked. | In the hub's [archive](reviewing.md#the-archive). |
 | Binding | The machine it was bound to. | The hub, once. | With the spec. |
 | Status | Its directory, each worktree with its checked-out branch, and since when. | Its machine alone. | Never. The hub holds the last one it was sent. |
 
@@ -947,7 +945,7 @@ The hub of a factory keeps its workspaces as resources, on the model of [kiberne
   tmux, git and the file system are the truth, and the machine reads them again when asked.
 - **Its machine makes the spec true.**
   It compares what is bound to it with what is there, and acts: a clone, a worktree per repository.
-  Once the worktrees are made, `sessions` starts the first session, when there is to be one.
+  Once the worktrees are made, [the host](../architecture/control-plane.md#starting-a-workspace-with-its-session) asks `sessions` for the first session.
   See [the machine reconciles](../architecture/fleet.md#the-machine-reconciles).
 - **Found, and never kept**: worktrees, and which branch is checked out.
   What is found of a session is in [sessions](sessions.md#what-is-found-and-not-kept).
@@ -981,7 +979,7 @@ Invariants:
 | **Root** | `Workspace`, in `komrade_workspaces`. |
 | **Identifier** | Its `ProjectName`, its folders, each a `FolderName`, and its `WorkspaceName`. |
 | **Entities** | None. |
-| **Value objects** | Its title and prompt, when it was placed at its address, which tells it from the next one there, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, its parent, and whether my shell is its first session. |
+| **Value objects** | Its title and prompt, when it was placed at its address, which tells it from the next one there, its repositories with the branches of each stack, its placement and binding, pinned, its mission and dispatch, and its parent. |
 | **Store** | `WorkspaceStore`, at the hub of its factory, in the archive: load every root of a project, save one, remove one. |
 
 Invariants:

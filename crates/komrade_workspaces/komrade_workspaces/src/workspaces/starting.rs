@@ -22,7 +22,7 @@ use crate::contracts::{
 };
 use crate::discovered::{self, FoundWorktree, WorktreeKind};
 use crate::workspace::{
-    FirstSession, Layout, Placement, ToStart, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
+    Layout, Placement, ToStart, Unfinished, Workspace, WorkspaceDir, WorkspaceError,
     WorkspaceRepository, fit_together,
 };
 
@@ -45,7 +45,6 @@ pub struct StartWorkspace {
     /// The workspace it belongs under. Without a `base`, it is stacked on the top branch of that one.
     pub parent: Option<WorkspaceAddress>,
     pub placement: Placement,
-    pub first_session: Option<FirstSession>,
 }
 
 /// The branch that I chose for a new workspace.
@@ -266,7 +265,6 @@ struct Checkout {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Making {
     pub(super) workspace: Workspace,
-    pub(super) directory: PathBuf,
     pub(super) worktrees: Vec<WorktreeToMake>,
     /// The `origin` of each worktree.
     pub(super) origins: Vec<RemoteUrl>,
@@ -526,23 +524,14 @@ impl Workspaces {
     }
 
     /// Keeps that every worktree of `workspace` was made.
-    pub(super) fn settle(
-        &mut self,
-        id: RequestId,
-        mut workspace: Workspace,
-        directory: PathBuf,
-    ) -> Output {
+    pub(super) fn settle(&mut self, id: RequestId, mut workspace: Workspace) -> Output {
         let before = workspace.clone();
         workspace.worktrees_made();
         let output = Output::Save {
             id,
             workspace: workspace.clone(),
         };
-        let step = Step::Settling {
-            workspace,
-            directory,
-            before,
-        };
+        let step = Step::Settling { workspace, before };
         self.wait(id, step, output)
     }
 
@@ -553,7 +542,6 @@ impl Workspaces {
     ) -> Vec<Output> {
         let Making {
             workspace,
-            directory,
             worktrees,
             origins,
             if_one_fails,
@@ -604,7 +592,7 @@ impl Workspaces {
                         kind: WorktreeKind::Linked,
                     }),
             );
-        vec![self.settle(id, workspace, directory)]
+        vec![self.settle(id, workspace)]
     }
 
     /// The record of `workspace` was withdrawn, whose worktrees were not made because of `error`, or that was not kept.
@@ -1197,7 +1185,6 @@ impl Workspaces {
             prompt: asked.prompt,
             placement: asked.placement,
             parent,
-            first_session: asked.first_session,
             repositories: checkouts
                 .iter()
                 .map(|checkout| WorkspaceRepository {
@@ -1231,7 +1218,6 @@ impl Workspaces {
             directory_above: workspace.has_directory_above().then(|| directory.clone()),
         };
         Ok(Making {
-            directory,
             workspace,
             worktrees,
             origins,

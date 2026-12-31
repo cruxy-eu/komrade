@@ -235,7 +235,7 @@ Depends on: A2.
 Delivers:
 
 - `komrade_workspaces`: factory and workspace as resources on `kibernetika_apimachinery`, the side of the hub and the side of the machine, with its contracts `Checkouts` and `WorkspaceStore`, and its events.
-  It names no session: a workspace says what its first session is started with, as an event.
+  It names no session: the daemon starts the first one, once the workspace is made.
 - `komrade_workspaces_git`, which fills `Checkouts`.
   The git parts of `komrade_machine` do not move to it.
   Steps [A5](#a5-the-feature-and-the-host), [A6](#a6-the-clients) and [D6](#d6-the-old-factory-leaves) replace or delete them, so moving them first would be wasted work, and `Checkouts` does not behave as they do, while `komrade session` stays as it is until A6.
@@ -286,7 +286,7 @@ Delivers:
 - `komrade_workspaces_api`, `komrade_workspaces_server`, `komrade_workspaces_client`: the feature `workspaces`, with the tree of every factory as live state.
 - `komrade workspace adopt <path> [--name <name>]`, over that feature.
 - The feature [`sessions`](domains/sessions.md) grows on `komrade_sessions_api`, `komrade_sessions_server` and `komrade_sessions_client`, which exist and serve `open-terminal`, over the core of [step A4b](#a4b-sessions-the-core): the place of a session and its name in its place, starting, ending and renaming a session in a workspace or in a plain directory, a free session, and the sessions of the machine as live state.
-- `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events: a workspace that was made asks `sessions` for its first session.
+- `komrade-daemon` is renamed `komrade_daemon`, as the other crates that stay were, and grows: it mounts fleet, workspaces, sessions and review, runs the reconcile loop of this machine on `kibernetika_controller_runtime`, and routes their events.
   It carries the old factory until [step D6](#d6-the-old-factory-leaves).
 - Review's rows are the workspaces, and the sessions are listed under them, each stated by its feature through the routing. The inbox groups by factory.
   They take the place of the rows that `CheckoutReporter` read from the cache of worktrees of `komrade_machine`.
@@ -298,7 +298,7 @@ Built so far:
 - `komrade_daemon` has its name.
 - The feature `sessions` has its live state, and starts, renames and ends a session, each with its place and its name, in a directory that `komrade_machine` is handed.
 - The host tells the feature `sessions` which directory is which workspace, and a session whose worktree is adopted keeps that place.
-- A workspace that was made gets its first session, my shell.
+- A workspace is started [with its first session](architecture/control-plane.md#starting-a-workspace-with-its-session).
 - Archiving and removing a workspace [ends its sessions](domains/workspaces.md#the-life-of-a-workspace) before its worktrees go.
   While an agent works in one, the daemon refuses until the consent names that session.
 - `komrade session rm`, `komrade stop`, and `d` on a session in the picker, end only the session when its worktree is adopted: the workspace and its worktree stay.

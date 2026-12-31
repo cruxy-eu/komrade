@@ -1555,7 +1555,6 @@ impl StartState {
                     base,
                     parent: None,
                     placement: Placement::default(),
-                    first_session: None,
                 });
                 self.prefer_what_is_filled_in(events);
                 let question = self.ask();
