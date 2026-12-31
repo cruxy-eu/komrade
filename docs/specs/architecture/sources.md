@@ -189,7 +189,7 @@ Review joins on one thing: the branch that is attached to a row.
 
 | Source | Says | Its status |
 |---|---|---|
-| A source of rows, as the workspaces | Its rows. | Waiting until it stated once, and then `as of 14:02`. |
+| A source of rows, as the workspaces | Its rows. | Waiting until it stated once, and then `as of 14:02`. It says next to it whether it looked everywhere yet. |
 | Each forge, by host | The pull requests that concern me there. | Waiting until it answered, `as of 14:02`, or old since a moment, with the reason: I am not signed in, the forge asks to wait, or it cannot be reached. |
 
 - **An empty inbox says why**: no source stated a row yet, or there is none, and whether GitHub answered.

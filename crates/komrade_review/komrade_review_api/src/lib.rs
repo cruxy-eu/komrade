@@ -70,7 +70,7 @@ pub use draft::{
 };
 pub use inbox::{
     Adoption, Attachment, CheckoutAt, Checks, Concern, CountedInbox, ForgeError, Group, Inbox,
-    InboxChange, InboxName, MergedDetails, PullRequest, ReadState, Row, Source, SourceKind,
+    InboxChange, InboxName, Looked, MergedDetails, PullRequest, ReadState, Row, Source, SourceKind,
     SourceStatus, Timestamp, UnmergedState, Unread,
 };
 pub use merge::{
