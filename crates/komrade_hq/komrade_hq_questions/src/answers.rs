@@ -82,9 +82,12 @@ pub struct Known {
 }
 
 /// Whether a question is over, as the daemon says when it is asked for that one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LookedUp {
-    IsOver,
+    IsOver {
+        /// What it was answered, when that is known.
+        counts: Option<Vec<PartGiven>>,
+    },
     /// It is open, or the daemon has none like it.
     IsNotOver,
     /// Nobody could say it.
@@ -421,6 +424,7 @@ impl Answers {
             AnswersInput::TimePassed => Vec::new(),
         };
         events.extend(self.sends_again(now));
+        events.extend(self.looks_up_what_may_be_sent());
         self.brings_back_what_was_for_later(now);
         events.extend(self.settles(word_at, now));
         let after = self.all();
@@ -530,13 +534,29 @@ impl Answers {
 
     /// The daemon tells for a while what is over. When it was away for longer, its decision log alone says it.
     fn was_looked_up(&mut self, question: QuestionId, said: LookedUp) -> Option<AnswersEvent> {
-        let is_held = |it: &MyAnswer| matches!(it.is, AnswerIs::Held(_));
-        self.all.get(&question).filter(|it| is_held(it))?;
+        let answer = self.all.get(&question)?;
+        let may_be_sent = match answer.is {
+            AnswerIs::Held(_) => false,
+            AnswerIs::MayBeSent { .. } => true,
+            AnswerIs::OnItsWay | AnswerIs::Sent | AnswerIs::Dropped | AnswerIs::Later { .. } => {
+                return None;
+            }
+        };
         match said {
             // It was asked for the answer before, and this one is for a question that is over.
-            LookedUp::IsOver if self.is_another(&question) => None,
-            LookedUp::IsOver if !self.known.waits.contains(&question) => self.drops(question, None),
-            LookedUp::IsOver | LookedUp::IsNotOver => None,
+            LookedUp::IsOver { .. } if self.takes_it(&question) => None,
+            LookedUp::IsOver {
+                counts: Some(counts),
+            } if is_the_same(&answer.given, &counts) => {
+                self.is_not_held_any_more(&question);
+                self.again_at.remove(&question);
+                self.becomes(&question, AnswerIs::Sent);
+                None
+            }
+            // It may be what ended the question.
+            LookedUp::IsOver { counts: None } if may_be_sent => None,
+            LookedUp::IsOver { counts } => self.drops(question, counts),
+            LookedUp::IsNotOver => None,
             LookedUp::NotSaid => {
                 self.looked_up.insert(question, Some(said));
                 None
@@ -743,6 +763,23 @@ impl Answers {
             self.sends(question)
         });
         again.collect()
+    }
+
+    /// One that may be sent goes out again only while its question waits. When that is on no list any more, its ID alone
+    /// leads to what became of it.
+    fn looks_up_what_may_be_sent(&mut self) -> Vec<AnswersEvent> {
+        if self.stands.heard_at().is_none() {
+            return Vec::new();
+        }
+        let may_be_sent = |it: &MyAnswer| matches!(it.is, AnswerIs::MayBeSent { .. });
+        let all = self.all.iter().filter(|(_, it)| may_be_sent(it));
+        let missing = all.filter(|(id, _)| !self.takes_it(id) && !self.looked_up.contains_key(*id));
+        let missing: Vec<_> = missing.map(|(id, _)| id.clone()).collect();
+        let asks = missing.into_iter().map(|question| {
+            self.looked_up.insert(question.clone(), None);
+            AnswersEvent::LooksUp { question }
+        });
+        asks.collect()
     }
 
     fn brings_back_what_was_for_later(&mut self, now: Timestamp) {
@@ -1332,13 +1369,16 @@ mod tests {
         assert_eq!(passes(&mut answers, 904), []);
         assert_eq!(waits(&mut answers, &["b"], 905), [looks_up()]);
 
-        let events = looked_up(&mut answers, LookedUp::IsOver, 906);
+        let events = looked_up(&mut answers, LookedUp::IsOver { counts: None }, 906);
         assert!(matches!(
             events[..],
             [AnswersEvent::Dropped { counts: None, .. }]
         ));
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Dropped));
-        assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 907), []);
+        assert_eq!(
+            looked_up(&mut answers, LookedUp::IsOver { counts: None }, 907),
+            []
+        );
     }
 
     #[test]
@@ -1355,7 +1395,10 @@ mod tests {
         changes(&mut answers, 10);
         let another = is(&answers, "a");
         assert!(matches!(another, Some(AnswerIs::Held(_))));
-        assert_eq!(looked_up(&mut answers, LookedUp::IsOver, 11), []);
+        assert_eq!(
+            looked_up(&mut answers, LookedUp::IsOver { counts: None }, 11),
+            []
+        );
         assert_eq!(is(&answers, "a"), another);
     }
 
@@ -1387,10 +1430,50 @@ mod tests {
         assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
 
         let mut answers = may_be_sent();
-        assert_eq!(waits(&mut answers, &[], 10), []);
+        let looks_up = AnswersEvent::LooksUp { question: id("a") };
+        assert_eq!(waits(&mut answers, &[], 10), [looks_up]);
         assert_eq!(passes(&mut answers, 30), []);
         assert!(answers.wakes_at().is_none(), "it waits for the daemon");
         assert_eq!(waits(&mut answers, &["a"], 40), [sends("a")]);
+    }
+
+    #[test]
+    fn one_that_may_be_sent_is_looked_up_when_its_question_is_on_no_list_any_more() {
+        let is_looked_up = || {
+            let mut answers = answers();
+            gives(&mut answers, "a", 0);
+            passes(&mut answers, 8);
+            let reason = "nothing came".to_owned();
+            comes(&mut answers, "a", AnswerOutcome::NotKnown { reason }, 9);
+            is_cut_off(&mut answers, 10);
+            let looks_up = AnswersEvent::LooksUp { question: id("a") };
+            assert_eq!(waits(&mut answers, &["b"], 900), [looks_up]);
+            assert_eq!(waits(&mut answers, &["b"], 901), [], "it is asked once");
+            answers
+        };
+        let over = |counts: Option<&str>| LookedUp::IsOver {
+            counts: counts.map(says),
+        };
+
+        let mut answers = is_looked_up();
+        assert_eq!(looked_up(&mut answers, over(Some("Go on")), 902), []);
+        assert_eq!(is(&answers, "a"), Some(AnswerIs::Sent));
+
+        let mut answers = is_looked_up();
+        let dropped = AnswersEvent::Dropped {
+            question: id("a"),
+            given: says("Go on"),
+            counts: Some(says("Stop")),
+        };
+        assert_eq!(looked_up(&mut answers, over(Some("Stop")), 902), [dropped]);
+
+        let mut answers = is_looked_up();
+        assert_eq!(looked_up(&mut answers, over(None), 902), []);
+        let still = is(&answers, "a");
+        assert!(
+            matches!(still, Some(AnswerIs::MayBeSent { .. })),
+            "nobody can say whose answer counts"
+        );
     }
 
     #[test]

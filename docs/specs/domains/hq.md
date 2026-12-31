@@ -974,6 +974,8 @@ Both screens are two views of one state: an answer on one is there on the other.
   One that is missing from its list, as after it started again, keeps my answer until it is there again.
   The daemon tells for ten minutes what ended, so of one that is missing HQ also [asks for it by its ID](questions.md).
   When that says that it is over, my answer was never sent, and a [toast](#toasts) says so with what I said.
+  An answer that may have been sent is asked for in the same way: it counts as sent when the question has that answer, and a toast says so when it has another one.
+  When nobody can say which answer it has, HQ goes on saying that it may have been sent.
 
 ### Taking an answer back
 
