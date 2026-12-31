@@ -133,6 +133,7 @@ impl<C: Context + Send + Sync + 'static> Machines for LocalMachine<C> {
                 Err(
                     RemoveSessionError::UncommittedChanges
                     | RemoveSessionError::UnpushedCommits
+                    | RemoveSessionError::HoldsRepository { .. }
                     | RemoveSessionError::WorktreeShared { .. },
                 ) => Ok(Removal::Kept),
                 Err(err) => Err(err).or_raise(|| MachineError),

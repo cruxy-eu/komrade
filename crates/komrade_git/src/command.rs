@@ -89,7 +89,13 @@ pub fn ignored(worktree_path: &Path, paths: &[PathBuf]) -> Result<Vec<PathBuf>, 
 pub fn has_uncommitted_changes(worktree_path: &Path) -> Result<bool, GitError> {
     let output = run_git_at(
         worktree_path,
-        &["status", "--porcelain", "--ignore-submodules=none"],
+        &[
+            "status",
+            "--porcelain",
+            // The user may have git say nothing of new files.
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ],
     )?;
     Ok(!output.is_empty() || changes_in_rebase(worktree_path)? > 0)
 }
@@ -157,8 +163,20 @@ fn unpushed_in_rebase(path: &Path) -> Result<usize, GitError> {
     }
 }
 
-/// Check if a worktree has unpushed commits.
+/// Check if a worktree has unpushed commits. Those of a branch that follows none do not count, because the branch stays.
+/// Without a branch, those count that nothing else has.
 pub fn has_unpushed_commits(worktree_path: &Path) -> Result<bool, GitError> {
+    if run_git_at(worktree_path, &["symbolic-ref", "--quiet", "HEAD"]).is_err() {
+        let nowhere_else = [
+            "rev-list",
+            "HEAD",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes",
+        ];
+        return Ok(lines_of(worktree_path, &nowhere_else)? > 0);
+    }
     // First check if there's an upstream configured
     if run_git_at(worktree_path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err() {
         return Ok(false);
@@ -269,13 +287,8 @@ pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> 
         if checkout != path {
             clones.insert(git_directory);
         }
-        let index = output_in(&checkout, &["ls-files", "--stage", "-z"])?;
-        let links = index.split(|byte| *byte == 0).filter_map(|entry| {
-            let of_link = entry.strip_prefix(b"160000 ")?;
-            let tab = of_link.iter().position(|byte| *byte == b'\t')?;
-            Some(checkout.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
-        });
         // Without a `.git` nothing is checked out there, and a symbolic link leads to a repository that stays.
+        let links = links_in(&checkout)?.into_iter();
         checkouts.extend(links.filter(|link| !link.is_symlink() && link.join(".git").exists()));
     }
     let mut commits = UnpushedCommits::default();
@@ -283,6 +296,38 @@ pub fn unpushed_in_submodules(path: &Path) -> Result<UnpushedCommits, GitError> 
         commits += unpushed_in(&clone, ITSELF)?;
     }
     Ok(commits)
+}
+
+/// Where the index of the checkout at `path` links to another repository, as to a submodule.
+fn links_in(path: &Path) -> Result<Vec<PathBuf>, GitError> {
+    let index = output_in(path, &["ls-files", "--stage", "-z"])?;
+    let links = index.split(|byte| *byte == 0).filter_map(|entry| {
+        let of_link = entry.strip_prefix(b"160000 ")?;
+        let tab = of_link.iter().position(|byte| *byte == b'\t')?;
+        Some(path.join(OsStr::from_bytes(of_link.get(tab + 1..)?)))
+    });
+    Ok(links.collect())
+}
+
+/// Another repository or worktree in the worktree at `path`, at any depth, when there is one. A submodule is none.
+///
+/// Git removes one in a directory that it ignores together with the worktree, and says nothing of it.
+pub fn other_repository_in(path: &Path) -> Result<Option<PathBuf>, GitError> {
+    let mut links = links_in(path)?;
+    let mut to_search = vec![path.to_path_buf()];
+    while let Some(directory) = to_search.pop() {
+        let has = |name: &str| directory.join(name).symlink_metadata().is_ok();
+        let is_one = has(".git") || (has("HEAD") && has("objects") && has("refs"));
+        if is_one && directory != path {
+            if !links.contains(&directory) {
+                return Ok(Some(directory));
+            }
+            links.extend(links_in(&directory)?);
+        }
+        let below = directories_in(&directory)?.into_iter();
+        to_search.extend(below.filter(|it| !it.ends_with(".git")));
+    }
+    Ok(None)
 }
 
 /// Every file that git tracks in the worktree at `path`, by its path below it, as its index has them. A symbolic link is
@@ -447,18 +492,7 @@ fn removable_despite_submodules(worktree_path: &Path) -> Result<bool, GitError> 
             "the worktree or one of its submodules has uncommitted changes".to_string(),
         ));
     }
-    // The commits a submodule has that none of its remotes has.
-    let unpushed = run_git_at(
-        worktree_path,
-        &[
-            "submodule",
-            "foreach",
-            "--recursive",
-            "--quiet",
-            "git log HEAD --branches --not --remotes --oneline",
-        ],
-    )?;
-    if !unpushed.is_empty() {
+    if unpushed_in_submodules(worktree_path)? != UnpushedCommits::default() {
         return Err(GitError::WorktreeError(
             "a submodule has commits that are not pushed".to_string(),
         ));
