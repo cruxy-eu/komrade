@@ -714,7 +714,7 @@ pub fn left_out(left_out: LeftOut) -> String {
 
 #[cfg(test)]
 mod tests {
-    use komrade_review_api::SourceKind;
+    use komrade_review_api::{Looked, SourceKind};
 
     use super::*;
 
@@ -739,7 +739,9 @@ mod tests {
         Source {
             id: "sessions".to_owned(),
             title: "Sessions".to_owned(),
-            kind: SourceKind::Rows,
+            kind: SourceKind::Rows {
+                looked: Looked::Everywhere,
+            },
             status,
         }
     }

@@ -1,7 +1,7 @@
 //! Which row each session is at, which changes there are, and when something that left the inbox is gone.
 //!
 //! What leaves the inbox may only be on its way. Each group is a message of its own, so a row that goes to another one
-//! may be gone before it is there, and a daemon that just started says its rows one source after the other. So a
+//! may be gone before it is there, and a daemon that just started has yet to find what it has rows for. So a
 //! session is at its row until it ended, is at another one, or is at none for a while.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use chrono::TimeDelta;
 use komrade_hq_shell::{ChangeRef, RowId, SessionName, Timestamp};
 use komrade_kernel::SessionId;
-use komrade_review_api::{Inbox, Source, SourceStatus};
+use komrade_review_api::{Inbox, Looked, Source, SourceKind};
 
 use crate::arrange::{self, Attached};
 use crate::sessions::Sessions;
@@ -18,43 +18,71 @@ use crate::view::tile_session;
 /// How long after something left the inbox it is gone.
 const GONE_AFTER: TimeDelta = TimeDelta::milliseconds(500);
 
-/// How long the rows of a daemon that just started may still be others: it may state its checkouts before it knows which
-/// of them are workspaces.
-const RESTARTS_WITHIN: TimeDelta = TimeDelta::seconds(5);
-
-/// Whether the rows of the inbox are the ones there are, or a daemon is still on its way to say them.
+/// Whether the rows of the inbox are the ones there are, or a daemon is still on its way to find them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settling {
-    /// A source of rows said nothing yet.
-    is_waited_for: bool,
+    first_search: FirstSearch,
     /// Nothing that left is gone before this moment.
     until: Timestamp,
 }
 
+/// The search with which a run of the daemon begins. What is missing during it may only not be found yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum FirstSearch {
+    #[default]
+    GoesOn,
+    Ended,
+}
+
+impl FirstSearch {
+    /// How far it is by what the `sources` of the inbox say.
+    fn by(sources: &[Source]) -> Self {
+        let goes_on = sources.iter().any(|source| match source.kind {
+            SourceKind::Rows { looked } => match looked {
+                Looked::NotEverywhere => true,
+                Looked::Everywhere => false,
+            },
+            SourceKind::Forge | SourceKind::Unknown => false,
+        });
+        match goes_on {
+            true => Self::GoesOn,
+            false => Self::Ended,
+        }
+    }
+}
+
 impl Settling {
-    /// The daemon started again, and says its rows anew.
-    pub fn restarted(&mut self, now: Timestamp) {
-        self.until = now + RESTARTS_WITHIN;
+    /// The daemon started again, and searches anew.
+    pub fn restarted(&mut self) {
+        self.first_search = FirstSearch::GoesOn;
     }
 
-    /// The sources of the inbox are `sources` now. The rows of one come a moment after it says that it has them.
+    /// The sources of the inbox are `sources` now.
     pub fn hear(&mut self, sources: &[Source], now: Timestamp) {
-        let was_waited_for = self.is_waited_for;
-        self.is_waited_for = sources
-            .iter()
-            .any(|source| !source.is_forge() && source.status == SourceStatus::Waiting);
-        if was_waited_for || self.is_waited_for {
-            self.until = self.until.max(now + GONE_AFTER);
+        match self.first_search {
+            FirstSearch::GoesOn => {
+                self.first_search = FirstSearch::by(sources);
+                // The rows of a source come a moment after it says that it has them.
+                self.until = now + GONE_AFTER;
+            }
+            // A search of a new place, as of a project that I declare, takes no row away that was there.
+            FirstSearch::Ended => {}
         }
     }
 
     pub fn is_settled(&self, now: Timestamp) -> bool {
-        !self.is_waited_for && now >= self.until
+        match self.first_search {
+            FirstSearch::GoesOn => false,
+            FirstSearch::Ended => now >= self.until,
+        }
     }
 
-    /// When something that left at `left` is gone, or none while a source is waited for.
+    /// When something that left at `left` is gone, or none during the first search.
     pub fn gone_at(&self, left: Timestamp) -> Option<Timestamp> {
-        (!self.is_waited_for).then(|| self.until.max(left + GONE_AFTER))
+        match self.first_search {
+            FirstSearch::GoesOn => None,
+            FirstSearch::Ended => Some(self.until.max(left + GONE_AFTER)),
+        }
     }
 
     pub fn is_gone(&self, left: Timestamp, now: Timestamp) -> bool {
