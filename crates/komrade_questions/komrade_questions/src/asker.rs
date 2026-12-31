@@ -131,6 +131,9 @@ pub struct SeenInTerminals {
     pub all: Vec<InTerminal>,
     /// Of the agents of these it is not known. Whoever stood still there may do so still.
     pub not_read: BTreeSet<SessionId>,
+    /// The sessions whose agent rests and of which the mail did not say whether it can be woken. One that could not be
+    /// may be so still.
+    pub mail_not_known: BTreeSet<SessionId>,
 }
 
 /// Why it is not known who stands still.
@@ -145,8 +148,7 @@ pub trait Askers: Send + Sync + 'static {
     /// By what that speaker did since the [`order`](Asker::order) of `asker`, and never by what it does now: it may ask
     /// something else by then.
     ///
-    /// One that [works on](Standing::WorksOn) is gone with its session, and not with its agent: the next one there may
-    /// be the same conversation.
+    /// One that [works on](Standing::WorksOn) is gone with its agent too, also when its session stays.
     fn still_asks(&self, asker: &Asker) -> impl Future<Output = StillAsks> + Send;
 
     /// What a question of the session at `address` refers to, as far as that is known now, without a look at a forge or at

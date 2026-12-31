@@ -1,6 +1,6 @@
 //! The fleet on a control server of its own, spoken to through its client, as the CLI does.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -112,7 +112,7 @@ impl FleetStores for Shared {
     }
 }
 
-/// The parts of a fleet in memory: its stores, and the clones on its disk. `/git/refused` cannot be made.
+/// The parts of a fleet in memory: its stores, and its disk. `/git/refused` cannot be made.
 struct Parts {
     stores: Shared,
     dirs: MemoryProjectDirs,
@@ -164,6 +164,7 @@ struct Served {
     client: FleetClient,
     events: FleetEvents,
     pairing: MemoryPairing,
+    fleet: FleetServer,
     _dir: TempDir,
 }
 
@@ -177,11 +178,7 @@ impl Served {
         let socket = held.path().join("daemon.sock");
         let parts = Parts {
             stores: Shared(stores),
-            dirs: MemoryProjectDirs::holding([
-                clone("/git/komrade/main", "github.com/cruxy-eu/komrade"),
-                clone("/git/gmq/main", "github.com/cruxy/gaslightmq"),
-            ])
-            .refusing(dir("/git/refused")),
+            dirs: MemoryProjectDirs::refusing(dir("/git/refused")),
             pairing: MemoryPairing::default(),
             health: MemoryDaemonHealth::default(),
         };
@@ -199,6 +196,7 @@ impl Served {
             control,
             events,
             pairing,
+            fleet,
             _dir: held,
         }
     }
@@ -269,8 +267,11 @@ async fn the_first_start_keeps_the_directory_of_this_machine_with_no_factory() {
 }
 
 #[tokio::test]
-async fn a_kept_directory_is_served_and_its_projects_are_searched() {
+async fn a_kept_directory_is_served_with_the_clones_that_are_stated() {
     let served = Served::start(stores_with_komrade());
+    let main = clone("/git/komrade/main", "github.com/cruxy-eu/komrade");
+    let clones = BTreeMap::from([(name("komrade"), BTreeSet::from([main]))]);
+    served.fleet.clones_stated(clones);
 
     let komrade = project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
     let directory = once(&served.client, &[komrade]).await;
@@ -488,6 +489,9 @@ async fn a_project_gets_its_directory_and_the_repositories_of_the_clones_in_it()
         ),
         "{refused:?}"
     );
+    let main = clone("/git/gmq/main", "github.com/cruxy/gaslightmq");
+    let clones = BTreeMap::from([(name("gmq"), BTreeSet::from([main]))]);
+    served.fleet.clones_stated(clones);
     once(
         &served.client,
         &[project("gmq", &[], &["github.com/cruxy/gaslightmq"])],
@@ -500,7 +504,7 @@ async fn a_project_gets_its_directory_and_the_repositories_of_the_clones_in_it()
 async fn an_operation_that_cannot_be_kept_is_refused_and_changes_nothing() {
     let stores = stores_with_komrade();
     let served = Served::start(Arc::clone(&stores));
-    let komrade = project("komrade", &["kp"], &["github.com/cruxy-eu/komrade"]);
+    let komrade = project("komrade", &["kp"], &[]);
     once(&served.client, std::slice::from_ref(&komrade)).await;
 
     stores.directory().fail();

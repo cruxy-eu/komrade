@@ -10,8 +10,7 @@
 //! directory when the fleet says so, and hands back how that went: an operation is answered once its change is kept,
 //! and refused when it could not be.
 //! Before it removes a project, it asks the [`ProjectWorkspaces`] it is handed what is left in it.
-//! It searches the directories of the projects for clones on tasks of their own, as it starts and when a project
-//! gets another directory, so nothing waits for a search. What one finds is published as it comes in.
+//! The host tells it of the clones of the projects ([`FleetServer::clones_stated`]).
 //! A store that cannot load leaves the directory unavailable: nothing about it is answered and no snapshot is given,
 //! so a directory that a store cannot read is never replaced by a new one.
 //! It pairs this machine with others through the [`Pairing`] of its context, aside from that task, because pairing
@@ -37,7 +36,7 @@ mod wire;
 
 pub use health::HealthServer;
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use komrade_control_api::{Actor, Revision, RunId, Snapshot};
@@ -53,9 +52,8 @@ use komrade_fleet_api::{
     ChangeFactory, ChangeProject, DeclareFactory, DeclareProject, Directory, DirectoryChange,
     FleetOperation, RemoveFactory, RemoveProject,
 };
-use komrade_kernel::{KomradeName, MachineName};
+use komrade_kernel::{KomradeName, MachineName, ProjectName};
 use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinSet;
 
 use crate::host::{ContextHost, Host};
 use crate::wire::Asked;
@@ -121,7 +119,7 @@ enum Message {
     Request(Request, oneshot::Sender<Reply>),
     Snapshot(oneshot::Sender<Snapshot<Directory>>),
     Directory(oneshot::Sender<FleetDirectory>),
-    ClonesStated(BTreeSet<FoundClone>),
+    ClonesStated(BTreeMap<ProjectName, BTreeSet<FoundClone>>),
 }
 
 impl FleetServer {
@@ -173,8 +171,9 @@ impl FleetServer {
         answered.await.ok()
     }
 
-    /// Tells the fleet every clone and worktree that is known on this machine now, in place of those told before.
-    pub fn clones_stated(&self, clones: BTreeSet<FoundClone>) {
+    /// Tells the fleet every clone and worktree in the directory of each of these projects, in place of those that
+    /// it knew there.
+    pub fn clones_stated(&self, clones: BTreeMap<ProjectName, BTreeSet<FoundClone>>) {
         // A fleet that could not be loaded is unavailable, and hears nothing.
         let _ = self.messages.send(Message::ClonesStated(clones));
     }
@@ -232,7 +231,6 @@ struct Task<C, W> {
     workspaces: W,
     fleet: Fleet,
     mesh: MeshState,
-    searches: JoinSet<(ProjectDir, BTreeSet<FoundClone>)>,
     emitted: mpsc::UnboundedSender<FleetEvent>,
     publisher: Arc<Publisher<DirectoryChange>>,
     run: RunId,
@@ -255,7 +253,10 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
 ) {
     let _closing = publisher.close_on_drop();
     let (fleet, outputs) = match context.stores().directory().load().await {
-        Ok(Some(directory)) => Fleet::kept(directory, context.workspaces_root()),
+        Ok(Some(directory)) => (
+            Fleet::kept(directory, context.workspaces_root()),
+            Vec::new(),
+        ),
         Ok(None) => {
             let (fleet, outputs) = Fleet::founded(
                 context.this_machine(),
@@ -281,7 +282,6 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
         published: wire::directory(&fleet, &mesh),
         fleet,
         mesh,
-        searches: JoinSet::new(),
         emitted,
         publisher,
         run,
@@ -296,17 +296,6 @@ async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
             mesh = context.pairing().state_after(&task.mesh) => {
                 task.mesh = mesh;
                 task.publish();
-                continue;
-            }
-            Some(searched) = task.searches.join_next() => {
-                match searched {
-                    Ok((directory, clones)) => {
-                        task.take(Input::Searched { directory, clones }).await;
-                    }
-                    Err(error) => {
-                        tracing::error!(%error, "a search of the directory of a project broke off");
-                    }
-                }
                 continue;
             }
         };
@@ -372,13 +361,6 @@ impl<C: FleetContext, W: ProjectWorkspaces> Task<C, W> {
                     if let Some(id) = id {
                         outputs.extend(self.fleet.handle(Input::Saved { id, saved }));
                     }
-                }
-                Output::Search { directory } => {
-                    let context = Arc::clone(&self.context);
-                    self.searches.spawn(async move {
-                        let clones = context.dirs().clones_in(&directory).await;
-                        (directory, clones)
-                    });
                 }
                 Output::Emit(event) => {
                     // Nobody may take the events: the fleet goes on.

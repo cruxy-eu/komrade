@@ -1,7 +1,7 @@
 //! What the screen says of the questions, in words.
 
 use crate::answers::{AnswerIs, Holds, MyAnswer};
-use komrade_hq_shell::words::moment;
+use komrade_hq_shell::words::{self, moment};
 use komrade_hq_shell::{Names, Timestamp, Zone};
 use komrade_questions_api::{self as api, Over, PartGiven};
 
@@ -441,14 +441,10 @@ pub fn span(since: Timestamp, now: Timestamp) -> String {
 
 /// The day of `at` as a heading says it at `now`.
 pub fn day(at: Timestamp, now: Timestamp, zone: Zone) -> String {
-    let at = zone.at(at).date_naive();
-    let today = zone.at(now).date_naive();
-    match (today - at).num_days() {
-        ..=0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
-        2..7 => at.format("%A").to_string(),
-        _ => at.format("%-d %B %Y").to_string(),
-    }
+    words::day(at, now, zone, |days| {
+        let format = if days < 7 { "%A" } else { "%-d %B %Y" };
+        zone.at(at).format(format).to_string()
+    })
 }
 
 pub fn time(at: Timestamp, zone: Zone) -> String {
@@ -467,6 +463,10 @@ pub fn not_known(what: NotKnown, now: Timestamp, zone: Zone) -> (&'static str, S
         NotKnown::NotServed => ("This daemon does not serve questions yet.", String::new()),
         NotKnown::Connecting { as_of } => ("Connecting to the daemon.", since(as_of)),
         NotKnown::NoDaemon { as_of } => ("No daemon answers now.", since(as_of)),
+        NotKnown::TooLarge { as_of } => (
+            "The daemon says more questions at once than this app takes.",
+            since(as_of),
+        ),
     }
 }
 

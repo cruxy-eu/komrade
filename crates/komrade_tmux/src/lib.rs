@@ -31,4 +31,10 @@ pub enum TmuxError {
     IoError(#[from] std::io::Error),
     #[error("Command failed")]
     CommandFailed,
+    /// It was given up, and may have been carried out all the same.
+    #[error("tmux did not answer within {} seconds", within.as_secs_f32())]
+    NoAnswer { within: std::time::Duration },
+    /// Nothing came of it: another command waits for the answer already.
+    #[error("tmux does not answer")]
+    NotAsked,
 }

@@ -67,7 +67,6 @@
 //!     output,
 //!     Output::Answer { answer: Answer::ProjectDeclared(Ok(_)), .. }
 //! )));
-//! assert!(kept.contains(&Output::Search { directory: kp }));
 //! ```
 //!
 //! Behind the feature `memory`: the stores and the directories in memory, for tests and for `komrade-dev`.

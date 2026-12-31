@@ -155,7 +155,7 @@ I remove one with `komrade project rm`.
 What is in its directory stays.
 
 - **A project with a workspace left stays**, and the refusal names each of them: I archive or remove them first.
-  So does one whose workspaces are not known, and one in which a workspace is being made.
+  So does one whose workspaces are not known, and one in which a workspace is being started, adopted or renamed.
   A record that [cannot be read](#a-record-that-cannot-be-read) counts as a workspace.
 - **An adopted clone does not hold it back.**
   When only clones are left, the project goes, and komrade forgets them as workspaces.
@@ -294,13 +294,14 @@ Its identity is its project, its folders and its name: `komrade/fix-inbox`.
 | Rule | Why |
 |---|---|
 | It is unique in its folder of its project. | The project, the folders and the name are its identity, and its address. |
-| It is never reused, but by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went, and keeps when it was placed. |
+| It is never reused, but after a start that [took everything back](#what-it-starts-from), and by a clone that was [forgotten with its project](#removing-a-project), in the same directory. | Mail, the journal and old reviews name it, and must not reach a new workspace by mistake. That clone is no new one: it never went, and keeps when it was placed. |
 | It names no machine. | A workspace is found by what it is for, wherever it runs. |
 | Its hub hands it out. | A project has one writer, so two machines never hand out one name. |
 
 A name is made from the prompt a workspace was started with, as komrade names a branch today: `fix-inbox`.
 When it is taken, or was taken once, a number follows: `fix-inbox-2`.
 Its branch gets the same number, and a branch or a directory that is there already counts as taken too.
+The branch of an [archived](#the-life-of-a-workspace) workspace is there for as long as git has it, and no longer.
 A name that I set myself is refused when it is taken, and only its branch gets a number.
 
 The name of an adopted workspace is mine to set.
@@ -575,6 +576,8 @@ stateDiagram-v2
   In an adopted clone, [which is not removed](#the-primary-workspace), it ends only the session.
 - **`komrade session rm`, and `d` on a session in the picker, end only the session**, and the workspace stays.
 - **Removing or archiving refuses when work would be lost**: a change that is not committed, or commits on no remote.
+  A rebase that is under way counts as such a change, also when it stopped with every file as it is committed: the files that `--autostash` put aside count, and at least one does.
+  The commits of the branch that is rebased count too, though HEAD is not on it.
   It says what would be lost, worktree by worktree, and goes ahead once I agree to lose [exactly that](#what-was-cut-off).
   Forcing it skips the question, and covers only the paths that komrade just reported.
   Consent is per path: what changes later in a path that I named is covered, and a path that I did not name never is.
@@ -829,6 +832,7 @@ The live state of `workspaces` is the tree of every project: its folders, and in
 - **A project says whether what is listed is everything.**
   Until its workspaces were read and its directory was searched, nothing in it is started, adopted or removed.
   One that is unavailable lists what was known last.
+  When what was kept of its workspaces could not be read, it is read again with each search, also with the one for somebody who begins to look.
 
 The operations and the form are in [the control plane](../architecture/control-plane.md#workspaces-on-the-control-plane).
 
@@ -841,7 +845,7 @@ Its identity is its machine and its path.
 |---|---|
 | Path | Where it is on its machine. |
 | Repository | The [repository](#repository) of its clone. |
-| Branch | What it has checked out. Absent when HEAD is detached. |
+| Branch | What it has checked out, or the branch that is rebased in it, for which git detaches HEAD. Absent when HEAD is detached for anything else. |
 
 - **A worktree is found, never kept.**
   Git and the file system are where it lives, and its machine reads it again when asked.
@@ -985,11 +989,12 @@ Invariants:
 - The directory of one with several repositories holds their worktrees, and is none itself.
 - A repository joins it only while its worktrees are all made, and it is neither archived nor being removed.
 - Each of its repositories is one of its project's.
-- Its name is unique in its folder of its project, and was never used there before.
+- Its name is unique in its folder of its project, and is [never reused](#its-name) there but in the two cases that its rules name.
 - It is bound once, and its binding never changes.
 - It is placed at its address once, and the moment of that never changes.
 - Its parent is in a project of the same factory, and it is not its parent's ancestor.
 - A branch of a repository belongs to one workspace of its project at most.
+  One that is archived has let go of it, once its worktrees are gone.
 
 ### The layout of the panes
 

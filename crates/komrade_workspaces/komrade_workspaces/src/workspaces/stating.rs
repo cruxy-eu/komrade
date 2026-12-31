@@ -1,5 +1,7 @@
 //! Stating the tree: what is in every project, each time that is something else.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 
@@ -10,7 +12,8 @@ use super::{
 };
 use crate::discovered::{self, WorktreeKind};
 use crate::tree::{
-    Contents, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree, TreeSearch,
+    CloneInProject, Contents, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
+    TreeSearch,
 };
 use crate::workspace::{Unfinished, Workspace};
 
@@ -58,8 +61,23 @@ impl Workspaces {
         Tree {
             projects,
             outside,
+            clones: self.known_clones(),
             search: self.tree_search(),
         }
+    }
+
+    /// The clones of each project whose directory was searched whole.
+    fn known_clones(&self) -> BTreeMap<ProjectName, BTreeSet<CloneInProject>> {
+        let searched = self.projects.iter();
+        let searched = searched.filter(|(_, project)| project.searched == Searched::Whole);
+        let clones = searched.map(|(name, _)| {
+            let clones = self.clones(name).map(|(path, _, origin)| CloneInProject {
+                path: path.into(),
+                repository: origin.repository().clone(),
+            });
+            (name.clone(), clones.collect())
+        });
+        clones.collect()
     }
 
     fn tree_search(&self) -> TreeSearch {

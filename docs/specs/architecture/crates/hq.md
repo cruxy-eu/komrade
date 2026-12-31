@@ -113,10 +113,10 @@ flowchart BT
 | Effect | The app does |
 |---|---|
 | Refresh | Sends `refresh` through `komrade_review_client`. |
-| Follow the stream | Opens the stream of the inbox for the head that "Unread counts" names, with a wait between two tries until it opens, and says each try that failed. The shell asks again when an open stream ends, and when that option changes: the app then lets go of the stream it has. |
+| Follow the stream | Opens the stream of the inbox for the head that "Unread counts" names, with a wait between two tries until it opens, and says each try that failed. One that said too much at once is not opened again until I refresh. The shell asks again when an open stream ends, and when that option changes: the app then lets go of the stream it has. |
 | Follow the sessions, the fleet, or the layouts | Opens the live stream of that feature in the same way. |
 | Change a layout | Sends `place-tab`, `close-tab` or `share-split` through `komrade_workspaces_client`, and hands the state what came of it. |
-| Look at a change, or at none | Lets go of the stream of the change it followed, which ends it, and follows the one of this change through `komrade_review_client`, with the same choice of head, trying as for the inbox. A change that review does not know is not tried again. |
+| Look at a change, or at none | Lets go of the stream of the change it followed, which ends it, and follows the one of this change through `komrade_review_client`, with the same choice of head, trying as for the inbox. A change that review does not know is not tried again, and neither is one whose stream said too much at once. |
 | Mark a change read | Sends `mark-read` with the commit of the head it follows the change with, or of the one head the change has. |
 | Store the settings, the recently opened or what I left in front | Writes the file. |
 | Open a page, later | Opens a pull request on its forge in the browser. |

@@ -28,7 +28,7 @@ use crate::requests::{
     ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
-use crate::waking::{Resting, WaitToWake, Waiter};
+use crate::waking::{Resting, WaitToWake, Waiter, Wake};
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
 pub use delivering::{AddressesAsOf, KnownMail};
 use delivering::{Delivering, Leaves, begin_delivery};
@@ -114,6 +114,11 @@ pub enum Input {
         ticket: Ticket,
         saved: Result<(), MailStoreError>,
     },
+    /// Whoever asked with `ticket` left, and nobody hears the answer.
+    ///
+    /// A [`Request::Wake`] is answered with [`Wake::NotYet`] then, and counts for nothing: the agent does not hear of it.
+    /// Every other one is carried out all the same.
+    AskerLeft { ticket: Ticket },
     /// Whoever began `wait` was seen to do so for the agent of `session`. Answered with [`Answer::KnownWake`].
     ///
     /// It reads and keeps no mail, so it does not wait for a request that does.
@@ -206,7 +211,7 @@ pub enum Loaded {
     SentBefore(Option<Box<Message>>),
     ToSend(Box<ToSend>),
     Mailbox(Mailbox),
-    /// In the order in which they were asked for.
+    /// One for each holder, in the order of the holders: that of a session is before those of workspaces.
     Mailboxes(Vec<LoadedMailbox>),
     Messages(Vec<LoadedMessage>),
     Safehouses(Vec<InList>),
@@ -230,6 +235,15 @@ pub enum LoadedMailbox {
         holder: Holder,
         reason: String,
     },
+}
+
+impl LoadedMailbox {
+    fn holder(&self) -> &Holder {
+        match self {
+            Self::Read(mailbox) => mailbox.holder(),
+            Self::Unreadable { holder, .. } => holder,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -440,6 +454,7 @@ impl WalkieTalkie {
                     self.take(ticket, step, &mut outputs);
                 }
             }
+            Input::AskerLeft { ticket } => self.asker_left(ticket, &mut outputs),
             Input::WaitsToWake {
                 ticket,
                 session,
@@ -474,6 +489,20 @@ impl WalkieTalkie {
             self.take(ticket, step, &mut outputs);
         }
         outputs
+    }
+
+    fn asker_left(&mut self, ticket: Ticket, outputs: &mut Vec<Output>) {
+        let is_its_wake =
+            |it: &Asked| it.ticket == ticket && matches!(it.request, Request::Wake { .. });
+        let waiting = self.waiting.iter().position(is_its_wake);
+        let waited = waiting.and_then(|at| self.waiting.remove(at));
+        let was_looking = self
+            .doing
+            .take_if(|(doing, stage)| *doing == ticket && matches!(**stage, Stage::ToWake(_)));
+        if waited.is_some() || was_looking.is_some() {
+            let answer = Answer::Woken(Ok(Wake::NotYet));
+            outputs.push(Output::Answer { ticket, answer });
+        }
     }
 
     /// What the request of `ticket` waits for, when it is the one that is carried out.
@@ -532,7 +561,7 @@ impl WalkieTalkie {
                 outputs.extend(self.hears(&actor, &take, &speaks, now));
                 // Whoever waits to wake this agent does not look itself when this finds nothing.
                 self.looks_at(&actor, &addresses);
-                begin_delivery(actor, addresses, take, speaks, as_of)
+                begin_delivery(actor, addresses, take, speaks, as_of, &self.given)
             }
             Request::Printed(printed) => self.printed(&actor, &printed),
             Request::Wake {

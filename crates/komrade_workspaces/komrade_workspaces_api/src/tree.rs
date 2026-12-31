@@ -191,7 +191,7 @@ pub struct Worktree {
     /// Missing when its clone has no remote that names one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub repository: Option<Repository>,
-    /// What it has checked out. Missing when HEAD is detached.
+    /// What it has checked out, or the branch that is rebased in it. Missing when HEAD is detached for anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<BranchName>,
 }

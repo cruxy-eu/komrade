@@ -196,7 +196,7 @@ impl Review {
         }
         let of_head = self.counted.entry((change.clone(), head.clone()));
         of_head.or_default().insert(mark.clone(), Some(commits));
-        outputs.push(Output::Emit(ReviewEvent::HeadFetched {
+        outputs.push(Output::Emit(ReviewEvent::HeadCounted {
             change: change.clone(),
             head: head.clone(),
         }));

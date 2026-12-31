@@ -2,7 +2,7 @@
 
 use komrade_kernel::{RequestId, SessionId};
 use komrade_review::{
-    Caller, ChangeHead, ChangeId, CommentError, CommitRange, FileHash, Given, KeptDiff,
+    Caller, ChangeHead, ChangeId, CommentError, CommitRange, DiffAtHead, FileHash, Given, KeptDiff,
     NamedThread, NewComment, OnThePlace, PlacedAt, Places, ReviewLog, ReviewedDiff, Says,
     SendingEnded, Sits, Stamp, StampKind, Thread, Timestamp, ToSend, Verdict, Words,
 };
@@ -138,6 +138,7 @@ impl Stamped<'_> {
             to: "claude@widgets/auth".parse().expect("an address"),
             title: "widgets#12".to_owned(),
             head: self.range.head.clone(),
+            diff: DiffAtHead::Read,
             placed_at: PlacedAt::BothHeads,
             most: usize::MAX,
         };

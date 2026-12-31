@@ -60,7 +60,7 @@ use titles::{TitleSearch, TitlesSaid};
 /// The workspaces of the projects that this daemon is the hub of, and the worktrees that its machine found.
 ///
 /// It hears of every project ([`Input::ProjectsStated`]), asks for what was kept of each ([`Output::Load`]), and
-/// hands out no name in it before it knows that.
+/// hands out no name in it before it knows that. What could not be read it asks for again with the next search.
 ///
 /// It has the directory of a project searched ([`Output::Search`]) once it is stated, each time that is due
 /// ([`Input::SearchDue`]) or asked for ([`Input::SearchNow`]), and when a worktree is to be adopted that no search found: that request waits for it.
@@ -353,6 +353,8 @@ struct Project {
     /// known there, it is empty because of that.
     is_cleared: bool,
     kept: Kept,
+    /// Whether what was kept of it could not be read, and is being read once more.
+    is_read_again: bool,
 }
 
 /// Why what is in a project is not known.
@@ -1234,7 +1236,7 @@ impl Workspaces {
                 self.search_outside().into_iter().collect()
             }
             Input::LookedAt => self.looked_at(),
-            Input::SearchDue => self.search_projects(),
+            Input::SearchDue => self.look_again(),
             Input::SearchNow => {
                 self.outdate_all();
                 self.search_all()
@@ -1390,20 +1392,33 @@ impl Workspaces {
             searched,
             is_cleared: false,
             kept: Kept::Loading,
+            is_read_again: false,
         };
         self.projects.insert(name.clone(), project);
         let is_read_later = self.dropping.contains(&name);
         (!is_read_later).then_some(Output::Load { project: name })
     }
 
-    fn loaded(
-        &mut self,
-        project: &ProjectName,
-        loaded: Result<KeptWorkspaces, WorkspaceStoreError>,
-    ) {
-        let Some(project) = self.projects.get_mut(project) else {
+    /// Asks once more for what was kept of each project that could not be read, unless that is on its way. Until it is
+    /// read, the project stays unavailable.
+    fn read_again(&mut self) -> Vec<Output> {
+        let mut outputs = Vec::new();
+        for (name, project) in &mut self.projects {
+            if matches!(project.kept, Kept::Unavailable { .. }) && !project.is_read_again {
+                project.is_read_again = true;
+                outputs.push(Output::Load {
+                    project: name.clone(),
+                });
+            }
+        }
+        outputs
+    }
+
+    fn loaded(&mut self, name: &ProjectName, loaded: Result<KeptWorkspaces, WorkspaceStoreError>) {
+        let Some(project) = self.projects.get_mut(name) else {
             return;
         };
+        project.is_read_again = false;
         // What came before is what this daemon has kept since: a second answer says nothing new.
         if project.loaded().is_some() {
             return;
@@ -1435,7 +1450,16 @@ impl Workspaces {
                     unreadable,
                 }
             }
-            Err(error) => Kept::Unavailable { error },
+            Err(error) => {
+                let now = Kept::Unavailable {
+                    error: error.clone(),
+                };
+                // It is read again and again, and is in the log once.
+                if project.kept != now {
+                    tracing::error!(project = %name, %error, "the workspaces of the project are not known");
+                }
+                now
+            }
         };
         self.settle_empty();
     }
@@ -2609,20 +2633,15 @@ impl Project {
     }
 }
 
-/// The one of `workspaces` that has `branch` of `repository` in a stack. One that was archived has let go of it.
+/// The one of `workspaces` that [holds](Workspace::holds) `branch` of `repository`.
 fn owner_of<'a>(
     workspaces: &'a BTreeMap<WorkspaceAddress, Workspace>,
     repository: &Repository,
     branch: &BranchName,
 ) -> Option<&'a Workspace> {
-    let mut there = workspaces.values().filter(|it| it.may_have_worktrees());
-    there.find(|workspace| {
-        workspace
-            .parts()
-            .repositories
-            .iter()
-            .any(|held| &held.repository == repository && held.branches.contains(branch))
-    })
+    workspaces
+        .values()
+        .find(|workspace| workspace.holds(repository, branch))
 }
 
 /// The children of the workspace at `removed` have no parent any more.

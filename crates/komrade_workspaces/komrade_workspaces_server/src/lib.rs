@@ -1054,9 +1054,6 @@ where
         match output {
             Output::Load { project } => self.spawn(async move {
                 let loaded = context.stores().workspaces().load(&project).await;
-                if let Err(error) = &loaded {
-                    tracing::error!(%project, %error, "the workspaces of the project are not known");
-                }
                 Input::Loaded { project, loaded }
             }),
             Output::Search {

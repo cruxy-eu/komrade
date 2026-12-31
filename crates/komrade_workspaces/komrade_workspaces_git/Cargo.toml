@@ -18,4 +18,5 @@ tracing.workspace = true
 
 [dev-dependencies]
 backon.workspace = true
+komrade_git = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

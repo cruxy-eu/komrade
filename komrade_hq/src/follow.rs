@@ -81,6 +81,11 @@ pub struct FollowConfiguration {
     /// How long an open stream may bring nothing at all before its daemon counts as one that hangs, and the app opens it
     /// again: twice as long as a daemon waits between two pings.
     pub silence_limit: Duration,
+    /// Default: 64 MiB.
+    ///
+    /// The most bytes of one message of a stream. One that says more at once is not opened again by itself: it would say as
+    /// much.
+    pub largest_message: usize,
 }
 
 impl FollowConfiguration {
@@ -91,6 +96,7 @@ impl FollowConfiguration {
             first_wait: Duration::from_millis(500),
             longest_wait: Duration::from_secs(5),
             silence_limit: Duration::from_secs(30),
+            largest_message: ControlClientConfiguration::LARGEST_MESSAGE,
         }
     }
 
@@ -200,6 +206,7 @@ struct Clients {
 fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlClientError> {
     let asks = ControlClientConfiguration {
         silence_limit: Some(configuration.silence_limit),
+        largest_message: configuration.largest_message,
         ..ControlClientConfiguration::new(&configuration.socket)
     };
     let patient = ControlClient::new(ControlClientConfiguration {
@@ -1322,13 +1329,19 @@ async fn follow_layouts(
         Ok((stream, first))
     })
     .retry(configuration.waits())
+    .when(|error: &SubjectStreamError| may_open_again(change_refusal(error)))
     .notify(|error: &SubjectStreamError, _| {
         tracing::debug!("the layouts of the workspaces are not served: {error}");
         say(Input::LayoutsRefused(change_refusal(error)));
     })
     .await;
-    let Ok((mut stream, first)) = opened else {
-        return;
+    let (mut stream, first) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            tracing::info!("the layouts of the workspaces are not followed: {error}");
+            say(Input::LayoutsRefused(change_refusal(&error)));
+            return;
+        }
     };
     say(Input::Layouts(first));
     loop {
@@ -1336,7 +1349,11 @@ async fn follow_layouts(
             Ok(message) => say(Input::Layouts(message)),
             Err(error) => {
                 tracing::info!("the stream of the layouts ended: {error:?}");
-                say(Input::LayoutsEnded);
+                let refusal = change_refusal(&error);
+                say(match may_open_again(refusal) {
+                    true => Input::LayoutsEnded,
+                    false => Input::LayoutsRefused(refusal),
+                });
                 return;
             }
         }
@@ -1345,7 +1362,8 @@ async fn follow_layouts(
 
 /// Follows the files of the worktree at `worktree`, and opens their stream again each time it ends: a daemon that has
 /// not searched its projects yet does not know the worktree, and does so later. One that serves no such stream is asked
-/// as seldom as the app waits at most: a newer one may take its place.
+/// as seldom as the app waits at most: a newer one may take its place. One that says too much at once is not asked again: it
+/// would say as much.
 async fn follow_files(
     workspaces: WorkspacesClient,
     configuration: FollowConfiguration,
@@ -1370,7 +1388,10 @@ async fn follow_files(
     loop {
         let opened = (|| open_files(&workspaces, &files))
             .retry(configuration.waits())
-            .when(|error: &SubjectStreamError| change_refusal(error) != Refusal::NotServed)
+            .when(|error: &SubjectStreamError| {
+                let refusal = change_refusal(error);
+                refusal != Refusal::NotServed && may_open_again(refusal)
+            })
             .notify(|error: &SubjectStreamError, _| {
                 tracing::debug!(
                     worktree,
@@ -1384,6 +1405,9 @@ async fn follow_files(
             Err(error) => {
                 tracing::debug!(worktree, "the files of a worktree are not served: {error}");
                 say(refused(&error));
+                if !may_open_again(change_refusal(&error)) {
+                    return;
+                }
                 tokio::time::sleep(configuration.longest_wait).await;
                 continue;
             }
@@ -1394,6 +1418,10 @@ async fn follow_files(
                 Ok(message) => say(said(message)),
                 Err(error) => {
                     tracing::info!(worktree, "the stream of the files ended: {error:?}");
+                    if !may_open_again(change_refusal(&error)) {
+                        say(refused(&error));
+                        return;
+                    }
                     break;
                 }
             }
@@ -1629,6 +1657,14 @@ async fn open_files(
     Ok((stream, first))
 }
 
+/// Whether a stream that was refused so is worth opening again. One that said too much would say as much again.
+fn may_open_again(refusal: Refusal) -> bool {
+    match refusal {
+        Refusal::TooLarge => false,
+        Refusal::Unreachable | Refusal::NotServed | Refusal::NotKnown | Refusal::Closed => true,
+    }
+}
+
 /// Why the stream of a change did not open, as the state reads it.
 fn change_refusal(error: &SubjectStreamError) -> Refusal {
     match error {
@@ -1638,8 +1674,8 @@ fn change_refusal(error: &SubjectStreamError) -> Refusal {
         | SubjectStreamError::NotProven
         | SubjectStreamError::NotAllowed
         | SubjectStreamError::Closed { .. }
-        | SubjectStreamError::TooLarge
         | SubjectStreamError::Unreadable => Refusal::NotServed,
+        SubjectStreamError::TooLarge => Refusal::TooLarge,
     }
 }
 
@@ -1658,13 +1694,19 @@ async fn follow(
     let waits = configuration.waits();
     let opened = (|| open(&review, counts))
         .retry(waits)
+        .when(|error: &Exn<SubjectStreamError>| may_open_again(refusal(error)))
         .notify(|error: &Exn<SubjectStreamError>, _| {
             tracing::debug!("the stream of review did not open: {error:?}");
             say(Input::StreamRefused(refusal(error)));
         })
         .await;
-    let Ok((mut stream, first)) = opened else {
-        return;
+    let (mut stream, first) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            tracing::info!("the stream of review is not followed: {error:?}");
+            say(Input::StreamRefused(refusal(&error)));
+            return;
+        }
     };
     say(Input::Review(first));
     loop {
@@ -1672,7 +1714,11 @@ async fn follow(
             Ok(message) => say(Input::Review(message)),
             Err(error) => {
                 tracing::info!("the stream of review ended: {error:?}");
-                say(Input::StreamEnded);
+                let refusal = refusal(&error);
+                say(match may_open_again(refusal) {
+                    true => Input::StreamEnded,
+                    false => Input::StreamRefused(refusal),
+                });
                 return;
             }
         }
@@ -1694,7 +1740,10 @@ async fn open(
 fn refusal(error: &SubjectStreamError) -> Refusal {
     match change_refusal(error) {
         Refusal::NotKnown => Refusal::NotServed,
-        refusal @ (Refusal::Unreachable | Refusal::NotServed | Refusal::Closed) => refusal,
+        refusal @ (Refusal::Unreachable
+        | Refusal::NotServed
+        | Refusal::Closed
+        | Refusal::TooLarge) => refusal,
     }
 }
 
@@ -1726,13 +1775,19 @@ async fn follow_state<F: Feature, Opening>(
         Ok((stream, first))
     })
     .retry(waits)
+    .when(|error: &Exn<StreamError>| may_open_again(state_refusal(error)))
     .notify(|error: &Exn<StreamError>, _| {
         tracing::debug!(feature = F::NAME, "a stream did not open: {error:?}");
         say((says.refused)(error));
     })
     .await;
-    let Ok((mut stream, first)) = opened else {
-        return;
+    let (mut stream, first) = match opened {
+        Ok(opened) => opened,
+        Err(error) => {
+            tracing::info!(feature = F::NAME, "a stream is not followed: {error:?}");
+            say((says.refused)(&error));
+            return;
+        }
     };
     say((says.message)(first));
     loop {
@@ -1740,7 +1795,10 @@ async fn follow_state<F: Feature, Opening>(
             Ok(message) => say((says.message)(message)),
             Err(error) => {
                 tracing::info!(feature = F::NAME, "a stream ended: {error:?}");
-                say(says.ended);
+                say(match may_open_again(state_refusal(&error)) {
+                    true => says.ended,
+                    false => (says.refused)(&error),
+                });
                 return;
             }
         }
@@ -1757,8 +1815,8 @@ fn state_refusal(error: &StreamError) -> Refusal {
         | StreamError::NotProven
         | StreamError::NotAllowed
         | StreamError::Closed { .. }
-        | StreamError::TooLarge
         | StreamError::Unreadable => Refusal::NotServed,
+        StreamError::TooLarge => Refusal::TooLarge,
     }
 }
 
@@ -1867,7 +1925,7 @@ mod tests {
         );
         assert_eq!(
             change_refusal(&SubjectStreamError::TooLarge),
-            Refusal::NotServed,
+            Refusal::TooLarge,
             "the next try would bring the same"
         );
     }

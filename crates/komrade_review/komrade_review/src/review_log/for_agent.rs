@@ -7,7 +7,7 @@ use komrade_review_diff::{Anchor, AnchoredLines, Columns, LineRange, Placed, Sid
 use komrade_text::several_lines;
 
 use super::{
-    CommentId, FinishedReview, OldLines, PlacedAt, Reply, ReplyBy, Sits, Thread, ToSend, Verdict,
+    CommentId, FinishedReview, OldLines, PlaceNow, Reply, ReplyBy, Sits, Thread, ToSend, Verdict,
 };
 use crate::change::ChangeId;
 use crate::stamp::{AsksFor, Given, Says, StampKind, Suggestion, Words};
@@ -37,9 +37,13 @@ fn number(thread: &Thread, reply: Option<&Reply>) -> u32 {
 }
 
 /// `threads` of `change` with where each is now.
-pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)]) -> String {
+pub(super) fn text(
+    change: &ChangeId,
+    send: &ToSend,
+    threads: &[(&Thread, &PlaceNow<'_>)],
+) -> String {
     let mut text = Text(String::new());
-    let is_stamp = |(it, _): &(&Thread, &Sits)| {
+    let is_stamp = |(it, _): &(&Thread, &PlaceNow<'_>)| {
         it.comment.says.stamp().is_some() && it.waiting_reply().is_none()
     };
     let what = match (threads.iter().all(is_stamp), threads.len()) {
@@ -103,11 +107,39 @@ pub(super) fn text(change: &ChangeId, send: &ToSend, threads: &[(&Thread, &Sits)
     if words.any(|words| words.given() == Given::Spoken) {
         text.line("What follows \"I said\" was spoken, so a name in it may be spelled wrong.");
     }
-    for (thread, sits) in threads {
+    for (thread, place) in threads {
         text.line("");
-        text.thread(thread, sits, thread.waiting_reply(), send.placed_at);
+        let reply = thread.waiting_reply();
+        match place {
+            PlaceNow::Known(sits) => {
+                let why = match sits.placed {
+                    Placed::At(_) => None,
+                    Placed::Outdated | Placed::Gone => {
+                        Some(match send.placed_at.is_behind(thread) {
+                            true => "This is not in what was pushed.",
+                            false => "This is not there any more.",
+                        })
+                    }
+                };
+                text.thread(thread, sits, reply, why);
+            }
+            PlaceNow::NotKnown => {
+                let why = "The diff of this change is too large to say where this is now.";
+                text.thread(thread, &as_written(thread), reply, Some(why));
+            }
+        }
     }
     text.0
+}
+
+/// Where `thread` was as I wrote it.
+fn as_written(thread: &Thread) -> Sits {
+    Sits {
+        path: thread.anchor.parts().path.clone(),
+        placed: Placed::At(thread.anchor.place()),
+        line: None,
+        old_lines: OldLines::TakenOut,
+    }
 }
 
 /// `review` of the change that is called `title`, or the draft: its `comments`, each with the code that it was written
@@ -147,19 +179,13 @@ pub(super) fn review_text(
         )),
     }
     for thread in threads {
-        let sits = Sits {
-            path: thread.anchor.parts().path.clone(),
-            placed: Placed::At(thread.anchor.place()),
-            line: None,
-            old_lines: OldLines::TakenOut,
-        };
+        let sits = as_written(thread);
         let replies = thread.replies.iter();
         let replies = replies.filter(|it| comments.contains(&it.id)).map(Some);
         let comment = comments.contains(&thread.comment.id).then_some(None);
         for reply in comment.into_iter().chain(replies) {
             text.line("");
-            let placed_at = PlacedAt::Head(thread.of_head);
-            text.thread(thread, &sits, reply, placed_at);
+            text.thread(thread, &sits, reply, None);
             if head != Some(&thread.written_on.head) {
                 text.indented(format_args!(
                     "I wrote this at {}, and the lines are those of that commit.",
@@ -215,8 +241,15 @@ impl Text {
         self.line(format_args!("    {line}"));
     }
 
-    /// `reply` is what is new in it, when that is not its comment.
-    fn thread(&mut self, thread: &Thread, sits: &Sits, reply: Option<&Reply>, placed_at: PlacedAt) {
+    /// `reply` is what is new in it, when that is not its comment, and `why_as_written` why its code is not said as it is
+    /// now.
+    fn thread(
+        &mut self,
+        thread: &Thread,
+        sits: &Sits,
+        reply: Option<&Reply>,
+        why_as_written: Option<&str>,
+    ) {
         let says = &thread.comment.says;
         let name = match says {
             Says::Stamp(stamp) | Says::Both { stamp, .. } => stamp.kind.name(),
@@ -227,9 +260,9 @@ impl Text {
             Some(again) => format!(", again: {} was resolved, and this is not done", again.0),
             None => String::new(),
         };
-        let (place, is_there) = match sits.placed {
-            Placed::At(place) => (place, true),
-            Placed::Outdated | Placed::Gone => (thread.anchor.place(), false),
+        let place = match sits.placed {
+            Placed::At(place) => place,
+            Placed::Outdated | Placed::Gone => thread.anchor.place(),
         };
         let number = number(thread, reply);
         let reply_to = match reply {
@@ -241,12 +274,8 @@ impl Text {
             in_one_line(&sits.path),
             Where(place)
         ));
-        if !is_there {
+        if let Some(why) = why_as_written {
             let commit = short(&thread.written_on.head);
-            let why = match placed_at.is_behind(thread) {
-                true => "This is not in what was pushed.",
-                false => "This is not there any more.",
-            };
             self.indented(format_args!(
                 "{why} The lines and the code are those of {commit}, where I wrote this."
             ));

@@ -51,13 +51,16 @@ pub struct ControlClientConfiguration {
 }
 
 impl ControlClientConfiguration {
+    /// The most bytes of one message of a live stream, until someone sets it.
+    pub const LARGEST_MESSAGE: usize = 64 * 1024 * 1024;
+
     /// The defaults, for a client of the daemon that listens on `socket`.
     pub fn new(socket: impl Into<PathBuf>) -> Self {
         Self {
             socket: socket.into(),
             request_timeout: Duration::from_secs(30),
             silence_limit: None,
-            largest_message: 64 * 1024 * 1024,
+            largest_message: Self::LARGEST_MESSAGE,
             token: None,
         }
     }

@@ -108,6 +108,7 @@ impl<B: Backend> Args for NewSession<'_, B> {
 
 impl<B: Backend> Cmd for NewSession<'_, B> {
     type Output = NewSessionOutput;
+    const WAITS_FOR: WaitsFor = WaitsFor::TmuxThatStarts;
 
     fn handle(mut process: CmdProcess) -> Result<NewSessionOutput, TmuxError> {
         let mut printed = String::new();

@@ -29,6 +29,10 @@ pub fn notice(notice: &Notice, stream: Connection) -> (String, String) {
                 "The daemon does not serve a change as this app reads it.",
             ),
             Connection::NotKnown => ("Not known", "Review does not know a change of this branch."),
+            Connection::TooLarge => (
+                "Too large",
+                "The daemon says more of this change at once than this app takes.",
+            ),
         },
         Notice::NoPullRequest => (
             "No pull request",

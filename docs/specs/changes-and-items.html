@@ -573,7 +573,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td>A state machine, out to the edge.</td>
       <td>What <code>handle</code> returns. The server carries it out, mostly by calling a contract.</td>
       <td>No.</td>
-      <td><code>Fetch</code>, <code>AskNow</code>, <code>LookAt</code>, <code>SaveMarks</code>, <code>Emit</code>.</td></tr>
+      <td><code>Fetch</code>, <code>AskNow</code>, <code>LookAt</code>, <code>SaveChangeMarks</code>, <code>Emit</code>.</td></tr>
     <tr><td>A live stream</td>
       <td>The daemon, to HQ.</td>
       <td>The control plane: a snapshot, then changes under revisions. It carries state, and no event.</td>
@@ -750,7 +750,7 @@ This page takes the two apart, lists every event, and proposes an order for the 
       <td>An order and its answer, through <code>Clones</code>.</td>
       <td>Leave the contract. <span class="g-n">✚</span> Add the fact that follows: <code>HeadFetched</code>.</td>
       <td>The count of new commits needs it, for a local head as for a pushed one.</td></tr>
-    <tr><td>Review orders a store: <code>SaveKnownPullRequests</code>, later <code>SaveMarks</code>.</td>
+    <tr><td>Review orders a store: <code>SaveKnownPullRequests</code>, later <code>SaveChangeMarks</code>.</td>
       <td>An order to a store.</td>
       <td>Leave it. A store does not listen for <code>ChangeRead</code>.</td>
       <td>A mark that was said and not saved would be wrong after a restart. Saving is review's own duty, in the same step.</td></tr>

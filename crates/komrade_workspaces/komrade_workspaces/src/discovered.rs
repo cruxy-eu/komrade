@@ -13,7 +13,7 @@ pub struct FoundWorktree {
     pub path: PathBuf,
     /// The `origin` of its clone, when that is the URL of a repository.
     pub origin: Option<RemoteUrl>,
-    /// What it has checked out. None when HEAD is detached.
+    /// What it has checked out, or the branch that is rebased in it. None when HEAD is detached for anything else.
     pub branch: Option<BranchName>,
     pub kind: WorktreeKind,
 }
@@ -69,7 +69,8 @@ pub struct FoundCheckouts {
     pub unreadable: BTreeMap<PathBuf, String>,
     /// The directories of projects that hold nothing at all, as one does where no disk is mounted.
     pub empty: BTreeSet<PathBuf>,
-    /// Each checkout that git cannot read, with why. It is none of the others.
+    /// Each checkout that git cannot read, with why. A search has it in none of the others, and what an earlier one knew
+    /// of a clone there [stays](Self::renew).
     pub broken: BTreeMap<PathBuf, String>,
 }
 
@@ -83,6 +84,14 @@ impl FoundCheckouts {
         self.broken.retain(|path, _| is_kept(path));
     }
 
+    /// Where a clone is, bare or not.
+    fn clones(&self) -> impl Iterator<Item = &Path> {
+        let whole = self.worktrees.iter();
+        let whole = whole.filter(|it| it.kind == WorktreeKind::Clone);
+        let bare = self.bare_clones.iter().map(|it| it.path.as_path());
+        whole.map(|it| it.path.as_path()).chain(bare)
+    }
+
     /// Whether something was found at `path`.
     fn has(&self, path: &Path) -> bool {
         self.worktrees.iter().any(|it| it.path == path)
@@ -91,15 +100,23 @@ impl FoundCheckouts {
     }
 
     /// Takes what a search of `directory` found in place of what was known there, but for what that could not read,
-    /// and what was in a project that is empty now: both stay as they were known.
+    /// what was in a project that is empty now, and a clone that git cannot read now: these stay as they were known. A
+    /// worktree that git cannot read goes: its clone may have been deleted.
     pub(crate) fn renew(&mut self, directory: &Path, found: Self) {
+        let broken_clones: BTreeSet<PathBuf> = self
+            .clones()
+            .filter(|path| found.broken.contains_key(*path))
+            .map(Path::to_path_buf)
+            .collect();
         self.unreadable
             .retain(|path, _| !path.starts_with(directory));
         self.empty.retain(|path| !path.starts_with(directory));
         self.retain(|path| {
             let is_out_of_sight = found.unreadable_at(path).is_some()
                 || path.ancestors().any(|part| found.empty.contains(part));
-            !path.starts_with(directory) || (is_out_of_sight && !found.has(path))
+            !path.starts_with(directory)
+                || (is_out_of_sight && !found.has(path))
+                || broken_clones.contains(path)
         });
         self.worktrees.extend(found.worktrees);
         self.bare_clones.extend(found.bare_clones);

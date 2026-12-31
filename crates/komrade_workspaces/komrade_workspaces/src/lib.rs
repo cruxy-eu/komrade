@@ -81,8 +81,8 @@ pub use panes::{
 };
 pub use title::{WorkspaceTitle, WorkspaceTitleError};
 pub use tree::{
-    Contents, Folder, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
-    TreeSearch,
+    CloneInProject, Contents, Folder, ListedUnreadable, ListedWorkspace, ProjectStatus,
+    ProjectTree, Tree, TreeSearch,
 };
 pub use workspace::{
     Layout, Placement, Unfinished, WORKTREES, Workspace, WorkspaceDir, WorkspaceDirError,

@@ -12,7 +12,7 @@ use crate::directory::FleetDirectory;
 use crate::health::PollingChoice;
 use crate::project_dir::ProjectDir;
 
-/// A clone, or a worktree of one, that the edge found in the directory of a project.
+/// A clone, or a worktree of one, that is in the directory of a project.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct FoundClone {
     /// Where it was found: what says whose it is.
@@ -93,13 +93,6 @@ pub trait ProjectDirs: Send + Sync {
         &self,
         directory: &ProjectDir,
     ) -> impl Future<Output = Result<ProjectDir, ProjectDirsError>> + Send;
-
-    /// Every clone and worktree in `directory`, itself among them, of which `origin` names a repository.
-    /// It looks into no hidden directory and into no checkout, and changes nothing.
-    fn clones_in(
-        &self,
-        directory: &ProjectDir,
-    ) -> impl Future<Output = BTreeSet<FoundClone>> + Send;
 }
 
 /// The workspaces of the projects, which another feature owns.

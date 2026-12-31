@@ -27,7 +27,6 @@ use komrade_workspaces::{
     VacateError,
 };
 
-use crate::checkouts::every_checkout;
 use crate::control::Mounted;
 
 /// Every project of `directory` whose factory has its hub on this machine, with its directory here.
@@ -534,15 +533,16 @@ fn places_of(
     own.into_iter().chain(of_others).collect()
 }
 
-/// Every clone and worktree in `tree` whose `origin` names a repository, as the fleet is told of them.
-pub(crate) fn clones_in(tree: &Tree) -> BTreeSet<FoundClone> {
-    let found = every_checkout(tree).filter_map(|found| {
-        Some(FoundClone {
-            path: found.path.clone(),
-            repository: found.repository()?.clone(),
-        })
+/// The clones in `tree`, as the fleet is told of them.
+pub(crate) fn clones_in(tree: &Tree) -> BTreeMap<ProjectName, BTreeSet<FoundClone>> {
+    let of_each = tree.clones.iter().map(|(project, clones)| {
+        let clones = clones.iter().map(|clone| FoundClone {
+            path: clone.path.clone(),
+            repository: clone.repository.clone(),
+        });
+        (project.clone(), clones.collect())
     });
-    found.collect()
+    of_each.collect()
 }
 
 /// Whose each directory in `tree` is on this machine: a workspace's, or nobody's where a worktree is no workspace yet,

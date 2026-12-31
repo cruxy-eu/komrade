@@ -18,9 +18,10 @@ use crate::gone::{Gone, Keeping};
 use crate::request::Ticket;
 use crate::review::Output;
 use crate::review_log::{
-    Caller, Changed, CommentError, CommentId, EndError, FileHash, FinishError, FinishedReview,
-    LastVerdict, NamedThread, NewComment, OnThePlace, PlacedAt, Places, ReviewId, ReviewLog,
-    ReviewText, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend, Verdict,
+    Caller, Changed, CommentError, CommentId, DiffAtHead, EndError, FileHash, FinishError,
+    FinishedReview, LastVerdict, NamedThread, NewComment, OnThePlace, PlacedAt, Places, ReviewId,
+    ReviewLog, ReviewText, Sending, SendingEnded, Sits, TakeError, Thread, ThreadId, ToSend,
+    Verdict,
 };
 use crate::stamp::{Says, Words};
 use crate::vocabulary::{CommitId, DiffState, Timestamp};
@@ -210,6 +211,10 @@ pub(crate) enum WithoutFiles<'a> {
     Waits {
         head: &'a CommitId,
     },
+    /// The diff of this head is too large to show, for as long as the change is at it. What needs a place in it is refused.
+    TooLarge {
+        head: &'a CommitId,
+    },
     Refused,
 }
 
@@ -239,11 +244,11 @@ pub(crate) struct About<'a> {
 }
 
 impl About<'_> {
-    /// The commit that the change is at, whose files review holds or waits for.
+    /// The commit that the change is at, when review holds its files, waits for them, or knows that its diff is too large.
     fn now_at(&self) -> Option<&CommitId> {
         match (self.files, self.without_files) {
             (Some(files), _) => Some(&files.range.head),
-            (None, WithoutFiles::Waits { head }) => Some(head),
+            (None, WithoutFiles::Waits { head } | WithoutFiles::TooLarge { head }) => Some(head),
             (None, WithoutFiles::Refused) => None,
         }
     }
@@ -1275,11 +1280,20 @@ impl Draft {
             // It takes nothing, so it needs no file either.
             return Ok(Next::Now);
         }
+        if matches!(request, DraftRequest::TakeCommentsToSend { .. })
+            && matches!(about.without_files, WithoutFiles::TooLarge { .. })
+        {
+            // Each comment has the code that it was written on, and no wait gives it a place.
+            return Ok(Next::Now);
+        }
         let wanted = match (self.files_for(request, about), about.without_files) {
             (Err(DraftError::NoFiles { .. }), WithoutFiles::Waits { .. }) => {
                 return Ok(Next::Later);
             }
-            (wanted, WithoutFiles::Waits { .. } | WithoutFiles::Refused) => wanted?,
+            (
+                wanted,
+                WithoutFiles::Waits { .. } | WithoutFiles::TooLarge { .. } | WithoutFiles::Refused,
+            ) => wanted?,
         };
         let Some(files) = about.files else {
             return Ok(Next::Now);
@@ -1435,11 +1449,18 @@ impl Draft {
                     let error = TakeError::NothingToSend;
                     return Err(DraftError::NotTaken { error });
                 };
+                let (head, diff) = match about.without_files {
+                    WithoutFiles::TooLarge { head } => (head, DiffAtHead::TooLarge),
+                    WithoutFiles::Waits { .. } | WithoutFiles::Refused => {
+                        (&files?.range.head, DiffAtHead::Read)
+                    }
+                };
                 let send = ToSend {
                     request,
                     to,
                     title: about.title.clone(),
-                    head: files?.range.head.clone(),
+                    head: head.clone(),
+                    diff,
                     placed_at: about.placed_at(),
                     most: about.longest_message,
                 };

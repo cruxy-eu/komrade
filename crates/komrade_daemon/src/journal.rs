@@ -209,6 +209,8 @@ fn of_review(event: &ReviewEvent) -> Option<Happened> {
         ReviewEvent::ForgeStatusChanged { .. } => None,
         // A fetch into review's own clone.
         ReviewEvent::HeadFetched { .. } => None,
+        // Said when I look at a change.
+        ReviewEvent::HeadCounted { .. } => None,
         // Said each time I look at a change.
         ReviewEvent::ChangeRead { .. } | ReviewEvent::ChangeMarkedUnread { .. } => None,
         ReviewEvent::ChangeReviewed {

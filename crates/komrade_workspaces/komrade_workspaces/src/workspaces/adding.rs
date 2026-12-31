@@ -181,7 +181,8 @@ impl Workspaces {
         }
         let of_project = self.repositories_of(&address.project, project);
         match workspace.can_join(repository) {
-            // One of another project is refused for that, whatever it is called.
+            // Both are asked for the project: one of another project is refused for that, also when its name is taken.
+            // A workspace that takes no repository at all says that first.
             Ok(())
             | Err(JoinError::DoesNotFit {
                 error: WorkspaceError::SameDirectory { .. },

@@ -407,6 +407,20 @@ impl Workspace {
         self.parts.archived_at.is_none() || self.parts.unfinished.is_some()
     }
 
+    /// The branches of `repository` that are its own: those of its stack. One that was archived has let go of them.
+    pub fn branches_held(&self, repository: &Repository) -> &[BranchName] {
+        let mut stacks = self.parts.repositories.iter();
+        match stacks.find(|it| &it.repository == repository) {
+            Some(stack) if self.may_have_worktrees() => &stack.branches,
+            _ => &[],
+        }
+    }
+
+    /// Whether `branch` of `repository` is [its own](Self::branches_held).
+    pub fn holds(&self, repository: &Repository, branch: &BranchName) -> bool {
+        self.branches_held(repository).contains(branch)
+    }
+
     /// Whether its directory holds a worktree for each of its repositories, and is none itself.
     pub fn has_directory_above(&self) -> bool {
         self.parts.layout == Layout::HoldsWorktrees
