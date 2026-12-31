@@ -4884,6 +4884,44 @@ fn a_worktree_that_i_agreed_to_lose_and_that_is_gone_is_new_because_i_did_not_ag
 }
 
 #[test]
+fn a_worktree_that_was_not_found_is_forgotten_and_nothing_is_said_to_be_lost() {
+    let not_found = || {
+        holds_these(ToGiveUp {
+            not_found: vec![Unknown {
+                path: "/work/platform/0.19/links/gizmos".into(),
+                reason: "nothing is there".to_owned(),
+            }],
+            ..ToGiveUp::default()
+        })
+    };
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, not_found());
+
+    let question = inbox.question().expect("it asks");
+    assert_eq!(question.asks, "Remove platform/0.19/links all the same?");
+    assert_eq!(question.says[0], "It did not end yet.");
+    assert_eq!(
+        question.loses.as_deref(),
+        Some("What Komrade forgets, at 1 path")
+    );
+    assert_eq!(
+        question.holds[0].what,
+        "Was not found, and is forgotten: nothing is there"
+    );
+    assert_eq!(question.answers[1].title, "Remove all the same");
+
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    press(&mut inbox, "escape");
+    let toast = said(came_of_ending(&mut inbox, not_found()));
+    assert_eq!(
+        toast.reason,
+        "A worktree in it was not found. Ask for it again to see more."
+    );
+}
+
+#[test]
 fn files_without_their_git_stay_and_the_question_says_so() {
     let mut inbox = holding_links_with_a_session();
     let gizmos = "/work/platform/0.19/links/gizmos";
