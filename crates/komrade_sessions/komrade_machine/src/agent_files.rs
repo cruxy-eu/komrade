@@ -53,6 +53,9 @@ impl AgentRuns {
     /// What another process [handed](Self::into_input) to this one. The agent runs until this is dropped.
     pub fn from_input() -> Self {
         let input = std::io::stdin().as_fd().try_clone_to_owned();
+        let input = input.inspect_err(|error| {
+            tracing::warn!(%error, "the agent counts as running until this process is gone");
+        });
         Self {
             lock: input.ok().map(File::from),
         }
