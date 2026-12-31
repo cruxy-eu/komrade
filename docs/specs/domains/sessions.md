@@ -374,6 +374,9 @@ Those that are built are described in [the control plane](../architecture/contro
   The session stays with its shell, and the refusal, `command-not-started`, says which session that is and why.
   So it is after ten seconds with a shell that never reads each key, such as `dash`, which has no line editor.
   So it is too when my shell is started by another one that waits for it, as `fish` at the end of a `.bashrc`, unless it is started with `exec`.
+- **A start that tmux does not answer in time is not known, and never "not started".**
+  The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all, and then with my shell alone.
+  Nobody starts another one by themselves, because there could be two.
 - **`start-session-with-agent` takes an agent in place of a command**: its CLI, a model, and what it is told first.
   How that reaches the agent is in [starting an agent](../architecture/agents.md#starting-an-agent).
   A session with an agent and no name is called after its CLI, `claude`.

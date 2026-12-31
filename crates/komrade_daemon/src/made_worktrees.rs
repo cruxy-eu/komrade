@@ -45,11 +45,9 @@ impl<C: Context> WorktreeForSession<C> {
     }
 
     /// Starts the session in it, or says why it did not start.
-    pub(crate) async fn start(self, asked_by: AskedBy) -> Result<SessionId, String> {
+    pub(crate) async fn start(self, asked_by: AskedBy) -> Result<SessionId, StartSessionError> {
         let started = self.client.start_in_worktree(self.made, asked_by).await;
-        started
-            .map(|started| started.session.id)
-            .map_err(|error| error.to_string())
+        started.map(|started| started.session.id)
     }
 }
 

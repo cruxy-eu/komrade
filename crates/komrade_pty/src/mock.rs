@@ -94,6 +94,8 @@ struct Inner {
     not_listed: Option<String>,
     windows: HashMap<PtyName, Vec<PtyWindow>>,
     screens: HashMap<PtyName, String>,
+    /// Why it is not known whether any session started, when it is not.
+    start_not_known: Option<String>,
     /// Why nothing can be typed in a session, when nothing can.
     not_typed: Option<String>,
     /// How often a shell is still starting when something is to be typed in it.
@@ -114,6 +116,16 @@ impl Inner {
     fn is_listed(&self) -> Result<(), ConnectError> {
         if let Some(reason) = self.not_listed.clone() {
             bail!(ConnectError::NotListed { reason });
+        }
+        Ok(())
+    }
+
+    fn says_whether_it_started(&self, name: &PtyName) -> Result<(), SpawnError> {
+        if let Some(reason) = self.start_not_known.clone() {
+            bail!(SpawnError::NotKnown {
+                name: name.clone(),
+                reason,
+            });
         }
         Ok(())
     }
@@ -169,6 +181,12 @@ impl MockPtyBackend {
     /// Configure spawn to fail for a given session name.
     pub fn with_spawn_error(self, name: impl Into<PtyName>) -> Self {
         self.inner.lock().unwrap().spawn_errors.insert(name.into());
+        self
+    }
+
+    /// Have it not be known whether any session started, because of `reason`.
+    pub fn with_start_not_known(self, reason: &str) -> Self {
+        self.inner.lock().unwrap().start_not_known = Some(reason.to_owned());
         self
     }
 
@@ -328,6 +346,7 @@ impl PtyBackend for MockPtyBackend {
         if inner.spawn_errors.contains(name) {
             bail!(SpawnError::Failed(cmd.to_string()));
         }
+        inner.says_whether_it_started(name)?;
         inner.alive.insert(name.clone());
         inner.dirs.insert(cwd.to_path_buf(), name.clone());
         inner.started.insert(name.clone());
@@ -344,6 +363,7 @@ impl PtyBackend for MockPtyBackend {
         if inner.spawn_errors.contains(name) {
             bail!(SpawnError::ShellFailed(name.clone()));
         }
+        inner.says_whether_it_started(name)?;
         inner.alive.insert(name.clone());
         inner.dirs.insert(cwd.to_path_buf(), name.clone());
         inner.started.insert(name.clone());

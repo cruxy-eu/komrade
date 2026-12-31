@@ -588,6 +588,10 @@ fn every_other_error_is_named_by_its_error_key_and_says_what_it_is_about() {
         json!({ "error": "not-started", "reason": "no server" }),
     );
     is_written_as(
+        StartSessionError::NotKnown { reason: reason() },
+        json!({ "error": "not-known", "reason": "no server" }),
+    );
+    is_written_as(
         StartSessionError::CommandNotStarted {
             id: SessionId::from("a1b2c3d4"),
             reason: reason(),

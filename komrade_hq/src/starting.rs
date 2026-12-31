@@ -240,6 +240,9 @@ impl Starting {
                     reason,
                 }
             }
+            Ok(Err(StartSessionError::NotKnown { reason })) => {
+                StartAnswer::Failed(Failure::NotKnown { reason })
+            }
             Ok(Err(refused)) => StartAnswer::Failed(refused_with(&refused)),
             Err(error) => StartAnswer::Failed(failure(&error, &self.socket, what)),
         }
@@ -304,7 +307,10 @@ fn not_started(
             session: id,
             reason,
         },
-        refused => Outcome::SessionNotStarted {
+        StartSessionError::NotKnown { reason } => Outcome::SessionNotAnswered { workspace, reason },
+        refused @ (StartSessionError::DirectoryUnusable { .. }
+        | StartSessionError::WorktreeNotMade { .. }
+        | StartSessionError::NotStarted { .. }) => Outcome::SessionNotStarted {
             workspace,
             directory,
             reason: refused.to_string(),
@@ -591,6 +597,15 @@ mod tests {
                 directory: Some(directory.into()),
                 reason: said,
             }
+        );
+        let not_known = StartSessionError::NotKnown { reason: reason() };
+        assert_eq!(
+            outcome_of(failed(not_known)).await,
+            Outcome::SessionNotAnswered {
+                workspace: address(),
+                reason: reason(),
+            },
+            "starting it again could make two"
         );
         let without_agent = StartSessionError::AgentNotStarted {
             id: id(),

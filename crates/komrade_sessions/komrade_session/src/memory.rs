@@ -363,7 +363,7 @@ impl Terminals for MemoryTerminals {
         let mut state = self.state();
         state.calls.push(TerminalCall::Start(start.clone()));
         if state.live.contains_key(&start.name) {
-            return Err(StartTerminalError {
+            return Err(StartTerminalError::NotStarted {
                 name: start.name.clone(),
                 reason: "a terminal of that name is alive".to_owned(),
             });

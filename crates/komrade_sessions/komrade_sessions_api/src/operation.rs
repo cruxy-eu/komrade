@@ -329,6 +329,10 @@ pub enum StartSessionError {
     /// Its tmux session could not be started, or the session could not be kept.
     #[error("the session did not start: {reason}")]
     NotStarted { reason: String },
+    /// tmux did not say in time whether it started its tmux session. The session is kept, and is on the list. When it
+    /// started, my shell runs in it alone, without the command or the agent that I asked for.
+    #[error("whether the session started is not known: {reason}")]
+    NotKnown { reason: String },
     /// The session `id` is there with my shell in it, and its command was not typed there.
     #[error("the session runs, and its command was not started: {reason}")]
     CommandNotStarted { id: SessionId, reason: String },

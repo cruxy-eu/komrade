@@ -533,6 +533,9 @@ pub enum StartSessionError {
     NotSaved { reason: String },
     #[error("the terminal `{name}` could not be started: {reason}")]
     NotStarted { name: TerminalName, reason: String },
+    /// It may run. The session is kept, so it is on the list with its terminal when that is there.
+    #[error("whether the terminal `{name}` started is not known: {reason}")]
+    NotKnown { name: TerminalName, reason: String },
     #[error("the terminal `{name}` could not be shown: {reason}")]
     NotShown { name: TerminalName, reason: String },
 }
@@ -822,7 +825,11 @@ impl Sessions {
                 self.carried(ticket, Done::Removed, result.map_err(|e| e.reason))
             }
             Input::Started { ticket, result } => {
-                self.carried(ticket, Done::Started, result.map_err(|e| e.reason))
+                let result = result.map_err(|error| match error {
+                    StartTerminalError::NotStarted { reason, .. } => NotCarried::Failed { reason },
+                    StartTerminalError::NotKnown { reason, .. } => NotCarried::NotKnown { reason },
+                });
+                self.went(ticket, Done::Started, result)
             }
             Input::Shown { ticket, result } => {
                 self.carried(ticket, Done::Shown, result.map_err(|e| e.to_string()))
@@ -1817,6 +1824,12 @@ impl Sessions {
 
     /// How the current step of the request of `ticket` went.
     fn carried(&mut self, ticket: Ticket, done: Done, result: Result<(), String>) -> Vec<Output> {
+        let result = result.map_err(|reason| NotCarried::Failed { reason });
+        self.went(ticket, done, result)
+    }
+
+    /// The same, of a step of which that may not be known.
+    fn went(&mut self, ticket: Ticket, done: Done, result: Result<(), NotCarried>) -> Vec<Output> {
         let Some(pending) = self.pending.get_mut(&ticket) else {
             return vec![Output::Unexpected { ticket }];
         };
@@ -1838,21 +1851,22 @@ impl Sessions {
                 }
                 self.advance(ticket)
             }
-            Err(reason) if let Step::SavePlace { session, .. } = &step => {
+            Err(why) if let Step::SavePlace { session, .. } = &step => {
                 if let About::KeepPlaces { not_kept, .. } = &mut pending.about {
                     let session = session.clone();
+                    let reason = why.into_reason();
                     not_kept.push(PlaceNotKept { session, reason });
                 }
                 self.advance(ticket)
             }
-            Err(reason) => match pending.undo(&step, reason) {
+            Err(why) => match pending.undo(&step, why) {
                 Undo::Steps => self.advance(ticket),
-                Undo::Nothing { reason } => {
+                Undo::Nothing { why } => {
                     let pending = self
                         .pending
                         .remove(&ticket)
                         .expect("the request is pending");
-                    pending.about.failed(ticket, &step, reason)
+                    pending.about.failed(ticket, &step, why)
                 }
             },
         }
@@ -1924,8 +1938,29 @@ fn numbered(name: &SessionName, number: u32) -> SessionName {
 enum Undo {
     /// The steps that take back what was done, which are its steps now.
     Steps,
-    /// Nothing: it failed with `reason`.
-    Nothing { reason: String },
+    /// Nothing, and `why` it failed.
+    Nothing { why: NotCarried },
+}
+
+/// Why a step is not known to be done.
+enum NotCarried {
+    Failed {
+        reason: String,
+    },
+    /// It may be done.
+    NotKnown {
+        reason: String,
+    },
+}
+
+impl NotCarried {
+    /// The reason alone, for who does not tell the two apart.
+    fn into_reason(self) -> String {
+        match self {
+            Self::Failed { reason } => reason,
+            Self::NotKnown { reason } => format!("whether it did is not known: {reason}"),
+        }
+    }
 }
 
 /// Which input came back.
@@ -1948,9 +1983,9 @@ impl Pending {
         }
     }
 
-    /// Takes back what was done before `step` failed with `reason`, when that leaves a terminal without its record:
+    /// Takes back what was done before `step` failed, when that leaves a terminal without its record:
     /// a rename leaves one with a name that no record has.
-    fn undo(&mut self, step: &Step, reason: String) -> Undo {
+    fn undo(&mut self, step: &Step, why: NotCarried) -> Undo {
         match (&self.about, step) {
             (About::Rename { session, from }, Step::Save(_)) if session.terminal() != *from => {
                 self.steps = VecDeque::from([Step::Rename {
@@ -1960,11 +1995,11 @@ impl Pending {
                 }]);
                 self.about = About::RenameUndone {
                     id: session.id.clone(),
-                    reason,
+                    reason: why.into_reason(),
                 };
                 Undo::Steps
             }
-            _ => Undo::Nothing { reason },
+            _ => Undo::Nothing { why },
         }
     }
 }
@@ -2090,9 +2125,17 @@ impl About {
         }
     }
 
-    /// What is said when `step` failed with `reason`: the answer, after the sessions that ended before it.
-    fn failed(self, ticket: Ticket, step: &Step, reason: String) -> Vec<Output> {
+    /// What is said when `step` failed: the answer, after the sessions that ended before it.
+    fn failed(self, ticket: Ticket, step: &Step, why: NotCarried) -> Vec<Output> {
         let answer = |answer| Output::Answer { ticket, answer };
+        let reason = match (&self, why) {
+            (About::Start(Addressed { session, .. }), NotCarried::NotKnown { reason }) => {
+                let name = session.terminal();
+                let not_known = StartSessionError::NotKnown { name, reason };
+                return vec![answer(Answer::Started(Err(not_known)))];
+            }
+            (_, why) => why.into_reason(),
+        };
         match (self, step) {
             (About::Open { .. }, Step::Show(name, how)) => {
                 vec![answer(Answer::Opened(Err(OpenSessionError::NotShown {

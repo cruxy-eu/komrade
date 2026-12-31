@@ -15,14 +15,16 @@ use komrade_machine::{
     Caller, Client, Context, EndAllOpts, EndSessionError, KeptSession, Lobby, OpenSessionError,
     OpenSessionOutput, OpenShellError, OpenTerminalError, PruneSessionsError, RenameSessionError,
     RunningSession, SetMainSessionError, ShowIn, StartInDirectoryError, StartInDirectoryOpts,
+    StartSessionError,
 };
 use komrade_session::{
     AgentIs, AttachEnd, AttachTerminalError, AttachedTerminal as _, EndSessionError as EndRefusal,
     ForgetSessionsError, FromTerminal, KnownMains, OpenSessionError as Refusal,
     OpenShellError as ShellRefusal, OpenTerminalError as TerminalRefusal, OpenedShell, Place,
     ReadTerminalError, RenameSessionError as RenameRefusal, SeatName, Session, SessionStore as _,
-    SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing, StartedBy,
-    TerminalName, TerminalSize, TerminalState, TokenKey, proven_by,
+    SessionStoreError, Sessions, SetMainSessionError as MainRefusal, Sizing,
+    StartSessionError as StartRefusal, StartedBy, TerminalName, TerminalSize, TerminalState,
+    TokenKey, proven_by,
 };
 use komrade_sessions_api::{self as api, Opened};
 use komrade_sessions_server::{
@@ -496,6 +498,9 @@ impl<C: Context + Send + Sync + 'static, K: Checkouts + 'static> MachineSessions
                     StartInDirectoryError::DirectoryUnusable { directory, reason } => {
                         api::StartSessionError::DirectoryUnusable { directory, reason }
                     }
+                    StartInDirectoryError::Refused {
+                        error: StartRefusal::NotKnown { reason, .. },
+                    } => api::StartSessionError::NotKnown { reason },
                     other => not_started(other.to_string()),
                 })?;
                 // The shell may take seconds to start, and other sessions change meanwhile.
@@ -994,14 +999,23 @@ where
             readable.map_err(|error| not_started(error.reason))?;
             let worktree = made.make(start)?;
             let directory = worktree.directory().to_path_buf();
-            let not_started = |reason| {
+            let and_where = |reason: String| {
                 let directory = directory.display();
-                not_started(format!(
-                    "{reason}. The worktree that was made for it is at `{directory}`"
-                ))
+                format!("{reason}. The worktree that was made for it is at `{directory}`")
             };
+            let not_started = |reason| not_started(and_where(reason));
             let _changing = in_turn().await.map_err(not_started)?;
-            let id = worktree.start(asked_by).await.map_err(not_started)?;
+            let id = worktree
+                .start(asked_by)
+                .await
+                .map_err(|error| match error {
+                    StartSessionError::Refused {
+                        error: StartRefusal::NotKnown { reason, .. },
+                    } => api::StartSessionError::NotKnown {
+                        reason: and_where(reason),
+                    },
+                    other => not_started(other.to_string()),
+                })?;
             let now = client.sessions_now().await;
             let now = now.map_err(|error| not_started(error.reason))?;
             let started = now.records().iter().find(|session| session.id == id);
@@ -3300,6 +3314,33 @@ pub(crate) mod tests {
         assert_eq!(sessions.agent_runs(id.clone()).await, AgentRuns::Yes);
         drop((expected, running));
         assert_eq!(sessions.agent_runs(id).await, AgentRuns::No);
+    }
+
+    #[tokio::test]
+    async fn a_start_that_tmux_does_not_answer_is_not_known_and_the_session_is_on_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let hangs = MockPtyBackend::new().with_start_not_known("tmux hangs");
+        let sessions = machine(&dir, hangs).await.starting_agents_with("komrade");
+        let one = dir.path().join("one");
+
+        let before = sessions.list().await.unwrap().sessions.len();
+        let start = api::StartSession {
+            directory: one.clone(),
+            place: None,
+            name: None,
+            prompt: None,
+            command: None,
+        };
+        let shell = sessions.start(AskedBy::Me, start).await;
+        let agent = with_an_agent(one, "fix it");
+        let agent = sessions.start_with_agent(AskedBy::Me, agent).await;
+
+        let reason = "tmux hangs".to_owned();
+        let not_known = Err(api::StartSessionError::NotKnown { reason });
+        assert_eq!(shell, not_known);
+        assert_eq!(agent, not_known);
+        let list = sessions.list().await.unwrap().sessions;
+        assert_eq!(list.len(), before + 2);
     }
 
     #[tokio::test]

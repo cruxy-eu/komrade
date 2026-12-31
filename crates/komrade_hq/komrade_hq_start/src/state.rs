@@ -188,8 +188,8 @@ pub enum Outcome {
         directory: Option<PathBuf>,
         reason: String,
     },
-    /// The workspace is made, and the daemon did not say whether the session started that I asked for once more. Another
-    /// one is not started, as there would be two.
+    /// The workspace is made, and whether its session started is not known: tmux did not say so in time, or the daemon did
+    /// not when I asked for it once more. Another one is not started, as there would be two.
     SessionNotAnswered {
         workspace: WorkspaceAddress,
         reason: String,

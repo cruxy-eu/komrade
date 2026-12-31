@@ -450,7 +450,13 @@ pub fn not_started(refused: &StartSessionError) -> CmdError {
         StartSessionError::AgentNotStarted { .. } => {
             format!("{refused}. {}", AgentCli::Claude.by_hand())
         }
-        _ => refused.to_string(),
+        StartSessionError::NotKnown { .. } => {
+            format!("{refused}. Look with `komrade session list` before you start another.")
+        }
+        StartSessionError::DirectoryUnusable { .. }
+        | StartSessionError::WorktreeNotMade { .. }
+        | StartSessionError::NotStarted { .. }
+        | StartSessionError::CommandNotStarted { .. } => refused.to_string(),
     })
 }
 

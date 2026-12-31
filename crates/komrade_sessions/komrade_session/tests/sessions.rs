@@ -586,7 +586,7 @@ fn a_session_whose_terminal_does_not_start_stays_kept_and_says_so() {
     let outputs = sessions.handle(
         Input::Started {
             ticket: TICKET,
-            result: Err(StartTerminalError {
+            result: Err(StartTerminalError::NotStarted {
                 name: name("fix-login"),
                 reason: "no server".to_owned(),
             }),
@@ -603,6 +603,31 @@ fn a_session_whose_terminal_does_not_start_stays_kept_and_says_so() {
             }
         )))]
     );
+    assert_eq!(sessions.records().len(), 1);
+}
+
+#[test]
+fn a_session_whose_terminal_may_have_started_stays_kept_and_says_that_it_is_not_known() {
+    let mut sessions = sessions(&[], &[], &[]);
+    ask(
+        &mut sessions,
+        Request::Start(Box::new(start("/work/fix-login"))),
+    );
+    saved(&mut sessions);
+    let reason = || "tmux hangs".to_owned();
+
+    let result = Err(StartTerminalError::NotKnown {
+        name: name("fix-login"),
+        reason: reason(),
+    });
+    let ticket = TICKET;
+    let outputs = sessions.handle(Input::Started { ticket, result }, now());
+
+    let not_known = StartSessionError::NotKnown {
+        name: name("fix-login"),
+        reason: reason(),
+    };
+    assert_eq!(outputs, [answer(Answer::Started(Err(not_known)))]);
     assert_eq!(sessions.records().len(), 1);
 }
 
@@ -1575,7 +1600,7 @@ fn a_shell_that_does_not_start_or_is_not_shown_says_which() {
     let not_started = sessions.handle(
         Input::Started {
             ticket: TICKET,
-            result: Err(komrade_session::StartTerminalError {
+            result: Err(komrade_session::StartTerminalError::NotStarted {
                 name: name("new"),
                 reason: "no server".to_owned(),
             }),
