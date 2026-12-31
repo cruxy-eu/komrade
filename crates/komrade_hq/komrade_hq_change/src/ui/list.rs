@@ -203,7 +203,10 @@ fn stamp(
     let (letter, word) = words::kind(row.kind);
     let quiet = match row.stands {
         RowStands::NotSent | RowStands::HoldsUp | RowStands::Answered => 1.,
-        RowStands::OnItsWay | RowStands::Sent => 0.7,
+        RowStands::OnItsWay
+        | RowStands::Sent
+        | RowStands::ReplyNotSent
+        | RowStands::ReplyOnItsWay => 0.7,
         RowStands::ResolvedByMe | RowStands::ResolvedBy(_) | RowStands::ResolvedItself => 0.5,
     };
     let square = div()
@@ -226,6 +229,8 @@ fn stamp(
             RowStands::NotSent
             | RowStands::OnItsWay
             | RowStands::Sent
+            | RowStands::ReplyNotSent
+            | RowStands::ReplyOnItsWay
             | RowStands::ResolvedByMe
             | RowStands::ResolvedBy(_)
             | RowStands::ResolvedItself => says.text_color(theme.faint).child(stands),

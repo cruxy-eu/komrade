@@ -293,3 +293,49 @@ fn what_is_open_is_shared_between_frames() {
             .is_some_and(|(one, other)| Arc::ptr_eq(one, other))
     );
 }
+
+#[test]
+fn an_answer_opens_under_the_last_line_that_the_diff_shows_of_its_stamp() {
+    // Set in the whole file: the diff shows its first two lines, and not the three after them.
+    let mut hq = with(&[answered(2, new(lines(6, 5)))]);
+    toggles(&mut hq, 2);
+    let under = |hq: &Desktop| open(hq).map(|it| it.under.row);
+    assert_eq!(under(&hq), Some(5));
+    toggles(&mut hq, 2);
+    hq.clicks(unified(4, 7));
+    hq.key("enter");
+    assert_eq!(under(&hq), Some(5));
+}
+
+#[test]
+fn a_reply_of_mine_says_whether_it_was_sent() {
+    let sent = ReplyStands::Sent { message: None };
+    for (stands, talk, row_says, who) in [
+        (
+            ReplyStands::NotSent,
+            Talk::MineNotSent,
+            "reply not sent",
+            "You, not sent",
+        ),
+        (
+            ReplyStands::OnItsWay,
+            Talk::MineOnItsWay,
+            "reply on its way",
+            "You, on its way",
+        ),
+        (sent, Talk::WithTheAgent, "with the agent", "You"),
+    ] {
+        let mut thread = answered(2, new(lines(5, 1)));
+        let mine = says(103, ReplyBy::Me(stands), "Then do.");
+        thread.thread.replies.push(mine);
+        let mut hq = with(&[thread]);
+        assert_eq!(stamp(&hq, 2), (Strength::Faint, talk));
+        assert_eq!(hq.change.stamps().answered, 0);
+        toggles(&mut hq, 2);
+        let says = &open(&hq).expect("it is open").says;
+        assert_eq!(words::said_by(&says[1].by), who);
+        hq.run(ChangeCommand::InTheList(ListCommand::Toggle));
+        let (stands, _) = row(&hq, 2);
+        assert_eq!(words::stands(&stands).as_deref(), Some(row_says));
+    }
+}

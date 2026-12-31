@@ -5,8 +5,8 @@ use komrade_hq_shell::{
 };
 use komrade_kernel::RepositoryCode;
 use komrade_review_api::{
-    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError, Sits,
-    Span, StampKind, Thread,
+    DraftError, FetchFailure, FileAtHead, MarkSeenError, MarkViewedError, ReadFileError,
+    ReplyStands, Sits, Span, StampKind, Thread,
 };
 use komrade_review_diff::{FileStatus, LineRange, OnlySide};
 
@@ -729,6 +729,8 @@ pub fn stands(stands: &RowStands) -> Option<String> {
         RowStands::OnItsWay => "on its way".to_owned(),
         RowStands::Sent => "with the agent".to_owned(),
         RowStands::Answered => ANSWERED.to_owned(),
+        RowStands::ReplyNotSent => "reply not sent".to_owned(),
+        RowStands::ReplyOnItsWay => "reply on its way".to_owned(),
         RowStands::ResolvedByMe => "by me".to_owned(),
         RowStands::ResolvedBy(Some(session)) => format!("by {session}"),
         RowStands::ResolvedBy(None) => "by an agent".to_owned(),
@@ -789,7 +791,11 @@ pub fn answered(count: usize) -> String {
 /// Who said something under a stamp.
 pub fn said_by(by: &SaidBy) -> String {
     match by {
-        SaidBy::Me => "You".to_owned(),
+        SaidBy::Me(stands) => match stands {
+            ReplyStands::NotSent => "You, not sent".to_owned(),
+            ReplyStands::OnItsWay => "You, on its way".to_owned(),
+            ReplyStands::Sent { .. } => "You".to_owned(),
+        },
         SaidBy::Agent(Some(name)) => name.clone(),
         SaidBy::Agent(None) => "An agent".to_owned(),
         SaidBy::Somebody => "Somebody".to_owned(),

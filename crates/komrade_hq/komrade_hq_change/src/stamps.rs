@@ -341,9 +341,10 @@ impl StampView {
             strength: match (&it.thread.stands, talk) {
                 (Stands::Resolved { .. }, _) => return None,
                 (Stands::NotSent, _) | (_, Talk::WaitsForMe) => Strength::Full,
-                (Stands::OnItsWay | Stands::Sent { .. }, Talk::Nothing | Talk::WithTheAgent) => {
-                    Strength::Faint
-                }
+                (
+                    Stands::OnItsWay | Stands::Sent { .. },
+                    Talk::Nothing | Talk::MineNotSent | Talk::MineOnItsWay | Talk::WithTheAgent,
+                ) => Strength::Faint,
             },
             talk,
         })
@@ -441,7 +442,10 @@ where
     let stamps = stamps.into_iter();
     let on_the_line = stamps.filter(|it| it.covers == Covers::TheLine);
     on_the_line.min_by_key(|it| match (it.stamp.strength, it.stamp.talk) {
-        (Strength::Full, Talk::Nothing | Talk::WithTheAgent) => 0,
+        (
+            Strength::Full,
+            Talk::Nothing | Talk::MineNotSent | Talk::MineOnItsWay | Talk::WithTheAgent,
+        ) => 0,
         (Strength::Full, Talk::WaitsForMe) => 1,
         (Strength::Faint, _) => 2,
     })

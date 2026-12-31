@@ -310,7 +310,7 @@ pub(super) fn all_files(
     };
     let count = drawing.rows.count(all.rows());
     let list = to_its_axis(uniform_list("every-file", count, rows)).track_scroll(scroll);
-    let list = with_the_answer(list, drawing);
+    let list = with_the_answer(list, drawing, run);
     let list = match words {
         Some(words) => list.with_decoration(words),
         None => list,
@@ -864,26 +864,26 @@ fn code(
     let path = diff.head.path_in_repository.clone();
     let lines = painted.lines();
     let drawn_with = Rc::clone(drawing);
-    let run = Rc::clone(run);
+    let run_in_a_row = Rc::clone(run);
     let count = drawing.rows.count(lines.len());
     let list = uniform_list("code", count, move |range, _, _| {
         let stamps = OnFile::of(&drawn_with.stamps, drawn_with.change.as_ref(), &path);
         range
             .map(|at| match (drawn_with.rows.shows(at), layout) {
-                (Drawn::GapUnder(row), _) => in_the_gap(row, &drawn_with, &run),
+                (Drawn::GapUnder(row), _) => in_the_gap(row, &drawn_with, &run_in_a_row),
                 (Drawn::Code(at), Layout::Unified) => {
-                    in_one_column(&lines[at], at, gutter, &stamps, &drawn_with, &run)
+                    in_one_column(&lines[at], at, gutter, &stamps, &drawn_with, &run_in_a_row)
                         .into_any_element()
                 }
                 (Drawn::Code(at), Layout::Split) => {
-                    in_two_columns(&lines[at], at, gutter, &stamps, &drawn_with, &run)
+                    in_two_columns(&lines[at], at, gutter, &stamps, &drawn_with, &run_in_a_row)
                         .into_any_element()
                 }
             })
             .collect()
     });
     let list = to_its_axis(list).track_scroll(scroll);
-    let list = with_the_answer(list, drawing);
+    let list = with_the_answer(list, drawing, run);
     let list = match words {
         Some(words) => list.with_decoration(words),
         None => list,
@@ -904,11 +904,12 @@ fn to_its_axis(mut list: UniformList) -> UniformList {
 }
 
 /// `list`, the rows of the code, with the open answer in the room that they have for it.
-fn with_the_answer(list: UniformList, drawing: &Drawing) -> UniformList {
+fn with_the_answer(list: UniformList, drawing: &Rc<Drawing>, run: &Run) -> UniformList {
     match &drawing.open {
         Some(open) => list.with_decoration(InTheGap {
             open: open.clone(),
-            rows: drawing.rows,
+            drawing: Rc::clone(drawing),
+            run: Rc::clone(run),
         }),
         None => list,
     }
@@ -916,7 +917,9 @@ fn with_the_answer(list: UniformList, drawing: &Drawing) -> UniformList {
 
 /// A row of the room under the row `row` of the code. The answer is drawn over it, and a selection runs over both.
 fn in_the_gap(row: usize, drawing: &Drawing, run: &Run) -> AnyElement {
-    follows_the_mouse(line(drawing), row, Vec::new(), drawing, run).into_any_element()
+    line(drawing)
+        .on_mouse_move(dragged_under(row, drawing, run))
+        .into_any_element()
 }
 
 fn line(drawing: &Drawing) -> Div {
@@ -1321,6 +1324,30 @@ fn dragged(
     drawing: &Drawing,
     run: &Run,
 ) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
+    let column = move |side, at| {
+        let mut texts = texts.iter();
+        let text = texts.find(|text| text.side == side);
+        text.map_or(0, |text| text.column_at(at))
+    };
+    drags_to(row, column, drawing, run)
+}
+
+/// The same over the room under the row `row`: that is the end of its line, so a drag from above has all of it and one
+/// from below has nothing of it.
+pub(super) fn dragged_under(
+    row: usize,
+    drawing: &Drawing,
+    run: &Run,
+) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
+    drags_to(row, |_, _| usize::MAX, drawing, run)
+}
+
+fn drags_to(
+    row: usize,
+    column: impl Fn(Side, Point<Pixels>) -> usize + 'static,
+    drawing: &Drawing,
+    run: &Run,
+) -> impl Fn(&MouseMoveEvent, &mut Window, &mut App) + 'static {
     let selection = drawing.selection;
     let dragging = drawing.dragging();
     let mouse = Rc::clone(&drawing.mouse);
@@ -1337,10 +1364,7 @@ fn dragged(
             return;
         }
         let side = selection.side();
-        let column = texts
-            .iter()
-            .find(|text| text.side == side)
-            .map_or(0, |text| text.column_at(event.position));
+        let column = column(side, event.position);
         let to = CodePoint { row, side, column };
         if mouse.dragged_to.get() != Some(to) {
             mouse.dragged_to.set(Some(to));
@@ -1350,7 +1374,7 @@ fn dragged(
 }
 
 /// What letting go of the mouse over the code does: it ends the drag of the selection.
-fn release(
+pub(super) fn release(
     drawing: &Drawing,
     run: &Run,
 ) -> impl Fn(&gpui::MouseUpEvent, &mut Window, &mut App) + 'static {

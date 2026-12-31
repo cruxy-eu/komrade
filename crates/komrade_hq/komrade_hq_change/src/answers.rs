@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::SessionId;
-use komrade_review_api::{ItemText, Place, Reply, ReplyBy, Stands, Thread, Timestamp};
+use komrade_review_api::{ItemText, Place, Reply, ReplyBy, ReplyStands, Stands, Thread, Timestamp};
 use komrade_review_diff::Layout;
 
 use crate::all_files::HEAD_ROWS;
@@ -38,7 +38,11 @@ pub enum Talk {
     Nothing,
     /// An agent had the last word.
     WaitsForMe,
-    /// I had it.
+    /// I had it, and it was not sent.
+    MineNotSent,
+    /// I had it, and it is being sent.
+    MineOnItsWay,
+    /// I had it, and the agent has it.
     WithTheAgent,
 }
 
@@ -51,7 +55,11 @@ impl Talk {
         match thread.replies.last().map(|reply| &reply.by) {
             None => Self::Nothing,
             Some(ReplyBy::Session { .. } | ReplyBy::Unknown) => Self::WaitsForMe,
-            Some(ReplyBy::Me(_)) => Self::WithTheAgent,
+            Some(ReplyBy::Me(stands)) => match stands {
+                ReplyStands::NotSent => Self::MineNotSent,
+                ReplyStands::OnItsWay => Self::MineOnItsWay,
+                ReplyStands::Sent { .. } => Self::WithTheAgent,
+            },
         }
     }
 
@@ -59,7 +67,7 @@ impl Talk {
     pub fn is_there(self) -> bool {
         match self {
             Self::Nothing => false,
-            Self::WaitsForMe | Self::WithTheAgent => true,
+            Self::WaitsForMe | Self::MineNotSent | Self::MineOnItsWay | Self::WithTheAgent => true,
         }
     }
 }
@@ -80,7 +88,7 @@ pub struct OpenAnswer {
 /// Where an open answer is in the code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnderTheLine {
-    /// The last row that its stamp is on.
+    /// The last row that the code shows of what its stamp is on.
     pub row: usize,
     /// The side of the code that its words are on.
     pub side: Side,
@@ -100,7 +108,8 @@ pub struct Said {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaidBy {
-    Me,
+    /// Me, and how that stands.
+    Me(ReplyStands),
     /// The name of the agent, while its session is known.
     Agent(Option<String>),
     /// Somebody that this app does not know.
@@ -117,8 +126,8 @@ struct MadeOf {
 }
 
 impl OpenAnswer {
-    /// What is open under `stamp`, which is of `thread`, in the code of `files`. None when that code does not have its
-    /// lines. `before` is the one that was open last.
+    /// What is open under `stamp`, which is of `thread`, in the code of `files`. None when that code does not show any
+    /// of its lines. `before` is the one that was open last.
     pub(crate) fn of(
         files: &FilesView,
         thread: &Thread,
@@ -146,7 +155,7 @@ impl OpenAnswer {
         let says = thread.replies.iter().map(|reply| Said {
             number: reply.number,
             by: match &reply.by {
-                ReplyBy::Me(_) => SaidBy::Me,
+                ReplyBy::Me(stands) => SaidBy::Me(stands.clone()),
                 ReplyBy::Session { .. } => SaidBy::Agent(name(&reply.by)),
                 ReplyBy::Unknown => SaidBy::Somebody,
             },
@@ -185,7 +194,7 @@ fn name_of(agents: &Agents, session: &SessionId) -> Option<String> {
     }
 }
 
-/// Where the lines of `place` in the file at `path` of `change` end in the code of `files`, while that shows them.
+/// Where the lines of `place` in the file at `path` of `change` end in the code of `files`: at the last one that it shows.
 pub(crate) fn under_the_line(
     files: &FilesView,
     change: &ChangeRef,
@@ -214,12 +223,15 @@ fn in_a_file(diff: &DiffView, first: usize, place: &Place) -> Option<UnderTheLin
     }
     let last_on = |side: Side, span: Option<komrade_review_api::Span>| {
         let span = span?;
-        let last = span.start + span.count.saturating_sub(1);
-        let mut lines = diff.lines().enumerate();
-        lines.find_map(|(line, row)| {
-            let is_it = side.of(row?).is_some_and(|cell| cell.number == last);
-            is_it.then_some(first + line)
-        })
+        let on_it = span.start..span.start + span.count.max(1);
+        let lines = diff.lines().enumerate();
+        let shown = lines.filter_map(|(line, row)| {
+            let is_on_it = side
+                .of(row?)
+                .is_some_and(|cell| on_it.contains(&cell.number));
+            is_on_it.then_some(first + line)
+        });
+        shown.last()
     };
     let row = last_on(Side::Old, place.old).max(last_on(Side::New, place.new))?;
     Some(UnderTheLine {

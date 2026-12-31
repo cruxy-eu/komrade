@@ -1540,6 +1540,8 @@ It is one thin band with eight icons and their keys, and the word is there only 
 
 A stamp whose [thread waits for me](reviewing.md#threads) is as bright as one that was not sent, and has the word "answered" with an arrow after my words.
 The code stays what I read: no answer opens by itself.
+I cannot reply in HQ yet.
+Until I can, only resolving the stamp clears "answered" and takes it out of the number on the card.
 
 - **`⏎` on the line opens what was said, and so does a click on "answered".**
   A click on that word again closes it, and so does `esc`.
@@ -1548,7 +1550,7 @@ The code stays what I read: no answer opens by itself.
   On a line without an answer it is no key of the stamps.
   The palette has it too, as "Read the answer to the stamp", without naming the key.
 - *Assumed*: **one is open at a time**, and opening another closes it.
-- **It is under the last line of its stamp, and the code goes on below it.**
+- **It is under the last line of its stamp that the code shows, and the code goes on below it.**
   It takes room of its own and lies over no code.
   In two columns its words are on the side that the stamp is on.
   When it opens, it comes into sight with its line, and what I look at stays where it is when one above it opens or closes.
@@ -1559,6 +1561,7 @@ The code stays what I read: no answer opens by itself.
 - **It closes when its stamp is resolved**, or when I go to another workspace.
   While the code does not show its line it is out of sight, and it is there again with the line.
 - *Assumed*: **a stamp to which I had the last word stays faint and has no "answered"**, and `⏎` still opens what was said.
+  While my reply was not sent, or is on its way, the answer and the row in the list say that.
 - *Assumed*: **the card of a workspace says how many wait for me**, as "2 answered" before its dot.
   They make nothing unread, so they give it no dot.
 

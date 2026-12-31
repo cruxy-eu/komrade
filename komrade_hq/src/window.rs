@@ -4150,6 +4150,47 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_selection_goes_on_over_an_open_answer_and_ends_there(cx: &mut TestAppContext) {
+        use komrade_hq_change::{ChangeCommand, Gesture};
+
+        let (hq, mut cx) = with_the_code(cx);
+        let path = komrade_hq_shell::FilePath::new("gadgets_api/src/revision.rs");
+        cx.update(|window, cx| {
+            hq.update(cx, |hq, cx| {
+                let command = Command::Change(ChangeCommand::SelectFile { path });
+                hq.command(command, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let word = cx.debug_bounds("answered:6").expect("it was answered");
+        click(&mut cx, word.center(), 1);
+        let files = files_in(&hq, &mut cx);
+        let under = files.answer.as_ref().expect("it is open").under.row;
+        let selected = |cx: &mut VisualTestContext| {
+            let selection = files_in(&hq, cx).selection.expect("code is selected");
+            (selection.rows(), selection.gesture())
+        };
+        let (left, no_keys) = (MouseButton::Left, gpui::Modifiers::default());
+        for (from, rows) in [
+            (under - 1, under - 1..under + 1),
+            (under + 2, under..under + 3),
+        ] {
+            let numbers = cx.debug_bounds(format!("numbers:{from}").leak());
+            let numbers = numbers.expect("the line is drawn");
+            let in_the_code = point(numbers.right() + px(60.), numbers.center().y);
+            let answer = cx.debug_bounds("the-answer").expect("it is drawn");
+            cx.simulate_mouse_down(in_the_code, left, no_keys);
+            cx.run_until_parked();
+            cx.simulate_mouse_move(answer.center(), left, no_keys);
+            cx.run_until_parked();
+            assert_eq!(selected(&mut cx), (rows.clone(), Gesture::Dragging));
+            cx.simulate_mouse_up(answer.center(), left, no_keys);
+            cx.run_until_parked();
+            assert_eq!(selected(&mut cx), (rows, Gesture::Done));
+        }
+    }
+
+    #[gpui::test]
     fn an_answer_that_opens_at_the_end_of_what_i_see_comes_in_sight(cx: &mut TestAppContext) {
         use komrade_hq_change::ChangeCommand;
 

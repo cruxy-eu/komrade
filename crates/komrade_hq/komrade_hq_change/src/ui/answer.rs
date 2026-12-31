@@ -12,7 +12,7 @@ use komrade_hq_shell::Clock;
 use komrade_hq_theme::{Icon, Theme};
 
 use super::Run;
-use super::diff::{SIGN_WIDTH, number_width};
+use super::diff::{Drawing, SIGN_WIDTH, dragged_under, number_width, release};
 use super::prose::{self, Opens};
 use super::stamps::{BAR_LEFT, BAR_WIDTH, colour_of};
 use crate::answers::{AnswerCommand, OpenAnswer, Said, Talk};
@@ -142,10 +142,11 @@ impl UnderItsLine {
     }
 }
 
-/// Draws an open answer in the gap that `rows` have for it.
+/// Draws an open answer in the gap that the rows of `drawing` have for it.
 pub(super) struct InTheGap {
     pub(super) open: UnderItsLine,
-    pub(super) rows: DrawnRows,
+    pub(super) drawing: Rc<Drawing>,
+    pub(super) run: Run,
 }
 
 impl UniformListDecoration for InTheGap {
@@ -159,17 +160,21 @@ impl UniformListDecoration for InTheGap {
         _: &mut Window,
         _: &mut App,
     ) -> AnyElement {
-        let height = line * self.rows.gap.map_or(0, |gap| gap.rows) as f32;
+        let height = line * self.drawing.rows.gap.map_or(0, |gap| gap.rows) as f32;
+        let row = self.open.answer.under.row;
+        // What is around the code does not hear of the mouse here, so this goes on with a drag of the selection and ends it.
         let answer = self
             .open
             .draw()
             .debug_selector(|| "the-answer".to_owned())
             .h(height)
             .overflow_hidden()
-            .block_mouse_except_scroll();
+            .block_mouse_except_scroll()
+            .on_mouse_move(dragged_under(row, &self.drawing, &self.run))
+            .on_mouse_up(MouseButton::Left, release(&self.drawing, &self.run));
         // The rows are scrolled, and this with them.
         div()
-            .pt(line * (self.open.answer.under.row + 1) as f32)
+            .pt(line * (row + 1) as f32)
             .child(answer)
             .into_any_element()
     }
@@ -184,7 +189,7 @@ pub(super) fn word(
 ) -> Option<Div> {
     match stamp.talk {
         Talk::WaitsForMe => {}
-        Talk::Nothing | Talk::WithTheAgent => return None,
+        Talk::Nothing | Talk::MineNotSent | Talk::MineOnItsWay | Talk::WithTheAgent => return None,
     }
     let is_open = open.is_some_and(|it| (&it.change, it.number) == (&stamp.change, stamp.number));
     let chevron = match is_open {

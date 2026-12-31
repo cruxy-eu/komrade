@@ -205,6 +205,10 @@ pub enum RowStands {
     Sent,
     /// An agent answered it, and it waits for me.
     Answered,
+    /// I wrote back, and that was not sent.
+    ReplyNotSent,
+    /// I wrote back, and that is being sent.
+    ReplyOnItsWay,
     ResolvedByMe,
     /// The name of the session, while it is there.
     ResolvedBy(Option<String>),
@@ -223,7 +227,13 @@ impl RowStands {
     pub fn is_resolved(&self) -> bool {
         match self {
             Self::ResolvedByMe | Self::ResolvedBy(_) | Self::ResolvedItself => true,
-            Self::NotSent | Self::HoldsUp | Self::OnItsWay | Self::Sent | Self::Answered => false,
+            Self::NotSent
+            | Self::HoldsUp
+            | Self::OnItsWay
+            | Self::Sent
+            | Self::Answered
+            | Self::ReplyNotSent
+            | Self::ReplyOnItsWay => false,
         }
     }
 }
@@ -442,9 +452,11 @@ impl OnChange<'_> {
                 (Talk::WaitsForMe, Sits::Outdated { .. } | Sits::Gone { .. } | Sits::NotKnown) => {
                     last.map(|reply| reply.words.text.clone())
                 }
-                (Talk::WaitsForMe, Sits::At { .. }) | (Talk::Nothing | Talk::WithTheAgent, _) => {
-                    None
-                }
+                (Talk::WaitsForMe, Sits::At { .. })
+                | (
+                    Talk::Nothing | Talk::MineNotSent | Talk::MineOnItsWay | Talk::WithTheAgent,
+                    _,
+                ) => None,
             },
             code: lines.map_or_else(String::new, |it| first_of(it.span, &it.text.0)),
             stands: match &it.thread.stands {
@@ -453,6 +465,8 @@ impl OnChange<'_> {
                 Stands::OnItsWay => RowStands::OnItsWay,
                 Stands::Sent { .. } => match talk {
                     Talk::WaitsForMe => RowStands::Answered,
+                    Talk::MineNotSent => RowStands::ReplyNotSent,
+                    Talk::MineOnItsWay => RowStands::ReplyOnItsWay,
                     Talk::Nothing | Talk::WithTheAgent => RowStands::Sent,
                 },
                 Stands::Resolved { by, .. } => match by {

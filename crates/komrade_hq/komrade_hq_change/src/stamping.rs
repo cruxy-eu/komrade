@@ -894,7 +894,8 @@ impl Stamping {
                 said.are_there = true;
                 match Talk::of(&it.thread) {
                     Talk::WaitsForMe => said.answered += 1,
-                    Talk::Nothing | Talk::WithTheAgent => {}
+                    Talk::Nothing | Talk::MineNotSent | Talk::MineOnItsWay | Talk::WithTheAgent => {
+                    }
                 }
                 can_send |= matches!(it.thread.stands, Stands::NotSent | Stands::OnItsWay);
                 match it.thread.stands {
