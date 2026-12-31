@@ -1567,9 +1567,9 @@ impl InboxState {
             inbox.now = now;
             change(inbox);
         });
-        let is_settled = self.settling.is_settled(now);
+        let settling = &self.settling;
         self.left
-            .take_if(|it| is_settled && now - it.at > COMES_BACK_WITHIN);
+            .take_if(|it| settling.is_gone(it.at, now) && now - it.at > COMES_BACK_WITHIN);
         if let Some(row) = was.filter(|row| !self.has(row)) {
             // The one that took its place may be on its way too, and I was not on that one.
             self.left.get_or_insert(Left { row, at: now });

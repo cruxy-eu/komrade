@@ -21,60 +21,63 @@ const GONE_AFTER: TimeDelta = TimeDelta::milliseconds(500);
 /// Whether the rows of the inbox are the ones there are, or a daemon is still on its way to find them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Settling {
-    first_search: FirstSearch,
+    may_be_found: MayBeFound,
     /// Nothing that left is gone before this moment.
     until: Timestamp,
 }
 
-/// The search with which a run of the daemon begins. What is missing during it may only not be found yet. One
-/// that failed goes on until one did not.
+/// What of the missing a run of the daemon may still find, that was there all along.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum FirstSearch {
+enum MayBeFound {
+    /// Its first search goes on.
     #[default]
-    GoesOn,
-    Ended,
+    Anything,
+    /// That search is over since then, and one place could not be read. What went later was found, so it is gone.
+    WhatWasMissing { at: Timestamp },
+    /// It looked everywhere once.
+    Nothing,
 }
 
-impl FirstSearch {
-    /// How far it is by what the `sources` of the inbox say.
-    fn by(sources: &[Source]) -> Self {
-        let goes_on = sources.iter().any(|source| match source.kind {
-            SourceKind::Rows { looked } => match looked {
-                Looked::NotEverywhere | Looked::WhereItCould => true,
-                Looked::Everywhere => false,
-            },
-            SourceKind::Forge | SourceKind::Unknown => false,
-        });
-        match goes_on {
-            true => Self::GoesOn,
-            false => Self::Ended,
-        }
-    }
+/// How far the sources of the inbox looked for their rows: as far as the one that is the least far.
+fn looked(sources: &[Source]) -> Looked {
+    let of_rows = sources.iter().filter_map(|source| match source.kind {
+        SourceKind::Rows { looked } => Some(looked),
+        SourceKind::Forge | SourceKind::Unknown => None,
+    });
+    of_rows.fold(Looked::Everywhere, |least, looked| match (least, looked) {
+        (Looked::NotEverywhere, _) | (_, Looked::NotEverywhere) => Looked::NotEverywhere,
+        (Looked::WhereItCould, _) | (_, Looked::WhereItCould) => Looked::WhereItCould,
+        (Looked::Everywhere, Looked::Everywhere) => Looked::Everywhere,
+    })
 }
 
 impl Settling {
     /// The daemon started again, and searches anew.
     pub fn restarted(&mut self) {
-        self.first_search = FirstSearch::GoesOn;
+        self.may_be_found = MayBeFound::Anything;
     }
 
     /// The sources of the inbox are `sources` now.
     pub fn hear(&mut self, sources: &[Source], now: Timestamp) {
-        match self.first_search {
-            FirstSearch::GoesOn => {
-                self.first_search = FirstSearch::by(sources);
-                // The rows of a source come a moment after it says that it has them.
-                self.until = now + GONE_AFTER;
+        let may_be_found = match (self.may_be_found, looked(sources)) {
+            (MayBeFound::Anything, Looked::WhereItCould) => MayBeFound::WhatWasMissing { at: now },
+            (MayBeFound::Anything | MayBeFound::WhatWasMissing { .. }, Looked::Everywhere) => {
+                MayBeFound::Nothing
             }
+            (MayBeFound::Anything, Looked::NotEverywhere)
             // A search of a new place, as of a project that I declare, takes no row away that was there.
-            FirstSearch::Ended => {}
-        }
+            | (MayBeFound::WhatWasMissing { .. }, Looked::NotEverywhere | Looked::WhereItCould)
+            | (MayBeFound::Nothing, _) => return,
+        };
+        self.may_be_found = may_be_found;
+        // The rows of a source come a moment after it says that it has them.
+        self.until = now + GONE_AFTER;
     }
 
     pub fn is_settled(&self, now: Timestamp) -> bool {
-        match self.first_search {
-            FirstSearch::GoesOn => false,
-            FirstSearch::Ended => now >= self.until,
+        match self.may_be_found {
+            MayBeFound::Anything => false,
+            MayBeFound::WhatWasMissing { .. } | MayBeFound::Nothing => now >= self.until,
         }
     }
 
@@ -84,12 +87,14 @@ impl Settling {
         left + GONE_AFTER
     }
 
-    /// When something that left at `left` is gone, or none during the first search.
+    /// When something that left at `left` is gone, or none while it may still be found.
     pub fn gone_at(&self, left: Timestamp) -> Option<Timestamp> {
-        match self.first_search {
-            FirstSearch::GoesOn => None,
-            FirstSearch::Ended => Some(self.until.max(left + GONE_AFTER)),
-        }
+        let is_found_if_there = match self.may_be_found {
+            MayBeFound::Anything => false,
+            MayBeFound::WhatWasMissing { at } => left > at,
+            MayBeFound::Nothing => true,
+        };
+        is_found_if_there.then(|| self.until.max(left + GONE_AFTER))
     }
 
     pub fn is_gone(&self, left: Timestamp, now: Timestamp) -> bool {
