@@ -4037,6 +4037,13 @@ fn an_answer_that_was_not_sent_says_so_with_what_i_wrote() {
         .find(|it| it.toast.title == "Your answer was not sent");
     let toast = toast.expect("it is told");
     assert!(toast.toast.reason.contains("Ask Yuri first"));
+
+    // They are nowhere else, and I may be away from the machine.
+    hq.handle(Input::TimePassed, left + TimeDelta::hours(8));
+    let toasts = hq.view().toasts;
+    let is_it = |it: &str| it == "Your answer was not sent";
+    let stays = toasts.iter().any(|it| is_it(&it.toast.title));
+    assert!(stays, "a failure stays until I dismiss it");
 }
 
 #[test]

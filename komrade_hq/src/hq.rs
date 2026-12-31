@@ -817,7 +817,8 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Questions(QuestionsEvent::NotAnswered { question, reason }) => {
             vec![Routed::Shell(ShellInput::Say(Toast {
                 about: ToastSubject::new(format!("question:{}", question.as_str())),
-                tone: ToastTone::Warning,
+                // It says what I answered, which may be nowhere else.
+                tone: ToastTone::Failed,
                 title: "Your answer was not sent".to_owned(),
                 reason,
                 button: None,
