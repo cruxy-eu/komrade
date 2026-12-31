@@ -82,7 +82,7 @@ pub enum Refusal {
     /// A daemon answers, and it serves no such stream that this app reads: the two are of different versions.
     NotServed,
     /// The daemon serves the stream, and does not know what the app asked to follow.
-    /// Only the stream of a change is refused so, and the app does not try again by itself.
+    /// Only the stream of a change is refused so, and the app asks again each time the inbox says more.
     NotKnown,
     /// The daemon serves the stream and cannot read what it is about now, so it closed it before it said anything. The app
     /// tries again. Only the streams of the questions and of my mailbox are refused so.

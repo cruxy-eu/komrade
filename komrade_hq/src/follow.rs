@@ -1238,8 +1238,8 @@ fn unread(counts: UnreadCounts) -> Unread {
 }
 
 /// Opens the stream of a change, trying until it brings its first message, and hands on every message until it
-/// ends. A daemon that does not know the change, or serves no stream of one, is not asked again: the window says
-/// so, and asks again when it looks at a change anew.
+/// ends. A daemon that does not know the change, or serves no stream of one, is not asked again here: the window says
+/// so, and its shell decides when to ask again.
 async fn follow_change(
     review: ReviewClient,
     configuration: FollowConfiguration,

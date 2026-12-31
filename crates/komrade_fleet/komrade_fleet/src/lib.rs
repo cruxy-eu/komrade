@@ -13,7 +13,7 @@
 //! | [`FleetEvent`] | What happened to the directory, for the composition root to route. |
 //! | [`NamedRepositories`] | The repositories that were named for a project, each with the URL it was named by. |
 //! | [`ProjectDir`] | The directory of a project on a machine. |
-//! | [`ProjectDirs`] | Those of this machine, on its disk: the contract that makes one and finds the clones in it. |
+//! | [`ProjectDirs`] | Those of this machine, on its disk: the contract that makes one. |
 //! | [`Pairing`], [`MeshState`] | The machines that this one is paired with, over the mesh: the contract that pairs, and how this one stands. |
 //! | [`DaemonHealth`], [`Health`] | How the daemon of this machine is doing: the contract that says so, and changes what it polls. |
 //! | [`DirectoryStore`], [`FleetStores`] | Where the directory is kept: the contract, and every store of the fleet as one trait. |

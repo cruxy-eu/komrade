@@ -43,8 +43,8 @@ use crate::made_worktrees::{ClientIn, MERGED_WITHIN, MadeWorktrees};
 use crate::processes;
 
 /// How many followers are attached to a terminal at a time. The others wait for their turn, which is short: tmux answers
-/// in milliseconds. While it hangs, each attach holds a thread of the daemon until it answers, also when nobody waits
-/// for that one any more, so these are the most that it takes.
+/// in milliseconds. While it hangs, each attach holds a thread of the daemon until tmux is given up, also when nobody
+/// waits for that one any more, so these are the most that it takes.
 const ATTACHED_AT_ONCE: usize = 4;
 
 /// How much work on the sessions goes on at once. Each holds a thread of the blocking pool, and waits there for the
