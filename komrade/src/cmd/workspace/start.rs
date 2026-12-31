@@ -105,12 +105,23 @@ async fn ask(
     let fleet = daemon.fleet_directory().await.map_err(Unasked::Failed)?;
     let (within, input) = read(&args.prompt, &fleet, &tree, here).map_err(Unasked::Failed)?;
     let project = &within.project.name;
-    let is_reading = |it: &ProjectTree| it.name == *project && it.status == ProjectStatus::Reading;
-    if tree.projects.iter().any(is_reading) {
-        let project = project.clone();
-        return Err(Unasked::StillReading(StartWorkspaceError::NotLoaded {
-            project,
-        }));
+    let is_it = |it: &&ProjectTree| it.name == *project;
+    match tree.projects.iter().find(is_it).map(|it| &it.status) {
+        Some(ProjectStatus::Reading) => {
+            return Err(Unasked::StillReading(StartWorkspaceError::NotLoaded {
+                project: project.clone(),
+            }));
+        }
+        // Its repositories may be missing here, so one that I named is not looked for.
+        Some(ProjectStatus::Unavailable { reason }) => {
+            let unavailable = StartWorkspaceError::Unavailable {
+                project: project.clone(),
+                reason: reason.clone(),
+            };
+            let failed = CmdError::failed(refusal(&unavailable));
+            return Err(Unasked::Failed(failed.into()));
+        }
+        Some(ProjectStatus::Ready) | None => {}
     }
     let repositories = args
         .repositories
@@ -915,6 +926,27 @@ mod tests {
 
         assert!(done.is_err());
         assert_eq!(daemon.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_repository_is_not_blamed_for_a_project_that_cannot_be_read() {
+        let mut tree = tree_of(vec![]);
+        let reason = "its disk is away".to_owned();
+        tree.projects[0].status = ProjectStatus::Unavailable { reason };
+        let daemon = FakeDaemon::with(Answers {
+            fleet: Some(fleet()),
+            tree,
+            ..Answers::default()
+        });
+        let args = WorkspaceStartArgs {
+            repositories: vec!["elsewhere".to_owned()],
+            ..args(&["kp", "partition", "metrics"])
+        };
+
+        let done = soon(start_from(&daemon.plane, Path::new("/elsewhere"), args)).await;
+
+        let refused = done.unwrap_err().to_string();
+        assert!(refused.contains("its disk is away"), "{refused}");
     }
 
     fn with_claude(prompt: &[&str]) -> WorkspaceStartArgs {
