@@ -107,6 +107,7 @@ impl InboxProjection {
             | ReviewEvent::ForgeStatusChanged { .. } => self.stale = true,
             // How I stand with a change is on each row that names its branch, wherever that is.
             ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::HeadCounted { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. }
             | ReviewEvent::ThreadsAnswered { .. }

@@ -604,6 +604,7 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | ReviewEvent::ForgeStatusChanged { .. }
             | ReviewEvent::ForgeAsked(_)
             | ReviewEvent::HeadFetched { .. }
+            | ReviewEvent::HeadCounted { .. }
             | ReviewEvent::ChangeRead { .. }
             | ReviewEvent::ChangeMarkedUnread { .. }
             | ReviewEvent::ChangeSeen { .. }
