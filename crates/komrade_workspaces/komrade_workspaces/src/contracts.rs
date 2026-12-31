@@ -701,6 +701,26 @@ pub enum TakeBackError {
     InUse { path: PathBuf, error: Occupied },
 }
 
+impl TakeBackError {
+    /// Whether a worktree is there still, whose place it says.
+    fn names_a_worktree(&self) -> bool {
+        match self {
+            Self::Worktree { error } => match error {
+                RemoveWorktreeError::WorkWouldBeLost { .. }
+                | RemoveWorktreeError::HoldsRepository { .. }
+                | RemoveWorktreeError::IsClone { .. }
+                | RemoveWorktreeError::NotRemoved { .. }
+                | RemoveWorktreeError::GitAtWork { .. }
+                | RemoveWorktreeError::HalfRemoved { .. }
+                | RemoveWorktreeError::WithoutGit { .. } => true,
+                RemoveWorktreeError::NothingFound { .. } => false,
+            },
+            Self::InUse { .. } => true,
+            Self::Branch { .. } => false,
+        }
+    }
+}
+
 /// Why nothing of a workspace is removed: komrade runs something in it, or may.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Occupied {
@@ -731,6 +751,21 @@ pub struct WorktreesNotMade {
     pub left: Vec<TakeBackError>,
     /// The directory of the workspace, when it was to go with them and was not removed.
     pub directory: Option<Box<LeftBehind>>,
+}
+
+impl WorktreesNotMade {
+    /// Whether it says of a worktree that is there still where that is, and so which directory stays.
+    pub(crate) fn names_a_worktree(&self) -> bool {
+        let of_the_first = match &self.error {
+            MakeWorktreeError::HalfMade { error, .. } => error.names_a_worktree(),
+            MakeWorktreeError::GitAtWork { .. } => true,
+            MakeWorktreeError::NoBranch { .. }
+            | MakeWorktreeError::BranchTaken { .. }
+            | MakeWorktreeError::PathTaken { .. }
+            | MakeWorktreeError::NotMade { .. } => false,
+        };
+        of_the_first || self.left.iter().any(TakeBackError::names_a_worktree)
+    }
 }
 
 fn and_left(left: &[TakeBackError]) -> String {
