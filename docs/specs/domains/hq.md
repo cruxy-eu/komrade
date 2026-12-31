@@ -2036,7 +2036,7 @@ Review's are the first two kinds:
   "Asking GitHub" goes after 15 seconds at the latest: a source that has nothing new to say changes nothing on the stream, so the app cannot tell that it answered.
 - **While the stream is not live the command is not offered**, and the app sends nothing: a stream that opens makes its daemon ask by itself.
   A forge that cannot tell komrade anything is asked then, and what it said before is shown with its age.
-- **When a stream said too much at once, the command is offered too**, and opens it again: that of the inbox, the sessions, the fleet, the layouts, my mailbox or the questions.
+- **When a stream said too much at once, the command is offered too**, and opens it again: that of the inbox, the sessions, the fleet, the layouts, my mailbox, the questions, or a change that the window looks at.
 - **The app asks for nothing by the clock.**
 
 | State | The app shows |
