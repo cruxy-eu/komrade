@@ -233,7 +233,8 @@ No other user can open that file, but an agent runs as me and can.
 
 The daemon makes this list, and HQ, the menu bar and the CLI only show it.
 It looks while a question is open or somebody follows, and at once when the sessions hear that an agent begins to wait for me or waits no more, or the mail that one goes on which could not be woken.
-For what no agent reports, as one that crashed or that began no turn for its mail, it looks again every thirty seconds, and every two while a question of one that stands still is open or while it is not known of every agent whether it stands still.
+For what no agent reports, as one that crashed or that began no turn for its mail, it looks again every thirty seconds, and every two while a question of one that stands still is open.
+While it is not known of every agent whether it stands still, it looks again after two seconds, and then after twice as long each time, up to thirty: a mailbox may stay damaged.
 It looks whenever somebody asks for the list: that answer waits for a look that began after it was asked for, for five seconds at most.
 
 **That nobody waits is said only when it is known.**

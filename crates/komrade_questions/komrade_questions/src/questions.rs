@@ -90,8 +90,9 @@ pub struct QuestionsConfig {
     pub silent_for: Duration,
     /// How long an answer to one that works on waits for a command of theirs to take it, until it is sent as mail.
     pub mailed_after: Duration,
-    /// How often it is looked what those who ask do, while one of them stands still, or while it is not known of every
-    /// agent whether it does.
+    /// How often it is looked what those who ask do, while one of them stands still. After a look that did not say of
+    /// every agent whether it does, the next one comes as soon, and each one after that takes twice as long, up to
+    /// [`look_every`](Self::look_every).
     pub look_while_open: Duration,
     /// How often it is looked who stands still, while somebody follows the list or a question is open, and nobody who asks
     /// stands still. What an agent
@@ -400,6 +401,8 @@ pub struct Questions {
     watched: Watched,
     /// When it was looked at all last, by [`Now::awake`].
     looked: Duration,
+    /// How many looks after each other did not say of every agent whether it stands still.
+    not_known_in_a_row: u32,
     /// When the next [`Input::TimePassed`] comes, by [`Now::awake`].
     wakes_at: Option<Duration>,
     keeper: Keeper,
@@ -493,6 +496,7 @@ impl Questions {
             terminals: Terminals::NotKnown,
             watched: Watched::ByNobody,
             looked: Duration::ZERO,
+            not_known_in_a_row: 0,
             wakes_at: None,
             keeper: Keeper::new(config.kept_within),
             telling: Telling::default(),
@@ -638,6 +642,10 @@ impl Questions {
                     self.looked(&id, asker, now, &mut out);
                 }
                 self.seen(in_terminals, now);
+                self.not_known_in_a_row = match self.terminals {
+                    Terminals::Known => 0,
+                    Terminals::NotKnown => self.not_known_in_a_row.saturating_add(1),
+                };
             }
             Input::Watched(watched) => {
                 self.watched = watched;
@@ -707,9 +715,16 @@ impl Questions {
 
     fn next_look(&self) -> Duration {
         let stands_still = self.held.iter().any(Held::is_silenced) || !self.not_taken.is_empty();
+        let (soon, seldom) = (self.config.look_while_open, self.config.look_every);
         let pause = match self.terminals {
-            Terminals::Known if !stands_still => self.config.look_every,
-            Terminals::Known | Terminals::NotKnown => self.config.look_while_open,
+            _ if stands_still => soon,
+            Terminals::Known => seldom,
+            // What stays damaged is not known for good.
+            Terminals::NotKnown => {
+                let again = self.not_known_in_a_row.saturating_sub(1);
+                let longer = soon.saturating_mul(2_u32.saturating_pow(again));
+                longer.min(seldom)
+            }
         };
         self.looked.saturating_add(pause)
     }
@@ -3632,6 +3647,26 @@ mod tests {
 
         let out = questions.handle(Input::TimePassed, at(4));
         assert_eq!((looks(&out), wakes_in(&out)), (false, Some(28)));
+    }
+
+    #[test]
+    fn what_stays_not_known_is_looked_at_less_and_less_often_until_it_is_known() {
+        let mut questions = Questions::new(QuestionsConfig::default());
+        questions.handle(Input::Watched(Watched::BySomebody), at(0));
+        let mut now = 0;
+        let mut pause_after = |saw| {
+            questions.handle(saw, at(now));
+            let mut later = 1..=60;
+            let pause = later.find(|it| looks(&questions.handle(Input::TimePassed, at(now + it))));
+            let pause = pause.unwrap();
+            now += pause;
+            pause
+        };
+
+        let pauses = [(); 6].map(|()| pause_after(NOTHING_SEEN));
+        assert_eq!(pauses, [2, 4, 8, 16, 30, 30]);
+        assert_eq!(pause_after(sees(&[])), 30);
+        assert_eq!(pause_after(NOTHING_SEEN), 2, "it begins anew");
     }
 
     #[test]
