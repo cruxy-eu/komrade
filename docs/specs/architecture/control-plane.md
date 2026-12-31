@@ -19,13 +19,15 @@ It brings its own operations, its own errors and its own live state.
 
 | Feature | Serves | When |
 |---|---|---|
-| `review` | Changes, stacks, the inbox, marks and content, and later my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
+| `review` | Changes, stacks, the inbox, marks, content and my reviews. See [review on the control plane](#review-on-the-control-plane). | First. |
 | `fleet` | The fleet directory, and the factories and the projects declared in it. See [the features](#the-features). | The projects of one machine are built, in [step A3](../plan.md#a3-the-fleet-of-one), their factories, in [step P2](../plan.md#p2-a-factory-has-projects), and pairing with other machines and the health of the daemon, in [step A6](../plan.md#a6-the-clients). |
 | `workspaces` | The tree of every project, and starting, adopting, archiving and removing a workspace. See [workspaces on the control plane](#workspaces-on-the-control-plane). | Built, for a hub that is the machine of its workspaces too. Its sessions come with the rest of [step A5](../plan.md#a5-the-feature-and-the-host). |
 | `journal` | What happened on this machine, for me alone. See [the journal](../domains/journal.md). | Its tail and `read` are built, in [step C1](../plan.md#c1-the-first-slice) and [step C3](../plan.md#c3-kept). |
-| `questions` | What agents ask me, and my answers. See [questions](../domains/questions.md). | Built, but for the hook that brings a dialog. See [the plan](../plan.md#questions). |
-| `walkie-talkie`, `orchestration`, `komrades` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
-| `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. Today: the sessions, starting, opening, renaming and ending one. See [sessions](#sessions). | The sessions and those operations are built, and the rest comes with phases A and B. |
+| `questions` | What agents ask me, and my answers. See [questions](../domains/questions.md). | Built. See [the plan](../plan.md#questions). |
+| `walkie-talkie` | Mail between sessions, workspaces and me. See [the Walkie Talkie](../domains/walkie-talkie.md). | Built, on one machine. See [what is built](../domains/walkie-talkie.md#what-is-built). |
+| `start` | One operation, which [makes a workspace and then starts a session in it](#starting-a-workspace-with-its-session). | Built. |
+| `orchestration`, `komrades` | The rest of komrade. See [the features](#the-features). | With the phases of [the plan](../plan.md). |
+| `sessions` | The sessions of a machine, the agents in them and their status, and the terminal of each. See [sessions](#sessions). | Built, but for starting an agent in a session that is there. |
 
 - **The plumbing is shared, and knows no feature.**
   `komrade_control_api`, `komrade_control_server` and `komrade_control_client` carry any feature the same way.
@@ -95,7 +97,8 @@ A session is named by its ID, and comes with the [address](../domains/workspaces
   A request with no such header is mine, and one with another kind of proof, or with several, is refused.
   The daemon fills the contract `Proofs`, which says whose a token is, over [the sessions](../domains/sessions.md); a control server without one refuses every token.
 - *Built today*: a feature is handed me or a session, free or not, with every operation.
-  The Walkie Talkie, the questions and the journal decide by it, and the sessions and the workspaces say it on with what they did, for [the journal](../domains/journal.md#actor).
+  The Walkie Talkie, the questions, the journal and review decide by it, and so do the sessions for `set-main-session`.
+  The sessions and the workspaces say it on with what they did, for [the journal](../domains/journal.md#actor).
   A machine comes with [step F2](../plan.md#f2-the-control-plane-over-the-mesh), and a Komrade with [phase E](../plan.md#phase-e-komrades).
 - *Built today*: a request with no token is mine because only I reach the Unix socket.
 - **A feature may say that nobody whom an agent runs is me.**
@@ -312,7 +315,7 @@ A request is one `POST /api/<feature>/operations`.
 Its body is one object: the operation by its name, with its keys next to it.
 
 ```json
-{ "operation": "mark-read", "repository": "github.com/cruxy-eu/komrade", "branch": "feature/review/104-control", "commit": "9f86d081" }
+{ "operation": "mark-read", "repository": "github.com/cruxy-eu/komrade", "branch": "feature/review/104-control", "head": "9f86d081" }
 ```
 
 The status of the response says what its body is.
@@ -528,7 +531,7 @@ For reviews, in the second milestone.
 | `can-merge` | Asks the forge now [whether the pull request of a change can be merged](../domains/changes.md#merging). It merges nothing. | The `head` and the `base` the forge has, the `method` it offers me, and how it `stands`: `ready`, with its `checks` and its `reviews`, `merged`, or `stopped` and `by` what. | `unknown-change`. `no-pull-request`: it has none that is open. `forge-cannot-merge`, `switched-off`, or `not-answered` and why, which may be that the forge asks to wait and until when. `not-yours`: a session asked. |
 | `merge` | [Merges the pull request](../domains/changes.md#merging) of a change on its forge, as it was on the screen: at that `head`, into that `base`, with that `method`, and with its `checks` and its `reviews` as they were. | Nothing. | `unknown-change`. `no-pull-request`: it has none that is open. `another-head` or `another-base`: it was pushed or moved since. `merged-already`, with the head it had then. `stopped`, and `by` what. `other-checks` or `other-reviews`: how they are `now` was not on the screen, and I may ask again having seen it. `on-its-way`: the forge is not done with the one I asked for before. `forge-cannot-merge`, `unknown-method`, `switched-off`, or `not-answered` and why, which may be that the forge asks to wait and until when: nothing was sent. `refused` and why: this one merged nothing. `not-known` and why: it is not known whether it was merged, or it may still be sent. `not-yours`: a session asked. |
 
-Every operation but `read-item-text` and `read-file` names a change by its repository and its branch.
+Every operation but `refresh`, `check-pull-requests`, `read-item-text` and `read-file` names a change by its repository and its branch.
 "Not known" means that review holds no such change: no checkout has its branch, and no forge has an open pull request of it.
 None names a forge: review finds it from the repository.
 None names a row, a group or an item either: those are words of the inbox, and review has no type for them.
@@ -598,7 +601,7 @@ Its state holds them all before the first goes out, so a snapshot never shows ha
 Content is no part of the inbox.
 It is the live state of the change that a client has open.
 
-A row has seven fields beside its title, its badges and its attachments, and each is there only when it says something:
+A row has nine fields beside its title, its badges, its attachments and the rows under it, and each is there only when it says something:
 
 | On the row | Holds | There when |
 |---|---|---|
@@ -609,6 +612,8 @@ A row has seven fields beside its title, its badges and its attachments, and eac
 | `adoption` | `not-adopted`: its worktree is in the directory of a project and is no workspace. | The worktree is [discovered](../domains/workspaces.md#made-by-komrade-or-adopted). One in no project has no such key. Its directory, which `adopt-worktree` takes, is in its `worktree` attachment. |
 | `can_join` | The [repositories that can join](#the-live-state-of-workspaces) its workspace now. | The row is a workspace, and there is one. |
 | `changed_at` | The moment of the last activity of the row and everything under it. | The row is a row of a group, an item, and something is known of it. From [step 30](../plan.md#what-is-built). |
+| `last_verdict` | My last verdict on the change. | I gave one. |
+| `answered` | How many threads on the change wait for me. | There is one. |
 
 A folder is no part of the state by itself: a client draws a line for it, once, above the items that are in it.
 A client that does not know `folders` lists those items in the group, by their titles.
@@ -742,7 +747,8 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
     "stack_changes": [{ "branch": "feature/review/104-control", "pull_request": { "number": 104, "title": "feat(control): operations, errors and live stream", "draft": false, "checks": { "passed": 6, "failed": 0, "running": 1 } } }, { "branch": "feature/review/105-client", "pull_request": null }],
     "forge": { "id": "github.com", "title": "GitHub", "status": { "status": "current", "at": "2026-11-28T09:14:02Z" } },
     "content": { "state": "reading", "last": null },
-    "files": { "state": "fetching", "head": "9f86d081…" } } }
+    "files": { "state": "fetching", "head": "9f86d081…" },
+    "threads": { "state": "loading" } } }
 { "message": "change", "revision": 4, "change": { "change": "files-changed", "state": "ready", "head": "9f86d081…", "base": "4be1c07f…",
     "commits": [{ "id": "9f86d081…", "title": "feat(control): the live stream", "author": "Tom", "authored_at": "2026-11-28T09:10:00Z" }],
     "files": [{ "path": "src/stream.rs", "old_path": null, "status": "modified", "binary": false, "added": 32, "removed": 14, "patch": "diff --git a/src/stream.rs b/src/stream.rs\n…" }],
@@ -796,7 +802,7 @@ GET /api/review/subjects/change/stream?repository=github.com%2Fcruxy-eu%2Fkomrad
   | `fetching` | The commits of the head are on their way. | The head. |
   | `ready` | They are there. | The head, the commit it is compared with, each commit, and each file with its path, its old path when it moved, what happened to it, its lines added and removed, and its patch. And how I stand with the files, as `marks`. For a local head also `fetched_at`, when review fetched it from the checkout: a pushed one is as old as what its forge said. |
   | `too-large` | They are there, and the diff has more than 16 MiB, so it is not sent. Everything else of the change is. | The head. |
-  | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base` or `failed`. |
+  | `unavailable` | They are not there. | The head, and why: `unreachable`, `ref-not-found`, `head-not-found`, `not-configured`, `no-merge-base`, `failed`, or `switched-off` when I switched off the forge that has them. |
 
   The patches of the files, one after the other, are the diff of the change as git writes it.
   Review asks its clones when someone starts to follow the change, when the head that it shows moves while it is followed, when that head is compared with another branch, and when I refresh, since the branch that it is compared with can have moved.
@@ -1183,12 +1189,13 @@ A feature of its own would hold two fields.
 
 Every feature of the target, with the group of its crates under `crates/`.
 Each has the same parts: a sans-IO core, its `api`, its `server` and its `client`, as [crates](crates.md) says.
+`start` is not among them: it [puts operations of two features together](crates.md#principles), and the daemon carries it out itself.
 
 | Feature | Crates | Mounted on | Live state | Subjects | Operations, for example |
 |---|---|---|---|---|---|
 | `fleet` | `komrade_fleet` | Every daemon | The [fleet directory](../domains/fleet.md#the-fleet-directory), with what each machine last said and since when. Built: this machine, the factories, the projects, and [how this machine stands on the mesh](#the-machines-of-the-fleet). | `daemon`: [how the daemon is doing](#the-health-of-the-daemon). | `declare-factory`, `change-factory`, `remove-factory`, `declare-project`, `change-project`, `remove-project`, `pair-machine`, `add-machine`, `list-machines`, `remove-machine`, `change-polling`. Later `declare-komrade` |
 | `workspaces` | `komrade_workspaces` | The hub of a factory, and the machine of a workspace for its directory and its worktrees | The tree of every project: its workspaces, their stacks and their worktrees. | `build-directories`: [what the build directories take](#the-live-state-of-build-directories) in one project. `worktree-files`: [the files](#the-live-state-of-the-files-of-a-worktree) of one worktree. `layouts`: [how the tabs are laid out](#the-live-state-of-the-layouts) in every workspace. | `propose-workspace`, `list-branches`, `start-workspace`, `add-repository`, `adopt-worktree`, `rename-workspace`, `archive-workspace`, `remove-workspace`, `remove-worktree`, `place-tab`, `close-tab`, `share-split` |
-| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `end-session`, `rename-session`, `set-main-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent`, `report` |
+| `sessions` | `komrade_sessions` | Every machine, for the sessions it runs. A hub follows it on the machines of its workspaces. | The sessions of the machine: each with its place, its name, whether it is live, its agent and its status. | `terminal`: the terminal of one session, as a [byte stream](#byte-streams): its bytes out, and my keys and the size of my pane in. | `start-session`, `start-session-with-agent`, `report-agent`, `end-session`, `rename-session`, `set-main-session`, `prune-sessions`, `start-terminal`, `start-shell`, `open-terminal`, `read-terminal`. Later `start-agent` |
 | `walkie-talkie` | `komrade_walkie_talkie` | The hub of a factory, and the home of a Komrade | My mailbox: what I did not read. It is for me alone, and a session that follows it is refused. | `messages`: where the newest message of [a scope](../domains/walkie-talkie.md#listening) is, for me alone. | `send`, `reply`, `check`, `wait-for-mail`, `messages`, `mark` |
 | `questions` | `komrade_questions` | Every machine, for the sessions it runs | [The list](../domains/questions.md): what agents ask me, who stands still in a terminal, how the last questions ended, and whether what is asked and decided now is [kept](../domains/questions.md#what-is-kept). It is for me alone, and a session that follows it is refused. | None. | `ask`, `wait-for-answer`, `took-answer`, `find-question`, `dialog-opened`, `dialog-ended`, `answer`, `read-log` |
 | `orchestration` | `komrade_orchestration` | The hub of a factory | The missions of the factory, and the gates that wait. | `board`: the board of one factory, its tasks in columns. | `start-mission`, `add-task`, `dispatch`, `report-done`, `resolve-gate` |
@@ -1216,10 +1223,12 @@ It is a feature of the target in its own right, next to `workspaces`: its crates
 
 | It serves | As | Built |
 |---|---|---|
-| The sessions of the machine | Its live state, followed. | Yes, without the agents and their status. |
+| The sessions of the machine | Its live state, followed. | Yes. |
 | Starting, renaming and ending a session, and forgetting those whose directory is gone | The operations `start-session`, `rename-session`, `end-session` and `prune-sessions`. | Yes. |
 | Starting the tmux session of a session again, and showing and reading any tmux session | The operations `start-terminal`, `start-shell`, `open-terminal` and `read-terminal`. | Yes. |
-| Starting an agent in one, what a hook reports | Operations. | Not yet. |
+| Starting a session with an agent | The operations `start-session-with-agent` and `take-agent-start`. | Yes. |
+| What a hook reports | The operation `report-agent`. | Yes. |
+| Starting an agent in a session that is there | An operation. | Not yet. |
 | The terminal of one session | The subject `terminal`, a [byte stream](#byte-streams). | Yes: see [the terminal of a session](#the-terminal-of-a-session). |
 
 The live state is the sessions of the machine, sorted by ID, and next to them every tmux session that komrade did not start, by name, but never the lobby:
@@ -1260,6 +1269,9 @@ The `branch` is that of the worktree that was made for the session, and is left 
 The `prompt` is left out when the session was started without one.
 The `conversation` is the last one of an agent in the session, also once that exited: its `cli` and the `id` that this gave it.
 It is what the agent [goes on with](agents.md#resuming) when `start-terminal` or `open-terminal` starts the terminal of the session again, and it is left out when there is none.
+The `agent` says what the agent in the session does: its `cli`, its `status`, and `since` when.
+It is left out when that is not known, and in the answer of an operation.
+The `role` is `main` on the main session of its workspace, and is left out on every other one.
 The `terminals` are the tmux sessions that are no session's: those I started by hand, and the shells that komrade opened in a directory, which say `"started_by": "komrade"`.
 A terminal is `attached` when a tmux client shows it, and has `is_shell` when it is the one that opening the shell of its directory shows.
 
@@ -1279,6 +1291,7 @@ A change that I made in tmux without the daemon comes five seconds late at most:
 | `start-session` | A `directory` that is there, as an absolute path. Its `place`: when it is left out or `free`, whose the directory is, so a session is free only in a directory of no place. Its `name`, `terminal` when it is left out, with a number when that is taken. The `prompt` it is started for, when there is one. The `command` that my shell runs first, as if I typed it, when there is one: one line of 16,000 bytes at most, with no control character. A daemon of before leaves the command out, and starts the shell alone. | `directory-unusable`, `not-started`, and `command-not-started` with the `id` of the session, which is there with my shell |
 | `start-session-with-agent` | The `directory`, the `place` and the `name` as `start-session` takes them; without a name the session is called after the CLI, `claude`. The `agent` that my shell runs first: its `cli`, and the `model` and the first `message` when there are any. A message has 100,000 bytes at most, and one word that the CLI may take for a command of its own is refused with `not-started`. It answers once the command that becomes the agent took these. It is an operation of its own, and no field of `start-session`: an older daemon refuses it, where it would leave out a field without a word. | As `start-session`, with `agent-not-started` in place of `command-not-started` |
 | `take-agent-start` | The `session` that the caller runs in, the `ticket` that the daemon typed there, and the `cli` it is about to become, from `komrade agent --asked`. It answers the `agent` that `start-session-with-agent` was given, once, while that operation runs. With `refused`, which says why it cannot start, it answers none, and `start-session-with-agent` refuses with that. | `nothing-asked` |
+| `report-agent` | The `session`, the `cli`, the `run` that says which start of an agent it is, the `process` of the agent, when it happened as `at` and `order`, the `conversation`, what it `wants` to run when it waits for a permission, and the `event`. It answers `"changed"` or `"unchanged"`. | `not-taken` |
 | `take-session-token` | The `session`. It answers the `token` with which a request [comes from that session](#who-asks), the same one each time, and its `address`, which a free session has none of. | `unknown-session`. `not-given` when the daemon has no key to sign one with, or cannot read the record of the session. |
 | `who-am-i` | Nothing. It answers the actor that the request came from: `{ "actor": "me" }`, or `{ "actor": "session", "id": "a1b2c3d4", "address": "claude@komrade/fix-inbox" }`. | — |
 | `rename-session` | The `id` and the new `name`. Its tmux session is renamed with it, also while it runs, and says whose it is from then on: a daemon that is killed before the record has the new name leaves a session that still has its terminal, under the old name. | `unknown-session`, `name-taken`, `not-renamed` |
