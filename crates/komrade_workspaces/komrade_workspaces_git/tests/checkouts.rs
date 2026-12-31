@@ -156,6 +156,33 @@ async fn every_worktree_in_a_directory_is_found_with_its_repository_and_its_bran
     );
 }
 
+#[tokio::test]
+async fn a_worktree_whose_rebase_stops_is_still_on_its_branch() {
+    let machine = Machine::new();
+    let path = machine.make("login", "fix/login").await;
+    for (directory, text) in [(&machine.at("main"), "theirs"), (&path, "mine")] {
+        fs::write(directory.join("notes"), text).expect("written");
+        git(directory, &["add", "notes"]);
+        commit(directory, text);
+    }
+    let stopped = Command::new("git")
+        .arg("-C")
+        .arg(&path)
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
+        .args(["rebase", "main"])
+        .output()
+        .expect("git runs");
+    assert!(!stopped.status.success(), "both wrote the same file");
+    let its_branch = Some("fix/login".parse().expect("a branch"));
+
+    let found = GitCheckouts.find(&machine.project, &[]).await;
+    let mut worktrees = found.worktrees.into_iter();
+    let found = worktrees.find(|it| it.path == path).expect("found");
+    assert_eq!(found.branch, its_branch);
+    let work = GitCheckouts.work_in(&path, &machine.project).await;
+    assert_eq!(work.expect("read").branch, its_branch);
+}
+
 /// The origin of a [`Machine`] with a file whose checkout stops until the test lets it go on, so that git can be cut
 /// off in the middle of making a worktree.
 struct SlowCheckout {

@@ -777,7 +777,8 @@ pub struct WorkAt {
     pub is_there: bool,
     /// The repository that the `origin` of its clone names now. None when that names none, or nothing is there.
     pub repository: Option<Repository>,
-    /// What it has checked out now. None when HEAD is detached, or nothing is there.
+    /// What it has checked out now, or the branch that is rebased in it. None when HEAD is detached for anything else, or
+    /// nothing is there.
     pub branch: Option<BranchName>,
     /// None when nothing is there, or no commit yet.
     pub head: Option<HeadAt>,

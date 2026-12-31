@@ -842,7 +842,7 @@ Its identity is its machine and its path.
 |---|---|
 | Path | Where it is on its machine. |
 | Repository | The [repository](#repository) of its clone. |
-| Branch | What it has checked out. Absent when HEAD is detached. |
+| Branch | What it has checked out, or the branch that is rebased in it, for which git detaches HEAD. Absent when HEAD is detached for anything else. |
 
 - **A worktree is found, never kept.**
   Git and the file system are where it lives, and its machine reads it again when asked.
