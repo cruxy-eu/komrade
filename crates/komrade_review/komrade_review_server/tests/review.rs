@@ -308,12 +308,19 @@ fn head_commit(inbox: &wire::Inbox) -> Option<&str> {
         })
 }
 
-/// The source of rows as the inbox lists it, with `status`.
+/// The source of rows as the inbox lists it, with `status`, having looked everywhere once it said something.
 fn sessions(status: wire::SourceStatus) -> wire::Source {
     wire::Source {
         id: SESSIONS.into(),
         title: "Sessions".into(),
-        kind: wire::SourceKind::Rows,
+        kind: wire::SourceKind::Rows {
+            looked: match status {
+                wire::SourceStatus::Waiting => wire::Looked::NotEverywhere,
+                wire::SourceStatus::Current { .. } | wire::SourceStatus::Old { .. } => {
+                    wire::Looked::Everywhere
+                }
+            },
+        },
         status,
     }
 }
@@ -636,6 +643,33 @@ async fn a_pull_request_with_no_checkout_has_an_item_in_a_group_named_after_its_
         }),
         "its forge made the change known, with no checkout"
     );
+    served.server.stop().await;
+}
+
+#[tokio::test]
+async fn whoever_follows_the_inbox_hears_that_the_first_search_goes_on_and_when_it_ended() {
+    let rows = MemoryRows::silent();
+    let served = Served::start(Memory::of(&rows, &MemoryFeed::silent(forge()))).await;
+    let mut follower = Follower::follow(&served.client).await;
+    async fn hears(follower: &mut Follower, looked: wire::Looked) {
+        let is_said = follower.until(|inbox| {
+            inbox.sources[0].kind == wire::SourceKind::Rows { looked }
+                && inbox.sources[0].status == wire::SourceStatus::Current { at: at(1) }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(10), is_said)
+            .await
+            .unwrap_or_else(|_| panic!("the source says that it looked {looked:?}"));
+    }
+
+    rows.state(RowsStated {
+        looked: Looked::NotEverywhere,
+        ..stated(1, vec![worktree()])
+    });
+    hears(&mut follower, wire::Looked::NotEverywhere).await;
+
+    // The same rows, as of the same moment.
+    rows.state(stated(1, vec![worktree()]));
+    hears(&mut follower, wire::Looked::Everywhere).await;
     served.server.stop().await;
 }
 

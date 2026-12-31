@@ -522,6 +522,11 @@ impl Checkouts for MemoryCheckouts {
     async fn remove_if_empty(&self, _: &Path) -> Option<LeftBehind> {
         None
     }
+
+    async fn is_there(&self, path: &Path) -> bool {
+        let worktrees = self.worktrees();
+        worktrees.iter().any(|it| it.path.starts_with(path))
+    }
 }
 
 /// The worktrees in no project, in memory: none before some are told.

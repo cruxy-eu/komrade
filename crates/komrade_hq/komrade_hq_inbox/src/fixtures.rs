@@ -16,7 +16,7 @@ use komrade_hq_shell::{ChangeRef, RowId};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
     Adoption, Attachment, ChangeSummary, Checks, Concern, Group, HeadAt, Heads, HeadsNow, Inbox,
-    InboxChange, PullRequest, ReadState, Row, Source, SourceKind, SourceStatus, StackPlace,
+    InboxChange, Looked, PullRequest, ReadState, Row, Source, SourceKind, SourceStatus, StackPlace,
     StackedChange, StackedPullRequest, Timestamp,
 };
 use komrade_sessions_api::{
@@ -405,7 +405,9 @@ pub fn inbox_at(now: Timestamp) -> Inbox {
             Source {
                 id: "sessions".to_owned(),
                 title: "Sessions".to_owned(),
-                kind: SourceKind::Rows,
+                kind: SourceKind::Rows {
+                    looked: Looked::Everywhere,
+                },
                 status: SourceStatus::Current { at: as_of() },
             },
             Source {

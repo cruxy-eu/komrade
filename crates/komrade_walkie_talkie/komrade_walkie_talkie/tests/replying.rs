@@ -7,9 +7,9 @@ use common::{
     replying, request_id, safehouse_id, workspace,
 };
 use komrade_walkie_talkie::{
-    Actor, Body, Ended, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
+    Actor, Arrived, Body, Ended, FindAddressError, Kind, KnownWorkspaces, MailConfig, MailStore,
     MessageReference, Reaches, ReadError, Reference, RepliedTo, ReplyToMessage, SendError,
-    SendMessage, Stands,
+    SendMessage, Sought, Stands,
 };
 
 fn workspaces(mail: &mut Mail) -> &mut Vec<komrade_walkie_talkie::KnownWorkspace> {
@@ -104,6 +104,25 @@ async fn nobody_learns_of_damaged_mail_of_others() {
     let within = mail.send(agent(REVIEWER), within).await;
     let safehouse = safehouse_id(1);
     assert_eq!(within, Err(SendError::NoSuchSafehouse { safehouse }));
+}
+
+#[tokio::test]
+async fn a_damaged_message_keeps_nobody_from_replying_in_its_safehouse() {
+    for damaged in [1, 2] {
+        let mut mail = Mail::new();
+        let first = mail.send(agent(API), note("1", MAIN, "Which base?")).await;
+        let mut aside = note("2", REVIEWER, "And the port?");
+        aside.within = Some(first.unwrap().safehouse);
+        mail.send(agent(API), aside).await.unwrap();
+        mail.store.make_unreadable(message_id(damaged));
+
+        let sent = mail.reply(agent(MAIN), replying("3", 1, "main")).await;
+
+        assert_eq!(sent.map(|it| it.id), Ok(message_id(3)), "{damaged}");
+        let replies = Sought::RepliesTo(message_id(1));
+        let looked = mail.look_for(agent(API), replies).await;
+        assert_eq!(looked, Ok(Arrived::Yes), "{damaged}");
+    }
 }
 
 #[tokio::test]

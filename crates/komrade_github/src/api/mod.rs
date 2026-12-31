@@ -214,6 +214,11 @@ pub enum AskError {
     /// `gh` hands out no token, or GitHub does not take the one it handed out.
     #[error("not signed in to GitHub")]
     NotSignedIn,
+    /// The login is that of `gh`, and there is none.
+    #[error(
+        "`gh` was not found on the `PATH` of the daemon: install it, and sign in with `gh auth login`"
+    )]
+    NoGh,
     /// GitHub said when to ask again: a rate limit ran out, or it named a time to wait.
     #[error("GitHub asks to wait until {until}")]
     AskedToWait { until: DateTime<Utc> },

@@ -29,6 +29,11 @@ impl MailBook {
             last: self.last.saturating_add(1),
         }
     }
+
+    /// The ID of the message with the `number`, whether it is kept or not.
+    pub fn id_of(&self, number: NonZeroU64) -> MessageId {
+        MessageId::new(self.mark.clone(), number)
+    }
 }
 
 /// A message to keep, which was kept nowhere before.
@@ -164,19 +169,23 @@ pub struct KeptAt {
 /// The replies to one message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeptReplies {
-    /// Who sent the message that they reply to.
-    pub to: Writer,
+    pub origin: Origin,
     /// The first one first.
     pub replies: Vec<KeptReply>,
-    pub more: MoreReplies,
 }
 
-/// Whether one more reply to a message can be sent.
+/// The message that replies go to, as far as it can be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MoreReplies {
-    MayCome,
-    /// Nobody can reply to it, as [`MailStore::open_to_reply`] says.
-    NoneCan {
+pub enum Origin {
+    Read {
+        by: Writer,
+    },
+    /// It cannot be read who sent or received it, or where.
+    Unreadable {
+        /// None when that is what cannot be read.
+        by: Option<Writer>,
+        /// Everybody who sent or received a message of its safehouse, as far as that can be read.
+        holders: BTreeSet<Holder>,
         reason: String,
     },
 }
@@ -258,9 +267,7 @@ pub trait MailStore: Send + Sync {
 
     /// Who sent the message `id`, and what replies to it. `None` when it is not there. It reads no body.
     ///
-    /// # Errors
-    ///
-    /// [`MailStoreError::Unreadable`] when it cannot be read who sent it, or where.
+    /// Damage of that message is no error: it is said in [`Origin`], and who may hear of it is not for a store to say.
     fn replies_to(
         &self,
         id: &MessageId,

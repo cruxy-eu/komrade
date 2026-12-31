@@ -5,9 +5,10 @@ mod common;
 use chrono::TimeDelta;
 use common::{API, MAIN, Mail, REVIEWER, agent, at, checking, handed, message_id, note, numbers};
 use komrade_walkie_talkie::{
-    Actor, Arrived, Body, Delivery, DeliveryError, DeliveryLimits, HandedMail, Holder, Input,
-    KnownMail, MailConfig, MailStoreError, Moment, Request, Rest, SendError, SendMessage, Sought,
-    Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage, WalkieTalkieEvent,
+    Actor, Arrived, Body, CheckError, Delivery, DeliveryError, DeliveryLimits, HandedMail, Holder,
+    Input, KnownDelivery, MailConfig, MailStoreError, Moment, Request, Rest, SendError,
+    SendMessage, Sought, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
+    WalkieTalkieEvent,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -64,8 +65,19 @@ fn handed_over(mail: &Mail) -> Vec<u64> {
     ids.collect()
 }
 
-fn what_is_known(mail: &Mail) -> KnownMail {
-    mail.walkie_talkie.mail_of(&MAIN.into())
+fn what_is_known(mail: &mut Mail) -> KnownDelivery {
+    mail.takes_delivery(&agent(MAIN))
+}
+
+/// Whether the agent at `MAIN` is told that nothing is there, and nothing is read for that.
+fn is_known_to_have_none(mail: &mut Mail) -> bool {
+    match what_is_known(mail) {
+        KnownDelivery::Known(delivery) => {
+            assert_eq!(delivery, Ok(Delivery::nothing(MAIN.parse().unwrap())));
+            true
+        }
+        KnownDelivery::NotKnown { .. } => false,
+    }
 }
 
 fn long(request: &str, characters: usize) -> SendMessage {
@@ -526,7 +538,7 @@ async fn what_an_agent_went_on_with_does_not_come_to_the_next_main_session() {
         assert_eq!(given(&next), [], "the rest is not its any more");
         assert_eq!(handed_over(&mail), [1]);
         assert_eq!(other_takes(&mut mail, 10).await, [2], "{goes_on:?}");
-        assert_eq!(what_is_known(&mail), KnownMail::Nothing);
+        assert!(is_known_to_have_none(&mut mail));
     }
 }
 
@@ -549,7 +561,7 @@ async fn an_agent_that_is_the_main_one_elsewhere_by_then_is_handed_the_mail_of_t
     assert_eq!(given(&next), [3]);
     assert_eq!(handed_over(&mail), [1]);
     assert_eq!(other_takes(&mut mail, 10).await, [2]);
-    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+    assert!(!is_known_to_have_none(&mut mail));
 }
 
 #[tokio::test]
@@ -573,7 +585,7 @@ async fn a_damaged_mailbox_that_an_agent_reads_no_more_is_not_said_and_forgets_n
 
     assert_eq!(damaged.workspace_not_known, None);
     assert_eq!(handed_over(&mail), []);
-    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+    assert!(!is_known_to_have_none(&mut mail));
 }
 
 #[tokio::test]
@@ -593,33 +605,55 @@ async fn a_damaged_mailbox_of_the_workspace_is_said_once_in_a_turn() {
     assert_eq!(given(&first), [2]);
     assert!(first.workspace_not_known.is_some());
     assert_eq!(second.workspace_not_known, None);
-    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+    assert!(!is_known_to_have_none(&mut mail));
 }
 
 #[tokio::test]
 async fn an_agent_with_no_mail_is_known_to_have_none_until_some_arrives() {
     let mut mail = Mail::new();
-    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+    assert!(!is_known_to_have_none(&mut mail));
 
     take(&mut mail, Moment::ToolBoundary, "p", 10).await;
-    let without_mail = what_is_known(&mail);
+    let without_mail = is_known_to_have_none(&mut mail);
     mail.send(agent(API), note("1", REVIEWER, "For somebody else"))
         .await
         .unwrap();
-    let for_another = what_is_known(&mail);
+    let for_another = is_known_to_have_none(&mut mail);
     mail.send(agent(API), note("2", WORKSPACE, "For its workspace"))
         .await
         .unwrap();
-    let with_mail = what_is_known(&mail);
+    let with_mail = is_known_to_have_none(&mut mail);
     take_and_print(&mut mail, Moment::ToolBoundary, "p", 20).await;
-    let unconfirmed = what_is_known(&mail);
+    let unconfirmed = is_known_to_have_none(&mut mail);
     take(&mut mail, Moment::ToolBoundary, "p", 30).await;
 
-    assert_eq!(without_mail, KnownMail::Nothing);
-    assert_eq!(for_another, KnownMail::Nothing);
-    assert_ne!(with_mail, KnownMail::Nothing);
-    assert_ne!(unconfirmed, KnownMail::Nothing);
-    assert_eq!(what_is_known(&mail), KnownMail::Nothing);
+    assert!(without_mail);
+    assert!(for_another);
+    assert!(!with_mail);
+    assert!(!unconfirmed);
+    assert!(is_known_to_have_none(&mut mail));
+}
+
+#[tokio::test]
+async fn an_agent_that_lost_its_address_is_refused_and_not_told_that_it_has_no_mail() {
+    let mut mail = Mail::new();
+    take(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    assert!(is_known_to_have_none(&mut mail));
+
+    let without_address = Actor::Session {
+        id: MAIN.into(),
+        address: None,
+    };
+    let known = mail.takes_delivery(&without_address);
+    let take = at(Moment::ToolBoundary, "p", 20);
+    let refused = mail.take(without_address, take).await;
+
+    match known {
+        KnownDelivery::NotKnown { .. } => {}
+        KnownDelivery::Known(delivery) => panic!("{delivery:?}"),
+    }
+    let error = CheckError::NoAddress;
+    assert_eq!(refused, Err(DeliveryError::Mail { error }));
 }
 
 #[tokio::test]
@@ -636,12 +670,12 @@ async fn a_message_that_was_kept_although_its_save_failed_is_handed_over() {
     let failed = mail.send(agent(API), message()).await;
     mail.says_of_a_save = |saved| saved;
     let again = mail.send(agent(API), message()).await;
-    let known = what_is_known(&mail);
+    let known = is_known_to_have_none(&mut mail);
     let next = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
 
     assert!(matches!(failed, Err(SendError::NotKept { .. })));
     assert_eq!(again.unwrap().id, message_id(1), "it was kept");
-    assert_ne!(known, KnownMail::Nothing);
+    assert!(!known);
     assert_eq!(given(&next), [1]);
 }
 
@@ -669,15 +703,15 @@ async fn nothing_is_remembered_of_a_session_that_ended() {
 async fn when_a_session_ends_another_one_may_read_the_mail_of_its_workspace() {
     let mut mail = Mail::new();
     take(&mut mail, Moment::ToolBoundary, "p", 10).await;
-    let before = what_is_known(&mail);
+    let before = is_known_to_have_none(&mut mail);
 
     let ended = Input::SessionEnded {
         session: REVIEWER.into(),
     };
     mail.walkie_talkie.handle(ended, mail.now);
 
-    assert_eq!(before, KnownMail::Nothing);
-    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+    assert!(before);
+    assert!(!is_known_to_have_none(&mut mail));
 }
 
 #[tokio::test]
@@ -688,7 +722,7 @@ async fn that_there_is_no_mail_is_known_only_for_the_addresses_of_now() {
     let now = mail.now;
     let changed = Input::AddressesChanged;
     mail.walkie_talkie.handle(changed, now);
-    let KnownMail::NotKnown { addresses } = what_is_known(&mail) else {
+    let KnownDelivery::NotKnown { addresses } = what_is_known(&mut mail) else {
         panic!("it may read the mail of another workspace by now");
     };
     let changed = Input::AddressesChanged;
@@ -701,9 +735,16 @@ async fn that_there_is_no_mail_is_known_only_for_the_addresses_of_now() {
     let (_, outputs) = mail.asked(agent(MAIN), request);
     mail.carry_out(outputs).await;
 
-    assert_ne!(
-        what_is_known(&mail),
-        KnownMail::Nothing,
+    assert!(
+        !is_known_to_have_none(&mut mail),
         "it looked with addresses of before"
     );
+}
+
+#[tokio::test]
+async fn i_am_refused_as_no_session_before_the_addresses_are_asked_for() {
+    let mut mail = Mail::new();
+    let known = mail.takes_delivery(&Actor::Me);
+    let refused = DeliveryError::NotASession;
+    assert_eq!(known, KnownDelivery::Known(Err(refused)));
 }

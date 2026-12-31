@@ -2414,7 +2414,7 @@ pub(crate) mod tests {
             order: 4,
             characters: 9_000,
         };
-        let asks = komrade_walkie_talkie_server::SessionAsks {
+        let asks = komrade_walkie_talkie::Actor::Session {
             id: id.clone(),
             address,
         };
@@ -2647,7 +2647,7 @@ pub(crate) mod tests {
         let order = std::cell::Cell::new(0);
         let take = async |process| {
             order.set(order.get() + 1);
-            let asks = komrade_walkie_talkie_server::SessionAsks {
+            let asks = komrade_walkie_talkie::Actor::Session {
                 id: id.clone(),
                 address: address.clone(),
             };

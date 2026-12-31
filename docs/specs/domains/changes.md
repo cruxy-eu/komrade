@@ -740,7 +740,7 @@ A feed is a stream: review follows it, and never asks it for a value.
 - **A feed holds its set, and hands it over whole.**
   A delivery that arrives twice, late or out of order changes nothing wrong.
 - **A failure has a reason.**
-  Review decides on three of them: I am not signed in to the forge, the forge asks to wait, or the forge cannot be reached.
+  Review tells four of them apart: I am not signed in to the forge, the program that signs in is not there, the forge asks to wait, or the forge cannot be reached.
   Each one leaves what was known in place, and makes the status of the forge *old*, in [the sources of the inbox](#the-sources-of-the-inbox).
 - **Review can ask a forge now.**
   It does so when I ask for a refresh, and when the window of the app comes to the front.
@@ -845,7 +845,8 @@ sequenceDiagram
   Review hears that the forge asks to wait, and until when, and the next event after that asks again.
   An event before that moment asks nothing, and says again that the forge asks to wait.
 - **It needs the login of `gh`.**
-  Without one, review hears that I am not signed in, and without a `gh` that the forge cannot be reached, with why.
+  Without one, review hears that I am not signed in.
+  Without a `gh` on the `PATH` of the daemon, it hears that `gh` is missing, and the app says to install it: GitHub was not asked, so nothing says that it cannot be reached.
   The next event tries again.
 - **Nothing is asked while no app is open.**
 

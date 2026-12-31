@@ -8,6 +8,7 @@ use komrade_kernel::{Address, MessageId, SessionId};
 use crate::message::Holder;
 use crate::requests::{CheckError, HandedMessage};
 use crate::waking::Rests;
+use crate::walkie_talkie::AddressesAsOf;
 
 /// One start of an agent in a session, by the process that says something for it.
 ///
@@ -115,6 +116,16 @@ pub enum Delivery {
     Mail(HandedMail),
     /// Its turn would end, and goes on for this.
     Unread(Unread),
+}
+
+/// What is known for an agent that takes its mail, without reading any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KnownDelivery {
+    /// This is the answer: a refusal, or nothing, when nothing is unread and nothing that the agent was given waits to be
+    /// confirmed.
+    Known(Result<Delivery, DeliveryError>),
+    /// Look, with addresses that are asked for after this.
+    NotKnown { addresses: AddressesAsOf },
 }
 
 /// Mail that an agent is handed, or none. It is unread until the agent is seen to go on with it.

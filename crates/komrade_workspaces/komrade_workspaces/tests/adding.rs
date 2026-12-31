@@ -556,6 +556,7 @@ fn a_worktree_that_is_not_made_leaves_the_workspace_as_it_was() {
     let keeping = machine.made(Err(WorktreesNotMade {
         error: not_made(),
         left: vec![],
+        directory: None,
     }));
     let answered = machine.saved();
 
@@ -588,6 +589,7 @@ fn a_worktree_that_is_half_made_stays_with_the_reason_and_the_next_try_goes_on_w
     let answered = machine.made(Err(WorktreesNotMade {
         error: half_made,
         left: vec![],
+        directory: None,
     }));
 
     assert!(

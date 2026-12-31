@@ -23,22 +23,22 @@ use crate::contracts::{
 use crate::delivery::{Delivery, DeliveryError, DeliveryLimits, Given, ToGive};
 use crate::events::{Moved, WalkieTalkieEvent};
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Message, Reader, Safehouse, Writer};
+use crate::message::{Holder, Message, OpenToReply, Reader, Safehouse, Writer};
 use crate::requests::{
-    Actor, Answer, CheckError, CheckedMail, HearError, ListError, MarkError, MyMailError,
-    ReadError, Reference, Request, SendError, Sent,
+    Actor, Answer, CheckError, CheckedMail, HearError, ListError, MarkError, MessageReference,
+    MyMailError, ReadError, Reference, Request, SendError, Sent,
 };
 use crate::scope::{Filed, Scope};
 use crate::waking::{NotWoken, Resting, Rests, WaitToWake, Waiter, Wake};
 use checking::{Checking, Handing, Mailboxes, begin_check, begin_look, looked, looked_for_replies};
-pub use delivering::{AddressesAsOf, KnownMail};
+pub use delivering::AddressesAsOf;
 use delivering::{Delivering, Leaves, begin_delivery};
 use hearing::Hearing;
 use listing::{Listing, Unread, begin_read, listed, read};
 use marking::{Marking, begin_mark, mark, marked};
 use my_mail::{MyMailbox, begin_mine, my_mail};
 use sending::{
-    Replying, Sending, Unsent, Writes, begin_send, refused, reply_in, send_new, sent_before, writer,
+    Replying, Sending, Unsent, Writes, begin_send, refused, reply_to, send_new, sent_before, writer,
 };
 use waiting::LookedAt;
 pub use waiting::WhoLooks;
@@ -121,12 +121,16 @@ pub enum Input {
     /// A [`Request::Wake`] is answered with [`Wake::NotYet`] then, and counts for nothing: the agent does not hear of it. A
     /// [`Request::WhoIsNotWoken`] is answered with nobody. Every other one is carried out all the same.
     AskerLeft { ticket: Ticket },
-    /// Somebody waits to wake the agent of `session`, which `rests` or not. Answered with [`Answer::KnownWake`].
+    /// The agent of `actor` takes its mail. Answered with [`Answer::KnownDelivery`].
+    ///
+    /// It reads and keeps no mail, so it does not wait for a request that does.
+    TakesDelivery { ticket: Ticket, actor: Actor },
+    /// Somebody waits to wake the agent of `actor`, which `rests` or not. Answered with [`Answer::KnownWake`].
     ///
     /// It reads and keeps no mail, so it does not wait for a request that does.
     WaitsToWake {
         ticket: Ticket,
-        session: SessionId,
+        actor: Actor,
         wait: WaitToWake,
         rests: Rests,
     },
@@ -202,6 +206,12 @@ pub enum Wanted {
     Safehouses { filter: ListFilter },
     /// Answered with [`Loaded::Replies`].
     Replies { to: MessageId },
+    /// The message, as far as it is there for `reader`: that of somebody else is not, also when it cannot be read. Answered
+    /// with [`Loaded::OpenToReply`].
+    OpenToReply {
+        named: MessageReference,
+        reader: Reader,
+    },
     /// The safehouse, or that of the message, as far as it is there for `reader`: one of somebody else is not, also when
     /// it cannot be read. Answered with [`Loaded::Safehouse`].
     Safehouse { named: Reference, reader: Reader },
@@ -222,6 +232,7 @@ pub enum Loaded {
     Mailboxes(Vec<LoadedMailbox>),
     Messages(Vec<LoadedMessage>),
     Safehouses(Vec<InList>),
+    OpenToReply(Option<Box<OpenToReply>>),
     Safehouse(Option<Box<Safehouse>>),
     /// None when that message is not there.
     Replies(Option<KeptReplies>),
@@ -305,7 +316,7 @@ struct Asked {
 enum Stage {
     /// Whether it was sent before is looked at first: nothing that fails later may say that nothing was sent.
     BeforeSending(Unsent),
-    /// Which safehouse the message is in that is replied to.
+    /// Whose message it is that is replied to.
     ToReply(Replying),
     ToSend(Sending),
     KeepSent {
@@ -462,13 +473,17 @@ impl WalkieTalkie {
                 }
             }
             Input::AskerLeft { ticket } => self.asker_left(ticket, &mut outputs),
+            Input::TakesDelivery { ticket, actor } => {
+                let answer = Answer::KnownDelivery(self.takes_delivery(&actor));
+                outputs.push(Output::Answer { ticket, answer });
+            }
             Input::WaitsToWake {
                 ticket,
-                session,
+                actor,
                 wait,
                 rests,
             } => {
-                let known = self.waits_to_wake(&session, &wait, rests, now);
+                let known = self.waits_to_wake(&actor, &wait, rests, now);
                 let answer = Answer::KnownWake(known);
                 outputs.push(Output::Answer { ticket, answer });
             }
@@ -612,8 +627,8 @@ impl WalkieTalkie {
                 Some(before) => Step::done(Answer::Sent(sent_before(&before, &unsent))),
                 None => send_new(unsent).unwrap_or_else(refused),
             },
-            (Stage::ToReply(replying), Loaded::Safehouse(safehouse)) => {
-                reply_in(replying, safehouse).unwrap_or_else(refused)
+            (Stage::ToReply(replying), Loaded::OpenToReply(message)) => {
+                reply_to(replying, message).unwrap_or_else(refused)
             }
             (Stage::ToSend(sending), Loaded::ToSend(found)) => {
                 let step = self.send(sending, *found, now);

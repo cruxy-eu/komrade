@@ -11,7 +11,9 @@ use komrade_kernel::{
 
 use crate::addresses::FindAddressError;
 use crate::contracts::{KeptSafehouse, ScopePage, Since};
-use crate::delivery::{AgentRuns, Delivery, DeliveryError, DeliveryPrinted, Speaks, TakeDelivery};
+use crate::delivery::{
+    AgentRuns, Delivery, DeliveryError, DeliveryPrinted, KnownDelivery, Speaks, TakeDelivery,
+};
 use crate::message::{Kind, Message};
 use crate::scope::Scope;
 use crate::text::{Body, ReplyBody, Subject};
@@ -41,7 +43,7 @@ pub enum Request {
         take: TakeDelivery,
         /// What [`Agents`](crate::Agents) said of who asks.
         speaks: Speaks,
-        /// What [`mail_of`](crate::WalkieTalkie::mail_of) said before the addresses were asked for.
+        /// What [`Answer::KnownDelivery`] said before the addresses were asked for.
         addresses: AddressesAsOf,
     },
     Printed(DeliveryPrinted),
@@ -77,6 +79,8 @@ pub enum Answer {
     PrintedNoted,
     Woken(Result<Wake, DeliveryError>),
     NotWoken(NotWoken),
+    /// To [`Input::TakesDelivery`](crate::Input::TakesDelivery).
+    KnownDelivery(KnownDelivery),
     /// To [`Input::WaitsToWake`](crate::Input::WaitsToWake).
     KnownWake(KnownWake),
     /// To [`Input::WhoCannotBeWoken`](crate::Input::WhoCannotBeWoken): those that cannot be, but for those of

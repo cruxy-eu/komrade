@@ -955,20 +955,24 @@ fn first(process: u32) -> AgentProcess {
     }
 }
 
+fn at_a_tool_boundary(process: u32, order: u64) -> TakeDelivery {
+    TakeDelivery {
+        agent: first(process),
+        turn: Turn {
+            conversation: "conversation-1".to_owned(),
+            prompt: "prompt-1".to_owned(),
+        },
+        moment: Moment::ToolBoundary,
+        takes: Takes::Mail,
+        order,
+        characters: 9_000,
+    }
+}
+
 impl Served {
     /// What the agent of `kp/main` is handed at a tool boundary.
     async fn taken(&self, process: u32, order: u64) -> Result<HandedMail, DeliveryError> {
-        let take = TakeDelivery {
-            agent: first(process),
-            turn: Turn {
-                conversation: "conversation-1".to_owned(),
-                prompt: "prompt-1".to_owned(),
-            },
-            moment: Moment::ToolBoundary,
-            takes: Takes::Mail,
-            order,
-            characters: 9_000,
-        };
+        let take = at_a_tool_boundary(process, order);
         let delivery = soon(self.agent(MAIN).take_delivery(&take)).await.unwrap();
         delivery.map(|it| match it {
             Delivery::Mail(mail) => mail,
@@ -1227,4 +1231,21 @@ async fn a_process_that_is_not_the_agent_is_handed_nothing_and_an_agent_reads_by
     let holder = Holder::Session { id: MAIN.into() };
     let mailbox = served.store.mailbox(&holder).await.unwrap();
     assert!(mailbox.unread().is_empty());
+}
+
+#[tokio::test]
+async fn i_take_no_mail_of_an_agent_and_wait_to_wake_none() {
+    let served = Served::start();
+    let me = served.me();
+    let wait = WaitToWake {
+        agent: first(1),
+        conversation: "conversation-1".to_owned(),
+        since: 1,
+    };
+
+    let taken = soon(me.take_delivery(&at_a_tool_boundary(1, 1))).await;
+    let woken = soon(me.wait_to_wake(&wait)).await;
+
+    assert_eq!(taken.unwrap(), Err(DeliveryError::NotASession));
+    assert_eq!(woken.unwrap(), Err(DeliveryError::NotASession));
 }

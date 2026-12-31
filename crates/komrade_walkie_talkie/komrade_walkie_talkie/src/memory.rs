@@ -9,10 +9,12 @@ use komrade_kernel::{Address, MessageId, RequestId, SafehouseId};
 
 use crate::contracts::{
     InList, KeptAt, KeptReplies, KeptReply, KeptSafehouse, LastMessage, LastOf, ListFilter, ListOf,
-    MailBook, MailChanges, MailOf, MailStore, MailStoreError, MoreReplies, ScopePage, Since,
+    MailBook, MailChanges, MailOf, MailStore, MailStoreError, Origin, ScopePage, Since,
 };
 use crate::mailbox::Mailbox;
-use crate::message::{Holder, Message, MessageSummary, OpenToReply, Reader, Safehouse, Writer};
+use crate::message::{
+    Envelope, Holder, Message, MessageSummary, OpenToReply, Reader, Safehouse, Writer,
+};
 use crate::scope::{Filed, Scope};
 
 /// A [`MailStore`] that forgets everything when its last clone is dropped. A clone is the same store.
@@ -40,6 +42,8 @@ enum Damage {
     Body,
     /// What its sender was called.
     Sender,
+    /// Who its sender was.
+    Writer,
 }
 
 #[derive(Debug, Default)]
@@ -132,6 +136,11 @@ impl MemoryMailStore {
         self.mail().unreadable.insert(message, Damage::Sender);
     }
 
+    /// Has who sent `message` be nothing that this build reads from now on.
+    pub fn make_writer_unreadable(&self, message: MessageId) {
+        self.mail().unreadable.insert(message, Damage::Writer);
+    }
+
     /// Has the mailbox of `holder` be nothing that this build reads from now on.
     pub fn make_mailbox_unreadable(&self, holder: Holder) {
         self.mail().unreadable_mailboxes.insert(holder);
@@ -175,27 +184,52 @@ impl Mail {
 
     fn read(&self, message: &Message) -> Result<Message, MailStoreError> {
         match self.unreadable.get(&message.id) {
-            Some(Damage::Whole | Damage::Body | Damage::Sender) => Err(unreadable(message)),
+            Some(Damage::Whole | Damage::Body | Damage::Sender | Damage::Writer) => {
+                Err(unreadable(message))
+            }
             None => Ok(message.clone()),
         }
     }
 
-    fn open_to_reply(&self, message: &Message) -> Result<OpenToReply, MailStoreError> {
+    /// Who sent `message`, when that can be read.
+    fn writer(&self, message: &Message) -> Option<Writer> {
         match self.unreadable.get(&message.id) {
-            Some(Damage::Sender) => return Err(unreadable(message)),
-            Some(Damage::Whole | Damage::Body) | None => {}
+            Some(Damage::Writer) => None,
+            Some(Damage::Whole | Damage::Body | Damage::Sender) | None => Some(message.by.clone()),
         }
-        let all = self.safehouse(&message.safehouse);
-        let ends = |it: &&Message| [Holder::from(&it.by), it.holder.clone()];
-        Ok(OpenToReply {
+    }
+
+    /// Who sent and received `message`, as far as that can be read.
+    fn ends(&self, message: &Message) -> Vec<Holder> {
+        let by = self.writer(message);
+        let ends = by.iter().map(Holder::from);
+        ends.chain([message.holder.clone()]).collect()
+    }
+
+    fn envelope(&self, message: &Message) -> Result<Envelope, MailStoreError> {
+        match self.unreadable.get(&message.id) {
+            Some(Damage::Sender | Damage::Writer) => Err(unreadable(message)),
+            Some(Damage::Whole | Damage::Body) | None => Ok(Envelope::from(message)),
+        }
+    }
+
+    /// `message` as a reply to `asked`, when it may be one.
+    fn reply_to(&self, asked: &MessageId, message: &Message) -> Option<KeptReply> {
+        let unreadable = KeptReply::Unreadable {
             id: message.id.clone(),
-            safehouse: message.safehouse.clone(),
-            from: message.from.clone(),
-            by: message.by.clone(),
-            to: message.to.clone(),
-            holder: message.holder.clone(),
-            messages: all.len(),
-            holders: all.iter().flat_map(ends).collect(),
+            by: self.writer(message),
+            holder: Some(message.holder.clone()),
+        };
+        if let Some(Damage::Whole) = self.unreadable.get(&message.id) {
+            return Some(unreadable);
+        }
+        let is_reply = message.replied_to().is_some_and(|it| it.message == *asked);
+        is_reply.then(|| match self.writer(message) {
+            Some(by) => KeptReply::Reply {
+                id: message.id.clone(),
+                by,
+            },
+            None => unreadable,
         })
     }
 }
@@ -221,7 +255,7 @@ impl MailStore for MemoryMailStore {
         self.moves().await;
         let mail = self.mail();
         let message = mail.messages.iter().find(|it| it.id == *id);
-        let seen = message.filter(|it| reader.sees(it));
+        let seen = message.filter(|it| reader.sees_mail_of(&mail.ends(it)));
         Ok(seen.map(|it| it.safehouse.clone()))
     }
 
@@ -233,8 +267,14 @@ impl MailStore for MemoryMailStore {
         self.moves().await;
         let mail = self.mail();
         let message = mail.messages.iter().find(|it| it.id == *id);
-        let seen = message.filter(|it| reader.sees(it));
-        seen.map(|it| mail.open_to_reply(it)).transpose()
+        let seen = message.filter(|it| reader.sees_mail_of(&mail.ends(it)));
+        let Some(message) = seen else {
+            return Ok(None);
+        };
+        let others = mail.safehouse(&message.safehouse).into_iter();
+        let others = others.filter(|it| it.id != *id).map(|it| mail.ends(it));
+        let envelope = mail.envelope(message)?;
+        Ok(Some(OpenToReply::new(envelope, others)))
     }
 
     async fn safehouse(
@@ -246,7 +286,7 @@ impl MailStore for MemoryMailStore {
         let messages = {
             let mail = self.mail();
             let messages = mail.safehouse(id);
-            if !messages.iter().any(|it| reader.sees(it)) {
+            if !(messages.iter()).any(|it| reader.sees_mail_of(&mail.ends(it))) {
                 return Ok(None);
             }
             let messages = messages.into_iter().map(|it| mail.read(it));
@@ -269,7 +309,8 @@ impl MailStore for MemoryMailStore {
         self.moves().await;
         let mail = self.mail();
         let mut messages = mail.messages.iter();
-        let sent = messages.find(|it| it.by == *by && it.request == *request);
+        let sent =
+            messages.find(|it| mail.writer(it).as_ref() == Some(by) && it.request == *request);
         sent.map(|it| mail.read(it)).transpose()
     }
 
@@ -279,32 +320,22 @@ impl MailStore for MemoryMailStore {
         let Some(message) = mail.messages.iter().find(|it| it.id == *id) else {
             return Ok(None);
         };
-        let more = match mail.open_to_reply(message) {
-            Ok(_) => MoreReplies::MayCome,
-            Err(error) => MoreReplies::NoneCan {
+        let origin = match mail.envelope(message) {
+            Ok(envelope) => Origin::Read { by: envelope.by },
+            Err(error) => Origin::Unreadable {
+                by: mail.writer(message),
+                holders: (mail.safehouse(&message.safehouse).iter())
+                    .flat_map(|it| mail.ends(it))
+                    .collect(),
                 reason: error.to_string(),
             },
         };
         let later = mail.safehouse(&message.safehouse).into_iter();
         let later = later.skip_while(|it| it.id != *id).skip(1);
-        let replies = later.filter_map(|it| {
-            if mail.unreadable.get(&it.id) == Some(&Damage::Whole) {
-                return Some(KeptReply::Unreadable {
-                    id: it.id.clone(),
-                    by: Some(it.by.clone()),
-                    holder: Some(it.holder.clone()),
-                });
-            }
-            let is_reply = it.replied_to().is_some_and(|it| it.message == *id);
-            is_reply.then(|| KeptReply::Reply {
-                id: it.id.clone(),
-                by: it.by.clone(),
-            })
-        });
+        let replies = later.filter_map(|it| mail.reply_to(id, it));
         Ok(Some(KeptReplies {
-            to: message.by.clone(),
+            origin,
             replies: replies.collect(),
-            more,
         }))
     }
 

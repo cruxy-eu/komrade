@@ -256,6 +256,26 @@ async fn a_wait_for_a_reply_that_nobody_can_send_ends() {
 }
 
 #[tokio::test]
+async fn only_who_is_in_the_safehouse_hears_that_nobody_knows_who_sent_a_message() {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", MAIN, "Which base?"))
+        .await
+        .unwrap();
+    mail.store.make_writer_unreadable(message_id(1));
+
+    let there = mail.look_for(agent(MAIN), replies_to(1)).await;
+    let elsewhere = mail.look_for(agent(REVIEWER), replies_to(1)).await;
+
+    let reason = match there {
+        Err(CheckError::NotRead { reason }) => reason,
+        other => panic!("another answer: {other:?}"),
+    };
+    assert!(reason.contains("msg-7f3a9c-1"));
+    let message = message_id(1);
+    assert_eq!(elsewhere, Err(CheckError::NotSentByYou { message }));
+}
+
+#[tokio::test]
 async fn a_reply_that_came_before_the_damage_is_handed_over_still() {
     let mut mail = Mail::new();
     mail.send(agent(API), note("1", MAIN, "Which base?"))

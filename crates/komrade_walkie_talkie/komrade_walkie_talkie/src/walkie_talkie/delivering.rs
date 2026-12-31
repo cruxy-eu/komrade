@@ -11,8 +11,8 @@ use super::{LoadedMailbox, LoadedMessage, Output, Stage, Step, WalkieTalkie, Wan
 use crate::addresses::{AddressBook, AddressesError};
 use crate::contracts::{MailChanges, MailOf};
 use crate::delivery::{
-    Delivery, DeliveryError, DeliveryPrinted, Given, HandedMail, Moment, Rest, Speaks,
-    TakeDelivery, Takes, ToGive,
+    Delivery, DeliveryError, DeliveryPrinted, Given, HandedMail, KnownDelivery, Moment, Rest,
+    Speaks, TakeDelivery, Takes, ToGive,
 };
 use crate::events::WalkieTalkieEvent;
 use crate::mailbox::Mailbox;
@@ -23,15 +23,6 @@ use crate::text::Body;
 /// Names the addresses of one moment: a later one has other ones, or may have.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AddressesAsOf(pub(super) u64);
-
-/// What is known of the mail of a session without reading any.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KnownMail {
-    /// Nothing is unread, and nothing that its agent was given waits to be confirmed.
-    Nothing,
-    /// Look, with addresses that are asked for after this.
-    NotKnown { addresses: AddressesAsOf },
-}
 
 #[derive(Debug)]
 pub(super) struct Delivering {
@@ -90,11 +81,18 @@ pub(super) fn begin_delivery(
 }
 
 impl WalkieTalkie {
-    /// What is known of the mail of `session` now, for an agent that asks again and again.
-    pub fn mail_of(&self, session: &SessionId) -> KnownMail {
-        match self.nothing_for.contains_key(session) {
-            true => KnownMail::Nothing,
-            false => KnownMail::NotKnown {
+    /// What is known for the agent of `actor`, which asks after each of its steps.
+    pub(super) fn takes_delivery(&self, actor: &Actor) -> KnownDelivery {
+        match actor {
+            Actor::Me => KnownDelivery::Known(Err(DeliveryError::NotASession)),
+            Actor::Session {
+                id,
+                address: Some(address),
+            } if self.nothing_for.contains_key(id) => {
+                KnownDelivery::Known(Ok(Delivery::nothing(address.clone().into())))
+            }
+            // One without an address is refused once it asks for its mail.
+            Actor::Session { .. } => KnownDelivery::NotKnown {
                 addresses: self.addresses,
             },
         }

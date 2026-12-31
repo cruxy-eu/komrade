@@ -291,12 +291,13 @@ fn to_answer(
             .child(kbd("↵", theme))
     });
     let say = |name: &'static str, saying| {
-        button(name, QuestionsCommand::Say(saying), theme, run).child(name_of(saying, part))
+        row.question.takes(saying).then(|| {
+            button(name, QuestionsCommand::Say(saying), theme, run).child(name_of(saying, part))
+        })
     };
-    let is_final = row.question.kind() == Kind::Final;
-    let you_decide = (!several && !is_final).then(|| say("you-decide", Saying::YouDecide));
-    let explain = (!several).then(|| say("explain", Saying::Explain));
-    let none = (!several).then(|| say("none-of-these", Saying::NoneOfThese));
+    let you_decide = say("you-decide", Saying::YouDecide);
+    let explain = say("explain", Saying::Explain);
+    let none = say("none-of-these", Saying::NoneOfThese);
     let is_left = answering.is_some_and(|it| it.keys == Field::HasNot);
     let is_a_draft = is_left && row.takes_an_answer() && began.is_some_and(Began::has_a_draft);
     let draft = is_a_draft.then(|| {

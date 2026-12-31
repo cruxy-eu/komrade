@@ -142,7 +142,7 @@ impl StatedRow {
 pub struct RowsStated {
     pub as_of: Timestamp,
     /// Whether the source looked everywhere for its checkouts, by which review tells what came from what was
-    /// there before. No row shows it.
+    /// there before, and whoever shows the inbox whether a row that is missing is gone.
     pub looked: Looked,
     /// The groups that are listed also while no row is in them. The group of a row need not be here.
     pub groups: Vec<StatedGroup>,
@@ -174,6 +174,7 @@ impl RowsStated {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct StatedRows {
     as_of: Option<Timestamp>,
+    looked: Looked,
     groups: Vec<StatedGroup>,
     rows: Vec<StatedRow>,
 }
@@ -188,6 +189,7 @@ impl StatedRows {
             return;
         }
         self.as_of = Some(stated.as_of);
+        self.looked = stated.looked;
         self.groups = stated.groups;
         self.rows = stated.rows;
     }
@@ -195,6 +197,11 @@ impl StatedRows {
     /// The moment the held set was stated for, once one was.
     pub(crate) fn as_of(&self) -> Option<Timestamp> {
         self.as_of
+    }
+
+    /// Whether the source had looked everywhere by the held set. Before one was stated it had not.
+    pub(crate) fn looked(&self) -> Looked {
+        self.looked
     }
 
     /// The groups that are there without a row too.

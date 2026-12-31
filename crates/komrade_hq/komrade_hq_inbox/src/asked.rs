@@ -71,7 +71,9 @@ fn is_asked(source: &Source, now: Timestamp) -> bool {
         SourceStatus::Old { error, .. } => match error {
             ForgeError::SwitchedOff => false,
             ForgeError::AskedToWait { until } => *until <= now,
-            ForgeError::NotSignedIn | ForgeError::Unreachable { .. } => true,
+            ForgeError::NotSignedIn
+            | ForgeError::ProgramMissing { .. }
+            | ForgeError::Unreachable { .. } => true,
         },
     }
 }

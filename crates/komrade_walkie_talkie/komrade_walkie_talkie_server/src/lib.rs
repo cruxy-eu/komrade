@@ -26,6 +26,7 @@
 mod wire;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroU64;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -37,13 +38,13 @@ use komrade_control_server::{
     FeatureServer, MayFollow, Publisher, Reply, SnapshotError, SnapshotResult, SubjectPublisher,
     SubjectServer, SubjectSnapshotError, SubjectSnapshotResult,
 };
-use komrade_kernel::{MailMark, SessionAddress, SessionId};
+use komrade_kernel::{MailMark, MessageId, SessionId};
 use komrade_walkie_talkie::{
     AddressBook, Addresses, AddressesError, AgentProcess, Agents, Answer, Arrived, Delivery,
-    DeliveryError, DeliveryPrinted, HearError, HearMail, Input, KnownMail, KnownWake, Loaded,
-    LoadedMailbox, LoadedMessage, MailBook, MailConfig, MailOf, MailStore, MailStoreError,
-    MailStores, NotWoken, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent,
-    Since, Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
+    DeliveryError, HearError, HearMail, Input, KnownDelivery, KnownWake, Loaded, LoadedMailbox,
+    LoadedMessage, MailConfig, MailOf, MailStore, MailStoreError, MailStores, MessageReference,
+    NotWoken, Output, Reference, Request, Resting, Rests, SendError, SendMessage, Sent, Since,
+    Sought, Speaks, TakeDelivery, Ticket, ToHear, ToSend, WaitToWake, Wake, WalkieTalkie,
     WalkieTalkieEvent, Wanted, WhoLooks, Writer,
 };
 pub use komrade_walkie_talkie_api::WalkieTalkie as WalkieTalkieFeature;
@@ -131,14 +132,6 @@ async fn pause(news: &mut broadcast::Receiver<WhoLooks>, who: &Writer, over: Ins
     }
 }
 
-/// A session that asks for its own mail, which its token proved.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SessionAsks {
-    pub id: SessionId,
-    /// The one it has now, when it is in a workspace.
-    pub address: Option<SessionAddress>,
-}
-
 /// The scopes that somebody follows. A clone holds the same ones.
 #[derive(Clone, Default)]
 struct ListenedTo(Arc<Mutex<BTreeSet<Scope>>>);
@@ -171,14 +164,14 @@ enum Message {
         request: Box<Request>,
         reply: oneshot::Sender<Answer>,
     },
-    /// What is known of the mail of a session without reading any.
-    MailOf {
-        session: SessionId,
-        reply: oneshot::Sender<KnownMail>,
+    /// What is known for an agent that takes its mail.
+    TakesDelivery {
+        actor: komrade_walkie_talkie::Actor,
+        reply: oneshot::Sender<Answer>,
     },
-    /// What is known for whoever waits to wake the agent of a session.
+    /// What is known for whoever waits to wake an agent.
     WaitsToWake {
-        session: SessionId,
+        actor: komrade_walkie_talkie::Actor,
         wait: WaitToWake,
         rests: Rests,
         reply: oneshot::Sender<Answer>,
@@ -304,30 +297,27 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     /// reads nothing: each agent asks after each of its steps.
     pub async fn take_delivery(
         &self,
-        session: SessionAsks,
+        actor: komrade_walkie_talkie::Actor,
         take: TakeDelivery,
     ) -> Option<Result<Delivery, DeliveryError>> {
-        let SessionAsks { id, address } = session;
         let (reply, answered) = oneshot::channel();
-        let asked = Message::MailOf {
-            session: id.clone(),
+        let asked = Message::TakesDelivery {
+            actor: actor.clone(),
             reply,
         };
         self.messages.send(asked).ok()?;
-        let addresses = match (answered.await.ok()?, &address) {
-            (KnownMail::Nothing, Some(address)) => {
-                return Some(Ok(Delivery::nothing(address.clone().into())));
-            }
-            // It is refused, as one with no address.
-            (KnownMail::Nothing, None) => Default::default(),
-            (KnownMail::NotKnown { addresses }, _) => addresses,
+        let Answer::KnownDelivery(known) = answered.await.ok()? else {
+            return None;
+        };
+        let addresses = match known {
+            KnownDelivery::Known(known) => return Some(known),
+            KnownDelivery::NotKnown { addresses } => addresses,
         };
         // Both may wait for a disk, and one after the other the mail of everybody else would wait with them.
         let (speaks, book) = tokio::join!(
-            speaks_now(&*self.addresses, &id, &take.agent),
+            speaks_now(&*self.addresses, &actor, &take.agent),
             addresses_now(&*self.addresses)
         );
-        let actor = komrade_walkie_talkie::Actor::Session { id, address };
         let request = Request::Take {
             take,
             speaks,
@@ -349,17 +339,6 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             Ok(runs) => sent.where_agent(&runs),
             Err(_) => sent,
         }
-    }
-
-    /// The hook that took a delivery printed it for its agent.
-    async fn delivery_printed(
-        &self,
-        session: SessionAsks,
-        printed: DeliveryPrinted,
-    ) -> Option<Answer> {
-        let SessionAsks { id, address } = session;
-        let actor = komrade_walkie_talkie::Actor::Session { id, address };
-        self.ask(actor, Request::Printed(printed)).await
     }
 
     fn look(&self) {
@@ -399,17 +378,15 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
     /// the mail does not run.
     async fn wait_to_wake(
         &self,
-        session: SessionAsks,
+        actor: komrade_walkie_talkie::Actor,
         wait: WaitToWake,
     ) -> Option<Result<Wake, DeliveryError>> {
         let over = Instant::now() + self.waits_within;
-        let who = Writer::Session {
-            id: session.id.clone(),
-        };
+        let who = writer(&actor);
         loop {
             // What comes while it looks has it look again.
             let mut news = self.news.resubscribe();
-            match self.wake_now(&session, &wait).await? {
+            match self.wake_now(&actor, &wait).await? {
                 Ok(Wake::NotYet) => {}
                 known => return Some(known),
             }
@@ -423,14 +400,13 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
 
     async fn wake_now(
         &self,
-        session: &SessionAsks,
+        actor: &komrade_walkie_talkie::Actor,
         wait: &WaitToWake,
     ) -> Option<Result<Wake, DeliveryError>> {
-        let SessionAsks { id, address } = session.clone();
-        let rests = rests_now(&*self.addresses, &id, wait).await;
+        let rests = rests_now(&*self.addresses, actor, wait).await;
         let (reply, answered) = oneshot::channel();
         let asked = Message::WaitsToWake {
-            session: id.clone(),
+            actor: actor.clone(),
             wait: wait.clone(),
             rests,
             reply,
@@ -443,12 +419,11 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
             KnownWake::Known(known) => return Some(known),
             KnownWake::NotKnown { addresses } => addresses,
         };
-        let actor = komrade_walkie_talkie::Actor::Session { id, address };
         let request = Request::Wake {
             wait: wait.clone(),
             addresses,
         };
-        match self.ask(actor, request).await? {
+        match self.ask(actor.clone(), request).await? {
             Answer::Woken(woken) => Some(woken),
             _ => None,
         }
@@ -461,10 +436,7 @@ impl<A: Addresses + Agents + 'static> WalkieTalkieServer<A> {
         sought: Sought,
     ) -> Option<Answer> {
         let over = Instant::now() + self.waits_within;
-        let who = match &actor {
-            komrade_walkie_talkie::Actor::Me => Writer::Me,
-            komrade_walkie_talkie::Actor::Session { id, .. } => Writer::Session { id: id.clone() },
-        };
+        let who = writer(&actor);
         loop {
             // What comes while it looks has it look again.
             let mut news = self.news.resubscribe();
@@ -491,29 +463,16 @@ impl<A: Addresses + Agents + 'static> FeatureServer for WalkieTalkieServer<A> {
             Ok(asked) => asked,
             Err(refused) => return refused,
         };
-        let answer = match (asked, actor) {
-            (wire::Asked::Request(Request::LookFor(sought)), actor) => {
-                self.wait_for(wire::actor(actor), sought).await
-            }
-            (wire::Asked::Request(request), actor) => self.ask(wire::actor(actor), request).await,
-            (wire::Asked::Take(_) | wire::Asked::Printed(_), Actor::Me) => {
-                Some(Answer::Delivered(Err(DeliveryError::NotASession)))
-            }
-            (wire::Asked::Wake(_), Actor::Me) => {
-                Some(Answer::Woken(Err(DeliveryError::NotASession)))
-            }
-            (wire::Asked::Wake(wait), Actor::Session { id, address }) => {
-                let woken = self.wait_to_wake(SessionAsks { id, address }, wait).await;
-                woken.map(Answer::Woken)
-            }
-            (wire::Asked::Take(take), Actor::Session { id, address }) => {
-                let delivered = self.take_delivery(SessionAsks { id, address }, take).await;
+        let actor = wire::actor(actor);
+        let answer = match asked {
+            wire::Asked::Request(Request::LookFor(sought)) => self.wait_for(actor, sought).await,
+            wire::Asked::Request(request) => self.ask(actor, request).await,
+            wire::Asked::Take(take) => {
+                let delivered = self.take_delivery(actor, take).await;
                 delivered.map(Answer::Delivered)
             }
-            (wire::Asked::Printed(printed), Actor::Session { id, address }) => {
-                let printed = self.delivery_printed(SessionAsks { id, address }, printed);
-                printed.await
-            }
+            wire::Asked::Printed(printed) => self.ask(actor, Request::Printed(printed)).await,
+            wire::Asked::Wake(wait) => self.wait_to_wake(actor, wait).await.map(Answer::Woken),
         };
         let reply = answer.and_then(wire::answered);
         reply.unwrap_or_else(Reply::unavailable)
@@ -602,16 +561,42 @@ async fn addresses_now(addresses: &impl Addresses) -> Result<AddressBook, Addres
     })
 }
 
-/// Whether `agent` is the one of `session`.
-async fn speaks_now(agents: &impl Agents, session: &SessionId, agent: &AgentProcess) -> Speaks {
+/// What `actor` is as a writer of mail.
+fn writer(actor: &komrade_walkie_talkie::Actor) -> Writer {
+    match actor {
+        komrade_walkie_talkie::Actor::Me => Writer::Me,
+        komrade_walkie_talkie::Actor::Session { id, .. } => Writer::Session { id: id.clone() },
+    }
+}
+
+/// Whether `agent` is the one of `actor`.
+async fn speaks_now(
+    agents: &impl Agents,
+    actor: &komrade_walkie_talkie::Actor,
+    agent: &AgentProcess,
+) -> Speaks {
+    let session = match actor {
+        // I have no agent.
+        komrade_walkie_talkie::Actor::Me => return Speaks::ForAnother,
+        komrade_walkie_talkie::Actor::Session { id, .. } => id,
+    };
     let speaks = tokio::time::timeout(ADDRESSES_WITHIN, agents.speaks(session, agent)).await;
     speaks.unwrap_or_else(|_| Speaks::NotKnown {
         reason: "the daemon could not say in time".to_owned(),
     })
 }
 
-/// Whether the agent that began `wait` is the one of `session` and does nothing since.
-async fn rests_now(agents: &impl Agents, session: &SessionId, wait: &WaitToWake) -> Rests {
+/// Whether the agent that began `wait` is the one of `actor` and does nothing since.
+async fn rests_now(
+    agents: &impl Agents,
+    actor: &komrade_walkie_talkie::Actor,
+    wait: &WaitToWake,
+) -> Rests {
+    let session = match actor {
+        // I have no agent.
+        komrade_walkie_talkie::Actor::Me => return Rests::ForAnother,
+        komrade_walkie_talkie::Actor::Session { id, .. } => id,
+    };
     let rests = agents.rests(session, &wait.agent, &wait.conversation);
     let rests = tokio::time::timeout(ADDRESSES_WITHIN, rests).await;
     rests.unwrap_or_else(|_| Rests::NotKnown {
@@ -707,12 +692,12 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 request,
                 reply,
             } => self.ask(actor, *addresses, request, Waiting::Reply(reply)),
-            Message::MailOf { session, reply } => {
-                // Whoever asked may have left.
-                let _ = reply.send(self.walkie_talkie.mail_of(&session));
+            Message::TakesDelivery { actor, reply } => {
+                let ticket = self.ticket(Waiting::Reply(reply));
+                self.handle(Input::TakesDelivery { ticket, actor });
             }
             Message::WaitsToWake {
-                session,
+                actor,
                 wait,
                 rests,
                 reply,
@@ -720,7 +705,7 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
                 let ticket = self.ticket(Waiting::Reply(reply));
                 self.handle(Input::WaitsToWake {
                     ticket,
-                    session,
+                    actor,
                     wait,
                     rests,
                 });
@@ -890,6 +875,15 @@ impl<C: WalkieTalkieContext, A: Addresses + Agents + 'static> Task<C, A> {
     }
 }
 
+/// The ID of the message of this daemon with the `number`.
+async fn with_number(
+    store: &impl MailStore,
+    number: NonZeroU64,
+) -> Result<Option<MessageId>, MailStoreError> {
+    let book = store.book().await?;
+    Ok(book.map(|book| book.id_of(number)))
+}
+
 async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStoreError> {
     Ok(match wanted {
         Wanted::Page { scope, since, most } => Loaded::Page(store.page(&scope, since, most).await?),
@@ -948,6 +942,16 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
         }
         Wanted::Safehouses { filter } => Loaded::Safehouses(store.list(&filter).await?),
         Wanted::Replies { to } => Loaded::Replies(store.replies_to(&to).await?),
+        Wanted::OpenToReply { named, reader } => {
+            let message = match named {
+                MessageReference::Id(id) => Some(id),
+                MessageReference::Number(number) => with_number(store, number).await?,
+            };
+            Loaded::OpenToReply(match message {
+                Some(id) => store.open_to_reply(&id, &reader).await?.map(Box::new),
+                None => None,
+            })
+        }
         Wanted::Safehouse { named, reader } => {
             let message = match named {
                 Reference::Safehouse(id) => {
@@ -955,10 +959,7 @@ async fn load(store: &impl MailStore, wanted: Wanted) -> Result<Loaded, MailStor
                     return Ok(Loaded::Safehouse(safehouse.map(Box::new)));
                 }
                 Reference::Message(id) => Some(id),
-                Reference::Number(number) => {
-                    let book = store.book().await?;
-                    book.map(|MailBook { mark, .. }| komrade_kernel::MessageId::new(mark, number))
-                }
+                Reference::Number(number) => with_number(store, number).await?,
             };
             let safehouse = match message {
                 Some(id) => store.safehouse_of(&id, &reader).await?,

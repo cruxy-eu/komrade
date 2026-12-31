@@ -217,6 +217,10 @@ impl Checkouts for Disk {
         held(&self.left_empty).push(directory.into());
         self.checkouts.remove_if_empty(directory).await
     }
+
+    async fn is_there(&self, path: &Path) -> bool {
+        self.checkouts.is_there(path).await
+    }
 }
 
 /// What outlives a daemon: what it kept, and the worktrees of its machine.

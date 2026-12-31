@@ -59,6 +59,11 @@ fn not_answered(error: &ForgeError) -> (String, String) {
             "Not signed in to the forge".to_owned(),
             "For GitHub, `gh auth login` does it. A refresh asks again after that.".to_owned(),
         ),
+        ForgeError::ProgramMissing { program } => (
+            format!("`{program}` is not there"),
+            "The daemon did not find it on its `PATH`. Install it, sign in with it, and refresh."
+                .to_owned(),
+        ),
         ForgeError::AskedToWait { .. } => (
             "The forge asks to wait".to_owned(),
             ASKED_AFTER_THE_WAIT.to_owned(),
@@ -314,6 +319,15 @@ mod tests {
         let (line, under) = notice(&Notice::NoPullRequest, Connection::Live);
         assert_eq!(line, "No pull request is known");
         assert!(!under.contains("No forge knows"), "{under}");
+    }
+
+    #[test]
+    fn a_program_that_is_missing_is_named_and_the_forge_is_not_said_to_be_out_of_reach() {
+        let (line, under) = not_answered(&ForgeError::ProgramMissing {
+            program: "gh".to_owned(),
+        });
+        assert_eq!(line, "`gh` is not there");
+        assert!(under.contains("Install it, sign in"), "{under}");
     }
 
     #[test]
