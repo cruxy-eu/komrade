@@ -212,7 +212,7 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   A forge that komrade is to reach by itself, and was given nothing for, is not fetched from, and says so.
 - **A fetch asks for nothing**: no password, no passphrase and no host, neither in a terminal nor in a window.
   Review also fetches while nobody looks, and a question would hold the clone until somebody finds it.
-  An address that wants a password that the clone was not given is unreachable, and says so in the place of the files.
+  An address that wants a password that the clone was not given says so in the place of the files.
   What a program of mine asks by itself, such as the agent that holds my ssh key, is not in komrade's hands.
 - **A fetch ends.**
   ssh gives up on a connection on which the other side is silent for a minute, as after my Mac slept.
@@ -226,7 +226,8 @@ A fetch fails in the ways that review says something about:
 
 | Why | Means |
 |---|---|
-| Unreachable | The address did not answer: no network, the forge is down, or it let nobody in. Or it did not send everything in time. |
+| Unreachable | The forge cannot be reached, or does not let git read this repository: no network, the forge is down, or the login of git has no rights there, which a forge may answer as if it had no such repository. Or it did not send everything in time. |
+| No login | The forge wants a login over HTTPS, and git has none that it takes. A forge may say so of a repository that it does not have, too. Over ssh this is not told apart, and counts as unreachable. |
 | The ref is not there | The forge no longer has the ref of the head or of the base branch. |
 | The head is not there | The ref holds other commits by now, and the head is not among them: the branch was pushed again. The next delivery names the new head. |
 | Not configured | komrade is to reach the forge by itself, and holds nothing to get in with. |
