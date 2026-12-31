@@ -12,7 +12,7 @@ use komrade_pty::{
 use komrade_session::SeatError;
 
 use crate::client::{Backend as _, Client, Execute, Operations, PaneInput, Sequence, literal};
-use crate::{Context, TmuxError, WindowId};
+use crate::{CarriedOut, Context, TmuxError, WindowId};
 
 use super::clients::Draws;
 use super::in_front::{InFront, InFrontError, in_front};
@@ -190,22 +190,6 @@ impl<C: Context> TmuxPty<C> {
 fn not_typed(error: impl fmt::Display) -> TypeError {
     TypeError::NotTyped {
         reason: error.to_string(),
-    }
-}
-
-/// What became of a line that tmux was to type, and press Enter after.
-fn line_failed(error: &TmuxError) -> TypeError {
-    match error {
-        TmuxError::NoAnswer { .. } | TmuxError::NotRead { .. } => TypeError::NotKnown {
-            reason: error.to_string(),
-        },
-        // It was never started, or it said what it did not do: Enter comes last, so the line did not run.
-        TmuxError::IoError(_)
-        | TmuxError::NotAvailable
-        | TmuxError::NotAsked
-        | TmuxError::InvalidWindowId(_)
-        | TmuxError::CommandError(_)
-        | TmuxError::CommandFailed => not_typed(error),
     }
 }
 
@@ -396,7 +380,12 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
             .then(&text.key(&as_one_argument(line)))
             .then(&client.send_keys().target(&pane.id).key("Enter"))
             .execute()
-            .map_err(|error| line_failed(&error))?;
+            .map_err(|error| match error.carried_out() {
+                CarriedOut::NotKnown => TypeError::NotKnown {
+                    reason: error.to_string(),
+                },
+                CarriedOut::No => not_typed(error),
+            })?;
         Ok(())
     }
 
@@ -458,11 +447,11 @@ impl<C: Context + 'static> Pty for TmuxPty<C> {
         self.client()
             .kill_session(&self.target)
             .execute()
-            .map_err(|error| match error {
-                TmuxError::NoAnswer { .. } => KillError::NotKnown {
+            .map_err(|error| match error.carried_out() {
+                CarriedOut::NotKnown => KillError::NotKnown {
                     reason: error.to_string(),
                 },
-                _ => KillError::Failed,
+                CarriedOut::No => KillError::Failed,
             })?;
         Ok(())
     }
@@ -720,27 +709,26 @@ mod tests {
 
     #[test]
     fn a_line_whose_answer_was_not_read_may_have_been_typed() {
-        let not_read = TmuxError::NotRead {
-            reason: "the pipe broke".to_owned(),
+        let shell = TestTty::new();
+        shell.reads_each_key();
+        let pane = format!("%3\t{}\t40\n", shell.path().display());
+        let backend = MockBackend::new()
+            .with_responses(vec![&pane, "0\n"])
+            .with_unread_answer_to(&["select-pane"]);
+        let pty = TmuxPty {
+            in_front: |_, _| Ok(InFront::Shell),
+            ..TmuxPty::called(
+                PtyName::new("fix-login"),
+                Arc::new(MockContext::new(backend)),
+            )
         };
-        let within = Duration::from_secs(1);
 
-        for error in [not_read, TmuxError::NoAnswer { within }] {
-            let failed = line_failed(&error);
-            assert!(matches!(failed, TypeError::NotKnown { .. }), "{failed:?}");
-        }
-    }
+        let not_read = pty.type_line("just deploy").unwrap_err();
 
-    #[test]
-    fn a_line_is_not_typed_when_tmux_was_never_started_or_refused_it() {
-        for error in [
-            TmuxError::IoError(std::io::ErrorKind::NotFound.into()),
-            TmuxError::NotAsked,
-            TmuxError::CommandError("can't find pane: %3".to_owned()),
-        ] {
-            let failed = line_failed(&error);
-            assert!(matches!(failed, TypeError::NotTyped { .. }), "{failed:?}");
-        }
+        assert!(
+            matches!(*not_read, TypeError::NotKnown { .. }),
+            "{not_read}"
+        );
     }
 
     #[test]

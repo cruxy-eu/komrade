@@ -41,3 +41,54 @@ pub enum TmuxError {
     #[error("tmux does not answer")]
     NotAsked,
 }
+
+/// Whether tmux did what a command that failed asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CarriedOut {
+    No,
+    /// It may have.
+    NotKnown,
+}
+
+impl TmuxError {
+    pub(crate) fn carried_out(&self) -> CarriedOut {
+        match self {
+            Self::NoAnswer { .. } | Self::NotRead { .. } => CarriedOut::NotKnown,
+            // tmux was never started: what goes wrong later is a `NotRead`.
+            Self::IoError(_) | Self::NotAvailable | Self::NotAsked | Self::InvalidWindowId(_) => {
+                CarriedOut::No
+            }
+            // tmux said that it did not. Of several commands, those after the one that failed were not begun.
+            Self::CommandError(_) | Self::CommandFailed => CarriedOut::No,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_command_that_did_not_say_what_it_did_may_have_been_carried_out() {
+        let reason = "the pipe broke".to_owned();
+        let within = std::time::Duration::from_secs(1);
+
+        for error in [
+            TmuxError::NotRead { reason },
+            TmuxError::NoAnswer { within },
+        ] {
+            assert_eq!(error.carried_out(), CarriedOut::NotKnown, "{error}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_tmux_refused_or_that_never_reached_it_was_not_carried_out() {
+        for error in [
+            TmuxError::IoError(std::io::ErrorKind::NotFound.into()),
+            TmuxError::NotAsked,
+            TmuxError::CommandError("can't find pane: %3".to_owned()),
+        ] {
+            assert_eq!(error.carried_out(), CarriedOut::No, "{error}");
+        }
+    }
+}

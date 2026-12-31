@@ -379,6 +379,7 @@ Those that are built are described in [the control plane](../architecture/contro
   When tmux does not say in time whether it was typed, or its answer cannot be read, the refusal is `command-not-known`: the command may run.
   Whoever asked is told to look in the terminal first, as typing it again could run it twice.
 - **A start that tmux does not answer in time is not known, and never "not started".**
+  So is one whose answer cannot be read.
   The refusal, `not-known`, says so, and the session stays on the list: with its terminal when that started after all, and then with my shell alone.
   Nobody starts another one by themselves, because there could be two.
 - **`start-session-with-agent` takes an agent in place of a command**: its CLI, a model, and what it is told first.
