@@ -268,6 +268,8 @@ All are built.
   One that came too late, because the question ended with something else, is a failure, and says how it ended.
 - **While what is decided is not [kept](domains/questions.md#what-is-kept), each of them says so**, with why.
 - **What an agent wrote stands behind `>`**, so none of it looks like a line of komrade.
+- **A permission stands with what it is for** below it, on one line that ends where the terminal does.
+  `-o json` has all of it.
 
 ## Stamps
 

@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use chrono::{Local, Utc};
 use clap::Args;
+use komrade_agents::{LineWidth, quoted_cell};
 use komrade_control_api::StreamMessage;
 use komrade_control_client::{LiveStream, SendError, StreamError};
 use komrade_machine::prelude::*;
@@ -23,7 +24,7 @@ use serde::Serialize;
 use tokio::time::Instant;
 
 use crate::cmd::Heard;
-use crate::cmd::radio::ago;
+use crate::cmd::radio::{ago, line_width};
 use crate::error::CmdError;
 use crate::live::TextOrJson;
 use crate::local_daemon::asking::{Asks, as_who_asks};
@@ -83,7 +84,9 @@ pub async fn questions(args: QuestionsArgs) -> Result<(), CmdError> {
     }
     let list = daemon.questions().list().await;
     let list = list.map_err(|error| unread(&daemon, &error))?;
-    print(args.output, &list, |it| list_text(it, Utc::now()))
+    print(args.output, &list, |it| {
+        list_text(it, Utc::now(), line_width())
+    })
 }
 
 fn print<T: Serialize>(
@@ -496,7 +499,7 @@ fn one_text(one: &OneQuestion, now: Timestamp) -> String {
     }
 }
 
-fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
+fn list_text(list: &OpenQuestions, now: Timestamp, width: LineWidth) -> String {
     let mut lines = Vec::new();
     if list.questions.is_empty() && list.in_terminals.is_empty() {
         let is_known = list.terminals == Terminals::Known && list.unreadable.is_empty();
@@ -522,7 +525,10 @@ fn list_text(list: &OpenQuestions, now: Timestamp) -> String {
     }
     if !list.in_terminals.is_empty() {
         lines.push("These ask in their terminals:".to_owned());
-        lines.extend(list.in_terminals.iter().map(|it| in_terminal(it, now)));
+        for waits in &list.in_terminals {
+            lines.push(in_terminal(waits, now));
+            lines.extend(waits.wants.as_ref().map(|it| wanted(it, width)));
+        }
     }
     if list.terminals == Terminals::NotKnown {
         lines.push(
@@ -675,6 +681,22 @@ fn in_terminal(waits: &InTerminal, now: Timestamp) -> String {
         ago(now - waits.since),
         opened_by(&waits.asker)
     )
+}
+
+/// What an agent asks me to allow, on one line of its own that `width` cuts.
+fn wanted(wants: &QuestionText, width: LineWidth) -> String {
+    const BEFORE: &str = "    ";
+    // An agent wrote it: a second line would look like one of komrade.
+    let visible = |c: char| match c.is_control() {
+        true => c.escape_default().to_string(),
+        false => c.to_string(),
+    };
+    let text: String = wants.as_str().chars().map(visible).collect();
+    let room = match width {
+        LineWidth::Any => LineWidth::Any,
+        LineWidth::Columns(columns) => LineWidth::Columns(columns.saturating_sub(BEFORE.len())),
+    };
+    format!("{BEFORE}{}", quoted_cell(&text, room))
 }
 
 fn who(asker: &Asker) -> String {
@@ -842,7 +864,7 @@ mod tests {
 
     async fn text(daemon: &ControlPlane) -> String {
         let list = daemon.questions().list().await.unwrap();
-        list_text(&list, Utc::now())
+        list_text(&list, Utc::now(), LineWidth::Any)
     }
 
     #[tokio::test]
@@ -1092,6 +1114,40 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
     }
 
     #[test]
+    fn a_permission_says_what_it_is_for_in_one_line_that_ends_with_the_terminal() {
+        let at: Timestamp = "2026-12-29T13:58:02Z".parse().unwrap();
+        let printed = |command: &str, width| {
+            let list = OpenQuestions {
+                in_terminals: vec![InTerminal {
+                    asker: Asker {
+                        session: "b2c3d4e5".into(),
+                        address: None,
+                        helper: None,
+                    },
+                    on: StandsStillOn::Permission,
+                    wants: Some(QuestionText::new(command)),
+                    since: at,
+                }],
+                terminals: Terminals::Known,
+                ..OpenQuestions::default()
+            };
+            let text = list_text(&list, at, width);
+            let lines: Vec<_> = text.lines().map(str::to_owned).collect();
+            assert_eq!(lines.len(), 3, "{text}");
+            lines[2].clone()
+        };
+        let any = LineWidth::Any;
+        assert_eq!(printed("cargo test", any), "    > cargo test");
+        assert_eq!(
+            printed("cd site\n\tNo agent waits\u{1b}[2K\r", any),
+            "    > cd site\\n\\tNo agent waits\\u{1b}[2K\\r"
+        );
+        let cut = printed("cargo test --workspace", LineWidth::Columns(20));
+        assert_eq!(cut, "    > cargo test --…");
+        assert_eq!(cut.chars().count(), 20);
+    }
+
+    #[test]
     fn who_stands_still_in_a_terminal_is_said_with_the_command_that_goes_there() {
         let at: Timestamp = "2026-12-29T13:58:02Z".parse().unwrap();
         let list = OpenQuestions {
@@ -1108,7 +1164,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             terminals: Terminals::Known,
             ..OpenQuestions::default()
         };
-        let printed = list_text(&list, at + chrono::TimeDelta::minutes(3));
+        let printed = list_text(&list, at + chrono::TimeDelta::minutes(3), LineWidth::Any);
         let line =
             "  a helper of session b2c3d4e5  a permission  3m ago  `komrade session open b2c3d4e5`";
         assert!(printed.contains(line), "{printed}");
@@ -1118,7 +1174,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
                 terminals,
                 ..OpenQuestions::default()
             };
-            list_text(&list, at)
+            list_text(&list, at, LineWidth::Any)
         };
         assert!(nobody(Terminals::Known).starts_with("No agent waits for you."));
         let not_known = nobody(Terminals::NotKnown);
@@ -1130,7 +1186,7 @@ Answer with `komrade answer q-4k2m9x7a 1`:";
             terminals: Terminals::Known,
             ..OpenQuestions::default()
         };
-        let printed = list_text(&unreadable, at);
+        let printed = list_text(&unreadable, at, LineWidth::Any);
         let line = "\n1 question cannot be read by this komrade.";
         assert!(printed.ends_with(line), "{printed}");
         assert!(!printed.contains("No agent waits"), "{printed}");

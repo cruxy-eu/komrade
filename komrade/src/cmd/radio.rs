@@ -1026,7 +1026,7 @@ fn mail_writer(written_by: Writer) -> MailWriter {
 }
 
 /// As wide as the terminal that reads the lines, when one does.
-fn line_width() -> LineWidth {
+pub(super) fn line_width() -> LineWidth {
     if !std::io::stdout().is_terminal() {
         return LineWidth::Any;
     }
