@@ -2,7 +2,7 @@
 //! joins them, against review mounted on a control server over parts in memory.
 
 use std::collections::{BTreeMap, VecDeque};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -58,6 +58,10 @@ use komrade_sessions_client::{
     TerminalView,
 };
 use komrade_sessions_server::{AttachedTerminal, SessionsContext, SessionsServer};
+use komrade_start_api::{
+    Runs, Start, StartOperation, StartWithSessionError, StartWorkspaceWithSession,
+    StartedWithSession,
+};
 use komrade_walkie_talkie_api::WalkieTalkieOperation;
 use komrade_walkie_talkie_client::{
     Address, ListedSafehouse, MailText, MessageReference, Messages, MyMail, MyMailChange, Newest,
@@ -2115,12 +2119,85 @@ async fn what_agents_ask_is_on_the_screen_and_my_answer_reaches_the_daemon() {
     server.stop().await;
 }
 
-/// Workspaces that propose what I type as a name, and make each one they are asked for, which they tell the
-/// test. The first question finds them still reading.
+/// What starts a workspace with its session: it makes each one that it is asked for, which it tells the test, and asks
+/// `sessions` for the rest.
+struct StartsBoth {
+    made: tokio::sync::mpsc::UnboundedSender<StartWorkspace>,
+    sessions: SessionsServer<Opening>,
+    publisher: Publisher<()>,
+}
+
+impl FeatureServer for StartsBoth {
+    type Feature = Start;
+
+    async fn carry_out(&self, _: Actor, operation: StartOperation) -> Reply {
+        let StartOperation::StartWorkspaceWithSession(start) = operation;
+        let StartWorkspaceWithSession { workspace, runs } = start;
+        let name = workspace.name.clone();
+        let name = name.expect("the name that the dialog showed");
+        let directory = PathBuf::from(format!("/work/gadgets/{name}"));
+        let made = Workspace {
+            address: format!("{}/{name}", workspace.project).parse().unwrap(),
+            title: name.to_string(),
+            prompt: Some(workspace.prompt.clone()),
+            placement: Placement::default(),
+            machine: "here".parse().unwrap(),
+            directory: Some(directory.clone()),
+            parent: None,
+            first_session: None,
+            repositories: Vec::new(),
+            can_join: Vec::new(),
+            worktrees: Vec::new(),
+            placed_at: None,
+            archived_at: None,
+            unfinished: None,
+        };
+        let _ = self.made.send(workspace);
+        let started = match runs {
+            Runs::Agent { agent } => {
+                let start = StartSessionWithAgent {
+                    directory,
+                    place: None,
+                    name: None,
+                    agent,
+                };
+                self.sessions
+                    .start_session_with_agent(AskedBy::Me, start)
+                    .await
+            }
+            other => panic!("the dialog starts with Claude: {other:?}"),
+        };
+        Reply::of::<StartWorkspaceWithSession>(match started {
+            Ok(session) => Ok(StartedWithSession {
+                workspace: made,
+                session,
+            }),
+            Err(error) => Err(StartWithSessionError::SessionNotStarted {
+                workspace: Box::new(made),
+                error,
+            }),
+        })
+    }
+
+    fn may_follow(&self, _: &Actor) -> MayFollow {
+        MayFollow::No
+    }
+
+    async fn snapshot(&self) -> SnapshotResult<()> {
+        Ok(first_snapshot(()))
+    }
+
+    fn publisher(&self) -> &Publisher<()> {
+        &self.publisher
+    }
+
+    fn followers_changed(&self, _: usize) {}
+}
+
+/// Workspaces that propose what I type as a name. The first question finds them still reading.
 struct Making {
     /// What each question for proposals was about.
     proposed: tokio::sync::mpsc::UnboundedSender<String>,
-    made: tokio::sync::mpsc::UnboundedSender<StartWorkspace>,
     was_asked: std::sync::atomic::AtomicBool,
     changes: Publisher<TreeChange>,
 }
@@ -2203,27 +2280,6 @@ impl FeatureServer for Making {
                     proposals: vec![proposal],
                     refused: None,
                 }))
-            }
-            WorkspacesOperation::StartWorkspace(start) => {
-                let name = start.name.clone().expect("the name that the dialog showed");
-                let workspace = Workspace {
-                    address: format!("{}/{name}", start.project).parse().unwrap(),
-                    title: name.to_string(),
-                    prompt: Some(start.prompt.clone()),
-                    placement: Placement::default(),
-                    machine: "here".parse().unwrap(),
-                    directory: Some(format!("/work/gadgets/{name}").into()),
-                    parent: None,
-                    first_session: None,
-                    repositories: Vec::new(),
-                    can_join: Vec::new(),
-                    worktrees: Vec::new(),
-                    placed_at: None,
-                    archived_at: None,
-                    unfinished: None,
-                };
-                let _ = self.made.send(start);
-                Reply::of::<StartWorkspace>(Ok(workspace))
             }
             other => panic!("the dialog asks for nothing else: {other:?}"),
         }
@@ -2444,12 +2500,10 @@ async fn the_tabs_are_laid_out_as_the_daemon_keeps_them_and_one_that_i_close_is_
 async fn the_files_of_a_worktree_are_asked_for_again_until_the_daemon_knows_it() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let workspaces = Making {
         proposed,
-        made,
         was_asked: false.into(),
         changes: Publisher::new(),
     };
@@ -2493,12 +2547,10 @@ async fn the_files_of_a_worktree_are_asked_for_again_until_the_daemon_knows_it()
 async fn the_files_of_a_worktree_are_followed_again_when_the_daemon_says_nothing() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     let workspaces = Making {
         proposed,
-        made,
         was_asked: false.into(),
         changes: Publisher::new(),
     };
@@ -2563,11 +2615,9 @@ async fn a_daemon_that_does_not_list_the_files_is_asked_again_after_a_newer_one_
         was_asked: true.into(),
         changes: SubjectPublisher::new(),
     };
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, _) = tokio::sync::mpsc::unbounded_channel();
     let workspaces = Making {
         proposed,
-        made,
         was_asked: false.into(),
         changes: Publisher::new(),
     };
@@ -2591,14 +2641,12 @@ fn dialog<'a>(view: &View<'a>) -> Option<&'a FormView> {
 async fn a_number_that_i_type_on_from_is_never_asked_about_and_why_words_give_no_name_is_said() {
     let dir = TempDir::new().unwrap();
     let socket = dir.path().join("daemon.sock");
-    let (made, _) = tokio::sync::mpsc::unbounded_channel();
     let (proposed, mut asked) = tokio::sync::mpsc::unbounded_channel();
     let mut plane = ControlPlane::new(ControlServerConfiguration::default());
     plane.mount(OneProject(Publisher::new())).unwrap();
     plane
         .mount(Making {
             proposed,
-            made,
             was_asked: false.into(),
             changes: Publisher::new(),
         })
@@ -2662,12 +2710,18 @@ async fn a_workspace_is_made_once_and_a_session_that_does_not_start_in_it_is_sai
     plane
         .mount(Making {
             proposed: tokio::sync::mpsc::unbounded_channel().0,
-            made,
             was_asked: false.into(),
             changes: Publisher::new(),
         })
         .unwrap();
-    plane.mount(SessionsServer::new(context, run)).unwrap();
+    let sessions = SessionsServer::new(context, run);
+    let both = StartsBoth {
+        made,
+        sessions: sessions.clone(),
+        publisher: Publisher::new(),
+    };
+    plane.mount(sessions).unwrap();
+    plane.mount(both).unwrap();
     let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
     let mut app = App::open(&socket);
 
@@ -2720,12 +2774,18 @@ async fn claude_is_told_the_text_of_an_issue_and_starts_without_it_on_a_daemon_t
         plane
             .mount(Making {
                 proposed: tokio::sync::mpsc::unbounded_channel().0,
-                made: tokio::sync::mpsc::unbounded_channel().0,
                 was_asked: false.into(),
                 changes: Publisher::new(),
             })
             .unwrap();
-        plane.mount(SessionsServer::new(context, run)).unwrap();
+        let sessions = SessionsServer::new(context, run);
+        let both = StartsBoth {
+            made: tokio::sync::mpsc::unbounded_channel().0,
+            sessions: sessions.clone(),
+            publisher: Publisher::new(),
+        };
+        plane.mount(sessions).unwrap();
+        plane.mount(both).unwrap();
         if reads {
             let feed = MemoryFeed::new(forge(), []);
             let text = komrade_review::ItemText::new("They stop.");

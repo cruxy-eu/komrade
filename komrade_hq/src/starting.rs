@@ -1,21 +1,24 @@
 //! What the dialog that starts work asks of the daemon: which projects and branches there are, what would be made of
 //! my words, and making it.
 //!
-//! A workspace and its first session are two operations, one after the other, so that a failure in the second says
-//! what the first one left there.
+//! The daemon makes a workspace and starts its first session in one operation, and says what is there when a part of
+//! that failed.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use backon::{ExponentialBuilder, Retryable};
-use komrade_control_client::{SendError, StreamError};
+use komrade_control_client::{ControlClient, SendError, StreamError};
 use komrade_fleet_client::FleetClient;
 use komrade_hq_shell::{Failure, NewSession, StartAnswer};
-use komrade_hq_start::{NoAnswer, Outcome, Places, SessionRuns};
+use komrade_hq_start::{NoAnswer, Outcome, Places};
 use komrade_review_client::{ItemText, ReadItemText, ReviewClient};
 use komrade_sessions_client::{
     AgentCli, AgentToStart, Place, Session, SessionsClient, StartSession, StartSessionError,
     StartSessionWithAgent,
+};
+use komrade_start_api::{
+    Runs, StartWithSessionError, StartWorkspaceWithSession, StartedWithSession,
 };
 use komrade_workspaces_client::{
     BranchesToStartFrom, ListBranches, Proposals, ProposeWorkspace, StartWorkspace,
@@ -37,7 +40,7 @@ pub(crate) struct Starting {
     /// What only reads: an answer comes at once, or not at all.
     pub(crate) asking: WorkspacesClient,
     /// What makes one, which takes as long as cloning a repository does.
-    pub(crate) making: WorkspacesClient,
+    pub(crate) making: ControlClient,
     pub(crate) review: ReviewClient,
     pub(crate) socket: PathBuf,
 }
@@ -134,49 +137,63 @@ impl Starting {
     }
 
     /// Makes the workspace, and starts a session in it that runs `session`, or none.
-    pub(crate) async fn workspace(
-        &self,
-        start: StartWorkspace,
-        session: Option<SessionRuns>,
-    ) -> Outcome {
-        let workspace = match self.making.start_workspace(start).await {
-            Ok(Ok(workspace)) => workspace,
-            Ok(Err(StartWorkspaceError::NotFinished { workspace, reason })) => {
-                return Outcome::Unfinished { workspace, reason };
-            }
-            Ok(Err(refused)) => {
-                return Outcome::NotMade {
-                    reason: refused.to_string(),
-                };
-            }
-            Err(error) => {
-                let reason = not_answered(&error, &self.socket, "start a workspace");
-                return match may_be_done(&error) {
-                    true => Outcome::NotAnswered { reason },
-                    false => Outcome::NotMade { reason },
-                };
-            }
+    pub(crate) async fn workspace(&self, start: StartWorkspace, session: Option<Runs>) -> Outcome {
+        let Some(runs) = session else {
+            return match self.making.send(start).await {
+                Ok(Ok(workspace)) => Outcome::Made {
+                    workspace: workspace.address,
+                    session: None,
+                },
+                Ok(Err(refused)) => not_made(refused),
+                Err(error) => self.no_outcome(&error),
+            };
         };
-        match (session, workspace.directory) {
-            (None, _) => Outcome::Made {
+        let start = StartWorkspaceWithSession {
+            workspace: start,
+            runs,
+        };
+        match self.making.send(start).await {
+            Ok(Ok(StartedWithSession { workspace, session })) => Outcome::Made {
                 workspace: workspace.address,
-                session: None,
+                session: Some(session.id),
             },
-            (Some(runs), Some(directory)) => self.session(workspace.address, directory, runs).await,
-            (Some(_), None) => Outcome::SessionNotStarted {
-                workspace: workspace.address,
-                directory: None,
-                reason: "the daemon did not say in which directory it is".to_owned(),
+            Ok(Err(StartWithSessionError::NotMade { error })) => not_made(*error),
+            Ok(Err(StartWithSessionError::NoDirectory { workspace })) => {
+                Outcome::SessionNotStarted {
+                    workspace: workspace.address,
+                    directory: None,
+                    reason: "it has no directory on this machine".to_owned(),
+                }
+            }
+            Ok(Err(StartWithSessionError::SessionNotStarted { workspace, error })) => {
+                not_started(workspace.address, workspace.directory, error)
+            }
+            Err(error) => match &*error {
+                SendError::Unavailable { .. } => Outcome::NotAnswered {
+                    reason: "the daemon runs, but its workspaces or its sessions do not, or they broke off. Its log \
+                             says why."
+                        .to_owned(),
+                },
+                error => self.no_outcome(error),
             },
         }
     }
 
-    /// Starts a session in `workspace`, which is at `directory`.
+    /// What is known of a workspace when the daemon gave no answer of its own.
+    fn no_outcome(&self, error: &SendError) -> Outcome {
+        let reason = not_answered(error, &self.socket, "start a workspace");
+        match may_be_done(error) {
+            true => Outcome::NotAnswered { reason },
+            false => Outcome::NotMade { reason },
+        }
+    }
+
+    /// Starts a session in `workspace`, which is at `directory`, after the first one did not start.
     pub(crate) async fn session(
         &self,
         workspace: WorkspaceAddress,
         directory: PathBuf,
-        runs: SessionRuns,
+        runs: Runs,
     ) -> Outcome {
         let place = Place::Workspace {
             workspace: workspace.clone(),
@@ -187,25 +204,7 @@ impl Starting {
                 workspace,
                 session: Some(session.id),
             },
-            Ok(Err(StartSessionError::CommandNotStarted { id, reason })) => {
-                Outcome::CommandNotStarted {
-                    workspace,
-                    session: id,
-                    reason,
-                }
-            }
-            Ok(Err(StartSessionError::AgentNotStarted { id, reason })) => {
-                Outcome::AgentNotStarted {
-                    workspace,
-                    session: id,
-                    reason,
-                }
-            }
-            Ok(Err(refused)) => Outcome::SessionNotStarted {
-                workspace,
-                directory: Some(directory),
-                reason: refused.to_string(),
-            },
+            Ok(Err(refused)) => not_started(workspace, Some(directory), refused),
             Err(error) => {
                 let reason = not_answered(&error, &self.socket, what);
                 match may_be_done(&error) {
@@ -223,14 +222,14 @@ impl Starting {
     /// Starts a session in `directory`, in the place that the directory is of.
     pub(crate) async fn in_place(&self, directory: PathBuf, runs: NewSession) -> StartAnswer {
         let runs = match runs {
-            NewSession::Claude => SessionRuns::Agent {
+            NewSession::Claude => Runs::Agent {
                 agent: AgentToStart {
                     cli: AgentCli::Claude,
                     model: None,
                     message: None,
                 },
             },
-            NewSession::Shell => SessionRuns::Shell,
+            NewSession::Shell => Runs::Shell,
         };
         let what = what_starts(&runs);
         match self.start(directory, None, runs).await {
@@ -250,12 +249,12 @@ impl Starting {
         &self,
         directory: PathBuf,
         place: Option<Place>,
-        runs: SessionRuns,
+        runs: Runs,
     ) -> exn::Result<Result<Session, StartSessionError>, SendError> {
         let command = match runs {
-            SessionRuns::Shell => None,
-            SessionRuns::Command { command } => Some(command),
-            SessionRuns::Agent { agent } => {
+            Runs::Shell => None,
+            Runs::Command { command } => Some(command),
+            Runs::Agent { agent } => {
                 let start = StartSessionWithAgent {
                     directory,
                     place,
@@ -276,11 +275,48 @@ impl Starting {
     }
 }
 
+/// Why the workspaces made none, or not all of it.
+fn not_made(refused: StartWorkspaceError) -> Outcome {
+    match refused {
+        StartWorkspaceError::NotFinished { workspace, reason } => {
+            Outcome::Unfinished { workspace, reason }
+        }
+        refused => Outcome::NotMade {
+            reason: refused.to_string(),
+        },
+    }
+}
+
+/// Why `workspace`, which is at `directory`, has no session that runs what I asked for.
+fn not_started(
+    workspace: WorkspaceAddress,
+    directory: Option<PathBuf>,
+    refused: StartSessionError,
+) -> Outcome {
+    match refused {
+        StartSessionError::CommandNotStarted { id, reason } => Outcome::CommandNotStarted {
+            workspace,
+            session: id,
+            reason,
+        },
+        StartSessionError::AgentNotStarted { id, reason } => Outcome::AgentNotStarted {
+            workspace,
+            session: id,
+            reason,
+        },
+        refused => Outcome::SessionNotStarted {
+            workspace,
+            directory,
+            reason: refused.to_string(),
+        },
+    }
+}
+
 /// What a daemon that is too old for it cannot do.
-fn what_starts(runs: &SessionRuns) -> &'static str {
+fn what_starts(runs: &Runs) -> &'static str {
     match runs {
-        SessionRuns::Shell | SessionRuns::Command { .. } => "start a session",
-        SessionRuns::Agent { .. } => "start an agent",
+        Runs::Shell | Runs::Command { .. } => "start a session",
+        Runs::Agent { .. } => "start an agent",
     }
 }
 
@@ -340,7 +376,246 @@ fn no_projects(error: &StreamError, socket: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use komrade_control_api::{Actor, Revision, RunId, Snapshot};
+    use komrade_control_client::ControlClientConfiguration;
+    use komrade_control_server::{
+        ControlPlane, ControlServer, ControlServerConfiguration, FeatureServer, MayFollow,
+        Publisher, Reply, SnapshotError,
+    };
+    use komrade_sessions_client::TerminalState;
+    use komrade_start_api::{Start, StartOperation};
+    use komrade_workspaces_client::{Placement, Workspace};
+    use tokio::net::UnixListener;
+
     use super::*;
+
+    type Answer = Result<StartedWithSession, StartWithSessionError>;
+
+    /// The service of a daemon that starts a workspace with its session, which gives one answer. None says that it does
+    /// not run.
+    struct Service {
+        answer: Mutex<Option<Answer>>,
+        publisher: Publisher<()>,
+    }
+
+    impl FeatureServer for Service {
+        type Feature = Start;
+
+        async fn carry_out(&self, _: Actor, operation: StartOperation) -> Reply {
+            let StartOperation::StartWorkspaceWithSession(start) = operation;
+            assert_eq!(start.runs, Runs::Shell);
+            match self.answer.lock().unwrap().take() {
+                Some(answer) => Reply::of::<StartWorkspaceWithSession>(answer),
+                None => Reply::unavailable(),
+            }
+        }
+
+        fn may_follow(&self, _: &Actor) -> MayFollow {
+            MayFollow::No
+        }
+
+        async fn snapshot(&self) -> exn::Result<Snapshot<()>, SnapshotError> {
+            Ok(Snapshot {
+                run: RunId::from_random_bits(1),
+                revision: Revision::INITIAL,
+                state: (),
+            })
+        }
+
+        fn publisher(&self) -> &Publisher<()> {
+            &self.publisher
+        }
+
+        fn followers_changed(&self, _: usize) {}
+    }
+
+    /// What HQ makes of `answer` to a workspace with a shell.
+    async fn outcome_of(answer: Option<Answer>) -> Outcome {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("daemon.sock");
+        let mut plane = ControlPlane::new(ControlServerConfiguration::default());
+        plane
+            .mount(Service {
+                answer: Mutex::new(answer),
+                publisher: Publisher::new(),
+            })
+            .unwrap();
+        let server = ControlServer::start(plane, UnixListener::bind(&socket).unwrap());
+        let control = ControlClient::new(ControlClientConfiguration::new(&socket)).unwrap();
+        let starting = Starting {
+            fleet: FleetClient::new(control.clone()),
+            sessions: SessionsClient::new(control.clone()),
+            asking: WorkspacesClient::new(control.clone()),
+            review: ReviewClient::new(control.clone()),
+            making: control,
+            socket,
+        };
+        let start = StartWorkspace {
+            project: "kp".parse().unwrap(),
+            folders: vec![],
+            prompt: "metrics".to_owned(),
+            name: None,
+            branch: None,
+            repositories: vec![],
+            base: None,
+            parent: None,
+            placement: Placement::default(),
+            first_session: None,
+        };
+        let outcome = starting.workspace(start, Some(Runs::Shell)).await;
+        server.stop().await;
+        outcome
+    }
+
+    fn address() -> WorkspaceAddress {
+        "kp/metrics".parse().unwrap()
+    }
+
+    fn workspace(directory: Option<&str>) -> Workspace {
+        Workspace {
+            address: address(),
+            placed_at: None,
+            title: "metrics".to_owned(),
+            prompt: None,
+            placement: Placement::default(),
+            machine: "laptop".parse().unwrap(),
+            directory: directory.map(Into::into),
+            parent: None,
+            first_session: None,
+            repositories: vec![],
+            can_join: vec![],
+            worktrees: vec![],
+            archived_at: None,
+            unfinished: None,
+        }
+    }
+
+    fn session() -> Session {
+        Session {
+            id: "a1b2c3d4".into(),
+            place: Place::Workspace {
+                workspace: address(),
+            },
+            name: "terminal".to_owned(),
+            terminal: "kp/metrics/terminal".to_owned(),
+            state: TerminalState::Live,
+            directory: "/git/kp/metrics".into(),
+            branch: None,
+            prompt: None,
+            started_at: komrade_sessions_client::Timestamp::UNIX_EPOCH,
+            agent: None,
+            conversation: None,
+            role: komrade_sessions_client::SessionRole::Other,
+        }
+    }
+
+    #[tokio::test]
+    async fn one_question_makes_the_workspace_and_its_session() {
+        let made = StartedWithSession {
+            workspace: workspace(Some("/git/kp/metrics")),
+            session: session(),
+        };
+
+        assert_eq!(
+            outcome_of(Some(Ok(made))).await,
+            Outcome::Made {
+                workspace: address(),
+                session: Some(session().id),
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn without_an_answer_it_is_not_known_whether_the_workspace_was_made() {
+        let outcome = outcome_of(None).await;
+
+        let Outcome::NotAnswered { reason } = outcome else {
+            panic!("it may be there: {outcome:?}");
+        };
+        assert!(
+            reason.contains("its workspaces or its sessions"),
+            "{reason}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_workspace_that_is_not_finished_is_there_and_one_that_is_refused_is_not() {
+        let not_made = |error| {
+            Some(Err(StartWithSessionError::NotMade {
+                error: Box::new(error),
+            }))
+        };
+        let reason = || "the disk is full".to_owned();
+        let not_finished = StartWorkspaceError::NotFinished {
+            workspace: address(),
+            reason: reason(),
+        };
+        let refused = StartWorkspaceError::NoRepository {
+            project: "kp".parse().unwrap(),
+        };
+        let said = refused.to_string();
+
+        assert_eq!(
+            outcome_of(not_made(not_finished)).await,
+            Outcome::Unfinished {
+                workspace: address(),
+                reason: reason(),
+            }
+        );
+        assert_eq!(
+            outcome_of(not_made(refused)).await,
+            Outcome::NotMade { reason: said }
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_there_without_its_session_says_so_and_where_it_can_start_again() {
+        let directory = "/git/kp/metrics";
+        let reason = || "no tmux".to_owned();
+        let failed = |error| {
+            Some(Err(StartWithSessionError::SessionNotStarted {
+                workspace: Box::new(workspace(Some(directory))),
+                error,
+            }))
+        };
+        let id = || session().id;
+
+        let not_started = StartSessionError::NotStarted { reason: reason() };
+        let said = not_started.to_string();
+        assert_eq!(
+            outcome_of(failed(not_started)).await,
+            Outcome::SessionNotStarted {
+                workspace: address(),
+                directory: Some(directory.into()),
+                reason: said,
+            }
+        );
+        let without_agent = StartSessionError::AgentNotStarted {
+            id: id(),
+            reason: reason(),
+        };
+        assert_eq!(
+            outcome_of(failed(without_agent)).await,
+            Outcome::AgentNotStarted {
+                workspace: address(),
+                session: id(),
+                reason: reason(),
+            }
+        );
+        let nowhere = StartWithSessionError::NoDirectory {
+            workspace: Box::new(workspace(None)),
+        };
+        assert_eq!(
+            outcome_of(Some(Err(nowhere))).await,
+            Outcome::SessionNotStarted {
+                workspace: address(),
+                directory: None,
+                reason: "it has no directory on this machine".to_owned(),
+            }
+        );
+    }
 
     #[test]
     fn a_daemon_that_was_never_reached_did_nothing_and_one_that_fell_silent_may_have() {

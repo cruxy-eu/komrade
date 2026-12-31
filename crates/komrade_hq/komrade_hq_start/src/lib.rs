@@ -14,7 +14,6 @@
 //! | [`NoAnswer`] | Why a question has none, and whether asking again may do. |
 //! | [`Outcome`] | What came of making a workspace and its first session. |
 //! | [`FirstSession`], [`Model`], [`Told`], [`Setting`] | Who starts in a new workspace, and with what, as I choose it. |
-//! | [`SessionRuns`] | What that session runs. |
 //! | [`StartPreferences`] | What the next dialog starts with. The app keeps it. |
 //!
 //! # IO
@@ -37,7 +36,7 @@ pub mod ui;
 pub use keys::{KEYS, SIDE_KEYS, repeats};
 pub use menu::{ListOf, MenuOf};
 pub use places::{Places, ProjectPlace};
-pub use preferences::{FirstSession, Model, SessionRuns, Setting, StartPreferences, Told};
+pub use preferences::{FirstSession, Model, Setting, StartPreferences, Told};
 pub use state::{
     Field, NoAnswer, Outcome, Question, StartCommand, StartEvent, StartInput, StartState,
 };

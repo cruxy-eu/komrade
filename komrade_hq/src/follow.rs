@@ -209,7 +209,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
     let control = ControlClient::new(asks)?;
     let review = ReviewClient::new(control.clone());
     let sessions = SessionsClient::new(control.clone());
-    let workspaces = WorkspacesClient::new(patient);
+    let workspaces = WorkspacesClient::new(patient.clone());
     Ok(Clients {
         mail: WalkieTalkieClient::new(control.clone()),
         questions: QuestionsClient::new(control.clone()),
@@ -217,7 +217,7 @@ fn clients(configuration: &FollowConfiguration) -> exn::Result<Clients, ControlC
             fleet: FleetClient::new(control.clone()),
             sessions: sessions.clone(),
             asking: WorkspacesClient::new(control),
-            making: workspaces.clone(),
+            making: patient,
             review: review.clone(),
             socket: configuration.socket.clone(),
         },

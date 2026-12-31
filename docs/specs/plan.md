@@ -504,7 +504,7 @@ It delivers:
 - "Runs on" is drawn once there is a second machine, with [F3](#f3-machines-report-and-reconcile).
 
 In the daemon, `start-workspace` takes a branch that I name myself or one that exists, `propose-workspace` says what my words would make, and `list-branches` says what a workspace can start from.
-Of [`start-workspace-with-session`](architecture/control-plane.md#starting-a-workspace-with-its-session), which does both steps of the dialog and of `komrade workspace start`, the daemon serves it, the command sends it, and the dialog does not yet.
+Of [`start-workspace-with-session`](architecture/control-plane.md#starting-a-workspace-with-its-session), which does both steps of the dialog and of `komrade workspace start`, the daemon serves it, and both send it.
 
 `start-session` takes the command that the shell runs first.
 
