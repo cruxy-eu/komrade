@@ -328,6 +328,24 @@ impl Drafting {
         self.waiting.push_front(Waits { intent, step: None });
     }
 
+    /// What is next of what waits, while the stream of a change said the threads `latest`.
+    ///
+    /// What I do on the code names what I saw there, so it waits while they are loading, and with it what I did after it on
+    /// that change. Nothing on another change does.
+    fn next<'a>(&mut self, latest: impl Fn(&ChangeRef) -> Option<&'a Threads>) -> Option<Waits> {
+        let mut loading = BTreeSet::new();
+        let may_go = |it: &Waits| {
+            let change = it.intent.change();
+            let is_on_the_code = matches!(it.intent, Intent::At { .. });
+            if is_on_the_code && latest(change) == Some(&Threads::Loading) {
+                loading.insert(change.clone());
+            }
+            !loading.contains(change)
+        };
+        let at = self.waiting.iter().position(may_go)?;
+        self.waiting.remove(at)
+    }
+
     /// Goes on with what waits, as far as review is asked nothing. `heard` is what the stream
     /// of a change said, with the head that its files are of.
     pub(crate) fn go_on<'a>(
@@ -336,7 +354,8 @@ impl Drafting {
     ) -> Vec<Step> {
         let mut steps = std::mem::take(&mut self.given_up);
         while self.asked.is_none()
-            && let Some(Waits { intent, step: mine }) = self.waiting.pop_front()
+            && let Some(Waits { intent, step: mine }) =
+                self.next(|change| Some(heard(change)?.0.latest()))
         {
             let (heard, now) = heard(intent.change()).unzip();
             if let Some(now) = now.flatten()

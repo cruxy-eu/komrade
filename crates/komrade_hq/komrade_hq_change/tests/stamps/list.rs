@@ -1121,3 +1121,48 @@ fn a_row_says_that_its_diff_is_too_large_and_not_that_its_file_was_not_read() {
         "src/greeting.rs, its file was not read"
     );
 }
+
+/// The first message of the stream of the change while review still reads what I wrote on it.
+fn still_read() -> ChangeMessage {
+    let mut early = message(GREETING, &[]);
+    let StreamMessage::Snapshot(snapshot) = &mut early else {
+        panic!("a snapshot");
+    };
+    snapshot.state.threads = Threads::Loading;
+    early
+}
+
+#[test]
+fn a_stamp_waits_until_the_daemon_said_what_is_on_the_code_and_goes_with_what_stood_there() {
+    let mut desktop = Desktop::in_one_column();
+    desktop.arrives(still_read());
+    desktop.clicks(unified(3, 7));
+    let why = StampKind::Why;
+    assert_eq!(desktop.run(ChangeCommand::Stamp { kind: why }), []);
+
+    let there = message(GREETING, &[not_sent(1, StampKind::Bad, 5)]);
+    let events = desktop.takes(content(there));
+    let [Write::Add(add)] = asked(&events)[..] else {
+        panic!("the stamp goes now, and not {events:?}");
+    };
+    assert_eq!(add.says.stamp, Some(why));
+    assert!(
+        matches!(&add.saw, OnThePlace::Comment { comment: 1, says } if says.stamp == Some(StampKind::Bad)),
+        "{:?}",
+        add.saw
+    );
+}
+
+#[test]
+fn what_i_send_right_after_a_stamp_that_waits_goes_after_it() {
+    let mut desktop = Desktop::in_one_column();
+    desktop.arrives(still_read());
+    desktop.change.handle(agents(&[]));
+    desktop.clicks(unified(3, 7));
+    let kind = StampKind::Why;
+    assert_eq!(desktop.run(ChangeCommand::Stamp { kind }), []);
+    assert_eq!(desktop.run(ChangeCommand::Send), []);
+
+    let events = desktop.takes(content(message(GREETING, &[])));
+    assert!(matches!(asked(&events)[..], [Write::Add(_)]), "{events:?}");
+}
