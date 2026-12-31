@@ -5,9 +5,9 @@ mod common;
 use chrono::{DateTime, TimeDelta, Utc};
 use common::{API, MAIN, Mail, REVIEWER, agent, at, checking, note, process, replying};
 use komrade_walkie_talkie::{
-    Actor, AgentProcess, Answer, DeliveryError, Holder, Input, Kind, KnownMail, KnownWake, Moment,
-    NotWoken, Output, Request, Resting, Rests, SendMessage, Silent, Speaks, WaitToWake, Wake,
-    WalkieTalkieEvent, Wanted, Writer,
+    Actor, AgentProcess, Answer, DeliveryError, Holder, Input, Kind, KnownDelivery, KnownWake,
+    Moment, NotWoken, Output, Request, Resting, Rests, SendMessage, Silent, Speaks, WaitToWake,
+    Wake, WalkieTalkieEvent, Wanted, Writer,
 };
 
 const WORKSPACE: &str = "kp/0.19/main";
@@ -247,7 +247,9 @@ fn went_on(outputs: &[Output]) -> bool {
 
 /// A hook of the agent at `MAIN` is heard, and what that says.
 fn hook(mail: &mut Mail, moment: Moment) -> Vec<Output> {
-    let KnownMail::NotKnown { addresses } = mail.walkie_talkie.mail_of(&MAIN.into()) else {
+    let KnownDelivery::NotKnown { addresses } =
+        mail.takes_delivery(&MAIN.into(), MAIN.parse().ok())
+    else {
         panic!("something is unread");
     };
     let take = Request::Take {

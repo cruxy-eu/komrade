@@ -29,7 +29,8 @@ pub use contracts::{
 };
 pub use delivery::{
     AgentProcess, AgentRuns, Agents, Delivery, DeliveryError, DeliveryLimits, DeliveryPrinted,
-    HandedMail, Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread, UnreadMessage,
+    HandedMail, KnownDelivery, Moment, Rest, Speaks, TakeDelivery, Takes, Turn, Unread,
+    UnreadMessage,
 };
 pub use events::{Moved, WalkieTalkieEvent};
 /// What a sender calls one request. It is the kernel's, because review keeps the request of what it hands out.
@@ -38,8 +39,8 @@ pub use mailbox::{Entry, Handed, Mailbox, MailboxError, Wakes};
 #[cfg(feature = "memory")]
 pub use memory::MemoryMailStore;
 pub use message::{
-    Draft, Follows, Holder, Kind, Message, MessageSummary, NotInSafehouse, OpenToReply, Reader,
-    RepliedTo, Safehouse, SafehouseError, Writer,
+    Draft, Envelope, Follows, Holder, Kind, Message, MessageSummary, NotInSafehouse, OpenToReply,
+    Reader, RepliedTo, Safehouse, SafehouseError, Writer,
 };
 pub use requests::{
     Actor, Answer, Arrived, CheckError, CheckMail, CheckedMail, HandedMessage, HearError, HearMail,
@@ -52,6 +53,6 @@ pub use scope::{Filed, Scope};
 pub use text::{Body, BodyError, ReplyBody, ReplyBodyError, Subject, SubjectError};
 pub use waking::{KnownWake, NotWoken, Resting, Rests, Silent, WaitToWake, Wake};
 pub use walkie_talkie::{
-    AddressesAsOf, Input, KnownMail, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output,
-    Ticket, ToSend, WalkieTalkie, Wanted, WhoLooks,
+    AddressesAsOf, Input, Loaded, LoadedMailbox, LoadedMessage, MailConfig, Output, Ticket, ToSend,
+    WalkieTalkie, Wanted, WhoLooks,
 };
