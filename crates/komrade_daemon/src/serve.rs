@@ -35,7 +35,13 @@ impl Listeners {
     ///
     /// Fails when either cannot be bound, also when another daemon answers on the socket.
     pub async fn bind(opts: &ServeOpts) -> io::Result<Self> {
-        let tcp = TcpListener::bind(opts.listen).await?;
+        let tcp = TcpListener::bind(opts.listen).await.map_err(|error| {
+            // The system does not say which address it is.
+            io::Error::new(
+                error.kind(),
+                format!("{}, `--listen`: {error}", opts.listen),
+            )
+        })?;
         tracing::info!("listening on {}", opts.listen);
         let unix = bind_socket(&opts.socket)?;
         tracing::info!("listening on {}", opts.socket.display());
@@ -135,6 +141,24 @@ mod tests {
 
         let mode = std::fs::metadata(&path).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn a_port_that_is_taken_is_named_with_the_option_that_changes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let taken = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listen = taken.local_addr().unwrap();
+        let socket = dir.path().join("daemon.sock");
+
+        let refused = Listeners::bind(&ServeOpts { listen, socket }).await;
+
+        let error = refused.err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::AddrInUse);
+        let said = error.to_string();
+        assert!(
+            said.starts_with(&format!("{listen}, `--listen`: ")),
+            "{said}"
+        );
     }
 
     #[tokio::test]
