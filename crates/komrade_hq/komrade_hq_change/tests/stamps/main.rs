@@ -1,5 +1,6 @@
 //! Stamps and words of mine on the code, driven as the app drives the state, with a made-up review that answers.
 
+mod finishing;
 mod list;
 mod undoing;
 

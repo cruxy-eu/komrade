@@ -21,6 +21,7 @@ use crate::commands::{self, COMMANDS, STAMPS};
 use crate::drafting::{Does, Heard, NotWritten, Spot, Write, Wrote, path_of};
 use crate::files::{DiffStyle, Files, Listings, ReadFiles};
 use crate::finding::{FoundFiles, Words};
+use crate::finishing::FinishingCommand;
 use crate::list::{Agents, ListAt, ListCommand, StampsView, Toward};
 use crate::marking::{ChangeMark, Marking, NotMarked};
 use crate::options::{ChangeOptions, DiffScope, FileTree, OpensOn, OverviewLayout};
@@ -43,6 +44,9 @@ use crate::view::{
 use crate::words;
 
 mod new_files;
+mod reviewing;
+
+use reviewing::{Newer, OtherCode};
 
 /// A message of the stream of one change.
 pub type ChangeMessage = StreamMessage<ChangeContent, ContentChange>;
@@ -289,6 +293,8 @@ pub enum ChangeCommand {
     InTheList(ListCommand),
     /// Send what was not sent of every change of the row.
     Send,
+    /// Something in the strip that finishes a review.
+    Finishing(FinishingCommand),
     /// Say words of my own there.
     Speak,
     /// I pressed the right button on `on`: the ring of the stamps opens.
@@ -380,6 +386,7 @@ impl ChangeCommand {
     pub fn is_typing(&self) -> bool {
         match self {
             Self::WordsTyped { .. } => true,
+            Self::Finishing(command) => command.is_typing(),
             Self::SelectFile { .. }
             | Self::SelectUnchanged { .. }
             | Self::List { .. }
@@ -482,6 +489,7 @@ impl ChangeCommand {
             | Self::ChooseStamp { .. }
             | Self::InTheList(_)
             | Self::Send
+            | Self::Finishing(_)
             | Self::Speak
             | Self::OpenRing { .. }
             | Self::Ring(_)
@@ -525,6 +533,7 @@ impl ChangeCommand {
             | Self::Copy
             | Self::WordsTyped { .. }
             | Self::InTheList(ListCommand::Nothing) => false,
+            Self::Finishing(command) => command.says_that_i_look(),
             Self::SelectFile { .. }
             | Self::SelectUnchanged { .. }
             | Self::List { .. }
@@ -617,6 +626,8 @@ pub enum ChangeEvent {
     FieldLeft,
     /// The overview is open, and has the keys.
     OverviewOpened,
+    /// The strip that finishes a review is open, and has the keys.
+    ReviewOpened,
     /// I want this page in the browser.
     PageOpened { page: WebPage },
     /// Review is to ask its forges again.
@@ -668,6 +679,8 @@ struct Held {
     /// Its pull request, or the branch it is compared with.
     summary: ChangeSummary,
     files: HeldFiles,
+    /// What the stream said of its files and of what I wrote, while its code stayed as I was reviewing it.
+    newer: Option<Newer>,
     /// Its heads, and how I stand with it for the head that counts, as its stream last said them.
     heads: HeadsNow,
     overview: Overview,
@@ -732,8 +745,9 @@ const WHOLE_FILES_KEPT: usize = 16;
 
 impl Held {
     /// Takes in a message of the stream of the change. A change that is not later than what is held is left out,
-    /// and so is one that comes before any snapshot. What it says of what I wrote goes to `heard`.
-    fn take(&mut self, message: ChangeMessage, heard: &mut Heard) -> Took {
+    /// and so is one that comes before any snapshot. What it says of what I wrote goes to `heard`, and `other` says what
+    /// becomes of other code than is held.
+    fn take(&mut self, message: ChangeMessage, heard: &mut Heard, other: OtherCode) -> Took {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 self.said = Some((snapshot.run, snapshot.revision));
@@ -745,8 +759,9 @@ impl Held {
                     state: snapshot.state.state,
                     last_verdict: snapshot.state.last_verdict,
                 };
-                heard.hear(snapshot.state.threads);
-                self.take_files(snapshot.state.files)
+                let took = self.take_or_hold(snapshot.state.files, other, heard);
+                self.hear_or_hold(snapshot.state.threads, heard);
+                took
             }
             StreamMessage::Change(change) => {
                 let Some((_, revision)) = &mut self.said else {
@@ -757,12 +772,17 @@ impl Held {
                 }
                 *revision = change.revision;
                 match change.change {
-                    ContentChange::FilesChanged(files) => self.take_files(files),
-                    ContentChange::FilesMarked(marked) => self.take_marks(
-                        (&marked.head, &marked.base),
-                        marked.fetched_at,
-                        Marks::of(marked.marks),
-                    ),
+                    ContentChange::FilesChanged(files) => self.take_or_hold(files, other, heard),
+                    ContentChange::FilesMarked(marked) => {
+                        if let Some(newer) = &mut self.newer {
+                            newer.is_marked(&marked);
+                        }
+                        self.take_marks(
+                            (&marked.head, &marked.base),
+                            marked.fetched_at,
+                            Marks::of(marked.marks),
+                        )
+                    }
                     ContentChange::PullRequestChanged(summary) => {
                         self.summary = *summary;
                         Took::NothingOfItsFiles
@@ -776,7 +796,7 @@ impl Held {
                         Took::NothingOfItsFiles
                     }
                     ContentChange::ThreadsChanged { threads } => {
-                        heard.hear(threads);
+                        self.hear_or_hold(threads, heard);
                         Took::NothingOfItsFiles
                     }
                     // No row names the change any more. Should one name it again, its stream says each part
@@ -785,6 +805,7 @@ impl Held {
                         self.summary = ChangeSummary::default();
                         self.heads = HeadsNow::default();
                         self.overview = Overview::default();
+                        self.newer = None;
                         heard.hear(Threads::default());
                         match std::mem::take(&mut self.files) {
                             HeldFiles::NotSaid => Took::NothingOfItsFiles,
@@ -1178,6 +1199,8 @@ impl ChangeState {
                     .stamping
                     .was_written(answer, seen, refusals, &self.gone);
                 events.extend(written);
+                // What goes along with a review is worked out from what I saw, and that may be another one below.
+                events.extend(self.write_on());
                 let before = self.before();
                 if self.list_what_was_not_sent() && before.shows.takes_in_what_was_not_sent() {
                     self.renew_the_list(&before, Jumping::Stays);
@@ -1240,28 +1263,11 @@ impl ChangeState {
                 if let StreamMessage::Snapshot(_) = &*message {
                     self.may_read_again(&change);
                 }
+                let other = self.other_code_of(&change);
                 let heard = self.stamping.heard(&change);
                 let held = self.held.entry(change.clone()).or_default();
-                let took = held.take(*message, heard);
-                let says_more_of_its_files = match took {
-                    Took::NothingOfItsFiles => false,
-                    Took::Marks => {
-                        self.marking.heard(&change);
-                        true
-                    }
-                    Took::OtherFiles => {
-                        self.whole_files.retain(|(of, _), _| *of != change);
-                        self.marking.heard(&change);
-                        true
-                    }
-                };
-                if let Some(before) = before {
-                    let is_another =
-                        self.list_what_was_not_sent() && before.shows.takes_in_what_was_not_sent();
-                    if is_another || says_more_of_its_files {
-                        self.renew_the_list(&before, Jumping::Stays);
-                    }
-                }
+                let took = held.take(*message, heard, other);
+                self.took(&change, took, before);
             }
             ChangeInput::Marked(answer) => {
                 let asked = self.marking.answered(&answer, &self.refusals, &self.gone);
@@ -1365,6 +1371,9 @@ impl ChangeState {
         if was_covered {
             self.come_in_sight();
         }
+        let code = self.with_code_in_front();
+        self.stamping.follow_the_review(&code, when_closed);
+        self.let_newer_code_in();
         events.extend(self.read_again());
         self.let_go_of_whole_files();
         events.extend(self.read_on_opening());
@@ -1386,19 +1395,7 @@ impl ChangeState {
         }
         let selected = self.selected().filter(|_| self.code_is_in_front());
         self.stamping.follow_the_ring(selected, moved_by);
-        let held = &self.held;
-        let head_of = |change: &ChangeRef| held.get(change)?.head();
-        let seen = self.subject.changes();
-        let gone = &self.gone;
-        // Its stream ends when I see it no more.
-        let says_more = |change: &ChangeRef| {
-            let is_followed = match held.get(change).map(|it| it.is) {
-                Some(HeldIs::Current) => true,
-                Some(HeldIs::FromBefore) | None => false,
-            };
-            is_followed && seen.contains(change) && !gone.contains(change)
-        };
-        events.extend(self.stamping.write_on(seen, head_of, says_more));
+        events.extend(self.write_on());
         events.extend(self.stamping.what_ended_since());
         events.extend(self.stamping.says_what_the_keys_are(were));
         events.extend(self.marking.go_on().map(ChangeEvent::MarkAsked));
@@ -1898,7 +1895,15 @@ impl ChangeState {
             Focus::Tab if self.is_in_front() && self.stamping.keys() == KeysAre::MyWords => {
                 commands::on_the_code_while_i_type(key)
             }
-            Focus::Tab => commands::of_the_stamps(key, self.letters_are_on()?),
+            Focus::Tab => {
+                let review = self.finishing();
+                review
+                    .and_then(|review| commands::in_the_review(key, &review.stage))
+                    .or_else(|| commands::of_the_stamps(key, self.letters_are_on()?))
+            }
+            Focus::TextInPlace if self.stamping.finishing().field().is_some() => {
+                commands::in_the_words_of_a_review(key)
+            }
             Focus::TextInPlace if self.stamping.field().is_some() => commands::in_the_field(key),
             _ => None,
         }
@@ -2696,6 +2701,7 @@ impl ChangeState {
                 self.stamping.send(row, self.subject.changes());
             }
             ChangeCommand::InTheList(command) => return self.run_in_the_list(command),
+            ChangeCommand::Finishing(command) => return self.run_in_the_review(command),
             ChangeCommand::Speak => return Some(self.stamping.speak()),
             ChangeCommand::OpenRing { on, opens } => match self.ring_about(on) {
                 Ok(about) => self.stamping.open_ring(opens, about),

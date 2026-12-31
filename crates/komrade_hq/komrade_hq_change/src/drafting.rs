@@ -9,11 +9,12 @@ use std::collections::{BTreeSet, VecDeque};
 use komrade_hq_shell::{ChangeRef, FilePath, Goes, RowId, StepId, StepOutcome};
 use komrade_kernel::{Address, MessageId};
 use komrade_review_api::{
-    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, Given, NamedThread,
-    OnThePlace, Place, ReopenThread, ResolveThread, RestoreComment, Says, Sending, Sits, StampKind,
-    Stands, Thread, ThreadNow, Threads, Words, WrittenText,
+    AddComment, ChangeComment, Changed, DeleteComment, DraftError, EndSending, FinishedReview,
+    Given, NamedThread, OnThePlace, Place, ReopenThread, ResolveThread, RestoreComment, Says,
+    Sending, Sits, StampKind, Stands, Thread, ThreadNow, Threads, Words, WrittenText,
 };
 
+use crate::finishing::Finish;
 use crate::sending::{CannotSend, Comes, Sends};
 use crate::stamps::{self, Standing};
 use crate::undoing::{
@@ -33,6 +34,8 @@ pub enum Write {
     Take(Take),
     Mail(Mailing),
     End(EndSending),
+    /// Finish the review of what I wrote before this.
+    Finish(Box<Finish>),
 }
 
 /// Take what was not sent of `change`, to send it to `to`.
@@ -69,6 +72,8 @@ pub enum Wrote {
     Mailed(Mailed),
     /// The sending ended, and its threads stand so now.
     Ended(Vec<Thread>),
+    /// The review is kept.
+    Finished(Box<FinishedReview>),
 }
 
 /// Since when something is on its way.
@@ -148,6 +153,11 @@ pub(crate) enum Intent {
     },
     /// Send what was not sent.
     Send(Box<Sends>),
+    /// Finish a review. Once it is kept, `along` goes.
+    Finish {
+        finish: Box<Finish>,
+        along: Option<Box<Sends>>,
+    },
     /// Take something back, or do it again.
     ForHistory {
         history: ForHistory,
@@ -277,7 +287,10 @@ impl Drafting {
                 self.news.push(StepNews::Began(step));
                 Some(step)
             }
-            Intent::Send(_) | Intent::ForHistory { .. } | Intent::TakeBack { .. } => None,
+            Intent::Send(_)
+            | Intent::Finish { .. }
+            | Intent::ForHistory { .. }
+            | Intent::TakeBack { .. } => None,
         };
         self.waiting.push_back(Waits { intent, step });
     }
@@ -439,7 +452,11 @@ impl Drafting {
                 self.gives_up_what_goes(change, &sending.comments);
             }
             (
-                Intent::Send(_) | Intent::At { .. } | Intent::With { .. } | Intent::TakeBack { .. },
+                Intent::Send(_)
+                | Intent::Finish { .. }
+                | Intent::At { .. }
+                | Intent::With { .. }
+                | Intent::TakeBack { .. },
                 _,
             ) => {}
         }
@@ -485,6 +502,7 @@ impl Drafting {
             Some(
                 Intent::At { .. }
                 | Intent::With { .. }
+                | Intent::Finish { .. }
                 | Intent::ForHistory { .. }
                 | Intent::TakeBack { .. },
             )
@@ -500,6 +518,7 @@ impl Drafting {
             Intent::At { .. }
             | Intent::With { .. }
             | Intent::Send(_)
+            | Intent::Finish { .. }
             | Intent::ForHistory { .. }
             | Intent::TakeBack { .. } => None,
         })
@@ -516,6 +535,7 @@ impl Drafting {
             Intent::At { .. }
             | Intent::With { .. }
             | Intent::Send(_)
+            | Intent::Finish { .. }
             | Intent::ForHistory { .. }
             | Intent::TakeBack { .. } => None,
         })
@@ -552,6 +572,7 @@ impl Drafting {
                 Intent::At { .. }
                 | Intent::With { .. }
                 | Intent::Send(_)
+                | Intent::Finish { .. }
                 | Intent::ForHistory { .. } => {}
             }
         }
@@ -618,6 +639,7 @@ impl Intent {
             Self::Send(sends) => (None, Some(sends.changes())),
             Self::At { .. }
             | Self::With { .. }
+            | Self::Finish { .. }
             | Self::ForHistory { .. }
             | Self::TakeBack { .. } => (Some(self.change()), None),
         };
@@ -631,6 +653,7 @@ impl Intent {
             | Self::ForHistory { change, .. }
             | Self::TakeBack { change, .. } => change,
             Self::Send(sends) => sends.change(),
+            Self::Finish { finish, .. } => &finish.change,
         }
     }
 
@@ -679,6 +702,7 @@ impl Intent {
                     ) => None,
                 }
             }
+            Self::Finish { finish, .. } => ask(Write::Finish(finish.clone())),
             Self::ForHistory { asks, .. } => asks.clone().writes().and_then(ask),
             Self::Send(_) | Self::TakeBack { .. } => None,
         }
@@ -910,7 +934,7 @@ fn lay_in(threads: &mut Threads, intent: &Intent, wrote: &Wrote) {
                     let it = threads.iter().find(|it| Some(it.thread.id) == of);
                     it.map(|it| it.sits.clone())
                 }
-                Intent::Send(_) | Intent::TakeBack { .. } => None,
+                Intent::Send(_) | Intent::Finish { .. } | Intent::TakeBack { .. } => None,
             };
             if let Some(before) = before {
                 threads.retain(|it| it.thread.id != before.id || it.thread.id == thread.id);
@@ -935,6 +959,6 @@ fn lay_in(threads: &mut Threads, intent: &Intent, wrote: &Wrote) {
                 it.thread.stands = Stands::OnItsWay;
             }
         }
-        Wrote::Mailed(_) => {}
+        Wrote::Mailed(_) | Wrote::Finished(_) => {}
     }
 }

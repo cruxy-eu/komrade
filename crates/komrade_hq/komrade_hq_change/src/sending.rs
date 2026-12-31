@@ -121,6 +121,11 @@ impl Sends {
         &self.row
     }
 
+    /// Whether somebody is there to send more to.
+    pub(crate) fn has_somebody(&self) -> bool {
+        self.to.is_some()
+    }
+
     /// How many had no room in the message that the mail is asked to take. None are said of one that was on its way from
     /// before: what is left goes right after it.
     pub(crate) fn had_no_room(&self) -> Option<u32> {

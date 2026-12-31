@@ -4,6 +4,7 @@
 //! [`ChangeState`](crate::ChangeState) holds it, and says where I am: what a stamp would be on now, and which head the code
 //! is of.
 
+mod finishing;
 mod in_the_list;
 mod under_the_ring;
 
@@ -14,12 +15,13 @@ use komrade_hq_shell::{
     ChangeRef, Copied, CopyButton, FilePath, Goes, RowId, StepId, Toast, ToastButton, ToastSubject,
     ToastTone,
 };
-use komrade_kernel::SessionId;
+use komrade_kernel::{Address, SessionId};
 use komrade_review_api::{DraftError, Place, Stands, ThreadNow, Threads, WrittenText};
 
 use crate::drafting::{
     Does, Drafting, Heard, Intent, Mailed, NotWritten, Spot, Step, Wrote, path_of,
 };
+use crate::finishing::Finishing;
 use crate::list::{
     self, Agents, ListAt, ListWords, Listed, OnChange, Picked, StampList, StampedFile, StampsView,
 };
@@ -76,6 +78,8 @@ pub(crate) struct Stamping {
     /// The one of them that I want to see in the list, until its row is in front.
     shows: Option<ChangeRef>,
     ring: Option<RingAt>,
+    /// The reviews that I finish, with the strip for one of them.
+    finishing: Finishing,
 }
 
 /// Whether anything of a change was on its way when its stream last said how that stands.
@@ -150,7 +154,8 @@ impl Stamping {
 
     /// The key of the field for my words, while there is one.
     pub(crate) fn field(&self) -> Option<u64> {
-        self.writing.as_ref().map(|it| it.key)
+        let on_the_code = self.writing.as_ref().map(|it| it.key);
+        on_the_code.or(self.finishing.field())
     }
 
     /// I clicked a stamp on `place`, and `there` is what that selected.
@@ -528,6 +533,9 @@ impl Stamping {
         }
         let does = match asked.intent {
             Intent::Send(sends) => return self.sends_on(*sends, answer, seen),
+            Intent::Finish { finish, along } => {
+                return self.was_finished(*finish, along.map(|it| *it), &answer, seen);
+            }
             Intent::At { does, .. } | Intent::With { does, .. } => does,
             Intent::ForHistory {
                 history,
@@ -837,6 +845,12 @@ impl Stamping {
         self.agents.as_ref().filter(|it| Some(&it.row) == row)
     }
 
+    /// Who gets what I send from `row`. None when no workspace is there.
+    fn goes_to_whom(&self, row: Option<&RowId>) -> Option<Address> {
+        let agents = self.agents_of(row)?;
+        agents.address_of(row.and_then(|row| self.to.get(row)))
+    }
+
     /// Sends what was not sent of `changes`, which are those of `row`.
     pub(crate) fn send(&mut self, row: Option<&RowId>, changes: &[ChangeRef]) {
         let Some(row) = row else {
@@ -847,8 +861,7 @@ impl Stamping {
         if self.drafting.sends_last(row) {
             return;
         }
-        let agents = self.agents_of(Some(row));
-        let to = agents.and_then(|it| it.address_of(self.to.get(row)));
+        let to = self.goes_to_whom(Some(row));
         if let Some(sends) = Sends::new(row.clone(), changes, to) {
             self.drafting.push(Intent::Send(Box::new(sends)));
         }

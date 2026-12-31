@@ -1588,6 +1588,40 @@ On a pull request the code on my screen changes with the push, so a stamp can be
 - *Assumed*: **a file in the tree says how many of its stamps were not sent.**
 - **Sending is [not undone](#undo-and-redo).**
 
+### Finishing a review
+
+`⇧R` opens a strip under the code, and so does "Review" in the head of Changes.
+In it I finish a [review](reviewing.md#reviews) of the change that I am at: a verdict, a few words if I like, and what I wrote on the code.
+`R` stays what it is, [seen in one press](#what-is-new-and-what-i-viewed).
+
+- **The strip takes the last lines of the pane**, and the code above it stays in sight and scrolls.
+- **`A`, `R` and `C` choose the verdict**: approve, request changes and comment.
+  Then the cursor is in the text, and `⏎` finishes, also with no words.
+  So an approval is `⇧R` `A` `⏎`.
+- **`esc` goes back from the text to the verdicts, and closes the strip from there.**
+  My words are there when it opens again, and the verdict is not.
+  *Assumed*: they are kept for each change until the app quits.
+- *Assumed*: **the three letters are the verdicts also with a marked line or a selection.**
+  Every other key does what it does without the strip, but for `⏎`, which does nothing before I chose.
+- **It says how many of my stamps go along, and to whom**, as [`⇧T`](#the-list-of-stamps) sends them.
+  They go once the review is kept, and only those of this change.
+  When no workspace has the change it says that they stay, and Keep by itself does not go.
+- **My verdict and my words are sent to nobody yet**, and the strip says so.
+  They are kept with the review, and [can be read as text](reviewing.md#reviews).
+- **It says when I reviewed the change before**, and that the new verdict takes the place of that one.
+- **The code stays as I read it while the strip is open**, and the review is about that.
+  When commits come meanwhile, it says how many, as far as that is known, and "Show them" brings the new code and keeps my words.
+  Otherwise that comes when the strip closes.
+- **While the review is on its way the strip says so**, and nothing in it changes any more.
+  It closes once the review is kept.
+- **When the review was not kept, the strip says why**, and I can finish again.
+  A toast says it when I closed the strip meanwhile.
+- *Assumed*: **when nobody answered, `⏎` asks once more for the same**: the same verdict, words and commits, so that no second review is made.
+  Until there is an answer they do not change.
+- *Assumed*: **the strip closes when the code is no longer in front**: another tab, another row or [the overview](#the-overview).
+- *Assumed*: **without code on the screen there is nothing to review**, as when the diff is too large to show.
+- **Finishing is [not undone](#undo-and-redo).**
+
 ### Voice
 
 `V` listens, and what I say becomes my words on the place, in a box next to it.
@@ -1819,7 +1853,8 @@ The bindings are fixed in the first version.
 | `I` | Hide or show [the overview](#the-overview) |
 | `S` | Go to the stack, in the overview |
 | `V` | [Mark the file I am at as viewed](#what-is-new-and-what-i-viewed), or take that back |
-| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark and the read mark. Later, finish the review |
+| `R` | [I have seen this](#what-is-new-and-what-i-viewed): set the seen mark and the read mark |
+| `⇧R` | [Finish the review](#finishing-a-review) |
 | `\` | Hide or show the list |
 | `⌘+` / `⌘−` / `⌘0` | Larger, smaller and actual size, of the tab I am in |
 | `⌘C` / `⌘A` | Copy the selection, select all of the tab |
@@ -1854,7 +1889,7 @@ These come with what they are about, and are not on the main screen yet:
 | `U` or `⌫` | Take the stamp off this place, with a marked line, a selection or the ring |
 | `V` | [Voice](#voice), with a selection or the ring. Otherwise the file is viewed, as above |
 | `C` | Words of my own, with a marked line, a selection or the ring |
-| `⇧A` / `⇧R` | Approve, request changes |
+| `A` / `R` / `C` | Approve, request changes and comment, in [the strip of a review](#finishing-a-review) |
 | `⇧T` | Send the [stamps](#the-list-of-stamps) and the comments that were not sent |
 | `⌘Z` / `⇧⌘Z` | [Undo and redo](#undo-and-redo) |
 | `M` | Write a message |

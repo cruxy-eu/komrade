@@ -22,7 +22,7 @@ use komrade_control_client::{
 };
 use komrade_fleet_client::FleetClient;
 use komrade_hq_change::{
-    ChangeMark, ChangeMessage, FilesMessage, Mailed, Mailing, MarkWas, NotMarked, NotRead,
+    ChangeMark, ChangeMessage, FilesMessage, Finish, Mailed, Mailing, MarkWas, NotMarked, NotRead,
     NotWritten, Since, Take, Write, Wrote,
 };
 use komrade_hq_inbox::{
@@ -38,8 +38,8 @@ use komrade_questions_client::{
     Answer, LogPage, OneQuestion, QuestionsClient, ReadLogError, ReadQuestionError,
 };
 use komrade_review_client::{
-    ChangeName, ChangeStream, CountedInboxStream, MarkMoves, MarkRead, MarkedRead, ReadFile,
-    Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
+    ChangeName, ChangeStream, CountedInboxStream, FinishReview, MarkMoves, MarkRead, MarkedRead,
+    ReadFile, Refresh, ReviewClient, TakeCommentsToSend, Timestamp, Unread,
 };
 use komrade_sessions_client::{
     EndSession, EndSessionError, OpenTerminal, SessionsClient, TerminalOf,
@@ -1094,6 +1094,18 @@ async fn drafted(
     write: Write,
     socket: &Path,
 ) -> Result<Wrote, NotWritten> {
+    let what = match &write {
+        Write::Finish(_) => "finish a review",
+        Write::Add(_)
+        | Write::Change(_)
+        | Write::Delete(_)
+        | Write::Restore(_)
+        | Write::Resolve(_)
+        | Write::Reopen(_)
+        | Write::Take(_)
+        | Write::Mail(_)
+        | Write::End(_) => "write on the code",
+    };
     let answered = match write {
         Write::Add(add) => {
             let changed = review.add_comment(add).await;
@@ -1148,13 +1160,34 @@ async fn drafted(
             let ended = review.end_sending(end).await;
             ended.map(|it| it.map(Wrote::Ended))
         }
+        Write::Finish(finish) => {
+            let Finish {
+                change,
+                request,
+                verdict,
+                words,
+                head,
+                base,
+            } = *finish;
+            let finish = FinishReview {
+                repository: change.repository,
+                branch: change.branch,
+                request: format!("{requests}-f{request}"),
+                verdict,
+                words,
+                head,
+                base,
+            };
+            let finished = review.finish_review(finish).await;
+            finished.map(|it| it.map(|it| Wrote::Finished(Box::new(it))))
+        }
     };
     match answered {
         Ok(wrote) => wrote.map_err(NotWritten::Refused),
         Err(error) => Err(NotWritten::NotAnswered {
             reason: match &*error {
                 SendError::Unavailable { .. } => REVIEW_IS_NOT_THERE.to_owned(),
-                error => not_answered(error, socket, "write on the code"),
+                error => not_answered(error, socket, what),
             },
         }),
     }

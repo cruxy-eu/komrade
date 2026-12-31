@@ -29,6 +29,7 @@
 //! | [`StampView`], [`OnLine`], [`on_line`], [`at_the_numbers`] | What I wrote on the code: a stamp or words of mine on a place, and what a line shows of it. |
 //! | [`Write`], [`Wrote`], [`NotWritten`] | What review is asked to do with that, one thing after the other, and what came of it. |
 //! | [`WordsField`], [`Acted`] | The field for my own words next to a place, and the place that I did something at last. |
+//! | [`FinishingView`], [`FinishingCommand`], [`Finish`] | The strip under the code in which I finish a review: my verdict, my words, what goes along, and what review is asked. |
 //! | [`ring`], [`RingOn`] | The ring of the stamps: where its parts are, what a move of the mouse on it means, and what I open it on. |
 //! | [`COMMANDS`], [`STAMPS`] | The commands of the change by their names, with their keys and when each can be done. The letters of the stamps are theirs while a line is marked or code is selected. |
 //! | [`words`] | What the view says in words. |
@@ -72,6 +73,7 @@ mod drafting;
 mod every;
 mod files;
 mod finding;
+pub mod finishing;
 pub mod fixtures;
 mod generated;
 mod list;
@@ -100,6 +102,7 @@ pub use commands::{COMMANDS, STAMPS};
 pub use drafting::{Mailed, Mailing, NotWritten, Since, Take, Write, Wrote};
 pub use files::{DiffStyle, SPLIT_FROM_COLUMNS};
 pub use finding::{FOUND_AT_MOST, Found, FoundFile, FoundFiles, FoundNote};
+pub use finishing::{Along, Finish, FinishingCommand, FinishingStage, FinishingView, MovedOn};
 pub use generated::{GENERATED, GeneratedPath, is_generated};
 pub use list::{
     Agents, ListAt, ListCommand, ListRow, ListWords, Picked, RowPlace, RowStands, StampList,

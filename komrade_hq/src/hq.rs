@@ -16,8 +16,8 @@ use komrade_hq_change::overview::{self, OverviewView};
 use komrade_hq_change::prose::WebPage;
 use komrade_hq_change::{
     Agents, ChangeCommand, ChangeEvent, ChangeHead, ChangeInput, ChangeMark, ChangeMessage,
-    ChangeState, ChangeView, FileTree, FilesMessage, MarkWas, NotMarked, NotRead, NotWritten,
-    Operation, OverviewLayout, SideView, StampsView, StepNews, Subject, Write, Wrote,
+    ChangeState, ChangeView, FileTree, FilesMessage, FinishingView, MarkWas, NotMarked, NotRead,
+    NotWritten, Operation, OverviewLayout, SideView, StampsView, StepNews, Subject, Write, Wrote,
 };
 use komrade_hq_inbox::{
     AdditionOutcome, AdoptionOutcome, Asked, EndOutcome, InboxCommand, InboxEvent, InboxInput,
@@ -1031,6 +1031,9 @@ pub fn route(event: Event) -> Vec<Routed> {
         Event::Change(ChangeEvent::ListOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
+        Event::Change(ChangeEvent::ReviewOpened) => {
+            vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
+        }
         Event::Change(ChangeEvent::OverviewOpened) => {
             vec![Routed::Shell(ShellInput::Focused(Focus::Tab))]
         }
@@ -1098,6 +1101,8 @@ pub struct View<'a> {
     pub change_head: Option<ChangeHead>,
     /// The overview of that change, while it is open, and where that is.
     pub overview: Option<OverviewView>,
+    /// The strip in which I finish a review, while it is open.
+    pub finishing: Option<FinishingView>,
     pub overview_layout: OverviewLayout,
     /// How the stream of each change of the selected row stands.
     pub streams: Vec<(ChangeRef, Connection)>,
@@ -1912,6 +1917,7 @@ impl Hq {
             change: self.change.view(),
             change_head: self.change.head(),
             overview: self.change.overview(),
+            finishing: self.change.finishing(),
             overview_layout: self.change.options().overview,
             stamps: self.change.stamps(),
             streams: self

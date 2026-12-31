@@ -11,9 +11,9 @@ use komrade_hq_shell::{ChangeRef, FilePath};
 use komrade_kernel::{Repository, SessionId};
 use komrade_review_api::{
     AddComment, AtBase, ChangeHead, Changed, CodeLines, Columns, Comment, DraftError, EndSending,
-    Given, NamedThread, Place, ResolvedBy, Says, Sending, SendingEnded, Sits, Span, Stamp,
-    StampKind, Stands, Thread, ThreadNow, Threads, Timestamp, Words, Written, WrittenLines,
-    WrittenText,
+    FinishedReview, Given, NamedThread, Place, ResolvedBy, ReviewedDiff, Says, Sending,
+    SendingEnded, Sits, Span, Stamp, StampKind, Stands, Thread, ThreadNow, Threads, Timestamp,
+    Verdict, Words, Written, WrittenLines, WrittenText,
 };
 use komrade_review_api::{
     ChangeContent, ChangeFiles, ChangeSummary, ChangedFile, ContentChange, FileAtHead, FileMarks,
@@ -29,8 +29,8 @@ use komrade_review_diff::{FileStatus, Layout, LineKind, Patch};
 use komrade_workspaces_api::FileList;
 
 use crate::{
-    ChangeMark, ChangeMessage, FilesMessage, Mailed, MarkWas, NotWritten, Side, Since, Take, Write,
-    Wrote, undoing,
+    ChangeMark, ChangeMessage, FilesMessage, Finish, Mailed, MarkWas, NotWritten, Side, Since,
+    Take, Write, Wrote, undoing,
 };
 
 const GADGETS: &str = "example.com/acme/gadgets";
@@ -508,6 +508,8 @@ pub struct Desk {
     /// What was taken of a change, and did not end yet.
     on_its_way: Vec<(ChangeRef, Sending)>,
     messages: u32,
+    /// How many reviews were finished.
+    reviews: u32,
     sending: SendingScene,
     restoring: RestoringScene,
     /// How I stand with the files of each change that I marked something on.
@@ -650,6 +652,7 @@ impl Desk {
             Write::Take(it) => (&it.change.repository, &it.change.branch),
             Write::Mail(it) => (&it.change.repository, &it.change.branch),
             Write::End(it) => (&it.repository, &it.branch),
+            Write::Finish(it) => (&it.change.repository, &it.change.branch),
         };
         let change = ChangeRef {
             repository: repository.clone(),
@@ -671,6 +674,7 @@ impl Desk {
                 }));
             }
             Write::End(end) => return self.end(change, end),
+            Write::Finish(finish) => return self.finish(*finish, at),
             Write::Restore(restore) => match self.restoring {
                 RestoringScene::Restored => Write::Restore(restore),
                 RestoringScene::NoFiles => {
@@ -799,7 +803,28 @@ impl Desk {
                 self.went.extend(there);
                 Ok(Wrote::Changed(Box::new(Changed { thread, before })))
             }
-            Write::Take(_) | Write::Mail(_) | Write::End(_) => unreachable!("they are done above"),
+            Write::Take(_) | Write::Mail(_) | Write::End(_) | Write::Finish(_) => {
+                unreachable!("they are done above")
+            }
+        }
+    }
+
+    fn finish(&mut self, finish: Finish, at: Timestamp) -> Result<Wrote, NotWritten> {
+        let says_nothing = finish.words.is_none() && self.of(finish.change).is_empty();
+        match finish.verdict {
+            Verdict::Comment | Verdict::RequestChanges if says_nothing => {
+                Err(NotWritten::Refused(DraftError::SaysNothing))
+            }
+            Verdict::Comment | Verdict::RequestChanges | Verdict::Approve => {
+                self.reviews += 1;
+                Ok(Wrote::Finished(Box::new(FinishedReview {
+                    review: self.reviews,
+                    verdict: finish.verdict,
+                    head: finish.head,
+                    at,
+                    diff: ReviewedDiff::Kept,
+                })))
+            }
         }
     }
 

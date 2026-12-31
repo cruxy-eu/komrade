@@ -9,7 +9,7 @@ use komrade_hq_theme::bits::icon_button;
 use komrade_hq_theme::{Icon, Theme};
 use komrade_review_diff::Layout;
 
-use super::{Run, list};
+use super::{Run, finishing, list};
 use crate::files::DiffStyle;
 use crate::list::StampsView;
 use crate::options::FileTree;
@@ -58,6 +58,7 @@ pub(super) fn head(
                 .items_center()
                 .gap(px(16.))
                 .children(list::button(stamps, theme, run))
+                .children(layout.map(|_| finishing::button(theme, run)))
                 .children(layout.map(|layout| other_layout(layout, theme, run))),
         )
 }

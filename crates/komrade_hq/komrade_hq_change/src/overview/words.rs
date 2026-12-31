@@ -94,7 +94,7 @@ pub fn read(at: Timestamp, now: Timestamp) -> String {
 }
 
 /// `5 minutes ago`.
-fn ago(at: Timestamp, now: Timestamp) -> String {
+pub(crate) fn ago(at: Timestamp, now: Timestamp) -> String {
     let (count, unit) = match Ago::of(at, now) {
         Ago::Now => return "just now".to_owned(),
         Ago::Minutes(count) => (count, "minute"),
@@ -128,7 +128,7 @@ impl Ago {
 }
 
 /// `1 commit`, `3 commits`.
-fn counted(count: impl Into<i64>, what: &str) -> String {
+pub(crate) fn counted(count: impl Into<i64>, what: &str) -> String {
     match count.into() {
         1 => format!("1 {what}"),
         count => format!("{count} {what}s"),
