@@ -29,8 +29,13 @@ const MARGIN: f32 = 20.;
 const GAP: f32 = 12.;
 const TIME_WIDTH: f32 = 64.;
 const WHO_WIDTH: f32 = 120.;
+const WHO_WIDTH_BESIDE_AN_ENTRY: f32 = 84.;
 const ICON_WIDTH: f32 = 18.;
 const PULL_REQUEST_WIDTH: f32 = 60.;
+
+/// The least that What and Where have next to an open entry. With less, Where goes.
+const LEAST_WHAT: f32 = 140.;
+const LEAST_WHERE: f32 = 84.;
 
 /// The width of the entry that is open. In a small window it has half of the room at most.
 const OPEN_WIDTH: f32 = 380.;
@@ -123,7 +128,7 @@ impl JournalPane {
                 .child(names(room, theme))
                 .child(self.entries(entries, view, room, around.clock, theme, run)),
             None => {
-                let (line, under) = words::no_entry(around.connection);
+                let (line, under) = words::no_entry(around.connection, view.older);
                 nothing(line, under, theme).size_full()
             }
         };
@@ -239,16 +244,57 @@ fn head(before: Option<AnyElement>, says: Option<Div>, theme: &Theme) -> Div {
         .children(says)
 }
 
-/// Puts what a line has in its columns: the time, who, the icon, what, the pull request and where.
-fn cells<E: Styled + ParentElement>(line: E, cells: [Div; 6], room: Room) -> E {
-    let [time, who, icon, what, pull_request, place] = cells;
+/// What a line has in its columns.
+struct Cells {
+    time: Div,
+    who: Div,
+    icon: Div,
+    what: Div,
+    pull_request: Div,
+    /// Without one, what happened has the room of it, and that of the pull request.
+    place: Option<Div>,
+}
+
+fn cells<E: Styled + ParentElement>(line: E, cells: Cells, room: Room) -> E {
+    let Cells {
+        time,
+        who,
+        icon,
+        what,
+        pull_request,
+        place,
+    } = cells;
     let fixed = |cell: Div, width: f32| cell.w(px(width)).flex_none().min_w_0().overflow_hidden();
-    let (pull_request, place) = match room {
+    let what = what.min_w_0().overflow_hidden();
+    let place = place.map(|it| it.min_w_0().truncate());
+    let who_width = match room {
+        Room::Whole => WHO_WIDTH,
+        Room::BesideAnEntry => WHO_WIDTH_BESIDE_AN_ENTRY,
+    };
+    let rest = div().flex_1().min_w_0().h_full().flex().gap_x(px(GAP));
+    let rest = match room {
         Room::Whole => {
-            let pull_request = fixed(pull_request, PULL_REQUEST_WIDTH);
-            (Some(pull_request), place.w(relative(0.24)))
+            let where_it_was = place.map(|place| {
+                let pull_request = fixed(pull_request, PULL_REQUEST_WIDTH);
+                [pull_request, place.flex_none().w(relative(0.3))]
+            });
+            rest.items_center()
+                .child(what.flex_1())
+                .children(where_it_was.into_iter().flatten())
         }
-        Room::BesideAnEntry => (None, place.w(relative(0.2))),
+        // How wide the list is, is known only as it is laid out. Where wraps when it has no room, and the line under this
+        // one is not seen.
+        Room::BesideAnEntry => {
+            let in_line = |cell: Div, least: f32| {
+                let line = div().h_full().min_w_0().flex().items_center();
+                line.flex_basis(px(least)).child(cell.flex_1())
+            };
+            rest.flex_wrap()
+                .content_start()
+                .overflow_hidden()
+                .child(in_line(what, LEAST_WHAT).flex_grow(3.))
+                .children(place.map(|it| in_line(it, LEAST_WHERE).flex_grow(1.)))
+        }
     };
     line.h(px(LINE))
         .w_full()
@@ -260,24 +306,22 @@ fn cells<E: Styled + ParentElement>(line: E, cells: [Div; 6], room: Room) -> E {
         .border_b_1()
         .whitespace_nowrap()
         .child(fixed(time, TIME_WIDTH))
-        .child(fixed(who, WHO_WIDTH).truncate())
+        .child(fixed(who, who_width).truncate())
         .child(fixed(icon, ICON_WIDTH))
-        .child(what.flex_1().min_w_0())
-        .children(pull_request)
-        .child(place.flex_none().min_w_0().truncate())
+        .child(rest)
 }
 
 /// The line that says what each column has.
 fn names(room: Room, theme: &Theme) -> Div {
     let named = |name: &'static str| div().child(name);
-    let columns = [
-        named("Time"),
-        named("Who"),
-        div(),
-        named("What"),
-        div(),
-        named("Where"),
-    ];
+    let columns = Cells {
+        time: named("Time"),
+        who: named("Who"),
+        icon: div(),
+        what: named("What"),
+        pull_request: div(),
+        place: Some(named("Where")),
+    };
     cells(div(), columns, room)
         .border_color(theme.line)
         .text_size(theme.small_size)
@@ -344,18 +388,26 @@ fn row(
         let name = div().min_w_0().truncate().child(place.name);
         div().flex().children(within).child(name)
     });
-    let cells_of_it = [
-        div()
+    let cells_of_it = Cells {
+        time: div()
             .text_color(theme.muted)
             .child(words::time(entry.at, clock.zone)),
-        div()
+        who: div()
             .text_color(who_colour)
             .child(words::who_in_a_row(&who).to_owned()),
-        div().child(icon(says.sign, theme)),
-        div()
+        icon: div().child(icon(says.sign, theme)),
+        what: div()
             .flex()
             .gap(px(8.))
-            .child(div().flex_none().text_color(theme.text).child(says.what))
+            .child(
+                div()
+                    .debug_selector(|| format!("what:{}", entry.number))
+                    .flex_none()
+                    .max_w_full()
+                    .truncate()
+                    .text_color(theme.text)
+                    .child(says.what),
+            )
             .children(says.branch.map(|branch| {
                 div()
                     .min_w_0()
@@ -363,11 +415,16 @@ fn row(
                     .text_color(theme.muted)
                     .child(branch)
             })),
-        div()
+        pull_request: div()
             .flex()
             .children(says.pull_request.map(|it| pill(it, theme))),
-        div().text_color(theme.text_2).children(place),
-    ];
+        place: place.map(|place| {
+            div()
+                .debug_selector(|| format!("where:{}", entry.number))
+                .text_color(theme.text_2)
+                .child(place)
+        }),
+    };
     let number = entry.number;
     let (run, hover) = (Rc::clone(run), theme.hover);
     let line = div()

@@ -98,8 +98,18 @@ pub struct JournalView {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenView {
     pub entry: Entry,
-    /// What names it for good. Missing while the journal is not kept, because its number may then be given again.
-    pub id: Option<EntryId>,
+    pub kept: Kept,
+}
+
+/// Whether an entry is kept, as far as the daemon says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// It is, and this names it for good.
+    As(EntryId),
+    /// The journal is not kept now, and the entry is of this run: its number may be given again.
+    PerhapsNot,
+    /// The daemon says it in a way that this app does not know.
+    NotKnown,
 }
 
 /// Whether the journal had entries before those that the daemon sends.
@@ -187,6 +197,8 @@ impl JournalState {
             }
         }
         self.lists();
+        // What I read may be gone with it.
+        self.holds_still();
     }
 
     /// Lets go of what I am at where its number now is that of something else.
@@ -261,17 +273,25 @@ impl JournalState {
         self.view.open = match self.panel {
             Panel::Closed => None,
             Panel::Open => entry.cloned().map(|entry| OpenView {
-                id: self.id_of(&entry),
+                kept: self.kept(&entry),
                 entry,
             }),
         };
     }
 
-    fn id_of(&self, entry: &Entry) -> Option<EntryId> {
-        let (_, tail) = self.said.as_ref()?;
+    fn kept(&self, entry: &Entry) -> Kept {
+        let Some((_, tail)) = &self.said else {
+            return Kept::NotKnown;
+        };
+        let id = || Kept::As(EntryId::new(tail.journal.clone(), entry.number));
+        // The daemon goes on from what it read in the archive.
+        if entry.number < tail.started {
+            return id();
+        }
         match tail.keeping {
-            Keeping::Kept => Some(EntryId::new(tail.journal.clone(), entry.number)),
-            Keeping::NotKept { .. } | Keeping::Unknown => None,
+            Keeping::Kept => id(),
+            Keeping::NotKept { .. } => Kept::PerhapsNot,
+            Keeping::Unknown => Kept::NotKnown,
         }
     }
 

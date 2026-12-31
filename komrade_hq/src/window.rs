@@ -2374,6 +2374,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn what_happened_stays_in_its_column_next_to_an_open_entry(cx: &mut TestAppContext) {
+        let (hq, mut cx) = at_the_journal(cx);
+        let row = cx.debug_bounds(NEWEST_FACT).expect("the newest is drawn");
+        click(&mut cx, row.center(), 1);
+        let entries = journal(&hq, &mut cx).entries.expect("the fixtures");
+        let numbers: Vec<u64> = entries.iter().map(|it| it.number.get()).collect();
+        for width in [1000., 1100., 1200., 1300., 1440.] {
+            cx.simulate_resize(size(px(width), px(1200.)));
+            cx.run_until_parked();
+            let open = cx.debug_bounds("open-entry").expect("it is open");
+            // How many say where, and in their own line.
+            let mut in_sight = 0;
+            for number in &numbers {
+                let mut bounds = |part: &str| {
+                    let selector: &'static str = format!("{part}:{number}").leak();
+                    cx.debug_bounds(selector)
+                };
+                let row = bounds("entry").expect("every one is drawn");
+                let what = bounds("what").expect("it says what happened");
+                assert!(what.right() <= open.left(), "{number} at {width}: {what:?}");
+                assert!(what.size.width > px(40.), "{number} at {width}: {what:?}");
+                let place = bounds("where").filter(|it| it.top() < row.bottom());
+                if let Some(place) = place {
+                    in_sight += 1;
+                    assert!(
+                        what.right() <= place.left(),
+                        "{number} at {width}: {what:?} {place:?}"
+                    );
+                }
+            }
+            assert_eq!(in_sight > 0, width >= 1200., "at {width}");
+        }
+    }
+
+    #[gpui::test]
     fn the_keys_bring_the_last_entry_of_the_journal_in_sight(cx: &mut TestAppContext) {
         let (hq, mut cx) = at_the_journal(cx);
         let count = journal(&hq, &mut cx).entries.expect("the fixtures").len();

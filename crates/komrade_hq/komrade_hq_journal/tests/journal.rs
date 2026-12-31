@@ -2,8 +2,8 @@
 
 use komrade_control_api::{Change, Revision, RunId, Snapshot, StreamMessage};
 use komrade_hq_journal::{
-    JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Older, ReadingAt, Sight,
-    fixtures,
+    JournalCommand, JournalEvent, JournalInput, JournalState, JournalView, Kept, Older, ReadingAt,
+    Sight, fixtures,
 };
 use komrade_hq_shell::{Focus, Timestamp};
 use komrade_journal_api::{Actor, Entry, JournalChange, Keeping, Kind, Tail};
@@ -90,6 +90,10 @@ fn open(view: &JournalView) -> Option<u64> {
     view.open.as_ref().map(|it| it.entry.number.get())
 }
 
+fn kept(view: &JournalView) -> Kept {
+    view.open.as_ref().expect("an entry is open").kept.clone()
+}
+
 #[test]
 fn the_facts_are_listed_with_the_newest_first_and_come_in_live() {
     let mut journal = JournalState::new();
@@ -114,8 +118,8 @@ fn an_entry_opens_and_closes_by_a_press_and_by_the_keys() {
     let press = JournalCommand::Press(2.try_into().unwrap());
     does(&mut journal, press);
     assert_eq!(open(journal.view()), Some(2));
-    let id = journal.view().open.as_ref().unwrap().id.clone();
-    assert_eq!(id.unwrap().to_string(), "entry-7f3a9c-2");
+    let id = "entry-7f3a9c-2".parse().unwrap();
+    assert_eq!(kept(journal.view()), Kept::As(id));
     does(&mut journal, press);
     assert_eq!(
         (open(journal.view()), selected(journal.view())),
@@ -232,9 +236,16 @@ fn another_journal_begins_at_its_newest_entry() {
 }
 
 #[test]
-fn an_entry_has_no_id_while_the_journal_is_not_kept() {
-    let mut journal = over(1..=4);
-    does(&mut journal, JournalCommand::Press(4.try_into().unwrap()));
+fn an_entry_of_this_run_alone_has_no_id_while_the_journal_is_not_kept() {
+    let mut journal = JournalState::new();
+    journal.handle(JournalInput::InSight(Sight::InFront));
+    let started_later = Tail {
+        started: 3.try_into().unwrap(),
+        ..tail(1..=4)
+    };
+    journal.handle(snapshot(1, started_later));
+    let press = |number: u64| JournalCommand::Press(number.try_into().unwrap());
+    does(&mut journal, press(4));
     let keeping = Keeping::NotKept {
         reason: "the disk is full".to_owned(),
     };
@@ -242,7 +253,17 @@ fn an_entry_has_no_id_while_the_journal_is_not_kept() {
         keeping: keeping.clone(),
     }));
     assert_eq!(journal.view().keeping, keeping);
-    assert_eq!(journal.view().open.as_ref().unwrap().id, None);
+    assert_eq!(kept(journal.view()), Kept::PerhapsNot);
+
+    does(&mut journal, press(2));
+    let id = Kept::As("entry-7f3a9c-2".parse().unwrap());
+    assert_eq!(kept(journal.view()), id, "a run before this one kept it");
+
+    let keeping = Keeping::Unknown;
+    journal.handle(changed(JournalChange::KeepingChanged { keeping }));
+    assert_eq!(kept(journal.view()), id);
+    does(&mut journal, press(4));
+    assert_eq!(kept(journal.view()), Kept::NotKnown);
 }
 
 #[test]
@@ -268,4 +289,44 @@ fn an_entry_leads_to_the_workspace_that_it_is_about() {
     let workspace = "platform/0.19/fail-fetch".parse().unwrap();
     let asked = [JournalEvent::WorkspaceAsked(workspace)];
     assert_eq!(does(&mut journal, goes), asked);
+}
+
+#[test]
+fn what_waited_is_listed_once_the_entry_i_am_at_falls_out_of_the_tail() {
+    let mut journal = over(1..=5);
+    does(&mut journal, JournalCommand::Press(2.try_into().unwrap()));
+    journal.handle(happens(6));
+    assert_eq!(journal.view().came, 1);
+    journal.handle(happens(7));
+    assert_eq!(selected(journal.view()), None);
+    assert_eq!(listed(journal.view()), [6, 4]);
+    assert_eq!(journal.view().came, 0);
+}
+
+#[test]
+fn what_waited_is_listed_once_the_number_i_am_at_is_given_again() {
+    let mut journal = over(1..=4);
+    does(&mut journal, JournalCommand::Next);
+    let again = Tail {
+        started: 3.try_into().unwrap(),
+        ..tail(1..=5)
+    };
+    journal.handle(snapshot(2, again));
+    assert_eq!(selected(journal.view()), None);
+    assert_eq!(listed(journal.view()), [4, 2]);
+    assert_eq!(journal.view().came, 0);
+}
+
+#[test]
+fn nothing_moves_further_down_also_once_all_that_i_read_fell_out_of_the_tail() {
+    let mut journal = over(1..=4);
+    let further_down = JournalCommand::Scrolled(ReadingAt::FurtherDown);
+    does(&mut journal, further_down);
+    for number in 5..=9 {
+        journal.handle(happens(number));
+    }
+    assert_eq!(listed(journal.view()), [8, 6]);
+    journal.handle(happens(10));
+    assert_eq!(listed(journal.view()), [8, 6]);
+    assert_eq!(journal.view().came, 1);
 }

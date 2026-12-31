@@ -12,7 +12,7 @@ use komrade_journal_api::{
 use komrade_kernel::{Address, WorkspaceAddress};
 
 use crate::lines::Line;
-use crate::state::{Older, OpenView};
+use crate::state::{Kept, Older, OpenView};
 
 /// What a picture says of an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -264,10 +264,16 @@ fn pull_request_became(became: &PullRequestBecame) -> (Sign, String) {
             running,
         } => {
             let all = u64::from(*passed) + u64::from(*failed) + u64::from(*running);
-            return match failed {
-                0 => (Sign::Done, format!("Checks passed: {passed} of {all}")),
-                failed => (Sign::Failed, format!("Checks failed: {failed} of {all}")),
+            let (sign, went, count) = match (failed, running) {
+                (0, 0) => (Sign::Done, "passed", passed),
+                (0, _) => (Sign::PullRequest, "passed", passed),
+                (failed, _) => (Sign::Failed, "failed", failed),
             };
+            let still = match running {
+                0 => String::new(),
+                running => format!(", with {running} still running"),
+            };
+            return (sign, format!("Checks {went}: {count} of {all}{still}"));
         }
         PullRequestBecame::Unknown => (Sign::PullRequest, "Pull request changed"),
     };
@@ -460,9 +466,13 @@ pub fn fields(open: &OpenView, clock: Clock) -> Vec<Field> {
         | Kind::EventsMissed { .. }
         | Kind::Unknown => {}
     }
-    fields.push(match &open.id {
-        Some(id) => named("Entry", id.to_string()),
-        None => words("Entry", format!("{}, which is not kept yet", entry.number)),
+    fields.push(match &open.kept {
+        Kept::As(id) => named("Entry", id.to_string()),
+        Kept::PerhapsNot => words(
+            "Entry",
+            format!("{}, which may not be kept yet", entry.number),
+        ),
+        Kept::NotKnown => words("Entry", entry.number.to_string()),
     });
     fields
 }
@@ -495,9 +505,15 @@ pub fn older(older: Older) -> Option<&'static str> {
 }
 
 /// Why no entry is listed, and what helps, or nothing when nothing does.
-pub fn no_entry(connection: Connection) -> (&'static str, &'static str) {
+pub fn no_entry(connection: Connection, older: Older) -> (&'static str, &'static str) {
     match connection {
-        Connection::Live => ("Nothing happened yet, Komrade.", ""),
+        Connection::Live => match older {
+            Older::None => ("Nothing happened yet, Komrade.", ""),
+            Older::NotListed => (
+                "No fact is among the last entries.",
+                "Older entries are not listed here.",
+            ),
+        },
         Connection::Connecting => ("Reading the journal…", ""),
         Connection::NoDaemon => (
             "No daemon answers.",
@@ -654,11 +670,11 @@ mod tests {
     #[test]
     fn an_entry_that_is_open_says_all_that_is_known_of_it() {
         let entries = entries_at(clock().now);
-        let of = |number: u64, id: Option<&str>| {
+        let of = |number: u64, kept: Kept| {
             let entry = entries.iter().find(|it| it.number.get() == number);
             let open = OpenView {
                 entry: entry.unwrap().clone(),
-                id: id.map(|it| it.parse().unwrap()),
+                kept,
             };
             let title = title(&open.entry, clock());
             let fields = fields(&open, clock()).into_iter();
@@ -676,7 +692,8 @@ mod tests {
             "To: claude@platform/backup-resume",
             "Entry: entry-7f3a9c-4771",
         ];
-        assert_eq!(of(4771, Some("entry-7f3a9c-4771")), sent);
+        let kept = Kept::As("entry-7f3a9c-4771".parse().unwrap());
+        assert_eq!(of(4771, kept), sent);
 
         let checks = [
             "Checks failed: 2 of 14",
@@ -686,9 +703,51 @@ mod tests {
             "Branch: feat/fail-fetch",
             "Pull request: #412",
             "Checks: 12 passed, 2 failed",
-            "Entry: 4777, which is not kept yet",
+            "Entry: 4777, which may not be kept yet",
         ];
-        assert_eq!(of(4777, None), checks);
+        assert_eq!(of(4777, Kept::PerhapsNot), checks);
+        let not_known = of(4777, Kept::NotKnown);
+        assert_eq!(not_known.last().unwrap(), "Entry: 4777");
+    }
+
+    #[test]
+    fn a_tail_of_traffic_alone_is_not_said_to_be_nothing() {
+        let (nothing, _) = no_entry(Connection::Live, Older::None);
+        assert_eq!(nothing, "Nothing happened yet, Komrade.");
+        let of_traffic = no_entry(Connection::Live, Older::NotListed);
+        let expected = (
+            "No fact is among the last entries.",
+            "Older entries are not listed here.",
+        );
+        assert_eq!(of_traffic, expected);
+    }
+
+    #[test]
+    fn checks_that_still_run_are_said_and_are_no_green() {
+        let checks = |passed, failed, running| {
+            let became = PullRequestBecame::ChecksEnded {
+                passed,
+                failed,
+                running,
+            };
+            pull_request_became(&became)
+        };
+        let says = |sign, what: &str| (sign, what.to_owned());
+        assert_eq!(
+            checks(14, 0, 0),
+            says(Sign::Done, "Checks passed: 14 of 14")
+        );
+        assert_eq!(
+            checks(5, 0, 9),
+            says(
+                Sign::PullRequest,
+                "Checks passed: 5 of 14, with 9 still running"
+            )
+        );
+        assert_eq!(
+            checks(9, 2, 3),
+            says(Sign::Failed, "Checks failed: 2 of 14, with 3 still running")
+        );
     }
 
     #[test]

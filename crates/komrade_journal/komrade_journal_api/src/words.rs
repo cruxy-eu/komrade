@@ -1,4 +1,5 @@
-//! The words of an entry, for whoever shows it: the CLI and HQ say the same.
+//! The words of an entry as one line, which the CLI prints. HQ has words of its own, because who and where are columns
+//! there, and takes from here how a name and a commit are written.
 //!
 //! Others choose what a branch and a repository are called, and an agent may read the line. A name is written so that it
 //! stays one: it turns no text around, holds nothing that is not seen, and has 80 characters at most.
