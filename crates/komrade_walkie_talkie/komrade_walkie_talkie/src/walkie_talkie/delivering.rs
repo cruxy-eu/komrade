@@ -1,5 +1,7 @@
 //! What an agent is handed as it works, and when that counts as read.
 
+use std::collections::BTreeMap;
+
 use chrono::{DateTime, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
@@ -50,6 +52,7 @@ pub(super) fn begin_delivery(
     take: TakeDelivery,
     speaks: Speaks,
     as_of: AddressesAsOf,
+    given: &BTreeMap<SessionId, Given>,
 ) -> Step {
     let looks = match looks(&actor, addresses) {
         Ok(looks) => looks,
@@ -70,7 +73,9 @@ pub(super) fn begin_delivery(
         Speaks::ForAnother => return refused(DeliveryError::NotItsAgent),
         Speaks::NotKnown { reason } => return refused(DeliveryError::AgentNotKnown { reason }),
     }
-    let of = MailOf::Holders(holders.clone());
+    let left = given.get(&session).map(|it| it.left(&holders));
+    let left = left.unwrap_or_default();
+    let of = MailOf::Holders(holders.iter().cloned().chain(left).collect());
     let delivering = Delivering {
         take,
         addresses: as_of,
@@ -123,19 +128,28 @@ impl WalkieTalkie {
     pub(super) fn deliver(
         &mut self,
         mut delivering: Delivering,
-        loaded: Vec<LoadedMailbox>,
+        mut loaded: Vec<LoadedMailbox>,
         now: DateTime<Utc>,
     ) -> Step {
         let by = Writer::Session {
             id: delivering.session.clone(),
         };
-        let mailboxes = match mailboxes_of(&by, loaded) {
+        let left = loaded.split_off(delivering.holders.len().min(loaded.len()));
+        let mut mailboxes = match mailboxes_of(&by, loaded) {
             Ok((mailboxes, not_read)) => {
                 delivering.workspace_not_known = not_read.or(delivering.workspace_not_known);
                 mailboxes
             }
             Err(error) => return refused(DeliveryError::Mail { error }),
         };
+        let mut is_all_read = delivering.workspace_not_known.is_none();
+        for mailbox in left {
+            match mailbox {
+                LoadedMailbox::Read(mailbox) => mailboxes.left.push(mailbox),
+                // Its agent is not told: it is the mail of somebody else now.
+                LoadedMailbox::Unreadable { .. } => is_all_read = false,
+            }
+        }
         let take = &delivering.take;
         let given = self.given.entry(delivering.session.clone());
         let given = given.or_insert_with(|| Given::new(take.agent.clone(), take.turn.clone()));
@@ -145,9 +159,10 @@ impl WalkieTalkie {
         }
         given.hear(take, &self.config.delivery, now);
         let unread = mailboxes.unread();
-        // What is not read now of the workspace may be unread still.
-        if delivering.workspace_not_known.is_none() {
-            given.keep_unread(&unread.iter().copied().collect());
+        // What is not read now of a workspace may be unread still.
+        if is_all_read {
+            let in_left = mailboxes.unread_in_left();
+            given.keep_unread(&unread.iter().copied().chain(in_left).collect());
         }
         let limits = &self.config.delivery;
         let give = match (take.takes, take.moment) {
@@ -227,7 +242,8 @@ impl WalkieTalkie {
             },
         };
         if let Some(given) = self.given.get_mut(&delivering.session) {
-            given.give(&delivering.take, &mut delivery, taken, now);
+            let of = &delivering.holders;
+            given.give(&delivering.take, of, &mut delivery, taken, now);
         }
         self.keep_seen(delivering, mailboxes, Delivery::Mail(delivery))
     }
@@ -243,9 +259,11 @@ impl WalkieTalkie {
             return Step::done(Answer::Delivered(Ok(delivery)));
         };
         let unread = mailboxes.unread();
-        let read = unread.iter().filter(|it| given.seen().contains(**it));
-        let read: Vec<MessageId> = read.map(|it| (*it).clone()).collect();
-        let is_all = read.len() == unread.len() && delivering.workspace_not_known.is_none();
+        let is_all = unread.iter().all(|it| given.seen().contains(*it))
+            && delivering.workspace_not_known.is_none();
+        let handed = unread.into_iter().chain(mailboxes.unread_in_left());
+        let read = handed.filter(|it| given.seen().contains(*it));
+        let read: Vec<MessageId> = read.cloned().collect();
         let leaves = match is_all {
             true => Leaves::Nothing,
             false => Leaves::Mail,

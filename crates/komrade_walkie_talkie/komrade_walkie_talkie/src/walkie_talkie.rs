@@ -532,7 +532,7 @@ impl WalkieTalkie {
                 outputs.extend(self.hears(&actor, &take, &speaks, now));
                 // Whoever waits to wake this agent does not look itself when this finds nothing.
                 self.looks_at(&actor, &addresses);
-                begin_delivery(actor, addresses, take, speaks, as_of)
+                begin_delivery(actor, addresses, take, speaks, as_of, &self.given)
             }
             Request::Printed(printed) => self.printed(&actor, &printed),
             Request::Wake {

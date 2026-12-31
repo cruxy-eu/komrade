@@ -493,6 +493,67 @@ async fn the_mail_of_a_workspace_comes_to_its_main_session_alone() {
     assert_eq!(handed_over(&mail), [1]);
 }
 
+/// The agent at `MAIN` has mail to its workspace in front of it when the session at `REVIEWER` becomes the main one.
+async fn another_main_session_while_one_reads() -> Mail {
+    let mut mail = Mail::new();
+    mail.send(agent(API), note("1", WORKSPACE, "One"))
+        .await
+        .unwrap();
+    let first = take_and_print(&mut mail, Moment::ToolBoundary, "p", 10).await;
+    assert_eq!(given(&first), [1]);
+    let mains = &mut mail.addresses.as_mut().unwrap().mains;
+    mains.insert(WORKSPACE.parse().unwrap(), REVIEWER.into());
+    mail.walkie_talkie.handle(Input::AddressesChanged, mail.now);
+    mail
+}
+
+/// What the agent at `REVIEWER` is handed.
+async fn other_takes(mail: &mut Mail, order: u64) -> Vec<u64> {
+    let take = at(Moment::ToolBoundary, "p", order);
+    given(&handed(mail.take(agent(REVIEWER), take).await.unwrap()))
+}
+
+#[tokio::test]
+async fn what_an_agent_went_on_with_does_not_come_to_the_next_main_session() {
+    for goes_on in [Moment::ToolBoundary, Moment::TurnEnd] {
+        let mut mail = another_main_session_while_one_reads().await;
+        mail.send(agent(API), note("2", WORKSPACE, "Two"))
+            .await
+            .unwrap();
+
+        let next = take(&mut mail, goes_on, "p", 20).await;
+
+        assert_eq!(given(&next), [], "the rest is not its any more");
+        assert_eq!(handed_over(&mail), [1]);
+        assert_eq!(other_takes(&mut mail, 10).await, [2], "{goes_on:?}");
+        assert_eq!(what_is_known(&mail), KnownMail::Nothing);
+    }
+}
+
+#[tokio::test]
+async fn what_i_stopped_an_agent_from_reading_comes_to_the_next_main_session() {
+    let mut mail = another_main_session_while_one_reads().await;
+    mail.wait(1);
+
+    let stopped = take(&mut mail, Moment::Prompt, "q", 20).await;
+
+    assert_eq!(given(&stopped), []);
+    assert_eq!(other_takes(&mut mail, 10).await, [1]);
+}
+
+#[tokio::test]
+async fn a_damaged_mailbox_that_an_agent_reads_no_more_is_not_said_and_forgets_nothing() {
+    let mut mail = another_main_session_while_one_reads().await;
+    let workspace = mail.filed[0].1.ends[1].clone();
+    mail.store.make_mailbox_unreadable(workspace);
+
+    let damaged = take(&mut mail, Moment::ToolBoundary, "p", 20).await;
+
+    assert_eq!(damaged.workspace_not_known, None);
+    assert_eq!(handed_over(&mail), []);
+    assert_ne!(what_is_known(&mail), KnownMail::Nothing);
+}
+
 #[tokio::test]
 async fn a_damaged_mailbox_of_the_workspace_is_said_once_in_a_turn() {
     let mut mail = Mail::new();

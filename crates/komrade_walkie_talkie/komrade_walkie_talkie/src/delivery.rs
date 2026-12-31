@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{Address, MessageId, SessionId};
 
+use crate::message::Holder;
 use crate::requests::{CheckError, HandedMessage};
 use crate::waking::Rests;
 
@@ -235,6 +236,8 @@ pub(crate) struct Given {
     /// The order of the last hook that took something. One that began before it is late, and says nothing.
     last: u64,
     unconfirmed: Vec<Unconfirmed>,
+    /// Whose mail it was given. Its session may read that of a workspace no more when it goes on with it.
+    of: BTreeSet<Holder>,
     /// What the agent went on with, and is not kept as read yet. It is never given again.
     seen: BTreeSet<MessageId>,
     /// How often each message was printed in this conversation, as its hooks said. One that says nothing may have given up
@@ -282,6 +285,7 @@ impl Given {
             turn,
             last: 0,
             unconfirmed: Vec::new(),
+            of: BTreeSet::new(),
             seen: BTreeSet::new(),
             times: BTreeMap::new(),
             held_for: BTreeMap::new(),
@@ -380,6 +384,15 @@ impl Given {
         self.seen.is_empty() && self.unconfirmed.is_empty()
     }
 
+    /// Whose mail its agent has, or may have, that its session reads no more: it `reads` these alone.
+    pub(crate) fn left(&self, reads: &[Holder]) -> Vec<Holder> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+        let left = self.of.iter().filter(|it| !reads.contains(it));
+        left.cloned().collect()
+    }
+
     /// Whether its agent has `message`, or may have it.
     fn is_given(&self, message: &MessageId) -> bool {
         let mut given = self.unconfirmed.iter();
@@ -438,10 +451,12 @@ impl Given {
         give
     }
 
-    /// Remembers that `delivery`, of so many `characters`, answers `take`, and leaves out what the agent was told before.
+    /// Remembers that `delivery` from the mail `of` these, of so many `characters`, answers `take`, and leaves out what the
+    /// agent was told before.
     pub(crate) fn give(
         &mut self,
         take: &TakeDelivery,
+        of: &[Holder],
         delivery: &mut HandedMail,
         characters: usize,
         now: DateTime<Utc>,
@@ -464,6 +479,10 @@ impl Given {
             delivery.workspace_not_known = None;
         }
         if !messages.is_empty() {
+            if self.is_empty() {
+                self.of.clear();
+            }
+            self.of.extend(of.iter().cloned());
             self.unconfirmed.push(Unconfirmed {
                 taken: take.order,
                 turn: take.turn.clone(),
