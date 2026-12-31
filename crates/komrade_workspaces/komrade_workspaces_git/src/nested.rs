@@ -4,7 +4,7 @@
 //! One look lists each directory once, by the names and the kinds of what it holds: it opens no file and asks for the
 //! size or the time of none. Git is asked only where there is a repository.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{Error, ErrorKind, Result};
@@ -16,10 +16,11 @@ use komrade_git::command::{
     output_in, submodules_kept_in, uncommitted_changes, unpushed_commits, unpushed_in_clone,
     unpushed_in_git_directory, unpushed_in_submodules,
 };
-use komrade_workspaces::{Nested, WorkToLose};
+use komrade_kernel::WorkspaceAddress;
+use komrade_workspaces::{Nested, NestedNotKnown, WorkToLose};
 
-use crate::cut_off::{entries, submodules_in};
-use crate::work_of;
+use crate::cut_off::{entries, real, submodules_in};
+use crate::{is_there, work_of};
 
 /// Something in a worktree that does not go without being named.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -137,12 +138,66 @@ pub(crate) fn read_nested(found: Vec<Found>) -> Vec<Nested> {
                 .map_err(|error| error.to_string()),
             FoundKind::NotSearched { reason } => Err(reason),
         };
+        let work = work.map_err(|reason| NestedNotKnown::NotRead { reason });
         Nested {
             path: found.path,
             work,
         }
     });
     nested.collect()
+}
+
+/// Each of `places` in the directory at `path` that has something at it and is not among those `found` there: what a
+/// workspace names is never passed over.
+pub(crate) fn places_in(
+    path: &Path,
+    places: &BTreeMap<PathBuf, WorkspaceAddress>,
+    found: &[Nested],
+) -> Vec<Nested> {
+    let around = real(path);
+    let found: BTreeSet<_> = found.iter().map(|it| real(&it.path)).collect();
+    let in_it = places.iter().filter(|(place, _)| {
+        let at = real(place);
+        at != around && at.starts_with(&around) && !found.contains(&at)
+    });
+    let there = in_it.filter_map(|(place, workspace)| {
+        let not_known = match is_left_at(place) {
+            Ok(Left::Nothing) => return None,
+            Ok(Left::Files) => NestedNotKnown::LostItsGit {
+                workspace: workspace.clone(),
+            },
+            Ok(Left::Repository) => NestedNotKnown::NotRead {
+                reason: "it has a `.git`, and no repository was found there".to_owned(),
+            },
+            Err(error) => NestedNotKnown::NotRead {
+                reason: format!("it could not be looked at: {error}"),
+            },
+        };
+        Some(Nested {
+            path: place.clone(),
+            work: Err(not_known),
+        })
+    });
+    there.collect()
+}
+
+/// What is at the place of a worktree.
+enum Left {
+    Nothing,
+    Files,
+    Repository,
+}
+
+fn is_left_at(place: &Path) -> Result<Left> {
+    if is_there(&place.join(".git"))? {
+        return Ok(Left::Repository);
+    }
+    match fs::read_dir(place).and_then(|mut entries| entries.next().transpose()) {
+        Ok(Some(_)) => Ok(Left::Files),
+        Ok(None) => Ok(Left::Nothing),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(Left::Nothing),
+        Err(error) => Err(error),
+    }
 }
 
 /// What a directory is by its entries, and the directories in it to look into.
@@ -260,5 +315,45 @@ pub(crate) fn first_not_named(
         }) => Err(Error::other(format!("`{}`: {reason}", path.display()))),
         Some(Found { path, .. }) => Ok(Some(path)),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_place_in_a_directory_counts_only_when_something_is_at_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let around = root.join("around");
+        for made in ["files/src", "empty", "found/.git", "hidden/.git"] {
+            fs::create_dir_all(around.join(made)).unwrap();
+        }
+        fs::create_dir_all(root.join("around-it/files")).unwrap();
+        std::os::unix::fs::symlink(&root, root.join("link")).unwrap();
+        let workspace: WorkspaceAddress = "kp/inner".parse().unwrap();
+        let through_a_link = root.join("link/around/files");
+        let in_it = ["files", "empty", "found", "hidden", "gone", "gone/deeper"];
+        let places = in_it.map(|name| around.join(name)).into_iter();
+        let places = places.chain([
+            around.clone(),
+            root.join("around-it/files"),
+            through_a_link.clone(),
+        ]);
+        let places = places.map(|place| (place, workspace.clone())).collect();
+        let found = [Nested {
+            path: around.join("found"),
+            work: Ok(WorkToLose::default()),
+        }];
+
+        let there = places_in(&around, &places, &found);
+
+        let folders = there.iter().filter(|it| it.is_folder());
+        let folders: Vec<_> = folders.map(|it| it.path.clone()).collect();
+        assert_eq!(folders, [around.join("files"), through_a_link]);
+        let others = there.iter().filter(|it| !it.is_folder());
+        let others: Vec<_> = others.map(|it| it.path.clone()).collect();
+        assert_eq!(others, [around.join("hidden")], "it is never passed over");
     }
 }

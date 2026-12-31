@@ -12,7 +12,7 @@ use komrade_machine::{Client, Context, MadeWorktree, StartSessionError, StartSes
 use komrade_session::{AskedBy, Place, Session, SessionId, Sessions};
 use komrade_sessions_api::{self as api, EndSessionError};
 use komrade_workspaces::{
-    BranchAt, Checkouts, HeadAt, HeldBack, IfWorkIsLost, MergedAt, Merges, Nested,
+    BranchAt, Checkouts, Claimed, HeadAt, HeldBack, IfWorkIsLost, MergedAt, Merges, Nested,
     ReadWorktreeError, RemoveWorktreeError, WorkAt, WorktreeToRemove,
 };
 
@@ -137,8 +137,11 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
         let (path, within) = placed(&session.path).map_err(&stays)?;
         let agreed = agreed.cloned().unwrap_or_default();
         let mut merged_at = None;
-        let holds = match self.checkouts.work_in(&path, &within).await {
+        let folders;
+        let places = claimed_in(mounted).await.map_err(&stays)?.places();
+        let holds = match self.checkouts.work_in(&path, &within, &places).await {
             Ok(mut work) => {
+                folders = folders_in(&work.nested);
                 if !covers(&agreed, &held_by(work.clone())) {
                     let merges = ForgesInReview(mounted.review.get().cloned());
                     if let Some(head) = merged_head(&merges, &work, self.merged_within).await {
@@ -153,12 +156,15 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
                 nested,
                 worktrees,
                 ..
-            }) => api::WorkToLose {
-                nested: nested.into_iter().map(nested_as).collect(),
-                worktrees,
-                not_read: Some(reason),
-                ..api::WorkToLose::default()
-            },
+            }) => {
+                folders = folders_in(&nested);
+                api::WorkToLose {
+                    nested: nested.into_iter().map(nested_as).collect(),
+                    worktrees,
+                    not_read: Some(reason),
+                    ..api::WorkToLose::default()
+                }
+            }
             Err(ReadWorktreeError::Stays { reason, .. }) => return Err(stays(reason)),
             Err(
                 error @ (ReadWorktreeError::NothingFound { .. }
@@ -168,7 +174,8 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
             }
         };
         let others = others_of(&holds);
-        self.is_nobodys(mounted, &path, &others)
+        let repositories = others.difference(&folders).cloned().collect();
+        self.is_nobodys(mounted, &path, &repositories)
             .await
             .map_err(|held_back| match held_back {
                 Ok(HeldBack::IsWorkspace { workspace }) => {
@@ -214,21 +221,29 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
         path: &Path,
         others: &BTreeSet<PathBuf>,
     ) -> Result<(), Result<HeldBack, String>> {
-        let claimed = match mounted.workspaces.get() {
-            Some(workspaces) => workspaces.claimed().await,
-            None => None,
-        };
-        let claimed = claimed.ok_or_else(|| {
-            Err(
-                "whether it is a workspace is not known, because the workspaces do not run"
-                    .to_owned(),
-            )
-        })?;
+        let claimed = claimed_in(mounted).await.map_err(Err)?;
         let mut paths: BTreeSet<_> = claimed.paths().chain(others).cloned().collect();
         paths.insert(path.into());
         let resolved = self.checkouts.resolve(&paths).await;
         claimed.may_go(path, others, &resolved).map_err(Ok)
     }
+}
+
+/// What is a workspace's or a project's now, or why that is not known.
+async fn claimed_in(mounted: &Mounted) -> Result<Claimed, String> {
+    let claimed = match mounted.workspaces.get() {
+        Some(workspaces) => workspaces.claimed().await,
+        None => None,
+    };
+    claimed.ok_or_else(|| {
+        "whether it is a workspace is not known, because the workspaces do not run".to_owned()
+    })
+}
+
+/// The folders of workspaces among `nested`, which are no repositories.
+fn folders_in(nested: &[Nested]) -> BTreeSet<PathBuf> {
+    let folders = nested.iter().filter(|it| it.is_folder());
+    folders.map(|it| it.path.clone()).collect()
 }
 
 /// The path of the worktree at `directory` with every symbolic link above it followed, and the directory it is in. One
@@ -276,9 +291,9 @@ fn nested_as(nested: Nested) -> api::NestedRepository {
             only_tagged: work.only_tagged,
             not_read: None,
         },
-        Err(reason) => api::NestedRepository {
+        Err(not_known) => api::NestedRepository {
             path,
-            not_read: Some(reason),
+            not_read: Some(not_known.to_string()),
             ..api::NestedRepository::default()
         },
     }
@@ -325,7 +340,7 @@ fn covers(agreed: &api::WorkToLose, holds: &api::WorkToLose) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
     use komrade_control_api::RunId;
     use komrade_git::GitoxideBackend;
@@ -337,8 +352,10 @@ mod tests {
     use komrade_session_files::SessionFiles;
     use komrade_sessions_server::SessionsContext;
     use komrade_workspaces::{
-        BranchNaming, MemoryCheckouts, MemoryOutside, MemoryWorkspaceStores, WorkToLose as Work,
+        BranchNaming, HubProject, MemoryCheckouts, MemoryOutside, MemoryWorkspaceStores,
+        WorkToLose as Work, Workspace, WorkspaceStore, WorkspaceStores,
     };
+    use komrade_workspaces_conformance::a_workspace;
     use komrade_workspaces_git::GitCheckouts;
     use komrade_workspaces_server::{StatedProjects, WorkspacesContext, WorkspacesServer};
     use tokio::sync::mpsc;
@@ -429,6 +446,62 @@ mod tests {
         fn branch_naming(&self) -> BranchNaming {
             BranchNaming::default()
         }
+    }
+
+    /// The workspaces of a project, over the disk.
+    struct OnDisk(MemoryWorkspaceStores);
+
+    impl WorkspacesContext for OnDisk {
+        type Stores = MemoryWorkspaceStores;
+        type Checkouts = GitCheckouts;
+
+        fn stores(&self) -> &MemoryWorkspaceStores {
+            &self.0
+        }
+
+        fn checkouts(&self) -> &GitCheckouts {
+            &GitCheckouts
+        }
+
+        fn branch_naming(&self) -> BranchNaming {
+            BranchNaming::default()
+        }
+    }
+
+    /// The daemon's features with the project `kp` at `directory`, which has the workspace `kept`, once that is known.
+    async fn with_workspace(directory: &Path, kept: &Workspace) -> Arc<Mounted> {
+        let stores = MemoryWorkspaceStores::default();
+        stores.workspaces().save(kept).await.unwrap();
+        let project = HubProject {
+            codes: BTreeMap::new(),
+            name: "kp".parse().unwrap(),
+            aliases: BTreeSet::new(),
+            directory: Some(directory.to_path_buf()),
+            repositories: BTreeSet::new(),
+            default_repositories: BTreeSet::new(),
+        };
+        let mounted = Arc::new(Mounted::default());
+        let (workspaces, _) = WorkspacesServer::start(
+            OnDisk(stores),
+            SessionsInWorkspaces(Arc::clone(&mounted)),
+            ForgesInReview(None),
+            MemoryOutside::default(),
+            "laptop".parse().unwrap(),
+            StatedProjects {
+                projects: vec![project],
+                ..StatedProjects::default()
+            },
+            RunId::from_random_bits(1),
+        );
+        // Its own directory is among them from the start.
+        soon(async {
+            while workspaces.claimed().await.unwrap().paths().count() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await;
+        mounted.workspaces.get_or_init(|| workspaces);
+        mounted
     }
 
     /// The daemon's features with the workspaces of no project.
@@ -827,6 +900,46 @@ mod tests {
                 if lose.nested.iter().any(|it| it.path == nested)
         ));
         assert!(nested.exists());
+    }
+
+    #[tokio::test]
+    async fn a_folder_of_a_workspace_goes_with_the_worktree_around_it_only_when_i_agree() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let root = main.parent().unwrap();
+        let kept = a_workspace("kp/login/inner", |_| {});
+        let sessions = sessions_in(dir.path()).next_to(with_workspace(root, &kept).await);
+        let started = sessions
+            .start_in_worktree(AskedBy::Me, start(main.clone(), "the login", Some("login")))
+            .await
+            .unwrap();
+        let worktree = started.directory.clone();
+        let ends = async |lose| {
+            let end = end(&started.id, lose);
+            sessions.end_with_worktree(AskedBy::Me, end).await
+        };
+        std::fs::write(main.join(".git/info/exclude"), "/inner\n").unwrap();
+        let named = |ended| match ended {
+            Err(EndSessionError::WorkWouldBeLost { lose, .. }) => *lose,
+            other => panic!("its commit is on no remote: {other:?}"),
+        };
+
+        let long_gone = named(ends(None).await);
+        let inner = worktree.join("inner");
+        std::fs::create_dir(&inner).unwrap();
+        std::fs::write(inner.join("mine"), "nowhere else").unwrap();
+        let there = named(ends(Some(long_gone.clone())).await);
+        let is_there = inner.join("mine").exists();
+        let ended = ends(Some(there.clone())).await;
+
+        assert_eq!(long_gone.nested, []);
+        assert_eq!(there.nested.len(), 1);
+        assert_eq!(there.nested[0].path, inner);
+        let why = there.nested[0].not_read.as_deref().unwrap();
+        assert!(why.contains("`kp/login/inner`"), "{why}");
+        assert!(is_there);
+        assert!(ended.is_ok(), "{ended:?}");
+        assert!(!worktree.exists());
     }
 
     #[tokio::test]

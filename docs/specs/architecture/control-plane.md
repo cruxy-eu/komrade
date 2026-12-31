@@ -899,6 +899,7 @@ The stream carries review's state to its clients, and the bus carries what happe
 - **Archiving and removing give up only what `consent` names**, by the path of each worktree and of each repository in one, and by the ID of each session.
   `lose_work` covers what `work`, `nested`, `worktrees` and `not_read` list, `forget` what `not_found` and `without_git` list, and `end_sessions` what `working` lists; each may be missing, and so may `consent`.
   `nested` lists every other git repository or worktree in the worktrees, ignored or not, with its own work, or with `not_read`, which says why that is not known.
+  A folder there that was a worktree of a workspace and lost its `.git` is listed too, with that workspace as `folder_of`: its files go, and what is in them is not known.
   `worktrees` lists every worktree somewhere else that would lose its clone, because that is nested in one of these worktrees or is a submodule's.
   `without_git` lists each worktree that holds files and lost its `.git`, by its path: it is forgotten, and the files stay.
   `only_tagged` counts the commits that only a tag holds, and that a remote may have.

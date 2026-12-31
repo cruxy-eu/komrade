@@ -13,9 +13,9 @@ use komrade_kernel::{
 use crate::contracts::{
     AgentIs, BranchAt, Caller, EndOccupantsError, EnrollError, FetchBranchError, FindOutsideError,
     ForgottenClone, IfOneFails, IfWorkIsLost, KeptWorkspaces, LeftBehind, MakeCloneError,
-    MakeWorktreeError, MayEnd, MergedAt, Nested, Occupant, Premises, ReadOccupantsError,
-    ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError, WorkAt, WorkToLose,
-    WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
+    MakeWorktreeError, MayEnd, MergedAt, Nested, NestedNotKnown, Occupant, Premises,
+    ReadOccupantsError, ReadTakenError, ReadWorktreeError, RemoveWorktreeError, Taken, VacateError,
+    WorkAt, WorkToLose, WorkspaceStoreError, WorktreeToMake, WorktreesNotMade,
 };
 use crate::discovered::{self, Discovered, FoundCheckouts, OutsideWorktree, WorktreeKind};
 use crate::item::{AskForge, FoundTitles, LookedUp, TitleWords};
@@ -694,7 +694,7 @@ pub struct ToGiveUp {
     /// Whether the branch was merged, for each worktree of `work` that has, or had, commits on no remote and may not
     /// lose them. Those that were merged are not among its work.
     pub merged: BTreeMap<PathBuf, MergedAt>,
-    /// Every other repository in any of the worktrees, with work or without.
+    /// Every other repository in any of the worktrees, with work or without, and each folder of a workspace there.
     pub nested: Vec<Nested>,
     /// Each worktree somewhere else that would lose its clone.
     pub worktrees: BTreeSet<PathBuf>,
@@ -724,10 +724,15 @@ impl fmt::Display for ToGiveUp {
         });
         let nested = self.nested.iter().map(|it| match &it.work {
             Ok(work) => format!("the git repository {}", holds(&it.path, work)),
-            Err(reason) => {
+            Err(NestedNotKnown::NotRead { reason }) => {
                 let path = it.path.display();
                 format!("what is in the git repository `{path}` is not known: {reason}")
             }
+            Err(NestedNotKnown::LostItsGit { workspace }) => format!(
+                "the `.git` of the folder `{}` of the workspace `{workspace}` is gone, so what is in its files is not \
+                 known, and they would go too",
+                it.path.display()
+            ),
         });
         let worktrees = self.worktrees.iter();
         let worktrees =
@@ -1023,6 +1028,8 @@ pub enum Output {
         worktrees: Vec<PathBuf>,
         /// The directory of their project.
         within: PathBuf,
+        /// Every place that a workspace of this machine names.
+        places: BTreeMap<PathBuf, WorkspaceAddress>,
     },
     /// Look at what would be lost with the whole clone at `path`, and answer with [`Input::CloneRead`].
     ReadClone {
@@ -1030,6 +1037,8 @@ pub enum Output {
         path: PathBuf,
         /// The directory of its project.
         within: PathBuf,
+        /// Every place that a workspace of this machine names.
+        places: BTreeMap<PathBuf, WorkspaceAddress>,
     },
     /// Follow every symbolic link in each of `paths`, and answer with [`Input::PathsResolved`].
     Resolve {
@@ -1428,6 +1437,7 @@ impl Workspaces {
             id,
             worktrees,
             within,
+            places: self.claimed().places(),
         };
         self.wait(id, Step::Reading(ending), output)
     }
@@ -1763,7 +1773,8 @@ impl Workspaces {
             nested: Box::new(other.clone()),
             path: path.into(),
         };
-        let mut nested = looked.nested.iter();
+        // A folder is no worktree any more. It goes when I agree to that, as work does.
+        let mut nested = looked.nested.iter().filter(|it| !it.is_folder());
         let in_it = nested.find_map(|it| {
             let other = self.owner_at(&it.path)?;
             (other != workspace).then(|| holds(other, &it.path))
@@ -1790,6 +1801,15 @@ impl Workspaces {
                     return Err(holds(place.workspace, worktree));
                 }
             }
+        }
+        // A folder of its workspaces may be in there, which nobody could name.
+        let mut not_loaded = self.not_loaded();
+        let is_near = |directory: &Path| {
+            let mut worktrees = ending.worktrees.iter();
+            worktrees.any(|it| it.starts_with(directory) || directory.starts_with(it))
+        };
+        if let Some((project, _, not_ready)) = not_loaded.find(|(_, at, _)| is_near(at)) {
+            return Err(not_ready_to_end(project, not_ready));
         }
         let holds_any = !looked.nested.is_empty() || !looked.worktrees.is_empty();
         // What was cut off agrees to none of these, so it is refused below, and tried again once all is known.

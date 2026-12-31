@@ -443,7 +443,12 @@ impl Checkouts for MemoryCheckouts {
         Ok(())
     }
 
-    async fn work_in(&self, path: &Path, _: &Path) -> Result<WorkAt, ReadWorktreeError> {
+    async fn work_in(
+        &self,
+        path: &Path,
+        _: &Path,
+        _: &BTreeMap<PathBuf, WorkspaceAddress>,
+    ) -> Result<WorkAt, ReadWorktreeError> {
         let there = self.at(path);
         let work = self.work.lock().unwrap_or_else(PoisonError::into_inner);
         let mut work = work.get(path).copied().unwrap_or_default();
@@ -471,8 +476,13 @@ impl Checkouts for MemoryCheckouts {
         Ok(())
     }
 
-    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
-        let mut at = self.work_in(path, within).await?;
+    async fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
+    ) -> Result<WorkAt, ReadWorktreeError> {
+        let mut at = self.work_in(path, within, places).await?;
         at.head = None;
         let worktrees = self.worktrees();
         let of_clone = worktrees.iter().filter(|it| {

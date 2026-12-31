@@ -767,7 +767,7 @@ fn of_work(uncommitted: usize, unpushed: usize, only_tagged: usize) -> String {
 /// worktree, so it is said also when it holds no work. A submodule is none: its work is the worktree's.
 ///
 /// With `serde`: `{ "path": "/git/komrade/fix-inbox/target/other", "uncommitted": 0, "unpushed": 1,
-/// "only_tagged": 0 }`, or with `"not_read": "<why>"` for the work.
+/// "only_tagged": 0 }`, or with `"not_read": "<why>"` or `"folder_of": "komrade/other"` for the work.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NestedRepository {
     pub path: PathBuf,
@@ -789,6 +789,9 @@ pub enum NestedWork {
     },
     /// It could not be read, for this reason. It may also be a directory that could not be searched.
     NotRead { not_read: String },
+    /// It is no repository any more: files are there, its `.git` is gone, and it is a folder of this workspace. Nobody
+    /// can say what is in the files.
+    Folder { folder_of: WorkspaceAddress },
 }
 
 /// `repositories` by their names: `gizmos, gadgets or widgets`.
@@ -1471,8 +1474,10 @@ impl NestedWork {
                     && only_tagged_now <= only_tagged
             }
             (Self::NotRead { .. }, Self::NotRead { .. }) => true,
-            (Self::Read { .. }, Self::NotRead { .. })
-            | (Self::NotRead { .. }, Self::Read { .. }) => false,
+            (Self::Folder { folder_of }, Self::Folder { folder_of: now }) => folder_of == now,
+            (Self::Read { .. }, Self::NotRead { .. } | Self::Folder { .. })
+            | (Self::NotRead { .. }, Self::Read { .. } | Self::Folder { .. })
+            | (Self::Folder { .. }, Self::Read { .. } | Self::NotRead { .. }) => false,
         }
     }
 }
@@ -1537,6 +1542,7 @@ const CLEAN_ONES_NAMED: usize = 3;
 fn of_nested(nested: &[NestedRepository]) -> String {
     let mut held = Vec::new();
     let mut clean = Vec::new();
+    let mut folders = Vec::new();
     for NestedRepository { path, work } in nested {
         let path = path.display();
         match work {
@@ -1556,6 +1562,9 @@ fn of_nested(nested: &[NestedRepository]) -> String {
             NestedWork::NotRead { not_read } => {
                 held.push(format!("`{path}` could not be read ({not_read})"));
             }
+            NestedWork::Folder { folder_of } => {
+                folders.push(format!("`{path}` of the workspace `{folder_of}`"));
+            }
         }
     }
     if !clean.is_empty() {
@@ -1567,10 +1576,20 @@ fn of_nested(nested: &[NestedRepository]) -> String {
             more => format!("nothing would be lost with {named} and {more} more"),
         });
     }
-    format!(
-        "Agree to lose these nested git repositories: {}",
-        held.join("; ")
-    )
+    let mut needed = Vec::new();
+    if !held.is_empty() {
+        let held = held.join("; ");
+        needed.push(format!(
+            "Agree to lose these nested git repositories: {held}"
+        ));
+    }
+    if !folders.is_empty() {
+        let folders = folders.join("; ");
+        needed.push(format!(
+            "Agree to lose the files in these folders, whose `.git` is gone: {folders}"
+        ));
+    }
+    needed.join(". ")
 }
 
 #[cfg(test)]
@@ -1623,6 +1642,11 @@ mod tests {
         assert!(not_read.covers(&not_read));
         assert!(!read(1).covers(&not_read));
         assert!(!not_read.covers(&read(0)));
+        let folder = vendor(NestedWork::Folder {
+            folder_of: "kp/inner".parse().expect("an address"),
+        });
+        assert!(folder.loses_work() && folder.covers(&folder));
+        assert!(!not_read.covers(&folder) && !folder.covers(&read(0)));
     }
 
     #[test]

@@ -264,6 +264,10 @@ fn lost_with(to_give_up: &ToGiveUp) -> Option<String> {
             NestedWork::NotRead { not_read } => {
                 holds(&nested.path, &format!("cannot be read: {not_read}"))
             }
+            NestedWork::Folder { folder_of } => Some(format!(
+                "holds a folder of the workspace {folder_of}, whose .git is gone: {}",
+                nested.path.display()
+            )),
         })
     };
     own.or_else(not_read)

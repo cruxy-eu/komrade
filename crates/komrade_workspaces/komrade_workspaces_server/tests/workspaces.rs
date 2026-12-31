@@ -159,12 +159,17 @@ impl Checkouts for Disk {
         self.checkouts.make(worktree).await
     }
 
-    async fn work_in(&self, path: &Path, root: &Path) -> Result<WorkAt, ReadWorktreeError> {
+    async fn work_in(
+        &self,
+        path: &Path,
+        root: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
+    ) -> Result<WorkAt, ReadWorktreeError> {
         if held(&self.unseen).contains(path) {
             let (path, reason) = (path.into(), "its disk may be missing".into());
             return Err(ReadWorktreeError::NothingFound { path, reason });
         }
-        self.checkouts.work_in(path, root).await
+        self.checkouts.work_in(path, root, places).await
     }
 
     async fn remove(
@@ -179,8 +184,13 @@ impl Checkouts for Disk {
         self.checkouts.remove(worktree, root).await
     }
 
-    async fn work_in_clone(&self, path: &Path, within: &Path) -> Result<WorkAt, ReadWorktreeError> {
-        self.checkouts.work_in_clone(path, within).await
+    async fn work_in_clone(
+        &self,
+        path: &Path,
+        within: &Path,
+        places: &BTreeMap<PathBuf, WorkspaceAddress>,
+    ) -> Result<WorkAt, ReadWorktreeError> {
+        self.checkouts.work_in_clone(path, within, places).await
     }
 
     async fn remove_clone(

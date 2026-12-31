@@ -230,6 +230,7 @@ fn a_discovered_worktree_goes_once_nothing_would_be_lost_and_nothing_runs_there(
             id: ID,
             worktrees: vec!["/git/kp/authz".into()],
             within: "/git/kp".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert_eq!(
@@ -376,6 +377,7 @@ fn a_whole_clone_goes_only_with_everything_named_that_goes_with_it() {
             id: ID,
             path: "/git/kp/main".into(),
             within: "/git/kp".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert_eq!(
@@ -865,15 +867,20 @@ fn a_workspace_is_known_by_where_it_really_is() {
         &[("/work", "/git/kp")],
     );
 
-    for refusal in [elsewhere, in_it] {
-        assert_eq!(
-            *refused(&refusal),
-            RemoveCheckoutError::HoldsWorkspace {
-                path: "/git/kp/main".into(),
-                workspace: at("docs/authz"),
-            }
-        );
-    }
+    assert_eq!(
+        *refused(&elsewhere),
+        RemoveCheckoutError::HoldsWorkspace {
+            path: "/git/kp/main".into(),
+            workspace: at("docs/authz"),
+        }
+    );
+    assert!(
+        matches!(
+            refused(&in_it),
+            RemoveCheckoutError::NotRemoved { reason, .. } if reason.contains("the project `docs`")
+        ),
+        "{in_it:?}"
+    );
     assert!(matches!(another.as_slice(), [Output::ReadOccupants { .. }]));
     assert_eq!(
         *refused(&itself),
@@ -1211,8 +1218,12 @@ fn a_worktree_goes_by_itself_unless_a_workspace_or_a_project_would_go_or_lose_it
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
     );
     assert_eq!(
-        may_go(&hub, "/git", &[]),
+        may_go(&hub, "/git", &["/git/kp/authz"]),
         Err(HeldBack::HoldsWorkspace { workspace: authz() })
+    );
+    assert_eq!(
+        may_go(&hub, "/git", &[]),
+        Err(HeldBack::HoldsProject { project: kp() })
     );
 }
 
@@ -1294,6 +1305,7 @@ fn a_worktree_in_no_project_goes_after_the_same_checks_within_its_configured_pro
             id: ID,
             worktrees: vec![path.into()],
             within: "/git/notes".into(),
+            places: BTreeMap::new(),
         }]
     );
     assert!(matches!(

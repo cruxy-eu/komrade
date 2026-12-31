@@ -249,11 +249,16 @@ impl Workspaces {
     /// The first project of which it is not known what it keeps, so that nobody knows which worktrees are its
     /// workspaces. One with no directory on this machine has none here.
     pub(super) fn first_not_loaded(&self) -> Option<(&ProjectName, NotReady)> {
-        let mut here = self
-            .projects
-            .iter()
-            .filter(|(_, project)| project.stated.directory.is_some());
-        here.find_map(|(name, project)| {
+        let mut not_loaded = self.not_loaded();
+        not_loaded
+            .next()
+            .map(|(name, _, not_ready)| (name, not_ready))
+    }
+
+    /// Each such project, with its directory.
+    pub(super) fn not_loaded(&self) -> impl Iterator<Item = (&ProjectName, &Path, NotReady)> {
+        self.projects.iter().filter_map(|(name, project)| {
+            let directory = project.stated.directory.as_deref()?;
             let not_ready = match &project.kept {
                 Kept::Loaded { .. } => return None,
                 Kept::Loading => NotReady::Reading,
@@ -263,7 +268,7 @@ impl Workspaces {
                     },
                 },
             };
-            Some((name, not_ready))
+            Some((name, directory, not_ready))
         })
     }
 
@@ -275,13 +280,20 @@ impl Workspaces {
 
     pub(super) fn read_checkout(&mut self, id: RequestId, removing: Removing) -> Output {
         let (path, within) = (removing.path.clone(), removing.within.clone());
+        let places = self.claimed().places();
         let output = match removing.what {
             WhatToRemove::Worktree => Output::ReadWork {
                 id,
                 worktrees: vec![path],
                 within,
+                places,
             },
-            WhatToRemove::Clone => Output::ReadClone { id, path, within },
+            WhatToRemove::Clone => Output::ReadClone {
+                id,
+                path,
+                within,
+                places,
+            },
         };
         self.wait(id, Step::ReadingCheckout(removing), output)
     }
@@ -382,7 +394,8 @@ impl Workspaces {
     ) -> Result<(), RemoveCheckoutError> {
         // One may have come since the request did.
         self.every_project_is_loaded()?;
-        let nested = looked.nested.iter().map(|it| &it.path);
+        let repositories = looked.nested.iter().filter(|it| !it.is_folder());
+        let nested = repositories.map(|it| &it.path);
         let others = nested.chain(&looked.worktrees).cloned().collect();
         let path = removing.path.clone();
         self.claimed()

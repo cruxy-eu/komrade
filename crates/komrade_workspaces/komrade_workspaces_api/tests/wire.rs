@@ -714,6 +714,12 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                     not_read: "no git repository".into(),
                 },
             }])
+            .chain([NestedRepository {
+                path: "/git/kp/0.19/authz/platform/inner".into(),
+                work: NestedWork::Folder {
+                    folder_of: "kp/inner".parse().expect("an address"),
+                },
+            }])
             .collect(),
             worktrees: vec!["/git/kp/lib-fix".into()],
             not_read: vec![Unknown {
@@ -739,7 +745,8 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
          that only a tag holds, which may be on no remote; \
          `/git/kp/0.19/authz/platform/target/f` could not be read (no git repository); nothing would be lost with \
          `/git/kp/0.19/authz/platform/target/b`, `/git/kp/0.19/authz/platform/target/c`, \
-         `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to leave these worktrees without their clone: \
+         `/git/kp/0.19/authz/platform/target/d` and 1 more. Agree to lose the files in these folders, whose `.git` is \
+         gone: `/git/kp/0.19/authz/platform/inner` of the workspace `kp/inner`. Agree to leave these worktrees without their clone: \
          `/git/kp/lib-fix`. Agree to lose what could not be read at `/git/kp/0.19/authz/web` \
          (its clone is gone). Agree to forget what was not found at `/git/kp/0.19/authz/docs` (its disk may be missing). \
          Agree to forget these worktrees, whose `.git` is gone and whose files stay: `/git/kp/0.19/authz/tools`"
@@ -764,6 +771,7 @@ fn the_errors_say_their_case_and_what_would_be_lost() {
                 { "path": "/git/kp/0.19/authz/platform/target/e", "uncommitted": 0, "unpushed": 0, "only_tagged": 0 },
                 { "path": "/git/kp/0.19/authz/platform/target/tagged", "uncommitted": 0, "unpushed": 0, "only_tagged": 1 },
                 { "path": "/git/kp/0.19/authz/platform/target/f", "not_read": "no git repository" },
+                { "path": "/git/kp/0.19/authz/platform/inner", "folder_of": "kp/inner" },
             ],
             "worktrees": ["/git/kp/lib-fix"],
             "not_read": [{ "path": "/git/kp/0.19/authz/web", "reason": "its clone is gone" }],

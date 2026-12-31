@@ -46,8 +46,19 @@ impl Claimed {
         places.chain(self.projects.values())
     }
 
-    /// Whether the directory at `path` may go, and with it `others`: what is nested in it, and the worktrees elsewhere
-    /// that lose their clone.
+    /// Where a worktree of a workspace is, or was, each with its workspace: for whoever looks at what a directory holds.
+    pub fn places(&self) -> BTreeMap<PathBuf, WorkspaceAddress> {
+        let places = self.places.iter();
+        places
+            .map(|(workspace, path, _)| (path.clone(), workspace.clone()))
+            .collect()
+    }
+
+    /// Whether the directory at `path` may go, and with it `others`: the repositories that were found nested in it, and
+    /// the worktrees elsewhere that lose their clone.
+    ///
+    /// A workspace whose place is in `path` holds it back only as one of `others`. A [folder](crate::Nested::is_folder)
+    /// is none of them: it goes when somebody agrees to that. At any other place nothing is.
     ///
     /// `resolved` says where each of them, and each of [`paths`](Self::paths), really is.
     ///
@@ -76,7 +87,7 @@ impl Claimed {
                     workspace: workspace(),
                 });
             }
-            if at.starts_with(path) || others.iter().any(|other| holds.reaches(at, other)) {
+            if others.iter().any(|other| holds.reaches(at, other)) {
                 return Err(HeldBack::HoldsWorkspace {
                     workspace: workspace(),
                 });
