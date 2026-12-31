@@ -463,7 +463,10 @@ fn a_followed_change_joins_the_set_when_its_pull_request_comes_and_leaves_it_whe
     let one = scene.change(&widgets, "feature/one");
 
     // It has no pull request yet, so there is none to look at.
-    assert_eq!(review.handle(follow(&one, 1), scene.at(1)), []);
+    assert_eq!(
+        looks(&review.handle(follow(&one, 1), scene.at(1))),
+        [] as [Vec<u64>; 0]
+    );
 
     let opened = review.handle(
         Input::Delivered(scene.delivery(vec![scene.pull_request(

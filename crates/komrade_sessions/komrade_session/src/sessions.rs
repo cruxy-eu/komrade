@@ -1477,7 +1477,7 @@ impl Sessions {
     }
 
     /// Why the terminals could not be listed, when they could not.
-    fn not_listed(&self) -> Option<String> {
+    pub fn not_listed(&self) -> Option<String> {
         match &self.live {
             LiveTerminals::Listed(_) => None,
             LiveTerminals::NotListed { reason } => Some(reason.clone()),

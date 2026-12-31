@@ -128,6 +128,12 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
             directory: session.path.clone(),
             reason,
         };
+        // Its terminal could not be ended after this, and would run on in a directory that is gone.
+        if let Some(reason) = sessions.not_listed() {
+            return Err(stays(format!(
+                "the terminals could not be listed: {reason}"
+            )));
+        }
         let (path, within) = placed(&session.path).map_err(&stays)?;
         let agreed = agreed.cloned().unwrap_or_default();
         let mut merged_at = None;
@@ -465,7 +471,7 @@ mod tests {
     }
 
     fn sessions_in(directory: &Path) -> MachineSessions<InTest, GitCheckouts> {
-        sessions_telling(directory, None)
+        sessions_on(MockPtyBackend::new(), directory, None)
     }
 
     /// The same, where both the client of the machine and the one that makes a worktree tell `told` what happened, as
@@ -474,12 +480,21 @@ mod tests {
         directory: &Path,
         told: Option<mpsc::UnboundedSender<SessionsEvent>>,
     ) -> MachineSessions<InTest, GitCheckouts> {
+        sessions_on(MockPtyBackend::new(), directory, told)
+    }
+
+    /// The same, whose terminals are those of `pty`.
+    fn sessions_on(
+        pty: MockPtyBackend,
+        directory: &Path,
+        told: Option<mpsc::UnboundedSender<SessionsEvent>>,
+    ) -> MachineSessions<InTest, GitCheckouts> {
         let records = directory.join("sessions");
         let client = move |git| {
             Client::new(InTest {
                 config: Config::default(),
                 registry: SessionFiles::open(records.clone()).unwrap(),
-                pty: MockPtyBackend::new(),
+                pty: pty.clone(),
                 seat: komrade_session::MemorySeat::outside(),
                 git,
                 told: told.clone(),
@@ -557,6 +572,34 @@ mod tests {
         assert!(!worktree.exists());
         assert!(main.join("src/lib.rs").exists());
         assert!(sessions.list().await.unwrap().sessions.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_stays_while_tmux_does_not_say_what_runs_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let main = repository(dir.path());
+        let pty = MockPtyBackend::new();
+        let sessions = sessions_on(pty.clone(), dir.path(), None).next_to(with_no_project());
+        let start = start(main.join("src"), "the login", Some("feature/login"));
+        let started = sessions.start_in_worktree(AskedBy::Me, start).await;
+        let started = started.unwrap();
+        let Err(EndSessionError::WorkWouldBeLost { lose, .. }) = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, None))
+            .await
+        else {
+            panic!("the work would be lost");
+        };
+
+        pty.fail_to_list("tmux did not answer");
+        let ended = sessions
+            .end_with_worktree(AskedBy::Me, end(&started.id, Some(*lose)))
+            .await;
+
+        assert!(
+            matches!(&ended, Err(EndSessionError::WorktreeStays { .. })),
+            "{ended:?}"
+        );
+        assert!(started.directory.join("src/lib.rs").exists());
     }
 
     #[tokio::test]

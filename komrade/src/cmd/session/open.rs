@@ -80,10 +80,8 @@ pub async fn attach(seat: &impl Seat, terminal: &str) -> Result<(), CmdError> {
     let shown = seat.show(&TerminalName::new(terminal), Show::Here).await;
     shown.map_err(|error| {
         let said = match error {
-            SeatError::NotThere | SeatError::NotListed { .. } => {
-                format!("The tmux session `{terminal}` is gone")
-            }
-            SeatError::NobodyThere | SeatError::Failed { .. } => {
+            SeatError::NotThere => format!("The tmux session `{terminal}` is gone"),
+            SeatError::NotListed { .. } | SeatError::NobodyThere | SeatError::Failed { .. } => {
                 format!("Failed to attach to `{terminal}`")
             }
         };
@@ -147,7 +145,7 @@ mod tests {
         let reason = || "failed to attach".to_owned();
         for (error, said) in [
             (SeatError::NotThere, gone),
-            (SeatError::NotListed { reason: reason() }, gone),
+            (SeatError::NotListed { reason: reason() }, failed),
             (SeatError::Failed { reason: reason() }, failed),
         ] {
             let seat = MemorySeat::outside().refusing(error);

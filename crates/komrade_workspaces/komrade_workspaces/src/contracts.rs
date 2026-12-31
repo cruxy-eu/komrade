@@ -920,16 +920,16 @@ impl RemoveWorktreeError {
         }
     }
 
-    /// Whether the worktree itself stays. Where none is known any more, there is only something to forget.
-    pub fn stays(&self) -> bool {
+    /// Whether no worktree is known there any more, so that there is only something to forget.
+    pub fn is_only_forgotten(&self) -> bool {
         match self {
             Self::WorkWouldBeLost { .. }
             | Self::HoldsRepository { .. }
             | Self::IsClone { .. }
             | Self::NotRemoved { .. }
             | Self::GitAtWork { .. }
-            | Self::HalfRemoved { .. } => true,
-            Self::NothingFound { .. } | Self::WithoutGit { .. } => false,
+            | Self::HalfRemoved { .. } => false,
+            Self::NothingFound { .. } | Self::WithoutGit { .. } => true,
         }
     }
 }

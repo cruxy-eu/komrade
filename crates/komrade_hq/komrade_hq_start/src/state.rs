@@ -921,6 +921,32 @@ impl StartState {
         }
     }
 
+    /// Asks for the projects anew once the one of the form was searched. The daemon answers with the projects as they are,
+    /// and with the branches only after the search, so these say that it ended.
+    fn ask_what_the_search_found(&mut self, events: &mut Vec<StartEvent>) {
+        let (Some(dialog), Some(places)) = (&self.dialog, &self.places) else {
+            return;
+        };
+        let has_branches = |it: &&Form| it.branches.is_some();
+        let Some(form) = dialog.form.as_ref().filter(has_branches) else {
+            return;
+        };
+        let is_free = dialog.asked_places.is_none() && dialog.no_places.is_none();
+        let was_searched = places.searched.contains(&form.place.project);
+        if dialog.stage != Stage::Filling || !is_free || !was_searched {
+            return;
+        }
+        let question = self.ask();
+        if let Some(dialog) = &mut self.dialog {
+            dialog.asked_places = Some(question);
+        }
+        // Not at once: the answer may still be from before the end of the search, and is then asked for once more.
+        events.push(StartEvent::PlacesAsked {
+            question,
+            after: wait_after(1),
+        });
+    }
+
     /// Has the form at a project that is there, when one is.
     fn fit_the_form_to_the_places(&mut self) {
         let (Some(dialog), Some(places)) = (&mut self.dialog, &self.places) else {
@@ -1136,6 +1162,7 @@ impl StartState {
         if needs_branches {
             self.ask_branches(Duration::ZERO, events);
         }
+        self.ask_what_the_search_found(events);
         if let Some(dialog) = &mut self.dialog
             && !dialog.wants_a_proposal()
         {

@@ -241,8 +241,7 @@ struct Task<C, W> {
     next_request: u64,
 }
 
-/// Loads the fleet, then takes one message, the end of one search or another state on the mesh at a time, until every
-/// handle is gone.
+/// Loads the fleet, then takes one message or another state on the mesh at a time, until every handle is gone.
 async fn run_fleet<C: FleetContext, W: ProjectWorkspaces>(
     context: Arc<C>,
     workspaces: W,
