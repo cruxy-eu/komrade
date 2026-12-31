@@ -36,6 +36,7 @@ komrade_journal.workspace = true
 komrade_journal_api.workspace = true
 komrade_journal_server.workspace = true
 komrade_kernel.workspace = true
+komrade_pty.workspace = true
 komrade_questions.workspace = true
 komrade_questions_api.workspace = true
 komrade_questions_server.workspace = true
