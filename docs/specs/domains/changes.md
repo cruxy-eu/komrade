@@ -206,8 +206,10 @@ Review reaches its clones through a contract, `Clones`, and `komrade_review_git`
   What goes is the ref: the commits stay in the clone until something collects its garbage, which nothing does before [step 29](../plan.md#29-collecting-the-garbage-of-reviews-clones).
 - **A clone that a power cut spoiled is put aside, and fetched anew.**
   Nothing waits for the disk after a fetch, so a cut can leave a file of the clone empty or short, or a lock that nobody holds.
-  When something fails in a clone, komrade reads all of it, once in each run of the daemon.
-  It is spoiled only when every file can be read and what is in them is wrong.
+  When something fails in a clone, komrade reads all of it, once in each run of the daemon, also when that did not tell what is wrong.
+  It is spoiled only when every file can be read and their bytes are wrong.
+  That git refuses the clone is no proof alone: it may have run out of files.
+  While a fetch that took too long still writes in the clone, komrade does not look: a lock there may be held.
   A disk that is away or full, a right that is missing, and a forge that does not answer say nothing of the clone, and leave it where it is.
   A spoiled clone gets another name next to the new one, `komrade.spoiled`, and the log of the daemon says so and why.
   komrade never deletes it, and never reads it again.

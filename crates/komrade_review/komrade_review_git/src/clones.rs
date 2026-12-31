@@ -85,7 +85,7 @@ struct Shared<G> {
     /// What a fetch into the clone of a repository holds while it runs, and what lets go of its heads.
     fetching: Mutex<BTreeMap<Repository, Arc<Mutex<()>>>>,
     /// The repositories whose clone was looked over in this run. A power cut spoils a clone, and ends the run too, so
-    /// once is enough. It also keeps a disk that spoils whatever is written from having one clone after the other fetched.
+    /// once is enough, also when that did not tell: reading some GB again at each failure costs more. It also keeps a disk that spoils whatever is written from having one clone after the other fetched.
     looked_over: Mutex<BTreeSet<Repository>>,
 }
 
@@ -318,19 +318,26 @@ impl<G: GitBackend> Shared<G> {
         if locked(&self.looked_over).contains(repository) {
             return false;
         }
-        let reason = match self.git.clone_condition(&path) {
-            CloneCondition::Spoiled { reason } => reason,
-            CloneCondition::Whole => {
+        let condition = self.git.clone_condition(&path);
+        match condition {
+            // Nothing of it was read.
+            CloneCondition::NotThere | CloneCondition::StillFetched => return false,
+            CloneCondition::Whole
+            | CloneCondition::Spoiled { .. }
+            | CloneCondition::NotKnown { .. } => {
                 locked(&self.looked_over).insert(repository.clone());
+            }
+        }
+        let reason = match condition {
+            CloneCondition::Spoiled { reason } => reason,
+            CloneCondition::NotThere | CloneCondition::StillFetched | CloneCondition::Whole => {
                 return false;
             }
-            CloneCondition::NotThere => return false,
             CloneCondition::NotKnown { reason } => {
                 tracing::warn!(clone = %path.display(), reason, "whether a clone of review is spoiled could not be read");
                 return false;
             }
         };
-        locked(&self.looked_over).insert(repository.clone());
         match self.git.put_clone_aside(&path) {
             Ok(aside) => {
                 tracing::warn!(

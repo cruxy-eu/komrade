@@ -218,11 +218,14 @@ pub enum CloneCondition {
     /// Nothing was fetched into it, or its disk is away.
     NotThere,
     Whole,
-    /// Every file could be read, and what is in them is wrong: it does not get better by itself.
+    /// Every file could be read, and their bytes are wrong: it does not get better by itself.
     Spoiled {
         reason: String,
     },
-    /// Not every file could be read, as when a right is missing or the disk fails, or the path holds something else.
+    /// A fetch of the same backend took too long, and still writes in it. So nothing was read.
+    StillFetched,
+    /// Not every file could be read, as when a right is missing, the disk fails or too many files are open, or the path
+    /// holds something else.
     NotKnown {
         reason: String,
     },

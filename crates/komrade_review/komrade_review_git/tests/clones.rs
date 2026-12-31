@@ -4,7 +4,7 @@
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use komrade_git::GitoxideBackend;
 use komrade_kernel::Repository;
@@ -183,9 +183,18 @@ impl Kept {
 
     /// The clones of the next run of the daemon, over the same directory.
     fn next_run(self) -> Self {
+        self.next_run_that_waits(GitClonesConfiguration::FETCH_LIMIT)
+    }
+
+    /// The same, where a fetch may take as long as `fetch_limit`.
+    fn next_run_that_waits(self, fetch_limit: Duration) -> Self {
+        let configuration = GitClonesConfiguration::new(self.directory.path().join("clones"));
         let clones = GitClones::new(
             GitoxideBackend::without_repository(),
-            GitClonesConfiguration::new(self.directory.path().join("clones")),
+            GitClonesConfiguration {
+                fetch_limit,
+                ..configuration
+            },
         );
         Self { clones, ..self }
     }
@@ -1105,7 +1114,7 @@ fn make_writable(path: &Path) {
 #[tokio::test]
 async fn a_clone_that_a_power_cut_spoiled_is_put_aside_and_fetched_anew() {
     type Cut = fn(&Kept);
-    let cuts: [(&str, Cut); 5] = [
+    let cuts: [(&str, Cut); 7] = [
         ("HEAD is empty", |kept| {
             emptied(&kept.clone_path().join("HEAD"));
         }),
@@ -1122,6 +1131,16 @@ async fn a_clone_that_a_power_cut_spoiled_is_put_aside_and_fetched_anew() {
                 let content = std::fs::read(&index).expect("read");
                 make_writable(&index);
                 std::fs::write(&index, &content[..content.len() / 2]).expect("cut short");
+            }
+        }),
+        ("the configuration is zeroes", |kept| {
+            std::fs::write(kept.clone_path().join("config"), [0; 64]).expect("written");
+        }),
+        ("a commit is missing", |kept| {
+            for end in [".pack", ".idx"] {
+                for file in kept.files("objects/pack", end) {
+                    std::fs::remove_file(&file).expect("it is mine");
+                }
             }
         }),
         ("a lock is left", |kept| {
@@ -1187,11 +1206,77 @@ async fn a_clone_is_put_aside_once_in_a_run() {
 }
 
 #[tokio::test]
+async fn a_clone_that_could_not_be_looked_over_is_looked_over_again_in_the_next_run() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_forge, wanted, kept, range) = fetched_before().await;
+    let kept = kept.next_run();
+    let head = kept.files("refs/komrade/heads", "")[0].clone();
+    std::fs::set_permissions(&head, std::fs::Permissions::from_mode(0o000)).expect("it is mine");
+    let not_known = kept.fetch(&wanted).await;
+    assert_eq!(*not_known.expect_err("no right"), FetchError::Failed);
+    emptied(&head);
+
+    let spoiled = kept.fetch(&wanted).await;
+
+    assert_eq!(*spoiled.expect_err("not looked at"), FetchError::Failed);
+    assert!(!kept.aside().exists());
+    let kept = kept.next_run();
+    assert_eq!(kept.fetch(&wanted).await.expect("fetched anew"), range);
+    assert!(kept.aside().is_dir());
+}
+
+#[tokio::test]
+async fn a_clone_that_git_refuses_for_no_reason_in_its_bytes_stays() {
+    let (_forge, wanted, kept, range) = fetched_before().await;
+    let config = kept.clone_path().join("config");
+    let before = std::fs::read_to_string(&config).expect("a configuration");
+    let of_a_later_git =
+        "[core]\nrepositoryformatversion = 1\n[extensions]\nobjectFormat = later\n";
+    std::fs::write(&config, format!("{before}{of_a_later_git}")).expect("written");
+    let kept = kept.next_run();
+
+    let refused = kept.clones.fetch_again(&wanted).await;
+
+    assert_eq!(*refused.expect_err("refused"), FetchError::Failed);
+    assert!(!kept.aside().exists());
+    std::fs::write(&config, before).expect("written");
+    assert_eq!(kept.fetch(&wanted).await.expect("held"), range);
+}
+
+#[tokio::test]
+async fn a_lock_says_nothing_while_a_fetch_that_took_too_long_may_hold_it() {
+    let (forge, wanted, kept, _) = fetched_before().await;
+    forge.git(&["switch", "--quiet", "feature/one"]);
+    let next = forge.commit("two.txt", "two\n", "add two");
+    forge.pull_request(7);
+    let kept = kept.next_run_that_waits(Duration::from_secs(3));
+    let Hanging {
+        fetch,
+        says_nothing,
+    } = Hanging::fetch(&kept, forge.wanted(7, &next, "main")).await;
+    assert!(fetch.await.expect("it is given up"));
+    std::fs::write(kept.clone_path().join("refs/komrade/bases/main.lock"), "").expect("a lock");
+
+    let locked = kept.clones.fetch_again(&wanted).await;
+
+    assert_eq!(*locked.expect_err("locked"), FetchError::Failed);
+    assert!(!kept.aside().exists());
+    // The forge hangs up, and that fetch ends: now nobody holds the lock.
+    drop(says_nothing);
+    let ends_by = Instant::now() + Duration::from_secs(20);
+    while kept.clones.fetch_again(&wanted).await.is_err() {
+        assert!(Instant::now() < ends_by, "the clone is not fetched anew");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(kept.aside().is_dir());
+}
+
+#[tokio::test]
 async fn no_right_no_network_and_a_disk_that_is_away_put_no_clone_aside() {
     use std::os::unix::fs::PermissionsExt;
 
-    let (forge, wanted, kept, range) = fetched_before().await;
-    let kept = kept.next_run();
+    let (forge, wanted, mut kept, range) = fetched_before().await;
     let path = kept.clone_path();
     let sets_mode = |path: &Path, mode| {
         let mode = std::fs::Permissions::from_mode(mode);
@@ -1204,6 +1289,8 @@ async fn no_right_no_network_and_a_disk_that_is_away_put_no_clone_aside() {
         ("objects/pack", 0o000, 0o755),
         ("refs/komrade/bases", 0o555, 0o755),
     ] {
+        // The clone is looked over once in a run.
+        kept = kept.next_run();
         sets_mode(&path.join(locked), mode);
         let refused = kept.clones.fetch_again(&wanted).await;
         sets_mode(&path.join(locked), open);
