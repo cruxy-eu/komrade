@@ -134,6 +134,7 @@ impl Machine {
             default_repositories: BTreeSet::new(),
         };
         machine.hears(Input::ProjectsStated {
+            elsewhere: BTreeMap::new(),
             projects: vec![project],
         });
         machine.hears(Input::Loaded {

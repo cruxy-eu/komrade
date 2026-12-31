@@ -91,7 +91,13 @@ fn hub_with(workspaces: Vec<Workspace>) -> Workspaces {
         )]),
     };
     let projects = vec![of("kp", &[WIDGETS, GIZMOS]), of("docs", &[HANDBOOK])];
-    hears(&mut hub, Input::ProjectsStated { projects });
+    hears(
+        &mut hub,
+        Input::ProjectsStated {
+            projects,
+            elsewhere: BTreeMap::new(),
+        },
+    );
     let mut workspaces = Some(workspaces);
     for name in ["kp", "docs"] {
         let loaded = Ok(KeptWorkspaces {

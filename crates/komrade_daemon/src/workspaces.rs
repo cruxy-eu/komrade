@@ -28,6 +28,7 @@ use komrade_workspaces::{
     MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError,
     TitleWords, Tree, VacateError, Workspace,
 };
+use komrade_workspaces_server::StatedProjects;
 
 use crate::control::Mounted;
 
@@ -50,8 +51,16 @@ pub(crate) fn hub_projects(directory: &FleetDirectory) -> Vec<HubProject> {
         .collect()
 }
 
+/// Every project of `directory`, for the workspaces.
+pub(crate) fn stated_projects(directory: &FleetDirectory) -> StatedProjects {
+    StatedProjects {
+        projects: hub_projects(directory),
+        elsewhere: other_hubs(directory),
+    }
+}
+
 /// The hub of every other project of `directory`.
-pub(crate) fn other_hubs(directory: &FleetDirectory) -> BTreeMap<ProjectName, MachineName> {
+fn other_hubs(directory: &FleetDirectory) -> BTreeMap<ProjectName, MachineName> {
     let hub_of = |project: &komrade_fleet::Project| {
         let hub = directory.hub_of(project)?;
         (hub != directory.this_machine()).then(|| (project.name().clone(), hub.clone()))
@@ -655,9 +664,13 @@ mod tests {
             )
             .unwrap();
 
+        let StatedProjects {
+            projects: stated,
+            elsewhere,
+        } = stated_projects(&directory);
+
         let gmq = ProjectName::new("gmq").unwrap();
-        assert_eq!(other_hubs(&directory), BTreeMap::from([(gmq, studio)]));
-        let stated = hub_projects(&directory);
+        assert_eq!(elsewhere, BTreeMap::from([(gmq, studio)]));
 
         assert_eq!(
             stated,
