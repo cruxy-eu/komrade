@@ -560,6 +560,10 @@ impl Workspaces {
             Err(RemoveWorktreeError::NotRemoved { reason, .. }) => {
                 return vec![not_removed(id, removing.not_removed(reason))];
             }
+            Err(RemoveWorktreeError::GitAtWork { .. }) => {
+                let reason = RemoveWorktreeError::GIT_AT_WORK;
+                return vec![not_removed(id, removing.not_removed(reason))];
+            }
             Err(RemoveWorktreeError::HalfRemoved { path, reason }) => {
                 let error = RemoveCheckoutError::NotRemoved {
                     path,

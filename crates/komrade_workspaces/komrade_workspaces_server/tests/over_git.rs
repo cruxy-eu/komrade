@@ -193,7 +193,7 @@ impl Occupants for Sessions {
         _: &komrade_kernel::AskedBy,
         _: &WorkspaceAddress,
         _: &Premises,
-        _: &BTreeSet<SessionId>,
+        _: &core::MayEnd,
         _: Option<&komrade_workspaces::Caller>,
     ) -> Result<(), VacateError> {
         Ok(())
@@ -256,6 +256,8 @@ fn git_says(directory: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .arg("-C")
         .arg(directory)
+        // Its upkeep would go on in the background, in a directory that the test removes.
+        .args(["-c", "maintenance.auto=false", "-c", "gc.auto=0"])
         .args(["-c", "user.name=test", "-c", "user.email=test@example.com"])
         .args(["-c", "commit.gpgsign=false"])
         .args(args)

@@ -196,8 +196,12 @@ mod tests {
 
     const LIMIT: Duration = Duration::from_secs(10);
 
-    /// Hands what comes in to a picker until it answers `key` with an effect.
-    async fn until_it_answers(inputs: &Receiver<Input>, key: komrade_picker::Key) -> Vec<Effect> {
+    /// Hands what comes in to a picker until what it answers `key` with `is_the_answer`.
+    async fn until_it_answers(
+        inputs: &Receiver<Input>,
+        key: komrade_picker::Key,
+        is_the_answer: impl Fn(&[Effect]) -> bool,
+    ) -> Vec<Effect> {
         let mut picker = Picker::new(PickerConfiguration {
             current_worktree: None,
             home: None,
@@ -207,17 +211,19 @@ mod tests {
             runs_in: RunsIn::Command,
         });
         let started = Instant::now();
+        let mut last = Vec::new();
         while started.elapsed() < LIMIT {
             while let Ok(input) = inputs.try_recv() {
                 picker.handle(input);
             }
             let effects = picker.handle(Input::Key(key));
-            if !effects.is_empty() {
+            if is_the_answer(&effects) {
                 return effects;
             }
+            last = effects;
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
-        panic!("the picker had nothing to open in {LIMIT:?}");
+        panic!("the picker does not answer so in {LIMIT:?}, and last with {last:?}");
     }
 
     #[tokio::test]
@@ -227,15 +233,14 @@ mod tests {
         let (sender, inputs) = channel();
         let _following = Following::start(plane, sender);
 
-        let effects = until_it_answers(&inputs, komrade_picker::Key::Enter).await;
-
-        assert!(
+        // On a machine that stands still it says first that no daemon answers.
+        let opens_it = |effects: &[Effect]| {
             matches!(
-                &effects[..],
+                effects,
                 [Effect::Close(komrade_picker::Choice::Open(session))] if session.name == "login"
-            ),
-            "{effects:?}"
-        );
+            )
+        };
+        until_it_answers(&inputs, komrade_picker::Key::Enter, opens_it).await;
     }
 
     #[tokio::test]
@@ -254,7 +259,8 @@ mod tests {
         let (sender, inputs) = channel();
         let _following = Following::start(plane, sender);
 
-        let effects = until_it_answers(&inputs, komrade_picker::Key::Other).await;
+        let effects =
+            until_it_answers(&inputs, komrade_picker::Key::Other, |it| !it.is_empty()).await;
 
         let [Effect::Close(komrade_picker::Choice::NoDaemon { reason })] = &effects[..] else {
             panic!("the daemon answers: {effects:?}");
@@ -271,7 +277,8 @@ mod tests {
         let (sender, inputs) = channel();
         let _following = Following::start(plane, sender);
 
-        let effects = until_it_answers(&inputs, komrade_picker::Key::Other).await;
+        let effects =
+            until_it_answers(&inputs, komrade_picker::Key::Other, |it| !it.is_empty()).await;
 
         let [Effect::Close(komrade_picker::Choice::NoDaemon { reason })] = &effects[..] else {
             panic!("there is a daemon: {effects:?}");

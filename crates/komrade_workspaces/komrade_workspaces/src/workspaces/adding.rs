@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use komrade_kernel::{BranchName, MachineName, RemoteUrl, Repository, WorkspaceAddress};
 
 use super::starting::{Making, StartWorkspaceError, is_below, is_same, name_in, not_within};
-use super::{Answer, Output, Request, RequestId, Step, Workspaces, WorktreesNotMade, not_started};
+use super::{
+    Answer, LastTry, Output, Request, RequestId, Step, Workspaces, WorktreesNotMade, not_started,
+};
 use crate::contracts::{
     AtPath, BranchStart, IfOneFails, MakeWorktreeError, ReadTakenError, Taken, WorkspaceStoreError,
     WorktreeToMake,
@@ -274,7 +276,7 @@ impl Workspaces {
         vec![match making {
             Ok(making) => {
                 let workspace = making.workspace.clone();
-                self.begun.insert(workspace.parts().address.clone());
+                self.tried_last(&workspace.parts().address, LastTry::Begun);
                 self.wait(id, Step::Extending(making), Output::Save { id, workspace })
             }
             Err(error) => not_added(id, error),

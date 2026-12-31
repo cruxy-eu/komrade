@@ -386,6 +386,7 @@ fn the_files_of_a_change_say_how_they_stand_by_their_state_key() {
     );
     let reasons = [
         (FetchFailure::Unreachable, "unreachable"),
+        (FetchFailure::NoLogin, "no-login"),
         (FetchFailure::RefNotFound, "ref-not-found"),
         (FetchFailure::HeadNotFound, "head-not-found"),
         (FetchFailure::NotConfigured, "not-configured"),

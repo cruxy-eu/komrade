@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use komrade_hq_shell::{Group, Kind, Offer, Symbol, Then, Toast, ToastSubject};
+use komrade_hq_shell::{Failure, Group, Kind, Offer, Symbol, Then, Toast, ToastSubject};
 use komrade_kernel::{Repository, WorkspaceAddress};
 use komrade_review_api::{Inbox, Row};
 
@@ -16,8 +16,10 @@ use crate::words;
 pub enum AdditionOutcome {
     /// Its worktree is there.
     Added,
-    /// It is not. `reason` is why, in the words of the daemon, or why the daemon did not say.
+    /// It is not. `reason` is why, in the words of the daemon, or why the daemon was not asked.
     Refused { reason: String },
+    /// No answer came, so it may be there, or come still.
+    NotKnown { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +36,7 @@ type Asked = (WorkspaceAddress, Repository);
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Additions {
     asked: BTreeMap<Asked, Progress>,
-    /// Those whose refusal is said in a toast.
+    /// Those of which a toast says that they were not added, or that nobody knows.
     refused: BTreeSet<Asked>,
 }
 
@@ -64,24 +66,19 @@ impl Additions {
     ) -> Option<Toast> {
         let asked = (workspace, repository);
         let progress = self.asked.get_mut(&asked)?;
-        match outcome {
+        let failure = match outcome {
             AdditionOutcome::Added => {
                 *progress = Progress::Added;
-                None
+                return None;
             }
-            AdditionOutcome::Refused { reason } => {
-                self.asked.remove(&asked);
-                let (workspace, repository) = &asked;
-                let toast = words::not_added_because(
-                    subject(&asked),
-                    repository.name(),
-                    &workspace.to_string(),
-                    &reason,
-                );
-                self.refused.insert(asked);
-                Some(toast)
-            }
-        }
+            AdditionOutcome::Refused { reason } => Failure::NotDone { reason },
+            AdditionOutcome::NotKnown { reason } => Failure::NotKnown { reason },
+        };
+        self.asked.remove(&asked);
+        let (workspace, repository) = &asked;
+        let toast = words::was_not_added(subject(&asked), repository.name(), workspace, failure);
+        self.refused.insert(asked);
+        Some(toast)
     }
 
     /// Lets go of what `inbox` settles, and returns the refusals that are over: the daemon may have made after all what

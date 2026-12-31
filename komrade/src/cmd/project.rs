@@ -631,7 +631,7 @@ mod tests {
         .await
         .unwrap_err();
 
-        let CmdError::Failed(message) = &*err;
+        let message = err.to_string();
         assert!(
             message.starts_with(&format!(
                 "No komrade daemon running (nothing listening on {})",

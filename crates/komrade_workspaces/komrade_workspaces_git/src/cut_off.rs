@@ -612,7 +612,10 @@ impl AtWork {
         let lock = File::open(common)?;
         match lock.try_lock() {
             Ok(()) => Ok(Self { lock }),
-            Err(TryLockError::WouldBlock) => Err(Error::other("git is still at work in its clone")),
+            Err(TryLockError::WouldBlock) => Err(Error::new(
+                ErrorKind::ResourceBusy,
+                "git is still at work in its clone",
+            )),
             Err(TryLockError::Error(error)) => Err(error),
         }
     }
@@ -730,7 +733,8 @@ mod tests {
         other.kill().expect("killed");
         other.wait().expect("it ended");
 
-        assert!(meanwhile.is_err());
+        let still_at_work = meanwhile.map(|_| ()).map_err(|error| error.kind());
+        assert_eq!(still_at_work, Err(ErrorKind::ResourceBusy));
         assert!(then.is_ok(), "{then:?}");
     }
 }

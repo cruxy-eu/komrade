@@ -284,7 +284,7 @@ impl Occupants for Running {
         _: &AskedBy,
         workspace: &WorkspaceAddress,
         premises: &Premises,
-        agreed: &BTreeSet<SessionId>,
+        may_end: &core::MayEnd,
         caller: Option<&core::Caller>,
     ) -> Result<(), VacateError> {
         *held(&self.0.caller) = caller.cloned();
@@ -298,8 +298,11 @@ impl Occupants for Running {
         let mut sessions = held(&self.0.sessions);
         let working = sessions
             .iter()
-            .filter(|(name, agent)| {
-                **agent == core::AgentIs::Working && !agreed.contains(&name.as_str().into())
+            .filter(|(name, agent)| match may_end {
+                core::MayEnd::UnlessItWorks { agreed } => {
+                    **agent == core::AgentIs::Working && !agreed.contains(&name.as_str().into())
+                }
+                core::MayEnd::NothingNew => true,
             })
             .map(|(name, _)| occupant(name));
         let working: BTreeSet<_> = working.collect();

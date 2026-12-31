@@ -20,13 +20,13 @@ use komrade_sessions_api::{
 };
 use komrade_sessions_server::{
     AgentRuns, AskedAt, EndAllError, ListSessionsError, Rests, SessionAddresses,
-    SessionOfWorkspace, SessionsContext, SessionsServer, Speaks, Waiting, WaitsSince,
+    SessionOfWorkspace, SessionsContext, SessionsServer, Speaks, Waiting, WaitsSince, WhileWorking,
 };
 use komrade_workspaces::{
     AgentIs, AskForge, BranchAt, Caller, Contents, EndOccupantsError, EnrollError, Extent,
-    ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MergedAt,
-    Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError, TitleWords, Tree,
-    VacateError,
+    ForgeItem, ForgeItems, FoundTitles, HubProject, IssueState, ItemKind, LookedUp, MayEnd,
+    MergedAt, Merges, Occupant, Occupants, Premises, PullRequestState, ReadOccupantsError,
+    TitleWords, Tree, VacateError,
 };
 use komrade_workspaces_server::StatedProjects;
 
@@ -117,7 +117,7 @@ impl Occupants for SessionsInWorkspaces {
         asked_by: &AskedBy,
         workspace: &WorkspaceAddress,
         premises: &Premises,
-        agreed: &BTreeSet<SessionId>,
+        may_end: &MayEnd,
         caller: Option<&Caller>,
     ) -> Result<(), VacateError> {
         let Some(sessions) = self.0.sessions.get() else {
@@ -126,20 +126,28 @@ impl Occupants for SessionsInWorkspaces {
         };
         let places = places_of(workspace, premises.directory.as_ref(), &premises.of_others);
         let going = premises.worktrees.clone();
+        let while_working = match may_end {
+            MayEnd::UnlessItWorks { agreed } => WhileWorking::Named(agreed.clone()),
+            MayEnd::NothingNew => WhileWorking::NoneAtAll,
+        };
         let vacated = sessions
             .vacate(
                 asked_by.clone(),
                 workspace,
                 places,
                 going,
-                agreed.clone(),
+                while_working,
                 caller.and_then(caller_in),
             )
             .await;
         vacated.map_err(|error| match error {
-            EndAllError::HeldBack { sessions } => VacateError::HeldBack {
-                working: sessions.into_iter().map(|it| occupant_of(it).0).collect(),
-            },
+            EndAllError::HeldBack { sessions } => {
+                let there = sessions.into_iter().map(|it| occupant_of(it).0).collect();
+                match may_end {
+                    MayEnd::UnlessItWorks { .. } => VacateError::HeldBack { working: there },
+                    MayEnd::NothingNew => VacateError::came_since(&there),
+                }
+            }
             EndAllError::NothingEnded { reason } => VacateError::NothingEnded { reason },
             EndAllError::NotAllEnded { reason } => VacateError::NotAllEnded { reason },
         })

@@ -13,7 +13,7 @@ use komrade_kernel::{
 
 use super::adding::not_made;
 use super::{
-    Kept, NotReady, Output, Placed, Project, ProjectUnavailable, Request, RequestId, Step,
+    Kept, LastTry, NotReady, Output, Placed, Project, ProjectUnavailable, Request, RequestId, Step,
     Workspaces, WorkspacesEvent, not_started, owner_of,
 };
 use crate::contracts::{
@@ -191,8 +191,9 @@ pub enum StartWorkspaceError {
     BranchElsewhere { branch: BranchName, path: PathBuf },
     #[error("the workspace was not kept: {error}")]
     NotKept { error: WorkspaceStoreError },
-    /// A worktree was not made. What was made before it was taken back, so nothing of the workspace is there.
-    #[error("the workspace was not made, and nothing of it is left: {error}")]
+    /// A worktree was not made. What was made before it was taken back. The directory of the workspace may be there, under
+    /// a session or with something in it that komrade did not make.
+    #[error("the workspace was not made, and none of its worktrees is left: {error}")]
     TakenBack { error: MakeWorktreeError },
     /// The workspace is kept, because something of it is there: it was cut off once before, or not everything could be
     /// taken back.
@@ -490,7 +491,7 @@ impl Workspaces {
             Ok(mut making) => {
                 making.workspace.place(now);
                 let workspace = making.workspace.clone();
-                self.begun.insert(workspace.parts().address.clone());
+                self.tried_last(&workspace.parts().address, LastTry::Begun);
                 self.wait(id, Step::Placing(making), Output::Save { id, workspace })
             }
             Err(error) => not_started(id, error),
@@ -591,6 +592,9 @@ impl Workspaces {
                 };
                 return vec![self.wait(id, Step::TakingBack { workspace, error }, output)];
             }
+            if matches!(error, MakeWorktreeError::GitAtWork { .. }) {
+                self.tried_last(&workspace.parts().address, LastTry::MetGit);
+            }
             let error = StartWorkspaceError::NotMade {
                 workspace: workspace.parts().address.clone(),
                 error: Box::new(WorktreesNotMade { error, left }),
@@ -633,7 +637,7 @@ impl Workspaces {
             let error = StartWorkspaceError::NotMade { workspace, error };
             return vec![not_started(id, error)];
         }
-        self.begun.remove(&workspace.parts().address);
+        self.last_tries.remove(&workspace.parts().address);
         if let Some(Project {
             kept: Kept::Loaded { workspaces, .. },
             ..
