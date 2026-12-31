@@ -493,6 +493,26 @@ fn a_change_that_a_daemon_did_not_know_yet_is_asked_for_again_once_the_inbox_say
 }
 
 #[test]
+fn a_change_that_a_daemon_did_not_serve_is_asked_for_again_once_the_inbox_is_back() {
+    let mut shell = live();
+    let looked = vec![change("one")];
+    shell.handle(ShellInput::Looked(looked.clone()), morning());
+    let not_served = ShellInput::Refused {
+        stream: Stream::Change(change("one")),
+        refusal: Refusal::NotServed,
+    };
+    shell.handle(not_served, morning());
+    let more = shell.handle(ShellInput::Heard(Stream::Inbox), morning());
+    assert_eq!(more, [], "it is the same daemon still");
+
+    shell.handle(ShellInput::Ended(Stream::Inbox), noon());
+    let another = shell.handle(ShellInput::Heard(Stream::Inbox), noon());
+
+    assert_eq!(another, [ShellEffect::LookAt(looked)]);
+    assert_eq!(shell.handle(ShellInput::Heard(Stream::Inbox), noon()), []);
+}
+
+#[test]
 fn a_change_that_is_gone_says_so_all_the_while_it_is_asked_for_again() {
     let mut shell = live();
     let looked = vec![change("one")];
