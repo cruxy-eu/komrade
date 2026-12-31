@@ -114,23 +114,41 @@ pub fn uncommitted_changes(path: &Path) -> Result<usize, GitError> {
             &[&["-c", "core.fsmonitor=false"], &status[..]].concat(),
         )?,
     };
-    let mut changes = changes_in_rebase(path)?;
-    let mut named = BTreeSet::new();
-    let mut entries = status.split(|byte| *byte == 0);
-    while let Some([index, worktree, b' ', file @ ..]) = entries.next() {
-        changes += 1;
-        named.insert(path.join(OsStr::from_bytes(file)));
-        if [index, worktree].iter().any(|it| matches!(it, b'R' | b'C')) {
-            // What it was called before.
-            entries.next();
-        }
-    }
+    let changed = changed_in(&status)?;
+    let mut changes = changed.len() + changes_in_rebase(path)?;
+    let named: BTreeSet<PathBuf> = changed.iter().map(|file| path.join(file)).collect();
     // Git reads the configuration of a submodule there, and it says nothing of a rebase.
     let submodules = checked_out_in(path)?.into_iter();
     for submodule in submodules.filter(|it| !named.contains(it)) {
         changes += uncommitted_changes(&submodule)?;
     }
     Ok(changes)
+}
+
+/// The files that `status` names, which git wrote with `--porcelain -z`.
+fn changed_in(status: &[u8]) -> Result<Vec<&OsStr>, GitError> {
+    let mut changed = Vec::new();
+    let mut entries = status
+        .split(|byte| *byte == 0)
+        .filter(|entry| !entry.is_empty());
+    while let Some(entry) = entries.next() {
+        let [index, worktree, b' ', file @ ..] = entry else {
+            return Err(not_understood("status"));
+        };
+        changed.push(OsStr::from_bytes(file));
+        if [index, worktree].iter().any(|it| matches!(it, b'R' | b'C')) {
+            // What it was called before.
+            entries.next();
+        }
+    }
+    Ok(changed)
+}
+
+/// That `git` with `command` wrote an entry that is none. Nobody may take that for nothing to say.
+fn not_understood(command: &str) -> GitError {
+    GitError::CommandError(format!(
+        "`git {command}` wrote something that komrade does not understand"
+    ))
 }
 
 /// A copy of the index of the checkout at `path` in which git looks at every file that is there, when somebody told it
@@ -140,18 +158,19 @@ pub fn uncommitted_changes(path: &Path) -> Result<usize, GitError> {
 fn index_without_marks(path: &Path) -> Result<Option<NamedTempFile>, GitError> {
     let listed = output_in(path, &["ls-files", "-v", "--stage", "-z"])?;
     let mut marked = Vec::new();
-    for entry in listed.split(|byte| *byte == 0) {
+    let entries = listed.split(|byte| *byte == 0);
+    for entry in entries.filter(|entry| !entry.is_empty()) {
         // Its tag is `S` for the one mark, and in lower case for the other.
         let [tag, b' ', staged @ ..] = entry else {
-            continue;
+            return Err(not_understood("ls-files"));
         };
+        let file = staged.iter().position(|byte| *byte == b'\t');
+        let file = file.and_then(|tab| staged.get(tab + 1..));
+        let file = path.join(OsStr::from_bytes(
+            file.ok_or_else(|| not_understood("ls-files"))?,
+        ));
         let is_marked = *tag == b'S' || tag.is_ascii_lowercase();
-        let is_there = || {
-            let mut parts = staged.splitn(2, |byte| *byte == b'\t');
-            let file = parts.nth(1).map(OsStr::from_bytes);
-            file.is_some_and(|file| path.join(file).symlink_metadata().is_ok())
-        };
-        if is_marked && is_there() {
+        if is_marked && file.symlink_metadata().is_ok() {
             marked.extend_from_slice(staged);
             marked.push(0);
         }
@@ -797,5 +816,13 @@ mod tests {
     #[test]
     fn parse_numstat_empty_input() {
         assert_eq!(parse_numstat(""), (0, 0));
+    }
+
+    #[test]
+    fn a_status_that_is_not_understood_is_no_status_without_changes() {
+        let renamed = changed_in(b"R  new\0old\0?? other\0").unwrap();
+        assert_eq!(renamed, ["new", "other"]);
+        assert!(changed_in(b"").unwrap().is_empty());
+        assert!(changed_in(b" M one\0# something\0").is_err());
     }
 }
