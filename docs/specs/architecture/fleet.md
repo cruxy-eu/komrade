@@ -468,7 +468,6 @@ The order is in [the plan](../plan.md).
 
 - **Phase A** builds the model on one machine: the fleet of one with its directory, workspaces with their git adapter, the feature `sessions` over the session and machine crates that stay, `komrade_daemon`, the clients on the control plane, and the terminal in HQ.
   All of these are there.
-  Still missing: the dialog of HQ does not send [`start-workspace-with-session`](control-plane.md#starting-a-workspace-with-its-session) yet, and does the two steps itself.
 - **Phase F** builds the fleet: one trust list, the control plane over the mesh, machines that report and reconcile, hubs on other machines, mail across machines, attach from anywhere, and one journal of the fleet.
 
 Nothing between them depends on a second machine: an address names no machine and every factory has a hub from the start, so phase F moves hubs and work to other machines and redoes nothing.
