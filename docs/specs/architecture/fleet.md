@@ -146,6 +146,7 @@ An agent is started inside my shell, never as the session's own process.
 
 - **The session's first process is my shell.**
   When a session starts with an agent, komrade types [one line](agents.md#starting-an-agent) in that shell once it reads what is typed, and the shell runs the agent as if I had typed it.
+  `ps` says whether the shell is in front, and has ten seconds for that: after them it is not known, and nothing is typed.
   So my own configuration of the shell counts, such as a `PATH` that it sets, and `Ctrl-Z` comes back to a prompt.
   When the agent exits, the session is at my shell prompt, in the same directory, and its status is none.
 - **`komrade agent <cli>` starts an agent in a session that has none.**

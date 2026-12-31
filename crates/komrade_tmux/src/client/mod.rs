@@ -5,6 +5,7 @@ use crate::prelude::*;
 
 mod answer;
 pub use answer::WaitsFor;
+pub(crate) use answer::said_by;
 mod hangs;
 pub use hangs::Hangs;
 mod cmd;
@@ -13,7 +14,7 @@ mod raw;
 pub use raw::RawBackend;
 
 /// How long tmux may take for a command. It answers within milliseconds.
-const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
+pub(crate) const ANSWERS_WITHIN: Duration = Duration::from_secs(10);
 
 /// How long it may take for one that may start the server. A client that is ended before that takes its session with it.
 const STARTS_WITHIN: Duration = Duration::from_secs(60);
