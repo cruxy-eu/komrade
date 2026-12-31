@@ -685,20 +685,17 @@ fn route(event: FeatureEvent, mounted: &Mounted) {
             | QuestionsEvent::QuestionOver { .. },
         ) => {}
         FeatureEvent::Workspaces(event) => {
-            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(fleet)) =
-                (&*event, mounted.fleet.get())
-            {
-                fleet.clones_stated(clones_in(tree));
-            }
-            // The rows are told also where no sessions are served.
-            if let (WorkspacesEvent::TreeStated { tree, .. }, Some(rows)) =
-                (&*event, mounted.rows.get())
-            {
-                rows.state(tree.clone());
-            }
-            if let (WorkspacesEvent::TreeStated { .. }, Some(mail)) = (&*event, mounted.mail.get())
-            {
-                mail.addresses_changed();
+            // These are told also where no sessions are served.
+            if let WorkspacesEvent::TreeStated { tree, .. } = &*event {
+                if let Some(fleet) = mounted.fleet.get() {
+                    fleet.clones_stated(clones_in(tree));
+                }
+                if let Some(rows) = mounted.rows.get() {
+                    rows.state(tree.clone());
+                }
+                if let Some(mail) = mounted.mail.get() {
+                    mail.addresses_changed();
+                }
             }
             let Some(sessions) = mounted.sessions.get() else {
                 return;
