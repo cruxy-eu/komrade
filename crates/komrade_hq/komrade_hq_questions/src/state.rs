@@ -955,8 +955,9 @@ impl QuestionsState {
                     let answer = self.mine.to(id);
                     answer.is_some_and(|it| it.is == AnswerIs::Sent)
                 };
-                self.writing.retain(|id, _| was_sent(id) || !is_sent(id));
-                self.before_the_change.retain(|id, _| !is_sent(id));
+                let stays = |id: &QuestionId| was_sent(id) || !is_sent(id);
+                self.writing.retain(|id, _| stays(id));
+                self.before_the_change.retain(|id, _| stays(id));
                 self.answered
                     .retain(|id, _| mine.to(id).is_some() && !is_sent(id));
                 self.mine = mine;
@@ -993,7 +994,7 @@ impl QuestionsState {
                 given,
                 counts,
             } => {
-                self.writing.remove(&question);
+                self.forgets_the_change(&question);
                 let known = self.question(&question);
                 let reason = words::dropped(known.as_ref(), &given, counts.as_deref());
                 Some(QuestionsEvent::NotAnswered { question, reason })
@@ -1273,10 +1274,10 @@ impl QuestionsState {
                     && let ItemId::Question(id) = row.question.id.clone()
                 {
                     let before = self.writing.get(&id).filter(|it| it.has_words()).cloned();
-                    match before {
-                        Some(before) => self.before_the_change.insert(id.clone(), before),
-                        None => self.before_the_change.remove(&id),
-                    };
+                    // With an empty field, what I had typed before an earlier change is still what comes back.
+                    if let Some(before) = before {
+                        self.before_the_change.insert(id.clone(), before);
+                    }
                     self.begins_to_change(&id);
                 }
             }

@@ -273,8 +273,9 @@ fn that_no_agent_reads_my_answer_is_said_once_for_each_answer() {
     assert_eq!(says(How::Answered, &[(2, Reached::ItsSession)]), 0);
 }
 
-#[test]
-fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
+/// I answered A from here, typed "Neither of them" to change that, and then went to B and answered it, which did not
+/// leave yet.
+fn changing_a_while_b_is_held() -> QuestionsState {
     let is_open = |name: &str| {
         let open = fixtures::open_at(at(-500));
         let like = |it: &komrade_hq_questions::OpenQuestion| {
@@ -312,18 +313,35 @@ fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
     does(&mut state, QuestionsCommand::GoTo(id()), -20);
     does(&mut state, QuestionsCommand::Change, -10);
     let words = QuestionText::new("Neither of them");
-    does(&mut state, QuestionsCommand::Write(words.clone()), -9);
+    does(&mut state, QuestionsCommand::Write(words), -9);
 
     does(&mut state, QuestionsCommand::Show(Filter::Open), -8);
     let b = ItemId::Question(fixtures::id_of("b"));
     does(&mut state, QuestionsCommand::GoTo(b), -8);
     does(&mut state, QuestionsCommand::Choose(1), 0);
+    state
+}
+
+#[test]
+fn what_i_typed_for_a_change_stays_while_i_answer_another_question() {
+    let mut state = changing_a_while_b_is_held();
     let events = state.handle(QuestionsInput::TimePassed, at(8));
     assert_eq!(answers(&events).len(), 1, "B left");
     does(&mut state, QuestionsCommand::Show(Filter::Decided), 9);
     does(&mut state, QuestionsCommand::Change, 9);
-    let writing = state.view().writing.as_ref().and_then(|it| it.here());
-    assert_eq!(writing.map(|it| &it.words), Some(&words));
+    assert_eq!(here(&state), Some(QuestionText::new("Neither of them")));
+}
+
+#[test]
+fn what_i_had_typed_is_still_there_when_another_answer_leaves_while_i_change_this_one() {
+    let mut state = changing_a_while_b_is_held();
+    does(&mut state, QuestionsCommand::Show(Filter::Decided), 1);
+    does(&mut state, QuestionsCommand::Change, 2);
+    let events = state.handle(QuestionsInput::TimePassed, at(8));
+    assert_eq!(answers(&events).len(), 1, "B left");
+
+    does(&mut state, QuestionsCommand::LeaveChange, 9);
+    assert_eq!(here(&state), Some(QuestionText::new("Neither of them")));
 }
 
 /// I typed "Neither of them" for a question that then became `ended` while I was away, and I am at it in `Decided`.
@@ -425,6 +443,41 @@ fn what_i_typed_and_did_not_send_is_still_there_when_a_change_comes_to_nothing()
         let events = state.handle(QuestionsInput::TimePassed, at(60));
         assert_eq!(answers(&events), []);
     }
+}
+
+#[test]
+fn what_i_typed_and_did_not_send_is_still_there_when_my_change_came_too_late() {
+    let mut state = with_a_draft(over(1));
+    does(&mut state, QuestionsCommand::Change, 0);
+    let more = QuestionText::new("Neither of them, or both");
+    does(&mut state, QuestionsCommand::Write(more), 1);
+    does(&mut state, QuestionsCommand::Submit, 1);
+    let events = state.handle(QuestionsInput::TimePassed, at(9));
+    assert_eq!(answers(&events).len(), 1, "it left");
+
+    // I changed it in another window before.
+    let question = fixtures::id_of("a");
+    let counts = Some(number(2));
+    let outcome = AnswerOutcome::EndedOtherwise { counts };
+    state.handle(QuestionsInput::Came { question, outcome }, at(10));
+    assert_eq!(here(&state), Some(QuestionText::new("Neither of them")));
+}
+
+#[test]
+fn what_i_typed_and_did_not_send_is_still_there_after_a_change_that_i_left_with_an_empty_field() {
+    let mut state = with_a_draft(over(1));
+    does(&mut state, QuestionsCommand::Change, 0);
+    does(
+        &mut state,
+        QuestionsCommand::Write(QuestionText::new("")),
+        1,
+    );
+    does(&mut state, QuestionsCommand::Show(Filter::Open), 2);
+    does(&mut state, QuestionsCommand::Show(Filter::Decided), 3);
+
+    does(&mut state, QuestionsCommand::Change, 4);
+    does(&mut state, QuestionsCommand::LeaveChange, 5);
+    assert_eq!(here(&state), Some(QuestionText::new("Neither of them")));
 }
 
 #[test]
