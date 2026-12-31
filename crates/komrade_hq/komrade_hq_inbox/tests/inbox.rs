@@ -5701,3 +5701,16 @@ fn what_was_missing_before_the_first_search_was_over_stays_while_a_place_cannot_
     assert_eq!(changes_gone(events), [change_ref("feat/login")]);
     assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
 }
+
+#[test]
+fn a_workspace_that_i_make_again_with_the_name_of_one_that_ended_stays_for_a_moment_when_it_leaves()
+{
+    let mut inbox = links_beside_scratch(Looked::Everywhere);
+    came_of_ending(&mut inbox, ended());
+    // The row of the first one never went, as far as this HQ heard.
+    inbox.handle(made("platform/0.19/links"), morning());
+
+    links_leaves(&mut inbox);
+
+    assert_eq!(main_area(&inbox).map(|(row, _)| row), Some("links"));
+}

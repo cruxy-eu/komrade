@@ -568,7 +568,11 @@ impl InboxState {
                 }
                 None => events.push(InboxEvent::Say(is_not_listed(&workspace))),
             },
-            InboxInput::WorkspaceMade { workspace } => self.awaited = Some(workspace),
+            InboxInput::WorkspaceMade { workspace } => {
+                // It may have the name of one that ended, whose row I never saw go.
+                self.ended.remove(&workspace);
+                self.awaited = Some(workspace);
+            }
             InboxInput::GitHubWanted => {
                 let why = why_github_is_not_asked(&self.inbox.sources, now);
                 events.extend(why.map(InboxEvent::Say));
