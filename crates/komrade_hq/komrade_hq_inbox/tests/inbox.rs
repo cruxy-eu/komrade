@@ -18,8 +18,8 @@ use komrade_hq_shell::{
 };
 use komrade_kernel::SessionId;
 use komrade_review_api::{
-    Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, PullRequest, ReadState,
-    Row, Source, SourceKind, SourceStatus, Timestamp,
+    Adoption, Attachment, Checks, ForgeError, Group, Inbox, InboxChange, Looked, PullRequest,
+    ReadState, Row, Source, SourceKind, SourceStatus, Timestamp,
 };
 use komrade_sessions_api::{
     Agent, AgentCli, AgentState, BlockedOn, Place, Session, SessionList, SessionListChange,
@@ -2054,24 +2054,33 @@ fn a_change_is_gone_a_moment_after_no_row_names_it_and_not_when_it_goes_to_anoth
     assert_eq!(gone, [InboxEvent::ChangesGone(vec![login])]);
 }
 
+/// The source of the rows, which `looked` so far for what it has.
+fn rows_looked_for(looked: Looked) -> Source {
+    Source {
+        kind: SourceKind::Rows { looked },
+        ..source("sessions", SourceStatus::Current { at: morning() })
+    }
+}
+
+/// The inbox as `run` of the daemon says it, whose source of rows `looked` so far.
+fn said_by(run: RunId, revision: u64, looked: Looked, groups: Vec<Group>) -> InboxInput {
+    let mut snapshot = snapshot_of(run, revision, groups);
+    snapshot.state.sources = vec![rows_looked_for(looked)];
+    InboxInput::Review(StreamMessage::Resync(snapshot))
+}
+
 #[test]
 fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_its_rows() {
-    let from = |revision, status, groups| {
-        let mut snapshot = snapshot_of(another_run(), revision, groups);
-        snapshot.state.sources = vec![Source {
-            id: "sessions".to_owned(),
-            title: "Sessions".to_owned(),
-            kind: SourceKind::Rows,
-            status,
-        }];
-        InboxInput::Review(StreamMessage::Resync(snapshot))
-    };
-    let current = SourceStatus::Current { at: morning() };
     let shown = Some((LOGIN, vec!["claude"]));
     let mut inbox = holding(a_session_of_login());
+    let mut nothing_yet = snapshot_of(another_run(), FIRST_REVISION, Vec::new());
+    nothing_yet.state.sources = vec![Source {
+        status: SourceStatus::Waiting,
+        ..rows_looked_for(Looked::NotEverywhere)
+    }];
 
     inbox.handle(
-        from(FIRST_REVISION, SourceStatus::Waiting, Vec::new()),
+        InboxInput::Review(StreamMessage::Resync(nothing_yet)),
         morning(),
     );
     assert_eq!(selected(inbox.view()), None);
@@ -2082,12 +2091,103 @@ fn a_daemon_that_starts_again_takes_nothing_out_of_the_main_area_until_it_said_i
     assert_eq!(main_area(&inbox), shown);
 
     // The source says that it has them, and then what they are.
-    inbox.handle(from(SECOND_REVISION, current.clone(), Vec::new()), later);
+    let says = |revision, groups| said_by(another_run(), revision, Looked::Everywhere, groups);
+    inbox.handle(says(SECOND_REVISION, Vec::new()), later);
     assert_eq!(main_area(&inbox), shown);
-    inbox.handle(from(THIRD_REVISION, current, a_session_of_login()), later);
+    inbox.handle(says(THIRD_REVISION, a_session_of_login()), later);
     assert_eq!(selected(inbox.view()), Some(LOGIN));
     assert_eq!(main_area(&inbox), shown);
     assert_eq!(inbox.wakes_at(), None);
+}
+
+fn only_scratch() -> Vec<Group> {
+    vec![group(WIDGETS_GROUP, "acme/widgets", vec![row(SCRATCH)])]
+}
+
+/// An inbox that was at the session of `login`, on `feat/login`, when the daemon started again. That one has only
+/// `scratch` yet, and searches on.
+fn while_it_is_searched() -> InboxState {
+    let mut inbox = holding(a_session_of_login());
+    let said = said_by(
+        another_run(),
+        FIRST_REVISION,
+        Looked::NotEverywhere,
+        only_scratch(),
+    );
+    assert_eq!(changes_gone(inbox.handle(said, morning())), []);
+    inbox
+}
+
+fn changes_gone(events: Vec<InboxEvent>) -> Vec<ChangeRef> {
+    let gone = events.into_iter().filter_map(|it| match it {
+        InboxEvent::ChangesGone(changes) => Some(changes),
+        _ => None,
+    });
+    gone.flatten().collect()
+}
+
+#[test]
+fn nothing_is_gone_while_the_daemon_searches_for_the_first_time_however_long_that_takes() {
+    let mut inbox = while_it_is_searched();
+    let shown = Some((LOGIN, vec!["claude"]));
+
+    let much_later = morning() + chrono::TimeDelta::hours(1);
+    let events = inbox.handle(InboxInput::TimePassed, much_later);
+    assert_eq!(changes_gone(events), []);
+    assert_eq!(main_area(&inbox), shown);
+    assert_eq!(inbox.wakes_at(), None, "it waits for the search");
+
+    // It ended without them. Their rows may come a moment after it says so.
+    let ended = sources_changed(SECOND_REVISION, vec![rows_looked_for(Looked::Everywhere)]);
+    assert_eq!(changes_gone(inbox.handle(ended, much_later)), []);
+    assert_eq!(main_area(&inbox), shown);
+    let gone_at = inbox.wakes_at().expect("they are gone some time");
+    let events = inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(changes_gone(events), [change_ref("feat/login")]);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
+fn a_search_that_never_ends_keeps_no_session_that_ended_and_nothing_that_i_leave() {
+    let mut inbox = while_it_is_searched();
+    let nothing_runs = sessions(another_run(), FIRST_REVISION, Vec::new());
+    inbox.handle(InboxInput::Sessions(nothing_runs), morning());
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec![])), "it ended");
+
+    command(&mut inbox, select(SCRATCH));
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
+fn a_new_place_to_search_keeps_nothing_after_the_first_search_of_a_run_ended() {
+    let mut inbox = holding(a_session_of_login());
+    let says = |revision, looked, groups| said_by(run(), revision, looked, groups);
+    let there = says(SECOND_REVISION, Looked::Everywhere, a_session_of_login());
+    inbox.handle(there, morning());
+
+    let declared = says(THIRD_REVISION, Looked::NotEverywhere, only_scratch());
+    inbox.handle(declared, morning());
+
+    let gone_at = inbox.wakes_at().expect("it is gone some time");
+    inbox.handle(InboxInput::TimePassed, gone_at);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
+}
+
+#[test]
+fn what_a_daemon_that_searched_everything_does_not_have_is_gone_after_a_moment() {
+    let mut inbox = holding(a_session_of_login());
+    let said = said_by(
+        another_run(),
+        FIRST_REVISION,
+        Looked::Everywhere,
+        only_scratch(),
+    );
+    inbox.handle(said, morning());
+
+    assert_eq!(main_area(&inbox), Some((LOGIN, vec!["claude"])));
+    let a_moment_later = morning() + chrono::TimeDelta::seconds(1);
+    inbox.handle(InboxInput::TimePassed, a_moment_later);
+    assert_eq!(main_area(&inbox), Some((SCRATCH, vec![])));
 }
 
 #[test]
@@ -2154,7 +2254,9 @@ fn an_inbox_with_no_row_names_every_source_and_any_other_those_that_are_not_curr
     let sessions = Source {
         id: "sessions".to_owned(),
         title: "Sessions".to_owned(),
-        kind: SourceKind::Rows,
+        kind: SourceKind::Rows {
+            looked: Looked::Everywhere,
+        },
         status: SourceStatus::Current { at: morning() },
     };
     let forge = Source {
@@ -2246,7 +2348,9 @@ fn source(id: &str, status: SourceStatus) -> Source {
         title: id.to_owned(),
         kind: match id {
             "github.com" => SourceKind::Forge,
-            _ => SourceKind::Rows,
+            _ => SourceKind::Rows {
+                looked: Looked::Everywhere,
+            },
         },
         status,
     }
@@ -4881,6 +4985,44 @@ fn a_worktree_that_i_agreed_to_lose_and_that_is_gone_is_new_because_i_did_not_ag
     assert!(question.says[0].starts_with("Something changed since you agreed"));
     assert_eq!(question.holds.len(), 1);
     assert_eq!(question.holds[0].came, Came::Since);
+}
+
+#[test]
+fn a_worktree_that_was_not_found_is_forgotten_and_nothing_is_said_to_be_lost() {
+    let not_found = || {
+        holds_these(ToGiveUp {
+            not_found: vec![Unknown {
+                path: "/work/platform/0.19/links/gizmos".into(),
+                reason: "nothing is there".to_owned(),
+            }],
+            ..ToGiveUp::default()
+        })
+    };
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    came_of_ending(&mut inbox, not_found());
+
+    let question = inbox.question().expect("it asks");
+    assert_eq!(question.asks, "Remove platform/0.19/links all the same?");
+    assert_eq!(question.says[0], "It did not end yet.");
+    assert_eq!(
+        question.loses.as_deref(),
+        Some("What Komrade forgets, at 1 path")
+    );
+    assert_eq!(
+        question.holds[0].what,
+        "Was not found, and is forgotten: nothing is there"
+    );
+    assert_eq!(question.answers[1].title, "Remove all the same");
+
+    let mut inbox = holding_links_with_a_session();
+    agreed_to_remove(&mut inbox);
+    press(&mut inbox, "escape");
+    let toast = said(came_of_ending(&mut inbox, not_found()));
+    assert_eq!(
+        toast.reason,
+        "A worktree in it was not found. Ask for it again to see more."
+    );
 }
 
 #[test]

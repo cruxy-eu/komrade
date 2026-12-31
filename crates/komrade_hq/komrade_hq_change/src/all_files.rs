@@ -663,7 +663,10 @@ fn shows_lines(files: &ReadFiles, position: usize, layout: Layout, fold: Fold) -
     let text = files
         .file(position)
         .is_some_and(|listed| !listed.patch.is_binary());
-    fold == Fold::Expanded && text && files.hunk_rows(position, layout) > 0
+    match fold {
+        Fold::Expanded => text && files.hunk_rows(position, layout) > 0,
+        Fold::Collapsed => false,
+    }
 }
 
 /// How many rows the file at `position` takes under its head: its lines, or one note.

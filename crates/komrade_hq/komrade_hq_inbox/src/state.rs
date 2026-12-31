@@ -960,7 +960,7 @@ impl InboxState {
         match message {
             StreamMessage::Snapshot(snapshot) | StreamMessage::Resync(snapshot) => {
                 if self.held.is_some_and(|held| held.run != snapshot.run) {
-                    self.settling.restarted(self.now);
+                    self.settling.restarted();
                 }
                 self.inbox = snapshot.state;
                 self.held = Some(Held {

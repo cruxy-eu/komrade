@@ -548,7 +548,7 @@ const AROUND_A_HEADING: f32 = 4.;
 fn heading(heading: &HeadingView, keys: Keys, theme: &Theme, run: &Run) -> Stateful<Div> {
     let id = heading.id.clone();
     let name = format!("{}:{}", id.group, id.path.join("/"));
-    let is_collapsed = heading.folding == Some(Folding::Collapsed);
+    let is_collapsed = heading.folding.is_some_and(Folding::is_collapsed);
     let ring = match keys {
         Keys::InTheMainArea => theme.line_2,
         Keys::AtAHeading | Keys::AtTheTile => theme.accent.opacity(0.6),
@@ -827,7 +827,7 @@ fn tile(tile: &TileView, drawing: Drawing<'_>) -> Stateful<Div> {
         theme,
         run,
     } = drawing;
-    let is_here = tile.kind != TileKind::NoWorkspace;
+    let is_here = tile.kind.is_here();
     let name = tile.id.clone();
     let run_here = Rc::clone(run);
     let changes: Vec<AnyElement> = match tile.kind {
@@ -923,7 +923,7 @@ fn first_line(tile: &TileView, theme: &Theme) -> Div {
         .children(
             tile.under
                 .as_ref()
-                .filter(|_| tile.kind != TileKind::NoWorkspace)
+                .filter(|_| tile.kind.is_here())
                 .map(|under| self::under(under, theme)),
         )
         .child(div().flex_1())

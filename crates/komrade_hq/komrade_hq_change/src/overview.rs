@@ -323,9 +323,14 @@ impl Overview {
         let held = held.filter(|(_, said)| said.is_of(summary));
         let last = match (content.last, held) {
             (Some(last), _) => LastSaid::Another(last),
-            // A daemon that just started still reads what the one before it knew.
-            (None, Some((at, _))) if state == ContentState::Reading => LastSaid::Same { at: *at },
-            (None, _) => LastSaid::Nothing,
+            (None, Some((at, _))) => match &state {
+                // A daemon that just started still reads what the one before it knew.
+                ContentState::Reading => LastSaid::Same { at: *at },
+                ContentState::NoPullRequest | ContentState::Read | ContentState::NotRead { .. } => {
+                    LastSaid::Nothing
+                }
+            },
+            (None, None) => LastSaid::Nothing,
         };
         self.take(ContentNow { state, last }, summary);
     }

@@ -418,7 +418,8 @@ The main area is the open workspace, as tabs.
   *Assumed*: it comes into the first pane that has a session, in every HQ, and one that I start from the "+" of a pane or into a new one comes there.
   One that goes to another workspace has its tab there, and HQ stays attached to it.
 - *Assumed*: **what leaves the list by itself is gone after half a second**, and the main area and the keys stay where they are until then.
-  A daemon that starts again says its rows one source after the other, so nothing is gone while it has not said them, nor in the first five seconds of its run.
+  A daemon that starts again has yet to find what it has rows for, so nothing is gone before its [first search](workspaces.md#how-a-worktree-is-found) ended, however long that takes, and did not fail.
+  When that never comes, as on a disk that does not answer or is not there, what left stays in the main area until I go to something else.
   A session that ended is gone at once.
 - **When the tab in front goes, the one that comes to its place is in front**, or the last one.
   When I closed it, that one has the keys too.
@@ -463,6 +464,7 @@ What each does is in [the life of a workspace](workspaces.md#the-life-of-a-works
 - **"Keep it" is the answer I am on, each time that it asks.**
   So `⏎` alone never ends anything, and `esc` or a click beside the dialog keeps the workspace too.
 - **What would be lost is asked about once more**, with every path that the daemon named and what is there: files that are not committed, commits on no remote, another repository.
+  A worktree that was not found is said to be forgotten, and not to be lost.
   Nothing went by then, and no session ended.
   The first question cannot say it: only the daemon knows what a workspace holds, and says so when it is asked to end it.
   The question says at how many paths, and so does its answer: "Remove and lose all 12".
@@ -1062,6 +1064,8 @@ One dialog starts a workspace.
   What it refused is not asked again.
   While it is not known which branch a new one starts from, the dialog says so and creates nothing.
 - **A dialog that is opened while a project is still searched hears what the search found**: its folders and its repositories come without opening it again.
+  It asks for them ever later while the search goes on, up to a minute.
+  In an open list I stay at the line that I look at when others arrive above it, and Enter takes nothing when that line is gone.
 - **The dialog stays open until the daemon answers**, so what cannot be made is said in it, in the words of the daemon, and nothing I typed is lost.
   Then it closes, the card is selected as soon as the list has it, its heading is expanded, and its first session is in front, with the keys.
   When I typed in a session, in the search, in a note on the code or in another text field before the list had it, only its card comes, and the selection and the keys stay where I am.

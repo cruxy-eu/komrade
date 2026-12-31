@@ -189,8 +189,8 @@ Review joins on one thing: the branch that is attached to a row.
 
 | Source | Says | Its status |
 |---|---|---|
-| A source of rows, as the workspaces | Its rows. | Waiting until it stated once, and then `as of 14:02`. |
-| Each forge, by host | The pull requests that concern me there. | Waiting until it answered, `as of 14:02`, or old since a moment, with the reason: I am not signed in, the forge asks to wait, or it cannot be reached. |
+| A source of rows, as the workspaces | Its rows. | Waiting until it stated once, and then `as of 14:02`. It says next to it whether it looked everywhere yet. |
+| Each forge, by host | The pull requests that concern me there. | Waiting until it answered, `as of 14:02`, or old since a moment, with the reason: I am not signed in, the program that signs in is not there, the forge asks to wait, or it cannot be reached. |
 
 - **An empty inbox says why**: no source stated a row yet, or there is none, and whether GitHub answered.
 - **A group only groups.**
@@ -234,7 +234,7 @@ Review never asks it for a value: it follows it.
 | The feed says | Meaning |
 |---|---|
 | A delivery. | Every open pull request that concerns me on its forge, as the forge has them now. Review replaces what it held, and attaches each to the rows that name its repository and branch. |
-| A failure. | I am not signed in, the forge asks to wait, or it cannot be reached. What was known stays. |
+| A failure. | I am not signed in, the program that signs in is not there, the forge asks to wait, or it cannot be reached. What was known stays. |
 
 - **A delivery is the whole of one forge**, so one that arrives twice, late or out of order changes nothing wrong.
 - **How a feed knows is its adapter's own matter.**

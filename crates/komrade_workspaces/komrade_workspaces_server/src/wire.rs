@@ -554,8 +554,11 @@ pub(crate) fn start_error(error: core::StartWorkspaceError) -> api::StartWorkspa
         Core::NoBranchName { error } => Wire::NoBranchName {
             reason: error.to_string(),
         },
-        Core::TakenBack { error } => Wire::NotStarted {
-            reason: error.to_string(),
+        Core::TakenBack { error, directory } => Wire::NotStarted {
+            reason: match directory {
+                Some(directory) => format!("{error}. The directory {directory}"),
+                None => error.to_string(),
+            },
         },
         Core::NotMade { workspace, error } => Wire::NotFinished {
             workspace,

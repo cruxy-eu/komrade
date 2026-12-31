@@ -977,7 +977,11 @@ fn not_made(error: MakeWorktreeError, left: Vec<TakeBackError>) -> (Workspaces, 
     placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
     let saved = Ok(());
     hears(&mut hub, Input::Saved { id: ID, saved });
-    let made = Err(WorktreesNotMade { error, left });
+    let made = Err(WorktreesNotMade {
+        error,
+        left,
+        directory: None,
+    });
     let failed = hears(&mut hub, Input::WorktreesMade { id: ID, made });
     (hub, failed)
 }
@@ -1013,13 +1017,49 @@ fn a_workspace_whose_worktree_was_not_made_is_withdrawn_and_can_be_asked_for_aga
     };
     assert_eq!(workspace.parts().address, at("kp/fix-inbox"));
     let error = disk_is_full();
-    let taken_back = StartWorkspaceError::TakenBack { error };
+    let taken_back = StartWorkspaceError::TakenBack {
+        error,
+        directory: None,
+    };
     assert_eq!(*answer, Answer::Started(Err(taken_back)));
     assert_eq!(of_project, 0);
     assert_eq!(
         again.expect("the name is free").parts().address,
         at("kp/fix-inbox")
     );
+}
+
+#[test]
+fn a_directory_that_stays_of_a_workspace_that_was_taken_back_is_named() {
+    let mut hub = hub_with_a_clone();
+    placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
+    let saved = Ok(());
+    hears(&mut hub, Input::Saved { id: ID, saved });
+    let made = Err(WorktreesNotMade {
+        error: disk_is_full(),
+        left: vec![],
+        directory: Some(Box::new(LeftBehind {
+            path: "/git/kp/fix-inbox".into(),
+            reason: "it holds `notes`".into(),
+        })),
+    });
+    hears(&mut hub, Input::WorktreesMade { id: ID, made });
+    let forgotten = Ok(());
+
+    let answered = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
+
+    let [
+        Output::Emit(WorkspacesEvent::WorkspaceWithdrawn { .. }),
+        Output::Answer {
+            answer: Answer::Started(Err(error)),
+            ..
+        },
+    ] = answered.as_slice()
+    else {
+        panic!("not withdrawn: {answered:?}");
+    };
+    let named = ". The directory `/git/kp/fix-inbox` was not removed, because it holds `notes`";
+    assert!(error.to_string().ends_with(named), "{error}");
 }
 
 #[test]
@@ -1039,7 +1079,11 @@ fn a_workspace_of_which_something_stays_is_kept_and_says_what() {
 
         let error = StartWorkspaceError::NotMade {
             workspace: at("kp/fix-inbox"),
-            error: Box::new(WorktreesNotMade { error, left }),
+            error: Box::new(WorktreesNotMade {
+                error,
+                left,
+                directory: None,
+            }),
         };
         assert!(error.to_string().contains("it moved on"), "{error}");
         assert_eq!(
@@ -1070,11 +1114,45 @@ fn a_workspace_whose_record_was_not_withdrawn_is_still_kept() {
                 error: Box::new(WorktreesNotMade {
                     error: disk_is_full(),
                     left: vec![],
+                    directory: None,
                 }),
             })),
         }]
     );
     assert_eq!(hub.of_project(&kp()).count(), 1);
+}
+
+#[test]
+fn a_directory_that_stays_is_named_also_when_the_record_was_not_withdrawn() {
+    let mut hub = hub_with_a_clone();
+    placed(&mut hub, asking("fix inbox"), &[], &[]).expect("a workspace");
+    let saved = Ok(());
+    hears(&mut hub, Input::Saved { id: ID, saved });
+    let made = Err(WorktreesNotMade {
+        error: disk_is_full(),
+        left: vec![],
+        directory: Some(Box::new(LeftBehind {
+            path: "/git/kp/fix-inbox".into(),
+            reason: "it holds `notes`".into(),
+        })),
+    });
+    hears(&mut hub, Input::WorktreesMade { id: ID, made });
+    let reason = "the disk is full".into();
+    let forgotten = Err(WorkspaceStoreError { reason });
+
+    let answered = hears(&mut hub, Input::Forgotten { id: ID, forgotten });
+
+    let [
+        Output::Answer {
+            answer: Answer::Started(Err(error)),
+            ..
+        },
+    ] = answered.as_slice()
+    else {
+        panic!("it is kept: {answered:?}");
+    };
+    let named = ". The directory `/git/kp/fix-inbox` was not removed, because it holds `notes`";
+    assert!(error.to_string().ends_with(named), "{error}");
 }
 
 #[test]

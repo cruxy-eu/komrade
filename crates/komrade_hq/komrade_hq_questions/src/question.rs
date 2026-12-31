@@ -9,6 +9,8 @@ pub use komrade_questions_api::{
 };
 use komrade_questions_api::{PartGiven, QuestionText};
 
+use crate::writing::Saying;
+
 /// What names one thing on the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemId {
@@ -97,6 +99,19 @@ pub enum Kind {
     Permission,
     Alarm,
     SomethingElse,
+}
+
+impl Kind {
+    /// Whether a key answers it as soon as I am at it, and `⏎` with what is recommended. What nothing takes back has to
+    /// stand before me first, and I choose it myself.
+    pub(crate) fn is_answered_at_once(self) -> bool {
+        match self {
+            Self::Final => false,
+            Self::Question | Self::Plan | Self::Permission | Self::Alarm | Self::SomethingElse => {
+                true
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -216,6 +231,19 @@ impl Question {
             | Asked::Permission { .. }
             | Asked::Alarm { .. }
             | Asked::SomethingElse => &[],
+        }
+    }
+
+    /// Whether `saying` answers it, which is for a question of one part. What nothing takes back is mine to decide.
+    pub fn takes(&self, saying: Saying) -> bool {
+        let is_of_one_part = self.parts().len() == 1;
+        match (self.kind(), saying) {
+            (Kind::Final, Saying::YouDecide) => false,
+            (Kind::Final, Saying::Explain | Saying::NoneOfThese)
+            | (
+                Kind::Question | Kind::Plan | Kind::Permission | Kind::Alarm | Kind::SomethingElse,
+                _,
+            ) => is_of_one_part,
         }
     }
 }

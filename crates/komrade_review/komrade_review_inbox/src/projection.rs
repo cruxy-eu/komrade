@@ -188,7 +188,9 @@ impl InboxProjection {
         let of_rows = self.stated.iter().map(|(id, stated)| Source {
             id: id.clone(),
             title: self.titles.get(id).cloned().unwrap_or_default(),
-            kind: SourceKind::Checkouts,
+            kind: SourceKind::Checkouts {
+                looked: stated.looked(),
+            },
             status: match stated.as_of() {
                 Some(at) => SourceStatus::Current { at },
                 None => SourceStatus::Waiting,

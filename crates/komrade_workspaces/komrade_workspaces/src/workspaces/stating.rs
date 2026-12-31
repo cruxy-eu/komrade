@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::{DateTime, TimeDelta, Utc};
 use komrade_kernel::{ProjectName, WorkspaceAddress};
 
-use super::searching::Searched;
+use super::searching::{FoundAll, Searched};
 use super::{
     AddRepository, AddRepositoryError, Answer, Kept, NotReady, Output, Project, Request,
     StartWorkspaceError, Workspaces, WorkspacesEvent,
@@ -13,7 +13,7 @@ use super::{
 use crate::discovered::{self, WorktreeKind};
 use crate::tree::{
     CloneInProject, Contents, ListedUnreadable, ListedWorkspace, ProjectStatus, ProjectTree, Tree,
-    TreeSearch,
+    TreeKnown, TreeSearch,
 };
 use crate::workspace::{Unfinished, Workspace};
 
@@ -63,6 +63,7 @@ impl Workspaces {
             outside,
             clones: self.known_clones(),
             search: self.tree_search(),
+            known: self.tree_known(),
         }
     }
 
@@ -90,6 +91,22 @@ impl Workspaces {
             TreeSearch::Again
         } else {
             TreeSearch::Done
+        }
+    }
+
+    fn tree_known(&self) -> TreeKnown {
+        let loaded = |project: &Project| match project.loaded() {
+            Some(_) => project.found_all,
+            None => FoundAll::NotYet,
+        };
+        let mut places = self.projects.values().map(loaded);
+        let is_missing = |found: FoundAll| match found {
+            FoundAll::NotYet => true,
+            FoundAll::Once => false,
+        };
+        match is_missing(self.outside.found_all()) || places.any(is_missing) {
+            true => TreeKnown::NotAll,
+            false => TreeKnown::All,
         }
     }
 

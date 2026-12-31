@@ -12,7 +12,7 @@ use crate::addresses::{AddressBook, AddressesError, SessionStands};
 use crate::contracts::{MailBook, MailChanges, NewMessage};
 use crate::events::Moved;
 use crate::mailbox::{Entry, Wakes};
-use crate::message::{Draft, Holder, Kind, Message, Safehouse, Writer};
+use crate::message::{Draft, Holder, Kind, Message, OpenToReply, OtherEnd, Safehouse, Writer};
 use crate::requests::{Actor, Answer, Reaches, ReplyToMessage, SendError, SendMessage, Sent};
 use crate::scope::Filed;
 
@@ -53,8 +53,7 @@ pub(super) enum Written {
     Message(SendMessage),
     Reply {
         reply: ReplyToMessage,
-        to: MessageId,
-        safehouse: Box<Safehouse>,
+        to: Box<OpenToReply>,
     },
 }
 
@@ -63,6 +62,34 @@ impl Written {
         match self {
             Self::Message(message) => &message.request,
             Self::Reply { reply, .. } => &reply.request,
+        }
+    }
+}
+
+/// What is sent, and what it goes on from.
+enum Goes {
+    First(SendMessage),
+    /// After the message with this ID, the last one that the sender sees there.
+    On(SendMessage, Box<Safehouse>, MessageId),
+    Back(ReplyToMessage, Box<OpenToReply>),
+}
+
+impl Goes {
+    /// How many messages are in the safehouse before it.
+    fn before(&self) -> usize {
+        match self {
+            Self::First(_) => 0,
+            Self::On(_, safehouse, _) => safehouse.count(),
+            Self::Back(_, to) => to.count(),
+        }
+    }
+
+    /// Whether a message before it is one of mine.
+    fn is_with_me(&self) -> bool {
+        match self {
+            Self::First(_) => false,
+            Self::On(_, safehouse, _) => safehouse.messages().any(|it| it.concerns(&Holder::Me)),
+            Self::Back(_, to) => to.is_with(&Holder::Me),
         }
     }
 }
@@ -106,39 +133,37 @@ impl WalkieTalkie {
                 address: to.address,
             });
         }
-        let (writes, goes_on) = match written {
-            Written::Message(message) => {
-                let goes_on = match &message.within {
-                    None => None,
-                    Some(id) => {
-                        let last = found.within.and_then(|safehouse| {
-                            let last = safehouse.messages().rev().find(|it| reader.sees(it));
-                            let last = last?.id.clone();
-                            Some((safehouse, last))
-                        });
-                        Some(last.ok_or_else(|| match reads.not_known {
-                            Some(reason) => SendError::AddressesNotKnown { reason },
-                            None => SendError::NoSuchSafehouse {
-                                safehouse: id.clone(),
-                            },
-                        })?)
-                    }
-                };
-                (Writes::Message(message), goes_on)
-            }
-            Written::Reply {
-                reply,
-                to,
-                safehouse,
-            } => (Writes::Reply(reply), Some((*safehouse, to))),
+        let goes = match written {
+            Written::Message(message) => match &message.within {
+                None => Goes::First(message),
+                Some(id) => {
+                    let last = found.within.and_then(|safehouse| {
+                        let last = safehouse.messages().rev().find(|it| reader.sees(it));
+                        let last = last?.id.clone();
+                        Some((safehouse, last))
+                    });
+                    let (safehouse, last) = last.ok_or_else(|| match reads.not_known {
+                        Some(reason) => SendError::AddressesNotKnown { reason },
+                        None => SendError::NoSuchSafehouse {
+                            safehouse: id.clone(),
+                        },
+                    })?;
+                    Goes::On(message, Box::new(safehouse), last)
+                }
+            },
+            Written::Reply { reply, to } => Goes::Back(reply, to),
         };
-        let within = goes_on.as_ref().map(|(safehouse, _)| safehouse);
         let mut mailbox = found.mailbox;
-        let before = within.map_or(0, Safehouse::count);
-        let is_mine = by == Writer::Me
-            || to.holder == Holder::Me
-            || within
-                .is_some_and(|safehouse| safehouse.messages().any(|it| it.concerns(&Holder::Me)));
+        let before = goes.before();
+        let mine = match (&by, &to.holder) {
+            (Writer::Me, _) | (Writer::Session { .. }, Holder::Me) => Mine::Changed,
+            (Writer::Session { .. }, Holder::Session { .. } | Holder::Workspace { .. }) => {
+                match goes.is_with_me() {
+                    true => Mine::Changed,
+                    false => Mine::Untouched,
+                }
+            }
+        };
         let book = match found.book {
             Some(book) => book.next(),
             None => MailBook {
@@ -157,44 +182,34 @@ impl WalkieTalkie {
             request,
             sent_at: now,
         };
-        let wakes = match (&by, &writes, &goes_on) {
+        let wakes = match (&by, &goes) {
             // Nobody else begins that turn: I wrote it instead of typing it into the terminal.
-            (Writer::Me, _, _) => Wakes::AnIdleAgent,
-            (Writer::Session { .. }, Writes::Message(message), _) => match message.kind {
-                Kind::Escalation => Wakes::AnIdleAgent,
-                Kind::Note => Wakes::Nobody,
+            (Writer::Me, _) => Wakes::AnIdleAgent,
+            (Writer::Session { .. }, Goes::First(message) | Goes::On(message, ..)) => {
+                match message.kind {
+                    Kind::Escalation => Wakes::AnIdleAgent,
+                    Kind::Note => Wakes::Nobody,
+                }
+            }
+            (Writer::Session { .. }, Goes::Back(_, asked)) => match asked.other_end(&by) {
+                OtherEnd::Writer { .. } => Wakes::AnIdleAgent,
+                // They wait for nothing.
+                OtherEnd::Recipient { .. } => Wakes::Nobody,
             },
-            // One to a message of the sender goes to whoever that was sent to, who waits for nothing.
-            (Writer::Session { .. }, Writes::Reply(_), Some((safehouse, to))) => {
-                match safehouse.message(to) {
-                    Some(asked) if asked.by != by => Wakes::AnIdleAgent,
-                    _ => Wakes::Nobody,
-                }
-            }
-            (Writer::Session { .. }, Writes::Reply(_), None) => Wakes::Nobody,
         };
-        let message = match (writes, goes_on) {
-            (Writes::Message(message), goes_on) => {
+        let message = match goes {
+            Goes::First(message) => {
                 let draft = draft(message.request, Some(message.to), message.body);
-                match goes_on {
-                    None => Safehouse::open(draft, message.kind, message.subject),
-                    Some((safehouse, last)) => safehouse
-                        .go_on(&last, draft, message.kind, message.subject)
-                        .map_err(|error| SendError::NoSuchSafehouse {
-                            safehouse: error.safehouse,
-                        })?,
-                }
+                Safehouse::open(draft, message.kind, message.subject)
             }
-            (Writes::Reply(reply), Some((safehouse, to))) => safehouse
-                .reply(&to, draft(reply.request, None, reply.body.into()))
-                .map_err(|_| SendError::NoSuchMessage {
-                    message: reply.message,
-                })?,
-            (Writes::Reply(reply), None) => {
-                return Err(SendError::NoSuchMessage {
-                    message: reply.message,
-                });
+            Goes::On(message, safehouse, last) => {
+                let draft = draft(message.request, Some(message.to), message.body);
+                let message = safehouse.go_on(&last, draft, message.kind, message.subject);
+                message.map_err(|error| SendError::NoSuchSafehouse {
+                    safehouse: error.safehouse,
+                })?
             }
+            Goes::Back(reply, to) => to.reply(draft(reply.request, None, reply.body.into())),
         };
         if let Writer::Session { id } = &by {
             let most = self.config.messages_in_a_safehouse;
@@ -226,11 +241,7 @@ impl WalkieTalkie {
             position: book.last.get(),
             filed: Box::new(Filed::from(&message)),
             by,
-            mine: if is_mine {
-                Mine::Changed
-            } else {
-                Mine::Untouched
-            },
+            mine,
         };
         let changes = MailChanges {
             sent: Some(NewMessage { book, message }),
@@ -321,8 +332,8 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     let message = match writes {
         Writes::Message(message) => message,
         Writes::Reply(reply) => {
-            let wanted = Wanted::Safehouse {
-                named: reply.message.clone().into(),
+            let wanted = Wanted::OpenToReply {
+                named: reply.message.clone(),
                 reader: addresses.reader(&by),
             };
             let replying = Replying {
@@ -351,10 +362,10 @@ pub(super) fn send_new(unsent: Unsent) -> Result<Step, SendError> {
     }))
 }
 
-/// Replies to a message of `safehouse`: to whoever wrote that, or to whom the sender wrote it themselves.
-pub(super) fn reply_in(
+/// Replies to `message`: to whoever wrote that, or to whom the sender wrote it themselves.
+pub(super) fn reply_to(
     replying: Replying,
-    safehouse: Option<Box<Safehouse>>,
+    message: Option<Box<OpenToReply>>,
 ) -> Result<Step, SendError> {
     let Replying {
         reply,
@@ -362,29 +373,17 @@ pub(super) fn reply_in(
         by,
         addresses,
     } = replying;
-    let no_such_message = || match addresses.read_by(&by).not_known {
+    let message = message.ok_or_else(|| match addresses.read_by(&by).not_known {
         Some(reason) => SendError::AddressesNotKnown { reason },
         None => SendError::NoSuchMessage {
             message: reply.message.clone(),
         },
-    };
-    let safehouse = safehouse.ok_or_else(no_such_message)?;
-    let reader = addresses.reader(&by);
-    let message = (safehouse.messages())
-        .find(|it| reply.message.names(&it.id) && reader.sees(it))
-        .ok_or_else(no_such_message)?;
-    let (holder, last) = if message.by == by {
-        (message.holder.clone(), &message.to)
-    } else {
-        (Holder::from(&message.by), &message.from)
-    };
-    let address = addresses.last_of(&holder, last);
+    })?;
+    let (OtherEnd::Writer { holder, address } | OtherEnd::Recipient { holder, address }) =
+        message.other_end(&by);
+    let address = addresses.last_of(&holder, address);
     let address = address.map_err(|error| SendError::Address { error })?;
-    let written = Written::Reply {
-        to: message.id.clone(),
-        reply,
-        safehouse,
-    };
+    let written = Written::Reply { to: message, reply };
     Ok(load_to_send(Sending {
         written,
         from,

@@ -529,6 +529,15 @@ pub enum Extent {
     Whole,
 }
 
+impl Extent {
+    pub(crate) fn is_whole(self) -> bool {
+        match self {
+            Self::Changes => false,
+            Self::Whole => true,
+        }
+    }
+}
+
 /// Whether the lines of a file are shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fold {
@@ -539,6 +548,13 @@ pub enum Fold {
 }
 
 impl Fold {
+    pub(crate) fn is_collapsed(self) -> bool {
+        match self {
+            Self::Expanded => false,
+            Self::Collapsed => true,
+        }
+    }
+
     /// The other one.
     pub(crate) fn toggled(self) -> Self {
         match self {

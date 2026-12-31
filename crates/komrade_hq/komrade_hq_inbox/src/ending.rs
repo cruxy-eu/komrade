@@ -145,6 +145,17 @@ pub enum Goes {
     Lost,
     /// It stays where it is, and komrade forgets it.
     Stays,
+    /// It was not found, and komrade forgets it.
+    Forgotten,
+}
+
+impl Goes {
+    pub(crate) fn is_lost(self) -> bool {
+        match self {
+            Self::Lost => true,
+            Self::Stays | Self::Forgotten => false,
+        }
+    }
 }
 
 /// Something that a workspace holds, for the question whether it ends.
@@ -166,6 +177,16 @@ pub enum Came {
     Since,
     /// Before I was asked, or I agreed to give it up.
     Before,
+}
+
+impl Came {
+    /// Whether I did not agree to give it up.
+    pub(crate) fn is_new(self) -> bool {
+        match self {
+            Self::Since => true,
+            Self::Before => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

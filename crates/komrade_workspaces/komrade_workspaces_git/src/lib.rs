@@ -219,6 +219,11 @@ impl Checkouts for GitCheckouts {
         of_build_directories(path, build_directories::clean).await
     }
 
+    async fn is_there(&self, path: &Path) -> bool {
+        let looked = tokio::fs::symlink_metadata(path).await;
+        looked.map_or_else(|error| error.kind() != ErrorKind::NotFound, |_| true)
+    }
+
     async fn remove_if_empty(&self, directory: &Path) -> Option<LeftBehind> {
         let path = directory.to_path_buf();
         let removed = tokio::task::spawn_blocking(move || {
