@@ -39,6 +39,10 @@ pub enum HeldBack {
         project: ProjectName,
         reason: String,
     },
+    #[error(
+        "the workspace `{workspace}` got a place in it only after komrade looked at what is there"
+    )]
+    CameSince { workspace: WorkspaceAddress },
     #[error("where `{}` really is, is not known", path.display())]
     NotResolved { path: PathBuf },
 }
@@ -47,7 +51,8 @@ impl Claimed {
     /// Every path that is compared, to be resolved.
     pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
         let places = self.places.iter().map(|(_, path, _)| path);
-        places.chain(self.projects.values())
+        let directories = self.directories.iter().map(|(_, path)| path);
+        places.chain(directories).chain(self.projects.values())
     }
 
     /// Where a worktree of a workspace is, or was, and the directory of each workspace, also of one that is archived:
@@ -60,6 +65,30 @@ impl Claimed {
             .chain(worktrees)
             .map(|(of, path)| (path.clone(), of.clone()))
             .collect()
+    }
+
+    /// Whether no workspace got a place in the directory at `path` since `looked`, by which somebody looked for the folders
+    /// in it.
+    ///
+    /// # Errors
+    ///
+    /// [`HeldBack`] when one did, or when that is not known.
+    pub fn nothing_came(
+        &self,
+        path: &Path,
+        looked: &Self,
+        resolved: &BTreeMap<PathBuf, PathBuf>,
+    ) -> Result<(), HeldBack> {
+        let around = really_at(path, resolved)?;
+        let before = looked.places();
+        let mut since = self.places();
+        since.retain(|place, _| !before.contains_key(place));
+        for (place, workspace) in since {
+            if really_at(&place, resolved)?.starts_with(around) {
+                return Err(HeldBack::CameSince { workspace });
+            }
+        }
+        Ok(())
     }
 
     /// Whether the directory at `path` may go, and with it what was found `nested` in it, and the `worktrees` elsewhere
@@ -80,11 +109,7 @@ impl Claimed {
         worktrees: &BTreeSet<PathBuf>,
         resolved: &BTreeMap<PathBuf, PathBuf>,
     ) -> Result<(), HeldBack> {
-        let real = |path: &Path| {
-            resolved
-                .get(path)
-                .ok_or_else(|| HeldBack::NotResolved { path: path.into() })
-        };
+        let real = |path: &Path| really_at(path, resolved);
         let path = real(path)?;
         let repositories = nested.iter().filter(|it| !it.is_folder());
         let others = repositories.map(|it| &it.path).chain(worktrees);
@@ -123,6 +148,14 @@ impl Claimed {
         }
         Ok(())
     }
+}
+
+fn really_at<'a>(
+    path: &Path,
+    resolved: &'a BTreeMap<PathBuf, PathBuf>,
+) -> Result<&'a PathBuf, HeldBack> {
+    let real = resolved.get(path);
+    real.ok_or_else(|| HeldBack::NotResolved { path: path.into() })
 }
 
 impl Workspaces {

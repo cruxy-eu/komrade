@@ -644,7 +644,9 @@ stateDiagram-v2
   So it is for a workspace, for a worktree or a clone that is none, and for the worktree of a session.
   A place that a workspace names and where nothing is any more stops nothing.
   When the workspaces of a project that lies in or around the worktree were not known as komrade looked, the end is refused, with symbolic links followed.
-  An end that was cut off waits then until every project is loaded, and goes on as it was asked for.
+  An end that was cut off waits then while such a project is still being read, and goes on as it was asked for.
+  When the project cannot be read it gives up, and I am asked again: what I agreed to lose is what was there when I agreed.
+  A project that is declared after komrade looked refuses it too, until the first file goes, and so does a workspace that gets a place in the worktree of a session.
 - **A worktree somewhere else that would lose its clone is named too**, and goes without its clone only when I agree to that path itself.
   The clone may be nested in the worktree, or be the one of a submodule, checked out or not.
   The files of that worktree stay, and git cannot read them any more.

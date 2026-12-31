@@ -214,23 +214,23 @@ impl<C: Context, K: Checkouts> MadeWorktrees<C, K> {
     }
 
     /// Whether `path` is no workspace's and no project's, nor what is `nested` in it or one of the `worktrees` that lose
-    /// their clone, by everything that is `claimed`: as it was when somebody looked at what `path` holds, and as it is now.
-    /// Nobody looked for the folders of a project whose workspaces were known only after that.
+    /// their clone, by what was claimed when somebody `looked` at what `path` holds, and by what is `now`.
+    /// Nobody looked for the folders of a workspace that was known, or got its place, only after that.
     async fn is_nobodys(
         &self,
-        claimed: [&Claimed; 2],
+        [looked, now]: [&Claimed; 2],
         path: &Path,
         nested: &[Nested],
         worktrees: &BTreeSet<PathBuf>,
     ) -> Result<(), HeldBack> {
         let others = nested.iter().map(|it| &it.path).chain(worktrees);
-        let claimed_at = claimed.iter().flat_map(|claimed| claimed.paths());
+        let claimed_at = looked.paths().chain(now.paths());
         let mut paths: BTreeSet<_> = claimed_at.chain(others).cloned().collect();
         paths.insert(path.into());
         let resolved = self.checkouts.resolve(&paths).await;
-        claimed
-            .iter()
-            .try_for_each(|claimed| claimed.may_go(path, nested, worktrees, &resolved))
+        now.nothing_came(path, looked, &resolved)?;
+        looked.may_go(path, nested, worktrees, &resolved)?;
+        now.may_go(path, nested, worktrees, &resolved)
     }
 }
 
@@ -1007,6 +1007,58 @@ mod tests {
 
         assert!(matches!(since, Err(HeldBack::NotKnown { .. })), "{since:?}");
         assert_eq!(before, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_worktree_stays_when_a_workspace_got_a_place_in_it_after_it_was_looked_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        let worktree = root.join("login");
+        std::fs::create_dir(&worktree).unwrap();
+        std::os::unix::fs::symlink(&worktree, root.join("link")).unwrap();
+        let claimed_with = |workspaces: Vec<Workspace>| {
+            let mut hub = Workspaces::new("laptop".parse().unwrap(), BranchNaming::default());
+            let projects = vec![kp_at(&root)];
+            let elsewhere = BTreeMap::new();
+            hub.handle(
+                Input::ProjectsStated {
+                    projects,
+                    elsewhere,
+                },
+                Utc::now(),
+            );
+            let project = "kp".parse().unwrap();
+            let kept = KeptWorkspaces {
+                workspaces,
+                ..KeptWorkspaces::default()
+            };
+            let loaded = Ok(kept);
+            hub.handle(Input::Loaded { project, loaded }, Utc::now());
+            hub.claimed()
+        };
+        let no_client: ClientIn<InTest> = Arc::new(|_| Err("no session starts".to_owned()));
+        let worktrees = MadeWorktrees {
+            client_in: no_client,
+            checkouts: GitCheckouts,
+            merged_within: MERGED_WITHIN,
+        };
+        let looked = claimed_with(vec![]);
+        let goes = async |now: &Claimed| {
+            let nobody = BTreeSet::new();
+            worktrees
+                .is_nobodys([&looked, now], &worktree, &[], &nobody)
+                .await
+        };
+
+        let elsewhere = goes(&claimed_with(vec![a_workspace("kp/other", |_| {})])).await;
+        let in_it = goes(&claimed_with(vec![a_workspace("kp/login/inner", |_| {})])).await;
+        let through_a_link = goes(&claimed_with(vec![a_workspace("kp/link/inner", |_| {})])).await;
+
+        assert_eq!(elsewhere, Ok(()));
+        for refused in [in_it, through_a_link] {
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.contains("only after"), "{refused}");
+        }
     }
 
     #[tokio::test]

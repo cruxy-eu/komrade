@@ -917,6 +917,132 @@ fn an_end_that_was_cut_off_waits_for_a_project_that_is_not_loaded_and_still_lose
     );
 }
 
+#[test]
+fn an_end_that_was_cut_off_waits_no_longer_for_a_project_that_cannot_be_read() {
+    let mut hub = hub(
+        &[going(IfWorkIsLost::LoseIt)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    declares_docs_in_links(&mut hub);
+    let read = || vec![work_at_links("fix/links", 2)];
+    let error = WorkspaceStoreError {
+        reason: "the disk failed".into(),
+    };
+    finish(&mut hub, "kp/fix-links");
+    let waits = work_read(&mut hub, read());
+    resolved(&mut hub, waits, &[]);
+
+    let failed = Input::Loaded {
+        project: ProjectName::new("docs").expect("a project name"),
+        loaded: Err(error),
+    };
+    hears(&mut hub, failed);
+    let once_it_failed = unfinished(&hub);
+    finish(&mut hub, "kp/fix-links");
+    let refused = work_read(&mut hub, read());
+    let gives_up = resolved(&mut hub, refused, &[]);
+    let answered = saved(&mut hub);
+    hears(&mut hub, docs_is_loaded());
+
+    assert_eq!(once_it_failed, ["kp/fix-links"]);
+    let [Output::Save { workspace, .. }] = gives_up.as_slice() else {
+        panic!("it is kept that no work is lost any more: {gives_up:?}");
+    };
+    assert_eq!(*workspace, going(IfWorkIsLost::Refuse));
+    assert!(
+        matches!(
+            answered.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::Unavailable { .. })),
+                ..
+            }]
+        ),
+        "{answered:?}"
+    );
+    assert_eq!(unfinished(&hub), Vec::<String>::new(), "I am to ask again");
+}
+
+#[test]
+fn an_end_after_a_git_at_work_goes_on_once_a_project_is_loaded_and_ends_nothing_new() {
+    let mut hub = hub(
+        &[links(&[PLATFORM], None)],
+        vec![links_worktree(PLATFORM, "fix/links")],
+    );
+    let path = LINKS.into();
+    end_that_fails(&mut hub, RemoveWorktreeError::GitAtWork { path });
+    hears(&mut hub, Input::SearchDue);
+    declares_docs_in_links(&mut hub);
+
+    finish(&mut hub, "kp/fix-links");
+    let waits = work_read(&mut hub, vec![work_at_links("fix/links", 0)]);
+    let waits = resolved(&mut hub, waits, &[]);
+    let while_it_loads = unfinished(&hub);
+    hears(&mut hub, docs_is_loaded());
+    let once_it_is = unfinished(&hub);
+    finish(&mut hub, "kp/fix-links");
+    let work = vec![Ok(work_at_links("fix/links", 0))];
+    hears_of_occupants(&mut hub, Input::WorkRead { id: ID, work });
+    let shell = Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let occupants = Ok([(shell, AgentIs::NotWorking)].into());
+    let stopped = hears(&mut hub, Input::OccupantsOfRead { id: ID, occupants });
+
+    assert_eq!(waits, docs_is_not_loaded());
+    assert_eq!(while_it_loads, Vec::<String>::new());
+    assert_eq!(once_it_is, ["kp/fix-links"]);
+    assert!(
+        matches!(
+            stopped.as_slice(),
+            [Output::Answer {
+                answer: Answer::Ended(Err(EndWorkspaceError::Occupied { .. })),
+                ..
+            }]
+        ),
+        "{stopped:?}"
+    );
+}
+
+/// Hands `input` in, after which it is asked who is in `kp/fix-links`.
+fn hears_of_occupants(hub: &mut Workspaces, input: Input) {
+    let asks = hub.handle(input, now());
+    assert!(
+        matches!(asks.as_slice(), [Output::ReadOccupantsOf { .. }]),
+        "{asks:?}"
+    );
+}
+
+#[test]
+fn a_project_that_is_declared_after_the_look_stops_the_end_until_the_first_file_goes() {
+    let is_refused = |outputs: &[Output]| {
+        let [Output::Answer { answer, .. }] = outputs else {
+            panic!("not refused: {outputs:?}");
+        };
+        let Answer::Ended(Err(error)) = answer else {
+            panic!("not refused: {answer:?}");
+        };
+        assert!(error.to_string().contains("the project `docs`"), "{error}");
+    };
+    let declares = |hub: &mut Workspaces| {
+        declares_docs_in_links(hub);
+        hears(hub, docs_is_loaded());
+    };
+    let read = || vec![work_at_links("fix/links", 0)];
+
+    let mut while_it_is_read = hub_of_links();
+    remove_links(&mut while_it_is_read, Consent::default());
+    declares(&mut while_it_is_read);
+    is_refused(&work_read(&mut while_it_is_read, read()));
+
+    let mut while_sessions_end = hub_of_links();
+    remove_links(&mut while_sessions_end, Consent::default());
+    work_read(&mut while_sessions_end, read());
+    saved(&mut while_sessions_end);
+    declares(&mut while_sessions_end);
+    is_refused(&vacated(&mut while_sessions_end, Ok(())));
+}
+
 /// A worktree of the repository at [`NESTED`].
 const LIB_FIX: &str = "/git/kp/lib-fix";
 

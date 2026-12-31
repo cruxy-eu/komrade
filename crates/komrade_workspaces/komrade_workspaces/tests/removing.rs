@@ -826,6 +826,58 @@ fn nothing_is_removed_while_the_workspaces_of_another_project_are_not_known() {
 }
 
 #[test]
+fn a_project_that_is_declared_after_the_look_stops_a_removal_until_the_first_file_goes() {
+    let declares = |hub: &mut Workspaces| {
+        hears(hub, two_projects());
+        let loaded = Ok(KeptWorkspaces::default());
+        let project = docs();
+        hears(hub, Input::Loaded { project, loaded });
+    };
+    let shell = || Occupant {
+        id: "shell".into(),
+        name: "zsh".into(),
+    };
+    let asked = || {
+        let mut hub = hub(KeptWorkspaces::default());
+        let ask = remove_ending("/git/kp/authz", WhatToRemove::Worktree, &[], &["shell"]);
+        hears(&mut hub, ask);
+        hub
+    };
+    let read = |hub: &mut Workspaces| {
+        let work = vec![Ok(work_at("/git/kp/authz", 0))];
+        looks(hub, Input::WorkRead { id: ID, work })
+    };
+    let is_refused = |outputs: &[Output]| {
+        let error = refused(outputs).to_string();
+        assert!(error.contains("the project `docs`"), "{error}");
+    };
+
+    let mut while_it_is_read = asked();
+    declares(&mut while_it_is_read);
+    read(&mut while_it_is_read);
+    is_refused(&hears(&mut while_it_is_read, nobody()));
+
+    let mut while_a_session_ends = asked();
+    read(&mut while_a_session_ends);
+    let occupants = Ok([shell()].into());
+    hears(
+        &mut while_a_session_ends,
+        Input::OccupantsRead { id: ID, occupants },
+    );
+    declares(&mut while_a_session_ends);
+    let ended = Input::OccupantsEnded {
+        id: ID,
+        ended: Ok(()),
+    };
+    let outputs = hears(&mut while_a_session_ends, ended);
+    is_refused(&outputs);
+    let RemoveCheckoutError::NotRemoved { ended, .. } = refused(&outputs) else {
+        panic!("it says what ended: {outputs:?}");
+    };
+    assert_eq!(*ended, [shell()].into());
+}
+
+#[test]
 fn a_workspace_is_known_by_where_it_really_is() {
     let of_docs = || {
         let mut hub = hub(KeptWorkspaces::default());
