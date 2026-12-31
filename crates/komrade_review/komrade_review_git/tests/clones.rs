@@ -181,6 +181,31 @@ impl Kept {
         Ok(self.clones.fetch(head).await?.range)
     }
 
+    /// The clones of the next run of the daemon, over the same directory.
+    fn next_run(self) -> Self {
+        let clones = GitClones::new(
+            GitoxideBackend::without_repository(),
+            GitClonesConfiguration::new(self.directory.path().join("clones")),
+        );
+        Self { clones, ..self }
+    }
+
+    /// Where the clone is once it was put aside.
+    fn aside(&self) -> PathBuf {
+        self.clone_path().with_extension("spoiled")
+    }
+
+    /// The files of the clone below `directory` whose names end with `end`.
+    fn files(&self, directory: &str, end: &str) -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(self.clone_path().join(directory)).expect("a directory");
+        let files = entries.map(|entry| entry.expect("an entry").path());
+        let files: Vec<PathBuf> = files
+            .filter(|path| path.to_string_lossy().ends_with(end))
+            .collect();
+        assert!(!files.is_empty(), "{directory} has no `{end}`");
+        files
+    }
+
     fn clone_path(&self) -> PathBuf {
         self.directory
             .path()
@@ -1035,4 +1060,169 @@ async fn commits_that_were_never_fetched_are_not_read_and_leave_no_clone() {
 
     assert_eq!(*no_clone, ReadError::NotFetched);
     assert_eq!(*other_commits, ReadError::NotFetched);
+}
+
+/// A forge with a pull request, whose head the clones have.
+async fn fetched_before() -> (Forge, HeadToFetch, Kept, CommitRange) {
+    let forge = Forge::new();
+    forge.branch("feature/one", "main");
+    let head = forge.commit("one.txt", "one\n", "add one");
+    forge.pull_request(7);
+    let wanted = forge.wanted(7, &head, "main");
+    let kept = Kept::new();
+    let range = kept.fetch(&wanted).await.expect("fetched");
+    (forge, wanted, kept, range)
+}
+
+/// Fetches `head` and reads what it changes, once more when the read says that it is not there: as the server does.
+async fn looked_at(kept: &Kept, head: &HeadToFetch) -> (CommitRange, Vec<String>) {
+    for _ in 0..2 {
+        let range = kept.fetch(head).await.expect("fetched");
+        match kept.clones.read(&repository(), &range).await {
+            Ok(diff) => {
+                let titles = diff.commits.into_iter().map(|commit| commit.title);
+                return (range, titles.collect());
+            }
+            Err(error) => assert_eq!(*error, ReadError::NotFetched, "{error:?}"),
+        }
+    }
+    panic!("it is not there after two fetches");
+}
+
+/// Leaves the file at `path` with nothing in it, as a power cut does with one that was not on the disk yet.
+fn emptied(path: &Path) {
+    make_writable(path);
+    std::fs::write(path, "").expect("the file is emptied");
+}
+
+/// A pack is written for nobody to change.
+fn make_writable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::Permissions::from_mode(0o644);
+    std::fs::set_permissions(path, mode).expect("the file is mine");
+}
+
+#[tokio::test]
+async fn a_clone_that_a_power_cut_spoiled_is_put_aside_and_fetched_anew() {
+    type Cut = fn(&Kept);
+    let cuts: [(&str, Cut); 5] = [
+        ("HEAD is empty", |kept| {
+            emptied(&kept.clone_path().join("HEAD"));
+        }),
+        ("a head is empty", |kept| {
+            emptied(&kept.files("refs/komrade/heads", "")[0]);
+        }),
+        ("a pack is empty", |kept| {
+            for pack in kept.files("objects/pack", ".pack") {
+                emptied(&pack);
+            }
+        }),
+        ("an index is short", |kept| {
+            for index in kept.files("objects/pack", ".idx") {
+                let content = std::fs::read(&index).expect("read");
+                make_writable(&index);
+                std::fs::write(&index, &content[..content.len() / 2]).expect("cut short");
+            }
+        }),
+        ("a lock is left", |kept| {
+            std::fs::write(kept.clone_path().join("refs/komrade/bases/main.lock"), "")
+                .expect("a lock");
+        }),
+    ];
+    for (cut, spoil) in cuts {
+        let (forge, wanted, kept, range) = fetched_before().await;
+        forge.git(&["switch", "--quiet", "feature/one"]);
+        let next = forge.commit("two.txt", "two\n", "add two");
+        forge.pull_request(7);
+        spoil(&kept);
+        let kept = kept.next_run();
+
+        eprintln!("{cut}");
+        let (opened, titles) = looked_at(&kept, &forge.wanted(7, &next, "main")).await;
+
+        assert_eq!(opened.base, range.base, "{cut}");
+        assert_eq!(titles, ["add one", "add two"], "{cut}");
+        assert!(kept.aside().join("objects").is_dir(), "{cut}: it is kept");
+        // The head from before is not under its ref any more, so it is gone until somebody asks for it.
+        let before = kept.clones.held(&wanted).await;
+        assert_eq!(*before.expect_err("not held"), FetchError::SwitchedOff);
+    }
+}
+
+#[tokio::test]
+async fn a_spoiled_clone_that_is_found_by_a_read_is_not_fetched_until_it_is_asked_for_again() {
+    let (_forge, wanted, kept, range) = fetched_before().await;
+    for pack in kept.files("objects/pack", ".pack") {
+        let mut content = std::fs::read(&pack).expect("read");
+        // The length stays, as when a page of the file never came to the disk.
+        content[12..].fill(0);
+        make_writable(&pack);
+        std::fs::write(&pack, content).expect("written");
+    }
+    let kept = kept.next_run();
+
+    let spoiled = kept.clones.read(&repository(), &range).await;
+
+    assert_eq!(*spoiled.expect_err("spoiled"), ReadError::NotFetched);
+    assert!(kept.aside().is_dir());
+    assert_eq!(kept.fetch(&wanted).await.expect("fetched anew"), range);
+    assert_eq!(read(&kept.clones, &range).await.0, ["add one"]);
+}
+
+#[tokio::test]
+async fn a_clone_is_put_aside_once_in_a_run() {
+    let (_forge, wanted, kept, _) = fetched_before().await;
+    emptied(&kept.files("refs/komrade/heads", "")[0]);
+    let kept = kept.next_run();
+    kept.fetch(&wanted).await.expect("fetched anew");
+    emptied(&kept.files("refs/komrade/heads", "")[0]);
+
+    let again = kept.fetch(&wanted).await;
+
+    assert_eq!(*again.expect_err("spoiled again"), FetchError::Failed);
+    let kept = kept.next_run();
+    kept.fetch(&wanted).await.expect("the next run mends it");
+    assert!(kept.aside().is_dir(), "the first one is still there");
+    assert!(kept.clone_path().with_extension("spoiled-2").is_dir());
+}
+
+#[tokio::test]
+async fn no_right_no_network_and_a_disk_that_is_away_put_no_clone_aside() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (forge, wanted, kept, range) = fetched_before().await;
+    let kept = kept.next_run();
+    let path = kept.clone_path();
+    let sets_mode = |path: &Path, mode| {
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(path, mode).expect("the directory is mine");
+    };
+
+    // A head and a pack that I may not read, and a clone that I may not write.
+    for (locked, mode, open) in [
+        ("refs/komrade/heads", 0o000, 0o755),
+        ("objects/pack", 0o000, 0o755),
+        ("refs/komrade/bases", 0o555, 0o755),
+    ] {
+        sets_mode(&path.join(locked), mode);
+        let refused = kept.clones.fetch_again(&wanted).await;
+        sets_mode(&path.join(locked), open);
+        assert!(refused.is_err(), "{locked}");
+        assert!(!kept.aside().exists(), "{locked}");
+    }
+
+    let mut nowhere = wanted.clone();
+    nowhere.source.address = forge.path().join("nowhere").display().to_string();
+    let unreachable = kept.clones.fetch_again(&nowhere).await;
+    assert_eq!(*unreachable.expect_err("no forge"), FetchError::Unreachable);
+
+    let away = kept.directory.path().join("away");
+    std::fs::rename(kept.directory.path().join("clones"), &away).expect("the disk goes");
+    let read_away = kept.clones.read(&repository(), &range).await;
+    assert_eq!(*read_away.expect_err("away"), ReadError::NotFetched);
+    std::fs::rename(&away, kept.directory.path().join("clones")).expect("the disk is back");
+
+    assert!(!kept.aside().exists());
+    assert_eq!(kept.fetch(&wanted).await.expect("held"), range);
+    assert_eq!(read(&kept.clones, &range).await.0, ["add one"]);
 }

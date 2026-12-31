@@ -1627,13 +1627,25 @@ async fn fetch<C: ReviewContext>(
         range,
         base: BaseRead::Done,
     };
-    let fetched = match from {
+    let fetch = async || match from {
         FetchFrom::Anywhere => clones.fetch(&head).await,
         FetchFrom::WhereItIs => clones.fetch_again(&head).await.map(with_its_base),
         FetchFrom::TheCloneAlone => clones.held(&head).await.map(with_its_base),
     };
+    let read = async |fetched: exn::Result<FetchedHead, FetchError>| {
+        let FetchedHead { range, base } = fetched?;
+        let diff = clones.read(&head.repository, &range).await;
+        Ok::<_, exn::Exn<FetchError>>((range, base, diff))
+    };
+    let mut fetched = read(fetch().await).await;
+    if let Ok((.., Err(error))) = &fetched
+        && **error == ReadError::NotFetched
+    {
+        // The read found the clone spoiled, and the clone went out of the way: a new one is made now.
+        fetched = read(fetch().await).await;
+    }
     let input = match fetched {
-        Ok(FetchedHead { range, base }) => match clones.read(&head.repository, &range).await {
+        Ok((range, base, diff)) => match diff {
             Ok(diff) => {
                 let counted = count(&*context, &change, &range.head, count_from).await;
                 Input::Fetched {

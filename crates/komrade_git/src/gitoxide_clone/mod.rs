@@ -6,6 +6,7 @@
 //! gitoxide itself starts the programs that a transport is made of, as git does: `ssh` for an address over ssh, and
 //! `git-upload-pack` for a repository on this machine.
 
+mod condition;
 mod patch;
 mod unattended;
 
@@ -24,7 +25,8 @@ use gix::revision::walk::Sorting;
 use gix::traverse::commit::simple::CommitTimeOrder;
 
 use crate::clone::{
-    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+    Access, CloneCondition, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile,
+    OwnAccess,
 };
 
 /// A bare clone on disk, through gitoxide. See [`GitClone`] for what it does.
@@ -274,6 +276,32 @@ impl GitoxideClone {
             .or_raise(failed)?;
         Ok(())
     }
+}
+
+/// What the files of the clone at `path` say of it.
+pub(crate) fn condition_of(path: &Path) -> CloneCondition {
+    condition::condition(path)
+}
+
+/// Renames the clone at `path` to the first of `<name>.spoiled`, `<name>.spoiled-2` and so on that is free.
+pub(crate) fn put_aside(path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+    let failed = || GitCloneError::Failed {
+        path: path.to_owned(),
+    };
+    let names = std::iter::once("spoiled".to_owned());
+    let names = names.chain((2_u32..).map(|which| format!("spoiled-{which}")));
+    for name in names {
+        let aside = path.with_extension(name);
+        match std::fs::symlink_metadata(&aside) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::rename(path, &aside).or_raise(failed)?;
+                return Ok(aside);
+            }
+            Err(error) => return Err(error).or_raise(failed),
+        }
+    }
+    exn::bail!(failed())
 }
 
 impl GitClone for GitoxideClone {

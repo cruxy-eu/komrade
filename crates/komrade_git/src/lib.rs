@@ -32,7 +32,8 @@ pub use test_program::write_program;
 pub use around::{is_checkout, repository_around};
 pub use branches::{BranchHead, BranchHeadsError};
 pub use clone::{
-    Access, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile, OwnAccess,
+    Access, CloneCondition, CommitInfo, FetchError, FetchRef, GitClone, GitCloneError, GitFile,
+    OwnAccess,
 };
 pub use gitoxide::GitoxideBackend;
 pub use gitoxide_clone::GitoxideClone;
@@ -157,6 +158,18 @@ pub trait GitBackend: Debug {
     where
         Self: Sized;
 
+    /// Reads every file of the bare clone at `path`, and says whether it is whole. That takes as long as reading all of
+    /// it. Nobody may write into the clone meanwhile.
+    fn clone_condition(&self, path: &Path) -> CloneCondition;
+
+    /// Gives the bare clone at `path` another name next to it, which it returns, so the path is free for a new one.
+    /// Nothing of it is deleted.
+    ///
+    /// # Errors
+    ///
+    /// [`GitCloneError::Failed`] when it could not be renamed.
+    fn put_clone_aside(&self, path: &Path) -> exn::Result<PathBuf, GitCloneError>;
+
     fn repo_root(&self) -> Result<PathBuf, GitError>;
 
     /// All worktrees of the repository, the bare repository excluded.
@@ -197,6 +210,14 @@ impl<T: GitBackend> GitBackend for &T {
 
     fn open_clone(&self, path: &Path, access: Access) -> exn::Result<Self::Clone, GitCloneError> {
         (**self).open_clone(path, access)
+    }
+
+    fn clone_condition(&self, path: &Path) -> CloneCondition {
+        (**self).clone_condition(path)
+    }
+
+    fn put_clone_aside(&self, path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+        (**self).put_clone_aside(path)
     }
 
     fn repo_root(&self) -> Result<PathBuf, GitError> {

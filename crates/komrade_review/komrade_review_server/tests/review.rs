@@ -1882,6 +1882,27 @@ mod changes {
     }
 
     #[tokio::test]
+    async fn a_clone_that_a_read_finds_spoiled_is_fetched_anew_before_i_hear_of_it() {
+        let feed = MemoryFeed::new(forge(), []);
+        let rows = MemoryRows::silent();
+        let clones = MemoryClones::new([held(LOCAL_HEAD)]);
+        clones.spoil();
+        let served = Served::start(Memory::of(&rows, &feed).with_clones(&clones)).await;
+        let mut inbox = Follower::follow(&served.client).await;
+        rows.state(stated(0, vec![worktree_at_local_head()]));
+        inbox.until(|inbox| !inbox.groups.is_empty()).await;
+
+        let mut follower = ChangeFollower::follow(&served.client, &change()).await;
+        let is_settled =
+            |it: &ChangeFollower| !matches!(it.content.files, wire::ChangeFiles::Fetching { .. });
+        follower.until(is_settled).await;
+
+        let files = &follower.content.files;
+        assert!(ready_at(&follower, LOCAL_HEAD).is_some(), "{files:?}");
+        served.server.stop().await;
+    }
+
+    #[tokio::test]
     async fn a_local_head_that_is_there_shows_its_files_while_another_fetch_is_on_its_way() {
         let rows = MemoryRows::silent();
         let feed = MemoryFeed::new(forge(), []);

@@ -1,12 +1,12 @@
 //! The clones on disk, behind the contract of review.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
 use exn::{OptionExt, ResultExt};
-use komrade_git::{Access, CommitInfo, FetchRef, GitBackend, GitClone, GitFile};
+use komrade_git::{Access, CloneCondition, CommitInfo, FetchRef, GitBackend, GitClone, GitFile};
 use komrade_kernel::Repository;
 use komrade_review::{
     BaseRead, ChangeDiff, ChangeHead, Clones, Commit, CommitId, CommitRange, CommitsSince,
@@ -84,6 +84,9 @@ struct Shared<G> {
     configuration: GitClonesConfiguration,
     /// What a fetch into the clone of a repository holds while it runs, and what lets go of its heads.
     fetching: Mutex<BTreeMap<Repository, Arc<Mutex<()>>>>,
+    /// The repositories whose clone was looked over in this run. A power cut spoils a clone, and ends the run too, so
+    /// once is enough. It also keeps a disk that spoils whatever is written from having one clone after the other fetched.
+    looked_over: Mutex<BTreeSet<Repository>>,
 }
 
 impl<G: GitBackend> GitClones<G> {
@@ -95,6 +98,7 @@ impl<G: GitBackend> GitClones<G> {
                 git,
                 configuration,
                 fetching: Mutex::new(BTreeMap::new()),
+                looked_over: Mutex::new(BTreeSet::new()),
             }),
         }
     }
@@ -129,9 +133,11 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
     ) -> exn::Result<ChangeDiff, ReadError> {
         let (shared, repository, range) =
             (Arc::clone(&self.shared), repository.clone(), range.clone());
-        tokio::task::spawn_blocking(move || shared.read(&repository, &range))
-            .await
-            .or_raise(|| ReadError::Failed)?
+        tokio::task::spawn_blocking(move || {
+            shared.unless_spoiled(&repository, shared.read(&repository, &range))
+        })
+        .await
+        .or_raise(|| ReadError::Failed)?
     }
 
     async fn read_patch(
@@ -142,9 +148,12 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
     ) -> exn::Result<PatchUpTo, ReadError> {
         let (shared, repository, range) =
             (Arc::clone(&self.shared), repository.clone(), range.clone());
-        tokio::task::spawn_blocking(move || shared.read_patch(&repository, &range, most_bytes))
-            .await
-            .or_raise(|| ReadError::Failed)?
+        tokio::task::spawn_blocking(move || {
+            let patch = shared.read_patch(&repository, &range, most_bytes);
+            shared.unless_spoiled(&repository, patch)
+        })
+        .await
+        .or_raise(|| ReadError::Failed)?
     }
 
     async fn count(
@@ -159,9 +168,11 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
             from.clone(),
             to.clone(),
         );
-        tokio::task::spawn_blocking(move || shared.count(&repository, &from, &to))
-            .await
-            .or_raise(|| ReadError::Failed)?
+        tokio::task::spawn_blocking(move || {
+            shared.unless_spoiled(&repository, shared.count(&repository, &from, &to))
+        })
+        .await
+        .or_raise(|| ReadError::Failed)?
     }
 
     async fn file(
@@ -172,9 +183,12 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
     ) -> exn::Result<Option<FileAtHead>, ReadError> {
         let shared = Arc::clone(&self.shared);
         let (repository, head, path) = (repository.clone(), head.clone(), path.to_owned());
-        tokio::task::spawn_blocking(move || shared.file(&repository, &head, &head, &path))
-            .await
-            .or_raise(|| ReadError::Failed)?
+        tokio::task::spawn_blocking(move || {
+            let file = shared.file(&repository, &head, &head, &path);
+            shared.unless_spoiled(&repository, file)
+        })
+        .await
+        .or_raise(|| ReadError::Failed)?
     }
 
     async fn file_at_base(
@@ -185,7 +199,10 @@ impl<G: GitBackend + Send + Sync + 'static> Clones for GitClones<G> {
     ) -> exn::Result<Option<FileAtHead>, ReadError> {
         let shared = Arc::clone(&self.shared);
         let (repository, range, path) = (repository.clone(), range.clone(), path.to_owned());
-        let read = move || shared.file(&repository, &range.head, &range.base, &path);
+        let read = move || {
+            let file = shared.file(&repository, &range.head, &range.base, &path);
+            shared.unless_spoiled(&repository, file)
+        };
         tokio::task::spawn_blocking(read)
             .await
             .or_raise(|| ReadError::Failed)?
@@ -244,12 +261,95 @@ impl<G: GitBackend> Shared<G> {
         self.fetch_now(wanted, WhenHeld::FetchItsBase, &fetching)
     }
 
-    /// Fetches while it holds what only one fetch into that clone does at a time.
+    /// Fetches while it holds what only one fetch into that clone does at a time: into a new clone when the one that is
+    /// there turns out to be spoiled.
     fn fetch_now(
         &self,
         wanted: &HeadToFetch,
         when_held: WhenHeld,
-        _fetching: &MutexGuard<'_, ()>,
+        fetching: &MutexGuard<'_, ()>,
+    ) -> exn::Result<CommitRange, FetchError> {
+        let fetched = self.fetch_into_its_clone(wanted, when_held);
+        match &fetched {
+            Err(error)
+                if **error == FetchError::Failed
+                    && self.puts_aside_what_is_spoiled(&wanted.repository, fetching) =>
+            {
+                self.fetch_into_its_clone(wanted, when_held)
+            }
+            _ => fetched,
+        }
+    }
+
+    /// What was `read` in the clone of `repository`. When that failed because the clone is spoiled, nothing is fetched any
+    /// more from then on, and the next fetch makes a new one.
+    fn unless_spoiled<T>(
+        &self,
+        repository: &Repository,
+        read: exn::Result<T, ReadError>,
+    ) -> exn::Result<T, ReadError> {
+        if !matches!(&read, Err(error) if **error == ReadError::Failed) {
+            return read;
+        }
+        let one_at_a_time = self.fetching_into(repository);
+        // A read waits for no fetch. The next one that fails looks again.
+        let Some(writing) = locked_if_free(&one_at_a_time) else {
+            return read;
+        };
+        match self.puts_aside_what_is_spoiled(repository, &writing) {
+            true => read.or_raise(|| ReadError::NotFetched),
+            false => read,
+        }
+    }
+
+    /// Whether the clone of `repository` is spoiled, as a power cut leaves it, and out of the way now. It is renamed, and
+    /// nothing of it is deleted.
+    ///
+    /// Something failed in it before. That alone says nothing: the disk may be full or away, or a right may be missing.
+    fn puts_aside_what_is_spoiled(
+        &self,
+        repository: &Repository,
+        _writing: &MutexGuard<'_, ()>,
+    ) -> bool {
+        let directory = &self.configuration.directory;
+        let Some(path) = layout::clone_path(directory, repository) else {
+            return false;
+        };
+        if locked(&self.looked_over).contains(repository) {
+            return false;
+        }
+        let reason = match self.git.clone_condition(&path) {
+            CloneCondition::Spoiled { reason } => reason,
+            CloneCondition::Whole => {
+                locked(&self.looked_over).insert(repository.clone());
+                return false;
+            }
+            CloneCondition::NotThere => return false,
+            CloneCondition::NotKnown { reason } => {
+                tracing::warn!(clone = %path.display(), reason, "whether a clone of review is spoiled could not be read");
+                return false;
+            }
+        };
+        locked(&self.looked_over).insert(repository.clone());
+        match self.git.put_clone_aside(&path) {
+            Ok(aside) => {
+                tracing::warn!(
+                    clone = %path.display(), aside = %aside.display(), reason,
+                    "a clone of review is spoiled, so it is put aside and fetched anew"
+                );
+                true
+            }
+            Err(error) => {
+                tracing::warn!(clone = %path.display(), reason, ?error, "a clone of review is spoiled, and could not be put aside");
+                false
+            }
+        }
+    }
+
+    fn fetch_into_its_clone(
+        &self,
+        wanted: &HeadToFetch,
+        when_held: WhenHeld,
     ) -> exn::Result<CommitRange, FetchError> {
         let failed = || FetchError::Failed;
         let path = layout::clone_path(&self.configuration.directory, &wanted.repository)

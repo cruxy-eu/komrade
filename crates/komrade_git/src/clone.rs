@@ -212,6 +212,22 @@ pub struct CommitInfo {
     pub authored_at: i64,
 }
 
+/// What the files of a bare clone say of it, when all of them are read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CloneCondition {
+    /// Nothing was fetched into it, or its disk is away.
+    NotThere,
+    Whole,
+    /// Every file could be read, and what is in them is wrong: it does not get better by itself.
+    Spoiled {
+        reason: String,
+    },
+    /// Not every file could be read, as when a right is missing or the disk fails, or the path holds something else.
+    NotKnown {
+        reason: String,
+    },
+}
+
 /// Why a bare clone could not be opened, read or written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GitCloneError {

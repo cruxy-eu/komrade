@@ -1,9 +1,11 @@
 #![allow(clippy::collapsible_if)]
 
 use crate::command::{self, run_git_at};
-use crate::gitoxide_clone::GitoxideClone;
-use crate::gitoxide_clone::said;
-use crate::{Access, BranchHead, BranchHeadsError, GitBackend, GitCloneError, GitError, Worktree};
+use crate::gitoxide_clone::{self, GitoxideClone, said};
+use crate::{
+    Access, BranchHead, BranchHeadsError, CloneCondition, GitBackend, GitCloneError, GitError,
+    Worktree,
+};
 use exn::ResultExt;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -151,6 +153,14 @@ impl GitBackend for GitoxideBackend {
 
     fn open_clone(&self, path: &Path, access: Access) -> exn::Result<GitoxideClone, GitCloneError> {
         GitoxideClone::open(path, access)
+    }
+
+    fn clone_condition(&self, path: &Path) -> CloneCondition {
+        gitoxide_clone::condition_of(path)
+    }
+
+    fn put_clone_aside(&self, path: &Path) -> exn::Result<PathBuf, GitCloneError> {
+        gitoxide_clone::put_aside(path)
     }
 
     #[tracing::instrument(skip_all)]
