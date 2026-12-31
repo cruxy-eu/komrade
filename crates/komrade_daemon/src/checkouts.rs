@@ -576,7 +576,7 @@ fn misses_a_worktree(tree: &Tree) -> bool {
 
 /// Every checkout that the last search found: those of the workspaces, those in a project that are none, and those in no
 /// project.
-pub(crate) fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
+fn every_checkout(tree: &Tree) -> impl Iterator<Item = &FoundWorktree> {
     let mut pending: Vec<&Contents> = tree.projects.iter().map(|it| &it.contents).collect();
     let mut found: Vec<_> = tree.outside.iter().map(|it| &it.worktree).collect();
     while let Some(contents) = pending.pop() {
@@ -680,13 +680,6 @@ fn branch_heads(git: &impl GitBackend) -> HashMap<String, BranchHead> {
             Some((head.branch, read))
         })
         .collect()
-}
-
-/// The repository that the `origin` of the clone with the git directory `clone` names.
-pub(crate) fn repository_of(clone: &Path) -> Option<Repository> {
-    let url =
-        komrade_git::command::run_git_at(clone, &["config", "--get", "remote.origin.url"]).ok()?;
-    Repository::from_remote_url(&url).ok()
 }
 
 /// The name of the row of the worktree at `path`.

@@ -1,5 +1,6 @@
 //! Everything that is known of the workspaces of a hub, as one tree.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use komrade_kernel::{FolderName, ProjectName, Repository, WorkspaceAddress};
@@ -17,7 +18,19 @@ pub struct Tree {
     pub projects: Vec<ProjectTree>,
     /// The worktrees below the directory of no project, by path.
     pub outside: Vec<OutsideWorktree>,
+    /// Every clone and worktree that has a repository, by the project whose directory it is in, also those that
+    /// [`projects`](Self::projects) does not list, as a bare clone. A project whose directory was not searched yet, or
+    /// could not be, is not in it: nobody knows what is there.
+    pub clones: BTreeMap<ProjectName, BTreeSet<CloneInProject>>,
     pub search: TreeSearch,
+}
+
+/// A clone, or a worktree of one, in the directory of a project.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CloneInProject {
+    pub path: PathBuf,
+    /// The one that the `origin` of the clone names.
+    pub repository: Repository,
 }
 
 /// How far the search is that found what a [`Tree`] lists.

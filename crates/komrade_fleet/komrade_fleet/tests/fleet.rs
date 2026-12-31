@@ -36,7 +36,7 @@ fn directory_with_acme() -> FleetDirectory {
 
 /// The fleet of `laptop` with the factory `acme`, and no project.
 fn fleet_with_acme() -> Fleet {
-    Fleet::kept(directory_with_acme(), root()).0
+    Fleet::kept(directory_with_acme(), root())
 }
 
 fn laptop() -> MachineName {
@@ -79,6 +79,15 @@ fn clone(path: &str, of: &str) -> FoundClone {
     }
 }
 
+/// All that is in the directory of each of these projects.
+fn stated(clones: &[(&str, &[FoundClone])]) -> Input {
+    let of_each = clones.iter();
+    let of_each = of_each.map(|(of, clones)| (name(of), clones.iter().cloned().collect()));
+    Input::ClonesStated {
+        clones: of_each.collect(),
+    }
+}
+
 /// The request to declare `called`, on no repository, in `directory` when there is one.
 fn declare(called: &str, directory: Option<&str>) -> Request {
     Request::DeclareProject {
@@ -118,7 +127,7 @@ fn fleet() -> Fleet {
             Some(dir("/git/cruxy/komrade")),
         )
         .expect("declared");
-    Fleet::kept(directory, root()).0
+    Fleet::kept(directory, root())
 }
 
 fn repositories_of(fleet: &Fleet, called: &str) -> Vec<String> {
@@ -143,14 +152,6 @@ fn the_first_start_makes_the_directory_of_this_machine_with_no_factory() {
             directory
         }]
     );
-}
-
-#[test]
-fn a_start_from_a_kept_directory_saves_nothing() {
-    let (fleet, outputs) = Fleet::kept(directory_with_acme(), root());
-
-    assert_eq!(fleet.directory(), &directory_with_acme());
-    assert_eq!(outputs, []);
 }
 
 #[test]
@@ -273,9 +274,6 @@ fn a_project_is_declared_once_its_directory_is_made_and_the_change_is_kept() {
             Output::Answer {
                 id,
                 answer: Answer::ProjectDeclared(Ok(gmq))
-            },
-            Output::Search {
-                directory: dir("/private/tmp/gmq")
             },
         ]
     );
@@ -430,7 +428,6 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
                 Output::Emit(FleetEvent::ProjectDeclared { .. }),
                 Output::Emit(FleetEvent::DirectoryStated { .. }),
                 Output::Answer { .. },
-                Output::Search { .. },
                 Output::AskWorkspaces { id, .. },
             ] if *id == RequestId::new(2)
         ),
@@ -442,14 +439,11 @@ fn a_request_waits_until_the_one_before_it_is_answered() {
 fn the_repositories_of_a_project_are_the_named_ones_and_those_of_the_clones_it_holds() {
     let mut fleet = fleet();
 
-    fleet.handle(Input::Searched {
-        directory: dir("/git/cruxy"),
-        clones: BTreeSet::from([
-            clone("/git/cruxy/website", "github.com/cruxy-eu/website"),
-            clone("/git/cruxy/komrade/docs", "github.com/cruxy-eu/docs"),
-        ]),
-    });
+    let website = clone("/git/cruxy/website", "github.com/cruxy-eu/website");
+    let docs = clone("/git/cruxy/komrade/docs", "github.com/cruxy-eu/docs");
+    let outputs = fleet.handle(stated(&[("cruxy", &[website]), ("komrade", &[docs])]));
 
+    assert_eq!(outputs, []);
     assert_eq!(
         repositories_of(&fleet, "cruxy"),
         ["github.com/cruxy-eu/website"]
@@ -461,25 +455,31 @@ fn the_repositories_of_a_project_are_the_named_ones_and_those_of_the_clones_it_h
 }
 
 #[test]
-fn a_clone_that_is_stated_later_is_the_project_s_until_it_is_gone_again() {
+fn a_clone_that_is_deleted_is_not_the_project_s_any_more() {
     let mut fleet = fleet();
     let website = clone("/git/cruxy/website", "github.com/cruxy-eu/website");
     let docs = clone("/git/cruxy/docs", "github.com/cruxy-eu/docs");
-    let elsewhere = clone("/elsewhere/notes", "github.com/cruxy-eu/notes");
-    fleet.handle(Input::Searched {
-        directory: dir("/git/cruxy"),
-        clones: BTreeSet::from([website]),
-    });
 
-    let stated = |clones: &[FoundClone]| Input::ClonesStated {
-        clones: clones.iter().cloned().collect(),
-    };
-    assert_eq!(fleet.handle(stated(&[docs, elsewhere])), []);
-    assert_eq!(
-        repositories_of(&fleet, "cruxy"),
-        ["github.com/cruxy-eu/docs", "github.com/cruxy-eu/website"]
-    );
-    fleet.handle(stated(&[]));
+    fleet.handle(stated(&[("cruxy", &[website, docs.clone()])]));
+    let both = repositories_of(&fleet, "cruxy");
+    fleet.handle(stated(&[("cruxy", &[docs])]));
+
+    let docs = "github.com/cruxy-eu/docs";
+    assert_eq!(both, [docs, "github.com/cruxy-eu/website"]);
+    assert_eq!(repositories_of(&fleet, "cruxy"), [docs]);
+    fleet.handle(stated(&[("cruxy", &[])]));
+    assert_eq!(repositories_of(&fleet, "cruxy"), Vec::<String>::new());
+}
+
+#[test]
+fn a_project_of_which_nothing_is_stated_keeps_its_repositories() {
+    let mut fleet = fleet();
+    let website = clone("/git/cruxy/website", "github.com/cruxy-eu/website");
+    fleet.handle(stated(&[("cruxy", &[website]), ("komrade", &[])]));
+
+    // The disk of `cruxy` is away.
+    fleet.handle(stated(&[("komrade", &[])]));
+
     assert_eq!(
         repositories_of(&fleet, "cruxy"),
         ["github.com/cruxy-eu/website"]
@@ -487,13 +487,10 @@ fn a_clone_that_is_stated_later_is_the_project_s_until_it_is_gone_again() {
 }
 
 #[test]
-fn a_directory_that_changes_is_searched_and_what_was_found_in_the_old_one_is_gone() {
+fn what_was_in_the_old_directory_of_a_project_is_not_its_own_any_more() {
     let mut fleet = fleet();
     let website = clone("/git/cruxy/website", "github.com/cruxy-eu/website");
-    fleet.handle(Input::Searched {
-        directory: dir("/git/cruxy"),
-        clones: BTreeSet::from([website.clone()]),
-    });
+    fleet.handle(stated(&[("cruxy", std::slice::from_ref(&website))]));
 
     fleet.handle(asked(
         1,
@@ -505,19 +502,10 @@ fn a_directory_that_changes_is_searched_and_what_was_found_in_the_old_one_is_gon
             },
         },
     ));
-    let changed = made_and_kept(&mut fleet, 1, "/work");
-    // The search of the old directory was still under way.
-    fleet.handle(Input::Searched {
-        directory: dir("/git/cruxy"),
-        clones: BTreeSet::from([website]),
-    });
+    made_and_kept(&mut fleet, 1, "/work");
+    // It was stated before the change was heard of.
+    fleet.handle(stated(&[("cruxy", &[website])]));
 
-    assert_eq!(
-        changed.last(),
-        Some(&Output::Search {
-            directory: dir("/work")
-        })
-    );
     assert_eq!(repositories_of(&fleet, "cruxy"), Vec::<String>::new());
 }
 
@@ -643,13 +631,11 @@ fn a_project_goes_once_no_workspace_is_left_in_it() {
 #[test]
 fn a_repository_that_is_not_named_any_more_stays_the_project_s_while_a_worktree_of_it_is_there() {
     let mut fleet = fleet();
-    fleet.handle(Input::Searched {
-        directory: dir("/git/cruxy/komrade"),
-        clones: BTreeSet::from([clone(
-            "/git/cruxy/komrade/fix-inbox",
-            "github.com/cruxy-eu/komrade",
-        )]),
-    });
+    let worktree = clone(
+        "/git/cruxy/komrade/fix-inbox",
+        "github.com/cruxy-eu/komrade",
+    );
+    fleet.handle(stated(&[("komrade", &[worktree])]));
 
     fleet.handle(asked(
         1,
