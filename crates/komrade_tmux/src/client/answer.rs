@@ -70,13 +70,23 @@ fn ready(pipes: &[&mut Pipe], within: Duration) -> std::io::Result<Vec<bool>> {
 }
 
 /// Reads all that `child` says, and waits for its end. It is ended when that takes longer than `within`.
-pub(super) fn answered(mut child: Child, within: Duration) -> Result<CmdProcess, TmuxError> {
+pub(super) fn answered(child: Child, within: Duration) -> Result<CmdProcess, TmuxError> {
+    let (child, [stdout, stderr]) = said_by(child, within)?;
+    Ok(CmdProcess {
+        stdout: Box::new(std::io::Cursor::new(stdout)),
+        stderr: Box::new(std::io::Cursor::new(stderr)),
+        child: Some(child),
+    })
+}
+
+/// `child`, which ended, with what it said on its output and on its errors, for [`answered`] and for a command that is
+/// not tmux.
+pub(crate) fn said_by(
+    mut child: Child,
+    within: Duration,
+) -> Result<(Child, [Vec<u8>; 2]), TmuxError> {
     match said(&mut child, within) {
-        Ok([stdout, stderr]) => Ok(CmdProcess {
-            stdout: Box::new(std::io::Cursor::new(stdout)),
-            stderr: Box::new(std::io::Cursor::new(stderr)),
-            child: Some(child),
-        }),
+        Ok(said) => Ok((child, said)),
         Err(error) => {
             // The client alone, and not its group: a server that it started may be in there.
             child.kill()?;
