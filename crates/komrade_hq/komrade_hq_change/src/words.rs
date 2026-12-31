@@ -75,7 +75,7 @@ pub fn missing(why: Missing, stream: Connection) -> (&'static str, &'static str)
         },
         Missing::NoPullRequest => (
             "No pull request",
-            "No forge knows a pull request of this branch, and no checkout says which commit it is at.",
+            "No pull request of this branch is known, and no checkout says which commit it is at.",
         ),
         Missing::NoBase => (
             "Nothing to compare with",

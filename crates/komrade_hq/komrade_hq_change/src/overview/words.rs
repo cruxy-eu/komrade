@@ -35,8 +35,8 @@ pub fn notice(notice: &Notice, stream: Connection) -> (String, String) {
             ),
         },
         Notice::NoPullRequest => (
-            "No pull request",
-            "No forge knows a pull request of this branch.",
+            "No pull request is known",
+            "While its forge does not answer, the end of the list says why.",
         ),
         Notice::NotTold => (
             "Nothing more is said",
@@ -306,6 +306,13 @@ mod tests {
 
     fn at(moment: &str) -> Timestamp {
         moment.parse().expect("a moment")
+    }
+
+    #[test]
+    fn that_no_pull_request_is_known_does_not_say_that_a_forge_was_asked() {
+        let (line, under) = notice(&Notice::NoPullRequest, Connection::Live);
+        assert_eq!(line, "No pull request is known");
+        assert!(!under.contains("No forge knows"), "{under}");
     }
 
     #[test]
